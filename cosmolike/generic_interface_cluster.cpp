@@ -287,7 +287,8 @@ void init_cluster_model(
   }
   if (selection_model != CLUSTER_SELECTION_NONE &&
       selection_model != CLUSTER_SELECTION_Y1 &&
-      selection_model != CLUSTER_SELECTION_Y6) [[unlikely]] {
+      selection_model != CLUSTER_SELECTION_Y6 &&
+      selection_model != CLUSTER_SELECTION_Y6_ZCONST) [[unlikely]] {
     critical(errorns2, fname, "selection_model", selection_model);
     exit(1);
   }
@@ -907,7 +908,8 @@ void set_nuisance_cluster_selection(vector SEL)
       exit(1);
     }
   }
-  if (CLUSTER_SELECTION_Y6 == cluster.selection_model &&
+  if ((CLUSTER_SELECTION_Y6 == cluster.selection_model ||
+       CLUSTER_SELECTION_Y6_ZCONST == cluster.selection_model) &&
       !(SEL(2) > 0.0)) [[unlikely]] {
     critical("{}: r_0 = {} must be positive (CLUSTER_SELECTION_Y6)",
       fname, SEL(2));
@@ -1108,6 +1110,8 @@ matrix compute_cluster_ytransform_matrix()
         R = theta f_K(chi(zbar)): the comoving transverse separation in
         Mpc/h (= chi in a flat universe), r_0 in comoving Mpc/h.
       The redshift factor is the lighthouse s3 extension (0 in the paper).
+      CLUSTER_SELECTION_Y6_ZCONST puts it on the constant term only:
+        B(theta) = b_s1 ((1 + zbar)/1.45)^s3 + b_s2 exp(-R/r_0).
    2. theta = the area-weighted center of each angular bin (radians),
       zbar = zmid_cluster(ni), the nominal bin midpoint (as lighthouse;
       the paper defines zbar as the mean redshift of the bin's clusters).
@@ -1115,7 +1119,7 @@ matrix compute_cluster_ytransform_matrix()
       leg); the counts carry none. */
 //
 // Returns the (cluster z bin) x (theta bin) matrix; ones unless
-// cluster.selection_model == CLUSTER_SELECTION_Y6.
+// cluster.selection_model is CLUSTER_SELECTION_Y6 or _Y6_ZCONST.
 // ---------------------------------------------------------------------------
 matrix compute_cluster_selection_factor()
 {
@@ -1124,7 +1128,8 @@ matrix compute_cluster_selection_factor()
 
   const int ntheta = Ntable.Ntheta;
   matrix B(cluster.zdist_nbin, ntheta, arma::fill::ones);
-  if (CLUSTER_SELECTION_Y6 != cluster.selection_model) {
+  const bool zconst = (CLUSTER_SELECTION_Y6_ZCONST == cluster.selection_model);
+  if (CLUSTER_SELECTION_Y6 != cluster.selection_model && !zconst) {
     return B;
   }
 
@@ -1150,7 +1155,9 @@ matrix compute_cluster_selection_factor()
 
     for (int nt=0; nt<ntheta; nt++) {
       const double R = theta(nt)*D_M;  // Mpc/h
-      B(ni, nt) = (b_s1 + b_s2*std::exp(-R/r_0))*redshift_factor;
+      B(ni, nt) = zconst ?
+        b_s1*redshift_factor + b_s2*std::exp(-R/r_0) :
+        (b_s1 + b_s2*std::exp(-R/r_0))*redshift_factor;
     }
   }
   debug("{}: {}", fname, errends);

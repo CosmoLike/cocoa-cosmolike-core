@@ -39,6 +39,8 @@ extern "C" {
                                    // inside the bias mass integral (Y1 eq 1)
 #define CLUSTER_SELECTION_Y6 2     // b_s1 + b_s2 exp(-theta chi(zbar)/r0)
                                    // on the data vector (eq 23)
+#define CLUSTER_SELECTION_Y6_ZCONST 3 // as Y6, with ((1+zbar)/1.45)^s3 on
+                                   // the constant b_s1 only
 
 // amplitude alpha of the Tinker et al. 2010 multiplicity f(nu) in the
 // cluster mass function (cluster.hmf_alpha_mode). Both modes use the same
@@ -181,7 +183,7 @@ typedef struct
   //   mor[2] = sigma_int,   mor[3] = B_lambda (slope in ln (1+z))
   double mor[MAX_SIZE_ARRAYS];
   // selection bias:
-  //   CLUSTER_SELECTION_Y6: [0] = b_s1, [1] = b_s2, [2] = r_0 (comoving
+  //   CLUSTER_SELECTION_Y6(_ZCONST): [0] = b_s1, [1] = b_s2, [2] = r_0 (comoving
   //                         Mpc/h), [3] = power of (1+zbar)/1.45 (0 in the
   //                         paper; lighthouse s3)
   //   CLUSTER_SELECTION_Y1: [0] = b_s0, [1] = b_s1 (mass slope),
