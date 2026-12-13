@@ -267,6 +267,65 @@ needs to; the guide then says why.
   times): one point fixed in the script by a stated rule is usually
   enough, timed with one call per configuration after an untimed warm-up.
 
+## Terminal output for test scripts
+
+Follow `setup_cocoa.sh` and `compile_cocoa.sh`. Open each stage with its
+number and purpose. For each group, print the following in order.
+
+1. Align the group name and counts, including zeros, as
+   `Baseline YAMLs    N checked, P passed, F failed`. Count completed
+   checks once. Give elapsed time in seconds when available.
+   Report skips separately and exclude unrun checks. Count each baseline
+   YAML once, even if several keys fail.
+2. Explain what the group verifies in one short sentence, even on success.
+   Use bullets for the settings, operations or samples checked. Name the
+   settings explicitly and avoid unsupported claims such as “every setting”.
+   For point reproducibility, say that the script regenerates parameter
+   points from the original seeds and compares their coordinates with the
+   saved values. List the Fisher-region and broad-prior counts separately.
+3. Print one `FAIL` entry per failed check. Name the file, test or point,
+   explain the cause, give observed and expected values when available
+   and say how to fix it. Identify missing explicit baseline settings
+   by key. Omit individual success lines.
+
+Use the point categories defined in the project's README overview
+(fiducial, focused, broad, held). Name the category with the count.
+Label table columns and comparisons. Round displayed Δχ² as in the
+corresponding README table, preserving full precision for decisions
+and records. List selected settings one per line with aligned values.
+Name the non-Limber check and explain in one or two lines how the
+controls it varies affect the calculation. Use non-Limber ℓ_max in prose and
+`lmax_nonlimber` in settings. Distinguish testing a setting from testing
+its reference. Say whether this run's YAML copies changed or already
+held the selection. Identify them as copies in the run folder under
+`chains/`, distinct from the project's defaults.
+
+Separate FoMs computed from the full baseline Fisher matrix from the
+stability check. Show the actual controls for the baseline and each
+refinement. For each refinement, show the largest absolute percentage
+change in estimated FoM from the preceding row, over the applicable
+targets. Explain the selection against stricter settings and refer to the
+README for the method. If the conditional ΛCDM figure of merit is
+skipped, state the actual w₀ and wₐ
+and why the check needs w₀ = −1 and wₐ = 0.
+
+Close each stage with totals and elapsed seconds. End a successful step
+with only `DONE` on its own blue, underlined line. Keep the time with
+the result, without a second timer. Mark failures `FAILED`, give the step
+log path and stop on blocking failures. Say when the run continues.
+Keep filenames, script and YAML paths, commands, MPI bindings, rank
+timings, hashes and routine installation notices in the logs unless
+needed to diagnose a failure. Print the log directory at startup.
+
+When `ROOTDIR` is set, display paths under its projects directory as
+literal `${ROOTDIR}/projects/…` for copying into a shell. Leave unrelated
+text, other paths, executed commands, raw logs and records unchanged.
+
+Use a blue background for stage headings, bold blue for group names,
+green for passes, red for failures and their reasons, yellow
+for warnings and the default color for other explanations. Keep
+redirected output plain.
+
 ## Shared contracts (in the Cocoa maintenance skill)
 
 Two contracts shared by the whole Cocoa tree live once, in the Cocoa
