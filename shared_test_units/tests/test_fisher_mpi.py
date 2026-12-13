@@ -8,9 +8,40 @@ import pytest
 from shared_test_units import fisher
 
 
-@pytest.mark.parametrize("size", [1, 3, 14, 18, 80])
+def _projected_assignment_loads(assignments, stages):
+    """Count fixed ordinary, cached spectrum and fiducial costs per rank."""
+    ordinary_costs = (9, 24, 98)
+    spectrum_costs = (3, 6, 11)
+    loads = []
+    for local in assignments:
+        load = 0
+        for level, stage in enumerate(stages):
+            if level < len(ordinary_costs):
+                ordinary_cost = ordinary_costs[level]
+                spectrum_cost = spectrum_costs[level]
+            else:
+                factor = 3 ** (level - len(ordinary_costs) + 1)
+                ordinary_cost = ordinary_costs[-1] * factor
+                spectrum_cost = spectrum_costs[-1] * factor
+            points = local.get(stage, [])
+            spectrum_count = 0
+            ordinary_count = 0
+            for name, _ in points:
+                if name in fisher.SPECTRUM_PARAMETERS:
+                    spectrum_count += 1
+                elif name is not None:
+                    ordinary_count += 1
+            load += ordinary_count * ordinary_cost
+            load += spectrum_count * spectrum_cost
+            if spectrum_count or (None, 0) in points:
+                load += ordinary_cost
+        loads.append(load)
+    return loads
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 9, 18, 80])
 def test_fisher_point_assignments(size):
-    """Cover every offset once, including when ranks outnumber the points."""
+    """Cover each offset and initialize growth before local spectrum shifts."""
     stages = ["higher", "highest", "top"]
     names = ["w0pwa", "H0", "omegam", "w", "As_1e9"]
     assignments = fisher._fisher_point_assignments(
@@ -26,23 +57,92 @@ def test_fisher_point_assignments(size):
     for stage in stages:
         points = []
         for local in assignments:
+            rank_points = local.get(stage, [])
+            points.extend(rank_points)
+            seen_ordinary = False
+            for index, (name, _) in enumerate(rank_points):
+                if name is None:
+                    assert index == 0
+                elif name in fisher.SPECTRUM_PARAMETERS:
+                    assert not seen_ordinary
+                else:
+                    seen_ordinary = True
+        assert Counter(points) == Counter(expected)
+    loads = _projected_assignment_loads(assignments, stages)
+    expected_peak = {
+        1: 2307,
+        2: 1219,
+        3: 825,
+        9: 283,
+        18: 152,
+        80: 109,
+    }
+    assert max(loads) == expected_peak[size]
+
+
+@pytest.mark.parametrize(
+    "names, maximum_load",
+    [
+        (["As_1e9", "w0pwa", "w", "omegab", "H0", "omegam"], 207),
+        (["ns", "As_1e9", "H0", "w", "omegam", "w0pwa", "omegab"], 211),
+        (["H0", "w", "omegam"], 98),
+        ([], 98),
+    ],
+)
+def test_fisher_point_assignments_spectrum_and_center(names, maximum_load):
+    """Balance mixed spectrum columns and keep one center at each level."""
+    stages = ["higher", "highest", "top"]
+    assignments = fisher._fisher_point_assignments(
+        stages=stages,
+        selected_names=names,
+        size=18,
+    )
+    for stage in stages:
+        centers = 0
+        for local in assignments:
+            points = local.get(stage, [])
+            centers += points.count((None, 0))
+            first_shift = None
+            has_spectrum = False
+            for name, _ in points:
+                if first_shift is None and name is not None:
+                    first_shift = name
+                if name in fisher.SPECTRUM_PARAMETERS:
+                    has_spectrum = True
+            if has_spectrum:
+                assert first_shift in fisher.SPECTRUM_PARAMETERS
+        assert centers == 1
+    assert max(_projected_assignment_loads(assignments, stages)) == maximum_load
+
+
+def test_fisher_point_assignments_longer_ladder():
+    """A fourth rung retains complete stencils with a scaled fixed cost."""
+    stages = ["higher", "highest", "top", "extra"]
+    assignments = fisher._fisher_point_assignments(
+        stages=stages,
+        selected_names=["ns", "H0"],
+        size=2,
+    )
+    expected = [(None, 0)]
+    for name in ("ns", "H0"):
+        for multiple in (-2, -1, 1, 2):
+            expected.append((name, multiple))
+    for stage in stages:
+        points = []
+        for local in assignments:
             points.extend(local.get(stage, []))
         assert Counter(points) == Counter(expected)
+    assert _projected_assignment_loads(assignments, stages) == [1381, 1381]
 
-    # Count the local fiducial needed before the first amplitude shift.
-    # With 18 ranks, giving two top calls to a rank fills its allocation.
-    if 18 == size:
-        loads = []
-        for local in assignments:
-            calls = []
-            for stage in reversed(stages):
-                points = local.get(stage, [])
-                count = len(points)
-                if points and "As_1e9" == points[0][0]:
-                    count += 1
-                calls.append(count)
-            loads.append(tuple(calls))
-        assert Counter(loads) == {(2, 0, 0): 6, (1, 2, 2): 12}
+
+def test_fisher_point_assignments_requires_rank():
+    """Reject an empty communicator before constructing assignments."""
+    with pytest.raises(ValueError, match="rank count is 0"):
+        fisher._fisher_point_assignments(
+            stages=["higher"],
+            selected_names=["H0"],
+            size=0,
+        )
 
 
 def test_fisher_point_derivatives():

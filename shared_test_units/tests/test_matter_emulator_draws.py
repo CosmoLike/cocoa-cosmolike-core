@@ -129,6 +129,16 @@ def test_focused_draw_filters_matched_support_before_selection(tmp_path):
         # the toy sigma8 window rejects a large nuisance value
         return point["nuisance"] < 11.0
 
+    window_batches = []
+
+    def toy_window_batch(points):
+        """Check the same exact window for each point in its input order."""
+        accepted = []
+        window_batches.append([point["nuisance"] for point in points])
+        for point in points:
+            accepted.append(toy_window(point))
+        return accepted
+
     paths = []
     for folder in ("first", "second"):
         paths.append(draw_matter_emulator_focused_points(
@@ -141,7 +151,28 @@ def test_focused_draw_filters_matched_support_before_selection(tmp_path):
             window_check=toy_window,
             window_label="toy sigma8 in [0.6, 1.0]",
         ))
+    draw_matter_emulator_focused_points(
+        summary=summary,
+        destination=tmp_path / "batch",
+        seed=10137,
+        base_point=base,
+        support_example=example,
+        support_info=info,
+        window_check=None,
+        window_batch=toy_window_batch,
+        window_label="toy sigma8 in [0.6, 1.0]",
+    )
     assert paths[0].read_bytes() == paths[1].read_bytes()
+    for filename in (
+        "focused_points.txt",
+        "focused_definition.txt",
+        "focused_selection.json",
+    ):
+        scalar_file = tmp_path / "first" / filename
+        batch_file = tmp_path / "batch" / filename
+        assert scalar_file.read_bytes() == batch_file.read_bytes()
+    assert 1 < len(window_batches)
+    assert any(1 < len(points) for points in window_batches)
     rows = np.genfromtxt(paths[0], names=True)
     assert rows.shape == (25,)
     assert all(rows["w"] >= -1.35)
@@ -214,6 +245,23 @@ def test_window_draws_keep_failures():
     assert 0.6 == kept[5]["s8"]
     assert 3 == discarded
 
+    batches = []
+
+    def window_batch(points):
+        batches.append(len(points))
+        return [_inside_sigma8_window(model, point, WINDOW) for point in points]
+
+    batch_kept, batch_discarded = _matter_emulator_window_draws(
+        candidates=candidates,
+        draw=lambda index: extra[index],
+        inside=None,
+        n_models=6,
+        window_batch=window_batch,
+    )
+    assert batch_discarded == discarded
+    assert all(left is right for left, right in zip(batch_kept, kept, strict=True))
+    assert [6, 3] == batches
+
 
 def test_window_draws_cap():
     """No candidate inside the window: ValueError after 20 n_models draws."""
@@ -237,7 +285,29 @@ def test_window_draws_cap():
             ),
             n_models=2,
         )
-    assert 40 == len(calls)
+    assert calls == list(range(40))
+
+    calls.clear()
+    batch_lengths = []
+
+    def outside_batch(points):
+        """Reject every point while recording the batch sizes."""
+        batch_lengths.append(len(points))
+        return [False] * len(points)
+
+    with pytest.raises(
+        ValueError,
+        match="random draws have CAMB sigma8 inside the window",
+    ):
+        _matter_emulator_window_draws(
+            candidates=[],
+            draw=draw,
+            inside=None,
+            n_models=2,
+            window_batch=outside_batch,
+        )
+    assert calls == list(range(40))
+    assert 40 == sum(batch_lengths)
 
 
 class ToyHarness(CocoaTestHarness):

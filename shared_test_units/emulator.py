@@ -1,6 +1,7 @@
 """Matter emulator prior checks, reference predictions and checkpoint records."""
 
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .common import (
@@ -813,6 +814,7 @@ def _matter_emulator_window_draws(
     draw,  # function of the candidate index returning a new point
     inside,  # function of a point, True inside the window
     n_models,  # number of points to keep
+    window_batch=None,  # optional ordered check of a list of candidates
 ):
     """Keep the first n_models candidate points inside the sigma8 window.
 
@@ -821,6 +823,7 @@ def _matter_emulator_window_draws(
         and draw(k) for k >= len(candidates).
       draw = function of the candidate index returning a new point.
       inside = function of a point, True inside the window.
+      window_batch = optional batch check replacing inside for Fisher references.
       n_models = number of points to keep.
 
     Returns:
@@ -835,10 +838,22 @@ def _matter_emulator_window_draws(
                 f"Only {len(kept)} of {index} random draws have CAMB "
                 "sigma8 inside the window.",
             )
-        point = candidates[index] if index < len(candidates) else draw(index)
-        if inside(point):
-            kept.append(point)
-        index += 1
+        # Never draw beyond the last possible acceptance in this batch.
+        count = 1
+        if window_batch is not None:
+            count = min(n_models - len(kept), 20 * n_models - index)
+        batch = []
+        for row in range(index, index + count):
+            point = candidates[row] if row < len(candidates) else draw(row)
+            batch.append(point)
+        if window_batch is None:
+            accepted = [inside(batch[0])]
+        else:
+            accepted = window_batch(batch)
+        for point, keep in zip(batch, accepted, strict=True):
+            if keep:
+                kept.append(point)
+        index += count
     return kept, index - n_models
 
 
@@ -2075,10 +2090,120 @@ def _sigma8_window_model(
     return model
 
 
+@contextmanager
+def _fisher_window_checks(
+    settings,  # Fisher reference settings, including the optional σ8 window
+    run,  # forecast inputs and worker rank
+    phase,  # broad or focused
+):
+    """Give rank zero an ordered batch check while the other ranks evaluate CAMB.
+
+    Only rank zero advances the random stream and writes the reference.
+    Each worker owns one model for the duration of this draw. A final
+    message releases idle workers even if rank zero fails between batches.
+    """
+    from time import perf_counter
+
+    comm = settings.mpi_comm
+    enabled = settings.save_fisher_contours and settings.sigma8_window is not None
+    size = 1 if comm is None else comm.Get_size()
+    model = None
+    count = 0
+    seconds = 0.
+    batch_seconds = 0.
+
+    def check(points):
+        nonlocal model, count, seconds, batch_seconds
+        sent = perf_counter()
+        if comm is not None:
+            points = comm.bcast(points, root=0)
+        if points is None:
+            return None
+        started = perf_counter()
+        decisions = []
+        failure = None
+        try:
+            for point in points[run.rank::size]:
+                if model is None:
+                    model = _sigma8_window_model(settings=settings, run=run)
+                accepted = _inside_sigma8_window(
+                    model=model,
+                    point=point,
+                    window=settings.sigma8_window,
+                )
+                decisions.append(accepted)
+                count += 1
+        except Exception as error:
+            failure = f"rank {run.rank}: {type(error).__name__}: {error}"
+        seconds += perf_counter() - started
+
+        parts = [(failure, decisions)]
+        if comm is not None:
+            parts = comm.gather((failure, decisions), root=0)
+        if 0 != run.rank:
+            return []
+        batch_seconds += perf_counter() - sent
+        ordered = [None] * len(points)
+        for rank, (failure, values) in enumerate(parts):
+            if failure is not None:
+                raise RuntimeError(f"CAMB σ8 {phase} check failed on {failure}")
+            ordered[rank::size] = values
+        return ordered
+
+    problem = None
+    try:
+        if not enabled:
+            yield None
+        elif 0 == run.rank:
+            try:
+                yield check
+            finally:
+                if comm is not None:
+                    comm.bcast(None, root=0)
+        else:
+            while check(None) is not None:
+                pass
+            yield None
+    except Exception as error:
+        problem = f"{type(error).__name__}: {error}"
+    finally:
+        if model is not None:
+            try:
+                model.close()
+            except Exception as error:
+                problem = f"{problem or ''} CAMB close failed on rank {run.rank}: {error}"
+
+    # End the work timer before waiting. The timing file is diagnostic only.
+    results = [(problem, count, seconds)]
+    if comm is not None:
+        results = comm.allgather((problem, count, seconds))
+    for error, _, _ in results:
+        if error is not None:
+            raise ValueError(error)
+    if not enabled:
+        return
+    if 0 == run.rank:
+        try:
+            mode = "w" if "broad" == phase else "a"
+            with (run.output / "sigma8_times.tsv").open(mode) as stream:
+                if "w" == mode:
+                    stream.write("sample\trank\tevaluations\tseconds\n")
+                for rank, (_, evaluations, elapsed) in enumerate(results):
+                    stream.write(f"{phase}\t{rank}\t{evaluations}\t{elapsed:.6f}\n")
+            print(f"MPI work for {phase} CAMB σ8 checks: {batch_seconds:.3f} s", flush=True)
+        except Exception as error:
+            problem = f"Cannot report {phase} CAMB σ8 timings: {error}"
+    if comm is not None:
+        problem = comm.bcast(problem, root=0)
+    if problem is not None:
+        raise RuntimeError(problem)
+
+
 def _window_draws(
     settings,  # MatterEmulatorCheckSettings of this call
     run,  # _PriorCheckRun with the configuration and point fields filled
     model,  # CAMB model that measures sigma8
+    window_batch=None,  # optional distributed check supplied by a Fisher run
 ):
     """Keep drawing until n_models broad points lie inside the sigma8 window.
 
@@ -2090,6 +2215,7 @@ def _window_draws(
       settings = MatterEmulatorCheckSettings of this call.
       run = _PriorCheckRun with the configuration and point fields filled.
       model = CAMB model that measures sigma8 (_sigma8_window_model).
+      window_batch = ordered Fisher check, or None to use model.
 
     Returns:
       (points, discarded): the kept points and the number of candidates
@@ -2113,10 +2239,11 @@ def _window_draws(
         )
 
     return _matter_emulator_window_draws(
-        run.points,
-        draw,
-        inside_window,
-        run.n_models,
+        candidates=run.points,
+        draw=draw,
+        inside=inside_window,
+        n_models=run.n_models,
+        window_batch=window_batch,
     )
 
 
@@ -2314,6 +2441,8 @@ def _run_fisher_calibration(
             settings=settings,
             run=run,
         )
+        if 0 == run.rank and settings.save_fisher_contours:
+            print(f"MPI work for Fisher setup: {perf_counter() - start:.3f} s", flush=True)
         stages, stage_labels = _fom_screen_stages(
             single_step=single_step,
             confirmation=settings.fisher_confirmation_settings is not None,
@@ -2369,17 +2498,23 @@ def _run_fisher_calibration(
             single_step=single_step,
         )
         failed = None
-        if 0 == run.rank:
-            failed = _finish_fisher_calibration(
-                settings=settings,
-                run=run,
-                stage_rows=stage_rows,
-                stage_labels=stage_labels,
-                physics=physics,
-                single_step=single_step,
-                window_discarded=window_discarded,
-                start=start,
-            )
+        with _fisher_window_checks(
+            settings=settings,
+            run=run,
+            phase="focused",
+        ) as window_batch:
+            if 0 == run.rank:
+                failed = _finish_fisher_calibration(
+                    settings=settings,
+                    run=run,
+                    stage_rows=stage_rows,
+                    stage_labels=stage_labels,
+                    physics=physics,
+                    single_step=single_step,
+                    window_discarded=window_discarded,
+                    start=start,
+                    window_batch=window_batch,
+                )
     except Exception as error:
         print(f"Fisher calibration failed: {error}", flush=True)
         failed = 1
@@ -2461,27 +2596,24 @@ def _write_fisher_setup(
     points = run.points
     points_file = run.points_file
     window_discarded = None
-    setup_error = None
-    if 0 == run.rank:
-        try:
+    with _fisher_window_checks(
+        settings=settings,
+        run=run,
+        phase="broad",
+    ) as window_batch:
+        if 0 == run.rank:
             output.mkdir(parents=True, exist_ok=True)
             (output / "source.yaml").write_text(run.source.read_text())
             if settings.save_fisher_contours and settings.sigma8_window is not None:
                 # the saved broad table holds only points E5 scores:
                 # draw again until n_models have CAMB sigma8 inside
                 # the window, as the comparison's random draws do
-                model = _sigma8_window_model(
+                points, window_discarded = _window_draws(
                     settings=settings,
                     run=run,
+                    model=None,
+                    window_batch=window_batch,
                 )
-                try:
-                    points, window_discarded = _window_draws(
-                        settings=settings,
-                        run=run,
-                        model=model,
-                    )
-                finally:
-                    model.close()
             if points_file is None:
                 columns = sorted(points[0])
                 points_file = output / "points.txt"
@@ -2493,12 +2625,6 @@ def _write_fisher_setup(
                     ],
                     header=" ".join(columns),
                 )
-        except Exception as error:
-            setup_error = f"{type(error).__name__}: {error}"
-    if settings.mpi_comm is not None:
-        setup_error = settings.mpi_comm.bcast(setup_error, root=0)
-    if setup_error is not None:
-        raise ValueError(setup_error)
     return points, points_file, window_discarded
 
 
@@ -3220,6 +3346,7 @@ def _finish_fisher_calibration(
     single_step,  # True for the cheap test
     window_discarded,  # broad draws outside the sigma8 window, or None
     start,  # perf_counter value at the start of the calibration
+    window_batch,  # ordered σ8 checks of focused points, or None
 ):
     """Write the FoM verdict and, optionally, the saved reference (rank zero).
 
@@ -3239,6 +3366,7 @@ def _finish_fisher_calibration(
       single_step = True for the cheap test.
       window_discarded = broad draws outside the sigma8 window, or None.
       start = perf_counter value at the start of the calibration.
+      window_batch = distributed σ8 check for a saved reference, or None.
 
     Returns:
       the number of failed FoM targets (cheap test), or 1 when the full
@@ -3260,13 +3388,17 @@ def _finish_fisher_calibration(
         gate = (destination / "fom_convergence_status.txt").read_text()
         failed = int("passed=True" not in gate.splitlines()[0])
     if settings.save_fisher_contours:
+        save_start = perf_counter()
         _save_fisher_reference(
             settings=settings,
             run=run,
             destination=destination,
             single_step=single_step,
             window_discarded=window_discarded,
+            window_batch=window_batch,
         )
+        print(f"MPI work for saving Fisher reference: {perf_counter() - save_start:.3f} s",
+              flush=True)
     total = perf_counter() - start
     (output / "wall_time.txt").write_text(f"total: {total:.6f} seconds\n")
     print(f"Total standalone Fisher calibration: {total:.3f} s", flush=True)
@@ -3279,6 +3411,7 @@ def _save_fisher_reference(
     destination,  # the calibration's fisher/ folder
     single_step,  # True for the cheap test
     window_discarded,  # broad draws outside the sigma8 window, or None
+    window_batch,  # ordered σ8 checks of focused points, or None
 ):
     """Draw the focused table and save the calibration as a Fisher reference.
 
@@ -3300,6 +3433,7 @@ def _save_fisher_reference(
       destination = the calibration's fisher/ folder.
       single_step = True for the cheap test.
       window_discarded = broad draws outside the sigma8 window, or None.
+      window_batch = ordered σ8 check, or None without a window.
 
     Returns:
       nothing.
@@ -3324,44 +3458,20 @@ def _save_fisher_reference(
             "matrix.",
             flush=True,
         )
-    focus_window_model = None
-    if sigma8_window is not None:
-        focus_window_model = _sigma8_window_model(
-            settings=settings,
-            run=run,
-        )
-    # Without a sigma8 window there is no window check:
-    # pass None, not a function that returns None (a
-    # check returning None would reject every proposal).
-    focus_window_check = None
     focus_window_label = None
-    if focus_window_model is not None:
-        def focus_window_check(point):
-            # True when CAMB sigma8 at point is inside the window
-            return _inside_sigma8_window(
-                focus_window_model,
-                point,
-                sigma8_window,
-            )
+    if sigma8_window is not None:
         focus_window_label = f"CAMB sigma8 in {list(sigma8_window)}"
-    try:
-        # 13 rows inside the joint 68% Fisher region and
-        # 12 between 68% and 95% (shared draw_focused_rows)
-        # the region: Fisher center and bounded covariance
-        local_points_file = draw_matter_emulator_focused_points(
-            summary=bounded_fisher_summary(destination),
-            destination=destination,
-            seed=seed + 10000,
-            base_point=run.base_point,
-            prior_info=run.info,
-            support_example=run.emul2_example,
-            support_info=run.info,
-            window_check=focus_window_check,
-            window_label=focus_window_label,
-        )
-    finally:
-        if focus_window_model is not None:
-            focus_window_model.close()
+    local_points_file = draw_matter_emulator_focused_points(
+        summary=bounded_fisher_summary(destination),
+        destination=destination,
+        seed=seed + 10000,
+        base_point=run.base_point,
+        prior_info=run.info,
+        support_example=run.emul2_example,
+        support_info=run.info,
+        window_batch=window_batch,
+        window_label=focus_window_label,
+    )
     # the test box as JSON-ready lists, an infinite bound as None
     box = {}
     for name, (lo, hi) in run.test_bounds.items():
@@ -5036,6 +5146,7 @@ def draw_matter_emulator_focused_points(
     window_check=None,  # callable testing exact CAMB sigma8 at one joint point
     window_label=None,  # human-readable CAMB window for the provenance text
     window_comm=None,  # MPI communicator for the CAMB checks only
+    window_batch=None,  # Fisher driver checks proposed points in order
 ):
     """Save the focused draws of a Fisher summary: 13 inner and 12 shell rows.
 
@@ -5081,6 +5192,7 @@ def draw_matter_emulator_focused_points(
                      (True inside the window).
       window_label = description of the exact CAMB window when it is checked.
       window_comm = optional communicator for distributing independent sigma8 checks.
+      window_batch = root-only batch check instead of window_check and window_comm.
 
     Returns:
       path of focused_points.txt; the file contains named parameter columns
@@ -5105,7 +5217,9 @@ def draw_matter_emulator_focused_points(
         raise ValueError("EMUL2 support example and benchmark info must be supplied together.")
     if support_example is not None and base_point is None:
         raise ValueError("EMUL2 support filtering needs the full benchmark point.")
-    if window_check is not None and not window_label:
+    if window_batch is not None and (window_comm is not None or window_check is not None):
+        raise ValueError("Supply only one focused CAMB window check.")
+    if (window_check is not None or window_batch is not None) and not window_label:
         raise ValueError("A focused CAMB window check needs a provenance label.")
     names = list(summary["names"])
     center = np.asarray(summary["center"], dtype=np.float64)
@@ -5179,9 +5293,9 @@ def draw_matter_emulator_focused_points(
             inside, _ = _matter_emulator_support(support_example, [point], support_info)
             if not inside[0]:
                 return "emul2_support"
-        if window_check is None:
+        if window_check is None and window_batch is None:
             return ""
-        if window_comm is None:
+        if window_comm is None and window_batch is None:
             accepted = window_check(point)
         else:
             accepted = decisions.get(row.tobytes(), True)
@@ -5208,7 +5322,7 @@ def draw_matter_emulator_focused_points(
             seed=seed,
         )
 
-        if window_comm is None or window_check is None:
+        if window_batch is None and (window_comm is None or window_check is None):
             break
         pending = []
         for row in drawn["rows"]:
@@ -5216,13 +5330,18 @@ def draw_matter_emulator_focused_points(
                 pending.append(row)
         if not pending:
             break
-        rank = window_comm.Get_rank()
-        size = window_comm.Get_size()
-        local = {}
-        for row in pending[rank::size]:
-            local[row.tobytes()] = window_check(as_point(row))
-        for part in window_comm.allgather(local):
-            decisions.update(part)
+        if window_batch is not None:
+            accepted = window_batch([as_point(row) for row in pending])
+            for row, keep in zip(pending, accepted, strict=True):
+                decisions[row.tobytes()] = keep
+        else:
+            rank = window_comm.Get_rank()
+            size = window_comm.Get_size()
+            local = {}
+            for row in pending[rank::size]:
+                local[row.tobytes()] = window_check(as_point(row))
+            for part in window_comm.allgather(local):
+                decisions.update(part)
         if all(decisions[row.tobytes()] for row in pending):
             break
 

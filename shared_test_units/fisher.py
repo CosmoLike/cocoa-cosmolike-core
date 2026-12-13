@@ -1155,39 +1155,65 @@ def _fisher_point_assignments(
     selected_names,  # columns selected from the Default noise terms
     size,  # MPI rank count
 ):
-    """Assign the most expensive evaluations first, across all levels.
+    """Assign costly background shifts before cached spectrum shifts.
 
     Return one dictionary per rank, with that rank's (name, offset) pairs
     grouped by level. A rank builds each model at most once. The center
-    (None, 0) is shared by all columns of a level.
+    (None, 0) is shared by all columns of a level. Fixed costs approximate
+    the three LSST Y1 levels; later ladder rungs scale the last cost by 3.
     """
-    # A rank assigned a spectrum shift needs the fiducial first. Let
-    # one of these ranks supply the center for the whole level.
+    if 1 > size:
+        raise ValueError(
+            f"Fisher MPI rank count is {size}; it must be positive. "
+            "Start at least one rank."
+        )
     spectrum = [name for name in selected_names if name in SPECTRUM_PARAMETERS]
     other = [name for name in selected_names if name not in SPECTRUM_PARAMETERS]
-    points = []
-    for name in spectrum + other:
-        for multiple in (-2, -1, 1, 2):
-            points.append((name, multiple))
-
     assignments = [{} for rank in range(size)]
     work = [0] * size
-    # Equal numbers of LSST Y1 evaluations took roughly three times
-    # longer per successive level. This estimate only assigns work.
+    # Units are rounded LSST Y1 times per ordinary shift and per spectrum
+    # shift after its rank has initialized the fiducial growth table.
+    ordinary_costs = (9, 24, 98)
+    spectrum_costs = (3, 6, 11)
     for level in reversed(range(len(stages))):
         stage = stages[level]
-        cost = 3 ** level
-        rank = min(range(size), key=work.__getitem__)
-        assignments[rank][stage] = [(None, 0)]
-        work[rank] += cost
-        for name, multiple in points:
-            if not spectrum or (name, multiple) != points[0]:
+        if level < len(ordinary_costs):
+            ordinary_cost = ordinary_costs[level]
+            spectrum_cost = spectrum_costs[level]
+        else:
+            factor = 3 ** (level - len(ordinary_costs) + 1)
+            ordinary_cost = ordinary_costs[-1] * factor
+            spectrum_cost = spectrum_costs[-1] * factor
+        ordinary_points = [[] for rank in range(size)]
+        spectrum_points = [[] for rank in range(size)]
+        for name in other:
+            for multiple in (-2, -1, 1, 2):
                 rank = min(range(size), key=work.__getitem__)
-            local = assignments[rank].setdefault(stage, [])
-            if not local and name in SPECTRUM_PARAMETERS:
-                work[rank] += cost
-            local.append((name, multiple))
-            work[rank] += cost
+                ordinary_points[rank].append((name, multiple))
+                work[rank] += ordinary_cost
+        # Each rank pays for the fiducial once, on its first spectrum shift.
+        with_center = [load + ordinary_cost for load in work]
+        for name in spectrum:
+            for multiple in (-2, -1, 1, 2):
+                rank = min(range(size), key=with_center.__getitem__)
+                with_center[rank] += spectrum_cost
+                work[rank] = with_center[rank]
+                spectrum_points[rank].append((name, multiple))
+
+        if spectrum:
+            center_rank = next(rank for rank in range(size) if spectrum_points[rank])
+        else:
+            center_rank = min(range(size), key=work.__getitem__)
+            work[center_rank] += ordinary_cost
+        # Execute spectrum shifts first so they share the fiducial growth table.
+        for rank in range(size):
+            local = []
+            if rank == center_rank:
+                local.append((None, 0))
+            local.extend(spectrum_points[rank])
+            local.extend(ordinary_points[rank])
+            if local:
+                assignments[rank][stage] = local
     return assignments
 
 
