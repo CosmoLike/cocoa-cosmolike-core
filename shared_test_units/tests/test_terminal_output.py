@@ -1,0 +1,216 @@
+"""Regression checks for human-readable test output and the full step log."""
+
+import io
+import time
+
+import numpy as np
+
+from shared_test_units import fisher
+from shared_test_units.terminal_output import scan_lines, show_step
+
+
+def test_broad_progress(capsys):
+    """MPI output may arrive out of order. Repeated events count only once."""
+    def events():
+        yield "NATIVE_START 0 2\n"
+        yield "NATIVE_PLAN 25 2 shear_nla shear_tatt\n"
+        yield "NATIVE_START 1 2\n"
+        yield "NATIVE_FINISH 1 2\n"
+        yield "NATIVE_FINISH 1 2\n"
+        yield "  shear_tatt: building the model at (0, 1, 1, 1) ...\n"
+        time.sleep(0.04)
+        yield "WARNING delayed worker\n"
+        yield "NATIVE_FINISH 0 2\n"
+
+    assert list(scan_lines(events(), interval=0.01)) == ["WARNING delayed worker\n"]
+    output = capsys.readouterr().out
+    assert "25 broad points" in output
+    assert "1/2 trials complete (50%) · 1 in progress" in output
+    assert output.count("2/2 trials complete") == 1
+
+
+def test_summary_keeps_failures(capsys):
+    lines = io.StringIO(
+        "Installed /path/one.yaml\nWrote /path/file.npz\n"
+        "WARNING: atypical inputs\nERROR: could not read /path/other.yaml\n"
+        "Total standalone Fisher calibration: 414.000 s\n"
+    )
+    show_step(stage=1, name="fisher_summary_emulator_shear", ranks=18, lines=lines)
+    result = capsys.readouterr().out
+    assert "one.yaml" not in result and "file.npz" not in result
+    assert "other.yaml" in result and "WARNING" in result
+    assert "414.00 s" in result and " min " not in result
+    assert "Installed" in lines.getvalue()
+
+
+def test_nonlimber_summary(capsys):
+    show_step(
+        stage=2,
+        name="nonlimber_focused",
+        ranks=18,
+        lines=[
+            "# selected MCMC setting: lmax_nonlimber 225, nonlimber_tolerance_gg 0.001",
+            "# Lambda-CDM example setting: maximum delta chi2 0.01426 over the 25 "
+            "focused points against cap 800 with both exits off",
+            "# reference stability: cap 600 against the reference cap 800 "
+            "(both exits off): maximum delta chi2 0.0006121 over the 25 points, "
+            "median 0.0001107",
+        ],
+    )
+    result = capsys.readouterr().out
+    assert "25 focused points" in result
+    assert "ℓ_max 600 vs 800" in result and "cap " not in result
+    assert "0.00061" in result and "0.00011" in result
+    assert "225\n        nonlimber_tolerance_gg" in result
+
+
+def test_fisher_forecast_and_stability(capsys):
+    """The selected-row comparison and the previous-row comparison differ."""
+    names = ["w", "w0pwa", "As_1e9", "omegam"]
+    targets, note = fisher._fom_targets(names=names, center=[-0.9, -0.9, 2.1, 0.3])
+    assert len(targets) == 2 and "w₀ = -0.9, wₐ = 0" in note
+    lcdm, message = fisher._fom_targets(names=names, center=[-1., -1., 2.1, 0.3])
+    assert len(lcdm) == 3 and not message
+    info = {label: {"pair": pair, "kept": kept} for label, pair, kept in targets}
+    fisher._print_default_foms(matrix=np.eye(4), names=names, targets=info)
+    controls = [(1, 0, 1, 1.05, 10), (2, 4, 1, 2, 50), (3, 5, 1, 3, 75), (4, 6, 1, 4, 100)]
+    labels = ["Default", "Higher", "Highest", "Highest+1"]
+    rows = []
+    for index, shift in enumerate((None, 0.01, 0.014, 0.018)):
+        shifts = None
+        if shift is not None:
+            values = {key: (",".join(pair), shift) for key, pair, _ in targets}
+            shifts = {"targets": values, "note": note}
+        rows.append((labels[index], controls[index], shifts, "settings.txt"))
+    table, failed = fisher._fom_accuracy_table(
+        stage_rows=rows,
+        stage_labels={key: key for key in labels},
+        tolerance=0.01,
+    )
+    assert not failed and "# selected Fisher setting: Higher" in table
+    text = capsys.readouterr().out
+    assert "2 checked, 2 passed, 0 failed, 1 skipped" in text
+    assert "0.7921%" in text and "0.3945%" in text
+    assert "w₀ and wₐ" in text and "Selected Higher" in text
+
+
+def test_native_parts_count_once(capsys):
+    """An MPI helper can finish first. Mark the trial complete after both halves."""
+    events = [
+        "NATIVE_PLAN 25 1 3x2pt_tatt",
+        "NATIVE_START 0 1 13 2",
+        "NATIVE_FINISH 0 1 13 2",
+        "NATIVE_FINISH 0 1 13 2",
+        "NATIVE_START 0 1 0 2",
+        "MPI work for native rank 1: 319.314 s before gather, 1 assignments",
+        "Ran 1 test in 1342.481s",
+        "ok",
+        "OK",
+    ]
+    show_step(2, "integration_scan", 18, events)
+    partial = capsys.readouterr().out
+    assert "1/1 trials complete" not in partial
+    assert "before gather" not in partial and "1342" not in partial
+    show_step(2, "integration_scan", 18, events + ["NATIVE_FINISH 0 1 0 2"])
+    assert capsys.readouterr().out.count("1/1 trials complete") == 1
+
+
+def test_grid_verbosity(capsys):
+    """Keep the settings and any real diagnostics through repeated rank output."""
+    lines = [
+        "plan: fastpt on shear_tatt, broad sample, 25 points (file), settings [1,2]",
+        "CAMB: halofit_version mead2020",
+        "likelihood: accuracyboost 1",
+    ] * 18
+    lines += [
+        "| (16, 1) | finer reference: the reference's own error, no limit | 0.1 |",
+        "# selected postprocessing setting: fastpt_refinement 1, internal_accuracyboost 1",
+        "[warn] keep this",
+        "[fatal] keep this",
+        "[critical] keep this",
+    ]
+    show_step(2, "grid_broad_fastpt_shear", 18, lines)
+    text = capsys.readouterr().out
+    assert text.count("25 broad points") == 1
+    assert "plan:" not in text and "CAMB:" not in text and "likelihood:" not in text
+    assert "finer reference" not in text
+    assert text.count("keep this") == 3
+    assert "fastpt_refinement" in text and "internal_accuracyboost" in text
+    show_step(2, "grid_install", 1, ["installed file.txt"] * 16)
+    show_step(2, "grid_plot", 1, ["figure written: file.png"])
+    assert "file." not in capsys.readouterr().out
+
+
+def test_bias_terminal(capsys):
+    """Hide the individual model calls while retaining the four comparisons."""
+    from shared_test_units.nonlimber_bias import _print_bias_comparison, _print_radial_comparison
+
+    _print_radial_comparison(
+        indices=[3, 29], base=1, high=2,
+        scores={
+            "fkem_radial1__svd16_radial1": [0.01788386, 0.00243733],
+            "fkem_radial2__svd16_radial2": [0.01788885, 0.00242279],
+            "fkem_radial1__fkem_radial2": [0.00004893, 0.00073584],
+            "svd16_radial1__svd16_radial2": [0.00004943, 0.00077170],
+        },
+    )
+    lines = [
+        "BEGIN fkem_radial1 point 29",
+        "Native FKEM/SVD caps, SVD switch and rank: (250, 250, 0, 5)",
+        "END fkem_radial1 point 29",
+    ] + capsys.readouterr().out.splitlines()
+    show_step(2, "bias_radial", 1, lines)
+    text = capsys.readouterr().out
+    assert "BEGIN" not in text and "caps" not in text
+    assert "Broad 3" in text and "Focused 29" in text
+    assert "4.89e-05" in text and "0.000772" in text
+    values = np.zeros((1, 50))
+    values[0, 3] = 0.4
+    values[0, 29] = 0.2
+    _print_bias_comparison([("fkem", "svd16", 0)], values, 0.2)
+    text = capsys.readouterr().out
+    assert "25 checked, 24 passed, 1 failed" in text
+    assert text.count("FAIL ") == 1 and "focused point 29" in text
+    assert "Broad maximum Δχ² = 0.4" in text
+
+
+def test_mpi_pytest_summary(capsys):
+    """Count each test once and use the last rank's duration."""
+    lines = ["...  [100%]2 passed, 16 deselected in 20.37s\n"] * 17
+    lines.append("2 passed, 16 deselected in 22.16s\n")
+    show_step(4, "nmodels", 18, lines)
+    output = capsys.readouterr().out
+    assert "2 checked, 2 passed, 0 failed in 22.16 s" in output
+    assert "deselected" not in output and output.count("passed") == 1
+    lines[-1] = "1 failed, 1 passed, 16 deselected in 22.16s\n"
+    show_step(4, "nmodels", 18, lines)
+    output = capsys.readouterr().out
+    assert "WARNING" in output and "1 failed" in output and "0 failed" not in output
+
+
+def test_stage_five_costs(capsys):
+    show_step(5, "cost_base", 18, [
+        "Target: {many parameters}",
+        "ordinary: delta chi2 = 1.01547; CAMB + CosmoLike 2.244 s, CosmoLike 0.1185 s",
+        "native L0(4,1,1): delta chi2 = 0.0813264; CAMB + CosmoLike 2.268 s, CosmoLike 0.1248 s",
+        "WARNING unstable timing",
+        "[error] missing measurement",
+    ])
+    output = capsys.readouterr().out
+    assert "many parameters" not in output
+    assert "1.02" in output and "0.0813" in output
+    assert "WARNING" in output and "[error]" in output
+
+
+def test_w0wa_worker_errors(capsys):
+    lines = [
+        "Traceback (most recent call last):",
+        '  File "/long/path/test.py", line 221, in dependencies',
+        "    _validate_test_threads()",
+        "ValueError: OMP_NUM_THREADS='1'",
+    ] * 18
+    lines.extend(["  [warn] critical issue", "RuntimeError: different cause"])
+    show_step(6, "w0wa_preflight", 18, lines)
+    output = capsys.readouterr().out
+    assert output.count("OMP_NUM_THREADS") == 1 and "long/path" not in output
+    assert "different cause" in output and "critical issue" in output

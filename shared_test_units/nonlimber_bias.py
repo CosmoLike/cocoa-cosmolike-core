@@ -202,6 +202,50 @@ def check_focused_agreement(
         )
 
 
+def _print_bias_comparison(
+    pairs,  # two engine names and the start of the affected block
+    scores,  # one array of 25 broad and 25 focused distances per pair
+    limit,  # only the focused draws decide whether the check passes
+):
+    """Summarize the measured distances without printing the JSON record."""
+    values = np.asarray(scores)
+    focused = values[:, 25:]
+    failures = np.argwhere(focused >= limit)
+    print(f"      Focused comparisons (Δχ² < {limit:g}): {focused.size} checked, "
+          f"{focused.size - len(failures)} passed, {len(failures)} failed")
+    for row, column in failures:
+        left, right, _ = pairs[row]
+        print(f"      FAIL  {left} vs {right}, focused point {column + 25}: "
+              f"Δχ² = {focused[row, column]:.4g}")
+    for sample, group in (("Focused", focused), ("Broad", values[:, :25])):
+        row, column = np.unravel_index(group.argmax(), group.shape)
+        left, right, _ = pairs[row]
+        comparison = f"{left} vs {right}".replace("_cap", " ℓ_max=")
+        print(f"      {sample} maximum Δχ² = {group[row, column]:.3g} "
+              f"({comparison}, point {column + (25 if sample == 'Focused' else 0)})")
+    print("      Broad points are diagnostic only.", flush=True)
+
+
+def _print_radial_comparison(
+    indices,  # original point indices, broad first and focused second
+    scores,  # pairs of squared distances in the same point order
+    base,  # original radial boost
+    high,  # doubled radial boost
+):
+    """Report the two worst FKEM versus SVD draws at both resolutions."""
+    broad = f"Broad {indices[0]}"
+    focused = f"Focused {indices[1]}"
+    print(f"      {'Comparison (Δχ²)':<31}{broad:>13}{focused:>13}")
+    for boost in (base, high):
+        label = f"FKEM vs SVD16 at ×{boost:g}"
+        values = scores[f"fkem_radial{boost}__svd16_radial{boost}"]
+        print(f"      {label:<31}{values[0]:>13.3g}{values[1]:>13.3g}")
+    for mode in ("fkem", "svd16"):
+        label = f"{mode.upper()} at ×{base:g} vs ×{high:g}"
+        values = scores[f"{mode}_radial{base}__{mode}_radial{high}"]
+        print(f"      {label:<31}{values[0]:>13.3g}{values[1]:>13.3g}")
+
+
 def projection_distances(
     full,  # 50 complete survey means per engine and cap
     sizes,  # shear, galaxy–shear, clustering and optional CMB-lensing block lengths
@@ -1100,7 +1144,13 @@ class BiasStudy:
             (output / "quadratic_stencils.json").write_text(
                 json.dumps(checked, indent=2)+"\n",
             )
-            print(json.dumps(checked, indent=2), flush=True)
+            largest = max(checked[name]["relative_derivative_difference"]
+                          for name in self.bias_names)
+            zero = checked["zero_switch"]
+            print(f"      Doubling the step for {len(self.bias_names)} bias derivatives "
+                  f"changes them by at most {largest:.3g} in relative norm.")
+            print(f"      Δχ² at {zero['name']} = 0 vs the average at "
+                  f"±{epsilon:g}: {zero['even_jump_delta_chi2_at_zero']:.3g}", flush=True)
 
     def point_stage(
         self,
@@ -1605,7 +1655,7 @@ class BiasStudy:
             **full,
         )
         (output / "bias_comparison.json").write_text(json.dumps(records, indent=2)+"\n")
-        print(json.dumps(records, indent=2), flush=True)
+        _print_bias_comparison(pairs=pairs, scores=scores, limit=u.CHI2_TOLERANCE)
         self.plot_comparison(output)
         # This compares two numerical models. The broad prior is diagnostic;
         # every focused pair must meet the stated survey-distance tolerance.
@@ -1723,7 +1773,7 @@ class BiasStudy:
                 indent=2,
             )+"\n",
         )
-        print(json.dumps(scores, indent=2), flush=True)
+        _print_radial_comparison(indices=indices, scores=scores, base=base, high=high)
 
     def plot_comparison(self, output):
         """Redraw the FKEM–rank-16 comparison at each saved cap without new models."""
@@ -2326,8 +2376,8 @@ class BiasStudy:
                 path.write_text(digest)
         if "preflight" == args.bias_study:
             if not rank:
-                print(f"Validated FKEM/SVD caps {caps} and {len(center)} named coordinates.")
-                print({n: center[n] for n in self.bias_names})
+                print(f"      Verified FKEM and SVD at ℓ_max = {', '.join(map(str, caps))}"
+                      f" with {len(center)} parameters.")
             return
         if "points" == args.bias_study:
             self.point_stage(u=u, output=output, comm=comm)

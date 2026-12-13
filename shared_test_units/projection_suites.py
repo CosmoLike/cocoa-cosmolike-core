@@ -4758,7 +4758,7 @@ def _native_trial(
       inputs = optional (configuration, warm-up point) for a family whose
                Fisher calibration samples parameters fixed in the example.
       expected_threads = OpenMP thread count to check after evaluations.
-      timing_count = time the first such number of points, or all if omitted.
+      timing_count = time this many initial points, all if omitted, zero for a helper.
       projection_controls = optional dictionary for recording and checking
                             the instantiated non-Limber controls across trials.
       settings_readback = optional dictionary filled with the instantiated
@@ -4894,7 +4894,8 @@ def _native_trial(
 
         if timing_count is None:
             timing_count = len(points)
-        assert 0 < timing_count <= len(points)
+        assert 0 <= timing_count <= len(points)
+        seconds = None
         vectors = []
         for index, (seed, point) in enumerate(points, start=1):
             if inputs is not None:
@@ -5103,6 +5104,26 @@ def _native_setting_text(
     for value in setting:
         values.append(f"{float(value):g}")
     return "(" + ",".join(values) + ")"
+
+
+def _native_summary_score(
+    value,  # unrounded delta chi2
+    tolerance,  # strict pass limit
+):
+    """Format a delta chi2 with two significant digits without hiding a pass.
+
+    Arguments:
+      value = measured delta chi2 before rounding.
+      tolerance = strict upper bound for a passing value.
+
+    Returns:
+      A short display string; a passing value that rounds to the limit is
+      shown as less than the limit.
+    """
+    displayed = f"{value:.2g}"
+    if value < tolerance and float(displayed) >= tolerance:
+        return f"<{tolerance:g}"
+    return displayed
 
 
 def _native_node_counts(
@@ -5566,6 +5587,138 @@ def _native_array_digest(array):
     return digest.hexdigest()
 
 
+def _native_trial_jobs(
+    families,  # family names in record order
+    settings,  # reference, candidates and optional finer reference
+    size,  # MPI ranks
+    npoints,  # changing points in one trial
+    stored_finer=None,  # finer entries already available for reuse
+):
+    """Assign the longest predicted trials first to the least loaded rank.
+
+    Use whole-trial costs including the common CAMB work. On Puma, the
+    25-point LSST Y1 trials took about 60 s before the extra integration
+    work. The rounded costs below are per level-7 grid of each probe.
+    These weights only assign ranks. They never enter the accuracy test.
+
+    Return rank-to-row ranges per task. Each rank visits its tasks in
+    record order, which also staggers the largest model allocations.
+    """
+    costs = []
+    for family in families:
+        probe, _, ia = family.rpartition("_")
+        if probe not in ("shear", "2x2pt", "3x2pt") or ia not in ("nla", "tatt"):
+            # No timing model for other probe combinations.
+            return [{index % size: (0, npoints)}
+                    for index in range(len(families) * len(settings))]
+        shear_cost = 18 if "tatt" == ia else 10
+        galaxy_cost = 140 if "tatt" == ia else 90
+        for index, setting in enumerate(settings):
+            if (index == len(settings) - 1 and stored_finer is not None
+                    and stored_finer.get(family) is not None):
+                # A cache hit still builds the model to verify its precision.
+                costs.append(1.)
+                continue
+            galaxy, shear = _native_node_counts(setting=setting)
+            cost = 60.
+            if "2x2pt" != probe:
+                cost += shear_cost * shear / NATIVE_SHEAR_NODES[-1]
+            if "shear" != probe:
+                cost += galaxy_cost * galaxy / (NATIVE_GGL_NODES[-1]
+                                               + NATIVE_CLUSTERING_NODES[-1])
+            costs.append(cost)
+
+    # A second model needs its own warm-up. Split only trials that take
+    # at least twice a basic trial and half the average work of a rank.
+    # The first ten changing points must stay together for the timing.
+    threshold = max(120., sum(costs) / (2 * size))
+    parts = []
+    for task, cost in enumerate(costs):
+        stop = npoints
+        if size > 1 and npoints > 10 and cost >= threshold:
+            stop = max(10, (npoints + 1) // 2)
+            parts.append((cost * (npoints - stop + 1), task, stop, npoints))
+        parts.append((cost * (stop + 1), task, 0, stop))
+
+    loads = [0.] * size
+    jobs = [{} for _ in costs]
+    for weight, task, start, stop in sorted(parts, key=lambda part: -part[0]):
+        available = (rank for rank in range(size) if rank not in jobs[task])
+        rank = min(available, key=loads.__getitem__)
+        jobs[task][rank] = (start, stop)
+        loads[rank] += weight
+    return jobs
+
+
+def _merge_native_parts(
+    gathered,  # each rank's local trial records
+    jobs,  # expected ranges for each rank in each trial
+    points,  # original ordered (seed, point) pairs
+    families,  # model names in record order
+    settings,  # reference, candidates and optional finer reference
+    stored_finer=None,  # cached finer references, with no live CAMB grids
+):
+    """Reassemble vectors in point order and keep one timing per trial."""
+    import numpy as np
+
+    parts = [{} for _ in jobs]
+    for rank, records in enumerate(gathered):
+        for record in records:
+            task = record["task"]
+            bounds = (record["start"], record["stop"])
+            if (not 0 <= task < len(jobs) or jobs[task].get(rank) != bounds
+                    or rank in parts[task]):
+                raise RuntimeError("Unexpected or duplicate native MPI partition.")
+            parts[task][rank] = record
+
+    merged = []
+    names = list(families)
+    for task, records in enumerate(parts):
+        if not records or records.keys() != jobs[task].keys():
+            raise RuntimeError("Incomplete native MPI partitions.")
+        family_index, index = divmod(task, len(settings))
+        family = names[family_index]
+        cached = (index == len(settings) - 1 and stored_finer is not None
+                  and stored_finer.get(family) is not None)
+        ordered = sorted(records.values(), key=lambda part: part["start"])
+        first = ordered[0]
+        grids = {}
+        offset = 0
+        for part in ordered:
+            start, stop = part["start"], part["stop"]
+            values = part["vectors"]
+            if (start != offset or not start < stop <= len(points)
+                    or values.ndim != 2 or values.shape[0] != stop - start
+                    or values.shape[1:] != first["vectors"].shape[1:]):
+                raise RuntimeError("Invalid native MPI vector range or shape.")
+            if (part["family"] != family or part["setting_index"] != index
+                    or part["precision_digest"] != first["precision_digest"]
+                    or part["controls"] != first["controls"]):
+                raise RuntimeError("Native MPI partition settings or precision differ.")
+            if (start == 0) != (part["seconds"] is not None):
+                raise RuntimeError("Expected only one native timing at the first point.")
+            if (start == 0 and index == 0) != (part["precision"] is not None):
+                raise RuntimeError("Expected one native precision matrix per family.")
+            # A cache hit reuses the full array and computes no power spectra.
+            digests = part["grid_digests"]
+            if cached:
+                if digests or len(ordered) != 1:
+                    raise RuntimeError("Unexpected cached native MPI partition.")
+            else:
+                seeds = {seed for seed, _ in points[start:stop]}
+                if grids.keys() & digests.keys() or {key[0] for key in digests} != seeds:
+                    raise RuntimeError("Missing or duplicate native CAMB grids.")
+                grids.update(digests)
+            offset = stop
+        if offset != len(points):
+            raise RuntimeError("Incomplete native MPI point coverage.")
+        if len(ordered) > 1:
+            first = dict(first, vectors=np.concatenate([part["vectors"] for part in ordered]),
+                         grid_digests=grids, stop=offset)
+        merged.append(first)
+    return merged
+
+
 def _native_mpi_trials(
     u,  # project inputs
     families,  # ordered probe and intrinsic-alignment choices
@@ -5579,7 +5732,8 @@ def _native_mpi_trials(
 ):
     """Run the native trials of every family and setting over MPI ranks.
 
-    Task t (families outer, settings inner) runs on rank t % size. With
+    Task IDs retain family and setting order. _native_trial_jobs balances
+    their estimated costs across ranks. With
     stored_finer, the last setting of a family (the finer reference) that
     has a stored entry is not evaluated: _native_trial checks the entry
     against the model and returns its vectors.
@@ -5587,10 +5741,26 @@ def _native_mpi_trials(
     Returns:
       on rank 0, _collect_native_mpi_trials of every task; None elsewhere.
     """
+    import time
     from .freeze import _read_freeze_source
 
     rank = comm.Get_rank()
     size = comm.Get_size()
+    total_tasks = len(families) * len(settings)
+    jobs = _native_trial_jobs(
+        families=families,
+        settings=settings,
+        size=size,
+        npoints=len(points),
+        stored_finer=stored_finer,
+    )
+    report_progress = "COCOA_TEST_RUN" in os.environ
+    if report_progress and 0 == rank:
+        print(
+            f"NATIVE_PLAN {len(points)} {total_tasks} {' '.join(families)}",
+            flush=True,
+        )
+    work_seconds = 0.
     local = []
     task = 0
     for family, config in families.items():
@@ -5599,20 +5769,26 @@ def _native_mpi_trials(
             source=u.EXAMPLES[config["example"]]["provenance"],
         )
         for setting_index, setting in enumerate(settings):
-            if rank == task % size:
+            if rank in jobs[task]:
+                began = time.perf_counter()
+                start, stop = jobs[task][rank]
+                event = f"{task} {total_tasks} {start} {len(jobs[task])}"
                 grids = {}
                 controls = {}
                 stored = None
                 if stored_finer is not None and len(settings) - 1 == setting_index:
                     stored = stored_finer.get(family)
+                if report_progress:
+                    print(f"NATIVE_START {event}", flush=True)
                 vectors, elapsed, precision = _native_trial(
                     u=u,
                     config=config,
                     expected_camb=source["theory"]["camb"]["extra_args"],
                     family=family,
                     setting=setting,
-                    points=points,
-                    timing_count=min(10, len(points)),
+                    points=points[start:stop],
+                    timing_count=min(10, len(points)) if start == 0 else 0,
+                    report=start == 0,
                     stored_grids=grids,
                     expected_precision=None,
                     projection_controls=controls,
@@ -5627,10 +5803,12 @@ def _native_mpi_trials(
                     for array in arrays:
                         grid_digests[key].append(_native_array_digest(array))
                 precision_digest = _native_array_digest(precision)
-                if 0 != setting_index:
+                if 0 != setting_index or start:
                     precision = None
                 local.append({
                     "task": task,
+                    "start": start,
+                    "stop": stop,
                     "family": family,
                     "setting_index": setting_index,
                     "vectors": vectors,
@@ -5640,13 +5818,28 @@ def _native_mpi_trials(
                     "grid_digests": grid_digests,
                     "controls": controls,
                 })
+                if report_progress:
+                    print(f"NATIVE_FINISH {event}", flush=True)
                 del grids
+                work_seconds += time.perf_counter() - began
             task += 1
+    # Stop the clock before the gather. The test duration includes time
+    # waiting for other ranks and cannot reveal the actual distribution.
+    print(f"MPI work for native rank {rank}: {work_seconds:.3f} s before gather, "
+          f"{len(local)} assignments", flush=True)
     gathered = comm.gather(local, root=0)
     if 0 != rank:
         return None
-    return _collect_native_mpi_trials(
+    merged = _merge_native_parts(
         gathered=gathered,
+        jobs=jobs,
+        points=points,
+        families=families,
+        settings=settings,
+        stored_finer=stored_finer,
+    )
+    return _collect_native_mpi_trials(
+        gathered=[merged],
         families=families,
         settings=settings,
     )
@@ -5773,6 +5966,100 @@ def _native_scan_finer_store(
             },
         )
     return store, keys_by_family, entries_by_family
+
+
+def _print_native_candidates(
+    keys,  # integration controls in their recorded order
+    families,  # likelihood names in column order
+    candidates,  # one setting per row
+    largest,  # maximum prediction distance per candidate and family
+    total,  # sum over families of mean evaluation times in seconds
+    eligible,  # reaches the MCMC floor and passes the finer comparison
+    passes,  # eligible and below the limit at the eligible points
+    chosen,  # row selected for postprocessing
+    tolerance,  # strict prediction-distance limit
+):
+    """Show the broad-point comparison in the same order as the saved table."""
+    headings = ["Level"]
+    for key in keys[1:]:
+        headings.append(key.removeprefix("integration_accuracy_"))
+    controls = " ".join(f"{name:>3}" for name in headings)
+    probes = ""
+    models = ""
+    for family in families:
+        probe, _, model = family.rpartition("_")
+        probe = probe.replace("x", "×")
+        probes += f" {probe:>8}"
+        models += f" {model.upper():>8}"
+    print(f"  Largest Δχ² over eligible broad points per model (limit {tolerance:g})")
+    print("  ss = shear, gs = galaxy–shear, gg = clustering. Time sums the model means.")
+    print("  Eligible settings meet the MCMC minimum and pass the finer-grid check.")
+    print(f"  {'':{len(controls)}}{probes}   Total")
+    print(f"  {controls}{models}     [s] Eligible  Pass")
+    for row, setting in enumerate(candidates):
+        fields = f"{setting[0]:>5g}"
+        for multiplier in setting[1:]:
+            fields += f" {multiplier:>3g}"
+        for distance in largest[row]:
+            fields += f" {_native_summary_score(distance, tolerance):>8}"
+        allowed = "yes" if eligible[row] else "no"
+        passed = "yes" if passes[row] else "no"
+        marker = "  ← selected" if row == chosen else ""
+        print(f"  {fields}  {total[row]:>7.3f} {allowed:>8} {passed:>5}{marker}")
+
+
+def _print_native_broad_summary(
+    families,  # ordered names of the likelihood models
+    distances,  # per-model arrays (candidate, eligible broad point)
+    chosen,  # selected candidate row
+    selected,  # selected native controls in keys order
+    keys,  # names of the native controls
+    tolerance,  # strict per-point delta chi2 limit
+):
+    """Print the selected postprocessing controls and broad-point accuracy.
+
+    Arguments:
+      families = model names, in the order of distances.
+      distances = candidate-to-reference delta chi2 at eligible broad points.
+      chosen = selected row in each distance array.
+      selected = selected integration controls, in keys order.
+      keys = names of those integration controls.
+      tolerance = strict per-point delta chi2 limit.
+
+    Side effects:
+      Prints the selected setting and its per-model broad-point results.
+    """
+    import numpy as np
+
+    key_width = 0
+    for key in keys:
+        key_width = max(key_width, len(key))
+    print("  Selected postprocessing setting")
+    for key, value in zip(keys, selected, strict=True):
+        print(f"    {key:<{key_width}}  {float(value):g}")
+
+    checked = 0
+    passed = 0
+    model_width = len("Model (points)")
+    model_rows = []
+    for column, family in enumerate(families):
+        row_scores = distances[column][chosen]
+        count = len(row_scores)
+        checked += count
+        family_passed = int(np.count_nonzero(row_scores < tolerance))
+        passed += family_passed
+        name = f"{family} ({count})"
+        model_width = max(model_width, len(name))
+        largest = float(np.max(row_scores))
+        result = "PASS" if family_passed == count else "FAIL"
+        model_rows.append((name, _native_summary_score(largest, tolerance), result))
+
+    print(f"\nBroad native accuracy    {checked} checked, {passed} passed, "
+          f"{checked - passed} failed")
+    print(f"  Require Δχ² < {tolerance:g} against the reference at each eligible broad point.")
+    print(f"  {'Model (points)':<{model_width}}  {'largest Δχ²':>12}  Result")
+    for name, largest, result in model_rows:
+        print(f"  {name:<{model_width}}  {largest:>12}  {result}")
 
 
 def native_integration_suite(
@@ -6161,16 +6448,17 @@ def native_integration_suite(
                 "Gauss-Legendre nodes first: " + " ".join(order_texts)
             )
 
-            print("\n  candidate, largest Δχ² of each likelihood, summed time [s], "
-                  "eligible, passes")
-            for row, setting in enumerate(candidates):
-                text = ""
-                for value in largest[row]:
-                    text += f"{value:10.3g}"
-                print(
-                    f"  {str(setting):22s}{text}  {total[row]:8.3f}  "
-                    f"{candidate_eligible[row]}  {passes[row]}"
-                )
+            _print_native_candidates(
+                keys=keys,
+                families=families,
+                candidates=candidates,
+                largest=largest,
+                total=total,
+                eligible=candidate_eligible,
+                passes=passes,
+                chosen=chosen,
+                tolerance=u.CHI2_TOLERANCE,
+            )
             print(f"  {order_line}", flush=True)
             print(
                 "  MCMC floor of the postprocessing choice: "
@@ -6278,6 +6566,14 @@ def native_integration_suite(
             print(
                 f"  Postprocessing setting {dict(zip(keys, selected, strict=True))}",
                 flush=True,
+            )
+            _print_native_broad_summary(
+                families=families,
+                distances=eligible_distances,
+                chosen=chosen,
+                selected=selected,
+                keys=keys,
+                tolerance=u.CHI2_TOLERANCE,
             )
             for name in class_yamls:
                 shipped = _shipped_setting(u, name, keys=keys)
@@ -6886,6 +7182,76 @@ def read_focused_native_selection(
     return tuple(setting)
 
 
+def _print_focused_native_summary(
+    label,  # selected probe, "shear" or "3x2pt"
+    selected_setting,  # selected native controls in NATIVE_KEYS order
+    reference_setting,  # comparison reference controls
+    finer_setting,  # independent refinement controls
+    scores,  # family to (selected-to-reference, selected-to-finer) arrays
+    tolerance,  # strict per-point delta chi2 limit
+):
+    """Print the focused selection result using the selected score arrays.
+
+    Arguments:
+      label = probe whose controls and model families are displayed.
+      selected_setting = selected native integration controls.
+      reference_setting = native controls of the comparison reference.
+      finer_setting = native controls of the finer reference.
+      scores = per-family pairs of per-point delta chi2 arrays.
+      tolerance = strict per-point delta chi2 limit.
+
+    Side effects:
+      Prints one summary of the selected setting to standard output.
+    """
+    import numpy as np
+
+    keys = NATIVE_KEYS[:2] if "shear" == label else NATIVE_KEYS
+    grid_lines = []
+    for name, setting in (("Reference", reference_setting),
+                          ("Finer", finer_setting)):
+        controls = []
+        for index, key in enumerate(keys):
+            if index:
+                controls.append(f"{key.removeprefix('integration_accuracy_')} "
+                                f"×{float(setting[index]):g}")
+        grid_lines.append(f"  {name} grid: level {setting[0]}, " + ", ".join(controls))
+
+    checked = 0
+    passed = 0
+    model_counts = []
+    model_rows = []
+    for family, (reference_scores, finer_scores) in scores.items():
+        count = len(reference_scores)
+        checked += count
+        passed += int(np.count_nonzero((reference_scores < tolerance)
+                                       & (finer_scores < tolerance)))
+        model = family.rsplit("_", 1)[-1].upper()
+        model_counts.append(f"{model} ({count})")
+        maxima = (float(np.max(reference_scores)), float(np.max(finer_scores)))
+        displayed = []
+        for value in maxima:
+            displayed.append(_native_summary_score(value, tolerance))
+        model_passes = maxima[0] < tolerance and maxima[1] < tolerance
+        result = "PASS" if model_passes else "FAIL"
+        model_rows.append(f"  {model:<7} {displayed[0]:>12} {displayed[1]:>14}  {result}")
+
+    print(
+        f"\nFocused native accuracy    {checked} checked, {passed} passed, "
+        f"{checked - passed} failed"
+    )
+    print(f"  Require Δχ² < {tolerance:g} against both grids at each focused point.")
+    for line in grid_lines:
+        print(line)
+    print(f"  Largest Δχ² over focused points: {', '.join(model_counts)}")
+    print(f"  {'Model':<7} {'vs reference':>12} {'vs finer grid':>14}  Result")
+    for row in model_rows:
+        print(row)
+    print("  Selected MCMC setting")
+    for key in keys:
+        index = NATIVE_KEYS.index(key)
+        print(f"    {key:<26} {float(selected_setting[index]):g}")
+
+
 def select_focused_native_setting(
     u,  # survey test inputs and compiled interface
     label,  # probe label of the record names, for example "shear"
@@ -7223,11 +7589,21 @@ def _choose_focused_native(
             + _native_setting_text(setting=candidates[chosen]))
     record = output / f"focused_native_selection_{label}.txt"
     record.write_text("\n".join(lines) + "\n")
-    print("\n".join(lines), flush=True)
+    if os.environ.get("COCOA_TEST_RUN"):
+        print("\n".join(lines), flush=True)
     if chosen is None:
         raise RuntimeError(
             f"{label}: no candidate passes at every focused point (record "
             f"{record}); add stricter candidates.")
+
+    _print_focused_native_summary(
+        label=label,
+        selected_setting=candidates[chosen],
+        reference_setting=reference_setting,
+        finer_setting=finer_setting,
+        scores=scored[chosen],
+        tolerance=tolerance,
+    )
 
     # per family: the per-point scores of the selected setting, in the
     # layout of check_focused_native_accuracy (the README links them)

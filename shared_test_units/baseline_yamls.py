@@ -698,23 +698,34 @@ def check_baseline_yamls(
       u = the project's cocoa_test_utils module.
 
     Returns:
-      a list of text lines, empty when every copy passes.
+      one text line per failed copy, empty when every copy passes.
     """
     from cobaya.yaml import yaml_load_file
 
     project_dir = os.path.dirname(u.TESTS_DIR)
     problems = []
     for relative in u.BASELINE_YAMLS:
+        reasons = []
         path = baseline_path(
             u=u,
             relative=relative,
         )
         if not os.path.isfile(path):
-            problems.append(f"{path} is missing; the baseline yamls are "
-                            "committed (generate_frozen_reference.py "
-                            "--write-baseline-yamls created the first ones)")
+            problems.append(f"{relative}: baseline YAML is missing; commit its copy "
+                            "under tests/baseline_yamls/")
             continue
-        loaded = yaml_load_file(path)
+        try:
+            loaded = yaml_load_file(path)
+        except Exception as error:
+            detail = str(error).replace("\n", " ")
+            problems.append(f"{relative}: invalid baseline YAML ({detail}); "
+                            "correct its syntax")
+            continue
+        if not isinstance(loaded, dict):
+            kind = type(loaded).__name__
+            problems.append(f"{relative}: baseline YAML contains {kind}, expected a "
+                            "mapping; correct its contents")
+            continue
         for name in loaded.get("likelihood") or {}:
             declared = _class_options(
                 project_dir=project_dir,
@@ -725,19 +736,26 @@ def check_baseline_yamls(
             block = loaded["likelihood"][name] or {}
             for key in declared:
                 if key not in block:
-                    problems.append(f"{relative}: likelihood {name} leaves {key} "
-                                    "to the class yaml")
+                    reasons.append(f"Missing explicit likelihood setting: {key} "
+                                   f"({name}); add it to the baseline YAML")
         theory = loaded.get("theory") or {}
         if "camb" in theory:
             arguments = (theory["camb"] or {}).get("extra_args") or {}
             for key in REQUIRED_CAMB_KEYS:
                 if key not in arguments:
-                    problems.append(f"{relative}: CAMB extra_args lack {key}")
-            if "mead2020" != arguments.get("halofit_version"):
-                problems.append(f"{relative}: halofit_version is not mead2020")
+                    reasons.append(f"Missing explicit CAMB setting: {key}; "
+                                   "add it to extra_args")
+            if ("halofit_version" in arguments
+                    and "mead2020" != arguments["halofit_version"]):
+                reasons.append(f"CAMB halofit_version = "
+                               f"{arguments['halofit_version']!r}, expected 'mead2020'; "
+                               "set it in extra_args")
             for key in ("nnu", "standard_neutrino_neff"):
-                if 3.046 != arguments.get(key):
-                    problems.append(f"{relative}: {key} is not 3.046")
+                if key in arguments and 3.046 != arguments[key]:
+                    reasons.append(f"CAMB {key} = {arguments[key]!r}, expected 3.046; "
+                                   "set it in extra_args")
+        if reasons:
+            problems.append(f"{relative}: " + "; ".join(reasons))
     return problems
 
 
@@ -826,8 +844,16 @@ def report_differences(
             print(f"baseline report: {relative} skipped (a file is missing)",
                   flush=True)
             continue
-        example = _resolved(info=yaml_load_file(source))
-        baseline = _resolved(info=yaml_load_file(path))
+        try:
+            example_info = yaml_load_file(source)
+            baseline_info = yaml_load_file(path)
+        except Exception as error:
+            detail = str(error).replace("\n", " ")
+            print(f"baseline report: {relative} skipped (invalid YAML: {detail})",
+                  flush=True)
+            continue
+        example = _resolved(info=example_info)
+        baseline = _resolved(info=baseline_info)
         differences = _setting_differences(
             example=example,
             baseline=baseline,
@@ -935,13 +961,14 @@ def baseline_main(
     status = 0
     if args.check_baseline_yamls:
         problems = check_baseline_yamls(u=u)
+        failed = len(problems)
+        passed = len(u.BASELINE_YAMLS) - failed
+        print(f"Baseline YAMLs    {len(u.BASELINE_YAMLS)} checked, "
+              f"{passed} passed, {failed} failed", flush=True)
         for line in problems:
-            print("PROBLEM " + line, flush=True)
+            print("FAIL  " + line, flush=True)
         if problems:
             status = 1
-        else:
-            print(f"baseline yamls: {len(u.BASELINE_YAMLS)} checked, no problem",
-                  flush=True)
     report_differences(
         u=u,
         output=args.report_output,

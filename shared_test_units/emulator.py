@@ -3003,6 +3003,15 @@ def _run_fisher_stage(
                 noise_reference = output/"fisher"
             else:
                 noise_reference = output/"fisher"/"default_accuracy"
+        if 0 == run.rank and single_step and baseline_stage:
+            record = _fisher_stage_record(model=model, name=run.likelihood_name)
+            boost, level, radial, camb, spacing = record[3]
+            print("    1. Calculate the full Fisher matrix at Default accuracy")
+            print(f"       CosmoLike  accuracyboost={boost:g}, integration_accuracy={level}")
+            if "" != radial:
+                print(f"                  nonlimber_accuracyboost={radial:g}")
+            print(f"       CAMB       AccuracyBoost={camb:g}, k_per_logint={spacing}",
+                  flush=True)
         with _fisher_derivative_mode(
             likelihood=likelihood,
             project=run.project,

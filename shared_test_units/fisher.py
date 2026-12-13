@@ -1796,6 +1796,34 @@ def _save_fisher_archive(
     )
 
 
+def _print_default_foms(
+    matrix,  # full Fisher matrix at the baseline setting
+    names,  # parameter order of the matrix
+    targets,  # pairs and retained indices from _fom_targets
+):
+    """Report the absolute figures of merit before estimating changes in them."""
+    import numpy as np
+    from cosmolike_notebook_utils import fisher as cf
+
+    labels = {
+        "w0_wa": "w₀ and wₐ",
+        "As_Om_w0wa": "10⁹ Aₛ and Ωₘ, varying w₀ and wₐ",
+        "As_Om_lcdm": "10⁹ Aₛ and Ωₘ, fixed ΛCDM",
+        "As_Om": "10⁹ Aₛ and Ωₘ",
+    }
+    print("       Figures of merit (FoMs) at Default")
+    for label, target in targets.items():
+        kept = target["kept"]
+        # Fixing dark energy removes its rows and columns before inversion.
+        value = cf.figure_of_merit(
+            fisher=matrix[np.ix_(kept, kept)],
+            names=[names[index] for index in kept],
+            pair=target["pair"],
+        )
+        pair = labels.get(label, " and ".join(target["pair"]))
+        print(f"       {pair:<38} {value:>12.4g}", flush=True)
+
+
 def _write_fisher_noise_records(
     output,  # Fisher directory holding the fisher.npz just written
     names,  # differentiated parameter names
@@ -1835,6 +1863,15 @@ def _write_fisher_noise_records(
         reference=baseline,
         single_step=single_step,
     )
+    if single_step and baseline is None:
+        _print_default_foms(
+            matrix=record["fisher"],
+            names=names,
+            targets=screen["targets"],
+        )
+        print("\n    2. Check FoM stability as numerical accuracy increases")
+        print("       Estimate changes by refining the most sensitive derivatives.",
+              flush=True)
     for suffix in suffixes:
         score = screen[suffix]
         np.savetxt(
@@ -2007,8 +2044,15 @@ def _fom_targets(
         if fiducial[name] != _DARK_ENERGY_LCDM[name]
     }
     if off:
-        return targets, (f"No As_Om_lcdm target: the fiducial {off} is not w0 = -1, wa = 0; "
-                         "run the LCDM configuration separately.")
+        w0 = fiducial[dark_pair[0]]
+        wa = fiducial[dark_pair[1]]
+        if "w0pwa" == dark_pair[1]:
+            wa -= w0
+        return targets, (
+            "Skipped the ΛCDM constraint on primordial amplitude and matter density. "
+            f"Fixing dark energy here keeps w₀ = {w0:g}, wₐ = {wa:g}. "
+            "ΛCDM needs a Fisher matrix computed at w₀ = −1, wₐ = 0."
+        )
     kept = [index for index, name in enumerate(names) if name not in dark]
     targets.append((
         "As_Om_lcdm",
@@ -2208,6 +2252,54 @@ def _read_fom_target_shifts(directory):
     return {"targets": targets, "note": note}
 
 
+def _print_fom_ladder(
+    stage_rows,  # settings and the numerical controls actually used
+    stage_labels,  # printed name of each setting
+    changes,  # absolute fractional FoM changes from the preceding row, by setting
+    tolerance,  # fractional change required for convergence
+    selected_index,  # first qualifying refinement, or None
+    selected_change,  # largest change from that row to any stricter row
+    failure_count,  # failed targets in the final comparison
+    note,  # reason for a missing target, or a description of declared pairs
+):
+    """Show the two comparisons used to test convergence and select a setting."""
+    import numpy as np
+
+    checked = len(changes[-1])
+    counts = (f"{checked} checked, {checked - failure_count} passed, "
+              f"{failure_count} failed")
+    if note.startswith("Skipped the ΛCDM"):
+        counts += ", 1 skipped"
+    print(f"       FoM convergence    {counts}", flush=True)
+    print(f"       Select the first row after Default with changes below {tolerance:.2%}")
+    print("       relative to that row at all stricter settings.")
+    print()
+    print("      Setting         CosmoLike               CAMB             Max |ΔFoM|")
+    print("                  boost  level  radial    boost  k_per_logint  vs previous")
+    for index, row in enumerate(stage_rows):
+        stage, controls, _, _ = row
+        boost, level, radial, camb, spacing = controls
+        name = stage_labels.get(stage, stage)
+        if "" != radial:
+            radial = f"{radial:g}"
+        value = "—"
+        if index:
+            if changes[index] and np.isfinite(changes[index]).all():
+                value = f"{100 * max(changes[index]):.4g}%"
+            else:
+                value = "invalid"
+        print(f"      {name:<11} {boost:>5g} {level:>6g} {radial:>7} "
+              f"{camb:>8g} {spacing:>13g} {value:>12}")
+
+    if selected_index is None:
+        print("      No refinement met the convergence requirement.", flush=True)
+    else:
+        stage = stage_rows[selected_index][0]
+        name = stage_labels.get(stage, stage)
+        print(f"      Selected {name}. Largest change vs stricter rows: "
+              f"{100 * selected_change:.4g}%.", flush=True)
+
+
 def _fom_accuracy_table(
     stage_rows,  # list of (stage, controls, shifts, settings file)
     stage_labels,  # {stage: printed name of the setting}
@@ -2290,6 +2382,8 @@ def _fom_accuracy_table(
         ),
     )
     failed = 0
+    changes = [[] for _ in stage_rows]
+    failure_count = 0
     # ratios[i] = the estimated FoM ratio of every target at setting i
     ratios = [[] for _ in stage_rows]
     for label, (pair, _) in first["targets"].items():
@@ -2344,11 +2438,14 @@ def _fom_accuracy_table(
             valid &= bool(np.isfinite(ratio) and 0. < ratio)
             change = ratio / previous - 1. if 0. < previous else np.nan
             ratios[index].append(ratio)
+            changes[index].append(abs(change))
             verdict = "-"
             if index == len(stage_rows) - 1:
                 passed = valid and bool(np.isfinite(change)) and abs(change) < tolerance
                 verdict = "passed" if passed else "failed"
                 failed |= int(not passed)
+                if not passed:
+                    failure_count += 1
                 before = stage_labels.get(
                     stage_rows[index - 1][0],
                     stage_rows[index - 1][0],
@@ -2384,6 +2481,8 @@ def _fom_accuracy_table(
     # setting, not step by step). The last setting has no setting above it
     # to confirm it, so it is never selected.
     selected = "none"
+    selected_index = None
+    selected_change = None
     for index in range(1, len(stage_rows) - 1):
         later = []
         for row in ratios[index + 1:]:
@@ -2393,6 +2492,8 @@ def _fom_accuracy_table(
         if all(np.isfinite(change) and abs(change) < tolerance for change in later):
             stage = stage_rows[index][0]
             selected = f"{stage_labels.get(stage, stage)} ({stage})"
+            selected_index = index
+            selected_change = max((abs(value) for value in later), default=0.)
             break
     ordinary = stage_labels.get(stage_rows[0][0], stage_rows[0][0])
     text = (
@@ -2401,10 +2502,27 @@ def _fom_accuracy_table(
         f"than {tolerance} in every estimated FoM"
     )
     lines.insert(header_at, "# " + text)
-    print(text, flush=True)
+    _print_fom_ladder(
+        stage_rows=stage_rows,
+        stage_labels=stage_labels,
+        changes=changes,
+        tolerance=tolerance,
+        selected_index=selected_index,
+        selected_change=selected_change,
+        failure_count=failure_count,
+        note=first["note"],
+    )
     if first["note"]:
-        print(first["note"], flush=True)
-    if mcmc is not None and mcmc["note"]:
+        from textwrap import fill
+
+        message = fill(
+            text=first["note"],
+            width=80,
+            initial_indent="      ",
+            subsequent_indent="        ",
+        )
+        print(message, flush=True)
+    if mcmc is not None and mcmc["note"] and mcmc["note"] != first["note"]:
         print(mcmc["note"], flush=True)
     return "\n".join(lines) + "\n", failed
 

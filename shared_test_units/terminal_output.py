@@ -1,0 +1,664 @@
+"""Print short step reports after tee has saved the full command output."""
+
+import os
+import re
+import sys
+
+
+TITLES = {
+    "baseline_yamls": "Baseline YAMLs",
+    "unit_tests": "Unit tests",
+    "w0wa_replay_shear": "w0wa shear point reproducibility",
+    "w0wa_replay_3x2pt": "w0wa 3×2pt point reproducibility",
+    "fisher_summary_tatt_shear": "Cosmic shear Fisher forecast with TATT",
+    "fisher_summary_tatt_3x2pt": "3×2pt Fisher forecast with TATT",
+    "fisher_summary_nmodels": "3×2pt Fisher forecast for the N-models check",
+    "fisher_summary_emulator_shear": "Cosmic shear — CAMB forecast for selecting emulator test points",
+    "fisher_summary_emulator_3x2pt": "3×2pt — CAMB forecast for selecting emulator test points",
+    "focused_draws": "Draw focused points for the emulator and N-models checks",
+    "nmodels_replay": "Verify the saved N-models draws",
+    "integration_draws": "Draw focused points for the native integration checks",
+    "nonlimber_focused": "Check non-Limber accuracy at focused points",
+    "nonlimber_default": "Apply non-Limber settings for this run",
+    "nonlimber_scan": "Check non-Limber accuracy at broad and held points",
+    "bias_windows": "Compute the clustering windows with FKEM and SVD",
+    "bias_preflight": "Check the inputs for the quadratic bias comparison",
+    "bias_steps": "Check derivatives of the quadratic bias parameters",
+    "bias_fisher": "Compute the Fisher matrix for the bias study",
+    "bias_contours": "Draw the Fisher contours for the bias study",
+    "nonlimber_boost_focused": "Select the MCMC non-Limber radial resolution",
+    "nonlimber_boost_broad": "Select the postprocessing non-Limber radial resolution",
+    "nonlimber_boost_default": "Apply the radial resolution to this run’s YAMLs",
+    "bias_compare": "Compare FKEM and SVD with quadratic galaxy bias",
+    "bias_radial": "Double the radial resolution for FKEM and SVD",
+    "cost_dry_run": "Check the inputs for the accuracy and timing comparison",
+    "cost_base": "Time the MCMC and postprocessing settings",
+    "cost_refined": "Check whether increasing the reference resolution changes Δχ²",
+    "cost_plot": "Plot prediction accuracy and time per evaluation",
+    "cost_install": "Collect the accuracy and timing results",
+    "cost_table": "Compare the MCMC and postprocessing predictions",
+    "bias_install": "Update the bias results for this run",
+    "grid_install": "Collect the grid accuracy results",
+    "grid_plot": "Plot the grid accuracy results",
+    "nonlimber_limber_focused": "Test the Limber approximation at focused points",
+    "nonlimber_limber_broad": "Test the Limber approximation at broad and held points",
+    "nonlimber_joint": "Check non-Limber and integration settings together",
+    "nmodels_frozen_broad": "Compute the 50 broad and held reference vectors",
+    "nmodels_frozen": "Compute the 25 focused reference vectors",
+    "nmodels": "Compare all 75 model predictions with their references",
+    "integration_scan": "Select integration settings for postprocessing",
+    "fiducial_pytest": "Check the fiducial predictions",
+    "w0wa_preflight": "Check cache and thread consistency for both w0wa probes",
+    "bias_points": "Draw 25 broad and 25 focused points for the bias study",
+    "integration_focused_shear": "Select cosmic shear integration settings",
+    "integration_focused_3x2pt": "Select 3×2pt integration settings",
+    "fom_shear": "Check Fisher convergence for cosmic shear",
+    "fom_3x2pt": "Check Fisher convergence for 3×2pt",
+}
+
+
+def highlight(
+    text,  # label to display
+    color="34",  # blue, as in setup_cocoa.sh
+):
+    """Use color on an interactive terminal. Keep redirected output plain."""
+    if sys.stdout.isatty() and not os.getenv("NO_COLOR") and "dumb" != os.getenv("TERM"):
+        return f"\033[1;{color}m{text}\033[0m"
+    return text
+
+
+def display_paths(text):
+    """Use a copyable ROOTDIR prefix for project paths in terminal output."""
+    root = os.getenv("ROOTDIR")
+    if not root:
+        return text
+    root = root.rstrip("/")
+    if not os.path.isabs(root):
+        return text
+    absolute = rf"(?<![\w/]){re.escape(root)}(?=/projects/)"
+    displayed = re.sub(absolute, "${ROOTDIR}", text)
+    relative = r"(?<![\w/.$-])(?:\./)?projects/(?=[^/\s])"
+    return re.sub(relative, "${ROOTDIR}/projects/", displayed)
+
+
+def highlight_counts(text):
+    """Color successful and failed counts without changing the numbers."""
+    text = re.sub(r"\b\d+ passed", lambda m: highlight(m[0], "32"), text)
+    return re.sub(r"\b[1-9]\d* failed", lambda m: highlight(m[0], "31"), text)
+
+
+def show_initial_checks(
+    name,  # step name in the driver
+    lines,  # complete step output, already saved by tee
+):
+    """Present the counts and explain what was checked. Keep errors visible."""
+    import time
+
+    start = time.monotonic()
+    title = TITLES[name]
+    counts = None
+    details = []
+    purpose = []
+    duration = None
+    for raw in lines:
+        line = raw.rstrip("\n").replace("\033[0m", "")
+        if not line or re.fullmatch(r"\[[^]]+\] Rank \d+ bound to (package|socket)\[.+\]", line):
+            continue
+        if "baseline_yamls" == name:
+            if line.startswith("Baseline YAMLs    "):
+                counts = line.split("    ", 1)[1]
+                purpose = [
+                    "Verify that the baseline YAMLs explicitly specify",
+                    "- CosmoLike accuracy boosts, integration levels and grid refinements",
+                    "- Non-Limber controls, multipole and wavenumber limits",
+                    "- CAMB AccuracyBoost, k_per_logint, kmax, HMCode2020 and N_eff = 3.046",
+                ]
+                continue
+            if line.startswith("baseline report: "):
+                if line.endswith((" runs the baseline settings", " 0 setting(s) differ")):
+                    continue
+        elif "unit_tests" == name:
+            if re.fullmatch(r"[.sFE]+ +\[\s*\d+%\]", line):
+                continue
+            summary = re.fullmatch(r"(.+) in ([\d.]+)s(?: \([\d:]+\))?", line)
+            if summary:
+                results = re.findall(r"(\d+) (passed|failed|errors?|skipped)\b", summary[1])
+                if results:
+                    totals = {status: int(n) for n, status in results}
+                    passed = totals.get("passed", 0)
+                    failed = totals.get("failed", 0) + totals.get("errors", totals.get("error", 0))
+                    counts = f"{passed+failed} checked, {passed} passed, {failed} failed"
+                    if "skipped" in totals:
+                        counts += f", {totals['skipped']} skipped"
+                    duration = summary[2]
+                    purpose = [
+                        "Verify the algorithms for",
+                        "- Drawing points within the priors and the Fisher forecast region",
+                        "- Reusing high-accuracy predictions when the inputs match",
+                        "- Recomputing predictions when saved results are invalid",
+                        "- Isolating the one-thread w0wa comparison from the race checks",
+                    ]
+                    continue
+        else:
+            drawn = re.fullmatch(
+                r"[\w×]+: reproduced (\d+) Fisher-region and (\d+) broad-prior points",
+                line,
+            )
+            if drawn:
+                total = int(drawn[1]) + int(drawn[2])
+                counts = f"{total} checked, {total} passed, 0 failed"
+                purpose = [
+                    "Regenerate points from the original seeds and compare the saved coordinates.",
+                    f"- {drawn[1]} points inside the Fisher forecast region",
+                    f"- {drawn[2]} points across the broad prior",
+                ]
+                continue
+        details.append(display_paths(line))
+    if duration is None:
+        duration = f"{time.monotonic() - start:.2f}"
+    if counts is None:
+        print(highlight(f"  {title}"))
+    else:
+        counts = highlight_counts(counts)
+        print(f"  {highlight(title.ljust(36))}{counts} in {duration} s")
+        for description in purpose:
+            print("    " + description)
+    for line in details:
+        if line.startswith(("FAIL ", "FAILED ", "ERROR ")):
+            line = highlight(line, "31")
+        elif "warning" in line.lower():
+            line = highlight(line, "33")
+        print("    " + line)
+
+
+def show_selection(line):
+    """Show one setting per line when a scan reports its choice."""
+    selection = re.fullmatch(r"# selected (MCMC|postprocessing) setting: (.+)", line)
+    if not selection:
+        return False
+    if selection[2].startswith(("none", "(")):
+        print("      " + line[2:])
+        return True
+    print(highlight(f"      Selected {selection[1]} setting"))
+    for field in selection[2].split(", "):
+        key, _, value = field.partition(" ")
+        print(f"        {key:<26} {value}")
+    return True
+
+
+def nonlimber_result(
+    line,  # one line of the non-Limber record
+    sample,  # point category of the scan
+):
+    """Label the two comparisons separately. The scan keeps the unrounded values."""
+    example = re.fullmatch(
+        r"# Lambda-CDM example setting: maximum delta chi2 (\S+) "
+        r"over the (\d+) (\w+) points against cap (\d+) with both exits off", line,
+    )
+    if example:
+        print(f"      Non-Limber accuracy over {example[2]} {sample}")
+        print(f"        {'Comparison':<40} {'Max Δχ²':>10} {'Median Δχ²':>12}")
+        name = f"ΛCDM example vs ℓ_max = {example[4]}"
+        print(f"        {name:<40} {float(example[1]):>10.2g} {'—':>12}")
+        return
+    stability = re.fullmatch(
+        r"# reference stability: cap (\d+) against the reference cap (\d+) "
+        r"\(both exits off\): maximum delta chi2 (\S+) over the (\d+) points, "
+        r"median (\S+)", line,
+    )
+    if stability:
+        name = f"Reference stability, ℓ_max {stability[1]} vs {stability[2]}"
+        print(f"        {name:<40} {float(stability[3]):>10.2g} "
+              f"{float(stability[5]):>12.2g}")
+        print("      Both early exits are off for the reference calculations.")
+        return
+    if line.startswith(("# selected ", "# Lambda-CDM example setting:",
+                        "# reference stability: cap")):
+        print("      " + line[2:].replace("cap ", "ℓ_max "))
+
+
+def scan_lines(
+    lines,  # combined MPI output, already copied to the step log
+    interval=30.,  # seconds between progress updates
+):
+    """Yield scan results and warnings while reporting completed trials.
+
+    Read the pipe on a separate thread so a long trial still gets an
+    elapsed-time update. Only the main thread writes to the terminal.
+    """
+    import queue
+    import threading
+    import time
+
+    messages = queue.Queue()
+
+    def read_lines():
+        """End the stream even when reading from the launcher fails."""
+        try:
+            for line in lines:
+                messages.put(line)
+        except Exception as error:
+            messages.put(error)
+        finally:
+            messages.put(None)
+
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
+    start = time.monotonic()
+    deadline = start + interval
+    started = set()
+    finished = set()
+    parts = {}
+    total = 0
+    terminal = sys.stdout.isatty() and "dumb" != os.getenv("TERM")
+    live = False
+    complete = False
+    held = 0
+
+    while True:
+        now = time.monotonic()
+        if not complete and now >= deadline:
+            active = len(started - finished)
+            if total:
+                status = (f"{len(finished)}/{total} trials complete "
+                          f"({len(finished) / total:.0%}) · {active} in progress")
+            else:
+                status = "Preparing broad points and reference predictions"
+            text = f"      {status} · elapsed {now - start:.0f} s"
+            if terminal:
+                print("\r" + text.ljust(76), end="", flush=True)
+                live = True
+            else:
+                print(text, flush=True)
+            deadline = now + interval
+
+        timeout = None if complete else max(0., deadline - time.monotonic())
+        try:
+            raw = messages.get(timeout=timeout)
+        except queue.Empty:
+            continue
+        if raw is None or isinstance(raw, Exception):
+            if live:
+                print()
+            if isinstance(raw, Exception):
+                raise raw
+            break
+
+        line = raw.strip()
+        event = re.fullmatch(r"NATIVE_(START|FINISH) (\d+) (\d+)(?: (\d+) (\d+))?", line)
+        if event:
+            task = int(event[2])
+            total = int(event[3])
+            started.add(task)
+            if "FINISH" == event[1]:
+                # Each distinct offset counts once, even if a helper finishes first.
+                parts.setdefault(task, set()).add(int(event[4] or 0))
+                if len(parts[task]) == int(event[5] or 1):
+                    finished.add(task)
+            if not complete and total == len(finished):
+                complete = True
+                if live:
+                    print("\r" + " " * 76 + "\r", end="")
+                    live = False
+                elapsed = time.monotonic() - start
+                print(f"      {total}/{total} trials complete in {elapsed:.0f} s",
+                      flush=True)
+            continue
+        if line.startswith("NATIVE_PLAN "):
+            _, points, count, *families = line.split()
+            total = int(count)
+            sample = f"{points} broad points"
+            if held:
+                sample = f"{int(points) - held} broad points and {held} held draws"
+            print(f"      {sample} per model · {len(families)} models · {total} trials")
+            print("      A trial checks one integration setting for one model.", flush=True)
+            continue
+
+        if line.startswith("seed ") and "held True" in line:
+            held += 1
+        # Preserve diagnostics while keeping the individual settings,
+        # timings and points in the log.
+        if not re.search(r"\b(warning|error|failed|failure|traceback|exception)\b", line, re.I):
+            if line.startswith(("Native integration points", "broad row ", "seed ",
+                                "candidate, largest", "selection order,",
+                                "MCMC floor of the postprocessing choice:",
+                                "Postprocessing setting {", "likelihood/",
+                                "Example YAML overrides", "Report numerical errors")):
+                continue
+            if (": building the model at " in line or "s for trial)" in line
+                    or ": reference store:" in line or ": stored vectors " in line
+                    or " reference refinement: largest eligible" in line):
+                continue
+            if re.match(r"^\(\d+, [\d., ]+\)\s", line):
+                continue
+        if raw.strip() and live:
+            print("\r" + " " * 76 + "\r", end="")
+            live = False
+        yield raw
+
+
+_SUMMARY = re.compile(r"((?:\d+ [a-z]+(?:, )?)+|no tests ran) in (\d+(?:\.\d+)?)s")
+_COUNT = re.compile(r"(\d+) ([a-z]+)")
+_PROGRESS = re.compile(r"(?:[.\s]|\[\s*100%\s*\])*")
+
+
+def nmodels_lines(lines, ranks):
+    """Yield ordinary output and one verdict when every rank agrees."""
+    summaries = []
+    for line in lines:
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", line).strip("\r\n")
+        clean = re.sub(r"^(?:[.\s]|\[\s*100%\s*\])+", "", plain)
+        match = _SUMMARY.fullmatch(clean)
+        if match:
+            counts = dict((name, int(count)) for count, name in _COUNT.findall(match[1]))
+            summaries.append((counts, float(match[2]), clean))
+        elif not _PROGRESS.fullmatch(plain):
+            yield line
+    if not summaries:
+        yield "WARNING  No pytest summary received. See the step log.\n"
+        return
+    outcomes = {tuple(sorted(counts.items())) for counts, _, _ in summaries}
+    allowed = {"passed", "failed", "error", "errors", "deselected", "warning", "warnings"}
+    if (len(outcomes) != 1 or not set(summaries[0][0]) <= allowed
+            or not summaries[0][0] or len(summaries) != ranks):
+        yield "WARNING  Incomplete or inconsistent MPI test summaries. See the step log.\n"
+        for summary in dict.fromkeys(row[2] for row in summaries):
+            yield summary + "\n"
+        return
+    counts = summaries[0][0]
+    passed = counts.get("passed", 0)
+    failed = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
+    duration = max(row[1] for row in summaries)
+    yield f"      {passed + failed} checked, {passed} passed, {failed} failed in {duration:g} s"
+    warnings = counts.get("warning", 0) + counts.get("warnings", 0)
+    if warnings:
+        yield f"pytest: {warnings} warning(s); see full log\n"
+
+
+def cost_lines(name, lines):
+    """Show the measured costs once. The log contains the full configuration grid."""
+    for raw in lines:
+        line = raw.strip()
+        if re.search(r"\b(?:warn(?:ing)?|fail(?:ed|ure)?|fatal|critical|exception|error|"
+                     r"unverified|invalid|unstable|missing|aborted)\b|Traceback|Error[:(]",
+                     line, re.I):
+            yield raw
+            continue
+        if name == "cost_dry_run":
+            point = re.search(r"--cost-point \w+ is seed (\d+) \(([^,]+), MCMC delta chi2 (\S+)", line)
+            if point:
+                yield (f"      Seed {point[1]} ({point[2]}) had MCMC Δχ² = {point[3]} "
+                       "in the N-models check.")
+        elif name == "cost_base":
+            measured = re.fullmatch(
+                r"(ordinary|native L[^+]+|reference): delta chi2 = ([^;]+); "
+                r"CAMB \+ CosmoLike (\S+) s, CosmoLike (\S+) s", line)
+            if measured:
+                label = measured[1]
+                if label == "ordinary":
+                    label = "MCMC"
+                    yield "      Setting                 Δχ²     Full [s]  CosmoLike [s]"
+                elif label.startswith("native"):
+                    label = "Postprocessing"
+                yield (f"      {label:<20} {float(measured[2]):>6.3g}"
+                       f"{measured[3]:>13}{measured[4]:>15}")
+            elif line.startswith("Fastest qualifying model:"):
+                yield "      " + line
+        elif name == "cost_refined":
+            match = re.match(r"Reference local×(\S+) stability Δχ²=([^;]+); finer local×(\S+)", line)
+            if match:
+                yield (f"      Reference predictions at ×{match[1]} vs ×{match[3]} "
+                       f"integration nodes: Δχ² = {float(match[2]):.3g}")
+            if "discordant=" in line and not line.endswith("discordant=[]"):
+                yield "      WARNING  " + line
+        elif name == "cost_table" and line.startswith((
+                "| Configuration |", "| --- |", "| MCMC settings |",
+                "| postprocessing integration setting |", "| reference (")):
+            yield "      " + line
+
+
+def worker_errors(lines):
+    """Interleaved tracebacks belong in the log. Report each distinct cause once."""
+    seen = set()
+    traceback = False
+    for raw in lines:
+        line = raw.replace("\033[0m", "").strip()
+        if line.endswith("Traceback (most recent call last):"):
+            traceback = True
+            continue
+        if traceback:
+            if (raw.startswith(("  ", "\t"))
+                    and not re.search(r"\b(warn(?:ing)?|error|fatal|critical)\b", line, re.I)):
+                continue
+            if re.match(r"^[\w.]+(?:Error|Exception|Interrupt)(?::|$)", line):
+                if line in seen:
+                    continue
+                if "returned non-zero exit status" in line and seen:
+                    continue
+                seen.add(line)
+                yield "      FAIL  " + line
+                continue
+        yield raw
+
+
+def show_step(
+    stage,  # stage number
+    name,  # step name in progress.txt
+    ranks,  # rank count of the computation
+    lines,  # step output from tee
+):
+    """Show decisions and diagnostics. The log retains every input line."""
+    if name in ("baseline_yamls", "unit_tests", "w0wa_replay_shear", "w0wa_replay_3x2pt"):
+        show_initial_checks(name=name, lines=lines)
+        return
+    title = TITLES.get(name, name.replace("_", " ").capitalize())
+    title = title.replace("3x2pt", "3×2pt").replace("W0wa", "w0wa")
+    if 1 < ranks:
+        title += f"  ·  {ranks} MPI ranks"
+    print(highlight(f"  [{stage}] {title}"))
+    fisher = name.startswith(("fisher_summary_", "fom_"))
+    nonlimber = name in ("nonlimber_focused", "nonlimber_scan")
+    if nonlimber:
+        print("      Non-Limber ℓ_max limits how far the exact calculation runs.")
+        print("      Tighter tolerances delay the switch to Limber. Zero disables early exit.")
+    if name == "bias_compare":
+        print("      Compare clustering predictions at 25 focused and 25 broad points.")
+    if name == "bias_radial":
+        print("      Recheck the largest FKEM–SVD16 difference in each sample.")
+    if name.startswith(("nonlimber_boost_focused", "nonlimber_boost_broad")):
+        print("      Increase radial sampling with the early-exit tolerances held fixed.")
+    if name == "w0wa_preflight":
+        print("      Repeat a focused point, change parameters, then return to it.")
+        print("      Compare the predictions using one and multiple OpenMP threads.")
+    if name == "nmodels":
+        print("      Compare 50 broad and held draws and 25 focused draws.")
+        lines = nmodels_lines(lines, ranks)
+    if name.startswith("cost_"):
+        lines = cost_lines(name, lines)
+    if name.startswith("w0wa_"):
+        lines = worker_errors(lines)
+    sample = "focused points" if "focused" in name else "broad and held points"
+    if "integration_scan" == name:
+        lines = scan_lines(lines=lines)
+    seen = set()
+    for raw in lines:
+        line = raw.rstrip("\n").replace("\033[0m", "")
+        if not line or re.fullmatch(r"baseline report: .+ runs the baseline settings", line):
+            continue
+        if re.fullmatch(r"\[[^]]+\] Rank \d+ bound to (package|socket)\[.+\]", line):
+            continue
+        if re.fullmatch(r"  rank \d+: point \d+/\d+ (?:\([\d.]+ s\)|done)", line):
+            continue
+        if line.startswith(("# time: ", "baseline report: 0 setting", "MPI work for ")):
+            continue
+        if "bias_points" == name and line.startswith("  broad slot "):
+            continue
+        if re.search(r"\d+ checked, \d+ passed, \d+ failed", line):
+            print(highlight_counts(line))
+            continue
+        # The grid table describes a numerical error. It is saved in the
+        # step log, along with all the other measurements for this grid.
+        if name.startswith("grid_") and line.startswith("|") and "| finer reference:" in line:
+            continue
+        if re.search(r"\b(warn(?:ing)?|error|fail(?:ed|ure)?|fatal|critical|traceback|exception)\b",
+                     line, re.I):
+            color = "33" if re.search(r"\bwarn(?:ing)?\b", line, re.I) else "31"
+            print(highlight(display_paths(line), color))
+            continue
+        if line.lstrip().lower().startswith(("installed ", "wrote ", "saved ", "pinned ",
+                                            "kept ", "published ", "record written: ",
+                                            "records written: ", "figure written: ")):
+            continue
+        if re.fullmatch(r"manifest: \d+ files pinned", line):
+            continue
+        if name.startswith("bias_"):
+            if line == "Removed no burn in" or re.fullmatch(r"\d+/\d+ \S+: [\d.]+ s", line):
+                continue
+            if line.startswith("Native FKEM/SVD caps, SVD switch and rank:"):
+                continue
+            if re.match(r"^(BEGIN |END )?(?:fkem|svd\d+)(?:_\w+)? (?:point |fiducial)", line):
+                continue
+            if "C_gg_lowrank_decomp_work:" in line and "entries clamped to" in line:
+                continue
+        if name == "integration_scan" and re.fullmatch(
+                r"(?:ok|OK|-{5,}|Ran 1 test in [\d.]+s)", line.strip()):
+            continue
+        if name.startswith(("grid_", "nonlimber_")):
+            if line.startswith("plan: "):
+                plan = re.search(r"(focused|broad) sample, (\d+) points", line)
+                if "plan" not in seen:
+                    seen.add("plan")
+                    if plan:
+                        group = plan[1]
+                        if name in ("nonlimber_limber_broad", "nonlimber_boost_broad"):
+                            group = "broad and held"
+                        print(f"      Checking {plan[2]} {group} points")
+                    elif name == "nonlimber_joint":
+                        print("      Checking 50 broad and held points and 3 boundary points")
+                continue
+            if line.startswith(("likelihood: ", "baseline likelihood: ", "CAMB: ",
+                                "the example ships ", "reference store, ",
+                                "early-exit tolerances in use ")):
+                continue
+            if name == "nonlimber_joint":
+                if re.match(r"^  \w+: \{'level': ", line):
+                    continue
+                if line.startswith("| joint |"):
+                    _, _, broad, boundary, _ = line.split("|")
+                    print("      Largest Δχ² (row) comparing both settings together")
+                    print(f"        Broad and held   {broad.split('/')[0].strip()}")
+                    print(f"        Boundary         {boundary.strip()}")
+                    continue
+            if show_selection(line):
+                continue
+            if line.startswith("CHANGED: "):
+                print("      Updated " + line[9:].split("; replaced record:")[0])
+                continue
+            if line.startswith("NLA null check ") and "identical vectors bit for bit" in line:
+                print("      NLA predictions are unchanged when the FAST-PT grid changes.")
+                continue
+        if line.startswith("Native postprocessing setting unchanged:"):
+            print("      Postprocessing integration settings unchanged.")
+            continue
+        if name.startswith("w0wa_"):
+            if name.startswith("w0wa_table1_"):
+                if line.startswith(("# broad: ", "# focused: ")):
+                    print("      " + line[2:].replace("delta chi2", "Δχ²"))
+                    continue
+                if line.startswith("#") or " reference (" in line or " Table 1 setting," in line:
+                    continue
+            if " runs the selection of " in line:
+                print("      The example YAML under chains/ already uses the selected settings.")
+                continue
+            if line.startswith("reference stability (high against finer):"):
+                print("      " + line.split(" (every row:")[0].replace("delta chi2", "Δχ²"))
+                continue
+            if re.match(r"reference \w+ \([^)]*rows\):", line):
+                continue
+        if line.startswith("working copies: "):
+            count = re.search(r"\((\d+) yaml lines changed in ", line)
+            if count and "0" == count[1]:
+                print("      The YAML copies under chains/ already use the selected settings.")
+            elif count:
+                print("      Updated this run's YAMLs under chains/. Project defaults unchanged.")
+            else:
+                print(display_paths(line))
+            continue
+        if nonlimber and line.startswith("# "):
+            if line.startswith("# points: "):
+                groups = re.search(r"(\d+) drawn, (\d+) held", line)
+                if groups and "0" != groups[2]:
+                    sample = f"points ({groups[1]} broad, {groups[2]} held)"
+            nonlimber_result(line=line, sample=sample)
+            continue
+        if "galaxy_shear_limber" == name and re.match(r"^(focused|broad) \d+/", line):
+            continue
+        if name.startswith("nmodels_frozen"):
+            if re.match(r"^  model \d+/\d+: .+ vector \([\d.]+ s\)$", line):
+                continue
+            if line.startswith(("N-models ", "  building the ", "  built in ",
+                                "  native controls ", "  CAMB boost=", "  native OpenMP=")):
+                continue
+        if "bias_windows" == name:
+            cut = re.fullmatch(r"(\w+): (\d+)/(\d+), kcut=\S+ (IR|UV)", line)
+            if cut:
+                if "UV" == cut[4] and cut[2] == cut[3]:
+                    print(f"      {cut[1]} complete ({cut[3]} cutoffs)")
+                continue
+        if name.startswith(("integration_focused_", "grid_", "nonlimber_")):
+            if line.startswith(("# selected ", "# Lambda-CDM example setting:",
+                                "# reference stability: cap", "# no candidate")):
+                if not line.startswith("# selected MCMC setting: ("):
+                    print("      " + display_paths(line[2:]))
+                continue
+            if line.startswith(("# ", "|", "building the model of ", "Installed ")):
+                continue
+            if "no stored entry with this key" in line or ": building the model at " in line:
+                continue
+            trial = re.match(r"^  (\w+) \(.+\): (\d+) points on \d+ ranks", line)
+            if trial:
+                if trial[1] not in seen:
+                    seen.add(trial[1])
+                    model = trial[1].split("_")[-1].upper()
+                    print(f"      Checking {trial[2]} {sample} with {model}")
+                continue
+            if re.fullmatch(r"  \w+ \(.+\): [\d.]+ s per evaluation \(first .+\)", line):
+                continue
+            if re.match(r"^\s*\w+: \(.+\) largest focused delta chi2", line):
+                continue
+        if name.startswith("integration_focused_"):
+            # The readable summary follows the complete machine-readable table.
+            if re.fullmatch(r"\d+ \S+ \S+ \S+ \w+ \S+ \S+ \d+ (yes|no)", line):
+                continue
+            if ": selected MCMC native setting (" in line:
+                continue
+        if fisher:
+            if line.startswith("Running: ") and "/check_fom_convergence.py " in line:
+                continue
+            # Rank zero reports only its own job indices, not overall progress.
+            if re.fullmatch(r"\d+/\d+ \S+: [\d.]+ s", line):
+                continue
+            if re.fullmatch(r"\w+_accuracy \(.+\): [\d.]+ s\. Model evaluations "
+                            r"per rank: \[[\d, ]+\]; total=\d+\.", line):
+                continue
+            if line.startswith("Estimated FoM shift ") and line.endswith("passed."):
+                continue
+            if line.startswith(("    1. ", "    2. ", "      Selected ")):
+                print(highlight(line))
+                continue
+            total = re.fullmatch(r"Total standalone Fisher calibration: ([\d.]+) s", line)
+            if total:
+                print("      Method: “Why one full Fisher calculation is enough” "
+                      "in the test guide.")
+                print(f"      Fisher time: {float(total[1]):.2f} s")
+                continue
+            # The driver itself schedules the next draw.
+            if line.startswith("Next: fisher_region.py draw --tables "):
+                continue
+
+        if line.startswith(("# setting ", "  old payload SHA-256 ", "  new payload SHA-256 ",
+                            "Payload SHA-256 of ", "record written: ")):
+            continue
+        if " already holds the selection of " in line:
+            continue
+        print(display_paths(line))
