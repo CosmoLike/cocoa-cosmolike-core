@@ -189,17 +189,37 @@ def test_mpi_pytest_summary(capsys):
 
 
 def test_stage_five_costs(capsys):
-    show_step(5, "cost_base", 18, [
+    """MPI reset codes must not hide cost measurements or diagnostics."""
+    lines = [
         "Target: {many parameters}",
-        "ordinary: delta chi2 = 1.01547; CAMB + CosmoLike 2.244 s, CosmoLike 0.1185 s",
-        "native L0(4,1,1): delta chi2 = 0.0813264; CAMB + CosmoLike 2.268 s, CosmoLike 0.1248 s",
-        "WARNING unstable timing",
-        "[error] missing measurement",
-    ])
+        "\033[0m" * 3 + "ordinary: delta chi2 = 1.01547; "
+        "CAMB + CosmoLike 2.247 s, CosmoLike 0.1199 s",
+        "\033[0m" * 15 + "native L0(4,1,1): delta chi2 = 0.0813264; "
+        "CAMB + CosmoLike 2.273 s, CosmoLike 0.124 s",
+        "\033[36mreference: delta chi2 = 0; "
+        "CAMB + CosmoLike 30.85 s, CosmoLike 7.124 s\033[0m",
+        "\033[0mWARNING unstable timing",
+        "\033[0m[error] missing measurement",
+    ]
+    original_lines = lines.copy()
+    show_step(5, "cost_base", 18, lines)
     output = capsys.readouterr().out
     assert "many parameters" not in output
-    assert "1.02" in output and "0.0813" in output
+    assert "MCMC" in output and "1.02" in output and "2.247" in output
+    assert "Postprocessing" in output and "0.0813" in output and "2.273" in output
+    assert "30.85" in output and "7.124" in output
     assert "WARNING" in output and "[error]" in output
+    assert lines == original_lines
+
+
+def test_stage_five_reference_stability(capsys):
+    """A leading MPI reset must not hide the refined reference comparison."""
+    line = ("\033[0mReference local×4 stability Δχ²=3.50794e-08; "
+            "finer local×8 timed at 5 OMP")
+    show_step(5, "cost_refined", 18, [line])
+    output = capsys.readouterr().out
+    assert "×4 vs ×8" in output
+    assert "3.51e-08" in output
 
 
 def test_w0wa_worker_errors(capsys):

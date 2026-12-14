@@ -378,7 +378,7 @@ def nmodels_lines(lines, ranks):
 def cost_lines(name, lines):
     """Show the measured costs once. The log contains the full configuration grid."""
     for raw in lines:
-        line = raw.strip()
+        line = re.sub(r"\x1b\[[0-9;]*m", "", raw).strip()
         if re.search(r"\b(?:warn(?:ing)?|fail(?:ed|ure)?|fatal|critical|exception|error|"
                      r"unverified|invalid|unstable|missing|aborted)\b|Traceback|Error[:(]",
                      line, re.I):
