@@ -294,6 +294,7 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [harness.py](harness.py) | Per-project configuration, frozen state, native workers and settings sequences. |
 | [suites.py](suites.py) | Factories for example, race, accuracy, matter-power and cache checks. |
 | [projection_suites.py](projection_suites.py) | Projection, photo-z, non-Limber and scale-cut comparisons. |
+| [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
 | [nonlimber_bias.py](nonlimber_bias.py) | Compare FKEM and SVD clustering with freely varying quadratic galaxy bias. |
 | [redshift.py](redshift.py) | Histogram and Akima redshift reconstructions on matched survey inputs. |
 | [redshift_cache.py](redshift_cache.py) | Changing redshift tables and checking a restored native state. |
