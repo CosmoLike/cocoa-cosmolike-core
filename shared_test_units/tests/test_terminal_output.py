@@ -440,6 +440,8 @@ def test_fiducial_ranks_and_warnings(capsys):
         "data_vector/test_emul2.py::test_providers[EXAMPLE_EMUL2_EVALUATE1.yaml]",
         warning,
         warning,
+        "  EmulatorWarning: [emulmps] Boost model covers k <= 48.64 1/Mpc, "
+        "linear model k <= 100: using both on the common range.",
         "  EmulatorWarning: [emulmps] Nonlinear boost model loaded from /a/model.keras",
         "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
         "7 passed, 2 skipped, 181 deselected, 32 warnings in 61.45s (0:01:01)",
@@ -455,7 +457,24 @@ def test_fiducial_ranks_and_warnings(capsys):
     assert output.count("PCA saved with scikit-learn 1.9.0, loaded with 1.6.1") == 1
     assert "deselected" not in output and "EXAMPLE_EMUL2" not in output
     assert "model.keras" not in output and "https://" not in output
+    assert "Boost model covers" not in output and "shared range" not in output
     assert "[100%]" not in output and "warnings summary" not in output
+
+
+def test_emulator_notices_stay_in_log_and_failures_show(capsys):
+    """Terminal filtering leaves its source data and failure lines intact."""
+    lines = [
+        "EmulatorWarning: [emulmps] Boost model covers k <= 48.64 1/Mpc, "
+        "linear model k <= 100: using both on the common range.\n",
+        "EmulatorWarning: [emulmps] Nonlinear boost model loaded from /a/model.keras\n",
+        "FAIL EmulatorWarning: [emulmps] model prediction is nonfinite\n",
+    ]
+    original = lines.copy()
+    show_step(stage=3, name="thread_checks_shear", ranks=2, lines=lines)
+    output = capsys.readouterr().out
+    assert "Boost model covers" not in output and "model.keras" not in output
+    assert "FAIL EmulatorWarning: [emulmps] model prediction is nonfinite" in output
+    assert lines == original
 
 
 def test_fiducial_failure_and_incomplete_results(capsys):
@@ -491,3 +510,26 @@ def test_fiducial_failure_and_incomplete_results(capsys):
     assert "3 checked, 2 passed, 1 failed" in output
     assert "test_repeat" in output and "missing prediction" in output
     assert "Incomplete" not in output
+
+
+def test_fastpt_counts_only_root_checks(capsys):
+    """Each worker returns the same sweeps. Only rank zero checks the references."""
+    lines = [
+        "MPI test rank 1  test_error_budget  setup 2 s  call 0 s  teardown 0 s",
+        "MPI FAST-PT rank 1  45 comparisons  98.000 s before gather",
+        "3 passed in 102.10s (0:01:42)",
+        "5 passed in 103.22s (0:01:43)",
+    ]
+    show_step(stage=3, name="fastpt_high", ranks=2, lines=lines)
+    output = capsys.readouterr().out
+    assert "FAST-PT tests\t5 checked, 5 passed, 0 failed in 103.22 s" in output
+    assert "rank 1" not in output and "test_error_budget" not in output
+
+    lines[-1] = "1 failed, 4 passed in 103.22s (0:01:43)"
+    show_step(stage=3, name="fastpt_high", ranks=2, lines=lines)
+    output = capsys.readouterr().out
+    assert "WARNING" in output and "0 failed" not in output
+
+    show_step(stage=3, name="fastpt_default", ranks=2, lines=lines[:-1])
+    output = capsys.readouterr().out
+    assert "Incomplete" in output and "0 failed" not in output

@@ -1,5 +1,6 @@
 """Print short step reports after tee has saved the full command output."""
 
+import ast
 import os
 import re
 import sys
@@ -60,6 +61,8 @@ TITLES = {
     "nmodels": "Compare all 75 model predictions with their references",
     "integration_scan": "Select integration settings for postprocessing",
     "fiducial_pytest": "Check the fiducial predictions",
+    "fastpt_default": "Compare FAST-PT implementations at default accuracy",
+    "fastpt_high": "Compare FAST-PT implementations at raised accuracy",
     "w0wa_preflight": "Check cache and thread consistency for both w0wa probes",
     "bias_points": "Draw 25 broad and 25 focused points for the bias study",
     "integration_focused_shear": "Select cosmic shear integration settings",
@@ -463,11 +466,10 @@ def worker_errors(lines):
 def _diagnostic(line):
     """Return a concise warning or failure, or None for routine setup output.
 
-    The same model loads once per rank. Keep the training range and version
-    mismatches visible without repeating the model paths or pytest node IDs.
+    The same model loads once per rank. Keep version mismatches visible
+    without repeating model notices or pytest node IDs.
     """
     if line.startswith((
-        "EmulatorWarning: [emulmps] Nonlinear boost model loaded from ",
         "-- Docs: https://docs.pytest.org/",
         "https://scikit-learn.org/stable/model_persistence.html",
     )):
@@ -484,14 +486,6 @@ def _diagnostic(line):
     if version:
         return (f"WARNING  {version[1]} saved with scikit-learn {version[2]}, "
                 f"loaded with {version[3]}")
-    common = re.search(
-        r"Boost model covers k <= (\S+) 1/Mpc, linear model k <= (\S+): "
-        r"using both on the common range",
-        line,
-    )
-    if common:
-        return (f"WARNING  EMUL2 uses the shared range k ≤ {common[1]} Mpc⁻¹ "
-                f"(linear limit {common[2]})")
     if line.startswith(("E  ", "Traceback ")):
         return display_paths(line)
     if re.search(r"abort|segmentation fault|signal \d+|killed|terminated", line, re.I):
@@ -516,14 +510,19 @@ def _show_diagnostic(
 def show_fiducial(
     lines,  # full pytest output from the ranks
     ranks,  # MPI processes requested for this step
+    fastpt=False,  # all ranks contribute to the same sweep
 ):
-    """Count disjoint fiducial tests once, excluding deselected tests.
+    """Count completed fiducial checks, excluding deselected tests.
 
-    Each nonempty rank reports a different subset. Check the summaries
-    against the assignment before adding their counts. A rank with no
-    classes exits without a pytest result. Rank times overlap.
+    The distributed fixtures are disjoint. For FAST-PT only rank zero
+    checks the assembled sweeps and any single-point references.
     """
-    print("\tCheck survey predictions at the fiducial parameter values.", flush=True)
+    label = "Fiducial"
+    if fastpt:
+        label = "FAST-PT"
+        print("\tVary intrinsic alignments at the fiducial cosmology.", flush=True)
+    else:
+        print("\tCheck survey predictions at the fiducial parameter values.", flush=True)
     seen = set()
     assigned = None
     reports = []
@@ -531,6 +530,9 @@ def show_fiducial(
     elapsed = 0.0
     for raw in lines:
         line = raw.strip()
+        if line.startswith(("MPI test rank ", "MPI fixture rank ", "MPI pytest rank ",
+                            "MPI FAST-PT rank ")):
+            continue
         plan = re.search(r"Fiducial tests per rank: \[([0-9, ]+)\]", line)
         if plan:
             assigned = [int(n) for n in plan[1].split(",") if int(n) > 0]
@@ -559,8 +561,8 @@ def show_fiducial(
             continue
 
         counts = {}
-        for count, label in _COUNT.findall(summary[1]):
-            counts[label] = int(count)
+        for count, outcome in _COUNT.findall(summary[1]):
+            counts[outcome] = int(count)
         good = counts.get("passed", 0)
         bad = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
         omitted = counts.get("skipped", 0)
@@ -577,13 +579,20 @@ def show_fiducial(
         assigned is not None and sorted(assigned) != sorted(reports)
     ):
         print(highlight(
-            f"\tWARNING  Incomplete fiducial test summaries "
+            f"\tWARNING  Incomplete {label.lower()} test summaries "
             f"({len(reports)}/{expected} ranks). See the step log.", "33",
         ))
         return
+    if fastpt:
+        # Worker pytest runs return after the gather. They repeat the
+        # sweep count. Only the root can have extra reference checks.
+        if failed or skipped or len(set(sorted(reports)[:-1])) > 1:
+            print(highlight("\tWARNING  Check the FAST-PT results in the step log.", "33"))
+            return
+        passed = max(reports)
     note = f", {skipped} skipped" if skipped else ""
     print(highlight_counts(
-        f"\tFiducial tests\t{passed + failed} checked, {passed} passed, "
+        f"\t{label} tests\t{passed + failed} checked, {passed} passed, "
         f"{failed} failed{note} in {elapsed:g} s"
     ))
 
@@ -631,14 +640,12 @@ def show_emulator(
     name,  # step name, including the probe and optional _focused suffix
     lines,  # unabridged output of the advisory comparison, saved by tee
 ):
-    """Show progress, elapsed seconds and EMUL2 distances for each sample.
+    """Show route totals, elapsed seconds and EMUL2 distances for each sample.
 
     Each sample finishes CAMB and EMUL2 before writing its summary. When
     both samples run in one step, the broad calculation calls the focused
     one before printing its own summary. Match summaries in reverse order.
     """
-    import time
-
     print("\tCompare EMUL2 and CAMB predictions at the same parameter points.")
     print("\tThe table counts points with Δχ² below 0.2 and 1.", flush=True)
     sample = "Focused" if name.endswith("_focused") else "Broad prior"
@@ -646,18 +653,36 @@ def show_emulator(
     samples = {}
     record = None
     warnings = set()
-    last_update = time.monotonic()
+    shown_settings = []
     for raw in worker_errors(lines):
         line = raw.strip()
-        # The full CAMB dictionary and per-rank timings stay in the log.
+        # Per-rank timings stay in the log; repeated settings print once.
         if line.startswith("Effective matched CAMB settings:"):
             if pending:
                 sample = "Focused"
+            payload = line.partition(":")[2].strip()
+            try:
+                matched_settings = ast.literal_eval(payload)
+            except (SyntaxError, ValueError):
+                matched_settings = None
+            if not isinstance(matched_settings, dict):
+                print(highlight(
+                    "\tWARNING  Could not read matched CAMB settings; see the step log.",
+                    "33",
+                ))
+            elif matched_settings not in shown_settings:
+                shown_settings.append(matched_settings)
+                print("\tEffective matched CAMB settings:")
+                for key, value in matched_settings.items():
+                    print(f"\t\t{key!r}: {value!r}")
             print(f"\t{sample:<13}\tComputing CAMB predictions…", flush=True)
-            last_update = time.monotonic()
             continue
 
-        point = re.fullmatch(r"(camb|candidate) cosmology (\d+)/(\d+): (.+)", line)
+        point = re.fullmatch(
+            r"(?:[.sFxXE=]|\[\s*\d+%\])*(camb|candidate) "
+            r"cosmology (\d+)/(\d+): (.+)",
+            line,
+        )
         if point:
             model = "CAMB" if point[1] == "camb" else "EMUL2"
             if point[4].startswith("FAILED"):
@@ -666,9 +691,6 @@ def show_emulator(
                     f"\tFAIL {sample} point {point[2]} ({model})  {display_paths(reason)}",
                     "31",
                 ))
-            elif time.monotonic() - last_update >= 30 and point[4] == "evaluated":
-                print(f"\t{sample:<13}\t{model} point {point[2]} of {point[3]}", flush=True)
-                last_update = time.monotonic()
             continue
 
         route = re.fullmatch(
@@ -685,7 +707,6 @@ def show_emulator(
             note = f" ({route[5]} reused)" if int(route[5]) else ""
             print(f"\t{sample:<13}\t{model:<5}\t{count} points{note}\t"
                   f"{float(route[3]):.2f} s", flush=True)
-            last_update = time.monotonic()
             continue
 
         counts = re.fullmatch(r"\d+/(\d+) pass delta_chi2 < \S+; (\d+) nonfinite", line)
@@ -912,13 +933,18 @@ def show_w0wa_accuracy_line(
 
 
 def _terminal_lines(lines):
-    """Hide producer ANSI codes, CLASS notices and native info from the terminal."""
+    """Hide ANSI codes and routine model notices from the terminal."""
     notice = False
     for line in lines:
         cleaned = re.sub(r"\x1b\[[0-9;]*m", "", line)
         if cleaned != line and not cleaned.strip():
             continue
         line = cleaned
+        if line.strip().startswith((
+            "EmulatorWarning: [emulmps] Boost model covers k <= ",
+            "EmulatorWarning: [emulmps] Nonlinear boost model loaded from ",
+        )):
+            continue
         if line.strip() == "Classy could not be found in your system.":
             notice = True
             continue
@@ -959,8 +985,12 @@ def show_step(
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
-    if name == "fiducial_pytest":
-        show_fiducial(lines=lines, ranks=ranks)
+    if name in ("fiducial_pytest", "fastpt_default", "fastpt_high"):
+        show_fiducial(
+            lines=lines,
+            ranks=ranks,
+            fastpt=name != "fiducial_pytest",
+        )
         return
     if emulator:
         show_emulator(name=name, lines=lines)

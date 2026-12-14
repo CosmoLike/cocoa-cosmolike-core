@@ -4289,6 +4289,9 @@ def conftest_configure(config):
     "0" and "frozen" defaults, so a run without the options and a
     run outside pytest behave the same.
 
+    COCOA_MPI_CLASSES tells the unittest factories whether to collect
+    the one-knob refinements individually for MPI assignment.
+
     Arguments:
       config = pytest's configuration object (supplied by pytest to
                the conftest hook).
@@ -4303,6 +4306,14 @@ def conftest_configure(config):
 
     os.environ["COCOA_FASTPT_HIGH"] = str(config.getoption("--high"))
     os.environ["COCOA_FASTPT_MASK"] = str(config.getoption("--mask"))
+    # Build one unittest method per refinement only for MPI distribution.
+    split = config.getoption("--mpi-classes", default=False)
+    os.environ["COCOA_MPI_CLASSES"] = "1" if split else "0"
+    if config.getoption("--mpi-fastpt", default=False):
+        from mpi4py import MPI
+        from .mpi_pytest import RankTimes
+
+        config.pluginmanager.register(RankTimes(rank=MPI.COMM_WORLD.Get_rank()))
     # "1" with --install-records: the checks that save a record write the
     # published copy (baseline_yamls.record_path)
     install = "0"

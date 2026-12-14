@@ -18,14 +18,19 @@ def test_nested_focused_summary_keeps_broad_and_focused_counts(capsys):
     measurements, while skipped points stay out of scored denominators.
     """
     log = io.StringIO(
-        "Effective matched CAMB settings: {'halofit_version': 'mead2020'}\n"
-        "camb cosmology 2/25: evaluated\n"
+        "Effective matched CAMB settings: {'halofit_version': 'mead2020', "
+        "'AccuracyBoost': 1.05, 'k_per_logint': 10, 'kmax': 10, "
+        "'nnu': 3.046, 'standard_neutrino_neff': 3.046}\n"
+        "\033[0m...camb cosmology 2/25: evaluated\n"
         "camb cosmology 1/25: evaluated\n"
+        "1/18 (0,): 2.8 s\n"
         "MPI work for camb (points, seconds) by rank: [(2, 4.1), (1, 3.9)]\n"
         "shear camb: 8.125 s; 24 new points; 1 reused.\n"
         "candidate cosmology 2/25: evaluated\n"
         "shear candidate: 7.250 s; 23 new points; 2 reused.\n"
-        "Effective matched CAMB settings: {'halofit_version': 'mead2020'}\n"
+        "Effective matched CAMB settings: {'halofit_version': 'mead2020', "
+        "'AccuracyBoost': 1.05, 'k_per_logint': 10, 'kmax': 10, "
+        "'nnu': 3.046, 'standard_neutrino_neff': 3.046}\n"
         "local camb: 5.000 s; 20 new points; 0 reused.\n"
         "local candidate: 4.000 s; 19 new points; 1 reused.\n"
         "18/20 pass delta_chi2 < 0.2; 0 nonfinite\n"
@@ -55,8 +60,17 @@ def test_nested_focused_summary_keeps_broad_and_focused_counts(capsys):
     output = capsys.readouterr().out
 
     assert "18 MPI ranks" in output
-    assert "halofit_version" not in output
+    assert output.count("\tEffective matched CAMB settings:\n") == 1
+    assert "\t\t'halofit_version': 'mead2020'\n" in output
+    assert "\t\t'AccuracyBoost': 1.05\n" in output
+    assert "\t\t'k_per_logint': 10\n" in output
+    assert "\t\t'kmax': 10\n" in output
+    assert "\t\t'nnu': 3.046\n" in output
+    assert "\t\t'standard_neutrino_neff': 3.046\n" in output
+    assert "Effective matched CAMB settings: {" not in output
     assert "cosmology 1/25" not in output
+    assert "cosmology 2/25" not in output
+    assert "1/18 (0,)" not in output
     assert "MPI work for" not in output
     assert "43 checked, 42 passed, 1 failed" in output
     assert "25 checked" not in output
@@ -117,6 +131,55 @@ def test_focused_only_step_with_one_rank(capsys):
     assert lines == original_lines
 
 
+def test_distinct_matched_camb_settings_are_each_shown(capsys):
+    """A changed CAMB setting must not disappear with repeated rank output."""
+    lines = [
+        "Effective matched CAMB settings: {'AccuracyBoost': 1.05}\n",
+        "Effective matched CAMB settings: {'AccuracyBoost': 1.05}\n",
+        "Effective matched CAMB settings: {'AccuracyBoost': 2.0}\n",
+    ]
+    show_step(stage=7, name="emulator_shear", ranks=18, lines=lines)
+    output = capsys.readouterr().out
+    assert output.count("\tEffective matched CAMB settings:\n") == 2
+    assert output.count("\t\t'AccuracyBoost': 1.05\n") == 1
+    assert output.count("\t\t'AccuracyBoost': 2.0\n") == 1
+    assert lines[0].endswith("{'AccuracyBoost': 1.05}\n")
+
+
+def test_reported_sigma8_zero_rows_and_accuracy_counts(capsys):
+    """Repeated zero discard rows leave the labeled accuracy table intact."""
+    lines = [
+        "Effective matched CAMB settings: {'halofit_version': 'mead2020'}",
+        "e5_3x2pt camb: 2.8 s; 25 new points; 0 reused.",
+        "e5_3x2pt candidate: 3.1 s; 25 new points; 0 reused.",
+        "local camb: 2.6 s; 25 new points; 0 reused.",
+        "local candidate: 2.9 s; 25 new points; 0 reused.",
+        "25/25 pass delta_chi2 < 1.0; 0 nonfinite",
+        "0 outside the sigma8 window [0.6, 1.0] (CAMB sigma8), not scored: model_index []",
+        "0 outside the sigma8 window [0.6, 1.0] (CAMB sigma8), not scored: model_index []",
+        "median=0.0798198137; maximum=0.145778432",
+        "delta_chi2 < 0.2: 25/25",
+        "delta_chi2 < 1.0: 25/25",
+        "delta_chi2 < 4.0: 25/25",
+        "delta_chi2 >= 4: 0/25",
+        "15/25 pass delta_chi2 < 1.0; 0 nonfinite",
+        "median=0.607791779; maximum=3.77954135",
+        "delta_chi2 < 0.2: 3/25",
+        "delta_chi2 < 1.0: 15/25",
+        "delta_chi2 < 4.0: 25/25",
+        "delta_chi2 >= 4: 0/25",
+    ]
+    show_step(stage=7, name="emulator_3x2pt", ranks=18, lines=lines)
+    output = capsys.readouterr().out
+    assert "50 checked, 50 passed, 0 failed" in output
+    assert "sigma8 window" not in output
+    assert "Broad prior" in output and "Focused" in output
+    assert "0.08\t   0.15" in output
+    assert "0.61\t   3.78" in output
+    assert "3/25" in output and "15/25" in output
+    assert "25/25" in output
+
+
 def test_early_failure_keeps_cause_and_warning(capsys):
     """An incomplete advisory comparison still exposes its failure cause.
 
@@ -126,7 +189,7 @@ def test_early_failure_keeps_cause_and_warning(capsys):
     lines = [
         "Effective matched CAMB settings: {'halofit_version': 'mead2020'}\n",
         "camb cosmology 1/25: evaluated\n",
-        "candidate cosmology 2/25: FAILED ValueError: prediction is nonfinite\n",
+        "\033[0m...candidate cosmology 2/25: FAILED ValueError: prediction is nonfinite\n",
         "WARNING: one route did not finish\n",
         "WARNING: one route did not finish\n",
         "Incomplete reference: 24/25 requested rows eligible; missing indices [1].\n",

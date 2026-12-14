@@ -11,11 +11,10 @@ collects:
     import cocoa_test_utils as u
     TestBaryonDrift = u.baryon_drift_suite(u)
 
-The binding changes nothing about collection or test ids: pytest
-finds the class through the module attribute exactly as it found the
-class statement the factory replaced. The docstrings on the classes
-and their methods are the documentation the test reports show, and
-keeping them here keeps them identical across the projects.
+Pytest finds the class through the module attribute. With --mpi-classes
+each one-knob scan lists its refinements under the same selector. A
+method with mpi_independent_cost runs in isolation, so the scheduler can
+assign it separately. Otherwise methods share their class fixture.
 
 What each check means physically is documented once in this
 repository's README (the "shared data-vector checks" section); the
@@ -137,6 +136,7 @@ def _chi2_method(
     # find the method under this name on the built class
     test.__name__ = (f"test_{number}_chi2_matches_frozen_reference"
                      + ("_tatt" if tatt else ""))
+    test.mpi_independent_cost = 4
     if tatt:
         test.__doc__ = (
             "The chi2 check repeated with the TATT IA model.\n\n"
@@ -205,6 +205,8 @@ def _race_method(
 
     test.__name__ = (f"test_{number}_no_race_condition_ten_in_a_row"
                      + ("_tatt" if tatt else ""))
+    # The ten changes and the initial prediction stay in one worker.
+    test.mpi_independent_cost = 12
     if tatt:
         test.__doc__ = ("The race check repeated with the TATT IA "
                         "model.\n        ")
@@ -2100,6 +2102,18 @@ def _nmodels_settings_lines(
     return lines
 
 
+def _knob_scans(knobs):
+    """Keep the ordinary selector and expose its individual cases to MPI."""
+    if not knobs or "1" != os.environ.get("COCOA_MPI_CLASSES"):
+        return [("", knobs)]
+
+    scans = []
+    for index, knob in enumerate(knobs, start=1):
+        label = re.sub(r"[^a-zA-Z0-9_]+", "_", knob[0]).strip("_")
+        scans.append((f"[{index:02}_{label}]", [knob]))
+    return scans
+
+
 def accuracy_suite(
     u,  # the project's cocoa_test_utils module
     name,  # the class name to build
@@ -2242,6 +2256,7 @@ def accuracy_suite(
                 label,
             )
         test.__name__ = check_name
+        test.mpi_independent_cost = 16
         test.__doc__ = (f"{advisory}: {label}, default vs high "
                         "accuracy.\n        ")
         return test
@@ -2254,14 +2269,16 @@ def accuracy_suite(
             method,
         )
 
-    # the K scans: one method per bound example. A single key (a str)
-    # builds the one scan most projects bind; a tuple builds one scan
-    # per listed example, and None builds none (tuple(None or ()) is
-    # the empty tuple).
+    # One scan per bound example. Only the distributed run lists
+    # the refinements as individual tests.
     scans = ((knob_scan,) if isinstance(knob_scan, str)
              else tuple(knob_scan or ()))
 
-    def make_scan(example):
+    def make_scan(
+        example,  # frozen configuration key
+        knobs,  # the full serial scan or a single MPI refinement
+    ):
+        """Bind each probe and its refinements before collection."""
         def test_a0_one_knob_at_a_time(self):
             """Report each knob's prediction distance from one ordinary NLA vector."""
             reference = self._ordinary_vector(example=example, tatt=False)
@@ -2269,7 +2286,7 @@ def accuracy_suite(
                 label,
                 _,
                 _,
-            ) in u.ACCURACY_KNOBS:
+            ) in knobs:
                 distance = u._run_isolated(
                     function="prediction",
                     example=example,
@@ -2284,14 +2301,18 @@ def accuracy_suite(
         return test_a0_one_knob_at_a_time
 
     for k, example in enumerate(scans):
-        method = make_scan(example)
-        method.__name__ = ("test_a0_one_knob_at_a_time" if 0 == k
-                           else f"test_a0_one_knob_at_a_time_{example}")
-        setattr(
-            TestAccuracy,
-            method.__name__,
-            method,
-        )
+        base = "test_a0_one_knob_at_a_time"
+        if k:
+            base += f"_{example}"
+        for suffix, knobs in _knob_scans(u.ACCURACY_KNOBS):
+            method = make_scan(example=example, knobs=knobs)
+            method.__name__ = base + suffix
+            method.mpi_independent_cost = 8
+            setattr(
+                TestAccuracy,
+                method.__name__,
+                method,
+            )
 
     # NMODELS_EXAMPLES is a tuple of (example key, display label)
     # pairs; the generator copies each pair into a plain tuple, and a
@@ -2784,12 +2805,17 @@ def _fastpt_sweeps_by_rank(
 
     Alternate probes first so each worker can reuse a single cosmology
     for all of its points of a probe. Only rank zero writes the joint record.
+    Return the ordered columns and this rank's point count and work in
+    seconds, measured before waiting for the other ranks.
     """
+    from time import perf_counter
+
     count = len(u.FASTPT_COMPARISON_POINTS)
     rank = comm.Get_rank()
     size = comm.Get_size()
     local = []
     error = None
+    start = perf_counter()
     try:
         for probe, (_, _, example, _) in enumerate(cases):
             indices = []
@@ -2806,6 +2832,8 @@ def _fastpt_sweeps_by_rank(
                 local.append((probe, indices, columns))
     except Exception as caught:
         error = f"rank {rank}: {caught}"
+    work = perf_counter() - start
+    points = sum(len(indices) for _, indices, _ in local)
     results = [[[None] * count for _ in range(5)] for _ in cases]
     for failure, parts in comm.allgather((error, local)):
         if failure is not None:
@@ -2819,7 +2847,7 @@ def _fastpt_sweeps_by_rank(
     for columns in results:
         if any(None in column for column in columns):
             raise ValueError("Incomplete FAST-PT sweep.")
-    return results
+    return results, (points, work)
 
 
 def fastpt_sweep_suite(
@@ -2866,7 +2894,11 @@ def fastpt_sweep_suite(
             u.require_cocoa_environment()
             u.verify_frozen()
             if getattr(u, "FASTPT_COMM", None) is not None:
-                cls.sweeps = _fastpt_sweeps_by_rank(u=u, cases=cases, comm=u.FASTPT_COMM)
+                cls.sweeps, cls.mpi_sweep_work = _fastpt_sweeps_by_rank(
+                    u=u,
+                    cases=cases,
+                    comm=u.FASTPT_COMM,
+                )
 
     def make_sweep(
         method_name,  # Python method name generated for this check
@@ -3346,7 +3378,13 @@ ACCURACY: {name}: {label}
                 flush=True,
             )
 
-        def test_bf0_one_knob_at_a_time(self):
+        # Both predictions of each feedback comparison share one worker.
+        mpi_independent_cost = 16
+
+        def _feedback_scan(
+            self,
+            knobs,  # the full serial scan or a single MPI refinement
+        ):
             """BF0: each accuracy knob alone, Akino SP(k) feedback on.
 
             Advisory: the same K-scan as test_accuracy.py, with the
@@ -3363,7 +3401,7 @@ ACCURACY: {name}: {label}
                 label,
                 _,
                 _,
-            ) in u.ACCURACY_KNOBS:
+            ) in knobs:
                 # each knob's chi2 against the on-the-fly vector is
                 # its delta (the default against that vector is zero)
                 delta = u.baryon_accuracy_delta("spk akino", knob=label)
@@ -3426,6 +3464,22 @@ ACCURACY: {name}: {label}
                 "BCemu2025",
             )
 
+    def make_scan(knobs):
+        """Bind the feedback refinements to the method pytest will collect."""
+        def test_bf0_one_knob_at_a_time(self):
+            """Compare Akino feedback with each assigned numerical refinement."""
+            self._feedback_scan(knobs=knobs)
+        return test_bf0_one_knob_at_a_time
+
+    for suffix, knobs in _knob_scans(u.ACCURACY_KNOBS):
+        method = make_scan(knobs=knobs)
+        method.__name__ += suffix
+        method.mpi_independent_cost = 8
+        setattr(
+            TestBaryonAccuracyAdvisory,
+            method.__name__,
+            method,
+        )
     return TestBaryonAccuracyAdvisory
 
 
@@ -3469,6 +3523,9 @@ def baryon_drift_suite(u):
             """Move to ROOTDIR and verify the frozen state, once per class."""
             u.require_cocoa_environment()
             u.verify_frozen()
+
+        # Each drift check reads its own frozen vector in a fresh worker.
+        mpi_independent_cost = 8
 
         def _baryon_drift_check(
             self,
@@ -4682,6 +4739,12 @@ def setting_sequence_suite(
                       flush=True)
 
         test.__name__ = f"test_{sequence['name']}"
+        # One job includes the complete in-process sequence and all
+        # its fresh comparisons. Separate sequences share no workers.
+        legs = 1
+        if "bitwise" == sequence["expect"]:
+            legs += len(sequence.get("compare", [len(sequence["steps"])]))
+        test.mpi_independent_cost = 4 * legs
         test.__doc__ = f"Setting sequence {sequence['name']}."
         return test
 
