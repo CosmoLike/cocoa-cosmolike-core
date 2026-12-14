@@ -8,7 +8,141 @@ from shared_test_units.projection_suites import (
     _collect_focused_native_rows,
     _native_array_digest,
 )
-from shared_test_units.row_evaluations import _join_row_jobs, _plan_row_jobs
+from shared_test_units.row_evaluations import (
+    _join_row_jobs,
+    _plan_row_jobs,
+    evaluate_row_jobs,
+)
+
+
+class FakeComm:
+    """Supply rank-zero collectives for a local row-placement check."""
+
+    def __init__(self, size):
+        self.size = size
+
+    def Get_size(self):
+        return self.size
+
+    def Get_rank(self):
+        return 0
+
+    def allgather(self, value):
+        return [value] + [None] * (self.size - 1)
+
+
+@pytest.mark.parametrize("size", [1, 2, 18])
+def test_paired_row_owners_keep_sparse_ids_and_timing_pairs(size, tmp_path):
+    """Every sparse row keeps its owner and original order in both settings."""
+    sparse_ids = [100 + 19 * index for index in range(25)]
+    row_ids = sparse_ids[::2] + sparse_ids[1::2]
+    owners = [row_id % size for row_id in row_ids]
+    jobs = [
+        dict(rows=row_ids, target=tmp_path / "post.npz"),
+        dict(rows=row_ids, target=tmp_path / "mcmc.npz"),
+    ]
+    visited = {"post": [], "mcmc": []}
+
+    def run_jobs(jobs, mpi_comm, root_only=False, owners=None):
+        assert root_only
+        assert mpi_comm.Get_size() == size
+        if owners is None:
+            owners = [0] * len(jobs)
+        results = []
+        for job, rank in zip(jobs, owners, strict=True):
+            setting = "post" if job["target"].stem.startswith("post") else "mcmc"
+            offset = 100 if "post" == setting else 200
+            rows = job["rows"]
+            for row_id in rows:
+                visited[setting].append((row_id, rank))
+            result = dict(
+                vectors=np.array([[row_id + offset, -row_id] for row_id in rows]),
+                costs=np.array([[row_id + offset, row_id + 1] for row_id in rows]),
+                mask=np.ones(2),
+                precision=np.eye(2),
+                readback=setting,
+            )
+            np.savez_compressed(job["target"], **result)
+            job["target"].with_suffix(".json").write_text("{}")
+            results.append(result)
+        return results
+
+    results = evaluate_row_jobs(
+        jobs=jobs,
+        mpi_comm=FakeComm(size),
+        run_jobs=run_jobs,
+        row_owners=[owners, owners],
+        root_only=True,
+    )
+    expected_visits = sorted(zip(row_ids, owners))
+    for setting, result in zip(("post", "mcmc"), results, strict=True):
+        assert sorted(visited[setting]) == expected_visits
+        offset = 100 if "post" == setting else 200
+        expected_vectors = np.array([[row_id + offset, -row_id] for row_id in row_ids])
+        expected_costs = np.array([[row_id + offset, row_id + 1] for row_id in row_ids])
+        np.testing.assert_array_equal(result["vectors"], expected_vectors)
+        np.testing.assert_array_equal(result["costs"], expected_costs)
+    assert visited["post"] == visited["mcmc"]
+    assert {rank for _, rank in visited["post"]} == set(range(size))
+
+
+@pytest.mark.parametrize(
+    "row_owners,costs,match",
+    [
+        ([], None, "one rank list per job"),
+        ([[0, 1]], [1], "no cost weights"),
+        ([[0]], None, "assign one rank per timing row"),
+        ([[0, -1]], None, "must be in"),
+        ([[0, 2]], None, "must be in"),
+        ([[0, True]], None, "must be in"),
+        ([[0, 1.0]], None, "must be in"),
+    ],
+)
+def test_paired_row_owners_reject_invalid_input(row_owners, costs, match, tmp_path):
+    """Invalid owner counts and rank types fail before the runner starts."""
+    def run_jobs(jobs, mpi_comm, root_only=False):
+        pytest.fail("Invalid owner lists must not start an evaluation")
+
+    jobs = [dict(rows=[3, 7], target=tmp_path / "test.npz")]
+    with pytest.raises(ValueError, match=match):
+        evaluate_row_jobs(
+            jobs=jobs,
+            mpi_comm=FakeComm(2),
+            run_jobs=run_jobs,
+            row_owners=row_owners,
+            costs=costs,
+        )
+
+
+@pytest.mark.parametrize("bad_field", ["vectors", "costs"])
+def test_paired_row_owners_reject_wrong_result_shape(bad_field, tmp_path):
+    """A malformed split result cannot be joined into a complete bank."""
+    def run_jobs(jobs, mpi_comm, root_only=False, owners=None):
+        assert root_only
+        assert owners == [0, 1]
+        results = []
+        for job in jobs:
+            result = dict(
+                vectors=np.ones((1, 2)),
+                costs=np.ones((1, 2)),
+                mask=np.ones(2),
+                precision=np.eye(2),
+                readback="setting",
+            )
+            if not results:
+                result[bad_field] = np.ones((1, 3))
+            results.append(result)
+        return results
+
+    jobs = [dict(rows=[3, 7], target=tmp_path / "test.npz")]
+    with pytest.raises(RuntimeError, match=bad_field):
+        evaluate_row_jobs(
+            jobs=jobs,
+            mpi_comm=FakeComm(2),
+            run_jobs=run_jobs,
+            row_owners=[[0, 1]],
+            root_only=True,
+        )
 
 
 @pytest.mark.parametrize("size", [1, 2, 18, 30])

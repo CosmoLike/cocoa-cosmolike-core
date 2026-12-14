@@ -68,6 +68,7 @@ def evaluate_row_jobs(
     run_jobs,  # callable that evaluates a job list, such as evaluate_all
     costs=None,  # optional fixed weights for a runner accepting explicit owners
     root_only=False,  # only rank zero will score this batch
+    row_owners=None,  # optional MPI rank for each row of each paired measurement
 ):
     """Evaluate jobs with enough row groups to occupy available MPI ranks.
 
@@ -76,6 +77,9 @@ def evaluate_row_jobs(
 
     Arguments:
       jobs = ordered evaluate() keyword dictionaries, each with rows and target.
+      row_owners = one sequence per job, in its original point order.
+                   Use identical ranks for points timed at several settings.
+                   Each worker keeps the order of the rows assigned to it.
       mpi_comm = MPI communicator, or None for one process.
       run_jobs = callable accepting (jobs, mpi_comm, root_only) returning results in
                  job order; every result has vectors, costs, mask, precision
@@ -105,13 +109,24 @@ def evaluate_row_jobs(
                 'point per setting and provide a nonempty point bank'
             )
     size = 1 if mpi_comm is None else mpi_comm.Get_size()
-    if 1 == size or (costs is None and size <= len(jobs)):
+    if row_owners is not None:
+        if costs is not None or len(jobs) != len(row_owners):
+            raise ValueError("Paired jobs need one rank list per job and no cost weights.")
+        for job, owners in zip(jobs, row_owners, strict=True):
+            if len(owners) != len(job["rows"]):
+                raise ValueError(f"{job['target']}: assign one rank per timing row.")
+            for rank in owners:
+                if type(rank) is not int or not 0 <= rank < size:
+                    raise ValueError(f"Timing rank {rank} must be in [0, {size}).")
+    if 1 == size or (row_owners is None and costs is None and size <= len(jobs)):
         if root_only:
             return run_jobs(jobs=jobs, mpi_comm=mpi_comm, root_only=True)
         return run_jobs(jobs=jobs, mpi_comm=mpi_comm)
 
     options = {}
-    if costs is not None:
+    if row_owners is not None:
+        options['owners'] = []
+    elif costs is not None:
         plan = _plan_row_jobs(
             counts=[len(job['rows']) for job in jobs],
             costs=costs,
@@ -129,17 +144,29 @@ def evaluate_row_jobs(
     extra_parts = size % len(jobs)
     for job_index, job in enumerate(jobs):
         rows = job['rows']
-        if costs is None:
+        if row_owners is not None:
+            # Group even a sparse subset by the original point's owner.
+            # Renumbering reused rows would move their timing partners.
+            grouped = {}
+            for index, rank in enumerate(row_owners[job_index]):
+                grouped.setdefault(rank, []).append(index)
+            options['owners'].extend(grouped)
+            partitions = list(grouped.values())
+        elif costs is None:
             parts = min(base_parts + int(job_index < extra_parts), len(rows))
         else:
             parts = len(plan[job_index])
-            if 1 == parts:
+        if row_owners is None:
+            partitions = []
+            for part in range(parts):
+                partitions.append(list(range(part, len(rows), parts)))
+        if row_owners is not None or costs is not None:
+            if 1 == len(partitions):
                 groups.append([(list(range(len(rows))), len(expanded))])
                 expanded.append(job)
                 continue
         slices = []
-        for part in range(parts):
-            indices = list(range(part, len(rows), parts))
+        for part, indices in enumerate(partitions):
             chunk_rows = []
             for index in indices:
                 chunk_rows.append(rows[index])
@@ -162,7 +189,7 @@ def evaluate_row_jobs(
         if 0 == mpi_comm.Get_rank():
             complete = _join_row_jobs(jobs=jobs, groups=groups, measured=measured)
             for job, group, result in zip(jobs, groups, complete, strict=True):
-                if costs is None or 1 < len(group):
+                if (costs is None and row_owners is None) or 1 < len(group):
                     np.savez_compressed(job["target"], **result)
             for path in temporary:
                 path.unlink()
