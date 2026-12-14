@@ -260,6 +260,215 @@ def test_short_native_trials_remain_whole(npoints):
         assert list(job.values()) == [(0, npoints)]
 
 
+@pytest.mark.parametrize("size", [1, 2, 18])
+@pytest.mark.parametrize("cached_count", [0, 3, 6])
+@pytest.mark.parametrize("npoints", [1, 10, 25])
+def test_shared_native_row_ownership(size, cached_count, npoints):
+    """Keep timed prefixes whole and assign each family tail point once.
+
+    The same family range is used by every active setting, so each changing
+    cosmology in the tail needs one CAMB calculation for that family.
+
+    Arguments:
+      size = number of simulated MPI ranks.
+      cached_count = number of families with a stored finer reference.
+      npoints = number of changing cosmologies in each setting.
+    Returns:
+      None; asserts complete, deterministic point ownership.
+    """
+    families = [
+        "shear_nla", "shear_tatt", "2x2pt_nla",
+        "2x2pt_tatt", "3x2pt_nla", "3x2pt_tatt",
+    ]
+    settings = [
+        projection_suites.NATIVE_EXTENDED_REFERENCE,
+        projection_suites.NATIVE_EXTENDED_CANDIDATES[0],
+        projection_suites.NATIVE_EXTENDED_FINER,
+    ]
+    stored_finer = {family: {} for family in families[:cached_count]}
+    shared_rows = {}
+    jobs = projection_suites._native_trial_jobs(
+        families=families,
+        settings=settings,
+        size=size,
+        npoints=npoints,
+        stored_finer=stored_finer,
+        shared_rows=shared_rows,
+    )
+    repeat_rows = {}
+    assert jobs == projection_suites._native_trial_jobs(
+        families=families,
+        settings=settings,
+        size=size,
+        npoints=npoints,
+        stored_finer=stored_finer,
+        shared_rows=repeat_rows,
+    )
+    assert shared_rows == repeat_rows
+    if npoints <= 10:
+        assert {} == shared_rows
+        assert jobs == projection_suites._native_trial_jobs(
+            families=families,
+            settings=settings,
+            size=size,
+            npoints=npoints,
+            stored_finer=stored_finer,
+        )
+        return
+
+    assert set(shared_rows) == set(families)
+    assert len(jobs) == len(families) * len(settings)
+    for family_index, family in enumerate(families):
+        covered = []
+        for rank, (start, stop) in shared_rows[family].items():
+            assert 0 <= rank < size
+            assert 10 <= start < stop <= npoints
+            covered.extend(range(start, stop))
+        assert covered == list(range(10, npoints))
+        for setting_index in range(len(settings)):
+            task = family_index * len(settings) + setting_index
+            assert len(jobs[task]) == 1
+            rank, bounds = next(iter(jobs[task].items()))
+            assert 0 <= rank < size
+            if family in stored_finer and setting_index == len(settings) - 1:
+                assert bounds == (0, npoints)
+            else:
+                assert bounds == (0, 10)
+
+
+def test_shared_native_fixed_cost_plan():
+    """Use the fixed timing and tail weights for one two-rank plan.
+
+    A cached finer reference has a small planning cost and no tail work.
+    The expected ownership pins the longest-processing-time assignment.
+
+    Returns:
+      None; asserts exact prefix owners and contiguous family tail ranges.
+    """
+    families = ["shear_nla", "3x2pt_tatt"]
+    settings = [
+        projection_suites.NATIVE_EXTENDED_REFERENCE,
+        projection_suites.NATIVE_EXTENDED_FINER,
+    ]
+    shared_rows = {}
+    jobs = projection_suites._native_trial_jobs(
+        families=families,
+        settings=settings,
+        size=2,
+        npoints=25,
+        stored_finer={"3x2pt_tatt": {}},
+        shared_rows=shared_rows,
+    )
+    assert jobs == [
+        {1: (0, 10)},
+        {1: (0, 10)},
+        {0: (0, 10)},
+        {0: (0, 25)},
+    ]
+    assert shared_rows == {
+        "shear_nla": {0: (10, 16), 1: (16, 25)},
+        "3x2pt_tatt": {0: (10, 15), 1: (15, 25)},
+    }
+
+
+@pytest.mark.parametrize("size", [1, 2, 18])
+@pytest.mark.parametrize("cached_count", [0, 3, 6])
+def test_shared_native_parts_reassemble(size, cached_count):
+    """Merge prefix and shared tail records even when one rank owns both.
+
+    Every active setting receives one tail record per rank with an assigned
+    family range. A cached finer reference receives its complete stored array.
+
+    Arguments:
+      size = number of simulated MPI ranks.
+      cached_count = number of families with a stored finer reference.
+    Returns:
+      None; asserts ordered vectors, timing and precision after merging.
+    """
+    families = [
+        "shear_nla", "shear_tatt", "2x2pt_nla",
+        "2x2pt_tatt", "3x2pt_nla", "3x2pt_tatt",
+    ]
+    settings = [
+        projection_suites.NATIVE_EXTENDED_REFERENCE,
+        projection_suites.NATIVE_EXTENDED_CANDIDATES[0],
+        projection_suites.NATIVE_EXTENDED_FINER,
+    ]
+    points = [(seed, {"seed": seed}) for seed in range(1, 26)]
+    stored_finer = {family: {} for family in families[:cached_count]}
+    shared_rows = {}
+    jobs = projection_suites._native_trial_jobs(
+        families=families,
+        settings=settings,
+        size=size,
+        npoints=len(points),
+        stored_finer=stored_finer,
+        shared_rows=shared_rows,
+    )
+    gathered = [[] for _ in range(size)]
+    for task, job in enumerate(jobs):
+        family_index, setting_index = divmod(task, len(settings))
+        family = families[family_index]
+        cached = family in stored_finer and setting_index == len(settings) - 1
+        for rank, (start, stop) in job.items():
+            gathered[rank].append(_synthetic_native_part(
+                task=task,
+                family=family,
+                setting_index=setting_index,
+                start=start,
+                stop=stop,
+                points=points,
+                cached=cached,
+            ))
+        if cached:
+            continue
+        for rank, (start, stop) in shared_rows[family].items():
+            gathered[rank].append(_synthetic_native_part(
+                task=task,
+                family=family,
+                setting_index=setting_index,
+                start=start,
+                stop=stop,
+                points=points,
+                cached=False,
+            ))
+    if 1 == size:
+        assert len(gathered[0]) > len(jobs)
+
+    merged = projection_suites._merge_native_parts(
+        gathered=gathered,
+        jobs=jobs,
+        points=points,
+        families=families,
+        settings=settings,
+        stored_finer=stored_finer,
+        shared_rows=shared_rows,
+    )
+    results = projection_suites._collect_native_mpi_trials(
+        gathered=[merged],
+        families=families,
+        settings=settings,
+    )
+    for family_index, family in enumerate(families):
+        vectors, times, precision, controls = results[family]
+        assert controls == {"family": family}
+        np.testing.assert_array_equal(
+            precision,
+            np.eye(2) * (family_index * len(settings) + 1),
+        )
+        for setting_index in range(len(settings)):
+            task = family_index * len(settings) + setting_index
+            expected = np.column_stack((
+                np.full(len(points), task),
+                np.arange(len(points)),
+            ))
+            np.testing.assert_array_equal(vectors[setting_index], expected)
+            if family in stored_finer and setting_index == len(settings) - 1:
+                assert np.isnan(times[setting_index])
+            else:
+                assert times[setting_index] == float(task + 1)
+
+
 @pytest.mark.parametrize("corruption", [
     "missing", "duplicate", "task", "family", "setting_index",
     "precision_digest", "controls", "start", "stop", "grids",

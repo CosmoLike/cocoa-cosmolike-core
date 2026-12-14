@@ -4709,6 +4709,62 @@ def _stored_native_trial(
     return vectors, seconds, precision
 
 
+def _native_point_settings(
+    ci,  # project interface with the current cosmology loaded
+    like,  # active real-space likelihood
+    base,  # integration controls used for the full Cobaya call
+    baseline,  # masked prediction of that call
+    predictions,  # setting -> list of additional vectors, in point order
+    data,  # observed masked data vector
+    precision,  # inverse covariance in the same order
+):
+    """Score the other integration settings while CAMB still holds this point.
+
+    Only the quadrature changes. Calling logp directly runs the likelihood
+    with the current nuisance parameters and the same theory provider.
+    The last evaluation restores the starting rule and checks its vector.
+    """
+    import numpy as np
+
+    # Visit equal levels together, then restore the base for the next point.
+    order = sorted(predictions)
+    order.append(base)
+    for setting in order:
+        # The lens-bin means are integrated when the redshift tables load.
+        # A new global level needs those means at the new quadrature order.
+        rebuild = setting[0] != like.integration_accuracy
+        for key, value in zip(NATIVE_KEYS, setting, strict=True):
+            setattr(like, key, value)
+        if rebuild:
+            like.initialize()
+            np.testing.assert_array_equal(ci.get_inv_cov_masked(), precision)
+        else:
+            ci.init_accuracy_boost(
+                accuracy_boost=like.accuracyboost,
+                integration_accuracy=int(setting[0]),
+                integration_accuracy_ss=setting[1],
+                integration_accuracy_gs=setting[2],
+                integration_accuracy_gg=setting[3],
+            )
+        loglike = like.logp(**like.current_state["params"])
+        vector = np.array(ci.compute_data_vector_masked(), dtype="float64")
+        if setting == base:
+            np.testing.assert_array_equal(vector, baseline)
+            continue
+        if vector.shape != data.shape or not np.isfinite(vector).all():
+            raise ValueError(
+                f"Invalid native prediction at {setting}, expected a finite "
+                f"vector of shape {data.shape}. Check the integration settings."
+            )
+        residual = vector - data
+        np.testing.assert_allclose(
+            -2.0 * loglike,
+            residual @ precision @ residual,
+            rtol=1e-9,
+        )
+        predictions[setting].append(vector)
+
+
 def _native_trial(
     u,  # project test inputs and native interface
     config,  # example key and intrinsic-alignment model of this family
@@ -4727,13 +4783,15 @@ def _native_trial(
     keys=NATIVE_KEYS,  # controls represented by setting, including optional CMB-lensing terms
     stored=None,  # reference_store entry of this trial, or None to evaluate
     report=True,  # false when rank zero reports the whole distributed trial
+    sweep=None,  # extra quadratures for the untimed rows of a real-space scan
 ):
     """Evaluate one likelihood at all supplied points with one quadrature setting.
 
     The model uses the family's frozen configuration or its supplied
     Fisher benchmark with the requested integration controls set.
-    One fiducial evaluation fills the caches. Cobaya excludes that first
-    call from its mean over the subsequent points. The checks, in order:
+    A timed trial warms up at the fiducial. An untimed sweep uses only
+    its assigned points and shares each CAMB result across quadratures.
+    The checks, in order:
       1. the likelihood applied all requested values;
       2. the masked inverse covariance equals the first trial's, so every
          trial is scored with the same metric;
@@ -4759,6 +4817,8 @@ def _native_trial(
                Fisher calibration samples parameters fixed in the example.
       expected_threads = OpenMP thread count to check after evaluations.
       timing_count = time this many initial points, all if omitted, zero for a helper.
+      sweep = optional mapping of additional native settings to output
+              lists, each filled in the same row order as points.
       projection_controls = optional dictionary for recording and checking
                             the instantiated non-Limber controls across trials.
       settings_readback = optional dictionary filled with the instantiated
@@ -4875,22 +4935,28 @@ def _native_trial(
             dtype="float64",
         )
 
-        # cached=False makes Cobaya recompute every component
-        if inputs is None:
-            warmup = u.build_point(
-                model=model,
-                example=example,
-                tatt=config["tatt"],
+        if sweep is None:
+            if inputs is None:
+                warmup = u.build_point(
+                    model=model,
+                    example=example,
+                    tatt=config["tatt"],
+                )
+            else:
+                warmup = inputs[1]
+                sampled = set(model.parameterization.sampled_params())
+                assert set(warmup) == sampled, "Incomplete Fisher warm-up coordinates"
+            result = model.logposterior(warmup, cached=False)
+            assert np.isfinite(result.logpost), (
+                f"{family} {setting}: the warm-up point scored a non-finite "
+                "posterior")
+            _check_native_threads(ci=ci, expected=expected_threads)
+        elif (inputs is not None or 0 != timing_count or report or cluster_space
+              or like.use_baryon_pca or "real" != _native_space(u, ci)):
+            raise ValueError(
+                f"{family}: CAMB reuse requires untimed, frozen real-space "
+                "predictions without baryon PCs. Check the native scan inputs."
             )
-        else:
-            warmup = inputs[1]
-            sampled = set(model.parameterization.sampled_params())
-            assert set(warmup) == sampled, "Incomplete Fisher warm-up coordinates"
-        result = model.logposterior(warmup, cached=False)
-        assert np.isfinite(result.logpost), (
-            f"{family} {setting}: the warm-up point scored a non-finite "
-            "posterior")
-        _check_native_threads(ci=ci, expected=expected_threads)
 
         if timing_count is None:
             timing_count = len(points)
@@ -4946,11 +5012,30 @@ def _native_trial(
                 rtol=1e-9,
             )
             vectors.append(vector)
+            if sweep is not None:
+                _native_point_settings(
+                    ci=ci,
+                    like=like,
+                    base=setting,
+                    baseline=vector,
+                    predictions=sweep,
+                    data=data,
+                    precision=precision,
+                )
 
         _check_native_threads(ci=ci, expected=expected_threads)
-        assert len(points) == like.timer.n_avg(), (
-            f"{family} {setting}: the timer averaged {like.timer.n_avg()} "
-            f"calls, expected {len(points)}")
+        if sweep is None:
+            assert len(points) == like.timer.n_avg(), (
+                f"{family} {setting}: the timer averaged {like.timer.n_avg()} "
+                f"calls, expected {len(points)}")
+        else:
+            for name in ("camb", "camb.transfers"):
+                calls = model.theory[name].timer.n
+                if len(points) != calls:
+                    raise RuntimeError(
+                        f"{family}: {calls} {name} evaluations for {len(points)} "
+                        "untimed points. Check theory reuse across native settings."
+                    )
     if report:
         print(
             f"  {family} {setting}: {seconds:.3f} s per evaluation "
@@ -5593,6 +5678,7 @@ def _native_trial_jobs(
     size,  # MPI ranks
     npoints,  # changing points in one trial
     stored_finer=None,  # finer entries already available for reuse
+    shared_rows=None,  # optional output: tail ranges owned by each family and rank
 ):
     """Assign the longest predicted trials first to the least loaded rank.
 
@@ -5601,16 +5687,33 @@ def _native_trial_jobs(
     work. The rounded costs below are per level-7 grid of each probe.
     These weights only assign ranks. They never enter the accuracy test.
 
-    Return rank-to-row ranges per task. Each rank visits its tasks in
-    record order, which also staggers the largest model allocations.
+    Return rank-to-row ranges per task. With shared_rows and more than ten
+    points, each task owns its timed prefix; the output mapping gives each
+    family one contiguous tail range per rank. A stored finer reference owns
+    its complete range in the task mapping. The first ten changing points
+    stay on one rank to preserve the timing calculation.
+
+    Arguments:
+      families = family names in record order.
+      settings = ordered integration settings, ending in a finer reference.
+      size = number of MPI ranks, positive integer.
+      npoints = number of changing cosmologies in each trial.
+      stored_finer = optional cached finer references by family.
+      shared_rows = optional mutable mapping filled with family tail ranges.
+    Returns:
+      List of task mappings from rank to half-open point range. The optional
+      shared_rows mapping is filled in place with family/rank tail ranges.
     """
     costs = []
     for family in families:
         probe, _, ia = family.rpartition("_")
         if probe not in ("shear", "2x2pt", "3x2pt") or ia not in ("nla", "tatt"):
             # No timing model for other probe combinations.
-            return [{index % size: (0, npoints)}
-                    for index in range(len(families) * len(settings))]
+            if shared_rows is None or npoints <= 10:
+                return [{index % size: (0, npoints)}
+                        for index in range(len(families) * len(settings))]
+            costs.extend([60.] * len(settings))
+            continue
         shear_cost = 18 if "tatt" == ia else 10
         galaxy_cost = 140 if "tatt" == ia else 90
         for index, setting in enumerate(settings):
@@ -5627,6 +5730,57 @@ def _native_trial_jobs(
                 cost += galaxy_cost * galaxy / (NATIVE_GGL_NODES[-1]
                                                + NATIVE_CLUSTERING_NODES[-1])
             costs.append(cost)
+
+    if shared_rows is not None and npoints > 10:
+        loads = [0.] * size
+        jobs = [{} for _ in costs]
+        tail_counts = {}
+        parts = []
+        setting_count = len(settings)
+        for family_index, family in enumerate(families):
+            tail_counts[family] = [0] * size
+            tail_cost = 60.
+            cached_finer = (stored_finer is not None
+                            and stored_finer.get(family) is not None)
+            for setting_index in range(setting_count):
+                task = family_index * setting_count + setting_index
+                if cached_finer and setting_index == setting_count - 1:
+                    # Cached vectors still need one owner for their model check.
+                    parts.append((1., task, family))
+                    continue
+                cost = costs[task]
+                # One warm-up and ten changing points belong to the timed trial.
+                parts.append(((10 + 1) * cost, task, family))
+                if cost > 60.:
+                    tail_cost += cost - 60.
+            # Every tail cosmology is indivisible across its active settings.
+            for point_index in range(10, npoints):
+                parts.append((tail_cost, None, family))
+
+        for weight, task, family in sorted(parts, key=lambda part: -part[0]):
+            rank = min(range(size), key=loads.__getitem__)
+            if task is None:
+                tail_counts[family][rank] += 1
+            else:
+                family_index, setting_index = divmod(task, setting_count)
+                cached_finer = (stored_finer is not None
+                                and stored_finer.get(family) is not None
+                                and setting_index == setting_count - 1)
+                stop = npoints if cached_finer else 10
+                jobs[task][rank] = (0, stop)
+            loads[rank] += weight
+
+        for family in families:
+            ranges = {}
+            start = 10
+            for rank, count in enumerate(tail_counts[family]):
+                if 0 == count:
+                    continue
+                stop = start + count
+                ranges[rank] = (start, stop)
+                start = stop
+            shared_rows[family] = ranges
+        return jobs
 
     # A second model needs its own warm-up. Split only trials that take
     # at least twice a basic trial and half the average work of a rank.
@@ -5657,29 +5811,40 @@ def _merge_native_parts(
     families,  # model names in record order
     settings,  # reference, candidates and optional finer reference
     stored_finer=None,  # cached finer references, with no live CAMB grids
+    shared_rows=None,  # additional point ranges evaluated across settings
 ):
     """Reassemble vectors in point order and keep one timing per trial."""
     import numpy as np
 
+    # A rank can own both a timed and an untimed range of the same trial.
+    # Identify each part by rank and starting row.
     parts = [{} for _ in jobs]
     for rank, records in enumerate(gathered):
         for record in records:
             task = record["task"]
-            bounds = (record["start"], record["stop"])
-            if (not 0 <= task < len(jobs) or jobs[task].get(rank) != bounds
-                    or rank in parts[task]):
+            key = (rank, record["start"])
+            if not 0 <= task < len(jobs) or key in parts[task]:
                 raise RuntimeError("Unexpected or duplicate native MPI partition.")
-            parts[task][rank] = record
+            parts[task][key] = record
 
     merged = []
     names = list(families)
     for task, records in enumerate(parts):
-        if not records or records.keys() != jobs[task].keys():
-            raise RuntimeError("Incomplete native MPI partitions.")
         family_index, index = divmod(task, len(settings))
         family = names[family_index]
         cached = (index == len(settings) - 1 and stored_finer is not None
                   and stored_finer.get(family) is not None)
+        expected = {}
+        for rank, (start, stop) in jobs[task].items():
+            expected[rank, start] = stop
+        if shared_rows and not cached:
+            for rank, (start, stop) in shared_rows[family].items():
+                expected[rank, start] = stop
+        if not records or records.keys() != expected.keys():
+            raise RuntimeError("Incomplete native MPI partitions.")
+        for owner, part in records.items():
+            if expected[owner] != part["stop"]:
+                raise RuntimeError("Unexpected native MPI partition endpoint.")
         ordered = sorted(records.values(), key=lambda part: part["start"])
         first = ordered[0]
         grids = {}
@@ -5724,11 +5889,12 @@ def _native_mpi_trials(
     families,  # ordered probe and intrinsic-alignment choices
     settings,  # reference, candidates, and optional finer reference
     points,  # identical named coordinates on every rank
-    comm,  # independent MPI communicator
+    comm,  # independent MPI communicator or None for serial execution
     expected_threads=int(NATIVE_TIMING_THREADS),  # fixed team size for each trial
     keys=NATIVE_KEYS,  # integration controls in every setting
     inputs_factory=None,  # optional project factory for live survey inputs
     stored_finer=None,  # {family: reference_store entry or None} of the last setting
+    reuse_camb=False,  # share CAMB across settings after the timing rows
 ):
     """Run the native trials of every family and setting over MPI ranks.
 
@@ -5742,10 +5908,12 @@ def _native_mpi_trials(
       on rank 0, _collect_native_mpi_trials of every task; None elsewhere.
     """
     import time
+    import numpy as np
     from .freeze import _read_freeze_source
 
-    rank = comm.Get_rank()
-    size = comm.Get_size()
+    shared_rows = {} if reuse_camb else None
+    rank = 0 if comm is None else comm.Get_rank()
+    size = 1 if comm is None else comm.Get_size()
     total_tasks = len(families) * len(settings)
     jobs = _native_trial_jobs(
         families=families,
@@ -5753,6 +5921,7 @@ def _native_mpi_trials(
         size=size,
         npoints=len(points),
         stored_finer=stored_finer,
+        shared_rows=shared_rows,
     )
     report_progress = "COCOA_TEST_RUN" in os.environ
     if report_progress and 0 == rank:
@@ -5762,72 +5931,104 @@ def _native_mpi_trials(
         )
     work_seconds = 0.
     local = []
-    task = 0
-    for family, config in families.items():
+    for column, (family, config) in enumerate(families.items()):
         source = _read_freeze_source(
             project_dir=os.path.dirname(u.TESTS_DIR),
             source=u.EXAMPLES[config["example"]]["provenance"],
         )
-        for setting_index, setting in enumerate(settings):
-            if rank in jobs[task]:
-                began = time.perf_counter()
-                start, stop = jobs[task][rank]
-                event = f"{task} {total_tasks} {start} {len(jobs[task])}"
-                grids = {}
-                controls = {}
-                stored = None
-                if stored_finer is not None and len(settings) - 1 == setting_index:
-                    stored = stored_finer.get(family)
-                if report_progress:
+        offset = column * len(settings)
+        cached = None if stored_finer is None else stored_finer.get(family)
+        ranges = shared_rows.get(family, {}) if shared_rows else {}
+        # A timed job holds one setting. Each additional range holds one
+        # set of cosmologies and all the settings still needing predictions.
+        batches = []
+        for index in range(len(settings)):
+            owners = jobs[offset + index]
+            if rank in owners:
+                batches.append((owners[rank], [index]))
+        if rank in ranges:
+            count = len(settings) - int(cached is not None)
+            batches.append((ranges[rank], list(range(count))))
+
+        for (start, stop), indices in batches:
+            began = time.perf_counter()
+            events = []
+            for index in indices:
+                task = offset + index
+                parts = len(jobs[task])
+                if cached is None or index != len(settings) - 1:
+                    parts += len(ranges)
+                events.append(f"{task} {total_tasks} {start} {parts}")
+            if report_progress:
+                for event in events:
                     print(f"NATIVE_START {event}", flush=True)
-                vectors, elapsed, precision = _native_trial(
-                    u=u,
-                    config=config,
-                    expected_camb=source["theory"]["camb"]["extra_args"],
-                    family=family,
-                    setting=setting,
-                    points=points[start:stop],
-                    timing_count=min(10, len(points)) if start == 0 else 0,
-                    report=start == 0,
-                    stored_grids=grids,
-                    expected_precision=None,
-                    projection_controls=controls,
-                    expected_threads=expected_threads,
-                    keys=keys,
-                    inputs=None if inputs_factory is None else inputs_factory(config),
-                    stored=stored,
-                )
-                grid_digests = {}
-                for key, arrays in grids.items():
-                    grid_digests[key] = []
-                    for array in arrays:
-                        grid_digests[key].append(_native_array_digest(array))
-                precision_digest = _native_array_digest(precision)
-                if 0 != setting_index or start:
-                    precision = None
+
+            # Use the cheapest quadrature for the ordinary call and the
+            # restoration check. The reference remains first in the records.
+            first = indices[0]
+            sweep = None
+            if 1 < len(indices):
+                first = settings.index((0, 1, 1, 1))
+                sweep = {}
+                for index in indices:
+                    if index != first:
+                        sweep[settings[index]] = []
+            stored = cached if first == len(settings) - 1 else None
+            grids = {}
+            controls = {}
+            (
+                vectors,
+                elapsed,
+                precision,
+            ) = _native_trial(
+                u=u,
+                config=config,
+                expected_camb=source["theory"]["camb"]["extra_args"],
+                family=family,
+                setting=settings[first],
+                points=points[start:stop],
+                timing_count=min(10, len(points)) if 0 == start else 0,
+                report=0 == start,
+                stored_grids=grids,
+                expected_precision=None,
+                projection_controls=controls,
+                expected_threads=expected_threads,
+                keys=keys,
+                inputs=inputs_factory(config) if inputs_factory else None,
+                stored=stored,
+                sweep=sweep,
+            )
+            grid_digests = {}
+            for key, arrays in grids.items():
+                grid_digests[key] = [_native_array_digest(array) for array in arrays]
+            precision_digest = _native_array_digest(precision)
+            for index in indices:
+                values = vectors
+                if index != first:
+                    values = np.array(sweep[settings[index]])
                 local.append({
-                    "task": task,
+                    "task": offset + index,
                     "start": start,
                     "stop": stop,
                     "family": family,
-                    "setting_index": setting_index,
-                    "vectors": vectors,
+                    "setting_index": index,
+                    "vectors": values,
                     "seconds": elapsed,
-                    "precision": precision,
+                    "precision": precision if 0 == index and 0 == start else None,
                     "precision_digest": precision_digest,
                     "grid_digests": grid_digests,
                     "controls": controls,
                 })
-                if report_progress:
+            if report_progress:
+                for event in events:
                     print(f"NATIVE_FINISH {event}", flush=True)
-                del grids
-                work_seconds += time.perf_counter() - began
-            task += 1
+            del grids
+            work_seconds += time.perf_counter() - began
     # Stop the clock before the gather. The test duration includes time
     # waiting for other ranks and cannot reveal the actual distribution.
     print(f"MPI work for native rank {rank}: {work_seconds:.3f} s before gather, "
           f"{len(local)} assignments", flush=True)
-    gathered = comm.gather(local, root=0)
+    gathered = [local] if comm is None else comm.gather(local, root=0)
     if 0 != rank:
         return None
     merged = _merge_native_parts(
@@ -5837,6 +6038,7 @@ def _native_mpi_trials(
         families=families,
         settings=settings,
         stored_finer=stored_finer,
+        shared_rows=shared_rows,
     )
     return _collect_native_mpi_trials(
         gathered=[merged],
@@ -6075,6 +6277,7 @@ def native_integration_suite(
     class_yamls=NATIVE_CLASS_YAMLS,  # likelihood defaults to print after the scan
     inputs_factory=None,  # optional project factory for live survey inputs
     reference_producer=None,  # project script that uses the reference store, or None
+    reuse_camb=False,  # share a point's CAMB predictions after the timed rows
 ):
     """Build the project's native projection quadrature check.
 
@@ -6092,6 +6295,8 @@ def native_integration_suite(
       keys = one control name per value in every setting tuple.
       class_yamls = likelihood class defaults to report.
       inputs_factory = optional callable returning (resolved info, warm-up point).
+      reuse_camb = vary quadrature on the same CAMB prediction after
+                   the ten timing rows of a frozen real-space model.
       reference_producer = path of the project script that runs the scan.
                       When given (and finer_setting too), the finer
                       reference of each family is reused from the project's
@@ -6109,6 +6314,13 @@ def native_integration_suite(
       evaluations, mismatched physical inputs, inconsistent scored vectors
       and a reference that moves under refinement fail.
     """
+    if reuse_camb:
+        if (keys != NATIVE_KEYS or inputs_factory is not None
+                or (0, 1, 1, 1) not in candidates):
+            raise ValueError(
+                "CAMB reuse requires frozen models, the four native controls "
+                "and the level 0 unit candidate. Check the scan configuration."
+            )
     if reference_setting in candidates or finer_setting in candidates:
         raise ValueError("A reference quadrature cannot also be a candidate.")
     if finer_setting == reference_setting:
@@ -6213,49 +6425,31 @@ def native_integration_suite(
             finer_keys = {}
             finer_entries = {}
             use_store = reference_producer is not None and finer_setting is not None
-            if comm is None:
-                if self.native_output is not None:
-                    os.makedirs(directory, exist_ok=False)
-                points = select_points()
-                if use_store:
-                    (
-                        store,
-                        finer_keys,
-                        finer_entries,
-                    ) = _native_scan_finer_store(
-                        u=u,
-                        families=families,
-                        finer_setting=finer_setting,
-                        points=points,
-                        keys=keys,
-                        inputs_factory=inputs_factory,
-                        producer=reference_producer,
-                        recompute=self.recompute_references,
-                    )
-            else:
-                try:
-                    if 0 == comm.Get_rank():
-                        if self.native_output is not None:
-                            os.makedirs(directory, exist_ok=False)
-                        points = select_points()
-                        if use_store:
-                            (
-                                store,
-                                finer_keys,
-                                finer_entries,
-                            ) = _native_scan_finer_store(
-                                u=u,
-                                families=families,
-                                finer_setting=finer_setting,
-                                points=points,
-                                keys=keys,
-                                inputs_factory=inputs_factory,
-                                producer=reference_producer,
-                                recompute=self.recompute_references,
-                            )
+            try:
+                if comm is None or 0 == comm.Get_rank():
+                    if self.native_output is not None:
+                        os.makedirs(directory, exist_ok=False)
+                    points = select_points()
+                    if use_store:
+                        (
+                            store,
+                            finer_keys,
+                            finer_entries,
+                        ) = _native_scan_finer_store(
+                            u=u,
+                            families=families,
+                            finer_setting=finer_setting,
+                            points=points,
+                            keys=keys,
+                            inputs_factory=inputs_factory,
+                            producer=reference_producer,
+                            recompute=self.recompute_references,
+                        )
+                if comm is not None:
                     directory = comm.bcast(directory, root=0)
                     points = comm.bcast(points, root=0)
                     finer_entries = comm.bcast(finer_entries, root=0)
+                if comm is not None or reuse_camb:
                     mpi_results = _native_mpi_trials(
                         u=u,
                         families=families,
@@ -6266,15 +6460,17 @@ def native_integration_suite(
                         keys=keys,
                         inputs_factory=inputs_factory,
                         stored_finer=finer_entries if use_store else None,
+                        reuse_camb=reuse_camb,
                     )
-                except BaseException:
+            except BaseException:
+                if comm is not None:
                     import traceback
 
                     traceback.print_exc()
                     comm.Abort(1)
-                    raise
-                if 0 != comm.Get_rank():
-                    return
+                raise
+            if comm is not None and 0 != comm.Get_rank():
+                return
             os.makedirs(directory, exist_ok=True)
             seeds = [seed for seed, point in points]
             if excluded_seed is not None and seeds.count(excluded_seed) != 1:
