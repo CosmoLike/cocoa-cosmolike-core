@@ -7,7 +7,9 @@ selected CAMB settings to choose a broad-prior postprocessing setting.
 
 from collections import OrderedDict
 from copy import deepcopy
+from hashlib import sha256
 import json
+from pathlib import Path
 
 import numpy as np
 
@@ -314,6 +316,7 @@ def run_native_post(
     project,  # project directory containing the survey likelihood
     cases,  # label to Case mapping for this run
     out,  # current run's survey_accuracy output directory
+    recompute=False,  # force fresh native reference predictions
 ):
     """Select w0wa native postprocessing from saved 25+25 point records.
 
@@ -327,13 +330,20 @@ def run_native_post(
       project = owning project directory.
       cases = mapping of run labels to configured Case objects.
       out = current run's writable survey_accuracy directory.
+      recompute = force both native targets to be evaluated again.
 
     Returns: None; only rank zero writes a native_postprocessing.json for
       each w0wa case.
     Raises: ValueError on stale inputs, unstable targets or no focused pass.
     Side effects: evaluates CAMB-backed predictions and writes run-local JSON.
     """
-    from .survey_accuracy import digest, distance, distribute, configuration, save
+    from .survey_accuracy import (
+        configuration,
+        digest,
+        distance,
+        distribute_with_references,
+        save,
+    )
 
     rank = 0 if comm is None else comm.Get_rank()
     for label, case in cases.items():
@@ -356,14 +366,26 @@ def run_native_post(
             active=case.active,
         )
         info = configuration(project=project, case=case)
-        rows, identity, precision = distribute(
+        fingerprint = digest([saved["inputs"], lcdm["inputs"], points, trials])
+        source = native_reference_source(draws=draws)
+        rows, identity, precision, reference_checksum = distribute_with_references(
             comm=comm,
             project=project,
             case=case,
             info=info,
             trials=trials,
             points=points,
-            mode="scores",
+            folder=folder,
+            label=label,
+            draws=draws,
+            fingerprint=fingerprint,
+            survey=saved["survey"],
+            recompute=recompute,
+            names=("native_reference", "native_finer"),
+            archive="native_post_reference.npz",
+            result_name="native_postprocessing.json",
+            step="w0wa_native_post",
+            source=source,
         )
         if rank:
             problem = comm.bcast(None, root=0)
@@ -413,7 +435,9 @@ def run_native_post(
             record = {
                 "label": label,
                 "survey": identity,
-                "inputs": digest([saved["inputs"], lcdm["inputs"], points, trials]),
+                "inputs": fingerprint,
+                "reference_source": source,
+                "reference_sha256": reference_checksum,
                 "camb": selected["camb"],
                 "requested_camb_kmax": {
                     name: setting["native"]["kmax_boltzmann"]
@@ -436,6 +460,16 @@ def run_native_post(
             raise
         if comm is not None:
             comm.bcast(None, root=0)
+
+
+def native_reference_source(
+    draws,  # current point sample and Fisher source record
+):
+    """Bind native references to their point source and scan implementation."""
+    from .survey_accuracy import digest
+
+    code = sha256(Path(__file__).read_bytes()).hexdigest()
+    return digest([draws["source"], code])
 
 def confirm_post(
     comm,  # MPI communicator or None

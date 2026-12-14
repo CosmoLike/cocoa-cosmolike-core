@@ -859,6 +859,184 @@ def lookup(
     }
 
 
+def previous_run_folders(
+    run,  # current RUN folder under chains/data_vector_tests
+    step,  # exact completed step name
+):
+    """Return sorted sibling runs whose last record of a step succeeded.
+
+    Both the summary status and the progress completion marker must agree.
+    An absent, malformed, or linked record is ignored.
+
+    Arguments:
+      run = current run folder below chains/data_vector_tests.
+      step = exact step name recorded by run_end_to_end.sh.
+
+    Returns:
+      list of sibling Path objects in deterministic name order.
+    """
+    current = Path(run)
+    runs = current.parent
+    if (runs.name != "data_vector_tests" or not runs.is_dir()
+            or not isinstance(step, str) or not step
+            or any(character.isspace() for character in step)):
+        return []
+    successful = []
+    for candidate in sorted(runs.iterdir()):
+        if candidate == current or not candidate.is_dir() or candidate.is_symlink():
+            continue
+        summary = candidate / "summary.txt"
+        progress = candidate / "progress.txt"
+        if (summary.is_symlink() or progress.is_symlink()
+                or not summary.is_file() or not progress.is_file()):
+            continue
+        try:
+            summary_status = None
+            for line in summary.read_text().splitlines():
+                fields = line.split("\t")
+                if (len(fields) == 4 and fields[0].isdigit()
+                        and fields[1] == step):
+                    summary_status = fields[2]
+            progress_status = None
+            for line in progress.read_text().splitlines():
+                fields = line.split()
+                if len(fields) == 2 and fields[0] == step:
+                    progress_status = fields[1]
+        except (OSError, UnicodeError):
+            continue
+        if summary_status == "0" and progress_status == "1":
+            successful.append(candidate)
+    return successful
+
+
+def previous_run_entry(
+    context,  # current run's store context
+    key,  # reference_key() result after current and committed misses
+    step,  # successful step that produced the reference
+):
+    """Find a verified same-source reference in a successful sibling run.
+
+    Only the current test run's sibling folders are searched. Each candidate
+    must have completed the named step, hold the exact key under the current
+    computation sources, and pass lookup's full payload check. No prior store
+    is changed and the caller's usage list is unchanged.
+
+    Arguments:
+      context = current run's store context.
+      key = exact reference key requested by the current run.
+      step = exact step name recorded by run_end_to_end.sh.
+
+    Returns:
+      lookup() entry dict, or None. On a hit key["reason"] names its run.
+    """
+    if context["recompute"]:
+        return None
+    store = Path(context["path"])
+    if store.parts[-3:] != ("tests", "data_vector", "references"):
+        return None
+    run = store.parents[2]
+    if context.get("committed") is None:
+        return None
+    for candidate in previous_run_folders(run=run, step=step):
+        previous_store = candidate / "tests" / STORE_SUBFOLDER
+        if not previous_store.is_dir():
+            continue
+        if any(part.is_symlink() for part in (candidate / "tests",
+                                               candidate / "tests" / "data_vector",
+                                               previous_store)):
+            continue
+        try:
+            manifest_path = previous_store / MANIFEST_NAME
+            checks_path = previous_store / CHECKS_NAME
+            if manifest_path.is_symlink() or checks_path.is_symlink():
+                continue
+            if checks_path.is_file():
+                checks = json.loads(checks_path.read_text())
+                if not isinstance(checks, dict):
+                    continue
+            manifest = read_manifest(path=previous_store)
+            listed = manifest["entries"].get(key["key_sha256"])
+            if not isinstance(listed, dict):
+                continue
+            identity = listed.get("identity")
+            if not isinstance(identity, dict):
+                continue
+            if (listed.get("name") != key["name"]
+                    or listed.get("setting") != key["setting"]
+                    or listed.get("setting_sha256") != key["setting_sha256"]
+                    or listed.get("points_sha256") != key["points_sha256"]
+                    or identity != key["identity"]
+                    or listed.get("identity_sha256") != key["identity_sha256"]
+                    or identity.get("computation_sources_sha256")
+                       != context["sources_sha256"]):
+                continue
+            file_name = listed.get("file")
+            if file_name != _entry_file_name(key=key):
+                continue
+            file_path = previous_store / file_name
+            if file_path.is_symlink() or not file_path.is_file():
+                continue
+            previous = make_context(
+                path=previous_store,
+                cocoa_root=context["cocoa_root"],
+                sources_sha256=context["sources_sha256"],
+                producer=context["producer"],
+            )
+            entry = lookup(context=previous, key=dict(key))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if (entry is None or entry["check_pending"]
+                or entry["manifest_key"] != key["key_sha256"]
+                or entry["store"] != previous_store):
+            continue
+        if (entry["precision_sha256"] != listed.get("precision_sha256")
+                or list(entry["vectors"].shape) != listed.get("shape")
+                or 2 != entry["vectors"].ndim or 1 != entry["mask"].ndim
+                or entry["vectors"].shape[1] != entry["mask"].size
+                or not np.isfinite(entry["vectors"]).all()
+                or not np.isin(entry["mask"], (0, 1)).all()):
+            continue
+        key["reason"] = f"reused from successful previous run {candidate.name}"
+        return entry
+    return None
+
+
+def save_previous_entry(
+    context,  # current run's store context
+    key,  # reference_key() result with previous-run reason
+    entry,  # previous_run_entry() result
+    precision,  # current model's masked inverse covariance
+    mask,  # current model's retained-bin mask
+    count,  # number of evaluated parameter points
+):
+    """Save a prior reference in this run after checking its current model.
+
+    Arguments:
+      context = current run's store context, written only by rank zero.
+      key = exact reference key, with the source run in its reason.
+      entry = verified previous-run lookup result.
+      precision = current model's masked inverse covariance.
+      mask = current model's retained-bin mask.
+      count = number of evaluated parameter points.
+
+    Returns:
+      the file name in this run's store. One reused usage record is appended.
+
+    Raises:
+      ValueError when the precision, mask, or vector shape differs.
+    """
+    check_entry(entry=entry, precision=precision, mask=mask, count=count)
+    file_name = save(
+        context=context,
+        key=key,
+        vectors=entry["vectors"],
+        precision=precision,
+        mask=mask,
+    )
+    context["used"][-1]["status"] = "reused"
+    return file_name
+
+
 def read_point_table(
     path,  # .npz with names and values, or text table with a "# name ..." header
 ):

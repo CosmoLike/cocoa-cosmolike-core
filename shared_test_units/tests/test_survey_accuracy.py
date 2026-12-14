@@ -7,23 +7,31 @@ in-memory inputs and temporary files so they need no survey interface.
 """
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 
+import numpy as np
 import pytest
 
 from shared_test_units.survey_accuracy import (
     Case,
     baseline_for_case,
+    check_root_phase,
+    checked_score_distribution,
+    choose_reference,
     digest,
     grid_choice,
     ordered,
     plan_rows,
+    previous_reference,
     publish,
     select,
     settings,
+    store_reference,
     verify_thread_checks,
 )
+from shared_test_units.survey_refinement import native_reference_source
 
 
 def _info():
@@ -117,6 +125,72 @@ def test_ordered_restores_original_rows_and_rejects_gaps_or_duplicates():
         ordered(groups=[[(0, "a")], [(0, "b")]], count=2)
     with pytest.raises(ValueError, match="Unexpected or duplicate row 3"):
         ordered(groups=[[(3, "d")]], count=3)
+
+
+class _BroadcastComm:
+    """Carry one root result through a small collective error-path test."""
+
+    def __init__(self, rank, root_problem=None):
+        self.rank = rank
+        self.root_problem = root_problem
+
+    def Get_rank(self):
+        return self.rank
+
+    def Get_size(self):
+        return 2
+
+    def gather(self, value, root):
+        if self.rank == root:
+            return [value]
+        return None
+
+    def bcast(self, value, root):
+        if self.rank == root:
+            return value
+        return self.root_problem
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_root_failure_reaches_each_rank_before_next_phase(rank):
+    """Both ranks leave a failed root phase instead of entering later work.
+
+    Arguments:
+      rank = Rank represented by the lightweight communicator.
+    Returns: None.
+    Raises: ValueError carrying the root's failure to either rank.
+    Side effects: none.
+    """
+    comm = _BroadcastComm(rank=rank, root_problem="survey identity changed")
+    problem = "survey identity changed" if rank == 0 else None
+    with pytest.raises(ValueError, match="survey identity changed"):
+        check_root_phase(comm=comm, problem=problem)
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_distribution_error_reaches_each_rank(rank, tmp_path):
+    """A rank-zero gather failure is broadcast before cache staging.
+
+    Arguments:
+      rank = Rank represented by the lightweight communicator.
+      tmp_path = Unused survey root for this evaluation-free trial.
+    Returns: None.
+    Raises: ValueError on both ranks when no trial establishes a survey.
+    Side effects: none.
+    """
+    comm = _BroadcastComm(
+        rank=rank,
+        root_problem="MPI ranks used different covariance, mask or data",
+    )
+    with pytest.raises(ValueError, match="MPI ranks used different covariance"):
+        checked_score_distribution(
+            comm=comm,
+            project=tmp_path,
+            case=Case(1, "cosmic_shear", "reference"),
+            info={},
+            trials={},
+            points=[{"omega": 0.3}],
+        )
 
 
 @pytest.mark.parametrize(
@@ -351,6 +425,7 @@ def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
         (source / name).write_text(name + "\n")
     (source / "timing.json").write_text("ephemeral\n")
     (source / "reference.npz").write_bytes(b"ephemeral")
+    (source / "native_post_reference.npz").write_bytes(b"ephemeral")
     (source / "table1_paired.json").write_text("ephemeral\n")
     (source / "table1_paired.md").write_text("ephemeral\n")
     paired = run / "paired_times" / "shear.json"
@@ -361,7 +436,8 @@ def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
     for name in ("points.json", "grid_selection.json", "distances.json",
                  "results.json"):
         assert (target / name).read_text() == name + "\n"
-    for name in ("timing.json", "reference.npz", "table1_paired.json",
+    for name in ("timing.json", "reference.npz", "native_post_reference.npz",
+                 "table1_paired.json",
                  "table1_paired.md"):
         assert not (target / name).exists()
     assert not (project / "paired_times/shear.json").exists()
@@ -379,3 +455,527 @@ def test_publish_requires_complete_run_inputs(tmp_path):
     """
     with pytest.raises(ValueError, match="missing its summary or working inputs"):
         publish(project=tmp_path / "project", run=tmp_path / "run")
+
+
+def _reference_fixture(root, label, legacy=False):
+    """Make one complete synthetic survey run and its later sibling.
+
+    Arguments:
+      root = Temporary project root.
+      label = The probe's accuracy step and output folder name.
+      legacy = Whether to use the older two-field reference metadata.
+    Returns: Current run, prior run, draws, ladder, input digest and survey digest.
+    Side effects: Writes temporary run records.
+    """
+    runs = root / "chains/data_vector_tests"
+    prior = runs / "first"
+    current = runs / "second"
+    folder = prior / "tests/data_vector/survey_accuracy" / label
+    folder.mkdir(parents=True)
+    draws = {
+        "source": {"reference_dir": "tests/fisher_reference/w0wa", "seed": 19},
+        "focused": [{"omega": 0.3}],
+        "broad": [{"omega": 0.4}],
+    }
+    ladder = {
+        "ordinary": {"native": {"accuracyboost": 1}, "camb": {"kmax": 10}},
+        "reference": {"native": {"accuracyboost": 3}, "camb": {"kmax": 50}},
+        "finer": {"native": {"accuracyboost": 4}, "camb": {"kmax": 70}},
+    }
+    fingerprint = digest([label, ladder, draws["focused"] + draws["broad"], 2])
+    survey = "physical-inputs-mask-precision-data"
+    vectors = {
+        "reference": np.array([[1.0, 2.0], [3.0, 4.0]]),
+        "finer": np.array([[1.1, 2.1], [3.1, 4.1]]),
+    }
+    metadata = {"inputs": fingerprint, "survey": survey}
+    if not legacy:
+        metadata.update({
+            "source": digest(draws["source"]),
+            "settings": digest([ladder["reference"], ladder["finer"]]),
+            "points": digest(draws["focused"] + draws["broad"]),
+            "precision_sha256": "precision-from-current-anchor",
+        })
+    np.savez_compressed(folder / "reference.npz", **metadata, **vectors)
+    (folder / "points.json").write_text(json.dumps(draws))
+    record = {
+        "label": label,
+        "inputs": fingerprint,
+        "survey": survey,
+        "settings": ladder,
+    }
+    if not legacy:
+        record["reference_source"] = digest(draws["source"])
+        record["reference_sha256"] = sha256(
+            (folder / "reference.npz").read_bytes()
+        ).hexdigest()
+    (folder / "results.json").write_text(json.dumps(record))
+    (prior / "summary.txt").write_text(
+        f"stage\tstep\tstatus\tseconds\n4\taccuracy_{label}\t0\t60\n"
+    )
+    (prior / "progress.txt").write_text(f"accuracy_{label} 0\naccuracy_{label} 1\n")
+    current.mkdir()
+    return current, prior, draws, ladder, fingerprint, survey
+
+
+@pytest.mark.parametrize(
+    "client,label",
+    [
+        ("des_cluster", "w0wa_6x2pt_N"),
+        ("des_y6", "4x2pt_N"),
+        ("roman_kl", "w0wa_3x2pt"),
+        ("roman_fourier", "w0wa_3x2pt"),
+        ("desy1xplanck", "w0wa_6x2pt"),
+    ],
+)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_previous_reference_uses_only_signed_off_client_step(
+    tmp_path, client, label, legacy,
+):
+    """Each client reuses only its own successful, exact sample and setting.
+
+    Arguments:
+      tmp_path = Temporary project roots.
+      client = The owning project.
+      label = The project's actual probe label.
+      legacy = An older archive without complete metadata or sign-off.
+    Returns: None.
+    Side effects: Writes temporary run records.
+    """
+    current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
+        root=tmp_path / client,
+        label=label,
+        legacy=legacy,
+    )
+    loaded, origin = previous_reference(
+        run=current,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+    )
+    if legacy:
+        assert loaded is None
+        assert origin is None
+    else:
+        assert origin == prior
+        assert loaded[0]["reference"].shape == (2, 2)
+        assert loaded[1] == "precision-from-current-anchor"
+
+
+def test_reference_choice_resumes_locally_and_honors_forced_recompute(tmp_path):
+    """The current checked file wins, while recompute bypasses every cache.
+
+    Arguments:
+      tmp_path = Temporary run roots.
+    Returns: None.
+    Side effects: Copies and damages one temporary reference file.
+    """
+    label = "w0wa_shear"
+    current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
+        root=tmp_path / "desy1xplanck",
+        label=label,
+    )
+    prior_path = prior / "tests/data_vector/survey_accuracy" / label / "reference.npz"
+    current_folder = current / "tests/data_vector/survey_accuracy" / label
+    current_folder.mkdir(parents=True)
+    current_path = current_folder / "reference.npz"
+    current_path.write_bytes(prior_path.read_bytes())
+    prior_result = prior / "tests/data_vector/survey_accuracy" / label / "results.json"
+    (current_folder / "results.json").write_bytes(prior_result.read_bytes())
+    chosen = choose_reference(
+        run=current,
+        folder=current_folder,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=False,
+    )
+    assert chosen[2] == current
+    assert chosen[0]["finer"].shape == (2, 2)
+    assert choose_reference(
+        run=current,
+        folder=current_folder,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=True,
+    ) == (None, None, None)
+    current_path.write_bytes(b"broken")
+    assert choose_reference(
+        run=current,
+        folder=current_folder,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=False,
+    )[2] == prior
+
+
+def test_reused_pair_becomes_self_contained_current_reference(tmp_path):
+    """A prior hit is stored with current metadata for a later local resume.
+
+    Arguments:
+      tmp_path = Temporary run roots.
+    Returns: None.
+    Side effects: Writes a current reference and removes the prior payload.
+    """
+    label = "4x2pt_N"
+    current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
+        root=tmp_path / "des_y6",
+        label=label,
+        legacy=False,
+    )
+    loaded, origin = previous_reference(
+        run=current,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+    )
+    assert origin == prior
+    references, _ = loaded
+    folder = current / "tests/data_vector/survey_accuracy" / label
+    folder.mkdir(parents=True)
+    path = folder / "reference.npz"
+    precision = np.eye(2)
+    checksum = store_reference(
+        path=path,
+        references=references,
+        fingerprint=fingerprint,
+        survey=survey,
+        draws=draws,
+        ladder=ladder,
+        precision=precision,
+    )
+    assert checksum == sha256(path.read_bytes()).hexdigest()
+    (prior / "tests/data_vector/survey_accuracy" / label / "reference.npz").unlink()
+    (folder / "results.json").write_text(json.dumps({
+        "inputs": fingerprint,
+        "survey": survey,
+        "settings": ladder,
+        "reference_source": digest(draws["source"]),
+        "reference_sha256": checksum,
+    }))
+    resumed, precision_digest, resumed_origin = choose_reference(
+        run=current,
+        folder=folder,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=False,
+    )
+    assert resumed_origin == current
+    np.testing.assert_array_equal(resumed["reference"], references["reference"])
+    assert precision_digest == sha256(precision.tobytes()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["step", "progress", "source", "setting", "fingerprint", "survey",
+     "checksum", "corrupt", "nonfinite", "shape", "dtype", "payload_source",
+     "payload_setting", "payload_points", "payload_inputs", "payload_survey",
+     "malformed_result", "missing_result_source", "missing_checksum",
+     "missing_precision"],
+)
+def test_previous_reference_recomputes_for_invalid_prior(tmp_path, changed):
+    """A stale or damaged prior run cannot supply the score target.
+
+    Arguments:
+      tmp_path = Temporary project root.
+      changed = One independent invalidation condition.
+    Returns: None.
+    Side effects: Alters one temporary run record.
+    """
+    label = "w0wa_3x2pt"
+    current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
+        root=tmp_path / "roman_kl",
+        label=label,
+    )
+    folder = prior / "tests/data_vector/survey_accuracy" / label
+    result_path = folder / "results.json"
+    result = json.loads(result_path.read_text())
+    if changed == "step":
+        (prior / "summary.txt").write_text("4\taccuracy_other\t0\t60\n")
+    elif changed == "progress":
+        (prior / "progress.txt").write_text(f"accuracy_{label} 0\n")
+    elif changed == "source":
+        prior_draws = deepcopy(draws)
+        prior_draws["source"]["seed"] = 20
+        (folder / "points.json").write_text(json.dumps(prior_draws))
+    elif changed == "setting":
+        result["settings"]["finer"]["native"]["accuracyboost"] = 5
+        result_path.write_text(json.dumps(result))
+    elif changed == "fingerprint":
+        result["inputs"] = "other"
+        result_path.write_text(json.dumps(result))
+    elif changed == "survey":
+        result["survey"] = "other"
+        result_path.write_text(json.dumps(result))
+    elif changed == "checksum":
+        result["reference_sha256"] = "other"
+        result_path.write_text(json.dumps(result))
+    elif changed == "missing_checksum":
+        del result["reference_sha256"]
+        result_path.write_text(json.dumps(result))
+    elif changed == "missing_result_source":
+        del result["reference_source"]
+        result_path.write_text(json.dumps(result))
+    elif changed == "malformed_result":
+        result_path.write_text("not json")
+    elif changed == "corrupt":
+        (folder / "reference.npz").write_bytes(b"not a zip")
+    else:
+        arrays = dict(np.load(folder / "reference.npz"))
+        if changed == "nonfinite":
+            arrays["finer"][0, 0] = np.nan
+        elif changed == "shape":
+            arrays["finer"] = arrays["finer"][:1]
+        elif changed == "dtype":
+            arrays["finer"] = arrays["finer"].astype(np.float32)
+        elif changed == "missing_precision":
+            del arrays["precision_sha256"]
+        else:
+            field = changed.removeprefix("payload_")
+            if field == "setting":
+                field = "settings"
+            arrays[field] = "other"
+        np.savez_compressed(folder / "reference.npz", **arrays)
+        result["reference_sha256"] = sha256(
+            (folder / "reference.npz").read_bytes()
+        ).hexdigest()
+        result_path.write_text(json.dumps(result))
+    loaded, origin = previous_reference(
+        run=current,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+    )
+    assert loaded is None
+    assert origin is None
+
+
+def _native_reference_fixture(root, label):
+    """Build a complete native post archive under one successful sibling run.
+
+    Arguments:
+      root = Temporary owning project root.
+      label = Active w0wa probe label.
+    Returns: Current run, prior run, draws, trials, fingerprint, survey and source.
+    Side effects: Writes temporary native post records.
+    """
+    current, prior, draws, ladder, _, survey = _reference_fixture(
+        root=root,
+        label=label,
+    )
+    trials = {
+        "mcmc_floor": ladder["ordinary"],
+        "native_reference": ladder["reference"],
+        "native_finer": ladder["finer"],
+    }
+    names = ("native_reference", "native_finer")
+    points = draws["focused"] + draws["broad"]
+    fingerprint = digest(["w0wa-inputs", "lcdm-inputs", points, trials])
+    source = native_reference_source(draws=draws)
+    folder = prior / "tests/data_vector/survey_accuracy" / label
+    references = {
+        "native_reference": np.array([[1.0, 2.0], [3.0, 4.0]]),
+        "native_finer": np.array([[1.1, 2.1], [3.1, 4.1]]),
+    }
+    checksum = store_reference(
+        path=folder / "native_post_reference.npz",
+        references=references,
+        fingerprint=fingerprint,
+        survey=survey,
+        draws=draws,
+        ladder=trials,
+        precision=np.eye(2),
+        names=names,
+        source=source,
+    )
+    (folder / "native_postprocessing.json").write_text(json.dumps({
+        "label": label,
+        "inputs": fingerprint,
+        "survey": survey,
+        "settings": trials,
+        "reference_source": source,
+        "reference_sha256": checksum,
+    }))
+    (prior / "summary.txt").write_text(
+        "stage\tstep\tstatus\tseconds\n"
+        "6\tw0wa_native_post\t0\t90\n"
+    )
+    (prior / "progress.txt").write_text(
+        "w0wa_native_post 0\nw0wa_native_post 1\n"
+    )
+    return current, prior, draws, trials, fingerprint, survey, source
+
+
+@pytest.mark.parametrize(
+    "client,label",
+    [
+        ("des_cluster", "w0wa_6x2pt_N"),
+        ("roman_kl", "w0wa_3x2pt"),
+        ("roman_fourier", "w0wa_3x2pt"),
+        ("desy1xplanck", "w0wa_6x2pt"),
+    ],
+)
+def test_native_post_reuses_only_its_checked_archive(tmp_path, client, label):
+    """The four active clients find their exact native pair and source.
+
+    Arguments:
+      tmp_path = Temporary project roots.
+      client = Owning survey project.
+      label = Its active w0wa probe.
+    Returns: None.
+    Side effects: Writes temporary run records.
+    """
+    current, prior, draws, trials, fingerprint, survey, source = (
+        _native_reference_fixture(root=tmp_path / client, label=label)
+    )
+    folder = current / "tests/data_vector/survey_accuracy" / label
+    found, precision_digest, origin = choose_reference(
+        run=current,
+        folder=folder,
+        label=label,
+        draws=draws,
+        ladder=trials,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=False,
+        names=("native_reference", "native_finer"),
+        archive="native_post_reference.npz",
+        result_name="native_postprocessing.json",
+        step="w0wa_native_post",
+        source=source,
+    )
+    assert origin == prior
+    assert precision_digest == sha256(np.eye(2).tobytes()).hexdigest()
+    assert found["native_finer"].shape == (2, 2)
+    assert choose_reference(
+        run=current,
+        folder=folder,
+        label=label,
+        draws=draws,
+        ladder=trials,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=True,
+        names=("native_reference", "native_finer"),
+        archive="native_post_reference.npz",
+        result_name="native_postprocessing.json",
+        step="w0wa_native_post",
+        source=source,
+    ) == (None, None, None)
+    folder.mkdir(parents=True)
+    checksum = store_reference(
+        path=folder / "native_post_reference.npz",
+        references=found,
+        fingerprint=fingerprint,
+        survey=survey,
+        draws=draws,
+        ladder=trials,
+        precision=np.eye(2),
+        names=("native_reference", "native_finer"),
+        source=source,
+    )
+    record = json.loads((prior / "tests/data_vector/survey_accuracy" / label
+                         / "native_postprocessing.json").read_text())
+    record["reference_sha256"] = checksum
+    (folder / "native_postprocessing.json").write_text(json.dumps(record))
+    (prior / "tests/data_vector/survey_accuracy" / label
+     / "native_post_reference.npz").unlink()
+    resumed, _, resumed_origin = choose_reference(
+        run=current,
+        folder=folder,
+        label=label,
+        draws=draws,
+        ladder=trials,
+        fingerprint=fingerprint,
+        survey=survey,
+        recompute=False,
+        names=("native_reference", "native_finer"),
+        archive="native_post_reference.npz",
+        result_name="native_postprocessing.json",
+        step="w0wa_native_post",
+        source=source,
+    )
+    assert resumed_origin == current
+    np.testing.assert_array_equal(resumed["native_finer"], found["native_finer"])
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["step", "source", "checksum", "missing_checksum", "settings",
+     "corrupt", "legacy_archive", "sample"],
+)
+def test_native_post_rejects_unverified_or_stale_sibling(tmp_path, changed):
+    """Every missing native provenance check causes a fresh computation.
+
+    Arguments:
+      tmp_path = Temporary project root.
+      changed = One invalidated native record field.
+    Returns: None.
+    Side effects: Modifies synthetic prior records.
+    """
+    label = "w0wa_3x2pt"
+    current, prior, draws, trials, fingerprint, survey, source = (
+        _native_reference_fixture(root=tmp_path / "roman_kl", label=label)
+    )
+    prior_folder = prior / "tests/data_vector/survey_accuracy" / label
+    archive = prior_folder / "native_post_reference.npz"
+    result_path = prior_folder / "native_postprocessing.json"
+    result = json.loads(result_path.read_text())
+    if changed == "step":
+        (prior / "progress.txt").write_text("w0wa_native_post 0\n")
+    elif changed == "source":
+        result["reference_source"] = "other"
+        result_path.write_text(json.dumps(result))
+    elif changed == "checksum":
+        result["reference_sha256"] = "other"
+        result_path.write_text(json.dumps(result))
+    elif changed == "missing_checksum":
+        del result["reference_sha256"]
+        result_path.write_text(json.dumps(result))
+    elif changed == "settings":
+        result["settings"]["native_finer"]["native"]["accuracyboost"] = 5
+        result_path.write_text(json.dumps(result))
+    elif changed == "sample":
+        changed_draws = deepcopy(draws)
+        changed_draws["focused"][0]["omega"] = 0.31
+        (prior_folder / "points.json").write_text(json.dumps(changed_draws))
+    elif changed == "corrupt":
+        archive.write_bytes(b"broken")
+    else:
+        arrays = dict(np.load(archive))
+        del arrays["source"]
+        np.savez_compressed(archive, **arrays)
+        result["reference_sha256"] = sha256(archive.read_bytes()).hexdigest()
+        result_path.write_text(json.dumps(result))
+    found, origin = previous_reference(
+        run=current,
+        label=label,
+        draws=draws,
+        ladder=trials,
+        fingerprint=fingerprint,
+        survey=survey,
+        names=("native_reference", "native_finer"),
+        archive="native_post_reference.npz",
+        result_name="native_postprocessing.json",
+        step="w0wa_native_post",
+        source=source,
+    )
+    assert found is None
+    assert origin is None

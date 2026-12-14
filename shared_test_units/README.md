@@ -304,6 +304,9 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [fisher.py](fisher.py) | Derivatives, baseline Fisher information, noise estimates and bounded samples. |
 | [emulator.py](emulator.py) | Matched theory predictions, reference archives and FoM stage selection. |
 | [freeze.py](freeze.py) | Creating reference configurations, data, statistics and manifests. |
+| [survey_accuracy.py](survey_accuracy.py) | Joint focused and broad comparisons. The two reference predictions are saved in `reference.npz` for each survey case. |
+| [survey_refinement.py](survey_refinement.py) | Local grid tests and the native postprocessing comparison. Its separate pair uses `native_post_reference.npz`. |
+| [w0wa_jobs.py](w0wa_jobs.py) | Assign focused and broad points together, keep the original point order and share CAMB within compatible integration trials. |
 | [reference_store.py](reference_store.py) | Storing refined reference data vectors and reusing them when their key (likelihood, setting, points, physics) matches; an entry computed with other sources is reused after one recomputed row agrees with it. |
 | [figures.py](figures.py) | Plots photo-z and accuracy comparisons. Computes shear responses to matter-power scales and redraws them from saved arrays. |
 
@@ -332,6 +335,8 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_freeze.py](tests/test_freeze.py) | Preservation of declared physical settings when writing a reference configuration. |
 | [test_hybrid_sampling.py](tests/test_hybrid_sampling.py) | Hybrid-theory selection, sampler outputs and checkpoint handling. |
 | [test_matter_emulator_draws.py](tests/test_matter_emulator_draws.py) | Eligibility of sampled cosmologies and the accuracy settings used to evaluate them. |
+| [test_previous_run.py](tests/test_previous_run.py) | Check earlier runs, changed settings, forced recomputation and damaged files. |
+| [test_w0wa_jobs.py](tests/test_w0wa_jobs.py) | Check MPI assignment, common warm-ups and ordering with one, two and 18 ranks. |
 | [test_reference_store.py](tests/test_reference_store.py) | When a stored reference is reused or computed again: each key part, the one-row check of other sources, Git LFS pointers, changed numbers and atomic writes. |
 | [test_interpreter_guard.py](tests/test_interpreter_guard.py) | No test driver or script launches the Conda interpreter (`$CONDA_PREFIX/bin/python`) instead of the `.local` virtual environment's `python`. |
 | [test_threads.py](tests/test_threads.py) | Thread settings in fresh Python processes and serial access to independent utilities. |
@@ -417,6 +422,22 @@ same filename. Recompute those vectors explicitly when their physical inputs
 change. Preserve a separate copy of any other files kept in `tests/frozen/`.
 For example, LSST Y1’s full refresh removes `frozen/emulator_precision/`.
 Its E5 check reads the separate tables in `tests/fisher_reference/`. [Freeze workflow](freeze.py)
+
+### Reusing numerical predictions in a new run
+
+A run looks for matching predictions in the current run folder first.
+The w0wa driver in LSST Y1, Roman real and DES Y3 also checks the
+published reference store. Before computing a missing reference, the
+drivers look for a successful step in another run under the same
+project's `chains/data_vector_tests/` directory. Both the last status
+in `summary.txt` and the completion marker in `progress.txt` must agree.
+
+The inputs, point order, source identity and saved checksums must match.
+The new calculation checks the data layout and precision against the
+current model and writes its own copy. In the shared survey driver, an
+older archive without the required checksums needs a fresh calculation.
+Pass `--recompute-references` to calculate the references again.
+The new run measures its own times.
 
 ## How can a new project use these checks? <a name="new_project"></a>
 

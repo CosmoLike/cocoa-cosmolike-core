@@ -11,12 +11,14 @@ import os
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
+from zipfile import BadZipFile
 
 import numpy as np
 
 from . import baseline_yamls, survey_points
 from .common import make_model
 from .projection_suites import _check_native_threads, _masked_vector_fn
+from .reference_store import previous_run_folders
 
 
 LIMIT = 0.2
@@ -618,7 +620,13 @@ def distribute(
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()
     n = len(points)
-    weights = {"finer": 14, "reference": 7, "denser_camb": 3}
+    weights = {
+        "finer": 14,
+        "native_finer": 14,
+        "reference": 7,
+        "native_reference": 7,
+        "denser_camb": 3,
+    }
     owners = plan_rows(
         counts=[n] * len(trials),
         size=size,
@@ -769,6 +777,413 @@ def report_projection(
         print(f"      {label:<40} {max(series[:COUNT]):8.2g} {max(series[COUNT:]):8.2g}")
 
 
+def read_reference(
+    path,  # saved reference.npz
+    fingerprint,  # current controls, sample, label and thread digest
+    survey,  # current physical inputs, mask, covariance and data digest
+    source,  # current point-source digest
+    settings_digest,  # current reference and finer controls digest
+    points_digest,  # current ordered sample digest
+    count,  # number of focused and broad rows
+    checksum,  # digest recorded by the completed stage
+    names=("reference", "finer"),  # archive vector field names
+):
+    """Read only complete, finite references bound to this numerical comparison.
+
+    A damaged or incomplete cache is a miss so the numerical path can
+    recompute it. The completed result must sign off the archive digest.
+    """
+    if path.is_symlink() or not path.is_file():
+        return None
+    if not isinstance(checksum, str):
+        return None
+    try:
+        if checksum is not None and sha256(path.read_bytes()).hexdigest() != checksum:
+            return None
+        with np.load(path, allow_pickle=False) as saved:
+            if str(saved["inputs"]) != fingerprint or str(saved["survey"]) != survey:
+                return None
+            for key, expected in (
+                ("source", source),
+                ("settings", settings_digest),
+                ("points", points_digest),
+            ):
+                if key not in saved:
+                    return None
+                if str(saved[key]) != expected:
+                    return None
+            reference = saved[names[0]].copy()
+            finer = saved[names[1]].copy()
+            precision_digest = None
+            if "precision_sha256" not in saved:
+                return None
+            precision_digest = str(saved["precision_sha256"])
+        if (reference.dtype != np.float64 or finer.dtype != np.float64
+                or reference.ndim != 2 or finer.shape != reference.shape
+                or reference.shape[0] != count
+                or not np.isfinite(reference).all()
+                or not np.isfinite(finer).all()):
+            return None
+        return {names[0]: reference, names[1]: finer}, precision_digest
+    except (BadZipFile, EOFError, KeyError, OSError, TypeError, ValueError):
+        return None
+
+
+def previous_reference(
+    run,  # current run root
+    label,  # exact successful accuracy step
+    draws,  # current sample and source record
+    ladder,  # current complete numerical ladder
+    fingerprint,  # current full comparison digest
+    survey,  # measured current survey identity
+    names=("reference", "finer"),  # archive vector names
+    archive="reference.npz",  # distinct output for each numerical stage
+    result_name="results.json",  # successful step's result record
+    step=None,  # successful step marker; default accuracy_<label>
+    source=None,  # source digest including postprocessing code when relevant
+):
+    """Find a verified matching reference pair in a successful sibling run."""
+    if source is None:
+        source = digest(draws["source"])
+    if step is None:
+        step = f"accuracy_{label}"
+    points = draws["focused"] + draws["broad"]
+    settings_digest = digest([ladder[name] for name in names])
+    points_digest = digest(points)
+    for prior in previous_run_folders(run=run, step=step):
+        tests = prior / "tests"
+        data_vector = tests / "data_vector"
+        survey_accuracy = data_vector / "survey_accuracy"
+        folder = survey_accuracy / label
+        linked = (tests, data_vector, survey_accuracy, folder)
+        if any(path.is_symlink() for path in linked):
+            continue
+        points_path = folder / "points.json"
+        results_path = folder / result_name
+        if points_path.is_symlink() or results_path.is_symlink():
+            continue
+        try:
+            saved_draws = json.loads(points_path.read_text())
+            result = json.loads(results_path.read_text())
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        if (saved_draws != draws or result.get("label") != label
+                or result.get("inputs") != fingerprint
+                or result.get("survey") != survey
+                or result.get("settings") != ladder):
+            continue
+        if (result.get("reference_source") != source
+                or not isinstance(result.get("reference_sha256"), str)):
+            continue
+        loaded = read_reference(
+            path=folder / archive,
+            fingerprint=fingerprint,
+            survey=survey,
+            source=source,
+            settings_digest=settings_digest,
+            points_digest=points_digest,
+            count=len(points),
+            checksum=result.get("reference_sha256"),
+            names=names,
+        )
+        if loaded is not None:
+            return loaded, prior
+    return None, None
+
+
+def choose_reference(
+    run,  # current run root
+    folder,  # current probe output directory
+    label,  # exact accuracy step
+    draws,  # current sample and its source
+    ladder,  # current numerical settings
+    fingerprint,  # full current comparison digest
+    survey,  # current measured survey identity
+    recompute,  # force fresh reference evaluations
+    names=("reference", "finer"),  # archive vector names
+    archive="reference.npz",  # stage-specific archive file
+    result_name="results.json",  # stage-specific result record
+    step=None,  # exact prior successful step
+    source=None,  # source digest, including stage code when relevant
+):
+    """Use the current run first, then a verified successful sibling run."""
+    if recompute:
+        return None, None, None
+    if source is None:
+        source = digest(draws["source"])
+    points = draws["focused"] + draws["broad"]
+    checksum = None
+    result_path = folder / result_name
+    if result_path.is_file() and not result_path.is_symlink():
+        try:
+            result = json.loads(result_path.read_text())
+        except (OSError, ValueError, TypeError):
+            result = None
+        if (isinstance(result, dict)
+                and result.get("inputs") == fingerprint
+                and result.get("survey") == survey
+                and result.get("settings") == ladder
+                and result.get("reference_source") == source):
+            checksum = result.get("reference_sha256")
+    loaded = read_reference(
+        path=folder / archive,
+        fingerprint=fingerprint,
+        survey=survey,
+        source=source,
+        settings_digest=digest([ladder[name] for name in names]),
+        points_digest=digest(points),
+        count=len(points),
+        checksum=checksum,
+        names=names,
+    )
+    if loaded is not None:
+        references, precision_digest = loaded
+        return references, precision_digest, run
+    previous, origin = previous_reference(
+        run=run,
+        label=label,
+        draws=draws,
+        ladder=ladder,
+        fingerprint=fingerprint,
+        survey=survey,
+        names=names,
+        archive=archive,
+        result_name=result_name,
+        step=step,
+        source=source,
+    )
+    if previous is None:
+        return None, None, None
+    references, precision_digest = previous
+    return references, precision_digest, origin
+
+
+def store_reference(
+    path,  # current run's self-contained reference.npz
+    references,  # validated reference and finer arrays
+    fingerprint,  # current full comparison digest
+    survey,  # current survey identity
+    draws,  # point sample and source
+    ladder,  # numerical settings
+    precision,  # current masked inverse covariance
+    names=("reference", "finer"),  # archive vector names
+    source=None,  # source digest, including stage code when relevant
+):
+    """Save a checked pair with enough metadata to validate a later run."""
+    points = draws["focused"] + draws["broad"]
+    if source is None:
+        source = digest(draws["source"])
+    precision_digest = sha256(np.ascontiguousarray(precision).tobytes()).hexdigest()
+    np.savez_compressed(
+        path,
+        inputs=fingerprint,
+        survey=survey,
+        source=source,
+        settings=digest([ladder[name] for name in names]),
+        points=digest(points),
+        precision_sha256=precision_digest,
+        **references,
+    )
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def checked_score_distribution(
+    comm,  # optional MPI communicator
+    project,  # owning survey project
+    case,  # active probe
+    info,  # resolved configuration
+    trials,  # settings to evaluate
+    points,  # ordered sample rows
+):
+    """Deliver rank-zero distribution failures before another collective."""
+    rank = 0 if comm is None else comm.Get_rank()
+    problem = None
+    rows = identity = precision = None
+    try:
+        rows, identity, precision = distribute(
+            comm=comm,
+            project=project,
+            case=case,
+            info=info,
+            trials=trials,
+            points=points,
+            mode="scores",
+        )
+    except Exception as error:
+        if rank:
+            raise
+        problem = str(error)
+    if comm is not None:
+        problem = comm.bcast(problem, root=0)
+    if problem is not None:
+        raise ValueError(problem)
+    return rows, identity, precision
+
+
+def check_root_phase(
+    comm,  # optional MPI communicator
+    problem,  # rank-zero exception text, or None
+):
+    """Share a root-only failure before any rank enters the next phase."""
+    if comm is not None:
+        problem = comm.bcast(problem, root=0)
+    if problem is not None:
+        raise ValueError(problem)
+
+
+def distribute_with_references(
+    comm,  # optional MPI communicator
+    project,  # owning survey project
+    case,  # active probe
+    info,  # resolved physical configuration
+    trials,  # all candidate and reference settings
+    points,  # ordered focused and broad rows
+    folder,  # current probe output folder
+    label,  # probe label in the result record
+    draws,  # sample and source record
+    fingerprint,  # full stage input digest
+    survey,  # current measured survey identity
+    recompute,  # force fresh reference predictions
+    names=("reference", "finer"),  # reference and finer trial names
+    archive="reference.npz",  # self-contained local archive
+    result_name="results.json",  # successful stage result record
+    step=None,  # successful sibling step
+    source=None,  # source identity beyond the measured survey
+):
+    """Evaluate candidate rows and provide checked reference rows on rank zero.
+
+    Root selects a local or successful sibling archive and broadcasts that
+    decision. Every rank then evaluates the same remaining trials. The fresh
+    candidate survey and precision verify the saved pair; a mismatch makes
+    every rank evaluate both references before scoring continues.
+    """
+    rank = 0 if comm is None else comm.Get_rank()
+    run = folder.parents[3]
+    if source is None:
+        source = digest(draws["source"])
+    path = folder / archive
+    references = None
+    precision_digest = None
+    origin = None
+    problem = None
+    if rank == 0:
+        try:
+            references, precision_digest, origin = choose_reference(
+                run=run,
+                folder=folder,
+                label=label,
+                draws=draws,
+                ladder=trials,
+                fingerprint=fingerprint,
+                survey=survey,
+                recompute=recompute,
+                names=names,
+                archive=archive,
+                result_name=result_name,
+                step=step,
+                source=source,
+            )
+        except Exception as error:
+            problem = (f"{label} reference lookup failed ({type(error).__name__}); "
+                       "check the run-local records")
+    check_root_phase(comm=comm, problem=problem)
+    if comm is not None:
+        references, precision_digest, origin = comm.bcast(
+            (references, precision_digest, origin), root=0,
+        )
+    active = dict(trials)
+    if references is not None:
+        for name in names:
+            del active[name]
+    rows, identity, precision = checked_score_distribution(
+        comm=comm,
+        project=project,
+        case=case,
+        info=info,
+        trials=active,
+        points=points,
+    )
+    need_recompute = False
+    problem = None
+    if rank == 0:
+        try:
+            if identity != survey:
+                raise ValueError(f"{label} survey changed since its recorded selection")
+            expected_shape = (len(points), len(precision))
+            current_precision_digest = sha256(
+                np.ascontiguousarray(precision).tobytes()
+            ).hexdigest()
+            if references is not None:
+                for name in names:
+                    if references[name].shape != expected_shape:
+                        need_recompute = True
+                if precision_digest != current_precision_digest:
+                    need_recompute = True
+            if references is None:
+                references = {}
+                for name in names:
+                    references[name] = np.stack([row["vector"] for row in rows[name]])
+        except Exception as error:
+            problem = str(error)
+    check_root_phase(comm=comm, problem=problem)
+    if comm is not None:
+        need_recompute = comm.bcast(need_recompute, root=0)
+    if need_recompute:
+        fresh_trials = {name: trials[name] for name in names}
+        fresh, fresh_identity, fresh_precision = checked_score_distribution(
+            comm=comm,
+            project=project,
+            case=case,
+            info=info,
+            trials=fresh_trials,
+            points=points,
+        )
+        problem = None
+        if rank == 0:
+            try:
+                if (fresh_identity != identity
+                        or not np.array_equal(fresh_precision, precision)):
+                    raise ValueError("Survey changed while recomputing references")
+                references = {}
+                for name in names:
+                    references[name] = np.stack([row["vector"] for row in fresh[name]])
+                origin = None
+            except Exception as error:
+                problem = str(error)
+        check_root_phase(comm=comm, problem=problem)
+    problem = None
+    checksum = None
+    if rank == 0:
+        try:
+            if origin != run or need_recompute:
+                checksum = store_reference(
+                    path=path,
+                    references=references,
+                    fingerprint=fingerprint,
+                    survey=identity,
+                    draws=draws,
+                    ladder=trials,
+                    precision=precision,
+                    names=names,
+                    source=source,
+                )
+                if origin is not None:
+                    print(f"      Reused verified reference predictions for {label}")
+            else:
+                checksum = sha256(path.read_bytes()).hexdigest()
+            for name in names:
+                rows[name] = [{"vector": vector} for vector in references[name]]
+        except Exception as error:
+            problem = (f"{label} reference staging failed ({type(error).__name__}); "
+                       "check the run-local records")
+    check_root_phase(comm=comm, problem=problem)
+    if rank:
+        return None, None, None, None
+    return rows, identity, precision, checksum
+
+
 def run_case(
     comm,  # MPI communicator or None
     project,  # project folder
@@ -813,44 +1228,30 @@ def run_case(
     )
     if measurement["inputs"] != fingerprint:
         raise ValueError(f"Repeat the paired timing for {label}. The inputs changed.")
-    active = dict(ladder)
-    path = folder / "reference.npz"
-    references = {}
-    if not recompute and path.is_file():
-        with np.load(path, allow_pickle=False) as saved:
-            if (str(saved["inputs"]) == fingerprint
-                    and str(saved["survey"]) == measurement["survey"]):
-                for key in ("reference", "finer"):
-                    references[key] = saved[key].copy()
-                    del active[key]
-    rows, identity, precision = distribute(
+    rows, identity, precision, reference_checksum = distribute_with_references(
         comm=comm,
         project=project,
         case=case,
         info=info,
-        trials=active,
+        trials=ladder,
         points=points,
-        mode="scores",
+        folder=folder,
+        label=label,
+        draws=draws,
+        fingerprint=fingerprint,
+        survey=measurement["survey"],
+        recompute=recompute,
     )
     if rank:
         return
-    if identity != measurement["survey"]:
-        raise ValueError("Survey changed since the timing step")
-    if not references:
-        for key in ("reference", "finer"):
-            references[key] = np.stack([row["vector"] for row in rows[key]])
-        np.savez_compressed(path, inputs=fingerprint, survey=identity, **references)
-    target = references["finer"]
-    if target.shape != (len(points), len(precision)):
-        raise ValueError("The reference dimensions disagree with the current survey")
+    target = rows["finer"]
     scores = {}
     for name in (*candidates, "reference"):
-        vectors = references.get(name)
-        if vectors is None:
-            vectors = [row["vector"] for row in rows[name]]
         scores[name] = []
-        for vector, expected in zip(vectors, target, strict=True):
-            scores[name].append(distance(left=vector, right=expected, precision=precision))
+        for left, right in zip(rows[name], target, strict=True):
+            scores[name].append(distance(
+                left=left["vector"], right=right["vector"], precision=precision,
+            ))
     stability = scores.pop("reference")
     save(folder / "distances.json", {"scores": scores, "reference_to_finer": stability})
     if max(stability) >= LIMIT:
@@ -882,6 +1283,8 @@ def run_case(
         "label": label, "survey": identity, "settings": ladder, "base": base,
         "selected": selected, "postprocessing": post, "scores": scores,
         "reference_to_finer": stability, "inputs": fingerprint,
+        "reference_source": digest(draws["source"]),
+        "reference_sha256": reference_checksum,
     }
     save(folder / "results.json", result)
     print("      Largest Δχ² against the finer prediction")
@@ -955,6 +1358,7 @@ def publish(
             if not path.is_file() or path.is_symlink():
                 continue
             if path.name in ("timing.json", ".DS_Store", "reference.npz",
+                             "native_post_reference.npz",
                              "table1_paired.md", "table1_paired.json") or path.suffix in (".py", ".pyc"):
                 continue
             destination = target / path.relative_to(source)
@@ -1022,7 +1426,13 @@ def main(
     if args.step == "native-post":
         from .survey_refinement import confirm_post, run_native_post
 
-        run_native_post(comm=comm, project=project, cases=cases, out=out)
+        run_native_post(
+            comm=comm,
+            project=project,
+            cases=cases,
+            out=out,
+            recompute=args.recompute_references,
+        )
         confirm_post(comm=comm, project=project, cases=cases, out=out)
     elif args.step == "table":
         from .survey_table import run_table

@@ -189,11 +189,13 @@ def evaluate_row_jobs(
         if 0 == mpi_comm.Get_rank():
             complete = _join_row_jobs(jobs=jobs, groups=groups, measured=measured)
             for job, group, result in zip(jobs, groups, complete, strict=True):
+                if 'deferred_error' in result:
+                    continue
                 if (costs is None and row_owners is None) or 1 < len(group):
                     np.savez_compressed(job["target"], **result)
             for path in temporary:
-                path.unlink()
-                path.with_suffix(".json").unlink()
+                path.unlink(missing_ok=True)
+                path.with_suffix(".json").unlink(missing_ok=True)
     except Exception as caught:
         error = f"rank {mpi_comm.Get_rank()}: {type(caught).__name__}: {caught}"
     errors = mpi_comm.allgather(error)
@@ -214,6 +216,17 @@ def _join_row_jobs(
     for job_index, job in enumerate(jobs):
         rows = job['rows']
         slices = groups[job_index]
+        # A broad setting evaluated ahead of the selection walk can be
+        # unnecessary. Keep its failure until the walk requests that row.
+        failure = None
+        if job.get("speculative"):
+            for _, index in slices:
+                if "deferred_error" in measured[index]:
+                    failure = measured[index]
+                    break
+        if failure is not None:
+            complete.append(failure)
+            continue
         first = measured[slices[0][1]]
         if first['vectors'].ndim != 2:
             raise ValueError(
