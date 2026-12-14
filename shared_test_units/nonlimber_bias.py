@@ -743,16 +743,17 @@ class BiasStudy:
                                     ir.append(infrared)
                                     print(progress + " UV", flush=True)
                                     uv.append(ultraviolet)
-                                    temporary = snapshot.with_suffix(".tmp.npz")
-                                    np.savez(
-                                        temporary,
-                                        cut=cut,
-                                        full=full,
-                                        ir=ir,
-                                        uv=uv,
-                                        config_sha256=digest,
-                                    )
-                                    temporary.replace(snapshot)
+                                # Save the complete batch once while the other ranks wait.
+                                temporary = snapshot.with_suffix(".tmp.npz")
+                                np.savez(
+                                    temporary,
+                                    cut=cut,
+                                    full=full,
+                                    ir=ir,
+                                    uv=uv,
+                                    config_sha256=digest,
+                                )
+                                temporary.replace(snapshot)
                             except Exception as failure:
                                 problem = str(failure)
                         if comm is not None:
