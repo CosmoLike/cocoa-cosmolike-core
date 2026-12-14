@@ -1023,6 +1023,7 @@ class BiasStudy:
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
         output,  # directory holding this study’s models, predictions and plots
+        comm=None,  # MPI communicator, or None for a single process
     ):
         """Test five-point derivatives at h and 2h; check the zero crossing.
 
@@ -1030,128 +1031,142 @@ class BiasStudy:
         Lens bin 1 crosses b₂ = 0 while the other bins keep nonzero b₂.
         Save the symmetric residual to detect an unphysical switch.
         """
-        (
-            info,
-            center,
-            _,
-        ) = self.configuration(u, "fisher")
-        (
-            model,
-            vector,
-            metric,
-        ) = self.model_at_center(
-            u=u,
-            ci=ci,
-            info=info,
-            center=center,
-        )
-        with model:
-            model_hash = hashlib.sha256(describe(info, center).encode()).hexdigest()
-            checked = {"config_sha256": model_hash}
-            raw = {}
-            for name in self.bias_names:
-                h = .025 * abs(center[name])
-                shifted = {}
-                for j in (
-                    -4,
-                    -2,
-                    -1,
-                    1,
-                    2,
-                    4,
+        rank = 0 if comm is None else comm.rank
+        size = 1 if comm is None else comm.size
+        jobs = (*self.bias_names, None)
+        multipliers = (-4, -2, -1, 1, 2, 4)
+        zero_multipliers = (-2, -1, 0, 1, 2)
+        local = {}
+        error = None
+        local_exception = None
+        if rank < len(jobs):
+            try:
+                info, center, _ = self.configuration(u, "fisher")
+                model_hash = hashlib.sha256(describe(info, center).encode()).hexdigest()
+                model, vector, metric = self.model_at_center(
+                    u=u,
+                    ci=ci,
+                    info=info,
+                    center=center,
+                )
+                local["fiducial"] = vector
+                local["precision"] = metric
+                local["config_sha256"] = model_hash
+                with model:
+                    for job_index in range(rank, len(jobs), size):
+                        name = jobs[job_index]
+                        if name is None:
+                            zero = []
+                            epsilon = 1.e-5
+                            for sign in zero_multipliers:
+                                trial = dict(center)
+                                trial[self.bias_names[0]] = sign*epsilon
+                                zero.append(self.prediction(
+                                    model=model,
+                                    ci=ci,
+                                    point=trial,
+                                ))
+                            local["zero"] = zero
+                        else:
+                            h = .025 * abs(center[name])
+                            shifted = {}
+                            for j in multipliers:
+                                trial = dict(center)
+                                trial[name] += j*h
+                                shifted[j] = self.prediction(
+                                    model=model,
+                                    ci=ci,
+                                    point=trial,
+                                ) - vector
+                            local[name] = (center[name], h, shifted)
+                    np.testing.assert_array_equal(
+                        vector,
+                        self.prediction(model=model, ci=ci, point=center),
+                    )
+            except Exception as exc:
+                local_exception = exc
+                error = f"rank {rank}: {type(exc).__name__}: {exc}"
+        if comm is None and local_exception is not None:
+            raise local_exception
+        gathered = [(error, local)] if comm is None else comm.gather((error, local), root=0)
+        root_error = None
+        root_exception = None
+        if 0 == rank:
+            try:
+                for worker_error, _ in gathered:
+                    if worker_error is not None:
+                        raise ValueError(f"Bias step worker failed: {worker_error}")
+                fiducials = [part["fiducial"] for _, part in gathered if part]
+                precisions = [part["precision"] for _, part in gathered if part]
+                hashes = [part["config_sha256"] for _, part in gathered if part]
+                vector = fiducials[0]
+                metric = precisions[0]
+                model_hash = hashes[0]
+                for other_vector, other_metric, other_hash in zip(
+                    fiducials, precisions, hashes, strict=True,
                 ):
-                    trial = dict(center)
-                    trial[name] += j*h
-                    shifted[j] = self.prediction(
-                        model=model,
-                        ci=ci,
-                        point=trial,
-                    ) - vector
-                derivatives = []
-                for j in (1, 2):
-                    slope = (shifted[-2*j] - 8*shifted[-j] + 8*shifted[j] - shifted[2*j])
-                    derivatives.append(slope/(12*j*h))
-                base, double = derivatives
-                change = double-base
-                norm = base @ metric @ base
-                if not np.isfinite(norm) or 0. >= norm:
-                    raise ValueError(f"The local {name} response is unresolved.")
-                change_fraction = float(np.sqrt((change @ metric @ change) / norm))
-                checked[name] = {
-                    "center": center[name],
-                    "h": h,
-                    "relative_derivative_difference": change_fraction,
+                    np.testing.assert_array_equal(vector, other_vector)
+                    np.testing.assert_array_equal(metric, other_metric)
+                    if model_hash != other_hash:
+                        raise ValueError("Bias step workers used different Fisher configurations.")
+                checked = {"config_sha256": model_hash}
+                raw = {}
+                for name in self.bias_names:
+                    center_value, h, shifted = next(
+                        part[name] for _, part in gathered if name in part
+                    )
+                    derivatives = []
+                    for j in (1, 2):
+                        slope = (shifted[-2*j] - 8*shifted[-j] + 8*shifted[j] - shifted[2*j])
+                        derivatives.append(slope/(12*j*h))
+                    base, double = derivatives
+                    change = double-base
+                    norm = base @ metric @ base
+                    if not np.isfinite(norm) or 0. >= norm:
+                        raise ValueError(f"The local {name} response is unresolved.")
+                    change_fraction = float(np.sqrt((change @ metric @ change) / norm))
+                    checked[name] = {
+                        "center": center_value,
+                        "h": h,
+                        "relative_derivative_difference": change_fraction,
+                    }
+                    raw[name] = np.array([shifted[j] for j in multipliers])
+                zero = next(part["zero"] for _, part in gathered if "zero" in part)
+                epsilon = 1.e-5
+                jump = .5*(zero[1]+zero[3]) - zero[2]
+                checked["zero_switch"] = {
+                    "name": self.bias_names[0],
+                    "epsilon": epsilon,
+                    "even_jump_delta_chi2_at_zero": float(jump @ metric @ jump),
                 }
-                raw[name] = np.array([shifted[j] for j in (
-                    -4,
-                    -2,
-                    -1,
-                    1,
-                    2,
-                    4,
-                )])
-            zero = []
-            epsilon = 1.e-5
-            for sign in (
-                -2,
-                -1,
-                0,
-                1,
-                2,
-            ):
-                trial = dict(center)
-                trial[self.bias_names[0]] = sign*epsilon
-                zero.append(self.prediction(
-                    model=model,
-                    ci=ci,
-                    point=trial,
-                ))
-            jump = .5*(zero[1]+zero[3]) - zero[2]
-            checked["zero_switch"] = {
-                "name": self.bias_names[0],
-                "epsilon": epsilon,
-                "even_jump_delta_chi2_at_zero": float(jump @ metric @ jump),
-            }
-            np.testing.assert_array_equal(
-                vector,
-                self.prediction(
-                    model=model,
-                    ci=ci,
-                    point=center,
-                ),
-            )
-            np.savez_compressed(
-                output / "quadratic_stencils.npz",
-                shifted_multipliers=[
-                    -4,
-                    -2,
-                    -1,
-                    1,
-                    2,
-                    4,
-                ],
-                fiducial=vector,
-                precision=metric,
-                zero_multipliers=[
-                    -2,
-                    -1,
-                    0,
-                    1,
-                    2,
-                ],
-                zero_vectors=zero,
-                **raw,
-            )
-            (output / "quadratic_stencils.json").write_text(
-                json.dumps(checked, indent=2)+"\n",
-            )
-            largest = max(checked[name]["relative_derivative_difference"]
-                          for name in self.bias_names)
-            zero = checked["zero_switch"]
-            print(f"      Doubling the step for {len(self.bias_names)} bias derivatives "
-                  f"changes them by at most {largest:.3g} in relative norm.")
-            print(f"      Δχ² at {zero['name']} = 0 vs the average at "
-                  f"±{epsilon:g}: {zero['even_jump_delta_chi2_at_zero']:.3g}", flush=True)
+                np.savez_compressed(
+                    output / "quadratic_stencils.npz",
+                    shifted_multipliers=multipliers,
+                    fiducial=vector,
+                    precision=metric,
+                    zero_multipliers=zero_multipliers,
+                    zero_vectors=zero,
+                    **raw,
+                )
+                (output / "quadratic_stencils.json").write_text(
+                    json.dumps(checked, indent=2)+"\n",
+                )
+                largest = max(checked[name]["relative_derivative_difference"]
+                              for name in self.bias_names)
+                zero = checked["zero_switch"]
+                print(f"      Doubling the step for {len(self.bias_names)} bias derivatives "
+                      f"changes them by at most {largest:.3g} in relative norm.")
+                print(f"      Δχ² at {zero['name']} = 0 vs the average at "
+                      f"±{epsilon:g}: {zero['even_jump_delta_chi2_at_zero']:.3g}", flush=True)
+            except Exception as exc:
+                root_exception = exc
+                root_error = f"rank 0: {type(exc).__name__}: {exc}"
+        if comm is not None:
+            root_error = comm.bcast(root_error, root=0)
+            if root_error is not None:
+                raise ValueError(f"Bias step comparison failed: {root_error}")
+        elif root_exception is not None:
+            raise root_exception
 
     def point_stage(
         self,
@@ -1675,106 +1690,136 @@ class BiasStudy:
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
         output,  # directory holding this study’s models, predictions and plots
+        comm=None,  # MPI communicator, or None for a single process
     ):
         """Double radial resolution at the largest discrepancy in each group."""
-        with np.load(output / "bias_comparison.npz") as previous:
-            distance = previous["scores"][0]
-            precision = previous["precision"]
-            old = {name: previous[name] for name in ("fkem", "svd16")}
-        indices = [int(np.argmax(distance[:25])), 25+int(np.argmax(distance[25:]))]
-        with np.load(output / "bias_points.npz") as points:
-            names = points["names"].tolist()
-            coords = points["values"][indices]
-        predictions = {}
+        rank = 0 if comm is None else comm.rank
+        size = 1 if comm is None else comm.size
         base = self.radial
         high = 2 * base
-        for boost in (base, high):
-            for mode in ("fkem", "svd16"):
-                label = mode+f"_radial{boost}"
-                print(f"BEGIN {label} fiducial", flush=True)
-                (
-                    info,
-                    center,
-                    _,
-                ) = self.configuration(u, mode)
-                info["likelihood"][self.likelihood]["nonlimber_accuracyboost"] = float(boost)
-                (
-                    model,
-                    fiducial,
-                    metric,
-                ) = self.model_at_center(
-                    u=u,
-                    ci=ci,
-                    info=info,
-                    center=center,
-                )
-                with model:
-                    np.testing.assert_array_equal(precision, metric)
-                    rows = []
-                    for index, values in zip(
-                        indices,
-                        coords,
-                        strict=True,
-                    ):
-                        print(f"BEGIN {label} point {index}", flush=True)
-                        point = dict(zip(
-                            names,
-                            values,
-                            strict=True,
-                        ))
-                        rows.append(self.prediction(
-                            model=model,
-                            ci=ci,
-                            point=point,
-                        ))
-                        print(f"END {label} point {index}", flush=True)
-                    print(f"BEGIN {label} fiducial restoration", flush=True)
-                    np.testing.assert_array_equal(
-                        self.prediction(
-                            model=model,
-                            ci=ci,
-                            point=center,
-                        ),
-                        fiducial,
+        jobs = (
+            (base, "fkem"),
+            (base, "svd16"),
+            (high, "fkem"),
+            (high, "svd16"),
+        )
+        local = {}
+        error = None
+        local_exception = None
+        if rank < len(jobs):
+            try:
+                with np.load(output / "bias_comparison.npz") as previous:
+                    distance = previous["scores"][0]
+                    precision = previous["precision"]
+                    old = {name: previous[name] for name in ("fkem", "svd16")}
+                indices = [int(np.argmax(distance[:25])), 25+int(np.argmax(distance[25:]))]
+                with np.load(output / "bias_points.npz") as points:
+                    names = points["names"].tolist()
+                    coords = points["values"][indices]
+                local["inputs"] = (indices, names, coords, precision)
+                for job_index in range(rank, len(jobs), size):
+                    boost, mode = jobs[job_index]
+                    label = mode+f"_radial{boost}"
+                    print(f"BEGIN {label} fiducial", flush=True)
+                    info, center, _ = self.configuration(u, mode)
+                    info["likelihood"][self.likelihood]["nonlimber_accuracyboost"] = float(boost)
+                    model, fiducial, metric = self.model_at_center(
+                        u=u,
+                        ci=ci,
+                        info=info,
+                        center=center,
                     )
-                predictions[label] = np.asarray(rows)
-                if base == boost:
-                    # Replaying with a different OpenMP team may change rounding.
-                    difference = predictions[label] - old[mode][indices]
-                    if 1.e-12 < np.max(np.einsum(
+                    with model:
+                        np.testing.assert_array_equal(precision, metric)
+                        rows = []
+                        for index, values in zip(indices, coords, strict=True):
+                            print(f"BEGIN {label} point {index}", flush=True)
+                            point = dict(zip(names, values, strict=True))
+                            rows.append(self.prediction(
+                                model=model,
+                                ci=ci,
+                                point=point,
+                            ))
+                            print(f"END {label} point {index}", flush=True)
+                        print(f"BEGIN {label} fiducial restoration", flush=True)
+                        np.testing.assert_array_equal(
+                            self.prediction(model=model, ci=ci, point=center),
+                            fiducial,
+                        )
+                    prediction = np.asarray(rows)
+                    if base == boost:
+                        # Replaying with a different OpenMP team may change rounding.
+                        difference = prediction - old[mode][indices]
+                        if 1.e-12 < np.max(np.einsum(
+                            "ij,ij->i",
+                            difference @ metric,
+                            difference,
+                        )):
+                            raise ValueError(f"{label} does not reproduce the saved predictions.")
+                    local[label] = prediction
+            except Exception as exc:
+                local_exception = exc
+                error = f"rank {rank}: {type(exc).__name__}: {exc}"
+        if comm is None and local_exception is not None:
+            raise local_exception
+        gathered = [(error, local)] if comm is None else comm.gather((error, local), root=0)
+        root_error = None
+        root_exception = None
+        if 0 == rank:
+            try:
+                for worker_error, _ in gathered:
+                    if worker_error is not None:
+                        raise ValueError(f"Bias radial worker failed: {worker_error}")
+                inputs = [part["inputs"] for _, part in gathered if part]
+                indices, names, coords, precision = inputs[0]
+                for other_indices, other_names, other_coords, other_precision in inputs:
+                    if indices != other_indices or names != other_names:
+                        raise ValueError("Bias radial workers selected different points.")
+                    np.testing.assert_array_equal(coords, other_coords)
+                    np.testing.assert_array_equal(precision, other_precision)
+                predictions = {}
+                for boost, mode in jobs:
+                    label = mode+f"_radial{boost}"
+                    predictions[label] = next(
+                        part[label] for _, part in gathered if label in part
+                    )
+                scores = {}
+                for a,b in (
+                    (f"fkem_radial{base}",f"svd16_radial{base}"),
+                    (f"fkem_radial{high}",f"svd16_radial{high}"),
+                    (f"fkem_radial{base}",f"fkem_radial{high}"),
+                    (f"svd16_radial{base}",f"svd16_radial{high}"),
+                ):
+                    diff = predictions[a]-predictions[b]
+                    scores[a+"__"+b] = np.einsum(
                         "ij,ij->i",
-                        difference @ metric,
-                        difference,
-                    )):
-                        raise ValueError(f"{label} does not reproduce the saved predictions.")
-        scores = {}
-        for a,b in (
-            (f"fkem_radial{base}",f"svd16_radial{base}"),
-            (f"fkem_radial{high}",f"svd16_radial{high}"),
-            (f"fkem_radial{base}",f"fkem_radial{high}"),
-            (f"svd16_radial{base}",f"svd16_radial{high}"),
-        ):
-            diff = predictions[a]-predictions[b]
-            scores[a+"__"+b] = np.einsum(
-                "ij,ij->i",
-                diff @ precision,
-                diff,
-            ).tolist()
-        np.savez_compressed(
-            output / "radial_comparison.npz",
-            point_indices=indices,
-            names=names,
-            coordinates=coords,
-            precision=precision,
-            **predictions,
-        )
-        (output / "radial_comparison.json").write_text(
-            json.dumps(
-                {"point_indices":indices, "delta_chi2":scores},
-                indent=2,
-            )+"\n",
-        )
-        _print_radial_comparison(indices=indices, scores=scores, base=base, high=high)
+                        diff @ precision,
+                        diff,
+                    ).tolist()
+                np.savez_compressed(
+                    output / "radial_comparison.npz",
+                    point_indices=indices,
+                    names=names,
+                    coordinates=coords,
+                    precision=precision,
+                    **predictions,
+                )
+                (output / "radial_comparison.json").write_text(
+                    json.dumps(
+                        {"point_indices":indices, "delta_chi2":scores},
+                        indent=2,
+                    )+"\n",
+                )
+                _print_radial_comparison(indices=indices, scores=scores, base=base, high=high)
+            except Exception as exc:
+                root_exception = exc
+                root_error = f"rank 0: {type(exc).__name__}: {exc}"
+        if comm is not None:
+            root_error = comm.bcast(root_error, root=0)
+            if root_error is not None:
+                raise ValueError(f"Bias radial comparison failed: {root_error}")
+        elif root_exception is not None:
+            raise root_exception
 
     def plot_comparison(self, output):
         """Redraw the FKEM–rank-16 comparison at each saved cap without new models."""
@@ -2294,12 +2339,8 @@ class BiasStudy:
                     temporary.replace(receipt)
                     print(f"Installed {receipt}", flush=True)
             return
-        if comm is not None and args.bias_study in (
-            "timing",
-            "steps",
-            "radial",
-        ):
-            raise ValueError("Use one process for step and radial comparisons.")
+        if comm is not None and args.bias_study == "timing":
+            raise ValueError("Use one process for the rank timing comparison.")
         if args.bias_study in ("points", "windows") and comm is None:
             launched = 1
             for key in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "PMIX_SIZE", "MV2_COMM_WORLD_SIZE"):
@@ -2309,10 +2350,23 @@ class BiasStudy:
         if "windows" == args.bias_study and 129 > args.samples:
             raise ValueError("The cutoff scan requires at least 129 logarithmic samples.")
         rank = 0 if comm is None else comm.rank
-        if 0 == rank and args.seed_published:
-            seed_study(output=output, published=Path(published))
+        setup_exception = None
         if 0 == rank:
-            output.mkdir(parents=True, exist_ok=True)
+            try:
+                if args.seed_published:
+                    seed_study(output=output, published=Path(published))
+                output.mkdir(parents=True, exist_ok=True)
+            except Exception as exc:
+                setup_exception = exc
+        if comm is not None and args.bias_study in ("steps", "radial"):
+            setup_error = None
+            if setup_exception is not None:
+                setup_error = f"{type(setup_exception).__name__}: {setup_exception}"
+            setup_error = comm.bcast(setup_error, root=0)
+            if setup_error is not None:
+                raise ValueError(f"Bias study output setup failed: {setup_error}")
+        elif setup_exception is not None:
+            raise setup_exception
         if comm is not None:
             comm.Barrier()
         if args.bias_study in ("paired-zero", "ranks", "mixed"):
@@ -2328,53 +2382,66 @@ class BiasStudy:
                         "Run compare with one --compare-cap into a new folder first.")
                 if args.bias_study == "paired-zero":
                     compare_caps = caps[1:]
-        caps = [self.cap, *compare_caps]
-        fisher_details = None
-        for cap in caps:
-            study = replace(self, cap=cap)
-            modes = ("fkem", "svd5", "svd16")
-            if cap == self.cap:
-                modes = ("fisher", *modes)
-            if args.bias_study == "ranks":
-                modes = ("svd1", "svd2", "svd3", "svd8", "svd12")
-            for mode in modes:
-                info, center, _ = study.configuration(u, mode)
+        preflight_exception = None
+        try:
+            caps = [self.cap, *compare_caps]
+            fisher_details = None
+            for cap in caps:
+                study = replace(self, cap=cap)
+                modes = ("fkem", "svd5", "svd16")
+                if cap == self.cap:
+                    modes = ("fisher", *modes)
+                if args.bias_study == "ranks":
+                    modes = ("svd1", "svd2", "svd3", "svd8", "svd12")
+                for mode in modes:
+                    info, center, _ = study.configuration(u, mode)
+                    digest = describe(info, center)
+                    if mode == "fisher" and cap == self.cap:
+                        fisher_details = (info, hashlib.sha256(digest.encode()).hexdigest())
+                    tag = mode if cap == self.cap else f"{mode}_cap{cap}"
+                    path = output / (tag + "_config.yaml")
+                    if not rank:
+                        if path.exists() and path.read_text() != digest:
+                            raise ValueError(f"The supplied model definition has changed: {path}")
+                        path.write_text(digest)
+            if rank == 0 and fisher_details is not None:
+                fisher_info, fisher_hash = fisher_details
+                like = fisher_info["likelihood"][self.likelihood]
+                settings = {
+                    "study": "local Fisher matrix for selecting free-bias comparison points",
+                    "fisher_config_sha256": fisher_hash,
+                    "likelihood": {key: like[key] for key in (
+                        "accuracyboost", "integration_accuracy", "lmax_nonlimber",
+                        "nonlimber_accuracyboost", "nonlimber_lowrank_gg",
+                        "nonlimber_lowrank_lmax", "nonlimber_lowrank_rank",
+                        "nonlimber_tolerance_gg", "nonlimber_tolerance_gs",
+                        "IA_model", "bias_model",
+                    )},
+                    "camb": fisher_info["theory"]["camb"]["extra_args"],
+                    "purpose": "Point selection only; the separate forecast Fisher uses its own documented ladder.",
+                }
+                (output / "numerical_settings.txt").write_text(
+                    json.dumps(settings, indent=2, sort_keys=True) + "\n",
+                )
+            if args.gs_cap is not None:
+                info, center, _ = self.configuration(u, "svd16", gs_cap=args.gs_cap)
                 digest = describe(info, center)
-                if mode == "fisher" and cap == self.cap:
-                    fisher_details = (info, hashlib.sha256(digest.encode()).hexdigest())
-                tag = mode if cap == self.cap else f"{mode}_cap{cap}"
-                path = output / (tag + "_config.yaml")
+                path = output / "mixed_svd16_config.yaml"
                 if not rank:
                     if path.exists() and path.read_text() != digest:
-                        raise ValueError(f"The supplied model definition has changed: {path}")
+                        raise ValueError(f"The mixed model definition has changed: {path}")
                     path.write_text(digest)
-        if rank == 0 and fisher_details is not None:
-            fisher_info, fisher_hash = fisher_details
-            like = fisher_info["likelihood"][self.likelihood]
-            settings = {
-                "study": "local Fisher matrix for selecting free-bias comparison points",
-                "fisher_config_sha256": fisher_hash,
-                "likelihood": {key: like[key] for key in (
-                    "accuracyboost", "integration_accuracy", "lmax_nonlimber",
-                    "nonlimber_accuracyboost", "nonlimber_lowrank_gg",
-                    "nonlimber_lowrank_lmax", "nonlimber_lowrank_rank",
-                    "nonlimber_tolerance_gg", "nonlimber_tolerance_gs",
-                    "IA_model", "bias_model",
-                )},
-                "camb": fisher_info["theory"]["camb"]["extra_args"],
-                "purpose": "Point selection only; the separate forecast Fisher uses its own documented ladder.",
-            }
-            (output / "numerical_settings.txt").write_text(
-                json.dumps(settings, indent=2, sort_keys=True) + "\n",
-            )
-        if args.gs_cap is not None:
-            info, center, _ = self.configuration(u, "svd16", gs_cap=args.gs_cap)
-            digest = describe(info, center)
-            path = output / "mixed_svd16_config.yaml"
-            if not rank:
-                if path.exists() and path.read_text() != digest:
-                    raise ValueError(f"The mixed model definition has changed: {path}")
-                path.write_text(digest)
+        except Exception as exc:
+            preflight_exception = exc
+        if comm is not None and args.bias_study in ("steps", "radial"):
+            failure = None
+            if preflight_exception is not None:
+                failure = f"rank {rank}: {type(preflight_exception).__name__}: {preflight_exception}"
+            for failure in comm.allgather(failure):
+                if failure is not None:
+                    raise ValueError(f"Bias study configuration preflight failed: {failure}")
+        elif preflight_exception is not None:
+            raise preflight_exception
         if "preflight" == args.bias_study:
             if not rank:
                 print(f"      Verified FKEM and SVD at ℓ_max = {', '.join(map(str, caps))}"
@@ -2387,7 +2454,20 @@ class BiasStudy:
             if 0 == rank:
                 self.contour_stage(output)
             return
-        configure_nmodels_threads(u=u)
+        thread_exception = None
+        try:
+            configure_nmodels_threads(u=u)
+        except Exception as exc:
+            thread_exception = exc
+        if comm is not None and args.bias_study in ("steps", "radial"):
+            failure = None
+            if thread_exception is not None:
+                failure = f"rank {rank}: {type(thread_exception).__name__}: {thread_exception}"
+            for failure in comm.allgather(failure):
+                if failure is not None:
+                    raise ValueError(f"Bias study thread setup failed: {failure}")
+        elif thread_exception is not None:
+            raise thread_exception
         if args.bias_study == "timing":
             self.measure_ranks(u, ci, output, args.gs_cap)
             return
@@ -2396,12 +2476,14 @@ class BiasStudy:
                 u=u,
                 ci=ci,
                 output=output,
+                comm=comm,
             )
         elif "radial" == args.bias_study:
             self.radial_stage(
                 u=u,
                 ci=ci,
                 output=output,
+                comm=comm,
             )
         elif "windows" == args.bias_study:
             windows_stage(
