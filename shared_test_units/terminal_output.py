@@ -54,6 +54,13 @@ TITLES = {
     "integration_focused_3x2pt": "Select 3×2pt integration settings",
     "fom_shear": "Check Fisher convergence for cosmic shear",
     "fom_3x2pt": "Check Fisher convergence for 3×2pt",
+    "w0wa_lcdm_baseline_shear": "Cosmic shear — ΛCDM MCMC settings on broad w0wa points",
+    "w0wa_lcdm_baseline_3x2pt": "3×2pt — ΛCDM MCMC settings on broad w0wa points",
+    "w0wa_table1_shear": "Cosmic shear — w0wa postprocessing (Table 1)",
+    "w0wa_table1_3x2pt": "3×2pt — w0wa postprocessing (Table 1)",
+    "w0wa_retime_both": "Time w0wa and ΛCDM settings for both probes",
+    "w0wa_retime_shear": "Time w0wa and ΛCDM settings for cosmic shear",
+    "w0wa_retime_3x2pt": "Time w0wa and ΛCDM settings for 3×2pt",
 }
 
 
@@ -441,6 +448,126 @@ def worker_errors(lines):
         yield raw
 
 
+def _show_point_counts(
+    sample,  # broad or focused
+    total,  # points in this sample
+    failed,  # distances at or above the limit
+    limit,  # strict upper bound on the distance
+    largest,  # largest distance in this sample
+    median=None,  # only Table 1 reports the median
+):
+    """Use the scorer's counts even when a rounded distance looks like the limit."""
+    counts = f"{total} checked, {total - failed} passed, {failed} failed"
+    print(highlight_counts(f"      {sample:<16} {counts}"))
+    maximum = f"{largest:.2g}"
+    if float(maximum) == float(limit):
+        # Table 1 stores a rounded summary, but counts use unrounded Δχ².
+        maximum = f"≥ {limit}" if failed else f"< {limit}"
+    line = f"        Maximum Δχ² {maximum}"
+    if median is not None:
+        line += f"   Median Δχ² {median:.2g}"
+    print(line + f"   Required Δχ² < {limit}")
+
+
+def show_w0wa_accuracy_line(
+    name,  # baseline or Table 1 step name
+    line,  # one producer line, with terminal reset codes removed
+):
+    """Print measured w0wa comparisons while leaving other diagnostics visible.
+
+    The producer and its saved record own the decisions. This display rounds
+    numbers only after reading the producer's summary line.
+
+    Returns:
+      True if the line was displayed or is routine detail kept in the step log.
+    """
+    if name.startswith("w0wa_lcdm_baseline_"):
+        summary = re.fullmatch(
+            r"\w+ broad baseline: (\d+) of (\d+) above (\S+) ; maximum (\S+)",
+            line,
+        )
+        if summary:
+            _show_point_counts(
+                sample="Broad points",
+                total=int(summary[2]),
+                failed=int(summary[1]),
+                limit=summary[3],
+                largest=float(summary[4]),
+            )
+            return True
+        if re.fullmatch(
+            r"\w+: results.json, preflight receipt and broad reference .+ "
+            r"match the current computation",
+            line,
+        ):
+            return True
+        return False
+    if not name.startswith("w0wa_table1_"):
+        return False
+    if re.match(r"^\w+ LCDM postprocessing floor: \{", line):
+        print("      Check that the settings are at least as strict as ΛCDM postprocessing.")
+        return True
+    if re.match(r"^\w+ (broad|focused) reference \(", line):
+        return True
+    if re.match(r"^\w+ (broad_finer|finer): ", line):
+        return True
+    if re.match(r"^\w+ Table 1 setting, likelihood keys that differ from MCMC:", line):
+        return True
+    score = re.fullmatch(
+        r"# (broad|focused): largest delta chi2 (\S+), median (\S+), "
+        r"points >= (\S+): (\d+) of (\d+)",
+        line,
+    )
+    if score:
+        _show_point_counts(
+            sample=score[1].capitalize() + " points",
+            total=int(score[6]),
+            failed=int(score[5]),
+            limit=score[4],
+            largest=float(score[2]),
+            median=float(score[3]),
+        )
+        return True
+    timing = re.fullmatch(
+        r"# time over the MCMC setting at the broad points \(report only, "
+        r"(\d+) OpenMP threads\): CosmoLike (\S+) \(ratio of the means\), "
+        r"CAMB (\S+) \(median of the per-point ratios\), CosmoLike \+ CAMB "
+        r"(\S+) \(median of the per-point ratios\)",
+        line,
+    )
+    if timing:
+        print(f"      Time relative to ΛCDM MCMC on broad w0wa points ({timing[1]} threads)")
+        print(f"        CosmoLike  {timing[2]}×   CAMB  {timing[3]}×   Combined  {timing[4]}×")
+        return True
+    if line.startswith("# not the timing count "):
+        print("      " + line[2:])
+        return True
+    if line.startswith("# rows kept from the previous record "):
+        print("      Some rows retain timings from an earlier run.")
+        return True
+    reused = re.fullmatch(
+        r"\w+: (\d+) rows kept from the record; broad rows evaluated: (\[.*\])",
+        line,
+    )
+    if reused:
+        print(f"      {reused[1]} rows reused; new broad rows: {reused[2]}.")
+        return True
+    if line.startswith((
+        "# lsst_y1 w0wa ",
+        "# producer: ",
+        "# CosmoLike keys: ",
+        "# setting, ",
+        "# finer reference setting sha256 ",
+        "# broad points: ",
+        "# focused points: ",
+        "# reference store: ",
+        "# limit: ",
+        "# bank row ",
+    )):
+        return True
+    return False
+
+
 def show_step(
     stage,  # stage number
     name,  # step name in progress.txt
@@ -453,8 +580,10 @@ def show_step(
         return
     title = TITLES.get(name, name.replace("_", " ").capitalize())
     title = title.replace("3x2pt", "3×2pt").replace("W0wa", "w0wa")
-    if 1 < ranks:
-        title += f"  ·  {ranks} MPI ranks"
+    if 1 < ranks or name.startswith(("w0wa_lcdm_baseline_", "w0wa_table1_",
+                                     "w0wa_retime_")):
+        unit = "rank" if 1 == ranks else "ranks"
+        title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
     fisher = name.startswith(("fisher_summary_", "fom_"))
     nonlimber = name in ("nonlimber_focused", "nonlimber_scan")
@@ -470,6 +599,14 @@ def show_step(
     if name == "w0wa_preflight":
         print("      Repeat a focused point, change parameters, then return to it.")
         print("      Compare CosmoLike predictions using one and multiple threads.")
+    if name.startswith("w0wa_lcdm_baseline_"):
+        print("      Compare predictions with the high-accuracy w0wa reference.")
+        print("      Broad points guide postprocessing. They do not set MCMC accuracy.")
+    if name.startswith("w0wa_table1_"):
+        print("      Compare the Table 1 predictions with the high-accuracy w0wa reference.")
+    if name.startswith("w0wa_retime_"):
+        print("      Time ten points per probe after warm-up.")
+        print("      Each point stays on one rank across settings and its ΛCDM twin.")
     if name == "nmodels":
         print("      Compare 50 broad and held draws and 25 focused draws.")
         lines = nmodels_lines(lines, ranks)
@@ -561,12 +698,8 @@ def show_step(
             print("      Postprocessing integration settings unchanged.")
             continue
         if name.startswith("w0wa_"):
-            if name.startswith("w0wa_table1_"):
-                if line.startswith(("# broad: ", "# focused: ")):
-                    print("      " + line[2:].replace("delta chi2", "Δχ²"))
-                    continue
-                if line.startswith("#") or " reference (" in line or " Table 1 setting," in line:
-                    continue
+            if show_w0wa_accuracy_line(name=name, line=line):
+                continue
             if " runs the selection of " in line:
                 print("      The example YAML under chains/ already uses the selected settings.")
                 continue

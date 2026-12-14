@@ -234,3 +234,83 @@ def test_w0wa_worker_errors(capsys):
     output = capsys.readouterr().out
     assert output.count("OMP_NUM_THREADS") == 1 and "long/path" not in output
     assert "different cause" in output and "critical issue" in output
+
+
+def test_w0wa_baseline_display(capsys):
+    """A broad exceedance is a diagnostic, including equality at the limit."""
+    for probe, label in (("shear", "Cosmic shear"), ("3x2pt", "3×2pt")):
+        show_step(
+            stage=6,
+            name=f"w0wa_lcdm_baseline_{probe}",
+            ranks=7,
+            lines=[
+                f"{probe}: results.json, preflight receipt and broad reference "
+                "(long-reference-file.npz) match the current computation",
+                f"{probe} broad baseline: 3 of 21 above 0.2 ; maximum 0.8442814023",
+                "WARNING: broad threshold reached",
+                "FAIL preflight receipt changed",
+            ],
+        )
+        output = capsys.readouterr().out
+        assert label in output and "7 MPI ranks" in output
+        assert "21 checked, 18 passed, 3 failed" in output
+        assert "Maximum Δχ² 0.84" in output and "Required Δχ² < 0.2" in output
+        assert "Broad points guide postprocessing" in output and "long-reference-file" not in output
+        assert "WARNING: broad threshold reached" in output
+        assert "FAIL preflight receipt changed" in output
+
+
+def test_w0wa_table1_display(capsys):
+    """Table 1 reports source counts, timing methods, and reuse caveats."""
+    for probe in ("shear", "3x2pt"):
+        show_step(
+            stage=6,
+            name=f"w0wa_table1_{probe}",
+            ranks=12,
+            lines=[
+                f"{probe} LCDM postprocessing floor: "
+                "{'integration_accuracy_ss': 4.0, 'lmax': 50000}",
+                f"{probe} Table 1 setting, likelihood keys that differ from MCMC: "
+                "{'integration_accuracy_ss': 4.0, 'lmax': 200000}; "
+                "CAMB AccuracyBoost 2, k_per_logint 50, kmax 50",
+                "# broad: largest delta chi2 0.2, median 0.0031949, "
+                "points >= 0.2: 1 of 23",
+                "# focused: largest delta chi2 0.013151, median 0.000141, "
+                "points >= 0.2: 0 of 19",
+                "# time over the MCMC setting at the broad points (report only, "
+                "3 OpenMP threads): CosmoLike 5.06 (ratio of the means), "
+                "CAMB 13.2 (median of the per-point ratios), CosmoLike + CAMB "
+                "13 (median of the per-point ratios)",
+                "# not the timing count 5: these ratios are not Table 1 timings",
+                "# rows kept from the previous record (same setting, finer reference "
+                "and focused points): every focused row; their times come from that run",
+                f"{probe}: 19 rows kept from the record; broad rows evaluated: [1, 4]",
+                "# unfamiliar diagnostic: inspect this",
+                "# WARNING: reference changed",
+                "ERROR: failed to open output",
+            ],
+        )
+        output = capsys.readouterr().out
+        assert "12 MPI ranks" in output and "at least as strict as ΛCDM" in output
+        assert "integration_accuracy_ss" not in output and "k_per_logint" not in output
+        assert "23 checked, 22 passed, 1 failed" in output
+        assert "Maximum Δχ² ≥ 0.2" in output
+        assert "19 checked, 19 passed, 0 failed" in output
+        assert "Median Δχ² 0.0032" in output and "Maximum Δχ² 0.013" in output
+        assert "ΛCDM MCMC on broad w0wa points" in output and "5.06×" in output
+        assert "not Table 1 timings" in output
+        assert "19 rows reused" in output and "timings from an earlier run" in output
+        assert "unfamiliar diagnostic" in output and "WARNING" in output
+        assert "ERROR: failed to open output" in output
+
+
+def test_w0wa_retime_titles_show_actual_ranks(capsys):
+    """Every retiming variant uses the rank count supplied by its caller."""
+    names = ("w0wa_retime_both", "w0wa_retime_shear", "w0wa_retime_3x2pt")
+    for name in names:
+        show_step(stage=6, name=name, ranks=9, lines=["WARNING timing changed"])
+        output = capsys.readouterr().out
+        assert "9 MPI ranks" in output and "one rank across settings" in output
+        assert "WARNING timing changed" in output
+    show_step(stage=6, name="w0wa_retime_both", ranks=1, lines=[])
+    assert "1 MPI rank" in capsys.readouterr().out
