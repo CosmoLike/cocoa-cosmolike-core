@@ -1,27 +1,78 @@
 """Distribute independent data-vector rows among MPI evaluation workers.
 
 An evaluation job computes one numerical setting at an ordered point bank.
-When there are fewer settings than MPI ranks, split each job into strided
-point groups. Every group gets the same warm-up point. The returned arrays
-put each vector and timing pair back at its original point-bank index.
+Large jobs can use several ranks. Each part starts from the original
+warm-up point. The returned arrays preserve row order and timing pairs.
 """
 
+from math import ceil
 from pathlib import Path
 
 import numpy as np
+
+
+def _plan_row_jobs(
+    counts,  # number of points per setting
+    costs,  # fixed relative work per point
+    size,  # MPI rank count
+):
+    """Return the owners of each setting's strided groups in original row order."""
+    if 1 > size or len(counts) != len(costs) or not counts:
+        raise ValueError("Supply one cost per nonempty job and at least one rank.")
+    work = []
+    for count, cost in zip(counts, costs, strict=True):
+        if 0 >= count or not np.isfinite(cost) or 0 >= cost:
+            raise ValueError("Each row job needs a positive row count and a finite positive cost.")
+        work.append((count + 1) * cost)
+
+    # With few jobs, give spare ranks to the largest remaining group.
+    parts = [1] * len(counts)
+    if len(counts) < size:
+        for _ in range(size - len(counts)):
+            largest = 0
+            for index, count in enumerate(counts):
+                if parts[index] >= count:
+                    continue
+                load = (ceil(count / parts[index]) + 1) * costs[index]
+                if load > largest:
+                    largest = load
+                    selected = index
+            if 0 == largest:
+                break
+            parts[selected] += 1
+    else:
+        # Larger scans already occupy the node. Split only settings that
+        # would exceed the average load of one rank by themselves.
+        average = sum(work) / size
+        for index, load in enumerate(work):
+            parts[index] = min(size, counts[index], ceil(load / average))
+
+    chunks = []
+    for index, count in enumerate(counts):
+        for part in range(parts[index]):
+            rows = len(range(part, count, parts[index]))
+            chunks.append(((rows + 1) * costs[index], index, part))
+    owners = [[None] * n for n in parts]
+    loads = [0.] * size
+    for cost, index, part in sorted(chunks, key=lambda item: -item[0]):
+        available = (rank for rank in range(size) if rank not in owners[index])
+        rank = min(available, key=loads.__getitem__)
+        owners[index][part] = rank
+        loads[rank] += cost
+    return owners
 
 
 def evaluate_row_jobs(
     jobs,  # evaluate() keyword dictionaries with ordered nonempty rows
     mpi_comm,  # MPI communicator, or None for serial execution
     run_jobs,  # callable that evaluates a job list, such as evaluate_all
+    costs=None,  # optional fixed weights for a runner accepting explicit owners
+    root_only=False,  # only rank zero will score this batch
 ):
     """Evaluate jobs with enough row groups to occupy available MPI ranks.
 
-    The unsplit path keeps the caller's original worker count and files.
-    On the split path each rank evaluates at most one group. Only rank
-    zero reads the temporary results. It restores the original row order,
-    writes the complete files and distributes the results to the ranks.
+    Rank zero restores the original order and writes split results.
+    Without weights the caller retains the equal division of rows.
 
     Arguments:
       jobs = ordered evaluate() keyword dictionaries, each with rows and target.
@@ -31,7 +82,8 @@ def evaluate_row_jobs(
                  and readback arrays.
 
     Returns:
-      A list of complete evaluation results in the original job order.
+      A list of complete evaluation results in the original job order,
+      or None on the other ranks when root_only is requested.
 
     Raises:
       ValueError when inputs, row coverage, shapes or survey setup differ.
@@ -53,19 +105,38 @@ def evaluate_row_jobs(
                 'point per setting and provide a nonempty point bank'
             )
     size = 1 if mpi_comm is None else mpi_comm.Get_size()
-    if 1 == size or size <= len(jobs):
+    if 1 == size or (costs is None and size <= len(jobs)):
+        if root_only:
+            return run_jobs(jobs=jobs, mpi_comm=mpi_comm, root_only=True)
         return run_jobs(jobs=jobs, mpi_comm=mpi_comm)
+
+    options = {}
+    if costs is not None:
+        plan = _plan_row_jobs(
+            counts=[len(job['rows']) for job in jobs],
+            costs=costs,
+            size=size,
+        )
+        owners = []
+        for group in plan:
+            owners.extend(group)
+        options['owners'] = owners
 
     expanded = []
     groups = []
+    temporary = []
     base_parts = size // len(jobs)
     extra_parts = size % len(jobs)
     for job_index, job in enumerate(jobs):
         rows = job['rows']
-        parts = base_parts
-        if job_index < extra_parts:
-            parts += 1
-        parts = min(parts, len(rows))
+        if costs is None:
+            parts = min(base_parts + int(job_index < extra_parts), len(rows))
+        else:
+            parts = len(plan[job_index])
+            if 1 == parts:
+                groups.append([(list(range(len(rows))), len(expanded))])
+                expanded.append(job)
+                continue
         slices = []
         for part in range(parts):
             indices = list(range(part, len(rows), parts))
@@ -81,24 +152,28 @@ def evaluate_row_jobs(
             chunk_job['target'] = chunk_target
             chunk_job['warmup'] = job.get('warmup', rows[-1])
             expanded.append(chunk_job)
+            temporary.append(chunk_target)
             slices.append((indices, len(expanded) - 1))
         groups.append(slices)
     complete = None
     error = None
     try:
-        measured = run_jobs(jobs=expanded, mpi_comm=mpi_comm, root_only=True)
+        measured = run_jobs(jobs=expanded, mpi_comm=mpi_comm, root_only=True, **options)
         if 0 == mpi_comm.Get_rank():
             complete = _join_row_jobs(jobs=jobs, groups=groups, measured=measured)
-            for job, result in zip(jobs, complete, strict=True):
-                np.savez_compressed(job["target"], **result)
-            for job in expanded:
-                job["target"].unlink()
-                job["target"].with_suffix(".json").unlink()
+            for job, group, result in zip(jobs, groups, complete, strict=True):
+                if costs is None or 1 < len(group):
+                    np.savez_compressed(job["target"], **result)
+            for path in temporary:
+                path.unlink()
+                path.with_suffix(".json").unlink()
     except Exception as caught:
         error = f"rank {mpi_comm.Get_rank()}: {type(caught).__name__}: {caught}"
     errors = mpi_comm.allgather(error)
     if any(errors):
         raise RuntimeError("; ".join(message for message in errors if message))
+    if root_only:
+        return complete
     return mpi_comm.bcast(complete, root=0)
 
 
@@ -145,6 +220,11 @@ def _join_row_jobs(
                         'the evaluation'
                     )
             for position, index in enumerate(indices):
+                if not 0 <= index < len(rows):
+                    raise ValueError(
+                        f'{job["target"]}: row index {index} is outside the range '
+                        f'0 to {len(rows)-1}; repeat the evaluation'
+                    )
                 if filled[index]:
                     raise ValueError(
                         f'{job["target"]}: point-bank row {index} was evaluated '
