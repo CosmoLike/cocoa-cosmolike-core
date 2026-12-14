@@ -528,6 +528,8 @@ def _measure_cases(
     precision=None,  # common masked survey precision, when already known
     mpi_comm=None,  # MPI communicator, or None for serial execution
     measure_fn=_measure,  # complete single-configuration measurement
+    paired_case_name=None,  # native case measured on the ordinary case's rank
+    target_only_cases=(),  # cases needing only the target vector, without cost timing
 ):
     """Measure whole configurations and gather ordered results on rank zero.
 
@@ -550,6 +552,8 @@ def _measure_cases(
                 "timing": timing,
                 "cases": cases,
                 "threads": threads,
+                "paired_case_name": paired_case_name,
+                "target_only_cases": sorted(target_only_cases),
             }, sort_keys=True)
             encoded = serialized.encode()
             input_hash = sha256(encoded)
@@ -560,25 +564,44 @@ def _measure_cases(
         signatures = mpi_comm.allgather(signature)
         if 1 != len(set(signatures)):
             raise ValueError("MPI ranks loaded different model, point or timing inputs")
+    if set(target_only_cases) - set(cases):
+        raise ValueError("Target-only cases must name requested configurations")
+    if paired_case_name is not None:
+        if (not isinstance(paired_case_name, str) or
+                paired_case_name in ("ordinary", "reference") or
+                "ordinary" not in cases or paired_case_name not in cases):
+            raise ValueError(
+                f"Cannot pair ordinary with {paired_case_name!r}: both distinct "
+                "ordinary and native cases must be present; check the native selection"
+            )
     local = {}
     local_metric = precision
     error = None
     try:
         with chdir(os.environ["ROOTDIR"]):
+            next_owner = 1
             for index, (name, changes) in enumerate(cases.items()):
-                if rank != index % size:
+                owner = index % size
+                if paired_case_name is not None:
+                    if name in ("ordinary", paired_case_name):
+                        owner = 0
+                    else:
+                        owner = next_owner % size
+                        next_owner += 1
+                if rank != owner:
                     continue
                 trial = deepcopy(info)
                 trial["likelihood"][like].update(changes.get("likelihood", {}))
                 trial["theory"]["camb"]["extra_args"].update(changes.get("camb", {}))
                 if 0 == rank:
                     print(f"measuring {name}", flush=True)
+                case_timing = [] if name in target_only_cases else timing
                 measured = measure_fn(
                     u=u,
                     info=trial,
                     like_name=like,
                     target=target,
-                    timing=timing,
+                    timing=case_timing,
                     precision=local_metric,
                     threads=threads,
                 )
@@ -591,11 +614,11 @@ def _measure_cases(
                 ) = measured
                 if not np.isfinite(vector).all() or not np.isfinite(metric).all():
                     raise ValueError(f"{name}: nonfinite vector or masked precision")
-                if len(elapsed) != len(timing) or len(survey) != len(timing):
+                if len(elapsed) != len(case_timing) or len(survey) != len(case_timing):
                     raise ValueError(f"{name}: incomplete changing-point timings")
                 wall = np.asarray(elapsed, dtype=float)
                 native = np.asarray(survey, dtype=float)
-                if wall.shape != (len(timing),) or native.shape != (len(timing),):
+                if wall.shape != (len(case_timing),) or native.shape != (len(case_timing),):
                     raise ValueError(f"{name}: changing-point timings must be one-dimensional")
                 if not np.isfinite(wall).all() or not np.isfinite(native).all():
                     raise ValueError(f"{name}: nonfinite changing-point timings")
@@ -1164,6 +1187,9 @@ def _main(u, argv, *, mpi_comm=None):
         cases=execution_cases,
         threads=threads,
         mpi_comm=mpi_comm,
+        paired_case_name=(native_choice["case_name"] if getattr(
+            u, "PAIRED_COST_DIAGNOSTIC", False
+        ) else None),
     )
     if not root:
         return

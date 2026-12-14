@@ -193,3 +193,160 @@ assert kind == "project_scan_best_accuracy_without_native_acceptance_retested_at
         check=False,
     )
     assert 0 == completed.returncode, completed.stdout + completed.stderr
+
+
+def test_paired_rank_assignment_and_target_only_measurement(tmp_path):
+    """Keep the selected native case with ordinary and time only requested cases."""
+    core = Path(__file__).resolve().parents[2]
+    environment = dict(os.environ)
+    environment['ROOTDIR'] = str(tmp_path)
+    environment['PYTHONPATH'] = str(core)
+    program = '''
+from collections import defaultdict
+import numpy as np
+from shared_test_units.accuracy_diagnostic import _measure_cases
+
+
+class Communicator:
+    """Collect sequential synthetic ranks without starting model processes."""
+
+    def __init__(self, rank, gathered):
+        self.rank = rank
+        self.gathered = gathered
+
+    def Get_rank(self):
+        return self.rank
+
+    def Get_size(self):
+        return 3
+
+    def allgather(self, value):
+        return [value] * 3
+
+    def bcast(self, value, root):
+        assert root == 0
+        return value
+
+    def gather(self, value, root):
+        assert root == 0
+        self.gathered[self.rank] = value
+        if self.rank == 0:
+            return [self.gathered[index] for index in range(3)]
+        return None
+
+
+cases = {
+    'reference': {'likelihood': {'factor': 10}},
+    'ordinary': {'likelihood': {'factor': 1}},
+    'native': {'likelihood': {'factor': 2}},
+    'finer': {'likelihood': {'factor': 4}},
+    'extra': {'likelihood': {'factor': 5}},
+}
+info = {'likelihood': {'survey': {}}, 'theory': {'camb': {'extra_args': {}}}}
+owners = defaultdict(list)
+
+
+def measured(**kwargs):
+    """Return a target vector and one timing pair when requested."""
+    factor = kwargs['info']['likelihood']['survey']['factor']
+    rank = kwargs['u']
+    owners[rank].append(factor)
+    count = len(kwargs['timing'])
+    return np.array([factor]), np.eye(1), {}, [2.] * count, [1.] * count
+
+
+def run(paired_case_name, target_only_cases):
+    """Execute workers before root so the synthetic gather has every rank."""
+    owners.clear()
+    gathered = {}
+    for rank in (1, 2, 0):
+        results, metric = _measure_cases(
+            u=rank, info=info, like='survey', target={}, timing=[{}],
+            cases=cases, threads=4, mpi_comm=Communicator(rank, gathered),
+            measure_fn=measured, paired_case_name=paired_case_name,
+            target_only_cases=target_only_cases,
+        )
+    assert list(results) == list(cases)
+    np.testing.assert_array_equal(metric, np.eye(1))
+    return results
+
+
+results = run(paired_case_name='native', target_only_cases=('finer',))
+assert owners[0] == [1, 2, 5], owners
+assert owners[1] == [10], owners
+assert owners[2] == [4], owners
+assert results['finer'][2:] == ([], [])
+assert results['native'][2:] == ([2.], [1.])
+
+run(paired_case_name=None, target_only_cases=())
+assert owners[0] == [10, 4], owners
+assert owners[1] == [1, 5], owners
+assert owners[2] == [2], owners
+
+serial, _ = _measure_cases(
+    u=0, info=info, like='survey', target={}, timing=[{}], cases=cases,
+    threads=4, measure_fn=measured, paired_case_name='native',
+    target_only_cases=('finer',),
+)
+assert list(serial) == list(cases)
+assert serial['finer'][2:] == ([], [])
+'''
+    completed = subprocess.run(
+        args=[sys.executable, '-c', program],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert 0 == completed.returncode, completed.stdout + completed.stderr
+
+
+def test_refinement_cache_identity_and_timed_promotion():
+    """Require a separate full timing record when a finer grid becomes the reference."""
+    import numpy as np
+    import pytest
+
+    from shared_test_units.refined_cost import (
+        _has_reference_timings,
+        _measurement_cache_key,
+        _result,
+    )
+
+    name = "reference_local8"
+    target_key = _measurement_cache_key(key=name, target_only=True)
+    timed_key = _measurement_cache_key(key=name, target_only=False)
+    assert target_key == "reference_local8_target_only"
+    assert timed_key == name
+    assert target_key != timed_key
+
+    vector = np.array([1.0])
+    target_only = (vector, {"integration_accuracy": 10}, [], [])
+    stored = (vector, None, None, None)
+    available = {target_key: target_only}
+    assert not _has_reference_timings(reference=target_only)
+    assert not _has_reference_timings(reference=stored)
+    assert timed_key not in available
+    with pytest.raises(ValueError, match="enclosing wall times"):
+        _result(
+            vector=target_only[0],
+            metric=np.eye(1),
+            reference=vector,
+            readback=target_only[1],
+            elapsed=target_only[2],
+            survey=target_only[3],
+        )
+
+    timed = (vector, {"integration_accuracy": 10}, [2.0], [1.0])
+    available[timed_key] = timed
+    assert _has_reference_timings(reference=available[timed_key])
+    assert not _has_reference_timings(reference=available[target_key])
+    scored = _result(
+        vector=timed[0],
+        metric=np.eye(1),
+        reference=vector,
+        readback=timed[1],
+        elapsed=timed[2],
+        survey=timed[3],
+    )
+    assert scored["mean_wall_seconds"] == 2.0
+    assert scored["mean_likelihood_seconds"] == 1.0

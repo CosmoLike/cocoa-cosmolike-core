@@ -53,6 +53,26 @@ def _digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def _measurement_cache_key(
+    key,  # numerical configuration name
+    target_only,  # whether the target was measured without changing-point costs
+):
+    """Give target-only and timed measurements separate cache identities."""
+    if target_only:
+        return f"{key}_target_only"
+    return key
+
+
+def _has_reference_timings(
+    reference,  # target vector, controls, wall times and native times
+):
+    """Check whether a reference has the full changing-point timing sequence."""
+    wall = reference[2]
+    native = reference[3]
+    return (wall is not None and native is not None and
+            len(wall) == TIMING_COUNT and len(native) == TIMING_COUNT)
+
+
 def _result(
     vector,  # target theory vector from one measured configuration
     metric,  # masked survey precision matrix
@@ -440,39 +460,56 @@ def refine(
                 mask=reference_store.mask_from_precision(precision=metric),
             )
 
-    def measure_many(requested):
+    def measure_many(requested, target_only_keys=()):
         """Broadcast cache status, measure missing cases, and share verified results."""
         pending = None
+        pending_target_only = set()
         complete = {}
         error = None
         if root:
             try:
                 pending = {}
                 for key, changes in requested.items():
-                    data = cache_dir / f"{key}.npz"
-                    meta = cache_dir / f"{key}.json"
+                    target_only = key in target_only_keys
+                    cache_key = _measurement_cache_key(
+                        key=key, target_only=target_only,
+                    )
+                    data = cache_dir / f"{cache_key}.npz"
+                    meta = cache_dir / f"{cache_key}.json"
                     if data.exists() or meta.exists():
                         if not (data.is_file() and meta.is_file()):
-                            raise ValueError(f"Incomplete cached measurement {key}")
+                            raise ValueError(f"Incomplete cached measurement {cache_key}")
                         saved_meta = json.loads(meta.read_text())
                         if (saved_meta["fingerprint"] != fingerprint or
-                                saved_meta["changes"] != changes):
-                            raise ValueError(f"Cached measurement {key} has different inputs")
+                                saved_meta["changes"] != changes or
+                                saved_meta.get("timings_measured", True) == target_only):
+                            raise ValueError(
+                                f"Cached measurement {cache_key} has different inputs"
+                            )
+                        expected_count = 0 if target_only else len(timing)
+                        if (len(saved_meta["wall"]) != expected_count or
+                                len(saved_meta["native"]) != expected_count):
+                            raise ValueError(
+                                f"Cached measurement {cache_key} has incomplete timing"
+                            )
                         with np.load(data, allow_pickle=False) as saved:
                             vector = saved["vector"].copy()
-                        complete[key] = (
+                        complete[cache_key] = (
                             vector,
                             saved_meta["readback"],
                             saved_meta["wall"],
                             saved_meta["native"],
                         )
                     else:
-                        pending[key] = changes
+                        pending[cache_key] = changes
+                        if target_only:
+                            pending_target_only.add(cache_key)
             except Exception as exc:
                 error = f"Cannot read refinement cache: {type(exc).__name__}: {exc}"
         _check_root_error(mpi_comm=mpi_comm, error=error)
         if mpi_comm is not None:
             pending = mpi_comm.bcast(pending, root=0)
+            pending_target_only = mpi_comm.bcast(pending_target_only, root=0)
         if pending:
             measured, actual_metric = _measure_cases(
                 u=u,
@@ -484,6 +521,7 @@ def refine(
                 threads=threads,
                 precision=metric,
                 mpi_comm=mpi_comm,
+                target_only_cases=pending_target_only,
             )
             error = None
             if root:
@@ -504,6 +542,7 @@ def refine(
                             "readback": readback,
                             "wall": wall,
                             "native": native_time,
+                            "timings_measured": key not in pending_target_only,
                             "mpi_ranks": 1 if mpi_comm is None else mpi_comm.Get_size(),
                         }, indent=2) + "\n")
                         temporary.replace(meta)
@@ -518,20 +557,26 @@ def refine(
     def measure(
         key,  # cache name for this exact numerical configuration
         changes,  # numerical overrides applied to the ordinary model
+        target_only=False,  # return only the stability vector, without costs
     ):
         """Return a verified cached result or collectively measure the missing case."""
-        if key not in available:
-            measure_many({key: changes})
-        return available[key]
+        cache_key = _measurement_cache_key(key=key, target_only=target_only)
+        if cache_key not in available:
+            requested_target_only = (key,) if target_only else ()
+            measure_many({key: changes}, target_only_keys=requested_target_only)
+        return available[cache_key]
 
     second_key = None
     second_entry = None
     if use_store:
         second_key, second_entry = lookup_finer(second_factor)
     independent = {f"reference_local{first_factor:g}": high_local(first_factor)}
+    independent_target_only = ()
     if use_store and second_entry is None:
         independent[f"reference_local{second_factor:g}"] = high_local(second_factor)
-    measure_many(independent)
+        if getattr(u, "PAIRED_COST_DIAGNOSTIC", False):
+            independent_target_only = (f"reference_local{second_factor:g}",)
+    measure_many(independent, target_only_keys=independent_target_only)
 
     first_reference = measure(
         f"reference_local{first_factor:g}", high_local(first_factor)
@@ -545,7 +590,9 @@ def refine(
         second_reference = (second_entry["vectors"][0], None, None, None)
     else:
         second_reference = measure(
-            f"reference_local{second_factor:g}", high_local(second_factor)
+            f"reference_local{second_factor:g}",
+            high_local(second_factor),
+            target_only=bool(independent_target_only),
         )
         store_finer(key=second_key, result=second_reference)
     def distance(
@@ -587,7 +634,9 @@ def refine(
             third_reference = (third_entry["vectors"][0], None, None, None)
         else:
             third_reference = measure(
-                f"reference_local{third_factor:g}", high_local(third_factor)
+                f"reference_local{third_factor:g}",
+                high_local(third_factor),
+                target_only=getattr(u, "PAIRED_COST_DIAGNOSTIC", False),
             )
             store_finer(key=third_key, result=third_reference)
         second_drift = distance(second_reference[0], third_reference[0])
@@ -598,7 +647,7 @@ def refine(
                 f"{second_factor:g}→{third_factor:g} {second_drift:g}"
             )
         factor = second_factor
-        if second_reference[2] is None:
+        if not _has_reference_timings(reference=second_reference):
             # a stored grid becomes the timed reference: its times are the
             # unit of the cost columns, so it is measured with timings
             second_reference = measure(
@@ -615,7 +664,12 @@ def refine(
     if root and unverified:
         print(f"Reference local×{factor:g}; independent finer-grid convergence unverified", flush=True)
     elif root:
-        method = f"accuracy-only at {accuracy_only_threads} OMP" if external_finer else f"timed at {threads} OMP"
+        if external_finer:
+            method = f"accuracy-only at {accuracy_only_threads} OMP"
+        elif _has_reference_timings(reference=finer):
+            method = f"timed at {threads} OMP"
+        else:
+            method = f"target-only at {threads} OMP"
         print(
             f"Reference local×{factor:g} stability Δχ²={drift:.6g}; "
             f"finer local×{finer_factor:g} {method}",
@@ -679,7 +733,9 @@ def refine(
         "node_count_per_rule": ceil(8192 * factor),
         "finer_node_count_per_rule": None if unverified else ceil(8192 * finer_factor),
         "finer_omp_threads": None if unverified else accuracy_only_threads if external_finer else threads,
-        "finer_timing_measured": not unverified and finer[2] is not None,
+        "finer_timing_measured": not unverified and _has_reference_timings(
+            reference=finer,
+        ),
         "cross_thread_anchor_delta_chi2": cross_thread_drift,
         "previous_local1_to_local4_delta_chi2": distance(vectors["reference"], reference[0]),
         "converged": not unverified,
