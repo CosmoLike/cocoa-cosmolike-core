@@ -8,6 +8,11 @@ import sys
 TITLES = {
     "baseline_yamls": "Baseline YAMLs",
     "unit_tests": "Unit tests",
+    "survey_inputs": "Check joint cosmology and survey priors",
+    "survey_draws": "Draw points inside the Fisher region and across the prior",
+    "survey_costs": "Compare numerical costs at the largest broad-prior error",
+    "paired_summary": "Compare MCMC and postprocessing at the same broad points",
+    "survey_figures": "Plot prediction errors and parameter regions",
     "w0wa_replay_shear": "w0wa shear point reproducibility",
     "w0wa_replay_3x2pt": "w0wa 3×2pt point reproducibility",
     "fisher_summary_tatt_shear": "Cosmic shear Fisher forecast with TATT",
@@ -568,6 +573,28 @@ def show_w0wa_accuracy_line(
     return False
 
 
+def _terminal_lines(lines):
+    """The optional CLASS installation notice and native info belong in the log."""
+    notice = False
+    for line in lines:
+        if line.strip() == "Classy could not be found in your system.":
+            notice = True
+            continue
+        if notice:
+            if line.strip() == "full power spectra, though.":
+                notice = False
+                continue
+            if not line.strip() or line.startswith((
+                "Here are some suggestions", "\t -", "\t  ", "NOTICE: Even without classy",
+                "        to emulate boost factors.",
+            )):
+                continue
+            notice = False
+        if re.match(r"^\[\d{4}-\d{2}-\d{2} [^]]+\] \[(?:\x1b\[[;\d]+m)?(?:info|debug)", line):
+            continue
+        yield line
+
+
 def show_step(
     stage,  # stage number
     name,  # step name in progress.txt
@@ -575,11 +602,14 @@ def show_step(
     lines,  # step output from tee
 ):
     """Show decisions and diagnostics. The log retains every input line."""
+    lines = _terminal_lines(lines)
     if name in ("baseline_yamls", "unit_tests", "w0wa_replay_shear", "w0wa_replay_3x2pt"):
         show_initial_checks(name=name, lines=lines)
         return
     title = TITLES.get(name, name.replace("_", " ").capitalize())
     title = title.replace("3x2pt", "3×2pt").replace("W0wa", "w0wa")
+    title = title.replace("2x2pt", "2×2pt").replace("6x2pt", "6×2pt")
+    title = title.replace("4x2pt n", "4×2pt+N").replace("6×2pt n", "6×2pt+N")
     if 1 < ranks or name.startswith(("w0wa_lcdm_baseline_", "w0wa_table1_",
                                      "w0wa_retime_")):
         unit = "rank" if 1 == ranks else "ranks"
@@ -596,7 +626,7 @@ def show_step(
         print("      Recheck the largest FKEM–SVD16 difference in each sample.")
     if name.startswith(("nonlimber_boost_focused", "nonlimber_boost_broad")):
         print("      Increase radial sampling with the early-exit tolerances held fixed.")
-    if name == "w0wa_preflight":
+    if name == "w0wa_preflight" or name.startswith("thread_checks_"):
         print("      Repeat a focused point, change parameters, then return to it.")
         print("      Compare CosmoLike predictions using one and multiple threads.")
     if name.startswith("w0wa_lcdm_baseline_"):

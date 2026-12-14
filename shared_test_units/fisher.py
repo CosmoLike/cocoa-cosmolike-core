@@ -2075,9 +2075,9 @@ def _fom_targets(
         if "w0pwa" == dark_pair[1]:
             wa -= w0
         return targets, (
-            "Skipped the ΛCDM constraint on primordial amplitude and matter density. "
-            f"Fixing dark energy here keeps w₀ = {w0:g}, wₐ = {wa:g}. "
-            "ΛCDM needs a Fisher matrix computed at w₀ = −1, wₐ = 0."
+            "Skipped the ΛCDM (Aₛ, Ωₘ) check here. "
+            f"This Fisher matrix uses w₀ = {w0:g}, wₐ = {wa:g}. "
+            "The separate ΛCDM check uses w₀ = −1, wₐ = 0."
         )
     kept = [index for index, name in enumerate(names) if name not in dark]
     targets.append((
@@ -2541,8 +2541,22 @@ def _fom_accuracy_table(
     if first["note"]:
         from textwrap import fill
 
+        from pathlib import Path
+        import os
+
+        note = first["note"]
+        if note.startswith("Skipped the ΛCDM") and os.environ.get("COCOA_TEST_RUN"):
+            run = Path(os.environ["COCOA_TEST_RUN"])
+            folder = run / "tests" / "fisher_reference" / "lcdm_forecast"
+            probes = []
+            for name in ("shear", "3x2pt"):
+                if (folder / f"{name}.json").is_file():
+                    probes.append(name.replace("3x2pt", "3×2pt"))
+            if probes:
+                note += (" See tests/fisher_reference/lcdm_forecast/ in the "
+                         "run folder for " + " and ".join(probes) + ".")
         message = fill(
-            text=first["note"],
+            text=note,
             width=80,
             initial_indent="      ",
             subsequent_indent="        ",
