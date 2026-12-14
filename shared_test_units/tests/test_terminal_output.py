@@ -424,3 +424,70 @@ def test_ee2_report_names_each_failing_cosmology(capsys):
     assert "FAIL EE2 cosmology 2 " in output
     assert "FAIL EE2 cosmology 9 " in output
     assert output.count("FAIL EE2 cosmology") == 2
+
+
+def test_fiducial_ranks_and_warnings(capsys):
+    """Report disjoint rank totals, with one warning per model version."""
+    warning = (
+        "  InconsistentVersionWarning: Trying to unpickle estimator PCA "
+        "from version 1.9.0 when using version 1.6.1. This might lead to problems."
+    )
+    lines = [
+        "Fiducial tests per rank: [12, 9, 0]",
+        "ss...............                   [100%]",
+        "12 passed, 178 deselected in 2.80s",
+        "====================== warnings summary =======================",
+        "data_vector/test_emul2.py::test_providers[EXAMPLE_EMUL2_EVALUATE1.yaml]",
+        warning,
+        warning,
+        "  EmulatorWarning: [emulmps] Nonlinear boost model loaded from /a/model.keras",
+        "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+        "7 passed, 2 skipped, 181 deselected, 32 warnings in 61.45s (0:01:01)",
+    ]
+    show_step(
+        stage=3,
+        name="fiducial_pytest",
+        ranks=3,
+        lines=lines,
+    )
+    output = capsys.readouterr().out
+    assert "19 checked, 19 passed, 0 failed, 2 skipped in 61.45 s" in output
+    assert output.count("PCA saved with scikit-learn 1.9.0, loaded with 1.6.1") == 1
+    assert "deselected" not in output and "EXAMPLE_EMUL2" not in output
+    assert "model.keras" not in output and "https://" not in output
+    assert "[100%]" not in output and "warnings summary" not in output
+
+
+def test_fiducial_failure_and_incomplete_results(capsys):
+    """Never infer a passing step from summaries of only the fast ranks."""
+    lines = [
+        "Fiducial tests per rank: [2, 1]",
+        "1 passed, 2 deselected in 0.80s",
+        "...........F....                    [100%]",
+    ]
+    show_step(
+        stage=3,
+        name="fiducial_pytest",
+        ranks=2,
+        lines=lines,
+    )
+    partial = capsys.readouterr().out
+    assert "Incomplete fiducial" in partial
+    assert "0 failed" not in partial
+    assert "failure" in partial
+
+    lines.extend([
+        "E           AssertionError: missing prediction",
+        "FAILED test_vectors.py::test_repeat - AssertionError: missing prediction",
+        "1 failed, 1 passed, 1 deselected in 10.20s",
+    ])
+    show_step(
+        stage=3,
+        name="fiducial_pytest",
+        ranks=2,
+        lines=lines,
+    )
+    output = capsys.readouterr().out
+    assert "3 checked, 2 passed, 1 failed" in output
+    assert "test_repeat" in output and "missing prediction" in output
+    assert "Incomplete" not in output

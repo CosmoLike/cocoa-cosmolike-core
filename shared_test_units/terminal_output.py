@@ -6,6 +6,12 @@ import sys
 
 
 TITLES = {
+    "emulator_shear": "Cosmic shear — EMUL2 vs CAMB",
+    "emulator_3x2pt": "3×2pt — EMUL2 vs CAMB",
+    "emulator_6x2pt": "6×2pt — EMUL2 vs CAMB",
+    "emulator_4x2ptN": "4×2pt+N — EMUL2 vs CAMB",
+    "emulator_4x2pt_N": "4×2pt+N — EMUL2 vs CAMB",
+    "emulator_6x2pt_N": "6×2pt+N — EMUL2 vs CAMB",
     "ee2_benchmark": "EuclidEmulator2 comparison",
     "baseline_yamls": "Baseline YAMLs",
     "unit_tests": "Unit tests",
@@ -454,6 +460,275 @@ def worker_errors(lines):
         yield raw
 
 
+def _diagnostic(line):
+    """Return a concise warning or failure, or None for routine setup output.
+
+    The same model loads once per rank. Keep the training range and version
+    mismatches visible without repeating the model paths or pytest node IDs.
+    """
+    if line.startswith((
+        "EmulatorWarning: [emulmps] Nonlinear boost model loaded from ",
+        "-- Docs: https://docs.pytest.org/",
+        "https://scikit-learn.org/stable/model_persistence.html",
+    )):
+        return None
+    if line.startswith("[prior] *WARNING* External prior ") and "normalized" in line:
+        return "WARNING  External priors may be unnormalized. See the log for names."
+    if line.startswith("[parameterization] *WARNING* There are repeated parameter labels:"):
+        return "WARNING  Some parameters share a plot label. See the log for names."
+    version = re.search(
+        r"InconsistentVersionWarning: Trying to unpickle estimator (\S+) "
+        r"from version (\S+) when using version ([0-9.]*[0-9])",
+        line,
+    )
+    if version:
+        return (f"WARNING  {version[1]} saved with scikit-learn {version[2]}, "
+                f"loaded with {version[3]}")
+    common = re.search(
+        r"Boost model covers k <= (\S+) 1/Mpc, linear model k <= (\S+): "
+        r"using both on the common range",
+        line,
+    )
+    if common:
+        return (f"WARNING  EMUL2 uses the shared range k ≤ {common[1]} Mpc⁻¹ "
+                f"(linear limit {common[2]})")
+    if line.startswith(("E  ", "Traceback ")):
+        return display_paths(line)
+    if re.search(r"abort|segmentation fault|signal \d+|killed|terminated", line, re.I):
+        return display_paths(line)
+    if re.search(r"warning|error|failed|fatal|exception|unavailable|^FAIL\b", line, re.I):
+        return display_paths(line)
+    return None
+
+
+def _show_diagnostic(
+    line,  # producer output without indentation
+    seen,  # distinct warnings and errors already shown to the user
+):
+    """Display one copy of each diagnostic, keeping failures visible in red."""
+    message = _diagnostic(line)
+    if message and message not in seen:
+        seen.add(message)
+        color = "33" if re.search("warning|unavailable", message, re.I) else "31"
+        print(highlight("\t" + message, color), flush=True)
+
+
+def show_fiducial(
+    lines,  # full pytest output from the ranks
+    ranks,  # MPI processes requested for this step
+):
+    """Count disjoint fiducial tests once, excluding deselected tests.
+
+    Each nonempty rank reports a different subset. Check the summaries
+    against the assignment before adding their counts. A rank with no
+    classes exits without a pytest result. Rank times overlap.
+    """
+    print("\tCheck survey predictions at the fiducial parameter values.", flush=True)
+    seen = set()
+    assigned = None
+    reports = []
+    passed = failed = skipped = 0
+    elapsed = 0.0
+    for raw in lines:
+        line = raw.strip()
+        plan = re.search(r"Fiducial tests per rank: \[([0-9, ]+)\]", line)
+        if plan:
+            assigned = [int(n) for n in plan[1].split(",") if int(n) > 0]
+            continue
+
+        # Other ranks can print progress dots before the count. pytest
+        # appends the clock format in parentheses for longer tests.
+        clean = re.sub(r"^(?:[.sFxXE=\s]|\[\s*\d+%\])+", "", line)
+        clean = re.sub(r"(?: \(\d+:\d+:\d+\))?[ =]*$", "", clean)
+        summary = _SUMMARY.fullmatch(clean)
+        if not summary:
+            # One rank can emit F long before pytest prints the test name.
+            if re.fullmatch(r"[.sFxXE\s]*[FE][.sFxXE\s]*(?:\[\s*\d+%\])?", line):
+                _show_diagnostic(
+                    line="WARNING  Pytest reported a failure. Details follow at rank completion.",
+                    seen=seen,
+                )
+                continue
+            # Pytest quotes source lines in the traceback. The actual
+            # exceptions start with E, and the short summary names the tests.
+            if line.startswith(("=", ">", "The above exception was")):
+                continue
+            if raw.startswith("    ") and not line.startswith("E "):
+                continue
+            _show_diagnostic(line=line, seen=seen)
+            continue
+
+        counts = {}
+        for count, label in _COUNT.findall(summary[1]):
+            counts[label] = int(count)
+        good = counts.get("passed", 0)
+        bad = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
+        omitted = counts.get("skipped", 0)
+        total = good + bad + omitted
+        if total:
+            reports.append(total)
+            passed += good
+            failed += bad
+            skipped += omitted
+            elapsed = max(elapsed, float(summary[2]))
+
+    expected = ranks if assigned is None else len(assigned)
+    if not reports or len(reports) != expected or (
+        assigned is not None and sorted(assigned) != sorted(reports)
+    ):
+        print(highlight(
+            f"\tWARNING  Incomplete fiducial test summaries "
+            f"({len(reports)}/{expected} ranks). See the step log.", "33",
+        ))
+        return
+    note = f", {skipped} skipped" if skipped else ""
+    print(highlight_counts(
+        f"\tFiducial tests\t{passed + failed} checked, {passed} passed, "
+        f"{failed} failed{note} in {elapsed:g} s"
+    ))
+
+
+def _emulator_table(samples):
+    """Print the two accuracy columns of the survey guide from saved counts.
+
+    The advisory check asks for valid comparisons. A large finite distance
+    still belongs in the table. A skipped point never enters a denominator.
+    """
+    rows = []
+    checked = 0
+    passed = 0
+    for sample in ("Broad prior", "Focused"):
+        if sample not in samples:
+            continue
+        record = samples[sample]
+        # The two bins partition finite, nonnegative distances. Negative
+        # values are finite but do not describe a valid comparison.
+        if "below_four" not in record or "above_four" not in record:
+            print(highlight(f"\tWARNING  Incomplete {sample} summary. See the step log.", "33"))
+            continue
+        checked += record["checked"]
+        passed += record["below_four"] + record["above_four"]
+        median = record.get("median", "—")
+        maximum = record.get("maximum", "—")
+        small = record.get("0.2", "—")
+        unit = record.get("1.0", "—")
+        rows.append(
+            f"\t{sample:<13}\t{median:>10}\t{maximum:>7}\t  {small:>9}\t{unit:>7}"
+        )
+
+    if not rows:
+        return
+    print(highlight_counts(
+        f"\tValid Δχ²\t{checked} checked, {passed} passed, {checked - passed} failed"
+    ))
+    print("\tA valid distance is finite and nonnegative. Accuracy is advisory.")
+    print("\tSample       \tMedian Δχ²\tMax Δχ²\t  Δχ² < 0.2\tΔχ² < 1")
+    for row in rows:
+        print(row)
+
+
+def show_emulator(
+    name,  # step name, including the probe and optional _focused suffix
+    lines,  # unabridged output of the advisory comparison, saved by tee
+):
+    """Show progress, elapsed seconds and EMUL2 distances for each sample.
+
+    Each sample finishes CAMB and EMUL2 before writing its summary. When
+    both samples run in one step, the broad calculation calls the focused
+    one before printing its own summary. Match summaries in reverse order.
+    """
+    import time
+
+    print("\tCompare EMUL2 and CAMB predictions at the same parameter points.")
+    print("\tThe table counts points with Δχ² below 0.2 and 1.", flush=True)
+    sample = "Focused" if name.endswith("_focused") else "Broad prior"
+    pending = []
+    samples = {}
+    record = None
+    warnings = set()
+    last_update = time.monotonic()
+    for raw in worker_errors(lines):
+        line = raw.strip()
+        # The full CAMB dictionary and per-rank timings stay in the log.
+        if line.startswith("Effective matched CAMB settings:"):
+            if pending:
+                sample = "Focused"
+            print(f"\t{sample:<13}\tComputing CAMB predictions…", flush=True)
+            last_update = time.monotonic()
+            continue
+
+        point = re.fullmatch(r"(camb|candidate) cosmology (\d+)/(\d+): (.+)", line)
+        if point:
+            model = "CAMB" if point[1] == "camb" else "EMUL2"
+            if point[4].startswith("FAILED"):
+                reason = point[4].removeprefix("FAILED").strip()
+                print(highlight(
+                    f"\tFAIL {sample} point {point[2]} ({model})  {display_paths(reason)}",
+                    "31",
+                ))
+            elif time.monotonic() - last_update >= 30 and point[4] == "evaluated":
+                print(f"\t{sample:<13}\t{model} point {point[2]} of {point[3]}", flush=True)
+                last_update = time.monotonic()
+            continue
+
+        route = re.fullmatch(
+            r"(\S+) (camb|candidate): ([\d.]+) s; (\d+) new points; (\d+) reused\.",
+            line,
+        )
+        if route:
+            if route[1] == "local" or route[1].endswith("_focused"):
+                sample = "Focused"
+            if route[2] == "candidate":
+                pending.append(sample)
+            model = "CAMB" if route[2] == "camb" else "EMUL2"
+            count = int(route[4]) + int(route[5])
+            note = f" ({route[5]} reused)" if int(route[5]) else ""
+            print(f"\t{sample:<13}\t{model:<5}\t{count} points{note}\t"
+                  f"{float(route[3]):.2f} s", flush=True)
+            last_update = time.monotonic()
+            continue
+
+        counts = re.fullmatch(r"\d+/(\d+) pass delta_chi2 < \S+; (\d+) nonfinite", line)
+        if counts:
+            if pending:
+                sample = pending.pop()
+            record = {"checked": int(counts[1])}
+            if int(counts[2]):
+                print(highlight(f"\t{sample}\t{counts[2]} nonfinite distances", "31"))
+            samples[sample] = record
+            continue
+        if record is not None:
+            spread = re.fullmatch(r"median=(\S+); maximum=(\S+)", line)
+            if spread:
+                record["median"] = f"{float(spread[1]):.2f}"
+                record["maximum"] = f"{float(spread[2]):.2f}"
+                continue
+            bins = re.fullmatch(r"delta_chi2 (< 4\.0|>= 4): (\d+)/(\d+)", line)
+            if bins:
+                if int(bins[3]) == record["checked"]:
+                    key = "below_four" if bins[1] == "< 4.0" else "above_four"
+                    record[key] = int(bins[2])
+                continue
+            below = re.fullmatch(r"delta_chi2 < (0\.2|1\.0): (\d+/\d+)", line)
+            if below:
+                record[below[1]] = below[2]
+                continue
+
+        if line.startswith("0 outside "):
+            continue
+        if re.match(r"[1-9]\d* outside (the sigma8 window|emulator support)", line):
+            print(highlight(f"\t{sample}\t{display_paths(line)}", "33"))
+            continue
+        if line.startswith(("Incomplete reference:", "No eligible finite")):
+            print(highlight(f"\tFAIL {sample}\t{display_paths(line)}", "31"))
+            continue
+        _show_diagnostic(line=line, seen=warnings)
+
+    if pending:
+        print(highlight("\tWARNING  Missing EMUL2 summary. See the step log.", "33"))
+    _emulator_table(samples)
+
+
 def show_ee2_benchmark(lines):
     """Show final shear accuracy and boost speed without the setup transcript."""
     print("      Compare the modified and upstream EE2 predictions for cosmic shear.")
@@ -673,15 +948,23 @@ def show_step(
     if name in ("baseline_yamls", "unit_tests", "w0wa_replay_shear", "w0wa_replay_3x2pt"):
         show_initial_checks(name=name, lines=lines)
         return
-    title = TITLES.get(name, name.replace("_", " ").capitalize())
+    emulator = name.startswith("emulator_") and str(stage) == "7"
+    title_key = name.removesuffix("_focused") if emulator else name
+    title = TITLES.get(title_key, name.replace("_", " ").capitalize())
     title = title.replace("3x2pt", "3×2pt").replace("W0wa", "w0wa")
     title = title.replace("2x2pt", "2×2pt").replace("6x2pt", "6×2pt")
     title = title.replace("4x2pt n", "4×2pt+N").replace("6×2pt n", "6×2pt+N")
-    if 1 < ranks or name.startswith(("w0wa_lcdm_baseline_", "w0wa_table1_",
+    if emulator or 1 < ranks or name.startswith(("w0wa_lcdm_baseline_", "w0wa_table1_",
                                      "w0wa_retime_")):
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
+    if name == "fiducial_pytest":
+        show_fiducial(lines=lines, ranks=ranks)
+        return
+    if emulator:
+        show_emulator(name=name, lines=lines)
+        return
     if name == "ee2_benchmark":
         show_ee2_benchmark(lines=lines)
         return
