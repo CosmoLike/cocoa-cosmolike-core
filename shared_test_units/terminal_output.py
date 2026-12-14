@@ -469,7 +469,7 @@ def show_step(
         print("      Increase radial sampling with the early-exit tolerances held fixed.")
     if name == "w0wa_preflight":
         print("      Repeat a focused point, change parameters, then return to it.")
-        print("      Compare the predictions using one and multiple OpenMP threads.")
+        print("      Compare CosmoLike predictions using one and multiple threads.")
     if name == "nmodels":
         print("      Compare 50 broad and held draws and 25 focused draws.")
         lines = nmodels_lines(lines, ranks)
