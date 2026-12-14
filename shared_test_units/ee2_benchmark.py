@@ -254,11 +254,47 @@ def compare(u, output):
     (output / "ee2_timing.json").write_text(json.dumps(report, indent=2) + "\n")
     redraw(output)
     printed = np.asarray(result["dchi2_vs_reference"])
+    report_measurements(
+        distances=distances,
+        printed=printed,
+        timings=timings,
+        tolerance=u.CHI2_TOLERANCE,
+    )
     if not np.isfinite(printed).all() or max(distances.max(), printed.max()) >= (
         u.CHI2_TOLERANCE
     ):
         raise AssertionError(f"Modified EE2 fails the survey tolerance {u.CHI2_TOLERANCE}.")
 
+
+def report_measurements(
+    distances,  # survey distances from the unrounded vectors
+    printed,  # survey distances from the printed vectors
+    timings,  # one timing record per implementation and thread count
+    tolerance,  # survey's strict accuracy limit
+):
+    """Report one verdict per cosmology, followed by descriptive boost timings.
+
+    Both vector representations must pass. The terminal formatter shows
+    these results while the log retains the full numerical configuration.
+    """
+    if printed.shape != distances.shape:
+        raise ValueError("The two EE2 comparisons must cover the same cosmologies.")
+    passed_rows = np.isfinite(printed) & (distances < tolerance) & (printed < tolerance)
+    passed = int(np.count_nonzero(passed_rows))
+    maximum = np.maximum(distances, printed).max()
+    print(f"EE2_REPORT accuracy\t{len(distances)}\t{passed}\t"
+          f"{maximum:.8g}\t{tolerance:.8g}", flush=True)
+    for index in np.flatnonzero(~passed_rows):
+        print(f"FAIL EE2 cosmology {index + 1}   "
+              f"vector Δχ² {distances[index]:.4g}, "
+              f"printed vector Δχ² {printed[index]:.4g}", flush=True)
+    upstream = timings["original"]["mean_seconds"]
+    for tag in ("original", "cocoa1", "cocoa4", "cocoa8"):
+        measured = timings[tag]
+        threads = measured["omp_max_threads"] or "serial"
+        mean = measured["mean_seconds"]
+        print(f"EE2_REPORT speed\t{tag}\t{threads}\t"
+              f"{1000 * mean:.8g}\t{upstream / mean:.8g}", flush=True)
 
 
 def redraw(directory):
@@ -392,9 +428,13 @@ def main(u, argv):
     if args.install and args.ee2_benchmark is None:
         parser.error("--install needs --ee2-benchmark")
     if not args.dry_run:
-        compare(u, args.ee2_benchmark.resolve())
-        if args.install:
-            install(u, args.ee2_benchmark.resolve())
+        started = perf_counter()
+        try:
+            compare(u, args.ee2_benchmark.resolve())
+            if args.install:
+                install(u, args.ee2_benchmark.resolve())
+        finally:
+            print(f"EE2_REPORT elapsed\t{perf_counter() - started:.2f}", flush=True)
 
 
 def install(u, directory):

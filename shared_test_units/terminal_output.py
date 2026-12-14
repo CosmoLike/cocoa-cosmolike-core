@@ -6,6 +6,7 @@ import sys
 
 
 TITLES = {
+    "ee2_benchmark": "EuclidEmulator2 comparison",
     "baseline_yamls": "Baseline YAMLs",
     "unit_tests": "Unit tests",
     "survey_inputs": "Check joint cosmology and survey priors",
@@ -453,6 +454,68 @@ def worker_errors(lines):
         yield raw
 
 
+def show_ee2_benchmark(lines):
+    """Show final shear accuracy and boost speed without the setup transcript."""
+    print("      Compare the modified and upstream EE2 predictions for cosmic shear.")
+    print("      Measure the nonlinear boost time separately after warm-up.")
+    accuracy = False
+    speed = False
+    traceback = False
+    settings = False
+    labels = {
+        "original": "Upstream EE2",
+        "cocoa1": "Cocoa modified",
+        "cocoa4": "Cocoa modified",
+        "cocoa8": "Cocoa modified",
+    }
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("Traceback (most recent call last):"):
+            traceback = True
+            settings = False
+        if traceback:
+            print(display_paths(raw.rstrip("\n")))
+            continue
+        if raw.startswith("{"):
+            settings = True
+        if settings:
+            if raw.startswith("}"):
+                settings = False
+            continue
+        if re.match(r"^Stage \d+ steps\s", line):
+            continue
+        if line.startswith("EE2_REPORT "):
+            fields = line.split("\t")
+            if 5 == len(fields) and fields[0] == "EE2_REPORT accuracy":
+                checked = int(fields[1])
+                passed = int(fields[2])
+                accuracy = True
+                print(highlight_counts(
+                    f"      Accuracy: {checked} checked, {passed} passed, "
+                    f"{checked - passed} failed"))
+                print(f"        Maximum Δχ² {float(fields[3]):.3g}    "
+                      f"required Δχ² < {float(fields[4]):.3g}")
+            elif 5 == len(fields) and fields[0] == "EE2_REPORT speed":
+                if not speed:
+                    print("      Mean boost time over ten cosmologies")
+                    print(f"        {'Implementation':<18} {'Threads':>7} "
+                          f"{'Mean [ms]':>11} {'Speed vs upstream':>18}")
+                    speed = True
+                label = labels.get(fields[1], fields[1])
+                print(f"        {label:<18} {fields[2]:>7} "
+                      f"{float(fields[3]):>11.3g} {float(fields[4]):>18.3g}×")
+            elif 2 == len(fields) and fields[0] == "EE2_REPORT elapsed":
+                print(f"      Elapsed {float(fields[1]):.2f} s")
+            else:
+                print("      WARNING  Incomplete EE2 report line; see the step log.")
+            continue
+        if re.search(r"warn|fail|error|exception|fatal|critical", line, re.I):
+            color = "33" if "warn" in line.lower() else "31"
+            print(highlight(display_paths(line), color))
+    if not accuracy:
+        print("      See the step log for details of the incomplete accuracy check.")
+
+
 def _show_point_counts(
     sample,  # broad or focused
     total,  # points in this sample
@@ -574,9 +637,13 @@ def show_w0wa_accuracy_line(
 
 
 def _terminal_lines(lines):
-    """The optional CLASS installation notice and native info belong in the log."""
+    """Hide producer ANSI codes, CLASS notices and native info from the terminal."""
     notice = False
     for line in lines:
+        cleaned = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if cleaned != line and not cleaned.strip():
+            continue
+        line = cleaned
         if line.strip() == "Classy could not be found in your system.":
             notice = True
             continue
@@ -615,6 +682,9 @@ def show_step(
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
+    if name == "ee2_benchmark":
+        show_ee2_benchmark(lines=lines)
+        return
     fisher = name.startswith(("fisher_summary_", "fom_"))
     nonlimber = name in ("nonlimber_focused", "nonlimber_scan")
     if nonlimber:

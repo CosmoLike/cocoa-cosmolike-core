@@ -6,7 +6,85 @@ import time
 import numpy as np
 
 from shared_test_units import fisher
-from shared_test_units.terminal_output import scan_lines, show_step
+from shared_test_units.terminal_output import _terminal_lines, scan_lines, show_step
+
+
+def test_mpi_reset_runs_before_stage_six_summary(capsys):
+    """Hide stray rank resets without losing the verdict or failure text."""
+    resets = "\033[0m" * 18
+    lines = [
+        resets + "      Selected postprocessing setting: high\n",
+        resets + "\n",
+        "\033[31mFAIL reference changed\033[0m\n",
+    ]
+    assert list(_terminal_lines(lines)) == [
+        lines[0][len(resets):],
+        "FAIL reference changed\n",
+    ]
+    show_step(stage=6, name="w0wa_cosmolike_post_shear", ranks=18, lines=lines)
+    output = capsys.readouterr().out
+    assert "Selected postprocessing setting: high" in output
+    assert "FAIL reference changed" in output
+    assert "\033[" not in output
+    assert lines[2] == "\033[31mFAIL reference changed\033[0m\n"
+
+
+def test_ee2_terminal_report(capsys):
+    """The shared display keeps measured results but hides the long EE2 setup."""
+    lines = [
+        "{\n",
+        '  "ordinary_likelihood": "lsst_y1.cosmic_shear",\n',
+        '  "bbn_predictor": "PRIMAT_Yp_DH_ErrorMC_2021.dat"\n',
+        "}\n",
+        "Classy could not be found in your system.\n",
+        "Here are some suggestions:\n",
+        "NOTICE: Even without classy you can still use EuclidEmulator2\n",
+        "        full power spectra, though.\n",
+        "  euclidemu2 = /tmp/ee2_test/upstream/euclidemu2.so\n",
+        "  original cosmology 10/10\n",
+        "/tmp/ee2_test/upstream/ee2_bindata.dat\n",
+        "==== survey separator ====\n",
+        "EE2_REPORT accuracy\t10\t10\t0.0032\t0.2\n",
+        "EE2_REPORT speed\toriginal\tserial\t40.5\t1\n",
+        "EE2_REPORT speed\tcocoa1\t1\t30.2\t1.34\n",
+        "EE2_REPORT speed\tcocoa4\t4\t12.1\t3.35\n",
+        "EE2_REPORT speed\tcocoa8\t8\t8.1\t5\n",
+        "EE2_REPORT elapsed\t522.4\n",
+    ]
+    original = lines.copy()
+    show_step(stage=3, name="ee2_benchmark", ranks=1, lines=lines)
+    output = capsys.readouterr().out
+    assert "EuclidEmulator2 comparison" in output
+    assert "modified and upstream EE2" in output
+    assert "10 checked, 10 passed, 0 failed" in output
+    assert "Maximum Δχ² 0.0032    required Δχ² < 0.2" in output
+    assert "Mean [ms]" in output and "Speed vs upstream" in output
+    assert "Upstream EE2" in output and "Cocoa modified" in output
+    assert "Elapsed 522.40 s" in output
+    assert "boost time separately after warm-up" in output
+    for hidden in ("ErrorMC", "Classy", "cosmology 10/10", "ee2_bindata.dat",
+                   "separator", "/tmp/", "ordinary_likelihood"):
+        assert hidden not in output
+    assert lines == original
+
+
+def test_ee2_failure_keeps_cause(capsys):
+    """A failed accuracy verdict and its traceback remain visible."""
+    lines = [
+        "EE2_REPORT accuracy\t10\t9\t0.25\t0.2\n",
+        "EE2_REPORT elapsed\t91.2\n",
+        "Traceback (most recent call last):\n",
+        '  File "comparison.py", line 260, in compare\n',
+        "AssertionError: Modified EE2 fails the survey tolerance 0.2.\n",
+    ]
+    show_step(stage=3, name="ee2_benchmark", ranks=1, lines=lines)
+    output = capsys.readouterr().out
+    assert "10 checked, 9 passed, 1 failed" in output
+    assert "Maximum Δχ² 0.25    required Δχ² < 0.2" in output
+    assert "Elapsed 91.20 s" in output
+    assert "Traceback (most recent call last)" in output
+    assert "comparison.py" in output
+    assert "AssertionError: Modified EE2 fails" in output
 
 
 def test_broad_progress(capsys):
@@ -314,3 +392,35 @@ def test_w0wa_retime_titles_show_actual_ranks(capsys):
         assert "WARNING timing changed" in output
     show_step(stage=6, name="w0wa_retime_both", ranks=1, lines=[])
     assert "1 MPI rank" in capsys.readouterr().out
+
+
+def test_ee2_report_names_each_failing_cosmology(capsys):
+    """A failed printed or full-precision comparison identifies the input row."""
+    import numpy as np
+    from shared_test_units.ee2_benchmark import report_measurements
+
+    timings = {}
+    for name, threads in (("original", None), ("cocoa1", 1), ("cocoa4", 4), ("cocoa8", 8)):
+        timings[name] = {"omp_max_threads": threads, "mean_seconds": 0.001}
+    full = np.zeros(10)
+    printed = np.zeros(10)
+    full[1] = 0.2
+    printed[8] = 0.45
+    report_measurements(
+        distances=full,
+        printed=printed,
+        timings=timings,
+        tolerance=0.2,
+    )
+    lines = capsys.readouterr().out.splitlines()
+    show_step(
+        stage=3,
+        name="ee2_benchmark",
+        ranks=1,
+        lines=lines,
+    )
+    output = capsys.readouterr().out
+    assert "10 checked, 8 passed, 2 failed" in output
+    assert "FAIL EE2 cosmology 2 " in output
+    assert "FAIL EE2 cosmology 9 " in output
+    assert output.count("FAIL EE2 cosmology") == 2
