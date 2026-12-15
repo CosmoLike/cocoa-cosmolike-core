@@ -4,6 +4,8 @@ import ast
 import re
 from pathlib import Path
 
+from cocoa_launch_scope import launch_projects, project_folders
+
 
 SHARED = Path(__file__).resolve().parents[1]
 COCOA = SHARED.parents[3]
@@ -57,16 +59,12 @@ def violations(source):
     return sorted(set(bad))
 
 
-def test_no_direct_launch():
-    """Inspect the shared tests and every installed survey test tree."""
+def test_no_direct_launch(pytestconfig):
+    """Check the shared tests and the surveys selected for this run."""
     roots = [SHARED]
-    projects = COCOA / "projects"
-    if projects.is_dir():
-        for project in sorted(projects.iterdir()):
-            if "lssty1xdesi" == project.name:
-                continue
-            if (project / "tests").is_dir():
-                roots.append(project / "tests")
+    for project in launch_projects(root=COCOA, pytestconfig=pytestconfig):
+        if (project / "tests").is_dir():
+            roots.append(project / "tests")
 
     problems = []
     for folder in roots:
@@ -76,6 +74,21 @@ def test_no_direct_launch():
             for line in violations(source=path.read_text(encoding="utf-8")):
                 problems.append(f"{path.relative_to(COCOA)}:{line}")
     assert not problems, "Use shared_test_units.worker_process.run_worker in\n" + "\n".join(problems)
+
+
+def test_project_run_and_core_audit(tmp_path):
+    """An unrelated checkout is checked only if selected or running a full audit."""
+    active = tmp_path / "projects" / "active"
+    other = tmp_path / "projects" / "other"
+    run = active / "chains" / "data_vector_tests" / "123"
+    run.mkdir(parents=True)
+    other.mkdir()
+    selector = str(other / "tests/test_check.py") + "::test_example"
+    assert [active] == project_folders(root=tmp_path, paths=[str(run)])
+    assert [active] == project_folders(root=tmp_path, paths=[str(run / "yamls")])
+    assert [other] == project_folders(root=tmp_path, paths=[selector])
+    assert [active, other] == project_folders(root=tmp_path, paths=[str(run), selector])
+    assert [active, other] == project_folders(root=tmp_path, paths=[])
 
 
 def test_launch_detection():

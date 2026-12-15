@@ -8,10 +8,10 @@ interpreter ($CONDA_PREFIX/bin/python) is the same Python program but does
 not read .local, so a script launched with it fails to import Cobaya (for
 example "No module named 'cobaya.yaml'").
 
-The check reads every *.sh, *.sbatch and *.py file under
-Cocoa/projects/*/tests, Cocoa/projects/*/scripts and shared_test_units/
-(run folders under chains/ are not read) and fails on any line that
-launches the Conda interpreter:
+The check reads every *.sh, *.sbatch and *.py file in shared_test_units/
+and the selected projects' tests/ and scripts/ directories. A standalone
+core audit covers all participating projects. The check ignores run folders
+under chains/ and fails on any line that launches the Conda interpreter:
   - a path built from CONDA_PREFIX: $CONDA_PREFIX/bin/python,
     ${CONDA_PREFIX}/bin/python3, os.environ["CONDA_PREFIX"] +
     "/bin/python", os.path.join(..."CONDA_PREFIX"..., "bin", "python");
@@ -33,12 +33,9 @@ Run this file with pytest from the activated Cocoa environment.
 from pathlib import Path
 import re
 
-# The folders the check reads, relative to the Cocoa folder (glob patterns).
-SCANNED_FOLDERS = (
-    "projects/*/tests",
-    "projects/*/scripts",
-    "external_modules/code/cosmolike_core/shared_test_units",
-)
+from cocoa_launch_scope import launch_projects
+
+
 # The file types that launch Python: shell scripts, SLURM scripts, Python.
 SCANNED_SUFFIXES = (".sh", ".sbatch", ".py")
 # A line launches the Conda interpreter when it matches one of three
@@ -77,12 +74,14 @@ def _cocoa_root():
 
 
 def conda_interpreter_lines(
-    root,  # the Cocoa folder (or a folder laid out like it)
+    root,  # the Cocoa folder
+    projects,  # survey folders selected for this run
 ):
     """Return every line that launches the Conda interpreter.
 
     Arguments:
-      root = the folder the patterns of SCANNED_FOLDERS are relative to.
+      root = the Cocoa folder or a temporary copy of its layout.
+      projects = project folders to check alongside the shared tests.
 
     Returns:
       list of "relative/path:line: text" entries, in sorted file order;
@@ -92,15 +91,17 @@ def conda_interpreter_lines(
     found = []
     this_file = Path(__file__).resolve()
     files = set()
-    for pattern in SCANNED_FOLDERS:
-        for folder in sorted(Path(root).glob(pattern)):
-            for path in sorted(folder.rglob("*")):
-                parts = path.relative_to(root).parts
-                # run outputs (chains/) and bytecode caches are not sources
-                if "chains" in parts or "__pycache__" in parts:
-                    continue
-                if path.suffix in SCANNED_SUFFIXES and path.is_file():
-                    files.add(path)
+    folders = [root / "external_modules/code/cosmolike_core/shared_test_units"]
+    for project in projects:
+        folders.extend([project / "tests", project / "scripts"])
+    for folder in folders:
+        for path in sorted(folder.rglob("*")):
+            parts = path.relative_to(root).parts
+            # Run outputs and bytecode caches are not sources.
+            if "chains" in parts or "__pycache__" in parts:
+                continue
+            if path.suffix in SCANNED_SUFFIXES and path.is_file():
+                files.add(path)
     for path in sorted(files):
         if path.resolve() == this_file:
             continue
@@ -114,9 +115,11 @@ def conda_interpreter_lines(
     return found
 
 
-def test_no_conda_interpreter_launch():
+def test_no_conda_interpreter_launch(pytestconfig):
     """No scanned script launches $CONDA_PREFIX/bin/python."""
-    found = conda_interpreter_lines(root=_cocoa_root())
+    root = _cocoa_root()
+    projects = launch_projects(root=root, pytestconfig=pytestconfig)
+    found = conda_interpreter_lines(root=root, projects=projects)
     assert [] == found, ADVICE + ":\n  " + "\n  ".join(found)
 
 
@@ -140,7 +143,7 @@ def test_guard_can_fail(tmp_path):
         'a = os.environ["CONDA_PREFIX"] + "/bin/python"\n'
         'b = os.path.join(os.environ["CONDA_PREFIX"], "bin", "python3")\n'
     )
-    found = conda_interpreter_lines(root=tmp_path)
+    found = conda_interpreter_lines(root=tmp_path, projects=[folder.parent])
     lines = []
     for entry in found:
         lines.append(entry.split(": ", 1)[0])
