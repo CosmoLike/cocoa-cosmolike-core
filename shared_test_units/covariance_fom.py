@@ -1,4 +1,18 @@
-"""Measure covariance sensitivity with one fixed set of data-vector derivatives."""
+"""Measure covariance sensitivity with one fixed set of data-vector derivatives.
+
+A covariance code has its own numerical settings. This module checks
+their convergence through the forecast they produce: with one fixed set
+of data-vector derivatives, each candidate covariance gives parameter
+widths and figures of merit (covariance_metrics.forecast_metrics), and
+compare_trials accepts a setting only when every strictly finer trial
+(finer quadrature, denser tables, both) moves each figure of merit by
+less than the limit. validate_matrix refuses a saved covariance whose
+parts, layout or positive definiteness are inconsistent, and
+assignments spreads the four trials over MPI ranks.
+
+main() runs the comparison for one project and writes its records into
+the project's covariance test output folder.
+"""
 
 import argparse
 from hashlib import sha256

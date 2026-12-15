@@ -60,6 +60,7 @@ def _write_histogram(tmp_path, irregular):
 
 
 def _load_sample(ci, filename):
+    """Load the two-bin test histogram as both lens and source n(z)."""
     ci.init_redshift_distributions_from_files(
         lens_multihisto_file=str(filename), lens_ntomo=2,
         source_multihisto_file=str(filename), source_ntomo=2)

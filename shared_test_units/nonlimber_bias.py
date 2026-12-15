@@ -158,7 +158,7 @@ def install_study(
     for name in STUDY_INSTALLED:
         if not (output / name).is_file():
             raise FileNotFoundError(f"{output} lacks {name}; finish compare first.")
-    # a figure of a cap the new comparison no longer has leaves the
+    # a figure of a cap that the comparison does not include leaves the
     # published folder, so every published figure belongs to the archive
     for name in cap_figures(published):
         if not (output / name).is_file():

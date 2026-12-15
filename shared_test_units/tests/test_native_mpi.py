@@ -1,3 +1,14 @@
+"""Assignment and reassembly of native integration trials across MPI ranks.
+
+The native integration comparisons evaluate many (family, setting)
+trials and split their points over MPI ranks. These unit tests feed the
+assignment, merge and postprocessing-choice helpers small synthetic
+records: they check that every trial keeps one owner, that split rows
+reassemble in the requested order, that a duplicate, missing or
+corrupted part is refused, and that the postprocessing choice picks the
+documented candidate. No cosmological model is built.
+"""
+
 import copy
 
 import numpy as np

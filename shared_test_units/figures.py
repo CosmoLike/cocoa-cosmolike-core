@@ -934,11 +934,13 @@ def random_models_triangle(
                       acceptable input (the display would hide its
                       sign).
       fiducial      = the frozen {parameter name: value} point.
+
       path          = the PNG path to write, or None to write only
                       data_path.
       limit         = the delta chi2 of the dashed line (the pass
                       limit, or the 0.2 band of an advisory check).
       colorbarlabel = the text of the color bar.
+
       held          = None, or one bool per model: True draws the
                       model as a held diamond.
       label         = None, or the text naming the case (project,
@@ -946,11 +948,17 @@ def random_models_triangle(
                       above the panels.
       color_ceiling = positive upper limit of the delta chi2 color
                       scale. Larger distances keep the top color.
+      color_floor   = None, or a positive common lower color limit, so
+                      several comparable figures share one scale.
+      delta_limits  = None, or common logarithmic axis bounds of the
+                      delta chi2 panels, shared by comparable figures.
+
       data_path     = optional text path for the plotted coordinates and
                       original distances, in model order.
       data_header   = None, or text lines written as "#" comments at the
                       top of data_path, before the column names (the
                       settings of the calculation); np.loadtxt skips them.
+
       fisher_panel  = optional saved 95% and 68% polylines in
                       (Omega_m, 10^9 A_s) coordinates. In a clustering
                       figure they share the upper-right panel with the draws. A
@@ -968,6 +976,7 @@ def random_models_triangle(
       colorbar_extend = the arrows of the color bar: "max" (values
                       above the ceiling saturate) or "both" (also
                       below color_floor).
+
       ia_pair       = (x name, y name) of an intrinsic-alignment plane
                       (for example the NLA amplitude and redshift slope);
                       with a Fisher panel and points that carry both

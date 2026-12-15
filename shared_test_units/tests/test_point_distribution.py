@@ -1,4 +1,10 @@
-"""Order, completeness and fixture ownership in the MPI accuracy checks."""
+"""Order, completeness and group ownership in the MPI accuracy checks.
+
+The accuracy run distributes work across MPI ranks in groups: all tests
+sharing one class setup stay on one rank, and the per-point native rows
+are split and reassembled. These unit tests check the assignment
+arithmetic with plain lists and arrays; no cosmological model is built.
+"""
 
 import numpy as np
 import pytest
@@ -318,7 +324,7 @@ def test_row_jobs_reject_corrupt_placement(indices):
 
 
 def test_fixture_ownership():
-    """Each fixture has one owner, even for nonadjacent methods."""
+    """Each shared-setup group has one owner, even for nonadjacent methods."""
     parents = list(range(23)) + [0, 4, 0, 12]
     owners = class_owners(parents=parents, size=18)
     assert set(owners) == set(range(18))

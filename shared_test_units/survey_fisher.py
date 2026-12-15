@@ -1,4 +1,12 @@
-"""Write a survey accuracy case as a run-local Fisher benchmark."""
+"""Write a survey accuracy case as a run-local Fisher benchmark.
+
+The accuracy run draws its focused points from a Fisher region. This
+small command resolves one case of the project's accuracy_run.py CASES
+table, fixes its dark-energy choice, and saves the exact probe
+configuration as a run-local benchmark YAML, so the run can compute a
+Fisher reference that matches the case it will test. The driver calls
+it in a separate process to keep the thread settings it pins at import.
+"""
 
 import argparse
 import importlib.util
@@ -77,6 +85,7 @@ def prepare(
 
 
 def main():
+    """Parse --project, --case and --output, then write the benchmark."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--case", required=True)

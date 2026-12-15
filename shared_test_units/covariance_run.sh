@@ -1,5 +1,30 @@
 #!/bin/bash
 # Sourced inside the survey wrapper. Keep the caller’s shell unchanged.
+#
+# The staged covariance run of one project:
+#   Stage 0: worker preflight, settings check, covariance pytest.
+#   Stage 1: five-point derivatives at the Highest settings (MPI).
+#   Stage 2: the production covariance ladder (MPI).
+#   Stage 3: the Fisher and FoM comparison.
+#
+# Inputs the caller provides:
+#   COVARIANCE_PROJECT = the project folder (Cocoa/projects/<name>).
+#   ROOTDIR            = the Cocoa folder (set by start_cocoa.sh).
+#   OMP_NUM_THREADS    = OpenMP threads per MPI rank (required).
+#   COCOA_RANKS        = MPI ranks (default 2).
+#   LAST_STAGE         = stop after this stage, 0..3 (default 3).
+#   COCOA_RUN_NAME     = optional run folder name (default: the Slurm
+#                        job id, or a time stamp).
+#   --resume <folder>  = continue an existing run folder.
+# The Cocoa environment must be active, with Cocoa/ as the working
+# directory.
+#
+# Each step appends one tab-separated line to the run folder's
+# summary.txt (stage, step, status, seconds) and one marker line to
+# progress.txt. On --resume, a step whose last progress marker is 1 is
+# skipped, so an interrupted run continues where it stopped. Full step
+# output goes to <run folder>/logs/<step>.log. The wrapper returns 1
+# when any step of the requested stages failed.
 
 (
   export OPENBLAS_NUM_THREADS=1 OPENBLAS_DEFAULT_NUM_THREADS=1
@@ -19,6 +44,15 @@
   }
 
   covariance_path () {
+    # Print a path with the machine's Cocoa prefix written as
+    # ${ROOTDIR}, so printed logs read the same on every machine.
+    # "${1#"${ROOTDIR%/}"/}" strips one leading "<ROOTDIR>/" from ${1};
+    # ${ROOTDIR%/} first drops a trailing slash so both spellings match.
+    # Example: with ROOTDIR = /home/user/cocoa/Cocoa,
+    #   /home/user/cocoa/Cocoa/projects/lsst_y1/a.log
+    #     -> ${ROOTDIR}/projects/lsst_y1/a.log
+    #   projects/lsst_y1/a.log -> ${ROOTDIR}/projects/lsst_y1/a.log
+    #   /tmp/a.log             -> /tmp/a.log (unchanged)
     case "${1}" in
       "${ROOTDIR%/}"/*) printf '${ROOTDIR}/%s' "${1#"${ROOTDIR%/}"/}" ;;
       projects/*|./projects/*) printf '${ROOTDIR}/%s' "${1#./}" ;;
@@ -27,6 +61,10 @@
   }
 
   covariance_done () {
+    # True when progress.txt's LAST line for this step name is "1"
+    # (the step finished in this or a resumed run). Each step writes
+    # "<name> 0" when it starts and "<name> 1" when it passes, so an
+    # interrupted step reads as not done.
     local NAME="${1:?}" WORD STATE LAST=0
     while IFS=' ' read -r WORD STATE; do
       if [ "${WORD}" = "${NAME}" ]; then LAST="${STATE}"; fi

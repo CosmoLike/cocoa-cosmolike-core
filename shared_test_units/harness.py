@@ -13,7 +13,7 @@ run_matter_emulator_prior_check reads the chosen current example, compares
 two freshly computed predictions, and records the source, points and code
 revisions under chains/. It never refreshes a frozen regression reference.
 
-THE FROZEN-STATE DOCTRINE
+The frozen-state doctrine
 
 The inputs and reference predictions live under tests/frozen/.
 tests/manifest_sha256.json records a SHA-256 digest for every file.
@@ -38,7 +38,10 @@ change between runs and the manifest itself still passes. Three types of file en
   - frozen/reference_chi2.json: the chi2 values recorded at freeze
     time; each reference test compares its freshly computed chi2
     against one of them. (frozen/EXAMPLE_*.yaml snapshots sit next
-    to them as human-readable provenance; no test reads them.)
+    to them as human-readable provenance of the source yamls; the
+    reference tests never load them, though a check may read one to
+    recover a frozen option value, as LSST Y1's non-Limber cap
+    check does.)
 
 Every test first verifies the manifest (verify_frozen) and refuses
 to run when any frozen file changed: a tampered frozen state must
@@ -46,7 +49,7 @@ not produce a plausible-looking chi2. Refreshing the frozen state is
 a deliberate maintainer action: generate_frozen_reference.py
 --overwrite.
 
-WORKER ISOLATION
+Worker isolation
 
 single_model_chi2, ten_in_a_row_chi2 and the baryon checks start a fresh
 Python process, import the project's cocoa_test_utils by filename and
@@ -61,7 +64,7 @@ accuracy baryon models share example1's dimensions and can run in one
 child. The parent sets COCOA_TESTS_WORKER=1 and OMP_NUM_THREADS in the
 child's environment.
 
-THE ZERO-BASED COMPARISONS
+The zero-based comparisons
 
 The numerical-accuracy checks compare the ordinary and refined theory vectors
 at fixed physical parameters using the survey precision. Their squared distance
@@ -939,6 +942,13 @@ def _sequence_spectra(name):
       a function of the worker context returning a flat numpy array.
     """
     def evaluate(ctx):
+        """Call the named interface function and flatten its arrays.
+
+        ctx is the worker context dictionary; ctx["ci"] is the compiled
+        interface. Tuple results (several tomographic blocks) are
+        concatenated into one flat float array so sequences compare
+        every entry.
+        """
         import numpy as np
         function = getattr(ctx["ci"], name)
         if name.startswith("C_"):
@@ -1842,6 +1852,7 @@ class CocoaTestHarness:
             *args,  # positional arguments passed to the numerical operation
             **kwargs,  # keyword arguments passed to the numerical operation
         ):
+            """Record the scored data vector, then score it unchanged."""
             # Copy the exact argument being scored, including Python-side
             # contributions such as baryon PCs. A second native getter could
             # omit those contributions or rebuild the state under test.
@@ -1937,7 +1948,7 @@ class CocoaTestHarness:
         vector becomes the data of a temporary dataset descriptor, so
         the default chi2 against it is zero by construction; a second
         model (high accuracy, or one accuracy knob alone) evaluates
-        at the SAME point against that descriptor, and its chi2 IS
+        at that same point against that descriptor, and its chi2 is exactly
 
             delta chi2 = chi2(pushed settings) - chi2(default)
 
@@ -2330,6 +2341,12 @@ class CocoaTestHarness:
         )
 
         def rejected(point):
+            """Say whether a drawn point must be redrawn.
+
+            A point is rejected when its largest amplitude ratio against
+            the frozen point exceeds the cut, or when any external prior
+            (emulator support caps, amplitude cuts) gives it -inf.
+            """
             if (amplitude_cut is not None and
                     largest_amplitude_ratio(point, frozen_point) > amplitude_cut):
                 return True
@@ -2406,8 +2423,11 @@ class CocoaTestHarness:
         import json
 
         def without_paths(value):
-            # a copy of nested dictionaries and lists with every "path"
-            # key dropped; other values pass through unchanged
+            """Copy nested dictionaries and lists, dropping every "path" key.
+
+            Absolute paths differ between installations; dropping them
+            keeps the fingerprint identical for the same physics.
+            """
             if isinstance(value, dict):
                 kept = {}
                 for key in value:
@@ -2800,16 +2820,19 @@ class CocoaTestHarness:
             evaluators = [evaluators]
 
         def evaluate():
+            """Run every requested evaluator and join the flat arrays."""
             parts = []
             for name in evaluators:
                 parts.append(SEQUENCE_EVALUATORS[name](ctx))
             return np.concatenate(parts)
 
         def apply(ops):
+            """Apply the named setting operations to the worker context."""
             for name, kwargs in ops:
                 SEQUENCE_OPS[name](ctx, **kwargs)
 
         def check():
+            """Run the spec's optional consistency check, when present."""
             if spec.get("check"):
                 name, kwargs = spec["check"]
                 SEQUENCE_CHECKS[name](ctx, **kwargs)
@@ -3337,7 +3360,7 @@ class CocoaTestHarness:
         shipped data.
 
         The vector contract: every printed theory vector keeps the
-        FULL data-vector length [n_full] of the frozen configuration;
+        full, unshortened data-vector length [n_full] of the frozen configuration;
         masking never shortens it. The inverse covariance is
         [n_full, n_full] as the compiled interface supplies it, with
         the rows and columns of masked entries zeroed, so excluded
@@ -4278,7 +4301,7 @@ def conftest_configure(config):
     here after the command line is parsed. The values land in the
     COCOA_FASTPT_HIGH and COCOA_FASTPT_MASK environment variables
     (the tests are unittest.TestCase classes, whose methods cannot
-    receive pytest fixtures), which the test modules read with the
+    receive arguments injected by pytest), which the test modules read with the
     "0" and "frozen" defaults, so a run without the options and a
     run outside pytest behave the same.
 

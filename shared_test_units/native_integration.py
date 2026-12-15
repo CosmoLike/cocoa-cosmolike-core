@@ -1712,6 +1712,11 @@ def _native_postprocessing_choice(
 
 
 def _native_array_digest(array):
+    """Fingerprint an array's dtype, shape and bytes with SHA-256.
+
+    The digest changes when any bit of the contiguous data changes, so
+    saved trial records can prove two runs scored identical vectors.
+    """
     import hashlib
     import numpy as np
 
@@ -2103,6 +2108,15 @@ def _collect_native_mpi_trials(
     families,  # requested family order
     settings,  # requested setting order within each family
 ):
+    """Merge the ranks' trial records back into the requested order.
+
+    Each record carries the task index it was assigned; the merge
+    refuses a duplicate or missing index, so a lost rank cannot produce
+    a silently incomplete comparison.
+
+    Returns:
+      {family: {setting: record}} in the requested orders.
+    """
     ordered = {}
     for records in gathered:
         for record in records:

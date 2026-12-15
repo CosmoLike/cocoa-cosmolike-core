@@ -1,4 +1,20 @@
-"""Compare complete predictions at fixed joint points for one survey at a time."""
+"""Compare complete predictions at fixed joint points for one survey at a time.
+
+This module is the driver behind each project's accuracy run. For every
+case (one probe combination and its Evaluate configuration) it draws 25
+focused points from the saved Fisher region and 25 broad points from the
+analysis priors, with cosmology and nuisance parameters varied together;
+evaluates each candidate numerical setting and a refined reference at
+exactly those points; and scores each candidate by the prediction
+distance Δχ² = δd^T C^-1 δd with the survey's retained covariance. The
+selection, reporting and plotting steps then read the saved score
+records.
+
+main() exposes the steps as a command line (draw, projections, timing,
+scores, apply, table, plot, ...), each writing its records into the run
+folder so later steps and reruns reuse finished work instead of
+recomputing it.
+"""
 
 import argparse
 from copy import deepcopy
@@ -58,11 +74,13 @@ class Case:
 
 
 def digest(value):
+    """Fingerprint a JSON-serializable value with SHA-256 over sorted keys."""
     text = json.dumps(value, sort_keys=True, allow_nan=False)
     return sha256(text.encode()).hexdigest()
 
 
 def save(path, value):
+    """Write a JSON record, creating the parent folders when needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
@@ -247,6 +265,20 @@ def sample(
     case,  # fixed probe combination
     info,  # resolved inputs, including Evaluate override
 ):
+    """Draw the case's focused and broad points and record their source.
+
+    The focused points come from the saved Fisher region (the run's own
+    survey_fisher reference when it exists and names the same varied
+    parameters, otherwise the committed tests/fisher_reference folder);
+    the broad points come from the analysis priors. The returned record
+    keeps the names, center, covariance and both point sets, plus the
+    provenance of the proposal, so every later step reuses exactly
+    these rows.
+
+    Returns:
+      a dictionary with keys source, names, center, covariance,
+      focused and broad.
+    """
     source = project / "tests/fisher_reference" / case.reference
     run = os.environ.get("COCOA_TEST_RUN")
     if run and not case.lcdm:
@@ -297,6 +329,11 @@ def validate(
     cases,  # available checks
     out=None,  # when given, store points in this run
 ):
+    """Draw and check every case's points, storing them when out is given.
+
+    Each case's draw must succeed; the count of checked cases is
+    printed so a partial project configuration is visible at once.
+    """
     checked = 0
     for label, case in cases.items():
         info = configuration(project=project, case=case)
@@ -755,6 +792,15 @@ def report_projection(
     folder,  # this probe's output
     identity,  # digest of the actual retained survey
 ):
+    """Select the projection grids and save this probe's projection scores.
+
+    choose_grids must resolve every projection setting from the per-row
+    grid scores; an unresolved setting is printed as FAIL and stops the
+    run, because later stages would inherit an uncertified projection.
+    The saved projection_checks.json pairs the survey digest with the
+    per-setting distance series, and the printed table shows the
+    largest focused and broad distances per setting.
+    """
     from .survey_refinement import choose_grids
 
     grid = choose_grids(rows=[row["grid_scores"] for row in rows])
@@ -1193,6 +1239,14 @@ def run_case(
     mode,  # stage within this run
     recompute,  # ignore the current run's stored reference predictions
 ):
+    """Run one stage of one case at the stored points, under MPI when given.
+
+    The stage (mode) decides what is evaluated: the projection trials,
+    the timing measurements, or the candidate-versus-reference scores.
+    The case's stored draws, grid choice and setting ladder are read
+    from the run folder, so every stage of every rerun sees the same
+    points and settings.
+    """
     rank = 0 if comm is None else comm.Get_rank()
     info = configuration(project=project, case=case)
     folder = out / label
@@ -1370,6 +1424,16 @@ def main(
     project,  # owning survey
     cases,  # case labels in report order
 ):
+    """Run one step of the survey accuracy command line for this project.
+
+    The project's driver script calls this with its own cases table.
+    Each step reads the records earlier steps wrote into the run folder
+    and writes its own, so the steps can run in separate processes and
+    a finished step is never repeated.
+
+    Returns:
+      the process exit code (0 on success).
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=(
         "baseline", "check", "draw", "blocks", "preflight", "projections",

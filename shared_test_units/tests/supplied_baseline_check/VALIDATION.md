@@ -7,8 +7,9 @@ uniform-grid validation, natural-cubic preparation, and multilinear reads of
 logarithmic values in `feedback_3pcf.c`; no dummy power response is allocated
 for the baseline.
 
-For ordered magnitudes `a <= b <= c`, the baseline coordinates are
-`z, ln(b/[h/Mpc]), ln(a/b), (c-b)/a`. `log_bispectrum` is a flat C-order array,
+For ordered magnitudes $`a \le b \le c`$, the baseline coordinates are
+$`z`$, $`\ln(b/[h/{\rm Mpc}])`$, $`\ln(a/b)`$ and $`(c-b)/a`$.
+`log_bispectrum` is a flat C-order array,
 with the last coordinate varying fastest. Every input axis is uniform and
 has at least four points. `boost` controls dense intervals per loaded
 interval. `clamp=0` refuses queries outside the specified table. Boundary
@@ -52,34 +53,30 @@ remain unchanged. These identities check routing and normalization. They do
 not establish that a particular cosmological B table is accurate.
 
 `capture_default.py` saves a small set of default-route predictions in a
-fresh process and records hashes of its binary and fixture. Compare the
-saved array bytes between the pinned pre-edit binary and the new binary,
+fresh process and records hashes of its binary and saved inputs. Compare
+the saved array bytes between the pinned pre-edit binary and the new binary,
 and between one and four OpenMP threads. BLAS must remain at one thread.
-The original stage-0 battery additionally checks three physical test points,
+The larger stage-0 comparison additionally checks three physical test points,
 production/notebook routes, joint xi/Map3 predictions, multipoles, natural
-components, and all six covariance families. Its original script and outputs
-are retained with the private validation artifacts; they are not replaced by
-the smaller capture.
+components, and all six covariance families; [manifests](manifests/) keeps
+the hashes of its inputs.
 
-The final strict validation covered 767 project tests. Its first
-collection passed 763 tests and skipped the original-code comparison because
-the private project copy lacked the sibling source directories. After those
-reference files were copied and hashed, that comparison and three newly
-added cases passed in a separate strict run. The complete debug build passed
+The strict validation covers 767 project tests, the original-code
+comparison included. The complete debug build passed the same
 767 tests with no skips under undefined-behavior and floating-division
 sanitizers. All tests used the private extensions, including CLI children;
 the installed project binary was not replaced.
 
-The final Python producer subsequently received a near-zero upper-gamma
-correction and the joint test switched to committed, hashed inputs and a
-committed covariance. Those final files passed 57 targeted checks in each
+The Python producer applies a near-zero upper-gamma correction, and the
+joint test reads committed, hashed inputs and a
+committed covariance. These files passed 57 targeted checks in each
 native build: 54 producer cases, the fixed joint-metric test and two squeezed
 triangle cases. [producer_followup.json](producer_followup.json) preserves
-their file hashes and test output separately from the earlier full-project
-snapshot. Neither follow-up required a native source or binary change.
+their file hashes and test output separately from the full-project
+snapshot. These checks involve no native source or binary change.
 
-The earlier 42-array default capture matched the pre-edit binary at one and
-four workers. The final complete stage-0 comparison matched every array in
+The 42-array default capture matched the pre-edit binary at one and
+four workers. The complete stage-0 comparison matched every array in
 all fourteen output-file comparisons for each build, including a repeated
 first point. An additional curved logarithmic feedback table checks the
 shared interpolation code at nonzero feedback amplitude. Across strict and

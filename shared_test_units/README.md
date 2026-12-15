@@ -15,21 +15,21 @@
 
 # Running a frozen data-vector check <a name="run"></a>
 
-A frozen check asks whether the currently installed likelihood reproduces a
-saved result when given the same data, parameters and numerical settings.
+A frozen check measures whether the currently installed likelihood reproduces
+a saved result when given the same data, parameters and numerical settings.
 The example below evaluates LSST Y1 cosmic shear, galaxy–galaxy lensing and
 galaxy clustering together (3×2pt), at one saved cosmology.
 
 Assume Cocoa and the LSST Y1 project interface have been compiled, the Cocoa
 Conda environment is active, and the working directory is `cocoa/Cocoa`.
 
-**Step :one:** Activate Cocoa's project and library paths.
+**Step :one:**: Activate Cocoa's project and library paths.
 
 ```bash
 source start_cocoa.sh
 ```
 
-**Step :two:** Set the OpenMP thread count for each worker and give BLAS one thread.
+**Step :two:**: Set the OpenMP thread count for each worker and give BLAS one thread.
 
 - Linux
 
@@ -49,7 +49,7 @@ least two so that different threads can actually reach the native code.
 Set it before starting Python. Standalone plotting utilities can
 also be imported and used in a serial process.
 
-**Step :three:** Run the 3×2pt frozen reference check.
+**Step :three:**: Run the 3×2pt frozen reference check.
 
 ```bash
 python -m pytest -s \
@@ -67,15 +67,19 @@ reference files, accepted options and optional studies.
 A project describes **what to calculate** in `tests/cocoa_test_utils.py`. It supplies
 the compiled interface, survey likelihood, input files, fiducial parameters
 and numerical settings. The shared checks describe **what to compare**.
-A project can use the same comparison for two alignment models by supplying
-their own parameters and corresponding data.
+A project can use the same comparison for two intrinsic-alignment models by
+supplying their own parameters and corresponding data. The two models of how
+galaxy shapes align with the large-scale tidal field are NLA (nonlinear linear
+alignment) and TATT (tidal alignment and tidal torquing).
+
+**Table 1.** Where a project binds the shared checks: each row names one LSST Y1 test file and what to look for in it.
 
 | Open in the LSST Y1 project | What to look for |
 | --- | --- |
 | `tests/cocoa_test_utils.py` | The survey's inputs and the shared harness bound to them. |
 | `tests/data_vector/test_examples.py` | Each named class selects a survey probe and exposes checks for its supported alignment models. |
 | `tests/data_vector/test_cache_consistency.py` | The perturbations and settings sequences offered by this project. |
-| `tests/data_vector/test_fastpt.py` | The two FAST-PT implementations, CFASTPT and the Python FAST-PT. |
+| `tests/data_vector/test_fastpt.py` | The two implementations of FAST-PT, the algorithm that evaluates perturbation-theory mode-coupling integrals with FFTs: the C port CFASTPT and the Python package FAST-PT. |
 | `tests/data_vector/test_matter_power.py` | Matter-power comparisons: nonlinear power, EuclidEmulator2 and baryonic feedback. |
 | `tests/data_vector/test_emul2.py` | The hybrid emulator checks and the saved points they read. |
 
@@ -117,6 +121,8 @@ individual bin errors suggest. Cocoa's numerical accuracy criterion for
 this distance is $`\Delta\chi^2<0.2`$. Check what the selected test actually
 asserts before interpreting a green pytest result.
 
+**Table 2.** The reported comparison quantities: each row names one quantity and how to read it.
+
 | Reported quantity | How to interpret it |
 | --- | --- |
 | Prediction distance | Measures the change of the predicted mean in the survey metric. |
@@ -131,28 +137,39 @@ imply close predictions. Checks comparing two physics prescriptions, such
 as two nonlinear matter-power models, can show real modeling differences.
 [Data-vector comparisons in the core guide](../README.md#dv_checks)
 
-Choose ordinary MCMC, evaluate, Nautilus, minimization and profile settings
-using **25 focused and 25 broad-prior joint cosmology and nuisance draws**
-for each configuration. Save seeds and coordinates, reuse the same points
-across candidates, and keep known failures as separate checks. Compare each
-candidate with a stable higher-accuracy prediction at exactly the same
-parameters. The cheapest tested setting with $`\Delta\chi^2<0.2`$ at every
-focused point is suitable for ordinary use. Use posterior draws when
+Choose the MCMC baseline — the default settings of MCMC, evaluate, Nautilus,
+minimization and profile runs — using **25 focused and 25 broad-prior joint
+cosmology and nuisance draws** for each configuration. Save seeds and
+coordinates, reuse the same points across candidates, and keep known failures
+as separate checks. Compare each candidate with a stable higher-accuracy
+prediction at exactly the same parameters. Use posterior draws when
 available, or draw from the bounded Fisher approximation and retain the
 entire row. A nuisance parameter can amplify a small numerical error even
 when the cosmology lies near the center of a two-dimensional contour.
 
-Try inexpensive probe-specific controls before a global increase. After
-one warm-up, measure mean runtime over ten changing points for each
-accuracy-qualified candidate. Use the same inputs, installation and actual
-OpenMP thread count with one BLAS thread. Compare costs on that host and
-apply any YAML change explicitly.
+The selection script tests candidates in a fixed order written in it, with
+inexpensive probe-specific controls before a global increase. The base is
+the first candidate in that order with $`\Delta\chi^2<0.2`$ at every focused
+point. The script then selects the last stricter passing candidate whose
+median $`\Delta\chi^2`$ gain over the base is at least 0.1, over the focused
+or over the broad points, and whose added cost stays, in CosmoLike time and
+in CAMB time separately, under 10% of the base or under 0.01 s per
+evaluation. The script's record commits each candidate's CosmoLike and CAMB
+times with a hash of its settings: one warm-up, then the mean over ten
+changing points, at the actual OpenMP thread count with one BLAS thread.
+Re-timing is a separate explicit step outside the reproduction order;
+timings taken during a run are reported and never select. Apply any YAML
+change explicitly.
 
-Also measure the error at broad-prior extremes. Report any misses, their
-coordinates and the cost and accuracy of a higher setting for reevaluating
-such points. A miss confined to the tails calls for checking the affected
-region before using it for inference. Repeated-call and thread-count checks
-address determinism separately.
+Also measure the error at broad-prior extremes. The script reports every
+miss with its coordinates and chooses the postprocessing setting: among the
+candidates at least as strict as the MCMC baseline, the first with
+$`\Delta\chi^2<0.2`$ at every broad point or, when none passes, the one whose
+largest per-configuration median $`\Delta\chi^2`$ is smallest, with a warning
+listing the failing points. Broad-prior misses alone never force a slower
+MCMC baseline; the user decides whether to request more precision or to
+correct those points in postprocessing. Repeated-call and thread-count
+checks address determinism separately.
 
 In `accuracy_suite`, A0 varies one numerical setting at the frozen
 fiducial. The all-settings checks use the same probe, nuisance point and
@@ -162,7 +179,7 @@ finite squared distance between predictions. [Fiducial numerical checks](../READ
 
 In `nonlinear_suite`, both gravity-only HMCode2020 and HMCode2020 with
 feedback at $`\log_{10}(T_{\rm AGN}/{\rm K})=7.7`$ are measured against
-one EE2 reference at each cosmology. The distances quantify the impact
+one EuclidEmulator2 (EE2) reference at each cosmology. The distances quantify the impact
 of changing the physical prescription. [Nonlinear power comparison](../README.md#dv_halofit_ee2)
 
 For the LSST Y1 CFASTPT versus Python FAST-PT comparison, `--high=0`
@@ -173,7 +190,9 @@ apply to the comparison checks that read them.
 
 # Testing a hybrid emulator <a name="emulator"></a>
 
-The EMUL2 accuracy question is whether substituting the **whole hybrid theory**
+EMUL2 names the `use_emulator: 2` likelihood route, in which trained emulators
+supply every theory quantity and CAMB never runs. The EMUL2 accuracy question
+is whether substituting the **whole hybrid theory**
 changes the survey prediction at a fixed physical point. The reference is a
 separate CAMB-only evaluation. The hybrid route supplies its own background,
 distances, growth and power through its configured providers. CAMB runs
@@ -192,7 +211,8 @@ LSST Y1 stores its joint inputs in `tests/fisher_reference/` for shear
 and its `3x2pt/` subdirectory for the joint probe. The standard driver
 reads `prior_25_joint.txt` and `focused_25_joint.txt`. Both routes see the
 same complete coordinates. The bounded Fisher approximation supplies the
-focused draws and plotted contours. E5 reads these inputs directly.
+focused draws and plotted contours. E5, the emulator-accuracy check that scores the full hybrid route against a
+separate CAMB-only evaluation, reads these inputs directly.
 A comparison that varies cosmology while holding nuisances fixed measures
 only that restricted part of the emulator response.
 Its advisory report identifies large distances and invalid candidate
@@ -204,7 +224,7 @@ distances. [Emulator comparisons and reference handling](emulator.py)
 # Checking a Fisher figure of merit <a name="fisher"></a>
 
 A likelihood can predict nearly identical means at one point and still give
-inaccurate derivatives nearby. The cheap FoM check asks whether numerical
+inaccurate derivatives nearby. The cheap figure-of-merit (FoM) check measures whether numerical
 jitter in those derivatives could change a parameter forecast. The project
 driver is `tests/check_fom_convergence.py`. Its benchmark defines the
 physical model, fiducial and parameter list.
@@ -213,10 +233,10 @@ physical model, fiducial and parameter list.
 derivative of the predicted data vector with respect to parameter $`i`$.
 The single-step screen obtains a full baseline Fisher matrix at the
 specified finite-difference spacing for each numerical column. Use the
-ordinary native and CAMB controls and keep the ordinary non-Limber cap.
+MCMC-baseline native and CAMB controls and keep that baseline's non-Limber cap.
 Disable both non-Limber early exits at every derivative stage, including
 the baseline. The short global High/Higher/Highest sequence refines only
-selected columns. Reserve the local-multiplier cost search for ordinary
+selected columns. Reserve the local-multiplier cost search for MCMC
 sampling. Each saved FoM ratio describes the baseline that produced it.
 
 ```math
@@ -277,8 +297,9 @@ $`h`$ and $`h/2`$ and higher numerical settings. The project's
 an adaptive non-Limber projection stop at a different multipole. The resulting
 jump can enter a finite difference and bias a Fisher column. Every derivative
 stage therefore sets both early-exit tolerances to zero and uses the
-configured non-Limber multipole cap. Ordinary E5 comparisons use the
-benchmark's production tolerances. [Fisher calculation](emulator.py)
+configured non-Limber multipole cap. Outside derivative stages, E5
+comparisons use the benchmark's production tolerances.
+[Fisher calculation](fisher.py)
 
 # Finding the implementation <a name="files"></a>
 
@@ -287,6 +308,8 @@ shared test factories required by its survey. LSST Y1's example test
 classes call `u.example_suite`, which its adapter obtains from
 `shared_test_units.suites`. The following modules implement the checks
 and handle their saved outputs. [Package entry point](__init__.py)
+
+**Table 3.** The shared source files: each row names one file and the calculation to trace in it.
 
 | Module | Open it to trace |
 | --- | --- |
@@ -301,34 +324,80 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [redshift_study.py](redshift_study.py) | Producing and comparing saved redshift study results. |
 | [redshift_figures.py](redshift_figures.py) | Plotting saved reconstructions and per-bin changes. |
 | [covariance.py](covariance.py) | Checking a project's compiled covariance forecast and survey layout. |
+| [covariance_checks.py](covariance_checks.py) | Row permutations, invalid covariance sums and false FoM plateaus. |
+| [covariance_derivatives.py](covariance_derivatives.py) | Fixed CPL derivative inputs for the survey covariance checks. |
+| [covariance_fom.py](covariance_fom.py) | Covariance sensitivity measured with one fixed set of data-vector derivatives. |
+| [covariance_metrics.py](covariance_metrics.py) | How a covariance changes local parameter forecasts. |
+| [covariance_check.sh](covariance_check.sh) | The sourced stage that runs a project's covariance unit checks and collects their logs. |
+| [covariance_run.sh](covariance_run.sh) | The sourced stages that run a project's covariance forecast steps under MPI with resumable progress. |
 | [fisher.py](fisher.py) | Derivatives, baseline Fisher information, noise estimates and bounded samples. |
 | [emulator.py](emulator.py) | Matched theory predictions, reference archives and FoM stage selection. |
 | [freeze.py](freeze.py) | Creating reference configurations, data, statistics and manifests. |
 | [survey_accuracy.py](survey_accuracy.py) | Joint focused and broad comparisons. The two reference predictions are saved in `reference.npz` for each survey case. |
 | [survey_refinement.py](survey_refinement.py) | Local grid tests and the native postprocessing comparison. Its separate pair uses `native_post_reference.npz`. |
+| [survey_benchmarks.py](survey_benchmarks.py) | Preparing run-local emulator and Fisher inputs at selected survey settings. |
+| [survey_bias.py](survey_bias.py) | Galaxy clustering projections compared on the survey accuracy point banks. |
+| [survey_blocks.py](survey_blocks.py) | Which observed data-vector block a local integration control changes. |
+| [survey_cost.py](survey_cost.py) | Complete survey models measured at the broad point with the largest error. |
+| [survey_fisher.py](survey_fisher.py) | Writing a survey accuracy case as a run-local Fisher benchmark. |
+| [survey_nmodels.py](survey_nmodels.py) | The 75 joint survey points measured against a refined prediction. |
+| [survey_plots.py](survey_plots.py) | Plotting one survey's saved accuracy scores and joint parameter points. |
+| [survey_points.py](survey_points.py) | Drawing joint survey test points from a saved Fisher forecast. |
+| [survey_projections.py](survey_projections.py) | Live projection settings compared on one loaded CAMB survey prediction. |
+| [survey_settings.py](survey_settings.py) | Writing the settings a selection chose into a yaml, keeping its comments. |
+| [survey_table.py](survey_table.py) | Paired broad-point accuracy and component costs summarized for a survey run. |
+| [accuracy_diagnostic.py](accuracy_diagnostic.py) | Numerical-setting measurements at a fixed survey point against a common reference. |
+| [refined_cost.py](refined_cost.py) | Rescoring a timed broad-tail diagnosis against finer native quadrature. |
+| [baseline_yamls.py](baseline_yamls.py) | Writing, checking and comparing the baseline yamls of a project's tests. |
+| [focused_tables.py](focused_tables.py) | Writing the E5 focused tables of a saved Fisher reference folder. |
+| [ee2_benchmark.py](ee2_benchmark.py) | EE2 implementation comparisons on the survey's inputs, timing the boost alone. |
+| [plot_fastpt_sweep.py](plot_fastpt_sweep.py) | Drawing the CFASTPT versus FAST-PT distances saved by the project tests. |
 | [w0wa_jobs.py](w0wa_jobs.py) | Assign focused and broad points together, keep the original point order and share CAMB within compatible integration trials. |
 | [reference_store.py](reference_store.py) | Storing refined reference data vectors and reusing them when their key (likelihood, setting, points, physics) matches; an entry computed with other sources is reused after one recomputed row agrees with it. |
 | [figures.py](figures.py) | Plots photo-z and accuracy comparisons. Computes shear responses to matter-power scales and redraws them from saved arrays. |
+| [mpi_pytest.py](mpi_pytest.py) | Scheduling the fiducial checks and logging each MPI rank's work. |
+| [row_evaluations.py](row_evaluations.py) | Distributing independent data-vector rows among MPI evaluation workers. |
+| [rank_entry.py](rank_entry.py) | Capturing the rank's CPU mask before a test script loads OpenMP. |
+| [worker_preflight.py](worker_preflight.py) | Each MPI rank's cores and the OpenMP teams of a fresh numerical worker. |
+| [worker_process.py](worker_process.py) | Keeping each numerical subprocess on the CPUs assigned to its MPI rank. |
+| [worker_loop.c](worker_loop.c) | The Linux OpenMP placement probe that `worker_preflight.py` compiles and loads. |
+| [terminal_output.py](terminal_output.py) | Short step reports printed after `tee` has saved the full command output. |
 
 # Checking the shared code itself <a name="core_tests"></a>
 
 Survey tests import the [shared factories and harness](#project) and call
 them during project pytest runs. The standalone checks below have their
 own entry points. Running a project’s tests does not launch these checks.
-Use the activated Cocoa environment and CPU settings from [Step 2](#run).
-For the following commands, start in `cocoa/Cocoa`.
+The commands assume the activated Cocoa environment and start in
+`cocoa/Cocoa`.
 
-**Step :one:** Enter the core source directory.
+**Step :one:**: Set the OpenMP thread count for each worker and give BLAS one thread.
+
+- Linux
+
+      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+**Step :two:**: Enter the core source directory.
 
 ```bash
 cd external_modules/code/cosmolike_core
 ```
 
-**Step :two:** Run the Python tests of the shared code.
+**Step :three:**: Run the Python tests of the shared code.
 
 ```bash
 python -m pytest shared_test_units/tests/test_*.py
 ```
+
+**Table 4.** The unit tests of the shared code: each row names one test module and what it exercises. The pytest command above collects every row.
 
 | Test module | What it exercises |
 | --- | --- |
@@ -340,8 +409,36 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_reference_store.py](tests/test_reference_store.py) | When a stored reference is reused or computed again: each key part, the one-row check of other sources, Git LFS pointers, changed numbers and atomic writes. |
 | [test_interpreter_guard.py](tests/test_interpreter_guard.py) | No test driver or script launches the Conda interpreter (`$CONDA_PREFIX/bin/python`) instead of the `.local` virtual environment's `python`. |
 | [test_threads.py](tests/test_threads.py) | Thread settings in fresh Python processes and serial access to independent utilities. |
+| [test_accuracy_diagnostic_mpi.py](tests/test_accuracy_diagnostic_mpi.py) | Complete timing records and collective root failures without model builds. |
+| [test_baseline_output.py](tests/test_baseline_output.py) | The baseline YAML summary and file-level failures with temporary files. |
+| [test_bias_mpi.py](tests/test_bias_mpi.py) | Bias-study MPI placement with small, deterministic model stand-ins. |
+| [test_covariance_fom.py](tests/test_covariance_fom.py) | Covariance convergence records without evaluating a cosmological model. |
+| [test_covariance_metrics.py](tests/test_covariance_metrics.py) | Covariance forecasts with small analytic Gaussian models. |
+| [test_ee2_threads.py](tests/test_ee2_threads.py) | Rank-sized EE2 timing labels and records without running the emulator. |
+| [test_fastpt_distribution.py](tests/test_fastpt_distribution.py) | FAST-PT MPI assembly and record ownership with synthetic sweeps. |
+| [test_fisher_mpi.py](tests/test_fisher_mpi.py) | Work distribution and numerical order of the MPI Fisher refinements. |
+| [test_fisher_windows.py](tests/test_fisher_windows.py) | Fisher window handling under pytest and under `mpirun`. |
+| [test_interface_logging.py](tests/test_interface_logging.py) | Compiled interface log setters controlling C diagnostics. |
+| [test_mpi_pytest.py](tests/test_mpi_pytest.py) | MPI job boundaries without constructing cosmological models. |
+| [test_native_mpi.py](tests/test_native_mpi.py) | Native integration trials assigned across MPI ranks. |
+| [test_native_output.py](tests/test_native_output.py) | The focused native selection summary from selected score arrays. |
+| [test_point_distribution.py](tests/test_point_distribution.py) | Order, completeness and setup ownership in the MPI accuracy checks. |
+| [test_projection_exports.py](tests/test_projection_exports.py) | The integration imports used by existing survey test scripts. |
+| [test_stage7_output.py](tests/test_stage7_output.py) | The terminal view that summarizes advisory EMUL2 versus CAMB comparisons. |
+| [test_survey_accuracy.py](tests/test_survey_accuracy.py) | Survey accuracy decisions with fixed synthetic records and no model runs. |
+| [test_survey_blocks.py](tests/test_survey_blocks.py) | Native block checks with small deterministic masked vectors. |
+| [test_survey_cost.py](tests/test_survey_cost.py) | Diagnostic control coverage and fixed-point scoring without model runs. |
+| [test_survey_plots.py](tests/test_survey_plots.py) | The saved survey accuracy figure rendered from synthetic point records. |
+| [test_survey_points.py](tests/test_survey_points.py) | Joint Fisher and prior draws without a likelihood evaluation. |
+| [test_survey_projections.py](tests/test_survey_projections.py) | Live projection trials with a deterministic in-memory survey. |
+| [test_survey_refinement.py](tests/test_survey_refinement.py) | Independent grid decisions and fixed-CAMB native postprocessing trials. |
+| [test_survey_table.py](tests/test_survey_table.py) | Paired survey table arithmetic and score reconciliation without models. |
+| [test_terminal_output.py](tests/test_terminal_output.py) | Regression checks for human-readable test output and the full step log. |
+| [test_worker_launches.py](tests/test_worker_launches.py) | Subprocess creation kept in one place so new tests inherit rank affinity. |
+| [test_worker_preflight.py](tests/test_worker_preflight.py) | The Linux preflight's rejection paths without a cluster allocation. |
+| [test_worker_process.py](tests/test_worker_process.py) | Worker launches preserving rank affinity and subprocess behavior. |
 
-**Step :three:** To check native FFT lengths, run the standalone driver
+**Step :four:**: To check native FFT lengths, run the standalone driver
 with the Cocoa compiler, GSL and FFTW available.
 
 ```bash
@@ -358,8 +455,10 @@ problem. The next two admissible sizes are 243 and 245, while the smallest
 suitable even size is 250. [FFT parity check](tests/fft_parity_check/check_fft_parity.py)
 
 The remaining native checks take explicit builds, inputs or output paths.
-Use the linked entry point or guide to select the relevant one. Running the
-four Python modules above requires none of these specialist builds.
+Use the linked entry point or guide to select the relevant one. The pytest
+command above requires none of these specialist builds.
+
+**Table 5.** The standalone native checks: each row names one entry point and its calculation and inputs.
 
 | Standalone entry point | Calculation and inputs |
 | --- | --- |
@@ -390,7 +489,7 @@ holds the statistic to reproduce.
 For a project that pins an independent random-model input table, the table
 contains the parameter values, held groups and seeds. The pushed vectors
 are stored separately. Their reference records the input digest, and the
-test compares the exact coordinates before scoring the ordinary prediction.
+test compares the exact coordinates before scoring the MCMC-baseline prediction.
 
 `tests/manifest_sha256.json` records a digest for every included file, keyed
 by its path. Verification detects a modified file, a missing one and an extra
@@ -403,6 +502,8 @@ tests whether the current implementation still reproduces the reference.
 Refresh after an intentional change in the physical inputs or reference
 definition. First review the changed inputs, settings and expected physical
 effect. Preserve a known-good revision before replacing the snapshot.
+
+**Table 6.** The reference generator options: each row names one option and the files it regenerates.
 
 | Project generator option | Files it regenerates |
 | --- | --- |
@@ -420,8 +521,8 @@ directory and writes its manifest last. It preserves existing
 The settings fingerprint cannot detect changed input-file contents under the
 same filename. Recompute those vectors explicitly when their physical inputs
 change. Preserve a separate copy of any other files kept in `tests/frozen/`.
-For example, LSST Y1’s full refresh removes `frozen/emulator_precision/`.
-Its E5 check reads the separate tables in `tests/fisher_reference/`. [Freeze workflow](freeze.py)
+LSST Y1’s E5 check reads the separate tables in `tests/fisher_reference/`,
+which a refresh of `tests/frozen/` does not touch. [Freeze workflow](freeze.py)
 
 ### Reusing numerical predictions in a new run
 
@@ -455,6 +556,8 @@ observables can supply its own tests while using the shared comparison and
 reporting code where the predictions have the same meaning.
 
 ## Where should users look when a check fails? <a name="debug"></a>
+
+**Table 7.** First comparisons after a failure: each row pairs a symptom with the comparison to run first.
 
 | First symptom | First comparison |
 | --- | --- |

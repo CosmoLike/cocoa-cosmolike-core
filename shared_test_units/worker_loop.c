@@ -1,5 +1,5 @@
-/* Linux preflight only. Link with -ldl, without -fopenmp: the compiled
- * survey extension supplies the already loaded GNU OpenMP runtime. */
+// Linux preflight only. Link with -ldl, without -fopenmp: the compiled
+// survey extension supplies the already loaded GNU OpenMP runtime.
 #define _GNU_SOURCE
 
 #include <dlfcn.h>
@@ -34,6 +34,7 @@ typedef struct {
 } probe_context;
 
 
+// Elapsed seconds between two readings of one clock. No side effects.
 static double seconds_between(
     const struct timespec *end,    // later clock reading
     const struct timespec *start)  // earlier clock reading
@@ -43,6 +44,12 @@ static double seconds_between(
 }
 
 
+// The body each OpenMP team member runs inside probe's parallel region.
+// A member writes only its own slot of context->workers: the team size
+// it sees, its CPU affinity mask, and the CPU seconds of a spin loop
+// that runs for at least WORK_SECONDS of thread CPU time. On a system
+// error it stores errno in its slot and returns early, leaving
+// cpu_seconds at zero, so probe reports that member as failed.
 static void run_member(void *argument)
 {
   probe_context *context = argument;
@@ -67,6 +74,12 @@ static void run_member(void *argument)
 
   // Volatile arithmetic gives every member measurable CPU work. The
   // thread clock stops advancing while a member waits for a core.
+  //
+  // Each pass advances a 64-bit linear congruential generator (the
+  // multiplier is Knuth's MMIX constant; any odd multiplier would do,
+  // the point is work the compiler cannot remove) 4096 times between
+  // clock reads, so the loop spends its time computing, not calling
+  // clock_gettime.
   volatile uint64_t accumulator = (uint64_t)member + 1;
   do {
     for (int step = 0; step < 4096; ++step) {
@@ -81,6 +94,22 @@ static void run_member(void *argument)
 }
 
 
+// Check that the already loaded GNU OpenMP runtime places one team
+// member on each CPU assigned to this MPI rank.
+//
+// The function opens `path` with RTLD_NOLOAD (the extension must be
+// loaded already, so no second OpenMP runtime can be initialized),
+// resolves GOMP_parallel and the omp_* query functions from it, runs
+// one parallel region of CPU-bound members, and requires: the runtime's
+// team size equals `expected`, the members' affinity masks are disjoint
+// and cover exactly the CPUs in rank_cpus, and every member spent at
+// least WORK_SECONDS of CPU time.
+//
+// Returns 0 on success: `runtime` then holds the loaded OpenMP
+// library's file path, and *cpu_wall the summed member CPU time divided
+// by the region's wall time (near `expected` when every member had its
+// own core). Returns 1 on failure, with the reason written into
+// `runtime`. Side effects: only those two output buffers are written.
 int probe(
     const char *path,       // path of the already loaded native extension
     int expected,           // required OpenMP team size
@@ -194,6 +223,9 @@ int probe(
     snprintf(runtime, size, "parallel wall clock failed before launch");
     goto done;
   }
+  // GOMP_parallel(function, data, num_threads, flags): num_threads 0
+  // keeps the runtime's configured team size (checked above to equal
+  // `expected`), and flags 0 asks for no special scheduling.
   parallel(run_member, &context, 0, 0);
   if (clock_gettime(CLOCK_MONOTONIC, &wall_end) != 0) {
     snprintf(runtime, size, "parallel wall clock failed after launch");

@@ -1,4 +1,18 @@
-"""Projection checks for photo-z, non-Limber spectra, scale cuts and pair quadrature."""
+"""Projection checks for photo-z, non-Limber spectra, scale cuts and pair quadrature.
+
+A projection turns the three-dimensional matter and galaxy power into
+the observed angular statistics: each tomographic bin's redshift
+distribution weights the line-of-sight integral that produces the
+angular spectra and correlation functions. The factories in this
+module build the test classes that compare projection choices on one
+survey: photo-z convention changes, the non-Limber calculation of the
+clustering spectra (where the Limber approximation fails at low
+multipoles) and its early-exit tolerances, the low-rank (SVD)
+alternative to the FKEM non-Limber route, scale cuts in real and
+Fourier space, and the quadrature over angular-bin pairs. Each factory
+follows the pattern of suites.py: it takes the project's
+cocoa_test_utils module and returns a ready test class.
+"""
 
 import os
 import re
@@ -140,6 +154,7 @@ def _masked_vector_fn(
       a zero-argument callable returning the masked theory vector.
     """
     def masked_vector():
+        """Return the masked theory vector for the loaded data space."""
         if ("fourier" == _native_space(u, ci)
                 and hasattr(ci, "compute_data_vector_fourier_masked")):
             if 0 < _ggx_len(ci):
@@ -656,7 +671,7 @@ def nonlimber_suite(
             # Per-block scores, printed largest first; the loop stops
             # at the first one below 0.1% of the total. Each score
             # zeroes every entry outside one bin pair and applies the
-            # FULL precision matrix W = C^-1: for a difference split
+            # full (never per-block) precision matrix W = C^-1: for a difference split
             # over two disjoint blocks, delta = delta_1 + delta_2,
             #   delta^T W delta = delta_1^T W delta_1
             #                     + delta_2^T W delta_2

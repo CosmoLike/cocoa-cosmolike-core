@@ -639,7 +639,7 @@ def histogram_probability_audit(
                     ),
                 )
                 # bin_redistribution_pct: the 50 is 100/2, percent of
-                # HALF the L1 difference. For nonnegative normalized
+                # half the L1 difference. For nonnegative normalized
                 # cells, half the sum of |changes| is exactly the
                 # fraction of mass moved between cells (each transfer
                 # counts once as a loss and once as a gain). With

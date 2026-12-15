@@ -50,6 +50,7 @@ LOCAL = ("integration_accuracy_ss", "integration_accuracy_gs", "integration_accu
 
 
 def _digest(path):
+    """Fingerprint a file's bytes with SHA-256, for the saved receipts."""
     return sha256(path.read_bytes()).hexdigest()
 
 
@@ -237,6 +238,7 @@ def refine(
     def high_local(
         factor,  # common local multiplier for every active native integration rule
     ):
+        """Copy the high controls with every local accuracy key at factor."""
         change = deepcopy(high)
         change["likelihood"].update({key: float(factor) for key in local_keys})
         return change
@@ -256,6 +258,18 @@ def refine(
         directory,  # directory containing target-only vector and provenance
         expected_factor,  # local multiplier required by this refinement stage
     ):
+        """Load an externally computed target-only reference vector.
+
+        The saved provenance must name this same diagnosis: the
+        computation identity, target, likelihood, point, controls and
+        local factor are compared, and a timed record is refused (a
+        target-only vector must come from an untimed run). The vector
+        must be finite and match the candidate shape.
+
+        Returns:
+          a measurement tuple (vector, actual controls, no timings), the
+          file-digest receipt, and the saved metadata dictionary.
+        """
         metadata = directory.resolve() / "reference.json"
         arrays = directory.resolve() / "reference.npz"
         saved = json.loads(metadata.read_text())
@@ -599,6 +613,11 @@ def refine(
         a,  # first masked target theory vector
         b,  # second masked target theory vector in the same data convention
     ):
+        """Score the prediction distance residual^T C^-1 residual.
+
+        A nonfinite or negative value means a broken vector or metric
+        and stops the diagnosis.
+        """
         residual = a - b
         value = float(residual @ metric @ residual)
         if not np.isfinite(value) or value < 0:

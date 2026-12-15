@@ -1,4 +1,12 @@
-"""Draw the CFASTPT versus FAST-PT distances saved by the project tests."""
+"""Draw the CFASTPT versus FAST-PT distances saved by the project tests.
+
+The FAST-PT sweep tests save, per example and term, the prediction
+distances between the C implementation (CFASTPT) and the Python
+FAST-PT package. This command reads one saved record and draws the
+distances so a divergence and the term driving it are visible at a
+glance; it computes nothing new. Run it with two arguments: the saved
+record's path and the output figure path.
+"""
 
 import argparse
 import json

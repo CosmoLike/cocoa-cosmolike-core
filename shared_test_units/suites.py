@@ -14,11 +14,13 @@ collects:
 Pytest finds the class through the module attribute. With --mpi-classes
 each one-knob scan lists its refinements under the same selector. A
 method with mpi_independent_cost runs in isolation, so the scheduler can
-assign it separately. Otherwise methods share their class fixture.
+assign it separately. Otherwise methods share their class-level setup
+(the model their setUpClass builds once per class).
 
-What each check means physically is documented once in this
-repository's README (the "shared data-vector checks" section); the
-factories' docstrings describe what runs, not why.
+Each factory's docstring, or the docstring of the test method it
+builds, states what the check runs and the physical question it
+answers; this repository's README gives the overview that connects
+the checks.
 """
 
 import os
@@ -2338,6 +2340,12 @@ def accuracy_suite(
         nm_label,  # description shown in the draw report
         focused=False,  # evaluate only the additional Fisher-region rows
     ):
+        """Build the N-models test method for one example.
+
+        The returned method closes over the example key and label; its
+        own docstring below explains the check. A separate method per
+        example keeps each example's result its own pytest item.
+        """
         def test_ax99_nmodels(self):
             """N-random-models check at the fixed stress points.
 
@@ -2908,7 +2916,15 @@ def fastpt_sweep_suite(
         label,  # description of the numerical sweep
         index,  # position of this sweep in cases (its entry in the record)
     ):
+        """Build one CFASTPT versus Python FAST-PT sweep method.
+
+        The two implementations compute the same perturbation-theory
+        mode-coupling integrals; the sweep scores their prediction
+        distance on one example and reports it per column, so a
+        divergence names the affected term.
+        """
         def test(self):
+            """Score the sweep's prediction distances and report them."""
             # the conftest copies the --high command line option into
             # this variable; .get with the "0" default keeps a run
             # outside pytest on the default settings unless the
@@ -3225,7 +3241,16 @@ def nonlinear_suite(
         example,  # configuration key in the project examples
         label,  # description of the nonlinear-spectrum comparison
     ):
+        """Build one nonlinear matter-power comparison method.
+
+        The method measures HMCode2020, with and without baryonic
+        feedback, against one EuclidEmulator2 reference at each shared
+        comparison cosmology. The distances are advisory: they quantify
+        a change of physical prescription, so the test enforces finite,
+        nonnegative values and leaves the size to interpretation.
+        """
         def test(self):
+            """Check that every comparison distance is finite and nonnegative."""
             from pathlib import Path
 
             import numpy as np
@@ -4661,7 +4686,17 @@ def setting_sequence_suite(
                 u.verify_frozen()
 
     def make_test(sequence):
+        """Build the test method for one settings sequence.
+
+        A sequence changes CosmoLike settings step by step in one
+        process, as a notebook does between evaluations. The method
+        compares that in-process leg against a fresh process started
+        directly at the final settings: `expect` "bitwise" requires
+        exact agreement, and an `expect` of "fatal:<text>" requires
+        the unsafe change to stop with the named error.
+        """
         def test(self):
+            """Run the sequence's legs and compare or expect the refusal."""
             import numpy as np
             print(
                 f"\n  sequence {sequence['name']} (base "

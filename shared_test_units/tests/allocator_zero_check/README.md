@@ -31,19 +31,28 @@ BLAS stays at one. The builds use strict arithmetic, UBSan, and a separate
 AddressSanitizer mode. ASan leak detection is disabled for platform
 compatibility; invalid memory access and frees remain checked.
 
-The old empty case need not fail on this machine: its allocator may return
+The reference implementation's empty case need not fail on a given
+platform: its allocator may return
 a non-NULL pointer for a zero-byte request. The comparison therefore does
-not claim a reproduced historical crash. It requires the candidate to
-honor the declared empty-array contract and preserves the old positive
-layouts. Array-count overflow and negative dimensions are outside this
+not claim a reproduced crash. It requires the candidate to
+honor the declared empty-array contract and preserve the reference's
+positive layouts. Array-count overflow and negative dimensions are outside this
 check; callers must supply nonnegative counts whose allocation arithmetic
 fits the existing size types.
 
 ## Run
 
-Activate and source the normal Cocoa environment first. From the core
-repository, select the revision before the allocator change and a fresh
-output directory:
+**Step :one:**: Activate the Cocoa environment and enter the core repository.
+
+```bash
+source start_cocoa.sh
+cd external_modules/code/cosmolike_core
+```
+
+**Step :two:**: Run the driver. `--reference` names the revision whose
+`basics.c` is the comparison layout (here, the revision preceding the
+explicit nonzero allocation for zero-byte requests); `--output` names a
+fresh directory outside the source tree.
 
 ```bash
 python shared_test_units/tests/allocator_zero_check/run_checks.py \

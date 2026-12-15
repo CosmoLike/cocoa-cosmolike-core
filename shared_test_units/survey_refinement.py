@@ -272,6 +272,7 @@ def native_post_trials(
         trials["selected_mcmc"] = deepcopy(selected)
 
     def add(name, native):
+        """Add a floored candidate unless an equal setting is already queued."""
         candidate = _native_floor(native, start)
         duplicate = False
         for item in trials.values():

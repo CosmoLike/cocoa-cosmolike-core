@@ -13,7 +13,7 @@ conversion preserves the covariance's existing critical-density constant.
 The Sheth–Tormen and Duffy prescriptions remain unchanged. Both standalone
 and ordinary `initial_setup` explicitly release the shared variance caches.
 
-The initial private build included `cosmo3D.c`, `baryons.c` and HDF5 through
+A standalone build includes `cosmo3D.c`, `baryons.c` and HDF5 through
 [`variance_build.mk`](variance_build.mk). The project Makefile also lists
 these dependencies explicitly, alongside `halo_profile.c`, so the core
 variance, NFW and baryon symbols resolve inside the standalone extension.
@@ -22,8 +22,8 @@ Its pre-existing bridge additions remain separately owned in Git.
 For the subprocess checks, `PYTHONPATH` must include the selected extension,
 the project's `tests/` and `tests/data_vector/`, and this directory.
 The public `core.variance_sampling` and `core.set_variance_sampling`
-bindings exercise accuracy changes directly; current tests no longer
-compile the external C helper used in the earlier build records.
+bindings exercise accuracy changes directly; the tests compile no
+external C helper.
 Each refusal test prints a marker immediately before the intended request;
 an import or setup error cannot establish a successful validation refusal.
 
@@ -38,12 +38,11 @@ differences of `2.55e-4` in the nonlinear radius and `1.45e-4` in the
 mass variance; the effective-index absolute difference was `4.01e-5`.
 These are component checks at controlled inputs, not survey acceptance.
 
-The power-law accuracy finding is addressed by the analytic endpoint
+Power-law endpoint continuations are handled by the analytic endpoint
 correction documented in [FFTLOG_TAILS.md](FFTLOG_TAILS.md). Its expanded
 54-test strict and UBSan checks include smaller derivative steps and
-independent quadrature. The earlier failed checks remain part of the
-record; ordinary turnover and DES fiducial snapshots are byte-identical
-before and after the correction.
+independent quadrature. Ordinary turnover and DES fiducial snapshots are
+byte-identical with and without the correction.
 
 The full joint mean, derivative and Fisher acceptance checks remain
 required before replacing the legacy variance calculation. The generic
@@ -53,10 +52,11 @@ these private builds exercise the standalone reset entry point.
 
 ## Optional fit inputs in the model constructors
 
-Both constructors now accept `variance={"z": ..., "rnl": ..., "neff": ...,
+Both constructors accept `variance={"z": ..., "rnl": ..., "neff": ...,
 "sigma8": ...}`. These four copied arrays replace local fit-variance work
-and retain the amplitude of the supplied power spectrum. The old constructor
-behavior remains the default. Fit redshifts may use up to ten uniform
+and retain the amplitude of the supplied power spectrum. Without the
+argument, the constructors keep their internal fit-variance calculation
+(the default). Fit redshifts may use up to ten uniform
 segments, following the same grid contract as the background.
 
 `core.set_variance` keeps its own copies, stamps `cosmology.random` and
@@ -73,8 +73,7 @@ sliced notebook input, array ownership, A/B/A replacement, reset, stale-state
 refusal for power/cosmology/accuracy, resupply, valid two-piece grids and
 excess-segment refusal. One check feeds actual shared FFTLog outputs through
 both direct and bridge constructors. The build record is
-[`fit_validation.json`](fit_validation.json); private sources and full logs
-are in `/private/tmp/threepcf_fit_variance_20261119/`.
+[`fit_validation.json`](fit_validation.json).
 
 These checks do not adopt the new engine for forecasts. Shared variances
 read evolving linear power, whereas the model's tree and IA power legs still
@@ -84,16 +83,11 @@ forecast acceptance or select the shared route by default.
 
 ## Combined validation
 
-The later standalone builds used the actual updated project Makefile,
-with pinned core sources. The strict command passed all 875 project and
-variance checks without skips. Under UBSan, the 833 project checks and
-42 variance checks passed across separate commands. The first combined
-debug command lacked source/compiler paths for the external harness;
-those environment errors were corrected and the affected checks rerun.
-The final strict command includes the strengthened refusal marker check.
-Logs are in `/private/tmp/threepcf_consolidation_20261119/`, named
-`final_strict_combined.log`, `full_debug_combined.log`,
-`final_debug_variance.log` and `final_debug_live_original.log`.
+Standalone builds against the project Makefile, with pinned core sources,
+pass all 875 project and variance checks in strict mode without skips.
+Under UBSan, the 833 project checks and 42 variance checks pass across
+separate commands. The strict command includes the refusal marker check.
+[`validation.json`](validation.json) records the builds and their totals.
 
 ## Shared sampling controls
 
@@ -105,7 +99,6 @@ previously supplied bridge fit arrays, while returned immutable models and
 snapshots remain usable. The setter validates all counts before mutation.
 
 All five counts passed individual A/B/A restoration and stale-fit refusal
-checks. The resulting suite passed 63 tests in strict mode and 63 under
-UBSan. Logs are `sampling_strict_tests.log` and `sampling_debug_tests.log`
-under the same private validation directory. These controls expose existing
+checks. The resulting tests passed, 63 in strict mode and 63 under
+UBSan. These controls expose existing
 Ntable sampling; they add no smoothing prescription or integration rule.

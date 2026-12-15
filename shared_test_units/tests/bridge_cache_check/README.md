@@ -51,13 +51,19 @@ interface paths with the copied source tree and the extension being checked.
 Each process selects only one extension. BLAS uses one worker; the command's
 `--threads` controls OpenMP and permits at most six workers.
 
+**Step :one:**: Save the project's physical inputs once.
+
 ```bash
 python capture.py freeze --project /path/to/copied/des_3pcf --output /tmp/bridge_inputs.npz
 ```
 
+**Step :two:**: Evaluate the reference interface on those saved inputs.
+
 ```bash
 python capture.py capture --project /path/to/copied/des_3pcf --interface /path/to/reference/interface --inputs /tmp/bridge_inputs.npz --output /tmp/reference_bridge.npz --threads 1
 ```
+
+**Step :three:**: Evaluate the candidate interface on the same inputs.
 
 ```bash
 python capture.py capture --project /path/to/copied/des_3pcf --interface /path/to/candidate/interface --inputs /tmp/bridge_inputs.npz --output /tmp/candidate_bridge.npz --threads 1
@@ -84,5 +90,5 @@ implementation and passes when replacement inputs are copied first.
 Only the bridge translation unit is instrumented in these ASan checks.
 They establish the tested input lifetimes, not simultaneous Python entry:
 setters, refresh and reset remain sequential process-global operations.
-The record retains setup failures and their corrections as well as the
+The record keeps runs that failed at setup next to the
 successful results.

@@ -171,7 +171,7 @@ def redraw_e5_focused_tables(
             raise ValueError("The sigma8 window needs sigma8 as a derived parameter.")
 
         def window_check(point):
-            # True when CAMB sigma8 at point is inside the window
+            """True when CAMB's derived sigma8 at point is inside the window."""
             return _inside_sigma8_window(model, point, sigma8_window)
 
         window_label = f"CAMB sigma8 in {list(sigma8_window)}"

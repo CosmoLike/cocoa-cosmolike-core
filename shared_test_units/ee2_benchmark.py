@@ -1,4 +1,15 @@
-"""Compare EE2 implementations on the survey's actual inputs and time the boost alone."""
+"""Compare EE2 implementations on the survey's actual inputs and time the boost alone.
+
+EuclidEmulator2 (EE2) predicts the nonlinear boost: the ratio of the
+nonlinear to the linear matter power spectrum. This module captures the
+survey's actual EE2 inputs at one point, replays them against each
+installed EE2 implementation, compares the returned boosts, and times
+the boost call alone, separated from the rest of the likelihood. The
+timing thread counts are sized to the rank's CPUs so a contended
+machine cannot masquerade as a slow implementation. main() drives the
+capture, comparison and report; redraw() rebuilds the saved figures
+without recomputing.
+"""
 import argparse
 import ctypes
 import hashlib

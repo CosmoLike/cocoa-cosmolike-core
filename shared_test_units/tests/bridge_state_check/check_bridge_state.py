@@ -106,9 +106,10 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from shared_test_units import worker_process
 
-# The last commit before the fix (the parent of dbb0a0f, "Reset the IA
-# registry on a mode change and guard the source table"). Stage 7 builds
-# its bridge files.
+# The reference revision: the parent of commit dbb0a0f ("Reset the IA
+# registry on a mode change and guard the source table"), so the
+# reference build still carries the unreset IA registry the comparison
+# must detect. Stage 7 builds its bridge files.
 REFERENCE_REVISION = "c13325993bb51b8687c21651263e05aadfd128a8"
 
 # The two files of the fix that the extension compiles (the third file of

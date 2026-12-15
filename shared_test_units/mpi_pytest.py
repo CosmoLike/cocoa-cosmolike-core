@@ -1,11 +1,32 @@
-"""Schedule the fiducial checks and log the work done by each MPI rank."""
+"""Schedule the fiducial checks and log the work done by each MPI rank.
+
+Under mpirun, every rank runs its own pytest process over the same
+collected tests. distribute_classes gives each test one owner rank and
+deselects the rest, so the ranks share the fiducial checks without
+evaluating any model twice.
+
+Tests move in groups. All methods of one test class share the model
+their class setup builds once (pytest calls that shared setup a
+fixture; the printed group label "MPI fixture rank" keeps pytest's
+word). A method whose factory sets mpi_independent_cost carries its
+own work and is assigned alone. _FIXTURE_COST gives each known class a
+fixed relative weight; the heaviest groups are placed first on the
+least loaded rank. The weights never depend on the run's timings, so
+every rank computes the same assignment and a consistency check can
+compare the plans across ranks.
+
+RankTimes prints per-test and per-group elapsed seconds at the end of
+each rank's run; terminal_output.py recognizes those labeled lines
+when it summarizes the step.
+"""
 
 from collections import Counter
 
 
-# Relative work per test. A numerical fixture can build a full model,
-# evaluate a stencil or run several whole predictions. Cheap input
-# checks count as one. These weights never depend on the run's timings.
+# Relative work per test. A class's shared setup can build a full
+# model, evaluate a stencil or run several whole predictions. Cheap
+# input checks count as one. These weights never depend on the run's
+# timings.
 _FIXTURE_COST = {
     "TestNonLimberTolerance": 5,
     "TestNonLimberEndpoint": 4,
@@ -23,7 +44,7 @@ _FIXTURE_COST = {
 
 
 def class_owners(
-    parents,  # fixture or independent job for each selected pytest item
+    parents,  # shared-setup group or independent job for each selected pytest item
     size,  # MPI rank count
     weights=None,  # fixed cost per item, in collection order
 ):
@@ -68,12 +89,12 @@ class RankTimes:
         self.parents = {}
 
     def pytest_collection_finish(self, session):
-        """Record fixture ownership before a setup can fail or skip a test."""
+        """Record each test's group before a setup can fail or skip a test."""
         for item in session.items:
             self.parents[item.nodeid] = item.parent
 
     def pytest_runtest_logreport(self, report):
-        """Include setup and teardown in the work, even for failed fixtures."""
+        """Include setup and teardown in the work, even when a setup fails."""
         phases = self.times.setdefault(report.nodeid, Counter())
         phases[report.when] += report.duration
 
@@ -111,7 +132,7 @@ def distribute_classes(
     items,  # selected pytest items, modified in place
     comm,  # MPI communicator
 ):
-    """Assign whole fixtures and isolated jobs after pytest applies the selection."""
+    """Assign whole shared-setup groups and isolated jobs after pytest applies the selection."""
     import pytest
 
     groups = []
@@ -146,7 +167,7 @@ def distribute_classes(
             others.append(item)
     if items and not local:
         # Pytest treats an empty collection as a failure. This rank has
-        # no work only because other ranks own every selected fixture.
+        # no work only because other ranks own every selected group.
         pytest.exit("No additional fiducial classes for this rank", returncode=0)
     config.hook.pytest_deselected(items=others)
     items[:] = local

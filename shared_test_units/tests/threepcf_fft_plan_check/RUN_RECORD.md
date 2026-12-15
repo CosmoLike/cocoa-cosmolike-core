@@ -11,8 +11,8 @@ OpenMP are unchanged.
 
 The strict `-O3 -march=native` build and the `-O0` build with
 `-fsanitize=undefined,float-divide-by-zero -fno-sanitize-recover=all` both
-passed **94 tests**. Each suite contains 35 retained-owner cases and 59
-existing transform cases copied from the DES 3PCF project. The compiler is
+passed **94 tests**. Each build's test set contains 35 retained-owner cases
+and 59 existing transform cases copied from the DES 3PCF project. The compiler is
 Clang 19.1.7. Environment limits were six OpenMP workers, dynamic OpenMP
 teams disabled, and one thread for OpenBLAS, MKL, BLIS and Accelerate.
 These are correctness runs; their elapsed time is not a speed measurement.
@@ -49,9 +49,9 @@ The numerical and state checks cover:
 - Fresh-interpreter agreement, named invalid-input refusals, strict
   production dtype/layout refusal, and finite-triangle worker changes.
 - Existing angular quadrature, projection, aperture and finite-operator
-  checks in the copied project transform suite.
+  checks in the copied project transform tests.
 
-Both compilers returned success. The sanitizer suite emitted no runtime
+Both compilers returned success. The sanitizer build emitted no runtime
 error. The debug compiler reported three existing unused-parameter warnings
 in `basics.c`; no edited production source emitted a warning. The four edited
 production files were checked byte for byte against both tested source
@@ -61,9 +61,9 @@ and Python syntax compilation passed. The build script's output-directory
 guard was checked separately: a destination inside Cocoa is refused before
 creating or copying files.
 
-The JSON beside this record saves source hashes and test totals. Raw logs,
-JUnit results, full source manifests and privately compiled extensions are
-in `/private/tmp/fftw_retained_3pcf_20261118/`. The installed project extension
+The JSON beside this record saves source hashes and test totals. Each build
+writes its logs, JUnit results and compiled extensions to the output
+directory its command names; those files are not committed. The installed project extension
 was not rebuilt: the project remains read-only for this task. The optional
 API becomes available there after its usual build from the committed core.
 The existing one-shot and finite-triangle APIs remain compatible.
@@ -72,46 +72,57 @@ The existing one-shot and finite-triangle APIs remain compatible.
 
 Run these commands from `cosmolike_core` after starting the Cocoa environment.
 `ROOTDIR` must name Cocoa and `CONDA_PREFIX` the active compiler environment.
-Choose a directory outside the Cocoa source tree for each private build.
-The script copies the project interface registration and transform tests;
+Choose a directory outside the Cocoa source tree for each private build;
+the commands below use `/tmp/fft_plan_check`. The script copies the project
+interface registration and transform tests;
 it does not edit the project. Its numerical tests do not require survey data.
 Coordinate the CPU allocation with any other active numerical run.
+
+**Step :one:**: Set the OpenMP thread count and give each BLAS one thread.
+
+```bash
+export OMP_NUM_THREADS=6 OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 \
+  MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
+  PYTHONDONTWRITEBYTECODE=1
+```
+
+**Step :two:**: Build the instrumented strict extension and its test directory.
 
 ```bash
 "${ROOTDIR:?}/.local/bin/python" \
   shared_test_units/tests/threepcf_fft_plan_check/build_validation.py \
-  --output /private/tmp/fftw_retained_3pcf_20261118/strict \
+  --output /tmp/fft_plan_check/strict \
   --root "${ROOTDIR:?}" \
   --python "${ROOTDIR:?}/.local/bin/python" \
   --conda "${CONDA_PREFIX:?}"
 ```
 
+**Step :three:**: Run the generated transform tests against the strict build.
+
 ```bash
-env OMP_NUM_THREADS=6 OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 \
-  MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
-  PYTHONDONTWRITEBYTECODE=1 \
-  "${ROOTDIR:?}/.local/bin/python" -B -m pytest -q -p no:cacheprovider \
-  /private/tmp/fftw_retained_3pcf_20261118/strict/tests/data_vector \
-  --junitxml=/private/tmp/fftw_retained_3pcf_20261118/strict_tests.xml
+"${ROOTDIR:?}/.local/bin/python" -B -m pytest -q -p no:cacheprovider \
+  /tmp/fft_plan_check/strict/tests/data_vector \
+  --junitxml=/tmp/fft_plan_check/strict_tests.xml
 ```
+
+**Step :four:**: Build the sanitizer extension and its test directory.
 
 ```bash
 "${ROOTDIR:?}/.local/bin/python" \
   shared_test_units/tests/threepcf_fft_plan_check/build_validation.py \
-  --output /private/tmp/fftw_retained_3pcf_20261118/debug \
+  --output /tmp/fft_plan_check/debug \
   --root "${ROOTDIR:?}" \
   --python "${ROOTDIR:?}/.local/bin/python" \
   --conda "${CONDA_PREFIX:?}" \
   --debug
 ```
 
+**Step :five:**: Run the same tests against the sanitizer build.
+
 ```bash
-env OMP_NUM_THREADS=6 OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 \
-  MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
-  PYTHONDONTWRITEBYTECODE=1 \
-  "${ROOTDIR:?}/.local/bin/python" -B -m pytest -q -p no:cacheprovider \
-  /private/tmp/fftw_retained_3pcf_20261118/debug/tests/data_vector \
-  --junitxml=/private/tmp/fftw_retained_3pcf_20261118/debug_tests.xml
+"${ROOTDIR:?}/.local/bin/python" -B -m pytest -q -p no:cacheprovider \
+  /tmp/fft_plan_check/debug/tests/data_vector \
+  --junitxml=/tmp/fft_plan_check/debug_tests.xml
 ```
 
 ## Limits

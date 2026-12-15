@@ -1,4 +1,26 @@
-"""Shared numerical checks, thread settings and comparison reports."""
+"""Shared numerical checks, thread settings and comparison reports.
+
+This module holds the pieces every survey's data-vector tests use in
+common:
+
+- thread policy: the OpenMP and BLAS thread counts a test process must
+  run with (REQUIRED_OMP_THREADS, assert_omp_threads), and the stricter
+  counts the timing checks demand (require_timing_threads);
+- model evaluation: make_model builds a Cobaya model from a resolved
+  configuration dictionary and evaluate_chi2 scores one parameter
+  point with it;
+- shared point tables: the hard-coded FAST-PT comparison points, the
+  nonlinear matter-power comparison points, and the draws of the
+  N-models and focused samples, written out or seeded so every run of
+  every project evaluates the same cosmologies;
+- report printers: the report_* functions print one short, uniform
+  block per check so project logs read alike.
+
+A chi2 here is always the Gaussian statistic of a survey data vector
+against its covariance; a prediction distance between two settings uses
+the same covariance, so a value below 0.2 means the numerical change is
+far below the survey's statistical power.
+"""
 
 import hashlib
 import logging
@@ -85,7 +107,7 @@ RACE_PERTURBATIONS = [
 
 # High-accuracy CAMB settings for the accuracy advisory checks: the
 # same physics evaluated with the numerical knobs pushed far beyond
-# the defaults. The LIKELIHOOD-side table is project data (real-space
+# the defaults. The likelihood-side table is project data (real-space
 # projects push lmax; Fourier-space projects have no lmax option), so
 # it lives in each project's spec. halofit_version, dark_energy_model
 # and accurate_massive_neutrino_transfers are physics choices, not
@@ -188,11 +210,11 @@ BARYON_METHODS = [
     ),
 ]
 
-# Cosmology shifts a method needs so its OWN training box contains
-# the evaluation point. BACCOemu's omega_baryon floor is 0.04001,
+# Cosmology shifts a method needs so that method's own training box
+# contains the evaluation point. BACCOemu's omega_baryon floor is 0.04001,
 # just above the fiducial omegab = 0.04, so its checks (and its
 # generated data vector) evaluate at omegab = 0.049, inside the box
-# and inside the yaml prior. Generator and checks apply the SAME
+# and inside the yaml prior. Generator and checks apply one shared
 # override, so the chi2 still sits at the minimum by construction.
 BARYON_POINT_OVERRIDES = {
     "baccoemu": {"omegab": 0.049},
@@ -235,15 +257,15 @@ def _baryon_dataset(label):
 
 # ---- the CFASTPT-vs-FASTPT comparison points --------------------------------
 
-# The comparison evaluates the SAME intrinsic-alignment points in
-# every project: each project's five TATT parameters carry the same
+# The comparison evaluates one shared set of intrinsic-alignment
+# points in every project: each project's five TATT parameters carry the same
 # [-5, 5] and [0, 2] prior boxes, so the same tuples are valid
 # everywhere and a divergence can be chased at one shared point.
 # The scalar per-point numbers are still each project's own - the
 # observables, masks and covariance weights differ - so they are
 # not directly interchangeable between projects. The first 20
 # points are hard-coded draws:
-# drawn ONCE, uniformly across the prior boxes, with
+# drawn one single time, uniformly across the prior boxes, with
 # numpy.random.default_rng(20250922), and written out here so every
 # run evaluates exactly these points. Points 21-30 are the
 # one-parameter-at-a-time family that names the TATT parameter
@@ -496,13 +518,13 @@ def fastpt_comparison_points(prefix):
 
 # ---- the Halofit-vs-EE2 comparison points -----------------------------------
 
-# Advisory checks NL1/NL2 evaluate the SAME ten cosmologies with the
+# Advisory checks NL1/NL2 evaluate one shared set of ten cosmologies with the
 # two nonlinear-P(k) sources the likelihoods can consume
 # (EuclidEmulator2, non_linear_emul: 1, and CAMB's nonlinear P(k),
 # non_linear_emul: 2, HMCode2020 through halofit_version mead2020,
 # Cocoa's nonlinear model) and compare the
 # data vectors. The points are hard-coded draws shared by every
-# project: drawn ONCE, uniformly in omegam [0.26, 0.38], ns
+# project: drawn one single time, uniformly in omegam [0.26, 0.38], ns
 # [0.93, 0.99], and As_1e9 [1.8, 2.4] (a box inside the sampled
 # priors and EE2's training box) with
 # numpy.random.default_rng(20260923), and written out here so every
@@ -2709,6 +2731,15 @@ def _emulator_baryon_density_allowed(
     omegab,  # present-day baryon density fraction
     hubble,  # Hubble constant in km/s/Mpc
 ):
+    """Say whether the physical baryon density sits inside the trained box.
+
+    The matter-power emulators are trained with the physical density
+    omega_b h^2 below 0.035; a point at or above that bound has no
+    trained prediction and must be excluded from emulator comparisons.
+
+    Returns:
+      a boolean, or a boolean array when omegab is an array.
+    """
     return 0.035 > omegab * (hubble / 100.0)**2
 
 
@@ -2717,6 +2748,16 @@ def _emulator_baryon_sample_mask(
     values,  # sampled values in column order
     record,  # saved cosmological parameter information
 ):
+    """Mask the sampled rows whose baryon density the emulators support.
+
+    Each coordinate (omegab, H0) comes from the sampled columns when the
+    parameter varies, or from the record's fixed_<name> entry when it is
+    held. When neither source names a coordinate the mask is True
+    everywhere: such inputs carry no baryon-density information to test.
+
+    Returns:
+      a boolean array over the rows of values, or the scalar True.
+    """
     coordinates = {}
     for name in ("omegab", "H0"):
         if name in names:
@@ -2724,6 +2765,6 @@ def _emulator_baryon_sample_mask(
         elif f"fixed_{name}" in record:
             coordinates[name] = float(record[f"fixed_{name}"])
         else:
-            # Analytic fixtures and legacy archives can omit these coordinates.
+            # Analytic test inputs and older saved archives can omit these coordinates.
             return True
     return _emulator_baryon_density_allowed(coordinates["omegab"], coordinates["H0"])

@@ -1,4 +1,19 @@
-"""Matter emulator prior checks, reference predictions and checkpoint records."""
+"""Matter emulator prior checks, reference predictions and checkpoint records.
+
+This module implements the E5 comparison: scoring the full EMUL2 route
+(the `use_emulator: 2` configuration, in which trained emulators supply
+every theory quantity and CAMB never runs) against a separate CAMB-only
+evaluation of the same survey prediction. check_emul2_providers proves
+the hybrid model takes no quantity from CAMB;
+freeze_matter_emulator_reference computes and saves the CAMB reference
+predictions; run_matter_emulator_prior_check evaluates both routes at
+the stored points and scores their prediction distances; and the
+checkpoint records let an interrupted run resume at the last finished
+point instead of recomputing. draw_matter_emulator_focused_points draws
+the complete joint points inside the emulator-supported region, cut by
+the analysis box, the baryon-density bound, the priors and the optional
+sigma8 window.
+"""
 
 import os
 from contextlib import contextmanager
@@ -130,6 +145,7 @@ def _write_matter_emulator_json(
     path,  # destination JSON path
     value,  # numerical results to serialize
 ):
+    """Write a compact JSON record with sorted keys, ending in a newline."""
     import json
     path.write_text(json.dumps(
         value,
@@ -604,6 +620,7 @@ def _matter_emulator_emul2_example(
     )
 
     def number(path):
+        """The trailing integer of a yaml name, 0 when it has none."""
         found = re.search(r"(\d+)$", path.stem)
         return int(found.group(1)) if found else 0
 
@@ -1111,6 +1128,7 @@ def _matter_emulator_candidate(
         # Use the sampler example's H(z) and r_drag networks;
         # relative paths start at Cocoa/.
         def absolute(value):
+            """Copy nested values, making file paths absolute from Cocoa/."""
             if isinstance(value, dict):
                 return {key: absolute(item) for key, item in value.items()}
             if isinstance(value, list):
@@ -1921,6 +1939,13 @@ def _fisher_window_checks(
     batch_seconds = 0.
 
     def check(points):
+        """Decide the sigma8 window for one broadcast batch of points.
+
+        Rank 0 sends the batch (None ends the loop); every rank scores
+        its slice with the shared CAMB model and the gathered decisions
+        return on rank 0. A failure on any rank is collected rather
+        than raised mid-collective, so the ranks stay synchronized.
+        """
         nonlocal model, count, seconds, batch_seconds
         sent = perf_counter()
         if comm is not None:
@@ -2505,6 +2530,7 @@ def _fisher_derivative_mode(
             # runs on exit before the production values return,
             # so it reads the tolerances the last stencil used
             def check_after_stencils():
+                """Refuse a stencil that changed the early-exit tolerances."""
                 after = tuple(
                     float(x)
                     for x in native.get_nonlimber_tolerance()
@@ -4845,6 +4871,7 @@ def draw_matter_emulator_focused_points(
         )
 
     def as_point(row):
+        """Complete a drawn Fisher row into a full benchmark point."""
         # the full benchmark point with the Fisher coordinates of row
         point = dict(zip(names, row, strict=True))
         if base_point is not None:
@@ -4856,8 +4883,9 @@ def draw_matter_emulator_focused_points(
     window_budget = 20 * (FOCUSED_INNER + FOCUSED_SHELL)
 
     def check_row(row):
-        # "" when the row passes every cut, else the name of the first cut
-        # it fails (the order of the docstring)
+        """Name the first cut a drawn row fails, or "" when it passes all."""
+        # the cuts run in the documented order: bounds, analysis box,
+        # baryon density, prior, emulator support, sigma8 window
         if np.any(row < lower) or np.any(row > upper):
             return "bounds"
         point = as_point(row)

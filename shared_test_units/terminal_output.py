@@ -1,4 +1,13 @@
-"""Print short step reports after tee has saved the full command output."""
+"""Print short step reports after tee has saved the full command output.
+
+The covariance and accuracy drivers pipe every command through tee, so
+the complete output is already on disk. The show_* functions in this
+module read those captured lines and print one short block per step:
+what the step measured, the counts of passed, failed and skipped
+checks, and the lines a user must see (failures, warnings, advisory
+summaries). Parsing the saved text keeps the step summaries identical
+to what the commands printed, with no second computation.
+"""
 
 import ast
 import os
@@ -515,7 +524,8 @@ def show_fiducial(
 ):
     """Count completed fiducial checks, excluding deselected tests.
 
-    The distributed fixtures are disjoint. For FAST-PT only rank zero
+    Each MPI rank owns its own disjoint group of tests, so the ranks'
+    counts add. For FAST-PT only rank zero
     checks the assembled sweeps and any single-point references.
     """
     label = "Fiducial"

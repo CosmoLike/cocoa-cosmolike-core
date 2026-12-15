@@ -87,7 +87,7 @@ def _evaluate(
     size,  # simulated ranks
     split,  # partition individual refinements
 ):
-    """Run each assigned method with its rank's own class fixture."""
+    """Run each assigned method with its rank's own class-level setup."""
     predictions = _Predictions()
     jobs = []
     keys = []
@@ -138,7 +138,7 @@ def test_all_refinements_once(size):
 
 
 def test_heavy_fixture_starts_first_and_stays_whole():
-    """A large collection of cheap tests must not displace an expensive fixture."""
+    """Many cheap tests must not displace an expensive shared-setup group."""
     groups = ["cheap"] * 10 + ["model", "single", "model"]
     weights = [1] * 10 + [9, 8, 9]
     owners = class_owners(

@@ -106,12 +106,12 @@ from shared_test_units import worker_process
 RANGE_START = 2
 RANGE_LIMIT = 100000
 
-# The three requests the 2026-11-18 defect report demonstrated: for each,
-# the first two admissible lengths above the even-rounded request are both
-# odd, so a selection that rounded to even and retried once past an odd
-# result returned an odd length (the correct even selections are
-# 242 -> 250, 722 -> 750, 6056 -> 6144). They sit inside the stage-4 range
-# and are also asserted individually so a regression names them directly.
+# Three requests for which the first two admissible lengths above the
+# even-rounded request are both odd: a selector that rounds to even and
+# retries only once past an odd result returns an odd length here, while
+# the correct even selections are 242 -> 250, 722 -> 750, 6056 -> 6144.
+# They sit inside the stage-4 range and are also asserted individually so
+# a regression names them directly.
 NAMED_CASES = (
     242,
     722,

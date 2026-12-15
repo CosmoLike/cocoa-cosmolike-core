@@ -1,4 +1,24 @@
-"""Fisher derivatives, parameter covariances and emulator accuracy forecasts."""
+"""Fisher derivatives, parameter covariances and emulator accuracy forecasts.
+
+A Fisher matrix approximates the information a survey carries about its
+parameters: with J the matrix whose column i is the derivative of the
+predicted data vector with respect to parameter i, and P the survey
+precision matrix (the inverse covariance of the retained data rows),
+the Fisher matrix is F = J^T P J plus any Gaussian prior curvature.
+Its inverse approximates the parameter covariance of a forecast.
+
+This module computes those pieces for the matter-emulator accuracy
+checks: compute_matter_emulator_fisher evaluates five-point stencil
+derivatives and assembles F; matter_emulator_fisher_noise estimates,
+from the fourth difference of each stencil, how much apparent
+information numerical jitter adds to each column;
+compare_matter_emulator_fisher_accuracy compares those noise levels
+between the default and a refined setting;
+sample_matter_emulator_fisher draws bounded parameter samples from the
+Fisher approximation; and plot_matter_emulator_fisher draws the
+contours and comparison panels. The saved archives let later runs
+reuse the expensive derivatives.
+"""
 
 from .common import _emulator_baryon_sample_mask
 
@@ -155,11 +175,13 @@ def compute_matter_emulator_fisher(
       precision = native precision, including zero masked rows.
       params = parameter specifications of this same configuration.
       output = directory for derivatives, priors and bounded samples.
+
       steps = optional named absolute stencil steps (not relative steps).
       parameters = optional differentiated names. The complete sampled
         center still reaches Cobaya, including undifferentiated nuisances.
         Without this override, ordinary NLA excludes its exact TATT-only
         A2_1, A2_2 and BTA_1 coordinates: their independent priors factor out.
+
       select_vector = optional native mask/compression before derivatives.
       derivative_provider = optional callable(model, likelihood, center, steps)
         returning {name: (full derivative at h, full derivative at h/2)}.
@@ -169,15 +191,18 @@ def compute_matter_emulator_fisher(
         returning {sampled name: boolean mask in the supplied precision order}
         for one-step stencils whose response is confined to known rows.
         Disjoint stencils can share the same model calls.
+
       amplitude_bias_cuts = optional {external prior name:
         (amplitude name, bias name, reference amplitude, reference bias, limit)}.
         Each explicitly declared hard prior is (amplitude/A0)*(bias/b0)^2
         <= limit. Its interior curvature is zero; the coupled boundary is
         retained in every bounded integral. Other external priors are refused.
+
       mpi_comm = optional communicator passed to the existing shared
         mpi_batching.run_owned_jobs. A complete h/h2 derivative column is
         one job; each rank owns a model, and rank zero assembles the result.
       sample = integrate bounded contours after saving the full Fisher.
+
       noise_reference = optional default-accuracy Fisher directory. Its
         measured noise contributions select the higher-accuracy columns.
         Only the explicit full audit then evaluates the remaining columns.
@@ -188,6 +213,7 @@ def compute_matter_emulator_fisher(
         measure only sensitive columns and report the estimated FoM shift.
       noise_screen = save the shared fourth-difference/FoM noise diagnostics;
         requires a resolved full Fisher matrix and the target cosmology pair.
+
       rows = optional unmasked data subset; requires the full covariance.
       covariance = full covariance, only used when selecting data rows.
       sample_power, seeds, min_effective = bounded integration controls.
@@ -196,10 +222,12 @@ def compute_matter_emulator_fisher(
         (the default) keeps the targets _fom_targets detects from the
         parameter names. A given text is saved in fisher.npz (key
         fom_pairs), and every FoM screen that reads this file uses it.
+
     Returns:
       sample_matter_emulator_fisher's dictionary of weighted samples.
       With screen_points, return only the assigned predictions and center
       metadata. The caller closes the model and gathers the predictions.
+
     Side effects:
       Whole-stage calls restore the fiducial before returning.
       Saves Fisher information before sampling, permitting inexpensive retries.
@@ -890,6 +918,7 @@ class _FisherPrediction:
         n_data,  # length of the native precision
         selected,  # indices of the Fisher data rows
     ):
+        """Bind the model, likelihood and row selection for later calls."""
         self.model = model
         self.likelihood = likelihood
         self.select_vector = select_vector
@@ -1585,7 +1614,7 @@ def _write_selected_noise_screen(
         complete=False,
         single_step=single_step,
     )
-    # Compare the SAME columns at both accuracies. The
+    # Compare one shared set of columns at both accuracies. The
     # default setting also contains numerical noise;
     # its own inflation must divide the refined one.
     baseline_partial = dict(partial)
@@ -2699,7 +2728,7 @@ def matter_emulator_fisher_noise(
                 invcov=precision,
             )
             sigma[measured], additions[measured] = score["sigma"], score["a"]
-        # Both candidate step choices use the SAME full default Fisher.
+        # Both candidate step choices use one shared full default Fisher.
         # A refined setting must not alter its own screening weights.
         prediction = cf.predict_fom_noise(
             F=fisher,
@@ -3544,7 +3573,8 @@ def plot_matter_emulator_fisher(
     if contours is None:
         if omega_m_bounds is None:
             # The bounded Fisher archive records its own parameter intervals.
-            # Earlier comparisons imposed 0.2 to 0.5 on wider source priors.
+            # Without them, display Omega_m over (0.2, 0.5), a window that
+            # contains the emulator-friendly comparison region.
             omega_m_bounds = (0.2, 0.5)
         contours = _matter_emulator_contours(
             record,

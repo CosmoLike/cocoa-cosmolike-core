@@ -904,6 +904,7 @@ def settings_lines(
     root = os.environ.get("ROOTDIR", "")
 
     def shown(value):
+        """Write a value with $ROOTDIR in place of the machine's Cocoa path."""
         if "" == root:
             return value
         return portable(value=value, cocoa_root=root)
