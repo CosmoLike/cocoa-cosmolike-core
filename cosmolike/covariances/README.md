@@ -4,6 +4,7 @@
 2. [File guide](#files)
 3. [Reading paths through the module](#reading_paths)
 4. [From three-dimensional matter to angular spectra](#spectra)
+   1. [Why Gaussian spectra share one radial quadrature](#shared_quadrature)
 5. [Galaxy counts, shape noise and the footprint](#noise)
 6. [Nonlinear structure: the connected four-point function](#connected)
 7. [Super-sample covariance](#ssc)
@@ -279,19 +280,64 @@ scale factor. The windows can depend on multipole through the field
 transfer factors. [Krause & Eifler](https://arxiv.org/abs/1601.05779)
 describe the projected fields and their weights in Section 2.1.
 
-The implementation samples all fields on the same radial quadrature,
-meaning the same distances and integration weights. It supports linear
-galaxy bias, magnification, optional redshift-space distortions and
-optional nonlinear alignment (NLA) of source shapes. Higher-order
-alignment (TATT, below) and the one-loop galaxy bias (next subsection) are
-added as separate terms. The spectra contain signal only. Noise is added
-later.
+The baseline Limber calculation supports linear galaxy bias,
+magnification, optional redshift-space distortions and optional
+nonlinear alignment (NLA) of source shapes. Higher-order alignment
+(TATT, below) and one-loop galaxy bias enter as separate terms.
+The spectra contain signal only. Noise is added later.
 
 Bias relates galaxy density fluctuations to matter fluctuations.
 Magnification changes the observed counts through lensing; peculiar
 velocities cause redshift-space distortions by changing observed
 redshifts. Intrinsic alignment describes coherent galaxy shapes caused
 by their environment, in addition to the distortion caused by lensing.
+
+### Why Gaussian spectra share one radial quadrature <a name="shared_quadrature"></a>
+
+At fixed multipole $`\ell`$, consider the difference between the galaxy
+density fields in two overlapping redshift bins $`A`$ and $`B`$. Its variance is
+$`C_\ell^{AA}+C_\ell^{BB}-2C_\ell^{AB}`$. For nearly identical fields the
+three terms almost cancel. Small, independent integration errors can then
+give a negative variance even when each spectrum looks accurate.
+
+[The Limber calculation](spectra_cov.c) uses the same radial nodes and
+positive integration weights for every pair, including cross spectra
+absent from the data vector. At radial node $`r`$ the column $`\mathbf W_r`$
+contains one window $`W_A(\chi_r,\ell)`$ per field at distance $`\chi_r`$.
+Each field keeps the same window wherever it appears.
+
+Let $`w_r`$ be the positive weight for the distance integral, including
+the change of variable to scale factor. For nonnegative matter power
+the weight of this shell is
+
+```math
+q_r = \frac{w_r}{f_K^2(\chi_r)}
+P\!\left(\frac{\ell+1/2}{f_K(\chi_r)},a(\chi_r)\right) \ge 0.
+```
+
+Each shell contributes an outer product to the matrix of field spectra
+$`\mathbf C_\ell`$. For any real coefficients $`\mathbf v`$, one per field,
+the variance of their linear combination is a sum of squares over all
+radial nodes,
+
+```math
+\mathbf C_\ell=\sum_r q_r\,\mathbf W_r\mathbf W_r^{\mathsf T},
+\qquad
+\mathbf v^{\mathsf T}\mathbf C_\ell\mathbf v
+=\sum_r q_r\bigl(\mathbf v^{\mathsf T}\mathbf W_r\bigr)^2 \ge 0.
+```
+
+This is **positive semidefiniteness**. For the two bins above, each
+shell contributes $`q_r(W_A-W_B)^2`$. Identical windows give zero variance.
+The inequality holds in exact arithmetic even for a coarse rule, so it
+cannot establish numerical convergence.
+
+Refine clustering, galaxy–galaxy lensing and cosmic shear together with
+`integration_accuracy`. Separate rules for the three spectra would lose
+the common sum of squares. The proof covers the baseline Limber signal.
+Additional terms, including the non-Limber correction, need their own
+checks. The [total covariance](#numerics) must be positive definite on
+the subspace used for inversion.
 
 ### One-loop galaxy bias in the Gaussian spectra: `spectra_cov.c`
 
@@ -405,9 +451,15 @@ by parts of the Mellin integral). The matched Limber term has no RSD, so
 the hybrid contains the exact Kaiser contribution below the cutoff and
 none above it, as the likelihood's non-Limber clustering spectra do.
 
+The FFTLog distance grid is separate from the [shared Limber
+quadrature](#shared_quadrature). At fixed `accuracy_boost`, increase
+`nonlimber_accuracyboost` to sample distance more finely or raise
+`nonlimber_lmax` to correct more multipoles. Increasing `accuracy_boost`
+refines the grid and raises the cutoff together.
+
 The project defaults use a correction cutoff of 1,000, or 4,000 for the
-narrow Roman KL lens bins. Roman uses 8,193 distance samples; the other
-examples use 4,097. The global accuracy boost refines both controls.
+narrow Roman KL lens bins. Roman uses 8,193 distance samples. The other
+examples use 4,097.
 
 Doubling the cutoff and distance intervals changed every generalized
 variance mode of the complete Gaussian matrices by less than 0.019% in

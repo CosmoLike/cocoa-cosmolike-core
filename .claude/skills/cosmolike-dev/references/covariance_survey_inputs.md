@@ -14,9 +14,9 @@ survey-accuracy certificate.
 
 `covariance_limber_spectra` returns every lens/source field pair, including
 overlapping lenses and pairs excluded from the measured data vector.
-All pairs use common positive radial quadrature weights. The spectrum is
-a sum of field outer products, which preserves positive semidefiniteness
-without rejecting signed magnification or NLA terms. Lens bias is linear;
+Use the [shared radial rule](covariance_overview.md#shared-radial-quadrature)
+for all pairs. Signed magnification and NLA terms enter the field
+windows and preserve the outer-product form. Lens bias is linear and
 IA is NLA. Source and magnification efficiencies currently require flat
 geometry. The multipole factors follow the core harmonic convention;
 observed-shear noise and the real-space spin conversion remain separate.

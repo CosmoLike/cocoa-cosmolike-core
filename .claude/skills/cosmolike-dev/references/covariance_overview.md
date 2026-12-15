@@ -36,6 +36,21 @@ cosmology caches just to imitate the data-vector lifetime. Shared core
 readers can still have caches and require serial initialization before
 parallel reads. Explain this distinction in `cosmolike/README.md`.
 
+## Shared radial quadrature
+
+At each multipole use the same radial nodes and positive quadrature weights
+for every galaxy and shear field pair in the Gaussian Limber projection,
+including cross-bin pairs and the Limber spectra recomputed at low multipoles.
+Refine all pairs together. Do not apply separate data-vector integration
+multipliers to shear, galaxy–shear and clustering.
+
+With nonnegative matter power and each field's window reused across
+pairs, the baseline field matrix is a sum of outer products with
+nonnegative weights. Check it for positive semidefiniteness up to
+roundoff. The proof does not cover additional terms such as non-Limber
+corrections. Verify positive definiteness of the total covariance on the
+subspace used for inversion.
+
 ## Non-Limber and alignment scope
 
 Gaussian non-Limber and alignment-model scope is detailed in

@@ -543,6 +543,7 @@ naming, offline-only generation, unconditional SIMDe, the interface/wrapper
 layering, the optional covariance build, the accuracy and scaling policy,
 and the rejected optimizations that must not come back) and routes to every
 per-component `covariance_*.md` design record and measurement log.
+For Gaussian Limber spectra, enforce its shared radial quadrature rule.
 
 **Notebook C++ wrappers.** Follow `halo_wrapper_cluster.cpp` and
 `cosmo2D_wrapper.cpp`: numeric inputs, results and working arrays use
