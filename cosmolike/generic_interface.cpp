@@ -1904,17 +1904,6 @@ void init_accuracy_boost(
     Ntable.FPTboost = 0.0;
   }
 
-  /*  
-  Ntable.N_k_lin = 
-    static_cast<int>(ceil(Ntable.N_k_lin*sampling_boost));
-  
-  Ntable.N_k_nlin = 
-    static_cast<int>(ceil(Ntable.N_k_nlin*sampling_boost));
-
-  Ntable.N_M[NODES_DENSE] = 
-    static_cast<int>(ceil(Ntable.N_M[NODES_DENSE]*sampling_boost));
-  */
-
   Ntable.high_def_integration = int(integration_accuracy);
   Ntable.integration_accuracy_ss = integration_accuracy_ss;
   Ntable.integration_accuracy_gs = integration_accuracy_gs;
@@ -6016,18 +6005,6 @@ double IP::get_chi2(vector datavector) const
   if (static_cast<int>(datavector.n_elem) != like.Ndata) [[unlikely]] { 
     critical(errorsz1d, fname, erriiwz, datavector.n_elem, like.Ndata); exit(1);
   }
-  /*
-  double chi2 = 0.0;
-  #pragma omp parallel for collapse (2) reduction(+:chi2) schedule(static)
-  for (int i=0; i<like.Ndata; i++) {
-    for (int j=0; j<like.Ndata; j++) {
-      if (this->get_mask(i) && this->get_mask(j)) {
-        const double x = datavector(i) - this->get_dv_masked(i);
-        const double y = datavector(j) - this->get_dv_masked(j);
-        chi2 += x*this->get_inv_cov_masked(i,j)*y;
-      }
-    }
-  }*/
 
   const arma::Col<double> delta = this->sqzd_theory_data_vector(datavector) - 
                                   this->data_masked_sqzd_;
@@ -6110,134 +6087,6 @@ vector IP::sqzd_theory_data_vector(vector input) const
   debug("{}: {}", fname, errends);
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-/*
-// ---------------------------------------------------------------------------
-// Disabled code: the enclosing block comment keeps this RealData method out
-// of the build.
-//
-// Point-mass marginalization of gamma_t: updates the masked inverse
-// covariance in place with the Sherman-Morrison-Woodbury identity
-//
-//   invC -= invC U (I + U^T invC U)^-1 U^T invC
-//
-// with the (ndata x Nlens) template U read from U_PMmarg_file as (row,
-// lens bin, value) triples, masked rows zeroed. Checks the central block
-// and the corrected inverse for positive definiteness, then refreshes the
-// reduced-dimension covariance and inverse copies.
-//
-// Parameters:
-//   U_PMmarg_file - three-column (row index, lens bin, value) table for U
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void ima::RealData::set_PMmarg(std::string U_PMmarg_file)
-{
-  if (!(this->is_mask_set_))
-  {
-    critical(
-      errornset, "set_PMmarg", "mask"
-    );
-    exit(1);
-  }
-
-  arma::Mat<double> table = ima::read_table(U_PMmarg_file);
-  if (table.n_cols!=3){
-    critical(
-      "\x1b[90m{}\x1b[0m: U_PMmarg_file should has three columns, but has {}!"
-      "set_PMmarg", table.n_cols);
-    exit(1);
-  }
-  // U has shape of Ndata x Nlens
-  arma::Mat<double> U;
-  U.set_size(this->ndata_, tomo.clustering_Nbin);
-  U.zeros();
-  for (int i=0; i<static_cast<int>(table.n_rows); i++)
-  {
-    const int j = static_cast<int>(table(i,0));
-    const int k = static_cast<int>(table(i,1));
-    U(j,k) = static_cast<double>(table(i,2)) * this->get_mask(j);
-  };
-  // Calculate precision matrix correction
-  // invC * U * (I+UT*invC*U)^-1 * UT * invC
-  // one thread for the dense products, the inversion and the eigenvalue
-  // checks (ScopedSerialAlgebra: the OpenMP OpenBLAS hazard of
-  // IP::set_inv_cov); the scope runs to the end of this function
-  [[maybe_unused]] const cosmolike_interface::ScopedSerialAlgebra serial_algebra;
-  arma::Mat<double> iden = arma::eye<arma::Mat<double>>(tomo.clustering_Nbin, tomo.clustering_Nbin);
-  arma::Mat<double> central_block = iden + U.t() * this->inv_cov_masked_ * U;
-  // test positive-definite
-  vector eigvals = arma::eig_sym(central_block);
-  for(int i=0; i<tomo.clustering_Nbin; i++)
-  {
-    if(eigvals(i)<=0.0){
-      critical("{}: central block not positive definite!", "set_PMmarg");
-      exit(-1);
-    }
-  }
-  arma::Mat<double> invcov_PMmarg = this->inv_cov_masked_ * U * arma::inv_sympd(central_block) * U.t() * this->inv_cov_masked_; 
-  //invcov_PMmarg.save("PMmarg_invcov_corr.h5", arma::hdf5_binary);
-  // add the PM correction to inverse covariance
-  for (int i=0; i<this->ndata_; i++)
-  {
-    invcov_PMmarg(i,i) *= this->get_mask(i);
-    this->inv_cov_masked_(i,i) -= invcov_PMmarg(i,i);
-    for (int j=0; j<i; j++)
-    {
-      double corr = this->get_mask(i)*this->get_mask(j)*(invcov_PMmarg(i,j)+invcov_PMmarg(j,i))/2.0;
-      this->inv_cov_masked_(i,j) -= corr;
-      this->inv_cov_masked_(j,i) -= corr;
-    }
-  }
-  // examine again the positive-definite-ness
-  vector eigvals_corr = arma::eig_sym(this->inv_cov_masked_);
-  for(int i=0; i<tomo.clustering_Nbin; i++)
-  {
-    if(eigvals(i)<0){
-      critical("{}: PM-marged invcov not positive definite!", "set_PMmarg");
-      exit(-1);
-    }
-  }
-
-  // Update the reduced covariance and precision matrix
-  for(int i=0; i<this->ndata_; i++)
-  {
-    for(int j=0; j<this->ndata_; j++)
-    {
-      if((this->mask_(i)>0.99) && (this->mask_(j)>0.99))
-      {
-        if(this->get_index_reduced_dim(i) < 0)
-        {
-          critical("\x1b[90m{}\x1b[0m: logical error, internal"
-            " inconsistent mask operation", "set_PMmarg");
-          exit(1);
-        }
-        if(this->get_index_reduced_dim(j) < 0)
-        {
-          critical("\x1b[90m{}\x1b[0m: logical error, internal"
-            " inconsistent mask operation", "set_PMmarg");
-          exit(1);
-        }
-
-        this->cov_masked_reduced_dim_(this->get_index_reduced_dim(i),
-          this->get_index_reduced_dim(j)) = this->cov_masked_(i,j);
-
-        this->inv_cov_masked_reduced_dim_(this->get_index_reduced_dim(i),
-          this->get_index_reduced_dim(j)) = this->inv_cov_masked_(i,j);
-      }
-    }
-  }
-  //this->inv_cov_masked_.save("cocoa_invcov_PMmarg_masked.h5",arma::hdf5_binary);
-}
-*/
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
