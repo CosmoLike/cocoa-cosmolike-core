@@ -1195,20 +1195,19 @@ void J_abl(
   free(fb);
  
   // ---------------------------------------------------------------------------
-  // c_window tapering of the convolution output. Two bands, written as
-  // the loops execute (c_win rises from c_win[0] = 0 to c_win[Ncut] = 1):
-  // the first loop scales out[halfN - Ncut .. halfN] by c_win[0 .. Ncut]
-  // (zero at index halfN - Ncut, one at index halfN); the second loop
-  // scales out[0 .. Ncut] by c_win[Ncut .. 0] (one at index 0, zero at
-  // index Ncut).
+  // c_window tapering of the forward-FFT coefficients. out[m] is the
+  // frequency-m coefficient of the r2c transform, m = 0 .. halfN; the
+  // negative frequencies follow by conjugate symmetry when pad1/pad2
+  // are built below, so they inherit the same taper. One band is
+  // damped: the highest frequencies, with weight c_win[0] = 0 at the
+  // Nyquist index halfN rising to c_win[Ncut] = 1 at index
+  // halfN - Ncut, and every lower frequency untouched. This is the
+  // same window J_abJ1J2Jk applies, the c_window of the original
+  // FAST-PT (McEwen et al. 2016, arXiv:1603.04826).
   // ---------------------------------------------------------------------------
   for (long i = 0; i <= s_abl_Ncut; i++)
   {
-    out[halfN - s_abl_Ncut + i] *= s_abl_c_win[i];
-  }
-  for (long i = 0; i <= s_abl_Ncut; i++)
-  {
-    out[i] *= s_abl_c_win[s_abl_Ncut - i];
+    out[halfN - i] *= s_abl_c_win[i];
   }
 
   // -------------------------------------------------------------------------
