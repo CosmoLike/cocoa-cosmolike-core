@@ -1,14 +1,10 @@
 """Measure covariance sensitivity with one fixed set of data-vector derivatives.
 
-A covariance code has its own numerical settings. This module checks
-their convergence through the forecast they produce: with one fixed set
-of data-vector derivatives, each candidate covariance gives parameter
-widths and figures of merit (covariance_metrics.forecast_metrics), and
-compare_trials accepts a setting only when every strictly finer trial
-(finer quadrature, denser tables, both) moves each figure of merit by
-less than the limit. validate_matrix refuses a saved covariance whose
-parts, layout or positive definiteness are inconsistent, and
-assignments spreads the four trials over MPI ranks.
+Each candidate covariance gives parameter widths and figures of merit
+with one fixed set of data-vector derivatives. A survey can supply three
+profiles for an advisory comparison. Other surveys use the four-trial
+screen for convergence in quadrature and interpolation. Both paths
+reject inconsistent components, layouts and nonpositive total matrices.
 
 main() runs the comparison for one project and writes its records into
 the project's covariance test output folder.
@@ -23,6 +19,7 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+from . import covariance_profiles
 from .survey_test_settings import load as load_survey_settings
 
 
@@ -59,7 +56,37 @@ def _fingerprint(settings):
 
 def _hash(path):
     """Return the SHA-256 digest of the complete file at path."""
-    return sha256(path.read_bytes()).hexdigest()
+    digest = sha256()
+    with path.open("rb") as stream:
+        while True:
+            block = stream.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _dataset_hashes(dataset):
+    """Follow the same relative file names as the data-vector likelihood.
+
+    Arguments:
+      dataset = resolved path to the survey's .dataset file.
+    Returns:
+      Content hashes of the dataset, scale cuts and Fisher inputs.
+    """
+    from getdist import IniFile
+
+    ini = IniFile(str(dataset))
+    hashes = {"dataset": _hash(dataset)}
+    for key in (
+        "mask_file",
+        "data_file",
+        "cov_file",
+        "nz_lens_file",
+        "nz_source_file",
+    ):
+        hashes[key] = _hash(Path(ini.relativeFileName(key)))
+    return hashes
 
 
 def _covariance_settings(
@@ -456,10 +483,11 @@ def _check_inputs(
     run,  # current run
     settings,  # production settings
     space,  # native space
+    profiles=None,  # survey-specific accuracy comparison
 ):
     """Record or verify the derivative and covariance definitions in plan.json.
 
-    Resolve all four grids without evaluating a covariance. A changed
+    Resolve the requested grids without evaluating a covariance. A changed
     input, including the native library or a redshift file, invalidates
     an interrupted run before any matrices can be reused."""
     model, center, steps = _derivative_inputs(project)
@@ -467,12 +495,28 @@ def _check_inputs(
     native = model["likelihood"][name]
     camb = model["theory"]["camb"]["extra_args"]
     predictions = {}
-    for trial in TRIALS:
-        resolved = _covariance_settings(original=settings, trial=trial)
-        predictions[trial] = {key: resolved[key] for key in (
-            "accuracy_boost", "integration_accuracy", "ell_max", "nonlimber_lmax",
-            "nonlimber_nchi", "radial_nquad", "angle_nquad", "halo_mass_nquad", "tree_nquad",
-        )}
+    if profiles is None:
+        for trial in TRIALS:
+            resolved = _covariance_settings(original=settings, trial=trial)
+            predictions[trial] = {}
+            for key in (
+                "accuracy_boost",
+                "integration_accuracy",
+                "ell_max",
+                "nonlimber_lmax",
+                "nonlimber_nchi",
+                "radial_nquad",
+                "angle_nquad",
+                "halo_mass_nquad",
+                "tree_nquad",
+            ):
+                predictions[trial][key] = resolved[key]
+    else:
+        if tuple(profiles) != covariance_profiles.NAMES:
+            raise ValueError("Supply MCMC, Midpoint and Postprocessing in that order")
+        for label, profile in profiles.items():
+            resolved = covariance_profiles.resolve(original=settings, profile=profile)
+            predictions[label] = covariance_profiles.controls(settings=resolved)
     plan = {
         "project": project.name, "space": space, "center": center, "steps": steps,
         "highest": [native["accuracyboost"], native["integration_accuracy"],
@@ -494,6 +538,10 @@ def _check_inputs(
         )
     # Record physical inputs and file contents as well as the numerical
     # settings. A resumed comparison must never mix survey definitions.
+    if profiles is not None:
+        plan["profiles"] = profiles
+        dataset = project.parents[1] / native["path"] / native["data_file"]
+        plan["data_vector_inputs"] = _dataset_hashes(dataset)
     plan["model_sha256"] = _fingerprint(model)
     plan["covariance_sha256"] = _fingerprint(settings)
     plan["nz"] = {}
@@ -511,6 +559,16 @@ def _check_inputs(
         _save(plan_file, plan)
     print(f"  {project.name}    {len(center)} derivatives at Highest {plan['highest']}")
     print(f"  Covariance inputs    {len(predictions)} checked, {len(predictions)} passed, 0 failed")
+    if profiles is not None:
+        print("  Profile\tLimber\tHalo\tCore\tell_max\tNL last ell\tNL samples"
+              "\tCAMB boost\tk_per_logint\tkmax")
+        for label, values in predictions.items():
+            cosmology = values["cosmology"]
+            print(f"  {label}\t{values['limber_nquad']}\t{values['halo_mass_nquad']}"
+                  f"\t{values['core_accuracyboost']}\t{values['ell_max']}"
+                  f"\t{values['nonlimber_lmax']}\t{values['nonlimber_nchi']}"
+                  f"\t{cosmology['CAMBAccuracyBoost']}\t{cosmology['k_per_logint']}"
+                  f"\t{cosmology['kmax']}")
 
 
 def _fixed_matrix(run):
@@ -538,6 +596,7 @@ def _matrices(
     settings,  # unchanged production input
     options,  # measurement space and threads
     comm,  # optional communicator
+    profiles=None,  # requested endpoint and midpoint inputs
 ):
     """Assign whole production matrices to MPI ranks and save their components.
 
@@ -556,61 +615,105 @@ def _matrices(
     fixed = _fixed_matrix(run)
     folder = run / "matrices"
     folder.mkdir(exist_ok=True)
-    schedule = assignments(size)
+    if profiles is None:
+        schedule = assignments(size)
+    else:
+        schedule = tuple(reversed(covariance_profiles.NAMES))
+        if size > len(schedule):
+            raise ValueError("Use at most one rank per covariance profile")
     for name in schedule[rank::size]:
         target = folder / (name + ".npz")
         receipt = target.with_suffix(".json")
-        trial = _covariance_settings(original=settings, trial=name)
+        if profiles is None:
+            trial = _covariance_settings(original=settings, trial=name)
+            definition = list(TRIALS[name])
+        else:
+            trial = covariance_profiles.resolve(original=settings, profile=profiles[name])
+            definition = covariance_profiles.controls(settings=trial)
         if receipt.exists() and target.exists():
             previous = json.loads(receipt.read_text())
             if (previous["derivatives"] == fixed["sha256"]
                     and previous["plan"] == fixed["run"]
-                    and previous["trial"] == list(TRIALS[name])
+                    and previous["trial"] == definition
                     and previous["sha256"] == _hash(target)):
                 continue
         start = perf_counter()
+        if profiles is not None:
+            trial["cosmology"]["accuracy_record"] = {}
         ci.set_omp_threads(n=options["threads"])
         survey.initialize(interface=ci, settings=trial)
+        if profiles is not None:
+            covariance_profiles.check_camb(settings=trial)
         ci.set_omp_threads(n=options["threads"])
+        if profiles is not None:
+            from .native_integration import _check_native_threads
+
+            _check_native_threads(ci=ci, expected=options["threads"])
         arguments = {} if joint else {"space": options["space"]}
+        initialized = perf_counter()
         result = survey.compute(
             interface=ci,
             settings=trial,
             backend=ci.covariance,
             **arguments,
         )
-        seconds = perf_counter() - start
+        finished = perf_counter()
+        seconds = finished - start
         validate_matrix(matrices=result, layout=fixed["layout"])
         save_forecast(result=result, filename=target)
         _save(receipt, {
-            "trial": TRIALS[name], "seconds": seconds, "rank": rank,
+            "trial": definition, "seconds": seconds, "rank": rank,
+            "setup_s": initialized - start, "matrix_s": finished - initialized,
             "threads": options["threads"], "sha256": _hash(target),
             "derivatives": fixed["sha256"], "plan": fixed["run"],
         })
         print(f"  {name}    covariance complete in {seconds:.2f} s", flush=True)
 
 
-def compare(run):
+def compare(
+    run,  # folder containing the derivative archive and full covariances
+    profiles=None,  # survey-specific comparison instead of the global screen
+):
     """Compute all FoMs from the saved matrices and the same Jacobian.
 
     Write the numerical comparisons, parameter errors and variance ratios
-    under the run folder. Return zero only when the two-control check passes.
+    under the run folder. Profile differences are advisory. The global
+    screen returns zero only when the two-control check passes.
     Reject mixed archives, invalid measurement labels or singular matrices."""
     from .covariance_metrics import forecast_metrics
 
     fixed = _fixed_matrix(run)
     metrics = {}
     seconds = {}
-    for name, pair in TRIALS.items():
+    components = {}
+    timing = {}
+    definitions = TRIALS
+    if profiles is not None:
+        plan = json.loads((run / "plan.json").read_text())
+        if plan.get("profiles") != profiles:
+            raise ValueError("Saved covariance profiles differ from the survey inputs")
+        definitions = plan["trials"]
+        if set(definitions) != set(covariance_profiles.NAMES):
+            raise ValueError("Incomplete covariance profile set")
+    for name, pair in definitions.items():
         path = run / "matrices" / (name + ".npz")
         receipt = json.loads(path.with_suffix(".json").read_text())
+        expected = list(pair) if profiles is None else pair
         if (receipt["derivatives"] != fixed["sha256"] or receipt["plan"] != fixed["run"]
-                or receipt["trial"] != list(pair) or receipt["sha256"] != _hash(path)):
+                or receipt["trial"] != expected or receipt["sha256"] != _hash(path)):
             raise ValueError(f"Stale or damaged covariance archive for {name}")
         seconds[name] = receipt["seconds"]
         with np.load(path, allow_pickle=False) as saved:
             actual = json.loads(str(saved["settings_json"]))
-            if (actual["accuracy_boost"], actual["integration_accuracy"]) != pair:
+            if profiles is not None:
+                covariance_profiles.check_camb(settings=actual)
+                if covariance_profiles.controls(settings=actual) != expected:
+                    raise ValueError(f"Unexpected covariance profile in {path}")
+                timing[name] = {
+                    "setup_s": receipt["setup_s"],
+                    "matrix_s": receipt["matrix_s"],
+                }
+            elif (actual["accuracy_boost"], actual["integration_accuracy"]) != pair:
                 raise ValueError(f"Unexpected covariance controls in {path}")
             arrays = {key: saved[key] for key in (
                 "rows", "coordinate", "gaussian", "ssc", "cng", "total",
@@ -619,12 +722,24 @@ def compare(run):
                 for field in ("valid_indices", "two_point_positions", "count_positions"):
                     arrays[field] = saved[field]
         total = validate_matrix(matrices=arrays, layout=fixed["layout"])
+        if profiles is not None:
+            components[name] = {}
+            for term in ("total", "gaussian", "ssc", "cng"):
+                components[name][term] = arrays[term]
         metrics[name] = forecast_metrics(
             total=total,
             rows=np.array(fixed["layout"]["covariance_rows"]),
             derivatives=fixed["derivatives"],
             names=fixed["names"],
             gaussian_width=fixed["gaussian_width"],
+        )
+    if profiles is not None:
+        return covariance_profiles.report(
+            run=run,
+            metrics=metrics,
+            components=components,
+            timing=timing,
+            fixed=fixed,
         )
     result = compare_trials(metrics)
     result["seconds"] = seconds
@@ -661,7 +776,10 @@ def compare(run):
     return 0
 
 
-def main(project):
+def main(
+    project,  # path to the project
+    profiles=None,  # optional three-profile comparison
+):
     """Run one covariance step for the supplied project folder.
 
     Parse the step, run path and MPI mode from the command line. The two
@@ -683,17 +801,38 @@ def main(project):
         parser.error("Use --mpi for a multi-rank step")
     run = args.run.resolve()
     if args.step == "compare":
-        return compare(run)
+        return compare(run=run, profiles=profiles)
     ci, survey, settings, options = _resolve(project)
     if args.step != "check" and not (run / "plan.json").is_file():
         raise ValueError("Run the settings check before the numerical steps")
     if comm is None or comm.Get_rank() == 0:
-        _check_inputs(project=project, run=run, settings=settings, space=options["space"])
+        _check_inputs(
+            project=project,
+            run=run,
+            settings=settings,
+            space=options["space"],
+            profiles=profiles,
+        )
     if args.step == "check":
         return 0
+    if comm is not None:
+        comm.Barrier()
     if args.step == "derivatives":
+        if profiles is not None and (run / "derivatives/inputs.json").is_file():
+            _fixed_matrix(run)
+            if comm is None or 0 == comm.Get_rank():
+                print("  Reused the verified derivative archive")
+            return 0
         _derivatives(project=project, run=run, ci=ci, settings=settings,
                      space=options["space"], comm=comm)
     else:
-        _matrices(ci=ci, survey=survey, run=run, settings=settings, options=options, comm=comm)
+        _matrices(
+            ci=ci,
+            survey=survey,
+            run=run,
+            settings=settings,
+            options=options,
+            comm=comm,
+            profiles=profiles,
+        )
     return 0

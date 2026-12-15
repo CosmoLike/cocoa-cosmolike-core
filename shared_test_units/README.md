@@ -327,6 +327,8 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [covariance_checks.py](covariance_checks.py) | Row permutations, invalid covariance sums and false FoM plateaus. |
 | [covariance_derivatives.py](covariance_derivatives.py) | Fixed CPL derivative inputs for the survey covariance checks. |
 | [covariance_fom.py](covariance_fom.py) | Covariance sensitivity measured with one fixed set of data-vector derivatives. |
+| [covariance_profiles.py](covariance_profiles.py) | Resolve matched forecast settings, verify CAMB and report advisory accuracy differences. |
+| [covariance_diagnostics.py](covariance_diagnostics.py) | Score paired fixed-truth noise and swap individual covariance components. |
 | [covariance_metrics.py](covariance_metrics.py) | How a covariance changes local parameter forecasts. |
 | [covariance_check.sh](covariance_check.sh) | The sourced stage that runs a project's covariance unit checks and collects their logs. |
 | [covariance_run.sh](covariance_run.sh) | The sourced stages that run a project's covariance forecast steps under MPI with resumable progress. |
@@ -415,6 +417,9 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_baseline_output.py](tests/test_baseline_output.py) | The baseline YAML summary and file-level failures with temporary files. |
 | [test_bias_mpi.py](tests/test_bias_mpi.py) | Bias-study MPI placement with small, deterministic model stand-ins. |
 | [test_covariance_fom.py](tests/test_covariance_fom.py) | Covariance convergence records without evaluating a cosmological model. |
+| [test_covariance_profiles.py](tests/test_covariance_profiles.py) | Profile selection, shared derivative inputs and saved forecast reports. |
+| [test_covariance_camb.py](tests/test_covariance_camb.py) | Applied CAMB controls and transfer ranges. |
+| [test_covariance_diagnostics.py](tests/test_covariance_diagnostics.py) | Paired noise and component substitutions with small covariances. |
 | [test_covariance_metrics.py](tests/test_covariance_metrics.py) | Covariance forecasts with small analytic Gaussian models. |
 | [test_ee2_threads.py](tests/test_ee2_threads.py) | Rank-sized EE2 timing labels and records without running the emulator. |
 | [test_fastpt_distribution.py](tests/test_fastpt_distribution.py) | FAST-PT MPI assembly and record ownership with synthetic sweeps. |

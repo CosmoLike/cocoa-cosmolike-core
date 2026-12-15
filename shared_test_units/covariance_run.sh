@@ -86,8 +86,14 @@
         NUMEXPR_NUM_THREADS COCOA_TEST_YAMLS; do
       LAUNCHER+=( -x "${VAR}" )
     done
-    LAUNCHER+=( --bind-to core:overload-allowed --report-bindings )
-    LAUNCHER+=( --rank-by slot --map-by "numa:pe=${2:?}" )
+    if [ "${STAGE}" = 2 ] && [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
+      # Three equal groups can span two sockets. Keep the groups disjoint.
+      LAUNCHER+=( --bind-to core --report-bindings )
+      LAUNCHER+=( --rank-by slot --map-by "slot:pe=${2:?}" )
+    else
+      LAUNCHER+=( --bind-to core:overload-allowed --report-bindings )
+      LAUNCHER+=( --rank-by slot --map-by "numa:pe=${2:?}" )
+    fi
   }
 
   covariance_step () {
@@ -96,7 +102,10 @@
     local -a LAUNCHER
     shift 4
     LOG="${RUN_DIR:?}/logs/${NAME}.log"
-    if [ "${NAME}" != worker_preflight ] && covariance_done "${NAME}"; then
+    # A different allocation requires a new binding check. Profile runs
+    # also recheck the plan and the hashes of any expensive saved work.
+    if [ "${NAME}" != worker_preflight ] && covariance_done "${NAME}" &&
+       { [ "${COVARIANCE_PROFILES:-}" != 3 ] || [ "${NAME}" = pytest ]; }; then
       printf '  [%s] %s (done)\n' "${STAGE}" "${NAME}"
       return 0
     fi
@@ -148,7 +157,7 @@
       if [ "${NAME}" = pytest ]; then
         grep -E '[0-9]+ passed' "${LOG}" | tail -n 1
       fi
-      if [ "${NAME}" = worker_preflight ]; then
+      if [ "${NAME}" = worker_preflight ] || [ "${NAME}" = matrix_preflight ]; then
         grep -E '^OpenMP checked |^skipped: no affinity API' "${LOG}" || true
       fi
       if [ "${NAME}" = compare ] || [ "${NAME}" = settings ]; then
@@ -236,7 +245,9 @@
       esac
     done
     MATRIX_RANKS="${RANKS}"
-    if [ "${MATRIX_RANKS}" -gt 4 ]; then MATRIX_RANKS=4; fi
+    if [ "${MATRIX_RANKS}" -gt "${COVARIANCE_PROFILES:-4}" ]; then
+      MATRIX_RANKS="${COVARIANCE_PROFILES:-4}"
+    fi
     MATRIX_THREADS=$((THREADS * RANKS / MATRIX_RANKS))
     PYTEST_THREADS=$((RANKS * THREADS))
     if [ "${PYTEST_THREADS}" -gt 8 ]; then PYTEST_THREADS=8; fi
@@ -307,6 +318,12 @@
 
     covariance_stage_counts
     covariance_stage 2 'production covariance ladder'
+    if [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
+      covariance_step matrix_preflight mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
+        "${SHARED}/worker_preflight.py" "${PROJECT_DIR}" \
+        --ranks "${MATRIX_RANKS}" --threads "${MATRIX_THREADS}" --directory "${RUN_DIR}" \
+        || { covariance_finish 1; return 1; }
+    fi
     covariance_step matrices mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
       "${SCRIPT}" matrices --mpi --run "${RUN_DIR}" || FINAL_STATUS=1
     if [ "${FINAL_STATUS}" != 0 ] || [ "${STOP_STAGE}" = 2 ]; then

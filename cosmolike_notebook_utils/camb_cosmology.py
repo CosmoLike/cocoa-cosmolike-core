@@ -42,6 +42,37 @@ import numpy as np
 from scipy.interpolate import interp1d
 
 
+def _camb_accuracy_values(pars):
+    """Read the applied transfer and matter settings from a CAMBparams object."""
+    return {
+        'AccuracyBoost': float(pars.Accuracy.AccuracyBoost),
+        'k_per_logint': int(pars.Transfer.k_per_logint),
+        'kmax': float(pars.Transfer.kmax),
+        'nnu': float(pars.N_eff),
+        'halofit_version': pars.NonLinearModel.halofit_version,
+        'max_eta_k': float(pars.max_eta_k),
+    }
+
+
+def _validate_explicit_camb_accuracy(
+    actual,  # values read from CAMB
+    expected,  # requested transfer and matter controls
+    source,  # parameter object checked before or after evaluation
+):
+    """Refuse a change of settings while building the transfer functions."""
+    for setting, required in expected.items():
+        observed = actual[setting]
+        if isinstance(required, str):
+            matches = observed == required
+        else:
+            matches = np.isclose(observed, required, rtol=1e-12, atol=0.0)
+        if not matches:
+            raise ValueError(
+                f"CAMB {source} {setting} = {observed!r}; explicit_accuracy "
+                f"requires {required!r}. Check the supplied CAMB settings."
+            )
+
+
 def get_camb_cosmology(
     omegam,  # total matter density parameter Omega_m
     omegab,  # baryon density parameter Omega_b
@@ -62,6 +93,7 @@ def get_camb_cosmology(
     camb_grid_reference_boost=1.0,  # CAMB boost at the supplied k sampling
     explicit_accuracy=False,  # use the supplied CAMB integration and grid settings
     pk_z_refinement=1,  # positive integer multiplying only the power-table z grid
+    accuracy_record=None,  # optional dictionary for the applied CAMB controls
 ):
     """Run CAMB once and package the cosmology for ci.set_cosmology.
 
@@ -111,6 +143,8 @@ def get_camb_cosmology(
       pk_z_refinement   = positive integer multiplying the power-table
                           redshift resolution after the global boost; other
                           grids stay unchanged.
+      accuracy_record   = optional empty dictionary. Fill it from results.Params
+                          and verify the requested controls in explicit mode.
 
     Returns:
       (log10k_interp_2D, z_interp_2D, lnPL, lnPNL, G_growth, z_growth,
@@ -157,6 +191,21 @@ def get_camb_cosmology(
         raise ValueError(
             f"pk_z_refinement = {pk_z_refinement}; choose a positive integer.",
         )
+    if accuracy_record is not None:
+        if type(accuracy_record) is not dict or accuracy_record:
+            raise ValueError(
+                "accuracy_record must be a fresh empty dict; pass {} to "
+                "record the CAMB settings from results.Params."
+            )
+        if explicit_accuracy:
+            expected_settings = {
+                "AccuracyBoost": CAMBAccuracyBoost,
+                "k_per_logint": k_per_logint,
+                "kmax": kmax,
+                "nnu": 3.046,
+                "halofit_version": halofit_version,
+                "max_eta_k": max(400.0, 18000.0 * lens_potential_accuracy),
+            }
     # camb is imported at the first call, not at module top: the
     # package __init__ imports this module, so a top-level import would
     # make every import of cosmolike_notebook_utils (plots and
@@ -337,7 +386,24 @@ def get_camb_cosmology(
         silent=True,
     );
 
+    if accuracy_record is not None and explicit_accuracy:
+        _validate_explicit_camb_accuracy(
+            actual=_camb_accuracy_values(pars),
+            expected=expected_settings,
+            source="parameters",
+        )
+
     results = camb.get_results(pars)
+
+    if accuracy_record is not None:
+        resolved_settings = _camb_accuracy_values(results.Params)
+        if explicit_accuracy:
+            _validate_explicit_camb_accuracy(
+                actual=resolved_settings,
+                expected=expected_settings,
+                source="results.Params",
+            )
+        accuracy_record.update(resolved_settings)
 
     # hubble_units=False and k_hunit=False: the interpolators take k
     # in 1/Mpc and return P in Mpc^3; the h conversions happen when

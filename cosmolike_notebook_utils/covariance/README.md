@@ -391,9 +391,23 @@ both kinds are supported, as in the
 [C guide](../../cosmolike/covariances/README.md#operators). Raising
 the global boost leaves the selected rule unchanged: integration order
 and interpolation refinement are independent controls.
-The same choice controls radial, halo-mass and relative-angle integrals,
+By default the same choice controls radial, halo-mass and relative-angle integrals,
 angular-bin averages, and selected-cluster profile responses. Wide angular
 bins are split into panels to resolve their high-multipole oscillations.
+
+For galaxy and shear covariance, two optional keys inherit the global
+level when omitted. Both take an integer from 0 through 7.
+
+- `integration_accuracy_limber` sets the [shared radial rule](../../cosmolike/covariances/README.md#shared_quadrature)
+  of the Gaussian spectra, including the low-multipole recomputation.
+- `integration_accuracy_halo` sets the SSC and cNG radial projection,
+  halo mass, low-mass tail and tree-angle rules. The SSC normalization
+  uses the halo snapshot, so Gaussian refinement cannot change it.
+
+Neither key changes measured angular bins, angular-bin quadrature,
+the FFTLog distance grid or shared core tables. Joint cluster forecasts
+require the global rule and reject these two overrides.
+
 Low-level tests may also use the stored 64-node rule, and the smooth
 low-mass Wynn tail has its own 32-4096 ladder; sizes outside these
 ladders are rejected. Compare, for example,

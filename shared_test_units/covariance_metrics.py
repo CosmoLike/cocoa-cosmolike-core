@@ -12,6 +12,7 @@ Fisher drivers. They evaluate no physical model and write no files.
 """
 
 import numpy as np
+from scipy.linalg import solve_triangular
 
 from cosmolike_notebook_utils import fisher as fisher_helpers
 
@@ -52,6 +53,38 @@ def _positive_covariance(matrix, label):
     except np.linalg.LinAlgError as error:
         raise ValueError(f"{label} is not positive definite.") from error
     return np.array(values, copy=True)
+
+
+def _parameter_covariance(
+    fisher,  # full information including the Gaussian prior precision
+    names,  # column labels in derivative order
+):
+    """Compute the marginalized covariance as a symmetric matrix product.
+
+    With D the diagonal matrix of Fisher scales, write F = D L L^T D.
+    Solving L Y = D^-1 gives F^-1 = Y^T Y. Each covariance of a parameter
+    pair is then a single inner product. Solving separately for the two
+    entries can give different roundoff errors for correlated parameters.
+
+    Arguments:
+      fisher = square information matrix in the original parameter units.
+      names  = ordered parameter names.
+    Returns:
+      Parameter covariance in the same order.
+    Raises:
+      ValueError for asymmetric or unresolved Fisher information.
+    """
+    _, normalized, scales = fisher_helpers.resolved_fisher(
+        fisher=fisher,
+        names=names,
+    )
+    lower = np.linalg.cholesky(normalized)
+    factor = solve_triangular(
+        a=lower,
+        b=np.diag(1.0 / scales),
+        lower=True,
+    )
+    return factor.T @ factor
 
 
 def _plane(parameter_covariance, first, second, label):
@@ -182,7 +215,7 @@ def forecast_metrics(
         covariance=active_covariance,
         priors=priors,
     )
-    parameter_covariance = fisher_helpers.parameter_covariance(
+    parameter_covariance = _parameter_covariance(
         fisher=information,
         names=ordered_names,
     )
@@ -233,7 +266,7 @@ def forecast_metrics(
                 kept.append(index)
         fixed_names = [ordered_names[index] for index in kept]
         fixed_information = information[np.ix_(kept, kept)]
-        fixed_covariance = fisher_helpers.parameter_covariance(
+        fixed_covariance = _parameter_covariance(
             fisher=fixed_information,
             names=fixed_names,
         )

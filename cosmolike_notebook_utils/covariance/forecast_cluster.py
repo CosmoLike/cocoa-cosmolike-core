@@ -378,6 +378,10 @@ def compute_forecast(
     """
     # --- 0. Resolved settings, model limits and input checks ---
 
+    for name in ("integration_accuracy_limber", "integration_accuracy_halo"):
+        if name in settings:
+            raise ValueError(f"cluster forecast does not support {name}")
+
     # resolved is a shallow copy of settings plus derived values in the
     # units the C code reads (sr, rad); it is returned and saved with the
     # result. (pi/180)^2 converts deg^2 to sr.

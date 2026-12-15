@@ -596,6 +596,8 @@ def _survey_covariance(
                     mask_ell_max = signal and footprint multipole cutoffs;
                     ng_ell = supplied samples uniform in ln(ell+1/2); a_edges,
                     radial_nquad = scale-factor panels and GL nodes/panel;
+                    limber_nquad = Gaussian radial nodes per panel when
+                    supplied, otherwise radial_nquad;
                     nwindow = uniform-a samples for cumulative lensing
                     efficiencies; angle_nquad = GL nodes within each observed
                     angular bin; lnm_edges, halo_mass_nquad = ln(M/[Msun/h])
@@ -775,12 +777,14 @@ def _survey_covariance(
     # in the core). The C code adds the Limber one-loop terms to every
     # spectrum with a lens field; the SSC snapshot above keeps linear bias.
     oneloop = has_oneloop_bias(settings)
-    if "none" != model["ia"] or rsd or oneloop:
+    gaussian_nquad = settings.get("limber_nquad", settings["radial_nquad"])
+    if ("none" != model["ia"] or rsd or oneloop
+            or gaussian_nquad != settings["radial_nquad"]):
         snapshot = limber_spectra(
             interface=interface,
             ell=ell,
             a_edges=settings["a_edges"],
-            nquad=settings["radial_nquad"],
+            nquad=gaussian_nquad,
             nwindow=settings["nwindow"],
             include_ia="none" != model["ia"],
             include_rsd=rsd,
@@ -802,7 +806,7 @@ def _survey_covariance(
         low = interface.covariance_spectra(
             ell=ell[selected],
             a_edges=np.ascontiguousarray(settings["a_edges"]),
-            nquad=settings["radial_nquad"],
+            nquad=gaussian_nquad,
             nwindow=settings["nwindow"],
             include_ia="none" != model["ia"],
             include_rsd=rsd,

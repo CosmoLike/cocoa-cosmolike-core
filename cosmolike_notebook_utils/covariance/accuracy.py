@@ -13,6 +13,9 @@ import numpy as np
 import yaml
 
 
+_UNSET = object()
+
+
 def covariance_accuracy(
     accuracy_boost=1,  # 1, 2, 4 or 8; refines tables and multipole cutoffs
     *,
@@ -25,6 +28,8 @@ def covariance_accuracy(
     core_accuracyboost=1,  # multiplies the shared core reader table boost
     power_accuracyboost=8,  # subdivisions of each CAMB log-k interval
     integration_accuracy=0,  # independent quadrature level, 0 through 7
+    integration_accuracy_limber=_UNSET,  # optional Gaussian all-pairs radial level
+    integration_accuracy_halo=_UNSET,  # optional halo mass, tree and radial level
     nonlimber_lmax=1000,  # base gg/gs correction cutoff, multiplied by the global boost
     nonlimber_accuracyboost=1,  # 1, 2, 4 or 8
 ):
@@ -63,6 +68,12 @@ def covariance_accuracy(
                                over each physical panel, generating nodes when a
                                stored rule is unavailable. accuracy_boost never
                                changes these rules.
+        integration_accuracy_limber = optional level for the common Gaussian
+            radial rule, including the matched Limber subtraction.
+        integration_accuracy_halo = optional level for SSC and cNG radial
+            shells, mass integrals, Wynn tail and tree-angle panels.
+            Each omitted level inherits integration_accuracy. Both overrides
+            leave the angular-bin rule and shared core level unchanged.
 
     Internal table boosts are positive integers multiplying the public boost.
     integration_accuracy=0 must already resolve the integrals. Angular
@@ -79,10 +90,9 @@ def covariance_accuracy(
         cutoffs); ng_ell (float array of table multipoles, from 2 through
         the first node at or above ell_max*boost); nwindow and
         nonlimber_nchi (sample counts); response_step (half-width in ln k);
-        core_accuracyboost and power_refinement (table factors). Quadrature
-        entries ignore the boost: integration_accuracy, tree_npanel and one
-        node count shared by radial_nquad, angle_nquad, halo_mass_nquad and
-        tree_nquad. No data-vector or physical survey settings change.
+        core_accuracyboost and power_refinement (table factors). The halo
+        projection uses radial_nquad. With either override, limber_nquad
+        holds the Gaussian order. Otherwise both use radial_nquad.
     Raises:
         ValueError for accuracy_boost or nonlimber_accuracyboost outside
         1, 2, 4, 8, another factor or count that is not a positive integer,
@@ -176,6 +186,17 @@ def covariance_accuracy(
     ):
         raise ValueError("integration_accuracy must be an integer from 0 to 7")
 
+    for name, level in (
+        ("integration_accuracy_limber", integration_accuracy_limber),
+        ("integration_accuracy_halo", integration_accuracy_halo),
+    ):
+        if level is _UNSET:
+            continue
+        if (isinstance(level, (bool, np.bool_))
+                or not isinstance(level, (int, np.integer))
+                or level not in range(8)):
+            raise ValueError(f"{name} must be an integer from 0 to 7")
+
     for name, value in (
         ("ell_max", ell_max),
         ("mask_ell_max", mask_ell_max),
@@ -219,6 +240,10 @@ def covariance_accuracy(
             "integration_accuracy": int(integration_accuracy),
         },
     )
+    if integration_accuracy_limber is not _UNSET:
+        parameters["integration_accuracy_limber"] = int(integration_accuracy_limber)
+    if integration_accuracy_halo is not _UNSET:
+        parameters["integration_accuracy_halo"] = int(integration_accuracy_halo)
     # With twenty graded tree-angle panels, the panel next to theta=pi has
     # width pi/2^19 (about 6e-6 rad); each integration level adds one panel
     # and halves that width. The window and non-Limber sample counts are
@@ -232,7 +257,10 @@ def covariance_accuracy(
         "mask_ell_max": int(mask_ell_max*boost),
         "ng_ell": ng_ell,
         "nwindow": int(16384*window_accuracyboost*boost+1),
-        "tree_npanel": 20+int(integration_accuracy),
+        "tree_npanel": 20+int(
+            integration_accuracy if integration_accuracy_halo is _UNSET
+            else integration_accuracy_halo
+        ),
         "response_step": response_step/boost,
         "core_accuracyboost": int(core_accuracyboost*boost),
         "power_refinement": int(power_accuracyboost*boost),
@@ -241,7 +269,7 @@ def covariance_accuracy(
     # Resolve the integration ladder once, before calling any C kernel.
     # Select quadrature independently of interpolation refinement so each
     # source of numerical error can be checked without changing the other.
-    nodes = (
+    ladder = (
         96,
         128,
         256,
@@ -250,14 +278,24 @@ def covariance_accuracy(
         2048,
         4096,
         8192,
-    )[integration_accuracy]
-    for name in (
-        "radial_nquad",
-        "angle_nquad",
-        "halo_mass_nquad",
-        "tree_nquad",
-    ):
-        result[name] = nodes
+    )
+    nodes = ladder[integration_accuracy]
+    halo_level = (integration_accuracy if integration_accuracy_halo is _UNSET
+                  else integration_accuracy_halo)
+    halo_nodes = ladder[halo_level]
+    result["radial_nquad"] = halo_nodes
+    result["angle_nquad"] = nodes
+    result["halo_mass_nquad"] = halo_nodes
+    result["tree_nquad"] = halo_nodes
+    if integration_accuracy_halo is not _UNSET:
+        result["integration_accuracy_halo"] = int(integration_accuracy_halo)
+    if (integration_accuracy_limber is not _UNSET
+            or integration_accuracy_halo is not _UNSET):
+        limber_level = (integration_accuracy if integration_accuracy_limber is _UNSET
+                        else integration_accuracy_limber)
+        result["limber_nquad"] = ladder[limber_level]
+    if integration_accuracy_limber is not _UNSET:
+        result["integration_accuracy_limber"] = int(integration_accuracy_limber)
     return result
 
 

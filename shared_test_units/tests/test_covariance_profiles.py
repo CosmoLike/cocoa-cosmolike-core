@@ -1,0 +1,214 @@
+"""Exercise profile settings, forecast comparison and saved matrix checks together."""
+
+import json
+
+import numpy as np
+import pytest
+
+from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
+from shared_test_units import covariance_fom as driver
+from shared_test_units import covariance_profiles as profiles
+from shared_test_units.tests.test_covariance_fom import (
+    COORDINATE,
+    JACOBIAN,
+    MIXING,
+    NAMES,
+    ROWS,
+)
+
+
+def _inputs():
+    """Return three test configurations with different grids and transfer ranges."""
+    base = covariance_accuracy(ell_max=1000)
+    base["cosmology"] = {"halofit_version": "mead2020", "mnu": 0.0}
+    base["gaussian"] = {"ia": "none", "nonlimber": True}
+    specifications = {}
+    for index, name in enumerate(profiles.NAMES):
+        specifications[name] = {
+            "lmax": 800 + index * 500,
+            "lmax_nonlimber": 100 + index * 20,
+            "integration_accuracy_limber": 1 + index,
+            "accuracyboost": 1 + index,
+            "radial_boost": 2**index,
+            "AccuracyBoost": 1.05 + index * 0.5,
+            "k_per_logint": 10 + index * 20,
+            "effective_kmax": 10 + index * 30,
+        }
+    return base, specifications
+
+
+def test_profile_grids():
+    """Changing the final cutoff must preserve the original non-Gaussian grid."""
+    base, specifications = _inputs()
+    for name, spec in specifications.items():
+        trial = profiles.resolve(original=base, profile=spec)
+        grid = trial["ng_ell"]
+        n = min(len(grid), len(base["ng_ell"]))
+        np.testing.assert_array_equal(grid[:n], base["ng_ell"][:n])
+        assert grid[-2] < spec["lmax"] <= grid[-1], name
+        assert spec["lmax_nonlimber"] - 1 == trial["nonlimber_lmax"]
+        assert 4096 * spec["radial_boost"] + 1 == trial["nonlimber_nchi"]
+        assert base["radial_nquad"] == trial["radial_nquad"]
+        assert trial["cosmology"]["explicit_accuracy"]
+        assert trial["cosmology"]["kmax"] == spec["effective_kmax"]
+    assert "explicit_accuracy" not in base["cosmology"]
+
+
+def test_same_path_changed_mask(tmp_path):
+    """An in-place change to a scale cut invalidates the old derivative plan."""
+    dataset = tmp_path / "survey.dataset"
+    fields = (
+        "data_file",
+        "cov_file",
+        "mask_file",
+        "nz_source_file",
+        "nz_lens_file",
+    )
+    lines = []
+    for field in fields:
+        lines.append(f"{field} = {field}.txt")
+        (tmp_path / (field + ".txt")).write_text("0 1\n1 1\n")
+    dataset.write_text("\n".join(lines) + "\n")
+    before = driver._dataset_hashes(dataset)
+    (tmp_path / "mask_file.txt").write_text("0 1\n1 0\n")
+    after = driver._dataset_hashes(dataset)
+    assert before["dataset"] == after["dataset"]
+    assert before["mask_file"] != after["mask_file"]
+
+
+def _archives(run):
+    """Write three unequal four-row covariances with one shared derivative archive."""
+    base, specifications = _inputs()
+    matrices = run / "matrices"
+    derivatives = run / "derivatives"
+    matrices.mkdir()
+    derivatives.mkdir()
+    definitions = {}
+    for name, spec in specifications.items():
+        trial = profiles.resolve(original=base, profile=spec)
+        definitions[name] = profiles.controls(settings=trial)
+    plan = run / "plan.json"
+    driver._save(plan, {"profiles": specifications, "trials": definitions})
+    archive = derivatives / "fisher.npz"
+    np.savez(
+        file=archive,
+        rows=np.arange(4),
+        names=NAMES,
+        derivatives=JACOBIAN,
+        gaussian_width=np.full(4, np.nan),
+    )
+    ids = {
+        "derivatives": driver._hash(archive),
+        "plan": driver._hash(plan),
+    }
+    layout = {
+        "size": 4,
+        "space": "real",
+        "native_rows": [0, 1, 2, 3],
+        "covariance_rows": [3, 0, 2, 1],
+        "observables": ROWS.tolist(),
+        "coordinate": COORDINATE.tolist(),
+    }
+    driver._save(
+        derivatives / "inputs.json",
+        {"run": ids["plan"], "sha256": ids["derivatives"], "layout": layout},
+    )
+    for i, name in enumerate(profiles.NAMES):
+        actual = json.loads(json.dumps(definitions[name]))
+        spec = specifications[name]
+        actual["cosmology"]["accuracy_record"] = {
+            "AccuracyBoost": spec["AccuracyBoost"],
+            "k_per_logint": spec["k_per_logint"],
+            "kmax": spec["effective_kmax"],
+            "nnu": 3.046,
+            "halofit_version": "mead2020",
+            "max_eta_k": 18000.0,
+        }
+        total = (1 + i) * (MIXING @ MIXING.T)
+        path = matrices / (name + ".npz")
+        np.savez(
+            file=path,
+            gaussian=0.75 * total,
+            ssc=0.125 * total,
+            cng=0.125 * total,
+            total=total,
+            rows=ROWS,
+            coordinate=COORDINATE,
+            settings_json=json.dumps(actual),
+        )
+        receipt = dict(ids)
+        receipt.update(
+            trial=definitions[name],
+            seconds=3.0,
+            setup_s=1.0,
+            matrix_s=2.0,
+            sha256=driver._hash(path),
+        )
+        driver._save(path.with_suffix(".json"), receipt)
+    return specifications
+
+
+def test_advisory_report(tmp_path):
+    """A large change must be reported without selecting a profile or failing."""
+    specs = _archives(tmp_path)
+    assert 0 == driver.compare(run=tmp_path, profiles=specs)
+    record = json.loads((tmp_path / "convergence.json").read_text())
+    assert record["advisory"] and "selected" not in record
+    assert 3 == len(record["comparisons"])
+    assert 1 < record["comparisons"]["mcmc__postprocessing"]["largest_percent"]
+    assert 10000 == record["diagnostics"]["n_mocks"]
+    assert 6 == len(record["diagnostics"]["swaps"])
+    assert 4 == len((tmp_path / "convergence.tsv").read_text().splitlines())
+    assert "postprocessing" in (tmp_path / "convergence.md").read_text()
+
+
+def test_stale_profile_and_camb(tmp_path):
+    """Reject changed grids and CAMB drift even with an updated archive hash."""
+    specs = _archives(tmp_path)
+    with pytest.raises(ValueError, match="profiles differ"):
+        driver.compare(run=tmp_path, profiles={})
+    path = tmp_path / "matrices/mcmc.npz"
+    with np.load(path, allow_pickle=False) as data:
+        arrays = dict(data)
+    actual = json.loads(str(arrays["settings_json"]))
+    actual["cosmology"]["accuracy_record"]["kmax"] *= 4
+    arrays["settings_json"] = json.dumps(actual)
+    np.savez(file=path, **arrays)
+    receipt = json.loads(path.with_suffix(".json").read_text())
+    receipt["sha256"] = driver._hash(path)
+    driver._save(path.with_suffix(".json"), receipt)
+    with pytest.raises(ValueError, match="CAMB kmax"):
+        driver.compare(run=tmp_path, profiles=specs)
+
+
+def test_correlated_columns_produce_a_symmetric_marginal_plane():
+    """Two nearly dependent directions still have a resolved forecast.
+
+    The last two columns are a sum and difference of the first two, with
+    a small independent contribution in different rows. Compare the
+    resulting marginal covariance to an independent QR factorization.
+    """
+    from shared_test_units.covariance_metrics import forecast_metrics
+
+    jacobian = np.array([
+        [0., 6., 6., -6.],
+        [6., -1., 5.125, 7.],
+        [2., -1., 1., 3.125],
+        [-5., 1., -4., -6.],
+        [-5., -7., -12., 2.],
+        [7., 6., 13., 1.],
+    ])
+    result = forecast_metrics(
+        total=np.eye(6),
+        rows=np.arange(6),
+        derivatives=jacobian,
+        names=NAMES,
+        gaussian_width=np.full(4, np.nan),
+    )
+    _, triangular = np.linalg.qr(jacobian)
+    inverse = np.linalg.solve(triangular, np.eye(4))
+    transform = np.array([[1., 0.], [-1., 1.]])
+    dark = transform @ inverse[2:]
+    actual = np.asarray(result["marginal"]["w0_wa"])
+    np.testing.assert_array_equal(actual, actual.T)
+    np.testing.assert_allclose(actual, dark @ dark.T, rtol=1.e-9)
