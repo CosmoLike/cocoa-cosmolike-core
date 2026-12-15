@@ -25,6 +25,7 @@ import os
 import re
 import unittest
 
+from .worker_process import run_worker
 from .baseline_yamls import run_tests_dir, stable_path, tests_output, tests_path
 
 from .projection_suites import (
@@ -4359,7 +4360,6 @@ def nonlimber_endpoint_suite(
 
         def test_invalid_endpoints(self):
             """Reject values below four, NaN and either infinity before prediction."""
-            import subprocess
             import sys
 
             ci = _interface(u)
@@ -4391,7 +4391,7 @@ def nonlimber_endpoint_suite(
                         module,
                         value,
                     ]
-                    result = subprocess.run(
+                    result = run_worker(
                         args=command,
                         capture_output=True,
                         text=True,

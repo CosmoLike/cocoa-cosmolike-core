@@ -58,10 +58,11 @@
     local -a LAUNCHER
     shift 4
     LOG="${RUN_DIR:?}/logs/${NAME}.log"
-    if covariance_done "${NAME}"; then
+    if [ "${NAME}" != worker_preflight ] && covariance_done "${NAME}"; then
       printf '  [%s] %s (done)\n' "${STAGE}" "${NAME}"
       return 0
     fi
+    set -- "${SHARED:?}/rank_entry.py" "$@"
     printf '  [%s] %s ...\n' "${STAGE}" "${NAME}"
     {
       printf 'MPI ranks %s, OpenMP threads %s\n' "${N_RANKS}" "${N_THREADS}"
@@ -109,6 +110,9 @@
       if [ "${NAME}" = pytest ]; then
         grep -E '[0-9]+ passed' "${LOG}" | tail -n 1
       fi
+      if [ "${NAME}" = worker_preflight ]; then
+        grep -E '^OpenMP checked |^skipped: no affinity API' "${LOG}" || true
+      fi
       if [ "${NAME}" = compare ] || [ "${NAME}" = settings ]; then
         grep -E '^  [^[:space:]]|^  +[0-9]' "${LOG}" || true
       fi
@@ -150,6 +154,7 @@
 
   covariance_main () {
     local PROJECT_DIR="${COVARIANCE_PROJECT:?}"
+    local SHARED="${ROOTDIR:?}/external_modules/code/cosmolike_core/shared_test_units"
     local TESTS_DIR="${PROJECT_DIR}/tests"
     local SCRIPT="${TESTS_DIR}/covariance/check_accuracy.py"
     local OUTPUT_ROOT="${PROJECT_DIR}/chains/covariance_tests"
@@ -237,6 +242,10 @@
     printf 'Run folder: %s\n' "$(covariance_path "${RUN_DIR}")"
 
     covariance_stage 0 'configuration and covariance tests'
+    covariance_step worker_preflight mpi "${RANKS}" "${THREADS}" \
+      "${SHARED}/worker_preflight.py" "${PROJECT_DIR}" \
+      --ranks "${RANKS}" --threads "${THREADS}" --directory "${RUN_DIR}" \
+      || { covariance_finish 1; return 1; }
     covariance_step settings direct 1 "${PYTEST_THREADS}" \
       "${SCRIPT}" check --run "${RUN_DIR}" || FINAL_STATUS=1
     if [ "${FINAL_STATUS}" = 0 ]; then

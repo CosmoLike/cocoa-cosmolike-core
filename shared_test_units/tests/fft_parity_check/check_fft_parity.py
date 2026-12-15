@@ -87,10 +87,14 @@ this script and is removed before the script returns, pass or fail.
 
 import bisect
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units import worker_process
 
 # The exhaustive request range of stage 4. Probing every request up to
 # 100000 covers all 1040 parity-trap requests below that bound (the three
@@ -374,7 +378,7 @@ def build_probe(
         "-lfftw3",
         "-lm",
     ]
-    build = subprocess.run(
+    build = worker_process.run_worker(
         command,
         capture_output=True,
         text=True,
@@ -441,7 +445,7 @@ def build_kernel_probe(
         "-lfftw3",
         "-lm",
     ]
-    build = subprocess.run(
+    build = worker_process.run_worker(
         command,
         capture_output=True,
         text=True,
@@ -483,7 +487,7 @@ def run_kernel_probe(
     """
     child_env = dict(os.environ)
     child_env["OMP_NUM_THREADS"] = str(omp_threads)
-    probe = subprocess.run(
+    probe = worker_process.run_worker(
         [executable, str(size)],
         capture_output=True,
         text=True,
@@ -788,7 +792,7 @@ def check_exhaustive_range(
     Raises:
       AssertionError naming the first disagreeing request.
     """
-    probe = subprocess.run(
+    probe = worker_process.run_worker(
         [
             executable,
             "range",
@@ -849,7 +853,7 @@ def check_named_cases(
     arguments = [executable, "cases"]
     for request in NAMED_CASES:
         arguments.append(str(request))
-    probe = subprocess.run(
+    probe = worker_process.run_worker(
         arguments,
         capture_output=True,
         text=True,
@@ -912,7 +916,7 @@ def check_int_boundary(
     arguments = [executable, "cases"]
     for request in requests:
         arguments.append(str(request))
-    probe = subprocess.run(
+    probe = worker_process.run_worker(
         arguments,
         capture_output=True,
         text=True,
@@ -991,7 +995,7 @@ def check_refusals(
         ("evenone", exhaustion_request),
     )
     for mode, request in refusals:
-        child = subprocess.run(
+        child = worker_process.run_worker(
             [
                 executable,
                 mode,

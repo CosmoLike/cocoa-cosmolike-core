@@ -7,8 +7,10 @@ nor equivalence of factorized growth and an evolving linear spectrum.
 """
 
 from pathlib import Path
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units.worker_process import run_worker
 
 import numpy as np
 import pytest
@@ -677,7 +679,7 @@ def refusal_case(name):
 )
 def test_refusal(name):
     """Invalid or stale snapshot inputs stop before a covariance is returned."""
-    result = subprocess.run(
+    result = run_worker(
         args=[
             sys.executable,
             str(Path(__file__).resolve()),

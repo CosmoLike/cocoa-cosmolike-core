@@ -27,6 +27,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units import worker_process
+
 
 def file_hash(path):
     """Return the SHA-256 of a file, reading at most one MiB at a time.
@@ -298,7 +301,7 @@ def main():
             str(threads),
         ]
         with (output / f"worker_{worker:02d}.log").open("w") as stream:
-            subprocess.run(
+            worker_process.run_worker(
                 args=command,
                 cwd=cocoa,
                 env=environment,

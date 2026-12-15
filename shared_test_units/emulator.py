@@ -3548,7 +3548,7 @@ def _comparison_provenance(
       (provenance, receipt_text): compared and record-only text.
     """
     import io
-    import subprocess
+    from .worker_process import run_worker
     import sys
     from pathlib import Path
 
@@ -3624,7 +3624,7 @@ def _comparison_provenance(
             code_dir,
             data_dir,
         ):
-            result = subprocess.run(
+            result = run_worker(
                 [
                     "git",
                     "-C",

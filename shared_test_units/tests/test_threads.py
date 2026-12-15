@@ -2,10 +2,10 @@
 
 import os
 from pathlib import Path
-import subprocess
 import sys
 import unittest
 
+from shared_test_units.worker_process import RANK_CPUS, run_worker
 
 # Construct the public project object without loading an interface or data.
 CONSTRUCT = """
@@ -40,7 +40,7 @@ class TestValidationThreads(unittest.TestCase):
             environment["OMP_NUM_THREADS"] = value
         core = Path(__file__).resolve().parents[2]
         environment["PYTHONPATH"] = str(core)
-        return subprocess.run(
+        return run_worker(
             args=[
                 sys.executable,
                 "-B",
@@ -54,7 +54,7 @@ class TestValidationThreads(unittest.TestCase):
         )
 
     def test_default_and_override(self):
-        """Use four by default and honor an explicit six-thread run."""
+        """Honor explicit teams that fit the rank and refuse oversized ones."""
         program = CONSTRUCT + """
 import os
 from shared_test_units import REQUIRED_OMP_THREADS, assert_omp_threads
@@ -64,9 +64,13 @@ construct()
 assert_omp_threads()
 print(REQUIRED_OMP_THREADS)
 """
-        for value, expected in [(None, "4"), ("6", "6")]:
+        for value, expected in [(None, "4"), ("2", "2"), ("6", "6")]:
             with self.subTest(value=value):
                 result = self.run_python(value=value, program=program)
+                if value is not None and RANK_CPUS is not None and int(value) > len(RANK_CPUS):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("the rank has only CPUs", result.stderr)
+                    continue
                 self.assertEqual(
                     result.returncode,
                     0,

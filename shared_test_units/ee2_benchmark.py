@@ -9,10 +9,11 @@ import platform
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter, process_time
+
+from .worker_process import RANK_CPUS, run_worker
 
 import numpy as np
-
 from .common import EE2_ORIGINAL_COMMIT, EE2_ORIGINAL_SHIM, build_original_ee2
 from .projection_suites import _interface, _masked_vector_fn
 
@@ -27,6 +28,81 @@ PARAMETERS = {
     "w": "w",
     "wa": "wa",
 }
+
+
+def timing_capacity(
+    cpus,  # initial rank mask, or None without the Linux affinity API
+    topology=Path("/sys/devices/system/cpu"),  # Linux CPU topology
+    environment=None,  # explicit OpenMP settings for a topology check
+):
+    """Count CPU places for the benchmark without dropping siblings from the mask.
+
+    With OMP_PLACES=cores, two hardware threads of the same core form
+    one place. If sysfs is hidden, the driver still supplies the rank's
+    thread limit. Each worker also checks its runtime's actual places.
+    """
+    if environment is None:
+        environment = os.environ
+    if cpus is None:
+        capacity = os.cpu_count() or 1
+    else:
+        capacity = len(cpus)
+    limit = environment.get("OMP_THREAD_LIMIT", "")
+    if limit.isdecimal():
+        capacity = min(capacity, int(limit))
+    if cpus is not None and "cores" == environment.get("OMP_PLACES", "").lower():
+        siblings = set()
+        for cpu in cpus:
+            path = topology / f"cpu{cpu}" / "topology/thread_siblings_list"
+            try:
+                siblings.add(path.read_text().strip())
+            except (FileNotFoundError, PermissionError):
+                return capacity
+        capacity = min(capacity, len(siblings))
+    return capacity
+
+
+def timing_thread_counts(capacity):
+    """Choose the usual EE2 thread counts without exceeding this rank's CPUs.
+
+    Arguments:
+      capacity = positive number of CPUs available to the rank.
+
+    Returns:
+      Tuple of distinct OpenMP thread counts in increasing order.
+
+    Raises:
+      ValueError when no CPU capacity was measured.
+    """
+    if capacity is None or 1 > capacity:
+        raise ValueError(
+            f"EE2 timing needs at least one available CPU; measured {capacity}."
+        )
+    counts = []
+    for count in (1, min(4, capacity), min(8, capacity)):
+        if count not in counts:
+            counts.append(count)
+    return tuple(counts)
+
+
+def timing_tags(timings):
+    """Order the original and measured Cocoa timing records by thread count.
+
+    Arguments:
+      timings = mapping of timing tags to records with omp_max_threads.
+
+    Returns:
+      Tuple of tags with original first and Cocoa counts ascending.
+    """
+    cocoa = []
+    for tag, record in timings.items():
+        if tag.startswith("cocoa"):
+            cocoa.append((record["omp_max_threads"], tag))
+    cocoa.sort()
+    ordered = ["original"]
+    for _, tag in cocoa:
+        ordered.append(tag)
+    return tuple(ordered)
 
 
 def capture_point(
@@ -66,6 +142,7 @@ def time_boost(
     tag,  # timing label identifying the implementation and OpenMP setting
     threads,  # configured OpenMP maximum; upstream is serial
     expected_site,  # directory that must contain the imported extension
+    entry_cpus,  # Linux worker CPU mask captured before native imports
 ):
     """Measure ten changed cosmologies after warming the public production boost API."""
     from threadpoolctl import threadpool_info
@@ -75,8 +152,17 @@ def time_boost(
         raise RuntimeError(f"Wrong EE2 binary for {tag}: {binary}")
     installed = tag != "original"
     maximum = None
+    available_places = None
     if installed:
         runtime = ctypes.CDLL(str(binary))
+        get_places = getattr(runtime, "omp_get_num_places", None)
+        if get_places is not None:
+            available_places = get_places()
+            if 0 < available_places < threads:
+                raise RuntimeError(
+                    f"EE2 {tag} requests {threads} threads but the bound worker "
+                    f"has {available_places} OpenMP places; reduce the thread count."
+                )
         runtime.omp_set_num_threads(threads)
         maximum = runtime.omp_get_max_threads()
         if (
@@ -96,11 +182,14 @@ def time_boost(
     # Warm on the last point, then time every distinct cosmology once in order.
     module.get_boost2(points[-1], z, emulator, k)
     seconds = []
+    cpu_seconds = []
     boosts = []
     for point in points:
+        cpu_start = process_time()
         start = perf_counter()
         nodes, boost = module.get_boost2(point, z, emulator, k)
         seconds.append(perf_counter() - start)
+        cpu_seconds.append(process_time() - cpu_start)
         np.testing.assert_array_equal(k, nodes)
         boost = np.asarray(boost)
         if (
@@ -115,8 +204,13 @@ def time_boost(
         "implementation": "Cocoa" if installed else "upstream serial",
         "omp_max_threads": maximum,
         "blas_threads": blas,
+        "entry_cpus": entry_cpus,
+        "omp_available_places": available_places,
         "seconds": seconds,
+        "cpu_seconds": cpu_seconds,
+        "cpu_per_wall": sum(cpu_seconds) / sum(seconds),
         "mean_seconds": float(np.mean(seconds)),
+        "mean_cpu_seconds": float(np.mean(cpu_seconds)),
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "binary": binary.name,
         "training_sha256": hashlib.sha256(
@@ -184,12 +278,12 @@ def compare(u, output):
         installed_site = Path(os.environ["ROOTDIR"]) / ".local"
         timings = {}
         reference_boost = None
-        for tag, threads in (
-            ("cocoa1", 1),
-            ("cocoa4", 4),
-            ("cocoa8", 8),
-            ("original", 1),
-        ):
+        capacity = timing_capacity(cpus=RANK_CPUS)
+        requested = []
+        for count in timing_thread_counts(capacity):
+            requested.append((f"cocoa{count}", count))
+        requested.append(("original", 1))
+        for tag, threads in requested:
             env = dict(os.environ)
             shared_root = str(Path(__file__).resolve().parent.parent)
             env["PYTHONPATH"] = shared_root + os.pathsep + env.get("PYTHONPATH", "")
@@ -207,12 +301,21 @@ def compare(u, output):
                 shim, site = EE2_ORIGINAL_SHIM, original_site
                 env["PYTHONPATH"] = site + os.pathsep + env.get("PYTHONPATH", "")
             code = (
-                "import euclidemu2\n" + shim +
-                "\nfrom shared_test_units.ee2_benchmark import time_boost\n"
-                f"time_boost(euclidemu2, {str(work)!r}, {tag!r}, {threads}, {site!r})"
+                "import os\n"
+                "entry_cpus = (sorted(os.sched_getaffinity(0)) "
+                "if hasattr(os, 'sched_getaffinity') else None)\n"
+                "from shared_test_units.ee2_benchmark import time_boost\n"
+                "import euclidemu2\n" + shim + "\n"
+                f"time_boost(euclidemu2, {str(work)!r}, {tag!r}, "
+                f"{threads}, {site!r}, entry_cpus)"
             )
-            subprocess.run([sys.executable, "-c", code], env=env, check=True)
+            run_worker([sys.executable, "-c", code], env=env, check=True)
             timings[tag] = json.loads((work / f"{tag}.json").read_text())
+            if RANK_CPUS is not None and timings[tag]["entry_cpus"] != sorted(RANK_CPUS):
+                raise RuntimeError(
+                    f"EE2 {tag} worker CPU mask {timings[tag]['entry_cpus']} differs "
+                    f"from rank mask {sorted(RANK_CPUS)}; check worker affinity."
+                )
             if timings[tag]["training_sha256"] != training_sha:
                 raise ValueError(f"Training data differ for {tag}.")
             boost = np.load(work / f"{tag}_boost.npy")
@@ -289,7 +392,7 @@ def report_measurements(
               f"vector Δχ² {distances[index]:.4g}, "
               f"printed vector Δχ² {printed[index]:.4g}", flush=True)
     upstream = timings["original"]["mean_seconds"]
-    for tag in ("original", "cocoa1", "cocoa4", "cocoa8"):
+    for tag in timing_tags(timings):
         measured = timings[tag]
         threads = measured["omp_max_threads"] or "serial"
         mean = measured["mean_seconds"]
@@ -323,7 +426,7 @@ def redraw(directory):
     timings = report["timings"]
     serial = timings["original"]["mean_seconds"]
     lines = ["implementation\tOpenMP_threads\tmean_ms\tspeedup_vs_upstream"]
-    for tag in ("original", "cocoa1", "cocoa4", "cocoa8"):
+    for tag in timing_tags(timings):
         run = timings[tag]
         mean = run["mean_seconds"]
         count = run["omp_max_threads"] or "serial"
@@ -422,7 +525,7 @@ def main(u, argv):
         "camb": info["theory"]["camb"]["extra_args"],
         "points": u.NONLINEAR_COMPARISON_POINTS,
         "upstream_commit": EE2_ORIGINAL_COMMIT,
-        "boost_openmp_threads": [1, 4, 8],
+        "boost_openmp_threads": list(timing_thread_counts(timing_capacity(cpus=RANK_CPUS))),
         "blas_threads": 1,
     }, indent=2), flush=True)
     if args.install and args.ee2_benchmark is None:

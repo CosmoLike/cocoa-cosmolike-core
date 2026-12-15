@@ -7,8 +7,10 @@ The companion test_snapshot.py compares that engine with separate integrals.
 
 import importlib.util
 from pathlib import Path
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units import worker_process
 
 import numpy as np
 import pytest
@@ -233,7 +235,7 @@ def test_bridge_refuses_stale_fit_and_accepts_resupply(change):
             f"sampling[{change!r}] *= 2\n"
             "core.set_variance_sampling(**sampling)\n"
         )
-    failed = subprocess.run(
+    failed = worker_process.run_worker(
         args=[
             sys.executable,
             "-c",
@@ -252,7 +254,7 @@ def test_bridge_refuses_stale_fit_and_accepts_resupply(change):
         "core.set_variance()\n"
         "core.model_from_core()\n"
     )
-    subprocess.run(
+    worker_process.run_worker(
         args=[
             sys.executable,
             "-c",
@@ -297,7 +299,7 @@ def test_fit_refusals(
     source += changes[bad]
     source += "print('CONSTRUCTOR_REACHED', flush=True)\n"
     source += f"compiled.{adapter}.PhysicsModel(**inputs, variance=fit)\n"
-    result = subprocess.run(
+    result = worker_process.run_worker(
         args=[
             sys.executable,
             "-c",

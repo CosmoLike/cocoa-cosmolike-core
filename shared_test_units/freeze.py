@@ -30,6 +30,7 @@ import shutil
 import sys
 import time
 
+from .worker_process import run_worker
 from .baseline_yamls import tests_path
 
 # The ISO form the frozen-module headers and _meta blocks carry.
@@ -1090,10 +1091,8 @@ def _run_worker(
     Raises:
       RuntimeError when the worker exits nonzero.
     """
-    import subprocess
-
-    completed = subprocess.run([sys.executable, script_file]
-                               + list(args))
+    command = [sys.executable, script_file] + list(args)
+    completed = run_worker(args=command)
     if 0 != completed.returncode:
         raise RuntimeError(f"{what} failed")
 

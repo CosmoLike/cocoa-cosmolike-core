@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-import subprocess
+from shared_test_units.worker_process import run_worker
 import sys
 
 
@@ -13,8 +13,8 @@ def test_complete_configuration_measurements(tmp_path):
     environment['ROOTDIR'] = str(tmp_path)
     environment['PYTHONPATH'] = str(core)
     program = '''
-import numpy as np
 from shared_test_units.accuracy_diagnostic import _check_root_error, _measure_cases
+import numpy as np
 
 
 class FailedRoot:
@@ -56,7 +56,7 @@ except RuntimeError as exc:
 else:
     raise AssertionError('An incomplete configuration was accepted')
 '''
-    completed = subprocess.run(
+    completed = run_worker(
         args=[sys.executable, '-c', program],
         env=environment,
         capture_output=True,
@@ -84,8 +84,8 @@ import sys
 import types
 from pathlib import Path
 
-import numpy as np
 from shared_test_units.accuracy_diagnostic import _native_setting, _settings
+import numpy as np
 from shared_test_units.common import HIGH_ACCURACY_CAMB_EXTRA_ARGS
 
 table = Path(sys.argv[1])
@@ -185,7 +185,7 @@ name, changes, kind = _native_setting(u=u, path=table, custom=True)
 assert name == "native L3(1,1,1)", name
 assert kind == "project_scan_best_accuracy_without_native_acceptance_retested_at_custom_point", kind
 '''
-    completed = subprocess.run(
+    completed = run_worker(
         args=[sys.executable, '-c', program, str(tmp_path / 'native_integration_selection.txt')],
         env=environment,
         capture_output=True,
@@ -203,8 +203,8 @@ def test_paired_rank_assignment_and_target_only_measurement(tmp_path):
     environment['PYTHONPATH'] = str(core)
     program = '''
 from collections import defaultdict
-import numpy as np
 from shared_test_units.accuracy_diagnostic import _measure_cases
+import numpy as np
 
 
 class Communicator:
@@ -291,7 +291,7 @@ serial, _ = _measure_cases(
 assert list(serial) == list(cases)
 assert serial['finer'][2:] == ([], [])
 '''
-    completed = subprocess.run(
+    completed = run_worker(
         args=[sys.executable, '-c', program],
         env=environment,
         capture_output=True,

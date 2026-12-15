@@ -9,8 +9,10 @@ supply an independent implementation of the finite operator.
 
 import gc
 from pathlib import Path
-import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units.worker_process import run_worker
 
 import numpy as np
 import pytest
@@ -382,7 +384,7 @@ def test_named_refusals(
     diagnostic,  # expected diagnostic for the rejected input
 ):
     """Invalid calls stop before FFTW can consume invalid coefficients."""
-    process = subprocess.run(
+    process = run_worker(
         args=[
             sys.executable,
             "-B",
@@ -415,7 +417,7 @@ def test_fresh_process_result(
         order2=3,
     )
     output = tmp_path / "fresh.npy"
-    subprocess.run(
+    run_worker(
         args=[
             sys.executable,
             "-B",

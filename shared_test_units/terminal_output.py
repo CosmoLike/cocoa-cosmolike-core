@@ -7,6 +7,7 @@ import sys
 
 
 TITLES = {
+    "worker_preflight": "Check OpenMP placement in MPI ranks and workers",
     "emulator_shear": "Cosmic shear — EMUL2 vs CAMB",
     "emulator_3x2pt": "3×2pt — EMUL2 vs CAMB",
     "emulator_6x2pt": "6×2pt — EMUL2 vs CAMB",
@@ -758,12 +759,6 @@ def show_ee2_benchmark(lines):
     speed = False
     traceback = False
     settings = False
-    labels = {
-        "original": "Upstream EE2",
-        "cocoa1": "Cocoa modified",
-        "cocoa4": "Cocoa modified",
-        "cocoa8": "Cocoa modified",
-    }
     for raw in lines:
         line = raw.strip()
         if line.startswith("Traceback (most recent call last):"):
@@ -797,7 +792,12 @@ def show_ee2_benchmark(lines):
                     print(f"        {'Implementation':<18} {'Threads':>7} "
                           f"{'Mean [ms]':>11} {'Speed vs upstream':>18}")
                     speed = True
-                label = labels.get(fields[1], fields[1])
+                if fields[1] == "original":
+                    label = "Upstream EE2"
+                elif re.fullmatch(r"cocoa[0-9]+", fields[1]):
+                    label = "Cocoa modified"
+                else:
+                    label = fields[1]
                 print(f"        {label:<18} {fields[2]:>7} "
                       f"{float(fields[3]):>11.3g} {float(fields[4]):>18.3g}×")
             elif 2 == len(fields) and fields[0] == "EE2_REPORT elapsed":
@@ -985,6 +985,12 @@ def show_step(
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
+    if name == "worker_preflight":
+        for line in lines:
+            if line.startswith(("OpenMP checked ", "OpenMP libraries", "skipped: no affinity API",
+                                "FAIL ", "RuntimeError:", "ImportError:", "ModuleNotFoundError:")):
+                print("\t" + line.strip(), flush=True)
+        return
     if name in ("fiducial_pytest", "fastpt_default", "fastpt_high"):
         show_fiducial(
             lines=lines,

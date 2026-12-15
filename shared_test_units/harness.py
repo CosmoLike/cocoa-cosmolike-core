@@ -351,6 +351,7 @@ import os
 import shutil
 import tempfile
 
+from .worker_process import run_worker
 from .common import (
     _validate_test_threads,
     REQUIRED_OMP_THREADS,
@@ -2483,7 +2484,6 @@ class CocoaTestHarness:
         Returns:
           {"dchi2_vs_reference": per-cosmology list or None}.
         """
-        import subprocess
         import sys
 
         workdir = tempfile.mkdtemp(prefix="cocoa_ee2_check_")
@@ -2507,12 +2507,12 @@ class CocoaTestHarness:
             "import json\n"
             "import sys\n"
             f"sys.path.insert(0, {self.tests_dir!r})\n"
+            "import cocoa_test_utils as u\n"
             "import euclidemu2\n"
             f"assert {expect!r} in euclidemu2.__file__, euclidemu2.__file__\n"
             "print('  euclidemu2 =', euclidemu2.__file__, flush=True)\n"
             f"{shim}\n"
             "import numpy as np\n"
-            "import cocoa_test_utils as u\n"
             "u.require_cocoa_environment()\n"
             f"info = u.load_frozen_info({example!r}, tatt=False)\n"
             f"lb = info['likelihood'][u.EXAMPLES[{example!r}]['likelihood']]\n"
@@ -2561,7 +2561,7 @@ class CocoaTestHarness:
             env["PYTHONPATH"] = (original_site + os.pathsep
                                  + env.get("PYTHONPATH", ""))
         try:
-            subprocess.run(
+            run_worker(
                 [
                     sys.executable,
                     "-c",
@@ -2895,7 +2895,7 @@ class CocoaTestHarness:
             environment["OMP_NUM_THREADS"] = REQUIRED_OMP_THREADS
             # stdout and stderr are captured together: an expected fatal
             # is recognized by its message, and a failure prints them
-            completed = subprocess.run(
+            completed = run_worker(
                 [
                     sys.executable,
                     "-c",
@@ -2964,7 +2964,6 @@ class CocoaTestHarness:
           without writing a result (the cosmolike C layer aborts the
           process on an internal inconsistency instead of raising).
         """
-        import subprocess
         import sys
 
         if ("prediction" == function) != bool(reference_path):
@@ -2990,7 +2989,7 @@ class CocoaTestHarness:
         # copy. The booleans travel as "1"/"0" text (command-line
         # arguments are strings; _worker decodes them), and `knob or
         # ""` turns None into the empty string the same way
-        completed = subprocess.run(
+        completed = run_worker(
             [
                 sys.executable,
                 "-c",
@@ -3643,7 +3642,6 @@ class CocoaTestHarness:
           traceback already streamed to the terminal); RuntimeError
           when the worker returns the wrong number of chi2 values.
         """
-        import subprocess
         import sys
 
         workdir = tempfile.mkdtemp(prefix="cocoa_fastpt_compare_")
@@ -3673,12 +3671,10 @@ class CocoaTestHarness:
             # sys.executable is this python interpreter; check=True
             # raises when the child exits nonzero (its traceback has
             # already streamed to the inherited stderr)
-            subprocess.run([
-                sys.executable,
-                "-c",
-                child_code,
-            ],
-                           check=True)
+            run_worker(
+                args=[sys.executable, "-c", child_code],
+                check=True,
+            )
             with open(out_path) as f:
                 result = json.load(f)
         finally:
@@ -4019,7 +4015,6 @@ class CocoaTestHarness:
           subprocess.CalledProcessError when the worker fails (its
           traceback already streamed to the terminal).
         """
-        import subprocess
         import sys
 
         workdir = tempfile.mkdtemp(prefix="cocoa_nonlinear_compare_")
@@ -4041,12 +4036,10 @@ class CocoaTestHarness:
             "    json.dump(result, f)\n"
         )
         try:
-            subprocess.run([
-                sys.executable,
-                "-c",
-                child_code,
-            ],
-                           check=True)
+            run_worker(
+                args=[sys.executable, "-c", child_code],
+                check=True,
+            )
             with open(out_path) as f:
                 result = json.load(f)
         finally:

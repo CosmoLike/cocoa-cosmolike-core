@@ -4,6 +4,7 @@ import os
 import re
 import unittest
 
+from .worker_process import run_worker
 from .common import TIMING_OMP_THREADS
 
 # Survey tests import both families from projection_suites. Keep the
@@ -2085,7 +2086,6 @@ def nonlimber_tolerance_suite(
             each case runs in a fresh python process that imports the
             interface and calls the setter.
             """
-            import subprocess
             import sys
 
             code = (
@@ -2119,7 +2119,7 @@ def nonlimber_tolerance_suite(
                 gs_tol,
                 refused,
             ) in cases:
-                completed = subprocess.run(
+                completed = run_worker(
                     [
                         sys.executable,
                         "-c",

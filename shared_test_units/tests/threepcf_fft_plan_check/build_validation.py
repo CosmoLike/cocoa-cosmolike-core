@@ -12,7 +12,10 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units.worker_process import run_worker
 
 
 def main():
@@ -91,8 +94,15 @@ $(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
         handle.write(extra)
     tests = output / "tests" / "data_vector"
     tests.mkdir(parents=True, exist_ok=True)
-    for name in ("conftest.py", "cocoa_test_utils.py"):
-        shutil.copy2(src=project / "tests" / name, dst=tests.parent / name)
+    # The private project is outside Cocoa/projects. Its conftest also
+    # supplies the core path to the fresh-process comparisons.
+    config = (project / "tests/conftest.py").read_text()
+    location = 'CORE = PROJECT.parents[1] / "external_modules" / "code" / "cosmolike_core"'
+    if 1 != config.count(location):
+        raise RuntimeError("Cannot locate the shared worker path in DES 3PCF conftest.py.")
+    private_config = config.replace(location, f"CORE = Path({str(core)!r})")
+    (tests.parent / "conftest.py").write_text(private_config)
+    shutil.copy2(src=project / "tests/cocoa_test_utils.py", dst=tests.parent / "cocoa_test_utils.py")
     for path in sorted((project / "tests" / "data_vector").glob(
             "test_transform*.py")):
         shutil.copy2(src=path, dst=tests / path.name)
@@ -123,7 +133,7 @@ $(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
     ]
     if arguments.debug:
         command.append("COSMOLIKE_DEBUG_MODE=1")
-    subprocess.run(
+    run_worker(
         args=command,
         cwd=interface,
         env=environment,

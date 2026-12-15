@@ -4,6 +4,8 @@ import hashlib
 import logging
 import os
 
+from .worker_process import RANK_CPUS, run_worker
+
 # Cobaya writes its messages through Python's logging. Its INFO and WARNING
 # lines (module loaded, evaluation times, repeated parameter labels, external
 # priors not normalized) repeat on every MPI rank, so the tests keep only
@@ -35,8 +37,8 @@ REQUIRED_OMP_THREADS = os.environ.get("OMP_NUM_THREADS", "4")
 # hold the same count. The cores are those this process may use
 # (os.sched_getaffinity, which a batch system such as SLURM restricts;
 # Linux only), else every logical core (os.cpu_count()).
-if hasattr(os, "sched_getaffinity"):
-    _USABLE_CORES = len(os.sched_getaffinity(0))
+if RANK_CPUS is not None:
+    _USABLE_CORES = len(RANK_CPUS)
 else:
     _USABLE_CORES = os.cpu_count() or 5
 TIMING_OMP_THREADS = str(min(5, _USABLE_CORES))
@@ -847,7 +849,6 @@ def own_process(test_file):
             # body
             if "1" == os.environ.get(OWN_PROCESS_FLAG):
                 return test_method(self)
-            import subprocess
 
             # "Class.method", the form unittest.main accepts as a
             # command-line test name inside the file it runs
@@ -864,7 +865,7 @@ def own_process(test_file):
             # subprocess.run starts the child (sys.executable = this
             # same python) and BLOCKS until it exits
             import sys
-            completed = subprocess.run(
+            completed = run_worker(
                 [
                     sys.executable,
                     os.path.abspath(test_file),
@@ -1403,7 +1404,6 @@ def build_original_ee2(prefix_dir):
       local clone (a shallow checkout); the caller turns this into
       a test skip rather than a failure.
     """
-    import subprocess
     import sys
 
     clone_src = os.path.join(
@@ -1412,7 +1412,7 @@ def build_original_ee2(prefix_dir):
         "code",
         "euclidemu2",
     )
-    probe = subprocess.run(
+    probe = run_worker(
         [
             "git",
             "-C",
@@ -1429,7 +1429,7 @@ def build_original_ee2(prefix_dir):
             f"{EE2_ORIGINAL_COMMIT} (shallow checkout?)",
         )
     workdir = os.path.join(prefix_dir, "src")
-    subprocess.run([
+    run_worker([
         "git",
         "clone",
         "-q",
@@ -1437,7 +1437,7 @@ def build_original_ee2(prefix_dir):
         workdir,
     ],
                    check=True)
-    subprocess.run(
+    run_worker(
         [
             "git",
             "-C",
@@ -1455,7 +1455,7 @@ def build_original_ee2(prefix_dir):
         env["CXX"] = env["CXX_COMPILER"]
     if "C_COMPILER" in env:
         env["CC"] = env["C_COMPILER"]
-    subprocess.run(
+    run_worker(
         [
             sys.executable,
             "-m",

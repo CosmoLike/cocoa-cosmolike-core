@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import os
 import runpy
-import subprocess
+from shared_test_units.worker_process import run_worker
 import sys
 
 import pytest
@@ -129,7 +129,7 @@ freeze_main(
     environment["ROOTDIR"] = str(tmp_path)
     source_path = environment.get("PYTHONPATH", "")
     environment["PYTHONPATH"] = str(core) + os.pathsep + source_path
-    completed = subprocess.run(
+    completed = run_worker(
         args=[
             sys.executable,
             "-c",

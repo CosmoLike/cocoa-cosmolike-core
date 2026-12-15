@@ -1,13 +1,12 @@
-"""Replay the LSST Y1 EE2 boost with and without binding the launching thread.
+"""Check rank and worker CPU use while replaying the LSST Y1 EE2 boost.
 
 From an activated Cocoa/ shell on a compute allocation run
 
     python external_modules/code/cosmolike_core/dev_scripts/diagnose_ee2_threads.py
 
-The saved ten cosmologies need neither CAMB nor a new survey run. The
-original MPI rank had five CPUs. Compare one and four threads since both
-fit in that allocation. Each timing worker uses the same OpenMP settings
-in both runs. Only its parent's OpenMP binding changes.
+Keep the parent and workers bound to the allocated cores. With --mpi,
+measure the parent and the fixed child on every rank at OMP_NUM_THREADS.
+The ten stored cosmologies need neither CAMB nor a new survey run.
 
 On Linux the child inherits the CPU mask of the thread starting it.
 Read that mask before importing numerical libraries. Once OpenMP starts,
@@ -16,8 +15,10 @@ CPU/wall counts the CPUs used on average during the actual boost calls.
 """
 
 import argparse
+from contextlib import redirect_stdout
 import ctypes
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -71,7 +72,7 @@ def worker(
     directory,  # folder containing ee2_predictions.npz and ee2_timing.json
     threads,  # requested OpenMP team for the boost alone
 ):
-    """Time ten boosts and print a JSON row with timings and thread placement.
+    """Time ten boosts and return a row with timings and thread placement.
 
     Arguments:
       directory = saved EE2 benchmark with parameters, redshifts and k in h/Mpc.
@@ -82,12 +83,14 @@ def worker(
     Hash the ten redshift by wavenumber grids for comparison across workers.
     """
     inherited = cpu_list()
-    import euclidemu2
-    import numpy as np
-    from threadpoolctl import threadpool_info
-
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from shared_test_units.ee2_benchmark import PARAMETERS
+
+    # The optional CLASS import prints a notice even for a pure EE2 boost.
+    with redirect_stdout(io.StringIO()):
+        import euclidemu2
+    import numpy as np
+    from threadpoolctl import threadpool_info
 
     binary = Path(euclidemu2.__file__).resolve()
     site = Path(os.environ["ROOTDIR"]) / ".local"
@@ -137,7 +140,16 @@ def worker(
             "Use the JSON and NPZ files from the same EE2 benchmark."
         )
 
-    emulator = euclidemu2.PyEuclidEmulator()
+    # The C++ constructor prints the training path once per rank to
+    # stdout. Keep native errors on stderr and the rank table readable.
+    saved_stdout = os.dup(1)
+    try:
+        with open(os.devnull, "w") as quiet:
+            os.dup2(quiet.fileno(), 1)
+            emulator = euclidemu2.PyEuclidEmulator()
+    finally:
+        os.dup2(saved_stdout, 1)
+        os.close(saved_stdout)
     points = [dict(zip(PARAMETERS, row, strict=True)) for row in params]
     euclidemu2.get_boost2(points[-1], z, emulator, k)
     wall = 0.
@@ -166,7 +178,7 @@ def worker(
         boost=digest.hexdigest(),
         binary=hashlib.sha256(binary.read_bytes()).hexdigest(),
     )
-    print(json.dumps(result), flush=True)
+    return result
 
 
 def launch(
@@ -179,6 +191,9 @@ def launch(
     Pass directory through unchanged. Return the final JSON object after
     package notices, or raise with the child's output on a nonzero exit.
     """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from shared_test_units.worker_process import run_worker
+
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -186,7 +201,7 @@ def launch(
         "--mode",
         mode,
     ]
-    completed = subprocess.run(
+    completed = run_worker(
         args=command,
         env=environment,
         stdout=subprocess.PIPE,
@@ -197,11 +212,42 @@ def launch(
     return json.loads(completed.stdout.splitlines()[-1])
 
 
+def load_parent():
+    """Load the same compiled interface as the survey before starting workers."""
+    tests = Path(os.environ["ROOTDIR"]) / "projects/lsst_y1/tests"
+    sys.path.insert(0, str(tests))
+    import cocoa_test_utils as survey
+    from shared_test_units.freeze import configure_nmodels_threads
+
+    configure_nmodels_threads(u=survey)
+
+
+def child_boost(
+    directory,  # saved EE2 input files
+    threads,  # requested team size after loading BLAS
+):
+    """Return the child measurement and verify the calling thread's binding."""
+    env = os.environ.copy()
+    env["OMP_PROC_BIND"] = "close"
+    env["OMP_NUM_THREADS"] = "1"
+    env["OMP_THREAD_LIMIT"] = str(threads)
+    before = cpu_list()
+    result = launch(
+        directory=directory,
+        mode=str(threads),
+        environment=env,
+    )
+    if before != cpu_list():
+        raise RuntimeError(f"Parent CPUs changed from {before} to {cpu_list()}")
+    result["threads"] = threads
+    return result
+
+
 def parent(directory):
-    """Launch two replays of directory and print their rows and parent CPU masks.
+    """Measure the bound parent and its independently launched workers.
 
     On Linux restrict this subprocess to five CPUs before importing the
-    survey code. Refuse a smaller allocation so both trials fit.
+    survey code. Refuse a smaller allocation before replaying five threads.
     """
     if hasattr(os, "sched_getaffinity"):
         allowed = sorted(os.sched_getaffinity(0))
@@ -213,32 +259,26 @@ def parent(directory):
         # Restrict only this subprocess, within the allocation it inherited.
         os.sched_setaffinity(0, allowed[:5])
     initial = cpu_list()
-    tests = Path(os.environ["ROOTDIR"]) / "projects/lsst_y1/tests"
-    sys.path.insert(0, str(tests))
-    import cocoa_test_utils as survey
-    from shared_test_units.freeze import configure_nmodels_threads
-
-    configure_nmodels_threads(u=survey)
+    load_parent()
     before_launch = cpu_list()
     rows = []
-    for threads in (1, 4):
-        env = os.environ.copy()
-        env["OMP_PROC_BIND"] = "close"
-        env["OMP_NUM_THREADS"] = "1"
-        env["OMP_THREAD_LIMIT"] = str(threads)
-        result = launch(
-            directory=directory,
-            mode=str(threads),
-            environment=env,
-        )
-        result["threads"] = threads
+    for threads in (1, 4, 5):
+        result = child_boost(directory=directory, threads=threads)
+        if initial != result["inherited"]:
+            raise RuntimeError(f"Expected {initial}, worker inherited {result['inherited']}")
+        result["role"] = "worker"
         rows.append(result)
+    own = worker(directory=directory, threads=5)
+    own["role"] = "parent"
+    own["inherited"] = initial
+    own["threads"] = 5
+    rows.append(own)
 
     print(json.dumps(dict(initial=initial, launcher=before_launch, rows=rows)), flush=True)
 
 
 def compare(directory):
-    """Replay directory with two parent bindings and print a comparison table.
+    """Replay directory through the shared launcher and print a comparison table.
 
     Each row uses the same executable and inputs. Refuse differences in
     the loaded binary or boost arrays between rows. A different binary
@@ -263,32 +303,138 @@ def compare(directory):
         print("CPU masks unavailable on this OS. Only the boost replay can be checked.")
     hashes = set()
     binaries = set()
-    for binding in ("close", "false"):
-        env["OMP_PROC_BIND"] = binding
-        report = launch(
-            directory=directory,
-            mode="parent",
-            environment=env,
-        )
-        print(f"Parent binding {binding}\tCPUs before imports {report['initial']}"
-              f"\tbefore launch {report['launcher']}")
-        print("\tRequest\tInherited CPUs\tPlaces\tMean ms\tCPU/wall\tActive thread masks")
-        for row in report["rows"]:
-            hashes.add(row["boost"])
-            binaries.add(row["binary"])
-            masks = row["active"] or "unavailable"
-            print(f"\t{row['threads']}\t{row['inherited']:<14}\t{row['places']}"
-                  f"\t{row['ms']:.2f}\t{row['cpu_per_wall']:.2f}\t{masks}", flush=True)
-            if ("false" == binding and hasattr(os, "sched_getaffinity")
-                    and row["places"] < row["threads"]):
-                print("WARNING  The control has too few OpenMP core places "
-                      "to establish scaling. Check the allocated CPUs.")
+    env["OMP_PROC_BIND"] = "close"
+    report = launch(
+        directory=directory,
+        mode="parent",
+        environment=env,
+    )
+    print(f"Parent binding close\tCPUs before imports {report['initial']}"
+          f"\tbefore launch {report['launcher']}")
+    print("\tRole\tRequest\tEntry CPUs\tPlaces\tMean ms\tCPU/wall\tActive thread masks")
+    for row in report["rows"]:
+        hashes.add(row["boost"])
+        binaries.add(row["binary"])
+        masks = row["active"] or "unavailable"
+        print(f"\t{row['role']}\t{row['threads']}\t{row['inherited']:<14}\t{row['places']}"
+              f"\t{row['ms']:.2f}\t{row['cpu_per_wall']:.2f}\t{masks}", flush=True)
 
     if 1 != len(hashes) or 1 != len(binaries):
         raise RuntimeError("The EE2 binary or boost arrays changed between replay rows.")
-    print("Boost arrays identical across all four rows.")
+    print("Boost arrays identical across all rows.")
     if binaries != {record["timings"]["cocoa1"]["binary_sha256"]}:
         print("WARNING  The installed EE2 binary differs from the saved benchmark.")
+
+
+def check_team(
+    result,  # thread masks and number of OpenMP places after the warm-up
+    cpus,  # rank-local CPUs before any numerical imports
+    threads,  # requested number of active core places
+):
+    """Require a disjoint active thread mask per core within this Linux rank.
+
+    MPI can run helper threads with access to the full rank. Exclude
+    those from the count. The test uses placement, never a speed target.
+    """
+    used = set()
+    masks = []
+    for mask in result["active"]:
+        if not cpus.issuperset(mask):
+            raise RuntimeError(f"Active thread {mask} outside rank CPUs {sorted(cpus)}")
+        if set(mask) != cpus:
+            masks.append(tuple(mask))
+    for mask in masks:
+        if used.intersection(mask):
+            raise RuntimeError(f"Overlapping core places {sorted(masks)}")
+        used.update(mask)
+    if result["places"] != threads or len(masks) != threads or used != cpus:
+        raise RuntimeError(
+            f"Expected {threads} active places on {sorted(cpus)}, "
+            f"observed {result['places']} places and thread masks {result['active']}."
+        )
+
+
+def mpi_replay(directory):
+    """Check the parent and worker on each rank of a single-node allocation.
+
+    Each rank measures the saved EE2 inputs in directory twice. Gather
+    errors along with successful rows so one bad binding cannot strand a
+    peer. macOS checks numerical equality without certifying CPU affinity.
+    """
+    threads = int(os.environ.get("OMP_NUM_THREADS", "5"))
+    if not 2 <= threads <= 5:
+        raise ValueError("Choose OMP_NUM_THREADS between 2 and 5 for this check.")
+    os.environ.update(
+        COBAYA_NOMPI="1",
+        OMP_NUM_THREADS=str(threads),
+        OMP_THREAD_LIMIT=str(threads),
+        OMP_PROC_BIND="close",
+        OMP_PLACES="cores",
+        OMP_DYNAMIC="FALSE",
+        OPENBLAS_NUM_THREADS="1",
+        OPENBLAS_DEFAULT_NUM_THREADS="1",
+        MKL_NUM_THREADS="1",
+        VECLIB_MAXIMUM_THREADS="1",
+        NUMEXPR_NUM_THREADS="1",
+    )
+    initial = cpu_list()
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    failure = None
+    row = None
+    try:
+        load_parent()
+        from shared_test_units.worker_process import RANK_CPUS
+
+        own = worker(directory=directory, threads=threads)
+        child = child_boost(
+            directory=directory,
+            threads=threads,
+        )
+        if child["boost"] != own["boost"] or child["binary"] != own["binary"]:
+            raise RuntimeError("Parent and child EE2 binary or boost arrays differ.")
+        if initial != child["inherited"]:
+            raise RuntimeError(f"Expected {initial}, worker inherited {child['inherited']}")
+        if RANK_CPUS is not None:
+            for result in (own, child):
+                check_team(
+                    result=result,
+                    cpus=RANK_CPUS,
+                    threads=threads,
+                )
+        row = (initial, own, child)
+    except Exception as error:
+        failure = f"{type(error).__name__} {error}"
+
+    results = comm.allgather((failure, row))
+    used = set()
+    errors = []
+    if 0 == comm.rank:
+        print("Rank\tCPUs\t\tParent CPU/wall\tChild CPU/wall\tChild ms")
+    for rank, (failure, row) in enumerate(results):
+        if failure:
+            errors.append(f"Rank {rank}  {failure}")
+            continue
+        initial, own, child = row
+        if "unavailable" != initial:
+            cpus = set(initial.split(","))
+            if used.intersection(cpus):
+                errors.append(f"Rank {rank} shares CPUs with another rank on this node.")
+            used.update(cpus)
+        if 0 == comm.rank:
+            print(f"{rank}\t{initial:<15}\t{own['cpu_per_wall']:.2f}\t\t"
+                  f"{child['cpu_per_wall']:.2f}\t\t{child['ms']:.2f}")
+    if errors:
+        if 0 == comm.rank:
+            print("\n".join(errors), flush=True)
+        raise SystemExit(1)
+    if 0 == comm.rank:
+        print(f"Boost arrays agree for all {len(results)} parent and child pairs.")
+        if used:
+            print(f"Verified {threads} active places per team with no overlap across ranks.")
+        else:
+            print("CPU affinity unavailable on this OS. Placement was not verified.")
 
 
 def main():
@@ -305,20 +451,28 @@ def main():
         help="Directory containing the saved EE2 timing and prediction files.",
     )
     parser.add_argument(
+        "--mpi",
+        action="store_true",
+        help="Check each MPI rank and its worker on one node, using OMP_NUM_THREADS.",
+    )
+    parser.add_argument(
         "--mode",
-        choices=("compare", "parent", "1", "4"),
+        choices=("compare", "parent", "1", "2", "3", "4", "5"),
         default="compare",
         help=argparse.SUPPRESS,
     )
     args = parser.parse_args()
     if "ROOTDIR" not in os.environ:
         parser.error("Source start_cocoa.sh in Cocoa/ before running the diagnostic.")
-    if "compare" == args.mode:
+    if args.mpi:
+        mpi_replay(directory=args.directory.resolve())
+    elif "compare" == args.mode:
         compare(directory=args.directory.resolve())
     elif "parent" == args.mode:
         parent(directory=args.directory)
     else:
-        worker(directory=args.directory, threads=int(args.mode))
+        result = worker(directory=args.directory, threads=int(args.mode))
+        print(json.dumps(result), flush=True)
 
 
 if "__main__" == __name__:

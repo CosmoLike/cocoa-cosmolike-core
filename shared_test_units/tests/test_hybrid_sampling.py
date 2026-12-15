@@ -42,7 +42,7 @@ writes. Run this file with pytest from the activated Cocoa environment.
 """
 
 from pathlib import Path
-import subprocess
+from shared_test_units.worker_process import run_worker
 import sys
 from textwrap import dedent
 
@@ -189,7 +189,7 @@ def test_emul2_rejects_camb_before_building_model(
         code,
         str(source),
     ]
-    completed = subprocess.run(
+    completed = run_worker(
         args=command,
         cwd=core,
         capture_output=True,
@@ -381,7 +381,7 @@ def test_profile_sampled_name(tmp_path):
         str(source),
         str(fiducial),
     ]
-    completed = subprocess.run(
+    completed = run_worker(
         args=command,
         cwd=core,
         capture_output=True,
@@ -416,7 +416,7 @@ def test_nautilus_effective_sample_target():
         "-c",
         code,
     ]
-    completed = subprocess.run(
+    completed = run_worker(
         args=command,
         cwd=core,
         capture_output=True,
@@ -500,7 +500,7 @@ def test_nautilus_posterior_output(
         "--flive",
         live_fraction,
     ]
-    run = subprocess.run(
+    run = run_worker(
         command,
         cwd=core,
         capture_output=True,
@@ -582,7 +582,7 @@ def test_nautilus_resumes_checkpoint(tmp_path):
         "--neff",
         "150",
     ]
-    bounded = subprocess.run(
+    bounded = run_worker(
         command + ["--maxfeval", "100"],
         cwd=core,
         capture_output=True,
@@ -599,7 +599,7 @@ def test_nautilus_resumes_checkpoint(tmp_path):
     assert len(np.loadtxt(chain)) == first["posterior_samples"] == 100
 
     original_checkpoint = checkpoint.read_bytes()
-    invalid = subprocess.run(
+    invalid = run_worker(
         command + [
             "--resume",
             "--nlive",
@@ -614,7 +614,7 @@ def test_nautilus_resumes_checkpoint(tmp_path):
     assert "nlive was 10, requested 11" in invalid.stdout + invalid.stderr
     assert checkpoint.read_bytes() == original_checkpoint
 
-    resumed = subprocess.run(
+    resumed = run_worker(
         command + ["--resume"],
         cwd=core,
         capture_output=True,
@@ -700,7 +700,7 @@ def test_minimize_refuses_a_leftover_result_table(tmp_path):
         "--outroot",
         "analytic",
     ]
-    run = subprocess.run(
+    run = run_worker(
         command,
         cwd=core,
         capture_output=True,

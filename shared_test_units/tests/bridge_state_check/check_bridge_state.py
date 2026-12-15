@@ -97,10 +97,14 @@ import argparse
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units import worker_process
 
 # The last commit before the fix (the parent of dbb0a0f, "Reset the IA
 # registry on a mode change and guard the source table"). Stage 7 builds
@@ -272,7 +276,7 @@ def locate_toolchain():
     make = shutil.which("make")
     assert make is not None, "no make found on PATH"
     for package in ("numpy", "pybind11"):
-        probe = subprocess.run(
+        probe = worker_process.run_worker(
             [
                 sys.executable,
                 "-c",
@@ -304,7 +308,7 @@ def validate_reference(
       AssertionError when git cannot read a bridge file at the revision.
     """
     for name in BRIDGE_FILES:
-        probe = subprocess.run(
+        probe = worker_process.run_worker(
             [
                 "git",
                 "-C",
@@ -349,7 +353,7 @@ def prepare_reference_tree(
             ignore=shutil.ignore_patterns("__pycache__"),
         )
     for name in BRIDGE_FILES:
-        show = subprocess.run(
+        show = worker_process.run_worker(
             [
                 "git",
                 "-C",
@@ -405,7 +409,7 @@ def build_extension(
     ]
     if debug:
         command.append("COSMOLIKE_DEBUG_MODE=1")
-    build = subprocess.run(
+    build = worker_process.run_worker(
         command,
         cwd=folder,
         capture_output=True,
@@ -442,7 +446,7 @@ def run_child(
     """
     environment = dict(os.environ)
     environment["OMP_NUM_THREADS"] = str(threads)
-    child = subprocess.run(
+    child = worker_process.run_worker(
         [
             sys.executable,
             os.path.abspath(__file__),

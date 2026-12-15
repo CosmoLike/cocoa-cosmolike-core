@@ -14,6 +14,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from shared_test_units import worker_process
 
 
 def digest(path):
@@ -29,7 +33,7 @@ def run_command(
 ):
     """Run one command and retain combined output; abort on failure."""
     with output.open(mode="w") as stream:
-        subprocess.run(
+        worker_process.run_worker(
             args=command,
             cwd=directory,
             env=environment,
