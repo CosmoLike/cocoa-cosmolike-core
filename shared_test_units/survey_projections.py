@@ -65,6 +65,7 @@ def variants(
     read_vector,  # callable returning the full masked native vector
     active,  # retained probe names in raw block order
     gg_cap_source="strict",  # strict cap or the survey's production low-rank cap
+    extend_shear_quadrature=False,  # add independent ×16 and ×32 shear references
 ):
     """Return one-control projection trials and matched Limber comparisons.
 
@@ -84,6 +85,7 @@ def variants(
       active        = names of retained probe blocks, using N for cluster
                       counts.
       gg_cap_source = "strict" or "lowrank" for the matched gg pair's cap.
+      extend_shear_quadrature = add two finer shear integrals at every point.
 
     Returns:
       OrderedDict mapping descriptive setting labels to copied float64
@@ -91,7 +93,8 @@ def variants(
       ``gg:Limber``, ``gg:non-Limber``, ``gg:FKEM`` or ``gg:SVD`` and
       analogous Limber keys for gs, cc and cg; text after a semicolon lists
       their common numeric settings. ``grid:<control>=<value>`` keys give
-      independent x2, x4 and x8 trials. ``ordinary`` is the starting vector.
+      independent x2, x4 and x8 trials, plus x16 and x32 for extended shear.
+      ``ordinary`` is the starting vector.
 
     Raises:
       ValueError if the point is not CAMB-backed or a setting is invalid.
@@ -261,7 +264,10 @@ def variants(
         label = f"{key}={trial_factors[key]:g}"
         results[label] = measure(label, {"factors": trial_factors})
         results[f"grid:{key}={trial_factors[key]:.17g}"] = results[label]
-        for multiplier in (4, 8):
+        multipliers = (4, 8)
+        if extend_shear_quadrature and key == "integration_accuracy_ss":
+            multipliers = (4, 8, 16, 32)
+        for multiplier in multipliers:
             trial_factors = dict(factors)
             trial_factors[key] *= multiplier
             grid_label = f"grid:{key}={trial_factors[key]:.17g}"

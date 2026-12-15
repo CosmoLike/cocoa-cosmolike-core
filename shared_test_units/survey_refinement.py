@@ -57,13 +57,14 @@ def grid_scores(
     Each grid-prefixed key names one native or CAMB sampling control and its
     actual value. Three refinement values, x2, x4 and x8 relative to ordinary,
     are required so the x4 to x8 distance independently tests convergence.
+    An extended shear check also measures x16 and x32 on the same point.
 
     Arguments:
       vectors   = mapping of copied one-point masked predictions.
       precision = two-dimensional inverse covariance for those predictions.
 
     Returns: JSON-compatible mapping from control to its actual values and
-      five covariance-weighted distances at this parameter point.
+      covariance-weighted distances, including any extra shear comparisons.
     Raises: ValueError for missing, duplicate or invalid grid predictions.
     Side effects: none.
     """
@@ -91,29 +92,30 @@ def grid_scores(
     results = OrderedDict()
     for control, entries in groups.items():
         values = sorted(entries)
-        if len(values) != 3 or not np.allclose(values, [values[0],
-                                                        2 * values[0],
-                                                        4 * values[0]],
-                                                    rtol=0, atol=1.e-12):
-            raise ValueError(f"{control} requires x2, x4 and x8 grid values")
-        doubled, quadrupled, octupled = values
-        ordinary = vectors["ordinary"]
-        ordinary_value = doubled / 2
+        levels = ("x2", "x4", "x8")
+        if control == "integration_accuracy_ss" and len(values) == 5:
+            levels += ("x16", "x32")
+        expected = [values[0] * 2**i for i in range(len(levels))]
+        if (len(values) != len(levels) or values[0] <= 0 or
+                not np.allclose(values, expected, rtol=0, atol=1.e-12)):
+            raise ValueError(f"{control} requires successive doublings {levels}")
+        ordinary_value = values[0] / 2
         if control in GRID_NAMES:
-            ordinary_value = doubled // 2
-        results[control] = {
-            "values": {
-                "ordinary": ordinary_value,
-                "x2": doubled,
-                "x4": quadrupled,
-                "x8": octupled,
-            },
-            "ordinary_to_x4": _distance(ordinary, entries[quadrupled], precision),
-            "ordinary_to_x8": _distance(ordinary, entries[octupled], precision),
-            "x2_to_x4": _distance(entries[doubled], entries[quadrupled], precision),
-            "x2_to_x8": _distance(entries[doubled], entries[octupled], precision),
-            "x4_to_x8": _distance(entries[quadrupled], entries[octupled], precision),
-        }
+            ordinary_value = values[0] // 2
+        settings = dict(zip(levels, values, strict=True))
+        settings["ordinary"] = ordinary_value
+        result = {"values": settings}
+        for level in levels[1:]:
+            target = entries[settings[level]]
+            result[f"ordinary_to_{level}"] = _distance(
+                vectors["ordinary"], target, precision,
+            )
+            result[f"x2_to_{level}"] = _distance(entries[values[0]], target, precision)
+        for left, right in zip(levels[1:], levels[2:]):
+            result[f"{left}_to_{right}"] = _distance(
+                entries[settings[left]], entries[settings[right]], precision,
+            )
+        results[control] = result
     return results
 
 
@@ -122,8 +124,9 @@ def choose_grids(
 ):
     """Choose at most a doubled value for each independently stable grid.
 
-    A control is stable only when x4 and x8 agree at all 50 points. Ordinary
-    or x2 is accepted when it lies within the survey limit of both references
+    The same reference pair must agree at all 50 points. If the x4/x8
+    check fails, an extended shear scan uses x16/x32 for the entire bank.
+    Ordinary or x2 must lie within the survey limit of both references
     at every focused point. Broad failures are recorded without tightening the
     MCMC choice. No timing or result from another survey enters this choice.
 
@@ -145,12 +148,20 @@ def choose_grids(
     scores = {}
     unresolved = {}
     broad_failures = {}
-    distance_keys = (
+    reference_pairs = {}
+    standard_keys = (
         "ordinary_to_x4", "ordinary_to_x8", "x2_to_x4", "x2_to_x8",
         "x4_to_x8",
     )
     for control in controls:
         values = rows[0][control]["values"]
+        distance_keys = standard_keys
+        extended = control == "integration_accuracy_ss" and "x32" in values
+        if extended:
+            distance_keys += (
+                "ordinary_to_x16", "ordinary_to_x32", "x2_to_x16", "x2_to_x32",
+                "x8_to_x16", "x16_to_x32",
+            )
         gathered = {key: [] for key in distance_keys}
         for index, row in enumerate(rows):
             if tuple(row) != controls or row[control]["values"] != values:
@@ -161,39 +172,34 @@ def choose_grids(
                     raise ValueError(f"Invalid {control} {key} at point {index}")
                 gathered[key].append(score)
         scores[control] = gathered
-        unstable = [index for index, score in enumerate(gathered["x4_to_x8"])
-                    if score >= LIMIT]
+        low, high = "x4", "x8"
+        if extended and max(gathered["x4_to_x8"]) >= LIMIT:
+            low, high = "x16", "x32"
+        reference_pairs[control] = [low, high]
+        comparison = f"{low}_to_{high}"
+        unstable = [i for i, score in enumerate(gathered[comparison]) if score >= LIMIT]
         if unstable:
             selected[control] = None
-            unresolved[control] = {"reason": "x4_to_x8_unstable", "points": unstable}
+            unresolved[control] = {"reason": f"{comparison}_unstable", "points": unstable}
             continue
-        choice = None
         for level in ("ordinary", "x2"):
-            near_x4 = gathered[f"{level}_to_x4"]
-            near_x8 = gathered[f"{level}_to_x8"]
-            if max(near_x4[:COUNT]) < LIMIT and max(near_x8[:COUNT]) < LIMIT:
-                choice = level
+            near = gathered[f"{level}_to_{low}"]
+            far = gathered[f"{level}_to_{high}"]
+            failed = [i for i in range(COUNT) if max(near[i], far[i]) >= LIMIT]
+            if not failed:
                 break
-        if choice is None:
+        if failed:
             selected[control] = None
-            failed = []
-            for index in range(COUNT):
-                if (gathered["x2_to_x4"][index] >= LIMIT
-                        or gathered["x2_to_x8"][index] >= LIMIT):
-                    failed.append(index)
             unresolved[control] = {"reason": "x2_fails_focused", "points": failed}
             continue
-        selected[control] = values[choice]
-        broad = []
-        for index in range(COUNT, 2 * COUNT):
-            if (gathered[f"{choice}_to_x4"][index] >= LIMIT
-                    or gathered[f"{choice}_to_x8"][index] >= LIMIT):
-                broad.append(index)
+        selected[control] = values[level]
+        broad = [i for i in range(COUNT, 2 * COUNT) if max(near[i], far[i]) >= LIMIT]
         if broad:
             broad_failures[control] = broad
     return {
         "selected": selected,
         "scores": scores,
+        "reference_pairs": reference_pairs,
         "unresolved": unresolved,
         "broad_failures": broad_failures,
     }

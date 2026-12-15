@@ -68,6 +68,7 @@ class Case:
     sampler: int | None = None
     lcdm: str | None = None
     tatt: bool = False
+    extend_shear_quadrature: bool = False
 
     @property
     def active(self):
@@ -586,6 +587,7 @@ def evaluate(
                         read_vector=read,
                         active=case.active,
                         gg_cap_source=declarations["projection_gg_cap"],
+                        extend_shear_quadrature=case.extend_shear_quadrature,
                     )
                     row["grid_scores"] = grid_scores(vectors=vectors, precision=precision)
                     row["distances"] = projection_distances(
@@ -836,14 +838,20 @@ def report_projection(
 
     grid = choose_grids(rows=[row["grid_scores"] for row in rows])
     save(folder / "grid_selection.json", grid)
-    for key, problem in grid["unresolved"].items():
-        print(f"  FAIL  {key}   {problem['reason']} at rows {problem['points']}")
-    if grid["unresolved"]:
-        raise ValueError(f"{folder.name} cannot certify the listed projection settings")
     values = {}
     for key in rows[0]["distances"]:
         values[key] = [item["distances"][key] for item in rows]
     save(folder / "projection_checks.json", {"survey": identity, "scores": values})
+    for key, pair in grid["reference_pairs"].items():
+        if pair == ["x16", "x32"]:
+            earlier = max(grid["scores"][key]["x4_to_x8"])
+            current = max(grid["scores"][key]["x16_to_x32"])
+            print(f"  {key}   max Δχ²   ×4 vs ×8 {earlier:.6g}   "
+                  f"×16 vs ×32 {current:.6g} over all {len(rows)} points")
+    for key, problem in grid["unresolved"].items():
+        print(f"  FAIL  {key}   {problem['reason']} at rows {problem['points']}")
+    if grid["unresolved"]:
+        raise ValueError(f"{folder.name} cannot certify the listed projection settings")
     print("      Largest Δχ² vs ordinary settings          Focused    Broad")
     for key, series in values.items():
         label = key.split(";", 1)[0]
