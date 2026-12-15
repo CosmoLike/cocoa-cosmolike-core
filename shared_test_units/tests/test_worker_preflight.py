@@ -1,9 +1,17 @@
-"""Test the Linux preflight's rejection paths without a cluster allocation."""
+"""Test the OpenMP preflight's probe files and failures without a cluster."""
+
+import os
+from pathlib import Path
+import shlex
+import sys
 
 import pytest
 
 from shared_test_units.worker_preflight import validate
-from shared_test_units.worker_process import rank_cpus
+from shared_test_units.worker_process import rank_cpus, run_worker
+
+
+CORE = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("runtime", [
@@ -57,3 +65,53 @@ def test_worker_verdict():
                                     "CosmoLike", "worker exited"), start=1):
         assert f"rank {rank} " in errors[rank-1]
         assert message in errors[rank-1]
+
+
+def test_build_loop_retains_unique_outputs_on_resume(tmp_path):
+    """Separate starts keep their probe files, and a failed build leaves none."""
+    # A stand-in compiler writes a different marker per launch. This checks
+    # file ownership even on machines without the Linux affinity API.
+    compiler = tmp_path / "compiler.py"
+    compiler.write_text("""
+from pathlib import Path
+import sys
+
+output = Path(sys.argv[sys.argv.index("-o") + 1])
+output.write_text(sys.argv[1])
+if "failed" == sys.argv[1]:
+    sys.exit(2)
+""")
+    directory = tmp_path / "run folder"
+    directory.mkdir()
+    environment = dict(os.environ)
+    program = """
+import sys
+from shared_test_units.worker_preflight import build_loop
+
+print(build_loop(directory=sys.argv[1]))
+"""
+
+    libraries = []
+    for marker in ("first", "resume", "failed"):
+        environment["C_COMPILER"] = shlex.join([sys.executable, str(compiler), marker])
+        child = run_worker(
+            args=[sys.executable, "-c", program, str(directory)],
+            cwd=CORE,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        if "failed" == marker:
+            assert 0 != child.returncode
+            assert "CalledProcessError" in child.stderr
+            break
+        assert 0 == child.returncode, child.stderr
+        library = Path(child.stdout.strip())
+        assert directory == library.parent
+        assert library.is_file()
+        libraries.append(library)
+
+    assert libraries[0] != libraries[1]
+    assert set(libraries) == set(directory.iterdir())
+    assert "first" == libraries[0].read_text()
+    assert "resume" == libraries[1].read_text()

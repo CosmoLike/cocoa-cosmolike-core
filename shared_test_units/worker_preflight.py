@@ -27,10 +27,21 @@ from shared_test_units.worker_process import RANK_CPUS, run_worker
 
 
 def build_loop(directory):
-    """Build one shared library in the job's temporary folder for all local ranks."""
-    output = Path(directory) / "worker_loop.so"
+    """Compile one probe per launch and return its path for all local ranks.
+
+    Keep the library in the run directory (or the system temporary directory
+    if none was supplied). The MPI ranks can still have it mapped after the
+    measurements. A shared filesystem may defer deletion until they exit.
+    """
     compiler = os.environ.get("C_COMPILER") or os.environ.get("CC") or "cc"
     command = shlex.split(compiler)
+    # A resume must never overwrite another launch's mapped library.
+    descriptor, output = tempfile.mkstemp(
+        prefix="worker_loop-",
+        suffix=".so",
+        dir=directory,
+    )
+    os.close(descriptor)
     command.extend([
         "-std=gnu11",
         "-O2",
@@ -38,11 +49,16 @@ def build_loop(directory):
         "-fPIC",
         str(HERE / "worker_loop.c"),
         "-o",
-        str(output),
+        output,
         "-ldl",
     ])
-    run_worker(args=command, check=True)
-    return str(output)
+    try:
+        run_worker(args=command, check=True)
+    except Exception:
+        # No rank has received this path yet.
+        Path(output).unlink(missing_ok=True)
+        raise
+    return output
 
 
 def libraries(project):
@@ -221,22 +237,20 @@ def check(args):
     if comm.size != args.ranks or 1 != len(set(hosts)):
         raise RuntimeError(f"Expected {args.ranks} ranks on one node. Got {hosts}.")
 
-    # All ranks on this node can read the same temporary library.
-    with tempfile.TemporaryDirectory(dir=args.directory) as work:
-        helper = None
-        if 0 == comm.rank:
-            try:
-                helper = build_loop(directory=work)
-            except Exception as error:
-                print(f"FAIL  Could not compile the OpenMP probe. {error}", flush=True)
-        helper = comm.bcast(helper, root=0)
-        if helper is None:
-            return 1
+    helper = None
+    if 0 == comm.rank:
         try:
-            row = run_rank(args=args, helper=helper, rank=comm.rank)
-        except (Exception, SystemExit) as error:
-            row = dict(error=f"{type(error).__name__} {error}")
-        rows = comm.gather(row, root=0)
+            helper = build_loop(directory=args.directory)
+        except Exception as error:
+            print(f"FAIL  Could not compile the OpenMP probe. {error}", flush=True)
+    helper = comm.bcast(helper, root=0)
+    if helper is None:
+        return 1
+    try:
+        row = run_rank(args=args, helper=helper, rank=comm.rank)
+    except (Exception, SystemExit) as error:
+        row = dict(error=f"{type(error).__name__} {error}")
+    rows = comm.gather(row, root=0)
 
     problems = None
     if 0 == comm.rank:
