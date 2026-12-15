@@ -250,45 +250,53 @@ def plot_scale_cuts(
     instead of being drawn over the data.
 
     Arguments:
-      kmax      = 1D array of k_max values in h/Mpc at z = 0, finite,
-                  positive and strictly ascending (n_k entries).
-      cut       = 2D array (n_bins, n_k): the cut of bin b at kmax[k]
-                  is cut[b, k] (for example the first nautos rows of
-                  the 'lmax' entry of gg_scale_cuts_tomo).
-      ylabel    = the y-axis label (LaTeX string), e.g.
-                  r"$\\ell_{\\rm max}$".
-      binlabels = one legend label per bin, or None for "bin 1",
-                  "bin 2", ... (bins count from 1 in labels).
-      yscale, xscale = "log" or "linear" for each axis. On a log y axis
-                  an entry <= 0 (gg_scale_cuts_tomo writes 0 when no
-                  band survives) is not drawn: that point is missing
-                  from its curve.
-      ylim      = (low, high) of the y axis before any legend headroom,
-                  or None to fit the data with 10% padding (in log10
-                  on a log axis).
-      yref      = list of y values drawn as thin gray dashed reference
-                  lines without a legend entry (for example the first
-                  and last band centers), or None.
+      kmax              = 1D array of k_max values in h/Mpc at z = 0,
+                          finite, positive and strictly ascending (n_k
+                          entries).
+      cut               = 2D array (n_bins, n_k): the cut of bin b at
+                          kmax[k] is cut[b, k] (for example the first
+                          nautos rows of the 'lmax' entry of
+                          gg_scale_cuts_tomo).
+
       linewidth, marker = lists cycled across bins, or None for the
-                  module's width and marker cycles.
-      markersize = marker size in points.
-      legend    = 1 draws the bin legend; None draws none.
-      legendloc = None for the automatic placement (corners, then
-                  headroom, then above the axes); one of the four
-                  corner strings ("upper left", "lower right",
-                  "upper right", "lower left") to request that corner,
-                  refused with a RuntimeError when it touches a curve;
-                  "above" for a legend above the axes.
-      legendncols = legend columns inside the axes, or None for 1 up to
-                  four bins and 2 above; a legend above the axes takes
-                  up to five columns.
-      legendfontsize = legend font size in points, or None for
-                  matplotlib's legend.fontsize rcParam.
+                          module's width and marker cycles.
+      markersize        = marker size in points.
+
+      ylabel            = the y-axis label (LaTeX string), e.g.
+                          r"$\\ell_{\\rm max}$".
+      yscale, xscale    = "log" or "linear" for each axis. On a log y
+                          axis an entry <= 0 (gg_scale_cuts_tomo writes 0
+                          when no band survives) is not drawn: that point
+                          is missing from its curve.
+      ylim              = (low, high) of the y axis before any legend
+                          headroom, or None to fit the data with 10%
+                          padding (in log10 on a log axis).
+      yref              = list of y values drawn as thin gray dashed
+                          reference lines without a legend entry (for
+                          example the first and last band centers), or
+                          None.
       yaxislabelsize, xaxislabelsize = axis-label font sizes in points;
       yaxisticklabelsize, xaxisticklabelsize = tick-number sizes.
-      figsize   = (width, height) in inches.
-      show      = 1 draws the figure; None returns (fig, axes), axes
-                  being the one matplotlib Axes.
+
+      binlabels         = one legend label per bin, or None for "bin 1",
+                          "bin 2", ... (bins count from 1 in labels).
+      legend            = 1 draws the bin legend; None draws none.
+      legendloc         = None for the automatic placement (corners, then
+                          headroom, then above the axes); one of the four
+                          corner strings ("upper left", "lower right",
+                          "upper right", "lower left") to request that
+                          corner, refused with a RuntimeError when it
+                          touches a curve; "above" for a legend above the
+                          axes.
+      legendncols       = legend columns inside the axes, or None for 1
+                          up to four bins and 2 above; a legend above the
+                          axes takes up to five columns.
+      legendfontsize    = legend font size in points, or None for
+                          matplotlib's legend.fontsize rcParam.
+
+      figsize           = (width, height) in inches.
+      show              = 1 draws the figure; None returns (fig, axes),
+                          axes being the one matplotlib Axes.
 
     Returns:
       0 on malformed input (a printed message names the problem),

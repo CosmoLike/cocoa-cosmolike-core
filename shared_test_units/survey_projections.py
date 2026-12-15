@@ -34,7 +34,8 @@ def _refine_redshift_grid(grid, factor=2):
     preserves every original node and the interpolation endpoints.
 
     Arguments:
-      grid = the initialized one-dimensional redshift array, from 0 to 49.99.
+      grid   = the initialized one-dimensional redshift array, from 0 to
+               49.99.
       factor = positive integer multiplier of the original intervals.
 
     Returns:
@@ -75,11 +76,13 @@ def variants(
     may supply its production SVD ceiling for that matched comparison.
 
     Arguments:
-      like = initialized likelihood at the current CAMB parameter point;
-        use_emulator must be zero and set_cosmo_related must be callable.
-      ci = its native project interface with projection setters.
-      read_vector = callable returning the full masked native prediction.
-      active = names of retained probe blocks, using N for cluster counts.
+      like          = initialized likelihood at the current CAMB parameter
+                      point; use_emulator must be zero and set_cosmo_related
+                      must be callable.
+      ci            = its native project interface with projection setters.
+      read_vector   = callable returning the full masked native prediction.
+      active        = names of retained probe blocks, using N for cluster
+                      counts.
       gg_cap_source = "strict" or "lowrank" for the matched gg pair's cap.
 
     Returns:
@@ -200,8 +203,8 @@ def variants(
         """Measure one trial and verify an exact return to the start vector.
 
         Arguments:
-          name = diagnostic label including changed numeric settings.
-          edits = subset of native state fields to replace for this trial.
+          name     = diagnostic label including changed numeric settings.
+          edits    = subset of native state fields to replace for this trial.
           z_factor = multiplier of each P(k,z) redshift interval.
           k_factor = multiplier of each P(k,z) wavenumber interval.
 

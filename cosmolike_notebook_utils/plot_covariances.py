@@ -28,7 +28,7 @@ def _matrix(
 
     Arguments:
         values = square array-like matrix; signed entries are kept.
-        name = label used in the error messages.
+        name   = label used in the error messages.
     Returns:
         the matrix as a float ndarray, never modified (the input object
         itself when it already is one). Raises ValueError when it is
@@ -55,9 +55,9 @@ def _blocks(
     """Resolve contiguous matrix groups; labels sit at group centers.
 
     Arguments:
-        size = matrix dimension ndata.
-        block_sizes = None, or positive integer counts in matrix order
-            that sum to size.
+        size         = matrix dimension ndata.
+        block_sizes  = None, or positive integer counts in matrix order that
+                       sum to size.
         block_labels = one label per count; None when block_sizes is None.
     Returns:
         (edges, centers, labels) in image coordinates, or (None, None,
@@ -98,9 +98,9 @@ def _decorate(
     """Mark estimator/tomographic boundaries without altering matrix order.
 
     Arguments:
-        axis = Matplotlib axes holding the matrix image.
-        blocks = (edges, centers, labels) from _blocks; with edges None
-            both axes are labeled by data-vector index instead.
+        axis   = Matplotlib axes holding the matrix image.
+        blocks = (edges, centers, labels) from _blocks; with edges None both
+                 axes are labeled by data-vector index instead.
     """
     (
         edges,
@@ -140,8 +140,8 @@ def _finish(
 
     Arguments:
         figure, axes = the figure and the axes object(s) handed back.
-        show = None returns (figure, axes); any other value, 0 and False
-            included, calls plt.show() and returns None.
+        show         = None returns (figure, axes); any other value, 0 and
+                       False included, calls plt.show() and returns None.
     """
     if show is not None:
         plt.show()
@@ -160,16 +160,16 @@ def plot_trispectrum_terms(
     """Show signed halo contributions to the matter trispectrum diagonal.
 
     Arguments:
-        k_hmpc = positive increasing [nk] wavenumbers in h/Mpc.
-        components = ordered mapping of labels to finite [nk] arrays,
-            each containing one contribution to T(k,k) in (Mpc/h)^9.
-            Supply disjoint terms, e.g. 1h, combined 2h, 3h and 4h;
-            their sum is drawn as Total. Do not also supply the total.
-        redshift = finite nonnegative redshift shared by these arrays.
-        linthresh = positive threshold in (Mpc/h)^9 for the y axis:
-            linear between -linthresh and +linthresh, logarithmic outside.
-        figsize = figure size in inches.
-        show = 1 to display; None to return the figure and axis.
+        k_hmpc     = positive increasing [nk] wavenumbers in h/Mpc.
+        components = ordered mapping of labels to finite [nk] arrays, each
+                     containing one contribution to T(k,k) in (Mpc/h)^9. Supply
+                     disjoint terms, e.g. 1h, combined 2h, 3h and 4h; their sum
+                     is drawn as Total. Do not also supply the total.
+        redshift   = finite nonnegative redshift shared by these arrays.
+        linthresh  = positive threshold in (Mpc/h)^9 for the y axis: linear
+                     between -linthresh and +linthresh, logarithmic outside.
+        figsize    = figure size in inches.
+        show       = 1 to display; None to return the figure and axis.
     Returns:
         None after drawing, or (figure, axis) when show is None. Invalid
         inputs raise ValueError before creating a figure. Inputs are
@@ -265,13 +265,13 @@ def plot_correlation(
     """Plot correlations, optionally comparing two matrix triangles.
 
     Arguments:
-        covariance, covariance_ref = symmetric [ndata,ndata] matrices.
-            Every diagonal must be positive. The calculation fills the
-            lower matrix triangle (row > column) and the diagonal; the
-            optional reference fills the upper one (row < column).
-        block_sizes, block_labels = contiguous group counts and labels,
-            or both None for index axes. Their order is never sorted.
-        labels = two display names, calculation then reference.
+        covariance, covariance_ref = symmetric [ndata,ndata] matrices. Every
+            diagonal must be positive. The calculation fills the lower matrix
+            triangle (row > column) and the diagonal; the optional reference
+            fills the upper one (row < column).
+        block_sizes, block_labels = contiguous group counts and labels, or both
+            None for index axes. Their order is never sorted.
+        labels              = two display names, calculation then reference.
         cmap, figsize, show = Matplotlib colormap, inches, display control.
     Returns:
         None after drawing, or (figure, axis) when show is None. Invalid
@@ -353,19 +353,25 @@ def plot_covariance_components(
     """Compare covariance components with maps and a shared histogram.
 
     Arguments:
-        total = finite symmetric [ndata,ndata] matrix with positive diagonal.
-        components = ordered mapping of display name to component matrix,
-            finite and symmetric with the shape of total; entries may be
-            negative.
+        total             = finite symmetric [ndata,ndata] matrix with positive
+                            diagonal.
+        components        = ordered mapping of display name to component
+                            matrix, finite and symmetric with the shape of
+                            total; entries may be negative.
         block_sizes, block_labels = groups as in plot_correlation.
-        normalization = 'diagonal' gives component_ij/sqrt(total_ii total_jj);
-            'element' gives component_ij/total_ij, as in Fig. 1 of
-            Barreira, Krause & Schmidt (2018).
+
+        normalization     = 'diagonal' gives component_ij/sqrt(total_ii
+                            total_jj); 'element' gives component_ij/total_ij,
+                            as in Fig. 1 of Barreira, Krause & Schmidt (2018).
         denominator_floor = for element ratios, mask abs(total_ij) <= this
-            fraction of sqrt(total_ii total_jj). Must be nonnegative.
-        bins = histogram bin count; percent = multiply ratios by 100.
-        figsize = inches or None to size by component count.
-        show = 1 to display, None to return figure and map/histogram axes.
+                            fraction of sqrt(total_ii total_jj). Must be
+                            nonnegative.
+        bins              = histogram bin count.
+        percent           = multiply ratios by 100.
+
+        figsize           = inches or None to size by component count.
+        show              = 1 to display, None to return figure and
+                            map/histogram axes.
     Returns:
         None after drawing, or (figure, axes dict) when show is None, with
         keys maps (list of map axes) and histogram. Invalid input raises
@@ -507,19 +513,21 @@ def plot_covariance_diagonal(
     """Plot standard deviations or their fractional changes by estimator.
 
     Arguments:
-        theta_arcmin = positive increasing [ntheta] bin centers: angular
-            separations in arcmin, or multipole centers for Fourier plots
-            (with a multipole coordinate_label). The values only place
-            the curves on the horizontal axis; no unit conversion occurs.
+        theta_arcmin     = positive increasing [ntheta] bin centers: angular
+                           separations in arcmin, or multipole centers for
+                           Fourier plots (with a multipole coordinate_label).
+                           The values only place the curves on the horizontal
+                           axis; no unit conversion occurs.
         coordinate_label = horizontal axis label, including the supplied units.
-        covariances = ordered mapping of name to [ndata,ndata] covariance.
-        panel_labels = estimator/tomographic labels; ndata=ntheta*len(labels),
-            ordered panel by panel: entries p*ntheta to (p+1)*ntheta-1
-            belong to panel p.
-        covariance_ref = optional matching reference matrix. If supplied,
-            plot 100*(sqrt(diag(C)/diag(C_ref))-1), in percent, rather than
-            standard deviation.
-        figsize, show = inches (None for automatic size), display control.
+        covariances      = ordered mapping of name to [ndata,ndata] covariance.
+        panel_labels     = estimator/tomographic labels;
+                           ndata=ntheta*len(labels), ordered panel by panel:
+                           entries p*ntheta to (p+1)*ntheta-1 belong to panel
+                           p.
+        covariance_ref   = optional matching reference matrix. If supplied,
+                           plot 100*(sqrt(diag(C)/diag(C_ref))-1), in percent,
+                           rather than standard deviation.
+        figsize, show    = inches (None for automatic size), display control.
     Returns:
         None after drawing, or (figure, axes [npanel]) when show is None.
         Invalid input raises ValueError before a figure is created. A

@@ -40,12 +40,14 @@ def observable_layout(
 
     Arguments:
         nlens, nsource, ncluster_z, nrichness = positive integer bin counts.
-        cg_lens_bin = integer [ncluster_z], the galaxy bin paired with each
-            cluster redshift bin in its nrichness cluster-galaxy rows,
-            between zero and nlens-1.
-        nbin = positive integer number of angular bins per two-point row.
+        cg_lens_bin     = integer [ncluster_z], the galaxy bin paired with
+                          each cluster redshift bin in its nrichness
+                          cluster-galaxy rows, between zero and nlens-1.
+        nbin            = positive integer number of angular bins per
+                          two-point row.
         excluded_gammat = measured galaxy-source exclusions, as in
-            survey.observable_rows; these do not cut internal spectra.
+                          survey.observable_rows; these do not cut internal
+                          spectra.
     Returns:
         Dict with rows int32 [nrow,3] (probe,field_A,field_B),
         two_point_positions int [nrow*nbin], count_positions int [ncount],
@@ -173,8 +175,8 @@ def selected_windows(
 
     Arguments:
         interface = initialized cluster project exposing phi_cluster,
-            ncl_richness, bcl_richness and covariance_project.
-        geometry = float [4,nstate] (a,chi,f_K,dchi), lengths in c/H0.
+                    ncl_richness, bcl_richness and covariance_project.
+        geometry  = float [4,nstate] (a,chi,f_K,dchi), lengths in c/H0.
     Returns:
         Dict with density, derivative [ncount,nstate] in (c/H0)^-3;
         window [ncount,nstate] in (c/H0)^-1; dimensionless bias of the same
@@ -271,11 +273,12 @@ def all_pairs_spectra(
 
     Arguments:
         interface = initialized cluster project exposing covariance_power,
-            pcm_1h_richness and covariance_cluster_spectra.
-        ell = float [nell] multipoles >= 2, the values used to construct
-            snapshot.
-        snapshot = covariance_limber_spectra output on these exact multipoles.
-        catalogs = selected_windows output on the snapshot's radial geometry.
+                    pcm_1h_richness and covariance_cluster_spectra.
+        ell       = float [nell] multipoles >= 2, the values used to construct
+                    snapshot.
+        snapshot  = covariance_limber_spectra output on these exact
+                    multipoles.
+        catalogs  = selected_windows output on the snapshot's radial geometry.
     Returns:
         Owned float [nell,nfield,nfield] dimensionless angular spectra,
         with nfield=nlens+ncount+nsource. Field order is galaxy, cluster

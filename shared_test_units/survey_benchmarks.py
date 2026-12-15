@@ -68,10 +68,10 @@ def apply_one(project, run, path, label, likelihood):
     """Apply one selection while preserving all non-control YAML fields.
 
     Arguments:
-      project = survey project folder.
-      run = isolated run folder.
-      path = YAML file in the run copy.
-      label = survey accuracy selection supplying its controls.
+      project    = survey project folder.
+      run        = isolated run folder.
+      path       = YAML file in the run copy.
+      label      = survey accuracy selection supplying its controls.
       likelihood = expected likelihood class name after the project prefix.
 
     Returns: none.

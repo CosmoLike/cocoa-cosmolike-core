@@ -52,7 +52,7 @@ def copy_inputs(
     """Copy and verify the project's frozen files without following later edits.
 
     Arguments:
-        project = project path containing tests/frozen and its manifest.
+        project     = project path containing tests/frozen and its manifest.
         destination = unused directory that will hold the private tests/ copy.
     Returns:
         The verified snapshot's file hashes.

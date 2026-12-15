@@ -41,16 +41,17 @@ def localize_covariance(
     projection, batching all selected rows into the same call.
 
     Arguments:
-        interface = compiled project exposing covariance_project.
-        covariance = finite square float [ndata,ndata] matrix. It may be
-            any component or their sum; signed entries are allowed.
-        indices = integer [nrow,ntheta] positions in the joint vector.
-            Each row gives one cluster/source/richness combination in
-            increasing angular-bin order. All positions must be distinct.
-            Count entries may lie between the two-point blocks.
-        operator = finite float [ntheta,ntheta] angular matrix, e.g. the
-            project's get_cluster_ytransform_matrix() for the same angular
-            bins.
+        interface  = compiled project exposing covariance_project.
+        covariance = finite square float [ndata,ndata] matrix. It may be any
+                     component or their sum; signed entries are allowed.
+        indices    = integer [nrow,ntheta] positions in the joint vector.
+                     Each row gives one cluster/source/richness combination
+                     in increasing angular-bin order. All positions must be
+                     distinct. Count entries may lie between the two-point
+                     blocks.
+        operator   = finite float [ntheta,ntheta] angular matrix, e.g. the
+                     project's get_cluster_ytransform_matrix() for the same
+                     angular bins.
     Returns:
         Owned [ndata,ndata] transformed covariance. Other-other entries
         are unchanged; selected-other and selected-selected blocks receive

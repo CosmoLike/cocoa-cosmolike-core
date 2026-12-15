@@ -19,9 +19,10 @@ def read_likelihood_covariance(
 
     Arguments:
         dataset = path to the project's .dataset file. DEFAULT inheritance
-            follows the same GetDist reader used by the likelihood.
-        size = optional leading submatrix length. For DESxPlanck, 1500
-            selects galaxy/shear entries without inventing CMB predictions.
+                  follows the same GetDist reader used by the likelihood.
+        size    = optional leading submatrix length. For DESxPlanck, 1500
+                  selects galaxy/shear entries without inventing CMB
+                  predictions.
     Returns:
         Dict with total [size,size], mask [size] (True retains an entry),
         original file_size, and dataset/covariance/mask paths as strings.
@@ -173,10 +174,11 @@ def select_likelihood_entries(
 
     Arguments:
         forecast = computed dict with total, gaussian, ssc and cng matrices
-            already in the supplied file's ordering and measurement units.
-            A cluster forecast with the Y transform also supplies
-            valid_indices: every entry except the last angular bin of each
-            cluster-lensing row, where Y is identically zero.
+                   already in the supplied file's ordering and measurement
+                   units. A cluster forecast with the Y transform also
+                   supplies valid_indices: every entry except the last
+                   angular bin of each cluster-lensing row, where Y is
+                   identically zero.
         supplied = read_likelihood_covariance result for that same layout.
         block_sizes, block_labels = contiguous physical probe groups before
             cuts. Groups with no retained entry are omitted from plot labels.

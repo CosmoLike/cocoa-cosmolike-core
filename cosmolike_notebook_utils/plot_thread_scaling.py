@@ -25,8 +25,8 @@ def _timing_arrays(records):
 
     Arguments:
         records = thirty dictionaries per workload containing workload, threads,
-            repetition (parameter-point index) and seconds; extra metadata
-            is retained by the caller.
+                  repetition (parameter-point index) and seconds; extra metadata
+                  is retained by the caller.
     Returns:
         names = one, two or four workload labels in first appearance order.
         seconds = owned [workload, thread choice, parameter point] float64 array.
@@ -121,15 +121,16 @@ def plot_thread_scaling(
     """Plot complete OpenMP timing series, including separate NLA/TATT workloads.
 
     Arguments:
-        records = thirty dictionaries per workload, for one, two or four
-            named workloads. Each has workload (string), threads
-            (integer 1,4,8), repetition (parameter-point index0..9), seconds
-            (positive finite). The ten parameter points must match across
-            thread counts; records contain no warmup measurements. The caller
-            retains the point coordinates and their sampling definition.
-            Distinct labels identify LSST Y1 and 3pcf, each with NLA or TATT;
-            one- and two-workload inputs also allow partial comparison figures.
-        title = optional provenance label, such as "Controlled test arrays".
+        records = thirty dictionaries per workload, for one, two or four named
+                  workloads. Each has workload (string), threads (integer 1,4,8),
+                  repetition (parameter-point index0..9), seconds (positive
+                  finite). The ten parameter points must match across thread
+                  counts; records contain no warmup measurements. The caller
+                  retains the point coordinates and their sampling definition.
+                  Distinct labels identify LSST Y1 and 3pcf, each with NLA or
+                  TATT; one- and two-workload inputs also allow partial
+                  comparison figures.
+        title   = optional provenance label, such as "Controlled test arrays".
         figsize = width and height in inches; STIX style is set by the caller.
     Returns:
         figure, axes = Matplotlib figure and two axes, elapsed time then speedup.

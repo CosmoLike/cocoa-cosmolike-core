@@ -32,17 +32,25 @@ def limber_spectra(
     """Compute every field cross spectrum with bounded multipole scratch.
 
     Arguments:
-        interface = initialized project exposing covariance_limber_spectra.
-        ell = finite 1D multipoles >= 1, in their requested output order.
-        a_edges, nquad = common radial panels and Gaussian nodes per panel.
-        nwindow = samples for the common lensing-efficiency integrals.
-        include_ia = include the configured NLA or TATT intrinsic alignment.
-        include_rsd = include the galaxy RSD window.
-        linear = use linear rather than the configured nonlinear power.
-        batch_size = positive multipole count per C call; storage only.
-        include_oneloop = add the one-loop galaxy-bias terms of the core's
-            b2 and bs2 (Limber, C-FAST-PT templates) to every spectrum with
-            a lens field; requires linear=False. False keeps linear bias.
+        interface       = initialized project exposing
+                          covariance_limber_spectra.
+        ell             = finite 1D multipoles >= 1, in their requested output
+                          order.
+
+        a_edges         = common radial panels.
+        nquad           = Gaussian nodes per panel.
+        nwindow         = samples for the common lensing-efficiency integrals.
+        include_ia      = include the configured NLA or TATT intrinsic
+                          alignment.
+        include_rsd     = include the galaxy RSD window.
+        linear          = use linear rather than the configured nonlinear
+                          power.
+        include_oneloop = add the one-loop galaxy-bias terms of the core's b2
+                          and bs2 (Limber, C-FAST-PT templates) to every
+                          spectrum with a lens field; requires linear=False.
+                          False keeps linear bias.
+
+        batch_size      = positive multipole count per C call; storage only.
     Returns:
         The C snapshot layout: spectra [nell,nfield,nfield], geometry
         [4,nradial], windows [3,nfield,nradial], nlens and nsource. Arrays
@@ -132,8 +140,8 @@ def observed_spectra(
 
     Arguments:
         spectra = float [nell,nfield,nfield] core spectra; lenses first.
-        ell = float [nell] multipoles >= 2.
-        nlens = count of leading scalar galaxy fields.
+        ell     = float [nell] multipoles >= 2.
+        nlens   = count of leading scalar galaxy fields.
     Returns:
         owned float64 array of the same shape, with one spin-conversion
         factor per source leg. Input spectra are not modified.
@@ -182,16 +190,20 @@ def gaussian_block(
     """Project one AB-by-CD Gaussian block with caller-supplied operators.
 
     Arguments:
-        interface = initialized project's compiled interface.
-        spectra = signal-only float [nell,nfield,nfield], observed convention.
-        noise = float [nfield] independent white-noise powers 1/n or
-            sigma_component^2/n, with n per steradian (see noise_powers).
-        fields = four integer IDs (A,B,C,D), zero based.
-        left, right = float [nbin,nell] operators on consecutive integer ell.
-        ell_min = first integer multipole, >= 0.
-        area_sr = common survey area in steradians, in (0,4*pi].
+        interface           = initialized project's compiled interface.
+        spectra             = signal-only float [nell,nfield,nfield], observed
+                              convention.
+        noise               = float [nfield] independent white-noise powers
+                              1/n or sigma_component^2/n, with n per steradian
+                              (see noise_powers).
+        fields              = four integer IDs (A,B,C,D), zero based.
+        left, right         = float [nbin,nell] operators on consecutive
+                              integer ell.
+        ell_min             = first integer multipole, >= 0.
+        area_sr             = common survey area in steradians, in (0,4*pi].
         include_noise_noise = keep pure noise products for bandpowers;
-            real-space callers instead add the analytic pair term below.
+                              real-space callers instead add the analytic pair
+                              term below.
     Returns:
         owned [nleft,nright] covariance block. The C projection can compute
         arbitrary rectangular blocks without MPI calls or global work queues.
@@ -276,7 +288,8 @@ def realspace_block(
     Arguments:
         interface, spectra, noise, fields, area_sr = as in gaussian_block;
             spectra starts at ell=2 and ends at the operators' maximum ell.
-        operators = [4,nbin,ell_max+1], from covariance_realspace_operator.
+        operators     = [4,nbin,ell_max+1], from
+                        covariance_realspace_operator.
         probe_left, probe_right = 0 xi+, 1 xi-, 2 gamma_t, or 3 w(theta).
         pair_area_sr2 = positive [nbin] ordered-pair areas from the mask.
     Returns:
@@ -353,14 +366,18 @@ def shear_gaussian(
     """Assemble xi+/xi- Gaussian covariance for one source bin.
 
     Arguments:
-        interface = initialized project interface (all survey bins installed).
-        source = zero-based source bin index; ell_max = multipole cutoff.
-        area = common footprint area in sr, modeled as a spherical cap.
-        edges_rad = common disjoint angular bins, in radians.
+        interface    = initialized project interface (all survey bins
+                       installed).
+        source       = zero-based source bin index.
+        noise        = [nlens+nsource] catalog noise powers, lenses first.
+
+        ell_max      = multipole cutoff.
+        area         = common footprint area in sr, modeled as a spherical
+                       cap.
+        edges_rad    = common disjoint angular bins, in radians.
         a_edges, radial_nquad, nwindow = covariance-owned radial controls.
-        angle_nquad = Gaussian nodes per angular bin.
+        angle_nquad  = Gaussian nodes per angular bin.
         mask_ell_max = separate cap-mask multipole cutoff.
-        noise = [nlens+nsource] catalog noise powers, lenses first.
     Returns:
         dict with gaussian, signal_mixed, pure_noise [2*ntheta,2*ntheta],
         theta_rad centers, pair_area_sr2 and spectrum snapshot. Rows are

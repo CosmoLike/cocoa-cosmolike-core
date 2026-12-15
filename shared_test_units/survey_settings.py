@@ -341,9 +341,9 @@ def compare_yamls(
     block and key; "run" when the log has none).
 
     Arguments:
-      baseline = the baseline yamls folder.
-      working = the working copies folder.
-      output = the report file (WORKING_REPORT_COLUMNS).
+      baseline   = the baseline yamls folder.
+      working    = the working copies folder.
+      output     = the report file (WORKING_REPORT_COLUMNS).
       change_log = the tab-separated log of apply_settings, or None.
 
     Returns:
@@ -414,10 +414,10 @@ def _translate_working_rows(
     goes into the example.
 
     Arguments:
-      rows = the report lines (example, block, key, baseline,
-             recommended, selection).
+      rows    = the report lines (example, block, key, baseline, recommended,
+                selection).
       project = the project folder.
-      report = the report path.
+      report  = the report path.
 
     Returns:
       list of lines in the form apply_report reads (file, block, key,
@@ -490,9 +490,9 @@ def apply_report(
     (_translate_working_rows).
 
     Arguments:
-      report = the report file.
-      change_log = tab-separated log of the writes (the yaml_changes.tsv
-                   columns), or None.
+      report     = the report file.
+      change_log = tab-separated log of the writes (the yaml_changes.tsv columns),
+                   or None.
 
     Returns:
       (made, refused): made = list of (file, block, key, old text, new

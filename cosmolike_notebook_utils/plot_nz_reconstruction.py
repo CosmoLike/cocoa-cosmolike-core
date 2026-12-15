@@ -32,8 +32,8 @@ def plot_nz_four_reconstructions(
     curve is refitted in Python.
 
     Arguments:
-      report_file = JSON area audit: project label and one measurement row
-                    per reconstruction and source/lens distribution.
+      report_file = JSON area audit: project label and one measurement row per
+                    reconstruction and source/lens distribution.
       arrays_file = NPZ with original redshift edges, normalized cell masses,
                     and compiled density samples near the illustrated edge.
                     Redshift is dimensionless; n(z) is density per redshift.

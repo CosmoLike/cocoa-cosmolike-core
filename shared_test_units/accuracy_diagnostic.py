@@ -802,8 +802,8 @@ def diagnostic_receipt_parts(
     the published times separately.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      seed = the target seed, or None for the default.
+      u                = the project's cocoa_test_utils module.
+      seed             = the target seed, or None for the default.
       native_selection = path of native_integration_selection.txt.
 
     Returns:
@@ -867,10 +867,10 @@ def check_diagnostic_receipt(
     """Print whether the published diagnosis was computed from today's parts.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      seed = the target seed, or None.
+      u                = the project's cocoa_test_utils module.
+      seed             = the target seed, or None.
       native_selection = path of native_integration_selection.txt.
-      published = the published folder holding receipt.json.
+      published        = the published folder holding receipt.json.
 
     Returns:
       0. The printed line is "cost receipt: match" when every part of the
@@ -939,12 +939,11 @@ def install_diagnostic(
     from.
 
     Arguments:
-      directory = the completed diagnosis folder.
-      published = the published folder, for example
-                  projects/<project>/tests/data_vector/figures/accuracy_diagnostic.
+      directory     = the completed diagnosis folder.
+      published     = the published folder, for example
+                      projects/<project>/tests/data_vector/figures/accuracy_diagnostic.
       receipt_parts = diagnostic_receipt_parts() of today, or None.
-      identity = diagnostic_computation_identity() of today (with
-                 receipt_parts).
+      identity      = diagnostic_computation_identity() of today (with receipt_parts).
 
     Returns:
       0. Each copied file prints "Installed" with "CHANGED" when its

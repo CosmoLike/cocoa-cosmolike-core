@@ -35,7 +35,7 @@ def _read_masked_vector(
 
     Arguments:
       read_vector = callable returning one full-length masked prediction.
-      mask = one-dimensional integer array of 0/1 flags, raw row order.
+      mask        = one-dimensional integer array of 0/1 flags, raw row order.
 
     Returns:
       A copied float64 array of raw length, with removed rows zero.
@@ -84,16 +84,22 @@ def check_block_sensitivity(
     outside the selected raw block is a failure.
 
     Arguments:
-      block_names = unique probe names in raw native block order.
-      expected_active = probe names that must have retained mask rows.
-      read_sizes = callable returning one integer length per raw block.
-      read_mask = callable returning one binary flag per raw row.
+      block_names       = unique probe names in raw native block order.
+      expected_active   = probe names that must have retained mask rows.
+      base_factors      = optional mapping of every probe to its current
+                          factor.
+
+      read_sizes        = callable returning one integer length per raw block.
+      read_mask         = callable returning one binary flag per raw row.
       configure_factors = callable taking {probe name: positive factor} and
-        restoring all fixed global accuracy controls on every call.
-      read_vector = callable returning the full native masked vector.
-      read_starts = optional callable returning each raw block's start row.
-      base_factors = optional mapping of every probe to its current factor.
-      factor = finite multiplier greater than one for each single-probe trial.
+                          restoring all fixed global accuracy controls on
+                          every call.
+      read_vector       = callable returning the full native masked vector.
+      read_starts       = optional callable returning each raw block's start
+                          row.
+
+      factor            = finite multiplier greater than one for each
+                          single-probe trial.
 
     Returns:
       A dictionary from each active probe name to the number of changed
@@ -207,10 +213,12 @@ def check_blocks(
     but leaves another native cache at a different prediction.
 
     Arguments:
-      like = initialized likelihood with pinned global and local controls.
-      ci = compiled project interface with native size, mask and setters.
-      read_vector = callable returning a full raw-length masked vector.
-      block_names = ordered raw probe names supplied by the project test.
+      like            = initialized likelihood with pinned global and local
+                        controls.
+      ci              = compiled project interface with native size, mask and
+                        setters.
+      read_vector     = callable returning a full raw-length masked vector.
+      block_names     = ordered raw probe names supplied by the project test.
       expected_active = names whose blocks retain measured rows.
 
     Returns:

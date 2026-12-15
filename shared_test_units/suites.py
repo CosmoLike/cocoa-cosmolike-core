@@ -98,11 +98,10 @@ def _chi2_method(
     Arguments:
       u       = the project's cocoa_test_utils module.
       example = the key of u.EXAMPLES the method evaluates.
-      number  = the test number as a string, possibly x-prefixed; the
-                prefix stays in the method name and drops out of the
-                printed report.
-      label   = the opening of the printed report line, up to the IA
-                model, e.g. "example1 (cosmic shear".
+      number  = the test number as a string, possibly x-prefixed; the prefix stays in the
+                method name and drops out of the printed report.
+      label   = the opening of the printed report line, up to the IA model, e.g.
+                "example1 (cosmic shear".
       tatt    = True for the TATT variant of the frozen point.
 
     Returns:
@@ -244,22 +243,18 @@ def example_suite(
 
     Arguments:
       u            = the project's cocoa_test_utils module.
-      name         = the class name to build; the caller assigns the
-                     class to this same module-level name, which is
-                     what pytest collects, so the test ids do not
-                     change.
+      name         = the class name to build; the caller assigns the class to this same
+                     module-level name, which is what pytest collects, so the test ids do
+                     not change.
       example      = the key of u.EXAMPLES the class evaluates.
-      label        = the opening of every printed report line, up to
-                     the IA model, e.g. "example1 (cosmic shear".
-      numbers      = the (chi2 test, race test) numbers as strings,
-                     e.g. ("1", "2") or ("x11", "x12"); an x prefix
-                     only keeps unittest's alphabetical ordering
-                     aligned with the numbering (test_11 would sort
-                     before test_2) and drops out of the printed
-                     reports.
-      tatt_numbers = the same pair for the TATT variants, or None for
-                     a configuration without them (the cluster
-                     combinations use no TATT variant).
+      label        = the opening of every printed report line, up to the IA model, e.g.
+                     "example1 (cosmic shear".
+      numbers      = the (chi2 test, race test) numbers as strings, e.g. ("1", "2") or
+                     ("x11", "x12"); an x prefix only keeps unittest's alphabetical
+                     ordering aligned with the numbering (test_11 would sort before
+                     test_2) and drops out of the printed reports.
+      tatt_numbers = the same pair for the TATT variants, or None for a configuration
+                     without them (the cluster combinations use no TATT variant).
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -367,8 +362,8 @@ def nmodels_current_info(
     control the example already sets higher.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      example = an EXAMPLES key whose provenance names the evaluation YAML.
+      u             = the project's cocoa_test_utils module.
+      example       = an EXAMPLES key whose provenance names the evaluation YAML.
       high_accuracy = use all the numerical refinements together.
 
     Returns:
@@ -421,7 +416,7 @@ def tatt_current_info(
     focused draws read this configuration.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u       = the project's cocoa_test_utils module.
       example = an EXAMPLES key whose provenance names the evaluation YAML.
 
     Returns:
@@ -622,7 +617,7 @@ def write_nmodels_sigma8_rows(
     digest goes into the project's pin file (u.write_focused_pin).
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u       = the project's cocoa_test_utils module.
       example = a key of u.NMODELS_POINT_TABLES.
 
     Returns:
@@ -797,11 +792,10 @@ def write_nmodels_gaussian_rows(
     again and compares.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u       = the project's cocoa_test_utils module.
       example = a key of u.NMODELS_POINT_TABLES.
-      output = None writes the table in tests/ (the run's copy in a test
-               run) and its pin; a path writes that file only and prints
-               its digest (dry runs).
+      output  = None writes the table in tests/ (the run's copy in a test run) and its
+                pin; a path writes that file only and prints its digest (dry runs).
 
     Returns:
       the SHA-256 digest of the new table (str).
@@ -891,12 +885,12 @@ def _nmodels_focused_check_row(
     draw_focused_rows, so both walk and reject the same proposals.
 
     Arguments:
-      prior = Cobaya Prior of the current example (hard cuts included).
-      order = position in the table row of each prior.params name.
-      names = table column names, in row order.
+      prior  = Cobaya Prior of the current example (hard cuts included).
+      order  = position in the table row of each prior.params name.
+      names  = table column names, in row order.
       center = evaluation fiducial {name: value}; the amplitude ratio
                (A_s/A_s,fid)(b_i/b_i,fid)^2 is measured against it.
-      limit = largest allowed amplitude ratio, or None for no cut.
+      limit  = largest allowed amplitude ratio, or None for no cut.
 
     Returns:
       function(row) -> "" when the row passes, "prior" outside the
@@ -943,15 +937,14 @@ def write_nmodels_fisher_summary(
     machine) and digest are kept as provenance.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      example = a key of u.EXAMPLES: an N-models example, or the
-                frozen example of the native integration check
-                (write_native_focused_table).
-      fisher_path = path of the Fisher archive (keys names, center,
-                    lower, upper and fisher or fisher_fine).
-      output = path of the JSON summary to write.
-      tatt = True for a TATT Fisher: the sampled parameters are those of
-             the TATT variant of the example (tatt_current_info).
+      u           = the project's cocoa_test_utils module.
+      example     = a key of u.EXAMPLES: an N-models example, or the frozen example of
+                    the native integration check (write_native_focused_table).
+      fisher_path = path of the Fisher archive (keys names, center, lower, upper and
+                    fisher or fisher_fine).
+      output      = path of the JSON summary to write.
+      tatt        = True for a TATT Fisher: the sampled parameters are those of the TATT
+                    variant of the example (tatt_current_info).
 
     Returns:
       the SHA-256 digest of the written summary (str).
@@ -1078,11 +1071,11 @@ def _focused_fisher_draw(
     cut NMODELS_AMPLITUDE_CUT (_nmodels_focused_check_row).
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      example = a key of u.EXAMPLES.
+      u            = the project's cocoa_test_utils module.
+      example      = a key of u.EXAMPLES.
       summary_path = the summary JSON (pathlib.Path).
-      seed = integer seed of the proposals.
-      tatt = True for a TATT summary (tatt_current_info).
+      seed         = integer seed of the proposals.
+      tatt         = True for a TATT summary (tatt_current_info).
 
     Returns:
       dict with "summary" (the JSON), "names", "values" (25 rows),
@@ -1213,13 +1206,13 @@ def write_nmodels_focused_table(
     project pins the printed digest in its cocoa_test_utils.py.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      example = a key of u.NMODELS_FOCUSED_POINT_TABLES.
-      summary_path = a summary JSON (for a new Fisher calculation), or
-                     None for the pinned committed summary.
-      output_dir = folder of the table and of its pin file (pins.json),
-                   for a dry run; None writes the table into tests/ and
-                   the pin into the project's pin file.
+      u            = the project's cocoa_test_utils module.
+      example      = a key of u.NMODELS_FOCUSED_POINT_TABLES.
+      summary_path = a summary JSON (for a new Fisher calculation), or None for the
+                     pinned committed summary.
+      output_dir   = folder of the table and of its pin file (pins.json), for a dry run;
+                     None writes the table into tests/ and the pin into the project's pin
+                     file.
 
     Returns:
       the payload digest of the written table (str).
@@ -1380,12 +1373,12 @@ def write_native_focused_table(
     the pinned summary.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      example = a key of u.EXAMPLES with a frozen configuration.
+      u            = the project's cocoa_test_utils module.
+      example      = a key of u.EXAMPLES with a frozen configuration.
       summary_path = the summary JSON.
-      output = the table to write (.npz, written with fixed zip metadata,
-               save_npz_deterministic).
-      seed = integer seed of the proposals, saved in the table.
+      output       = the table to write (.npz, written with fixed zip metadata,
+                     save_npz_deterministic).
+      seed         = integer seed of the proposals, saved in the table.
 
     Returns:
       the payload digest of the table (common.focused_table_digest), the
@@ -1735,13 +1728,13 @@ def nmodels_vectors(
     separate calls, never from two live models.
 
     Arguments:
-      u             = the project's cocoa_test_utils module.
-      example       = a key of u.EXAMPLES.
-      points        = the {sampled name: value} points.
-      high_accuracy = True builds the model with the project's pushed
-                      accuracy settings, False with ordinary settings.
-      expected_precision = saved masked inverse covariance. The current-prior
-                           replay checks this before calculating any vectors.
+      u                  = the project's cocoa_test_utils module.
+      example            = a key of u.EXAMPLES.
+      points             = the {sampled name: value} points.
+      high_accuracy      = True builds the model with the project's pushed accuracy
+                           settings, False with ordinary settings.
+      expected_precision = saved masked inverse covariance. The current-prior replay
+                           checks this before calculating any vectors.
 
     Returns:
       (vectors, inv_cov): a (len(points), n) float64 array of masked
@@ -1919,17 +1912,18 @@ def _nmodels_figure(
       example    = the key of u.EXAMPLES the models were drawn for.
       points     = the drawn points, one {name: value} dict per model.
       deltas     = the per-model delta chi2, in the same order.
-      figure_dir = the folder of _nmodels_figure_dir.
+      held       = None, or one bool per model: True for a model that kept the hold list
+                   at the frozen point.
+      focused    = optional flags for the additional Fisher-region points.
+      fiducial   = saved parameter center, or None to read the configuration.
+
       seed       = the seed base of the points.
       limit      = the delta chi2 of the dashed line.
-      held       = None, or one bool per model: True for a model that
-                   kept the hold list at the frozen point.
-      focused    = optional flags for the additional Fisher-region points.
-      case       = None, or the check's label of the example (for
-                   instance "example4 (Delta z = 0.2, NLA)"); with the
-                   project name, the number of models and the seed base
-                   it titles the figure.
-      fiducial   = saved parameter center, or None to read the configuration.
+      case       = None, or the check's label of the example (for instance "example4
+                   (Delta z = 0.2, NLA)"); with the project name, the number of models
+                   and the seed base it titles the figure.
+
+      figure_dir = the folder of _nmodels_figure_dir.
 
     Returns:
       the PNG path, or the score record's path when the project draws
@@ -2076,7 +2070,7 @@ def _nmodels_settings_lines(
     value. Records only: no number of the check depends on these lines.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u       = the project's cocoa_test_utils module.
       example = the key of u.EXAMPLES.
       current = whether the check reads the current evaluation yaml.
 
@@ -2126,25 +2120,19 @@ def accuracy_suite(
     """Build the accuracy-advisory class (A-checks, K-scan, N-models).
 
     Arguments:
-      u               = the project's cocoa_test_utils module.
-      name            = the class name to build; the caller assigns
-                        the class to this same module-level name, so
-                        pytest collects unchanged test ids.
-      checks          = one (method_name, advisory, example, tatt,
-                        label) tuple per A-check: the full collected
-                        method name (e.g. "test_a1_cosmic_shear_nla"),
-                        the printed advisory label (e.g. "A1"), the
-                        key of u.EXAMPLES, the IA-model flag, and the
-                        printed report line (e.g. "example1 (cosmic
-                        shear, NLA)").
-      knob_scan       = the EXAMPLES key the one-knob-at-a-time scan
-                        evaluates (the method
-                        test_a0_one_knob_at_a_time, computing an ordinary
-                        NLA prediction), a tuple of keys for
-                        one scan per example (the first keeps that
-                        name, each further key adds
-                        test_a0_one_knob_at_a_time_<key>), or None
-                        for a project without the scan.
+      u         = the project's cocoa_test_utils module.
+      name      = the class name to build; the caller assigns the class to this same
+                  module-level name, so pytest collects unchanged test ids.
+      checks    = one (method_name, advisory, example, tatt, label) tuple per A-check:
+                  the full collected method name (e.g. "test_a1_cosmic_shear_nla"), the
+                  printed advisory label (e.g. "A1"), the key of u.EXAMPLES, the IA-model
+                  flag, and the printed report line (e.g. "example1 (cosmic shear,
+                  NLA)").
+      knob_scan = the EXAMPLES key the one-knob-at-a-time scan evaluates (the method
+                  test_a0_one_knob_at_a_time, computing an ordinary NLA prediction), a
+                  tuple of keys for one scan per example (the first keeps that name, each
+                  further key adds test_a0_one_knob_at_a_time_<key>), or None for a
+                  project without the scan.
 
     The N-random-models check (test_ax99_nmodels, one per example) is
     configured in the project's cocoa_test_utils, which
@@ -2697,14 +2685,12 @@ def fastpt_reference_suite(
 
     Arguments:
       u     = the project's cocoa_test_utils module.
-      name  = the class name to build (assigned by the caller to the
-              same module-level name, so test ids do not change).
-      cases = one (method_name, number, example, label) tuple per
-              check: the collected method name, the printed test
-              number, the key of u.EXAMPLES (one that carries a
-              frozen FASTPT reference), and the full report line,
-              e.g. "example1 (cosmic shear, TATT+FASTPT) chi2 vs
-              frozen reference".
+      name  = the class name to build (assigned by the caller to the same module-level
+              name, so test ids do not change).
+      cases = one (method_name, number, example, label) tuple per check: the collected
+              method name, the printed test number, the key of u.EXAMPLES (one that
+              carries a frozen FASTPT reference), and the full report line, e.g.
+              "example1 (cosmic shear, TATT+FASTPT) chi2 vs frozen reference".
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -2868,12 +2854,11 @@ def fastpt_sweep_suite(
 
     Arguments:
       u     = the project's cocoa_test_utils module.
-      name  = the class name to build (assigned by the caller to the
-              same module-level name, so test ids do not change).
-      cases = one (method_name, number, example, label) tuple per
-              sweep: the collected method name, the printed test
-              number, the key of u.EXAMPLES, and the opening of the
-              report line up to the IA model, e.g. "example2 (3x2pt".
+      name  = the class name to build (assigned by the caller to the same module-level
+              name, so test ids do not change).
+      cases = one (method_name, number, example, label) tuple per sweep: the collected
+              method name, the printed test number, the key of u.EXAMPLES, and the
+              opening of the report line up to the IA model, e.g. "example2 (3x2pt".
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -3070,16 +3055,13 @@ def ee2_suite(
 
     Arguments:
       u        = the project's cocoa_test_utils module.
-      name     = the class name to build (assigned by the caller to
-                 the same module-level name, so test ids do not
-                 change).
-      race     = a (method_name, number, example, label) tuple for
-                 the EE2 race check, label up to " race check", e.g.
-                 "example1 (cosmic shear, NLA+EE2)".
-      original = a (method_name, number, example) tuple enabling the
-                 comparison of the installed, modified EE2 against
-                 the pre-modification build (u.EE2_ORIGINAL_COMMIT),
-                 or None for a project without that check.
+      name     = the class name to build (assigned by the caller to the same module-level
+                 name, so test ids do not change).
+      race     = a (method_name, number, example, label) tuple for the EE2 race check,
+                 label up to " race check", e.g. "example1 (cosmic shear, NLA+EE2)".
+      original = a (method_name, number, example) tuple enabling the comparison of the
+                 installed, modified EE2 against the pre-modification build
+                 (u.EE2_ORIGINAL_COMMIT), or None for a project without that check.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -3207,12 +3189,11 @@ def nonlinear_suite(
 
     Arguments:
       u     = the project's cocoa_test_utils module.
-      name  = the class name to build (assigned by the caller to the
-              same module-level name, so test ids do not change).
-      cases = one (method_name, advisory, example, label) tuple per
-              check: the collected method name, the printed advisory
-              label (e.g. "NL1"), the key of u.EXAMPLES, and the
-              opening of the report line up to the IA model, e.g.
+      name  = the class name to build (assigned by the caller to the same module-level
+              name, so test ids do not change).
+      cases = one (method_name, advisory, example, label) tuple per check: the collected
+              method name, the printed advisory label (e.g. "NL1"), the key of
+              u.EXAMPLES, and the opening of the report line up to the IA model, e.g.
               "example1 (cosmic shear".
 
     Returns:
@@ -3329,10 +3310,9 @@ def baryon_accuracy_suite(u):
     """Build the BF0-BF7 baryonic-feedback accuracy class for a project.
 
     Arguments:
-      u = the project's cocoa_test_utils module. The class reads its
-          BARYON_METHODS labels, ACCURACY_KNOBS table and
-          baryon_accuracy_delta through it, so the returned class is
-          bound to that project's frozen state and tables.
+      u = the project's cocoa_test_utils module. The class reads its BARYON_METHODS
+          labels, ACCURACY_KNOBS table and baryon_accuracy_delta through it, so the
+          returned class is bound to that project's frozen state and tables.
 
     Returns:
       a unittest.TestCase subclass; the caller assigns it to the name
@@ -3513,10 +3493,9 @@ def baryon_drift_suite(u):
     """Build the BD1-BD7 baryonic-feedback drift class for a project.
 
     Arguments:
-      u = the project's cocoa_test_utils module. The class reads its
-          BARYON_METHODS labels, CHI2_TOLERANCE and baryon_drift_chi2
-          through it, so the returned class is bound to that
-          project's frozen state and tables.
+      u = the project's cocoa_test_utils module. The class reads its BARYON_METHODS
+          labels, CHI2_TOLERANCE and baryon_drift_chi2 through it, so the returned class
+          is bound to that project's frozen state and tables.
 
     Returns:
       a unittest.TestCase subclass; the caller assigns it to the name
@@ -3798,26 +3777,22 @@ def cache_ladder_suite(
     cobaya's cache, so the checks test cosmolike's own invalidation.
 
     Arguments:
-      u       = the project's cocoa_test_utils module.
-      name    = the class name to build (assigned by the caller to
-                the same module-level name, so test ids do not
-                change).
-      example = the key of u.EXAMPLES the ladder evaluates (the
-                flagship combination, so every sector enters its
-                data vector).
-      required_sectors = the sectors that must sample at least one
-                parameter: the typo net (an accidentally empty
-                sector would pass every later check vacuously).
-                Projects that declare no source nuisance parameters
-                shrink this to the sectors they sample.
-      phases  = the sectors of the ladder, in forward order (the
-                mirrored walk reverses it); every other sector moves
-                only at the scramble point. A clustering-only project
-                walks ("cosmo", "bias", "fog").
-      evaluate_inputs = optional callable receiving example and tatt
-                keywords and returning a Cobaya configuration and
-                fiducial. Supply this for a ladder on live Evaluate inputs.
-      interface = the compiled survey module when evaluate_inputs is supplied.
+      u                = the project's cocoa_test_utils module.
+      name             = the class name to build (assigned by the caller to the same
+                         module-level name, so test ids do not change).
+      example          = the key of u.EXAMPLES the ladder evaluates (the flagship
+                         combination, so every sector enters its data vector).
+      required_sectors = the sectors that must sample at least one parameter: the typo
+                         net (an accidentally empty sector would pass every later check
+                         vacuously). Projects that declare no source nuisance parameters
+                         shrink this to the sectors they sample.
+      phases           = the sectors of the ladder, in forward order (the mirrored walk
+                         reverses it); every other sector moves only at the scramble
+                         point. A clustering-only project walks ("cosmo", "bias", "fog").
+      evaluate_inputs  = optional callable receiving example and tatt keywords and
+                         returning a Cobaya configuration and fiducial. Supply this for a
+                         ladder on live Evaluate inputs.
+      interface        = the compiled survey module when evaluate_inputs is supplied.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -3850,8 +3825,8 @@ def cache_ladder_suite(
 
             Arguments:
               fid   = the fiducial {parameter name: value} point.
-              steps = {sector name: step count}; each parameter of
-                      the sector moves to fiducial + step * delta.
+              steps = {sector name: step count}; each parameter of the sector moves to
+                      fiducial + step * delta.
 
             Returns:
               a new {parameter name: value} dictionary (fid is not
@@ -3877,10 +3852,10 @@ def cache_ladder_suite(
             xi_pm split doubles the shear block in real space.
 
             Arguments:
-              like = the likelihood object (read for its bin counts
-                     and, when present, its ggl_exclude pairs).
-              np_  = the numpy module, passed in because numpy is
-                     imported inside the test methods.
+              like = the likelihood object (read for its bin counts and, when present,
+                     its ggl_exclude pairs).
+              np_  = the numpy module, passed in because numpy is imported inside the
+                     test methods.
 
             Returns:
               int array [n_data, 2]: row k = (i, j), the source bins
@@ -4209,14 +4184,14 @@ def nonlimber_endpoint_suite(
     reads the joint cluster vector with both cluster projections enabled.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      name = name assigned to the returned unittest class.
-      example = frozen example containing the lens and source samples.
+      u                = the project's cocoa_test_utils module.
+      name             = name assigned to the returned unittest class.
+      example          = frozen example containing the lens and source samples.
       project_endpoint = endpoint explicitly selected by the project YAML.
-      tatt = whether this example has a TATT variant.
-      cluster = whether to read the joint cluster vector.
-      galaxy_lensing = whether the likelihood supports adopt_limber_gs.
-                       Shear-plus-clustering layouts can omit this probe.
+      tatt             = whether this example has a TATT variant.
+      cluster          = whether to read the joint cluster vector.
+      galaxy_lensing   = whether the likelihood supports adopt_limber_gs.
+                         Shear-plus-clustering layouts can omit this probe.
     Returns:
       A unittest.TestCase subclass. Invalid settings run in child processes
       because the C++ initialization contract exits on invalid input.
@@ -4456,20 +4431,19 @@ def common_sequences(
 
     Arguments:
       space           = "real" or "fourier", the examples' binning space.
-      shear_example   = an EXAMPLES key whose evaluation computes cosmic
-                        shear (S1, S6, S8), or None.
-      lens_example    = an EXAMPLES key with lens bins in its vector
-                        (S2, S7, S9, S11, S12), or None.
+      shear_example   = an EXAMPLES key whose evaluation computes cosmic shear (S1, S6,
+                        S8), or None.
+      lens_example    = an EXAMPLES key with lens bins in its vector (S2, S7, S9, S11,
+                        S12), or None.
       nsource, nlens  = the source and lens bin counts of those examples.
-      tatt            = True when shear_example has a TATT variant (S6
-                        starts from the TATT point, whose second-order
-                        amplitudes are not zero).
-      rebuild_example = the EXAMPLES key S10 builds after lens_example,
-                        or None to skip S10.
-      baryons         = (scenario, HDF5 library file in the dataset
-                        folder) for S9 and S10, or None.
-      lens_bins       = False skips S2 (a gg cross-pair list names lens
-                        bins, so the lens count cannot change under it).
+      tatt            = True when shear_example has a TATT variant (S6 starts from the
+                        TATT point, whose second-order amplitudes are not zero).
+      rebuild_example = the EXAMPLES key S10 builds after lens_example, or None to skip
+                        S10.
+      baryons         = (scenario, HDF5 library file in the dataset folder) for S9 and
+                        S10, or None.
+      lens_bins       = False skips S2 (a gg cross-pair list names lens bins, so the lens
+                        count cannot change under it).
 
     Returns:
       a list of sequence dictionaries (setting_sequence_suite).
@@ -4666,10 +4640,10 @@ def setting_sequence_suite(
 
     Arguments:
       u         = the project's cocoa_test_utils module.
-      name      = the class name to build (the caller assigns the class
-                  to this same module-level name).
-      sequences = the list of sequence dictionaries; each becomes one
-                  test method test_<sequence name>.
+      name      = the class name to build (the caller assigns the class to this same
+                  module-level name).
+      sequences = the list of sequence dictionaries; each becomes one test method
+                  test_<sequence name>.
 
     Returns:
       a unittest.TestCase subclass named `name`.

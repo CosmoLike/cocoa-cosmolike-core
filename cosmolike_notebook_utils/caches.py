@@ -70,16 +70,16 @@ def cache_name(
     compared on a read.
 
     Arguments:
-      quantity = what the cache holds, e.g. 'model_derivatives',
-                 'model_scale_cuts', 'linear_probes'.
-      layout   = the project's tag of a tomographic-bin layout, or None for a
-                 cache of every layout. In lssty1xdesi, 'dz0p02' means
-                 redshift bins of width Delta z = 0.02 ('p' stands for the
-                 decimal point) and 'dcom62' bins of comoving width 62 Mpc.
-      variant  = a project tag of a variant of the layout ('pairmax',
-                 'sigv600', 'lsst_ab3'), or None.
-      tier     = the accuracy tier of the result ('final' or 'exploration';
-                 see the module docstring).
+      quantity = what the cache holds, e.g. 'model_derivatives', 'model_scale_cuts',
+                 'linear_probes'.
+      layout   = the project's tag of a tomographic-bin layout, or None for a cache of
+                 every layout. In lssty1xdesi, 'dz0p02' means redshift bins of width
+                 Delta z = 0.02 ('p' stands for the decimal point) and 'dcom62' bins
+                 of comoving width 62 Mpc.
+      variant  = a project tag of a variant of the layout ('pairmax', 'sigv600',
+                 'lsst_ab3'), or None.
+      tier     = the accuracy tier of the result ('final' or 'exploration'; see the
+                 module docstring).
 
     Returns:
       str, e.g. cache_name('model_derivatives', 'dz0p02', 'pairmax') =
@@ -381,8 +381,8 @@ def write_fisher_cache(
     Arguments:
       result    = nested dicts of numpy arrays, numbers, text and lists.
       name      = the cache name, e.g. 'model_derivatives_dz0p05_final'.
-      settings  = the settings it was computed with (model_settings for each
-                  model among them).
+      settings  = the settings it was computed with (model_settings for each model
+                  among them).
       overwrite = True to replace an existing file.
       folder    = the folder of the file; the project's cache folder (required).
 
@@ -476,14 +476,14 @@ def read_fisher_cache(
     Arguments:
       name       = the cache name.
       settings   = the notebook's settings for this cache, or None to skip the
-                   comparison. Every flat entry (and every data-file checksum)
-                   must equal the stored one.
-      comparable = None, or a function(settings) returning the settings
-                   without the entries that may differ (file paths, for
-                   example). The entries it drops are ignored on both sides.
-      tier       = None, or the tier that every "tier" entry of the stored
-                   settings must have (entries set to None pass). A stored
-                   record with no tier entry set is refused.
+                   comparison. Every flat entry (and every data-file checksum) must
+                   equal the stored one.
+      comparable = None, or a function(settings) returning the settings without the
+                   entries that may differ (file paths, for example). The entries it
+                   drops are ignored on both sides.
+      tier       = None, or the tier that every "tier" entry of the stored settings
+                   must have (entries set to None pass). A stored record with no tier
+                   entry set is refused.
       folder     = the folder of the file; the project's cache folder (required).
 
     Returns:
@@ -597,8 +597,8 @@ def read_or_build(
     Arguments:
       name       = the cache name.
       settings   = the settings of the result (stored, and compared on a read).
-      build      = a function with no arguments that returns the result; it is
-                   called only when the file is missing.
+      build      = a function with no arguments that returns the result; it is called
+                   only when the file is missing.
       comparable = passed to read_fisher_cache.
       tier       = passed to read_fisher_cache.
       folder     = the folder of the file; the project's cache folder (required).

@@ -76,10 +76,13 @@ def plot_noise_contributions(
     """Show each parameter's measured share of the baseline noise estimate.
 
     Arguments:
-      contributions = nonnegative R_squared * variance * noise arrays [npar].
-      names = display labels [npar], in the same order; no sorting is inferred.
-      selected = boolean [npar]; these columns are measured at new settings.
-      figsize = figure size in inches; show = None returns the figure.
+      contributions  = nonnegative R_squared * variance * noise arrays [npar].
+      names          = display labels [npar], in the same order; no sorting is
+                       inferred.
+      selected       = boolean [npar]; these columns are measured at new
+                       settings.
+      figsize        = figure size in inches.
+      show           = None returns the figure.
       legendfontsize = shared outside legend size.
       xaxisticklabelsize, yaxisticklabelsize = tick font sizes.
       yaxislabelsize = font size of the percentage-share axis label.
@@ -266,10 +269,12 @@ def plot_accuracy_screen(
     """Compare a diagonal-noise expectation with selected derivative changes.
 
     Arguments:
-      ratios = [2,ncase]: shared noise prediction divided by the baseline
-               prediction; then actual selected-column replacement FoM/base.
-      labels = numerical-setting labels [ncase].
-      figsize = figure size in inches; show = None returns the figure.
+      ratios         = [2,ncase]: shared noise prediction divided by the
+                       baseline prediction; then actual selected-column
+                       replacement FoM/base.
+      labels         = numerical-setting labels [ncase].
+      figsize        = figure size in inches.
+      show           = None returns the figure.
       legendfontsize = font size of the shared outside legend.
     NaN marks unavailable or rank-unresolved entries and creates a gap. Neither
     row is a full candidate Fisher recalculation. Ratios display as 100*(r-1).
@@ -296,9 +301,11 @@ def plot_full_checks(
     """Display full recalculations at both finite-difference step lengths.
 
     Arguments:
-      ratios = [2,ncase]: full h and h/2 FoMs divided by one fixed baseline.
-      labels = baseline/candidate display labels [ncase].
-      figsize = figure size in inches; show = None returns the figure.
+      ratios         = [2,ncase]: full h and h/2 FoMs divided by one fixed
+                       baseline.
+      labels         = baseline/candidate display labels [ncase].
+      figsize        = figure size in inches.
+      show           = None returns the figure.
       legendfontsize = shared outside legend font size.
     The caller supplies only completed calculations. NaN denotes an unresolved
     Fisher matrix; missing files are reported by the loader, not drawn as zero.
@@ -325,8 +332,9 @@ def plot_xi_preflight(
 
     Arguments:
       distances = nonnegative Delta_xi^T C_xi^-1 Delta_xi [ncase].
-      labels = [ncase] labels naming N_ell, N_theta and ell_max.
-      figsize = figure size in inches; show = None returns the figure.
+      labels    = [ncase] labels naming N_ell, N_theta and ell_max.
+      figsize   = figure size in inches.
+      show      = None returns the figure.
     Exact zero distances are omitted from the logarithmic axis and reported;
     no display floor is substituted. The finest vector is a numerical
     reference, not an observed data vector or an exact physical solution.

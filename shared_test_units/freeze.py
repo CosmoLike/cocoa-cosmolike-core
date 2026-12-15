@@ -194,8 +194,8 @@ def freeze_example(
       u       = the project's cocoa_test_utils module.
       example = a key of u.EXAMPLES.
       stamp   = the UTC time string written into the module header.
-      mode    = the generator mode named in the module header
-                (--overwrite or --refreeze).
+      mode    = the generator mode named in the module header (--overwrite or
+                --refreeze).
 
     Returns:
       nothing; frozen/frozen_config_<example>.py is written.
@@ -343,8 +343,8 @@ def _retype_descriptor_line(
 
     Arguments:
       descriptor = the descriptor text to rewrite.
-      key        = the descriptor key whose line is retyped (e.g.
-                   "data_file" or "mask_file").
+      key        = the descriptor key whose line is retyped (e.g. "data_file" or
+                   "mask_file").
       value      = the file name written after the key.
       source     = the descriptor's name, for the error message.
 
@@ -399,8 +399,7 @@ def _write_generated_vector(
       dataset_name    = the descriptor file name to write.
       tatt            = True evaluates the TATT variant.
       baryon          = a u.BARYON_METHODS label, or None.
-      point_overrides = parameter values merged over the frozen
-                        point, or None.
+      point_overrides = parameter values merged over the frozen point, or None.
       what            = one word naming the vector kind in messages.
 
     Returns:
@@ -500,8 +499,8 @@ def generate_datavector(
 
     Arguments:
       u            = the project's cocoa_test_utils module.
-      dataset_name = a key of the roster, which is also the file name
-                     of the descriptor to write.
+      dataset_name = a key of the roster, which is also the file name of the
+                     descriptor to write.
       vectors      = the project's roster {dataset: (example, tatt)}.
 
     Returns:
@@ -632,9 +631,9 @@ def compute_references(
     Arguments:
       u           = the project's cocoa_test_utils module.
       stamp       = the UTC time string for the _meta block.
-      chi2_format = the print format of the chi2 values (".6f", or
-                    ".6e" where the references sit near zero and
-                    fixed decimals would print 0.000000).
+      chi2_format = the print format of the chi2 values (".6f", or ".6e" where the
+                    references sit near zero and fixed decimals would print
+                    0.000000).
 
     Returns:
       nothing; frozen/reference_chi2.json is written.
@@ -726,7 +725,7 @@ def configure_nmodels_threads(
     importing the project library during pytest setup or reference generation.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u             = the project's cocoa_test_utils module.
       allow_missing = let tests that do not need the compiled library collect.
 
     Returns:
@@ -771,12 +770,14 @@ def distributed_nmodels_vectors(
     the established direct evaluator path.
 
     Arguments:
-      u = the project's test configuration and model constructor.
-      example = a key of u.EXAMPLES.
-      points = sequence of sampled-parameter dictionaries, in record order.
-      high_accuracy = True for pushed settings, False for ordinary settings.
+      u                  = the project's test configuration and model constructor.
+      example            = a key of u.EXAMPLES.
+      points             = sequence of sampled-parameter dictionaries, in record
+                           order.
+      high_accuracy      = True for pushed settings, False for ordinary settings.
       expected_precision = saved masked inverse covariance, or None.
-      mpi_comm = optional MPI communicator; None evaluates all rows locally.
+      mpi_comm           = optional MPI communicator; None evaluates all rows
+                           locally.
 
     Returns:
       (vectors, precision) on rank zero, with vectors in the input row order;
@@ -906,17 +907,17 @@ def generate_nmodels_vectors(
     --nmodels run of another example) never pins a half-written file.
 
     Arguments:
-      u       = the project's cocoa_test_utils module.
-      example = a key of u.NMODELS_EXAMPLES.
-      focused = use the extra fixed-cosmology Fisher-region draw table.
-      mpi_comm = optional communicator distributing saved rows across ranks;
-                 rank zero checks equal precision and writes the archive.
-      changed_rows = broad current-prior archives only: keep the stored
-                     vector of every row whose names, values and hold flag
-                     equal the stored ones, and compute only the other rows
-                     (after a few rows of the input table were replaced).
-                     The stored ordinary and pushed configurations must equal
-                     today's, and the new rows must give the stored precision.
+      u            = the project's cocoa_test_utils module.
+      example      = a key of u.NMODELS_EXAMPLES.
+      focused      = use the extra fixed-cosmology Fisher-region draw table.
+      mpi_comm     = optional communicator distributing saved rows across ranks;
+                     rank zero checks equal precision and writes the archive.
+      changed_rows = broad current-prior archives only: keep the stored vector of
+                     every row whose names, values and hold flag equal the stored
+                     ones, and compute only the other rows (after a few rows of the
+                     input table were replaced). The stored ordinary and pushed
+                     configurations must equal today's, and the new rows must give
+                     the stored precision.
 
     Returns:
       None. Focused draws write frozen/nmodels_focused_<example>.npz,
@@ -1183,27 +1184,23 @@ def freeze_main(
 
     Arguments:
       u             = the project's cocoa_test_utils module.
-      script_file   = the thin script's own path (__file__ there);
-                      the workers re-run it.
-      usage         = the thin script's docstring, printed on
-                      refusal.
-      vectors       = {dataset: (example, tatt)}: the data vectors
-                      --overwrite regenerates.
-      mask_variants = {variant: (base, mask file)} for the per-mask
-                      descriptors, or None for a project without
-                      them.
-      data_ignore   = copytree ignore patterns for the frozen data
-                      copy.
-      baryons       = whether the project carries the
-                      baryonic-feedback suites (and so the --baryons
-                      mode and the baryon vectors).
-      extra_steps   = (incremental_flag, worker_flag, needs_stamp,
-                      run) tuples for project-specific stages, run in
-                      --overwrite after the mask descriptors and
-                      before the references; run takes the stamp when
-                      needs_stamp, nothing otherwise.
-      chi2_format   = the reference chi2 print format (see
-                      compute_references).
+      script_file   = the thin script's own path (__file__ there); the workers
+                      re-run it.
+      usage         = the thin script's docstring, printed on refusal.
+
+      vectors       = {dataset: (example, tatt)}: the data vectors --overwrite
+                      regenerates.
+      mask_variants = {variant: (base, mask file)} for the per-mask descriptors, or
+                      None for a project without them.
+      data_ignore   = copytree ignore patterns for the frozen data copy.
+      baryons       = whether the project carries the baryonic-feedback suites (and
+                      so the --baryons mode and the baryon vectors).
+      chi2_format   = the reference chi2 print format (see compute_references).
+
+      extra_steps   = (incremental_flag, worker_flag, needs_stamp, run) tuples for
+                      project-specific stages, run in --overwrite after the mask
+                      descriptors and before the references; run takes the stamp
+                      when needs_stamp, nothing otherwise.
 
     Returns:
       0 on success, 1 on refusal.

@@ -17,12 +17,12 @@ class DenseLogTable:
     The table covers one fixed physical interval, from k[0] to k[-1].
 
     Arguments:
-        k = at least four strictly increasing positive coarse wavenumbers
-            [ncoarse], in the unit of the later queries.
-        values = finite [...,ncoarse] samples; the final axis is k.
-        ndense = integer number of uniform log-k nodes, at least ncoarse.
-        logarithmic = interpolate ln(values), requiring positive samples;
-            use False for signed responses. The default is False.
+        k           = at least four strictly increasing positive coarse
+                      wavenumbers [ncoarse], in the unit of the later queries.
+        values      = finite [...,ncoarse] samples; the final axis is k.
+        ndense      = integer number of uniform log-k nodes, at least ncoarse.
+        logarithmic = interpolate ln(values), requiring positive samples; use
+                      False for signed responses (default: False).
     Returns:
         A table object; calling it with k returns [...,*k.shape] samples.
         Units are unchanged. Queries outside the specified interval raise
@@ -95,8 +95,8 @@ class DenseLogTable:
         """Read adjacent dense nodes by arithmetic indexing; do not extrapolate.
 
         Arguments:
-            k = finite query wavenumbers of any shape, inside
-                [self.minimum_k, self.maximum_k].
+            k = finite query wavenumbers of any shape, inside [self.minimum_k,
+                self.maximum_k].
         Returns:
             float array [...,*k.shape]; a query outside raises ValueError.
         """

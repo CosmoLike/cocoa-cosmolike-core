@@ -91,17 +91,18 @@ def redraw_e5_focused_tables(
     also evaluates TATT at tatt_point, recorded in the .npz.
 
     Arguments:
-      project = project folder (Path or str).
-      reference = saved Fisher reference folder with benchmark.yaml,
-                  reference.json, bounded_covariance.txt and
-                  joint_points.json.
+      project       = project folder (Path or str).
+      reference     = saved Fisher reference folder with benchmark.yaml,
+                      reference.json, bounded_covariance.txt and
+                      joint_points.json.
       sigma8_window = (lower, upper) CAMB sigma8 window, or None.
-      tatt_point = {name: value} of the TATT coordinates; its names must
-                   be exactly the benchmark coordinates outside the Fisher.
-      destination = output folder; None replaces the tables of reference.
-      seed = seed of the Gaussian proposals.
-      get_model = Cobaya model constructor.
-      mpi_comm = optional MPI communicator; only rank zero publishes the tables.
+      tatt_point    = {name: value} of the TATT coordinates; its names must be
+                      exactly the benchmark coordinates outside the Fisher.
+      destination   = output folder; None replaces the tables of reference.
+      seed          = seed of the Gaussian proposals.
+      get_model     = Cobaya model constructor.
+      mpi_comm      = optional MPI communicator; only rank zero publishes the
+                      tables.
 
     Returns:
       {file name: digest} of the four written files: the SHA-256 of the

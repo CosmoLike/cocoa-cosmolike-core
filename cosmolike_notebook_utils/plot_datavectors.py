@@ -83,15 +83,14 @@ def _hide_glued_edge_ticklabels(
     so labels within 10% of an interior boundary disappear.
 
     Arguments:
-      panels = sequence of (axes, free_lo, free_hi): free_lo and
-               free_hi say whether that panel's low / high edge sits
-               on the outer figure boundary (labels there stay)
-               instead of on a neighbor.
+      panels = sequence of (axes, free_lo, free_hi): free_lo and free_hi say
+               whether that panel's low / high edge sits on the outer figure
+               boundary (labels there stay) instead of on a neighbor.
       lo, hi = the shared axis limits the fractions are measured in.
-      axis   = "y" (default) or "x": which axis the glue direction
-               runs along.
-      log    = True measures the 10% fraction in log10 of the tick
-               value (log-scaled axes); False measures it linearly.
+      axis   = "y" or "x": which axis the glue direction runs along
+               (default: "y").
+      log    = True measures the 10% fraction in log10 of the tick value
+               (log-scaled axes); False measures it linearly.
     """
     span = (np.log10(hi) - np.log10(lo)) if log else (hi - lo)
     for (
@@ -130,11 +129,11 @@ def _glued_supylabel(
     and its right edge is placed a small pad left of the tick labels.
 
     Arguments:
-      fig     = the figure the label is drawn on.
-      leftcol = the panels whose tick labels set the clearance (the
-                leftmost column, the only one that shows y numbers
-                on a shared axis).
-      ylabel  = the label text.
+      fig            = the figure the label is drawn on.
+      leftcol        = the panels whose tick labels set the clearance (the
+                       leftmost column, the only one that shows y numbers on a
+                       shared axis).
+      ylabel         = the label text.
       yaxislabelsize = its font size in points.
     """
     fig.canvas.draw()
@@ -161,8 +160,8 @@ def _align_log_ticklabels(axs):
     space next to the axis, where it reads naturally.
 
     Arguments:
-      axs = the panels whose y tick labels are aligned (the leftmost
-            column of a glued grid, the only one showing y numbers).
+      axs = the panels whose y tick labels are aligned (the leftmost column of
+            a glued grid, the only one showing y numbers).
     """
     for ax in axs:
         fig = ax.figure
@@ -229,49 +228,63 @@ def plot_C_ss_tomo_limber(
     C / C_ref - 1 on a linear scale.
 
     Arguments:
-      ell      = 1D array of multipoles, shared by every C_ss entry.
-      C_ss     = list of 3D arrays (n_ell, n_bins, n_bins), one per
-                 curve.
-      C_ss_ref = None, or one 3D array used as the ratio reference.
-      param    = list of parameter values (one per curve) coloring
-                 the curves and the colorbar, or None.
-      colorbarlabel = colorbar label (LaTeX string), or None.
-      lmin, lmax    = x-axis range in ell.
-      ylim     = without C_ss_ref, multipliers on each panel's
-                 min/max; with it, the band around 1 (drawn as
-                 ylim - 1).
+      ell                  = 1D array of multipoles, shared by every C_ss
+                             entry.
+      C_ss                 = list of 3D arrays (n_ell, n_bins, n_bins), one
+                             per curve.
+      C_ss_ref             = None, or one 3D array used as the ratio
+                             reference.
+      param                = list of parameter values (one per curve) coloring
+                             the curves and the colorbar, or None.
+
+      cmap                 = colormap for the parameter sweep.
       linestyle, linewidth = lists cycled across curves, or None.
-      marker, markersize = point markers instead of lines (a list
-                 cycled across curves, drawn at markersize points).
-      legend   = one label per curve, or None. legendloc = None (the
-                 default) puts the legend inside the empty upper
-                 triangle; an (x, y) pair in figure fractions places
-                 its lower-left corner anywhere. legendfontsize =
-                 entry font size in points; None follows
-                 matplotlib's legend.fontsize rcParam.
-      yaxislabelsize, xaxislabelsize = font sizes in points of the
-                 y and x axis labels; yaxisticklabelsize and
-                 xaxisticklabelsize size the tick numbers the same
-                 way.
-      cmap, colorbarshrink, bintextpos, bintextsize, figsize,
-      wspace, hspace = matplotlib layout knobs.
-      show     = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 every panel then shares one y-range, interior y
-                 axes disappear and the panels are glued together,
-                 with the factor alpha annotated inside each panel
-                 and one global y label (the ylabel argument).
-                 Ignored with C_ss_ref (already dimensionless and
-                 shared). None (default) keeps per-panel y-ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = with rescale, cap on how many decades the shared
-                 y-range extends below its ceiling (default 4).
-                 None keeps the full union of the panel ranges.
-      ylabel   = with rescale, the single global y-axis label of
-                 the glued grid (drawn once with fig.supylabel).
+      marker               = marker symbols for the plotted curves.
+      markersize           = marker size for the plotted samples.
+
+      lmin, lmax           = x-axis range in ell.
+      ylim                 = without C_ss_ref, multipliers on each panel's
+                             min/max; with it, the band around 1 (drawn as
+                             ylim - 1).
+      yaxislabelsize       = vertical-axis label size.
+      yaxisticklabelsize   = vertical-axis tick label size.
+      xaxisticklabelsize   = horizontal-axis tick label size.
+      rescale              = 1 multiplies each panel by its own power of ten,
+                             chosen so the rescaled maximum lands in [1, 10):
+                             every panel then shares one y-range, interior y
+                             axes disappear and the panels are glued together,
+                             with the factor alpha annotated inside each panel
+                             and one global y label (the ylabel argument).
+                             Ignored with C_ss_ref (already dimensionless and
+                             shared). None keeps per-panel y-ranges
+                             (default: None).
+      alphatextpos         = axes-fraction (x, y) anchoring the left edge of
+                             the alpha annotation.
+      ydecades             = with rescale, cap on how many decades the shared
+                             y-range extends below its ceiling. None keeps the
+                             full union of the panel ranges (default: 4).
+      ylabel               = with rescale, the single global y-axis label of
+                             the glued grid (drawn once with fig.supylabel).
+      xaxislabelsize       = horizontal-axis label size.
+
+      colorbarlabel        = colorbar label (LaTeX string), or None.
+      colorbarshrink       = scale factor for the colorbar length.
+      legend               = one label per curve, or None.
+      legendloc            = None puts the legend inside the empty upper
+                             triangle; an (x, y) pair in figure fractions
+                             places its lower-left corner anywhere
+                             (default: None).
+      colorbar             = None suppresses the colorbar even with param set.
+      legendfontsize       = entry font size in points; None follows
+                             matplotlib's legend.fontsize rcParam.
+
+      bintextpos           = position of the bin annotation in panel
+                             coordinates.
+      bintextsize          = text size of the bin annotations.
+      figsize              = figure dimensions in inches.
+      show                 = 1 draws the figure; None returns (fig, axes).
+      wspace               = horizontal space between neighboring panels.
+      hspace               = vertical space between neighboring panels.
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -620,53 +633,66 @@ def plot_xi(
     fractional difference xi / xi_ref - 1.
 
     Arguments:
-      pm     = +1 for xi_plus, -1 for xi_minus.
-      xi     = list of (theta, xi_plus, xi_minus) tuples, one per
-               curve, as the notebook xi wrapper returns them: theta
-               in arcmin, the xi arrays 3D (n_theta, n_bins, n_bins).
-      xi_ref = None, or one such tuple used as the ratio reference.
-      param  = list of parameter values (one per curve) coloring the
-               curves and the colorbar, or None.
-      colorbarlabel = colorbar label (LaTeX string), or None.
-      marker = list of matplotlib markers cycled across curves
-               (points instead of lines), or None for lines.
-      markersize = marker size in points, used with marker.
+      pm                   = +1 for xi_plus, -1 for xi_minus.
+      xi                   = list of (theta, xi_plus, xi_minus) tuples, one
+                             per curve, as the notebook xi wrapper returns
+                             them: theta in arcmin, the xi arrays 3D (n_theta,
+                             n_bins, n_bins).
+      xi_ref               = None, or one such tuple used as the ratio
+                             reference.
+      param                = list of parameter values (one per curve) coloring
+                             the curves and the colorbar, or None.
+
+      marker               = list of matplotlib markers cycled across curves
+                             (points instead of lines), or None for lines.
       linestyle, linewidth = lists cycled across curves, or None.
-      ylim   = without xi_ref, multipliers on each panel's min/max;
-               with it, the band around 1 (drawn as ylim - 1), or one
-               such [lo, hi] band per row (a list of n_bins pairs,
-               ylim[j] for row j): each row then keeps its own
-               y-range.
-      thetashow = x-axis range in arcmin.
-      legend = one label per curve, or None. legendloc = None (the
-                 default) puts the legend inside the empty upper
-                 triangle; an (x, y) pair in figure fractions places
-                 its lower-left corner anywhere. legendfontsize =
-                 entry font size in points; None follows
-                 matplotlib's legend.fontsize rcParam.
-      yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
-      xaxisticklabelsize = axis-label and tick-number font sizes in
-                 points, as in plot_C_ss_tomo_limber.
-      bintextpos = two axes-fraction (x, y) positions of the bin
-                 label, one for xi_plus and one for xi_minus:
-                 [[x_plus, y_plus], [x_minus, y_minus]].
-      cmap, colorbarshrink, bintextsize, figsize, wspace,
-      hspace = matplotlib layout knobs.
-      show   = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 every panel then shares one y-range and the panels
-                 are glued together, with the factor alpha annotated
-                 inside each panel and one global y label. Ignored
-                 with xi_ref. None (default) keeps per-panel ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = accepted for a uniform signature; the xi panels are
-                 linear, so it has no effect here.
-      ylabel   = with rescale, the single global y-axis label; None
-                 (default) picks the theta xi_pm 10^4 label with an
-                 alpha prefix, following pm.
+      cmap                 = colormap for the parameter sweep.
+      markersize           = marker size in points, used with marker.
+
+      ylim                 = without xi_ref, multipliers on each panel's
+                             min/max; with it, the band around 1 (drawn as
+                             ylim - 1), or one such [lo, hi] band per row (a
+                             list of n_bins pairs, ylim[j] for row j): each
+                             row then keeps its own y-range.
+      yaxislabelsize       = vertical-axis label size.
+      yaxisticklabelsize   = vertical-axis tick label size.
+      xaxisticklabelsize   = axis-label and tick-number font sizes in points.
+      thetashow            = x-axis range in arcmin.
+      rescale              = 1 multiplies each panel by its own power of ten,
+                             chosen so the rescaled maximum lands in [1, 10):
+                             every panel then shares one y-range and the
+                             panels are glued together, with the factor alpha
+                             annotated inside each panel and one global y
+                             label. Ignored with xi_ref. None keeps per-panel
+                             ranges (default: None).
+      alphatextpos         = axes-fraction (x, y) anchoring the left edge of
+                             the alpha annotation.
+      ydecades             = accepted for a uniform signature; the xi panels
+                             are linear, so it has no effect here.
+      ylabel               = with rescale, the single global y-axis label;
+                             None picks the theta xi_pm 10^4 label with an
+                             alpha prefix, following pm (default: None).
+      xaxislabelsize       = horizontal-axis label size.
+
+      colorbarlabel        = colorbar label (LaTeX string), or None.
+      colorbarshrink       = scale factor for the colorbar length.
+      legend               = one label per curve, or None.
+      legendloc            = None puts the legend inside the empty upper
+                             triangle; an (x, y) pair in figure fractions
+                             places its lower-left corner anywhere
+                             (default: None).
+      colorbar             = None suppresses the colorbar even with param set.
+      legendfontsize       = entry font size in points; None follows
+                             matplotlib's legend.fontsize rcParam.
+
+      bintextpos           = two axes-fraction (x, y) positions of the bin
+                             label, one for xi_plus and one for xi_minus:
+                             [[x_plus, y_plus], [x_minus, y_minus]].
+      bintextsize          = text size of the bin annotations.
+      figsize              = figure dimensions in inches.
+      show                 = 1 draws the figure; None returns (fig, axes).
+      wspace               = horizontal space between neighboring panels.
+      hspace               = matplotlib layout knobs.
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -1148,39 +1174,58 @@ def plot_C_gs_tomo_limber(
     spectra.
 
     Arguments:
-      ell      = 1D array of multipoles, shared by every C_gs entry.
-      C_gs     = list of 3D arrays (n_ell, n_lens, n_source), one
-                 per curve.
-      C_gs_ref = None, or one 3D array used as the ratio reference.
-      param, colorbarlabel, lmin, lmax, cmap, colorbarshrink, ylim,
-      linestyle, linewidth, marker, markersize, legend,
-      legendfontsize, the *size arguments
-      (yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
-      xaxisticklabelsize), bintextpos, bintextsize, figsize =
-      layout knobs as in plot_C_ss_tomo_limber.
-      legendloc = None (the default) lays the legend right above
-                 the panels, centered on them, with up to four
-                 entries per row; an (x, y) pair in figure fractions
-                 places its lower-left corner anywhere.
-      show     = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 every panel then shares one y-range, interior y
-                 axes disappear and the panels are glued together,
-                 with the factor alpha annotated inside each panel
-                 and the y-axis label reading alpha |C^gs|. Ignored
-                 with C_gs_ref (already dimensionless and shared).
-                 None (default) keeps per-panel y-ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = with rescale, cap on how many decades the shared
-                 y-range extends below its ceiling (default 4):
-                 deep |C| dips at sign crossings otherwise drag the
-                 common floor down and compress every panel. None
-                 keeps the full union of the panel ranges.
-      ylabel   = with rescale, the single global y-axis label of
-                 the glued grid (drawn once with fig.supylabel).
+      ell                = 1D array of multipoles, shared by every C_gs entry.
+      C_gs               = list of 3D arrays (n_ell, n_lens, n_source), one
+                           per curve.
+      C_gs_ref           = None, or one 3D array used as the ratio reference.
+      param              = parameter values indexing the plotted curves.
+
+      cmap               = colormap for the parameter sweep.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      marker             = marker symbols for the plotted curves.
+      markersize         = marker size for the plotted samples.
+
+      lmin               = minimum multipole shown.
+      lmax               = maximum multipole shown.
+      ylim               = limits on the displayed vertical coordinate.
+      yaxislabelsize     = vertical-axis label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      rescale            = 1 multiplies each panel by its own power of ten,
+                           chosen so the rescaled maximum lands in [1, 10):
+                           every panel then shares one y-range, interior y
+                           axes disappear and the panels are glued together,
+                           with the factor alpha annotated inside each panel
+                           and the y-axis label reading alpha |C^gs|. Ignored
+                           with C_gs_ref (already dimensionless and shared).
+                           None keeps per-panel y-ranges (default: None).
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of the
+                           alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling: deep |C| dips at
+                           sign crossings otherwise drag the common floor down
+                           and compress every panel. None keeps the full union
+                           of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label of the
+                           glued grid (drawn once with fig.supylabel).
+      xaxislabelsize     = horizontal-axis label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      legend             = curve labels used in the legend.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them, with up to four entries per row;
+                           an (x, y) pair in figure fractions places its
+                           lower-left corner anywhere (default: None).
+      colorbar           = None suppresses the colorbar even with param set.
+      colorbarshrink     = scale factor for the colorbar length.
+      legendfontsize     = legend text size.
+
+      bintextpos         = position of the bin annotation in panel
+                           coordinates.
+      bintextsize        = text size of the bin annotations.
+      figsize            = figure dimensions in inches.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -1561,39 +1606,58 @@ def plot_C_gg_tomo(
     C_gg_ref each curve is the fractional difference C / C_ref - 1.
 
     Arguments:
-      ell      = 1D array of multipoles, shared by every C_gg entry.
-      C_gg     = list of 3D arrays (n_ell, n_lens, n_lens), one per
-                 curve; the panels read the diagonal.
-      C_gg_ref = None, or one 3D array used as the ratio reference.
-      forcelinearyscale, forcelinearxscale = True switches that axis
-                 to linear even without a reference.
-      overwriteylabel = y-axis label replacing the default.
-      param, colorbarlabel, lmin, lmax, cmap, colorbarshrink, ylim,
-      linestyle, linewidth, marker, markersize, legend,
-      legendfontsize, the *size arguments
-      (yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
-      xaxisticklabelsize), bintextpos, bintextsize, figsize =
-      layout knobs as in plot_C_ss_tomo_limber.
-      legendloc = None (the default) lays the legend right above
-                 the panels, centered on them, with up to four
-                 entries per row; an (x, y) pair in figure fractions
-                 places its lower-left corner anywhere.
-      show     = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 the row then shares one y-range and is glued, with
-                 the factor alpha annotated inside each panel and
-                 one global y label (ylabel, or overwriteylabel when
-                 given). Ignored with C_gg_ref. None (default)
-                 keeps per-panel y-ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = with rescale, cap on how many decades the shared
-                 y-range extends below its ceiling (default 4).
-                 None keeps the full union of the panel ranges.
-      ylabel   = with rescale, the single global y-axis label of
-                 the glued row (drawn once with fig.supylabel).
+      ell                = 1D array of multipoles, shared by every C_gg entry.
+      C_gg               = list of 3D arrays (n_ell, n_lens, n_lens), one per
+                           curve; the panels read the diagonal.
+      C_gg_ref           = None, or one 3D array used as the ratio reference.
+      param              = parameter values indexing the plotted curves.
+
+      cmap               = colormap for the parameter sweep.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      marker             = marker symbols for the plotted curves.
+      markersize         = marker size for the plotted samples.
+
+      lmin               = minimum multipole shown.
+      lmax               = maximum multipole shown.
+      ylim               = limits on the displayed vertical coordinate.
+      yaxislabelsize     = vertical-axis label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      forcelinearyscale, forcelinearxscale = True switches that axis to linear
+          even without a reference.
+      overwriteylabel    = y-axis label replacing the default.
+      rescale            = 1 multiplies each panel by its own power of ten,
+                           chosen so the rescaled maximum lands in [1, 10):
+                           the row then shares one y-range and is glued, with
+                           the factor alpha annotated inside each panel and
+                           one global y label (ylabel, or overwriteylabel when
+                           given). Ignored with C_gg_ref. None keeps per-panel
+                           y-ranges (default: None).
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of the
+                           alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label of the
+                           glued row (drawn once with fig.supylabel).
+      xaxislabelsize     = horizontal-axis label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      legend             = curve labels used in the legend.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them, with up to four entries per row;
+                           an (x, y) pair in figure fractions places its
+                           lower-left corner anywhere (default: None).
+      colorbar           = None suppresses the colorbar even with param set.
+      colorbarshrink     = scale factor for the colorbar length.
+      legendfontsize     = legend text size.
+
+      bintextpos         = position of the bin annotation in panel
+                           coordinates.
+      bintextsize        = text size of the bin annotations.
+      figsize            = figure dimensions in inches.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -1953,46 +2017,64 @@ def plot_gammat_tomo_limber(
     gamma_t / ref - 1.
 
     Arguments:
-      theta_gammat = list of (theta, gammat) pairs, one per curve:
-                 theta in arcmin, gammat a 3D array
-                 (n_theta, n_lens, n_source).
-      gammat_ref = None, or one (theta, gammat) pair used as the
-                 ratio reference.
-      thetashow = x-axis range in arcmin; None (default) spans the
-                 theta arrays themselves.
-      marker   = list of matplotlib markers cycled across curves
-                 (points instead of lines), or None for lines.
-      param, colorbarlabel, cmap, colorbarshrink, ylim, linestyle,
-      linewidth, markersize, legend, legendfontsize,
-      the *size arguments (yaxislabelsize,
-      xaxislabelsize, yaxisticklabelsize, xaxisticklabelsize),
-      bintextpos, bintextsize, figsize = layout knobs as in
-      plot_C_ss_tomo_limber. With gammat_ref, ylim may also be one
-      [lo, hi] band per row (a list of n_source pairs, ylim[j] for
-      source row j): each row then keeps its own y-range.
-      legendloc = None (the default) lays the legend right above
-                 the panels, centered on them, with up to four
-                 entries per row; an (x, y) pair in figure fractions
-                 places its lower-left corner anywhere.
-      show     = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 every panel then shares one y-range, interior y
-                 axes disappear and the panels are glued together,
-                 with the factor alpha annotated inside each panel
-                 and the y-axis label reading alpha |gamma_t|.
-                 Ignored with gammat_ref (already dimensionless and
-                 shared). None (default) keeps per-panel y-ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = with rescale, cap on how many decades the shared
-                 y-range extends below its ceiling (default 4):
-                 deep |gamma_t| dips at sign crossings otherwise
-                 drag the common floor down and compress every
-                 panel. None keeps the full union of panel ranges.
-      ylabel   = with rescale, the single global y-axis label of
-                 the glued grid (drawn once with fig.supylabel).
+      theta_gammat       = list of (theta, gammat) pairs, one per curve: theta
+                           in arcmin, gammat a 3D array (n_theta, n_lens,
+                           n_source).
+      gammat_ref         = None, or one (theta, gammat) pair used as the ratio
+                           reference.
+      param              = parameter values indexing the plotted curves.
+
+      marker             = list of matplotlib markers cycled across curves
+                           (points instead of lines), or None for lines.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      cmap               = colormap for the parameter sweep.
+      markersize         = marker size for the plotted samples.
+
+      ylim               = limits on the displayed vertical coordinate. With
+                           gammat_ref, ylim may also be one [lo, hi] band per
+                           row (a list of n_source pairs, ylim[j] for source
+                           row j): each row then keeps its own y-range.
+      yaxislabelsize     = vertical-axis label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      thetashow          = x-axis range in arcmin; None spans the theta arrays
+                           themselves (default: None).
+      rescale            = 1 multiplies each panel by its own power of ten,
+                           chosen so the rescaled maximum lands in [1, 10):
+                           every panel then shares one y-range, interior y
+                           axes disappear and the panels are glued together,
+                           with the factor alpha annotated inside each panel
+                           and the y-axis label reading alpha |gamma_t|.
+                           Ignored with gammat_ref (already dimensionless and
+                           shared). None keeps per-panel y-ranges
+                           (default: None).
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of the
+                           alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling: deep |gamma_t|
+                           dips at sign crossings otherwise drag the common
+                           floor down and compress every panel. None keeps the
+                           full union of panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label of the
+                           glued grid (drawn once with fig.supylabel).
+      xaxislabelsize     = horizontal-axis label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      legend             = curve labels used in the legend.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them, with up to four entries per row;
+                           an (x, y) pair in figure fractions places its
+                           lower-left corner anywhere (default: None).
+      colorbar           = None suppresses the colorbar even with param set.
+      colorbarshrink     = scale factor for the colorbar length.
+      legendfontsize     = legend text size.
+
+      bintextpos         = position of the bin annotation in panel
+                           coordinates.
+      bintextsize        = text size of the bin annotations.
+      figsize            = figure dimensions in inches.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2394,42 +2476,57 @@ def plot_wtheta_tomo(
     with it each curve is the fractional difference w / ref - 1.
 
     Arguments:
-      theta_wtheta = list of (theta, wtheta) pairs, one per curve:
-                 theta in arcmin, wtheta a 3D array
-                 (n_theta, n_lens, n_lens); the panels read the
-                 diagonal.
-      theta_wtheta_ref = None, or one (theta, wtheta) pair used as
-                 the ratio reference.
-      thetashow = x-axis range in arcmin; None (default) spans the
-                 theta arrays themselves.
-      marker   = list of matplotlib markers cycled across curves
-                 (points instead of lines), or None for lines.
-      param, colorbarlabel, cmap, colorbarshrink, ylim, linestyle,
-      linewidth, markersize, legend, legendfontsize,
-      the *size arguments (yaxislabelsize,
-      xaxislabelsize, yaxisticklabelsize, xaxisticklabelsize),
-      bintextpos, bintextsize, figsize = layout knobs as in
-      plot_C_ss_tomo_limber.
-      legendloc = None (the default) lays the legend right above
-                 the panels, centered on them, with up to four
-                 entries per row; an (x, y) pair in figure fractions
-                 places its lower-left corner anywhere.
-      show     = 1 draws the figure; None returns (fig, axes).
-      colorbar = None suppresses the colorbar even with param set.
-      rescale  = 1 multiplies each panel by its own power of ten,
-                 chosen so the rescaled maximum lands in [1, 10):
-                 the row then shares one y-range and is glued, with
-                 the factor alpha annotated inside each panel and
-                 one global y label (the ylabel argument). Ignored
-                 with theta_wtheta_ref. None (default) keeps
-                 per-panel y-ranges.
-      alphatextpos = axes-fraction (x, y) anchoring the left edge
-                 of the alpha annotation.
-      ydecades = with rescale, cap on how many decades the shared
-                 y-range extends below its ceiling (default 4).
-                 None keeps the full union of the panel ranges.
-      ylabel   = with rescale, the single global y-axis label of
-                 the glued row (drawn once with fig.supylabel).
+      theta_wtheta       = list of (theta, wtheta) pairs, one per curve: theta
+                           in arcmin, wtheta a 3D array (n_theta, n_lens,
+                           n_lens); the panels read the diagonal.
+      theta_wtheta_ref   = None, or one (theta, wtheta) pair used as the ratio
+                           reference.
+      param              = parameter values indexing the plotted curves.
+
+      marker             = list of matplotlib markers cycled across curves
+                           (points instead of lines), or None for lines.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      cmap               = colormap for the parameter sweep.
+      markersize         = marker size for the plotted samples.
+
+      ylim               = limits on the displayed vertical coordinate.
+      yaxislabelsize     = vertical-axis label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      thetashow          = x-axis range in arcmin; None spans the theta arrays
+                           themselves (default: None).
+      rescale            = 1 multiplies each panel by its own power of ten,
+                           chosen so the rescaled maximum lands in [1, 10):
+                           the row then shares one y-range and is glued, with
+                           the factor alpha annotated inside each panel and
+                           one global y label (the ylabel argument). Ignored
+                           with theta_wtheta_ref. None keeps per-panel
+                           y-ranges (default: None).
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of the
+                           alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label of the
+                           glued row (drawn once with fig.supylabel).
+      xaxislabelsize     = horizontal-axis label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      legend             = curve labels used in the legend.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them, with up to four entries per row;
+                           an (x, y) pair in figure fractions places its
+                           lower-left corner anywhere (default: None).
+      colorbar           = None suppresses the colorbar even with param set.
+      colorbarshrink     = scale factor for the colorbar length.
+      legendfontsize     = legend text size.
+
+      bintextpos         = position of the bin annotation in panel
+                           coordinates.
+      bintextsize        = text size of the bin annotations.
+      figsize            = figure dimensions in inches.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2776,25 +2873,35 @@ def plot_baryon_suppression(
     linestyle (solid, dashed, dashdot, dotted, cycling).
 
     Arguments:
-      log10k   = 1D array, log10 of k (the block's own unit, 1/Mpc).
-      sup      = list of 2D arrays (n_z, n_k), one per parameter
-                 value.
-      param    = list of parameter values (one per curve) coloring
-                 the curves and the colorbar, or None.
-      colorbarlabel = colorbar label, or None.
-      zlabels  = one label per redshift slice for the linestyle
-                 legend, or None for no legend; legendloc places it
-                 (None picks matplotlib's best corner) and
-                 legendfontsize sizes its entries in points.
-      ylim     = explicit (lo, hi), or None for matplotlib's choice.
-      title    = panel title (e.g. "method: vary parameter"), or
-                 None; titlesize sizes it.
-      linewidth = list cycled across curves, or None.
-      cmap, colorbarshrink, the *size arguments (yaxislabelsize,
-      xaxislabelsize, yaxisticklabelsize, xaxisticklabelsize),
-      figsize = layout knobs as in plot_C_ss_tomo_limber.
-      show     = 1 draws the figure; None returns (fig, ax).
-      colorbar = None suppresses the colorbar even with param set.
+      log10k             = 1D array, log10 of k (the block's own unit, 1/Mpc).
+      sup                = list of 2D arrays (n_z, n_k), one per parameter
+                           value.
+      param              = list of parameter values (one per curve) coloring
+                           the curves and the colorbar, or None.
+
+      cmap               = colormap for the parameter sweep.
+      linewidth          = list cycled across curves, or None.
+
+      ylim               = explicit (lo, hi), or None for matplotlib's choice.
+      yaxislabelsize     = vertical-axis label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      xaxislabelsize     = horizontal-axis label size.
+
+      colorbarlabel      = colorbar label, or None.
+      zlabels            = one label per redshift slice for the linestyle
+                           legend, or None for no legend.
+      legendloc          = places the linestyle legend; None picks
+                           matplotlib's best corner.
+      legendfontsize     = sizes the legend entries in points.
+      colorbar           = None suppresses the colorbar even with param set.
+      colorbarshrink     = scale factor for the colorbar length.
+
+      title              = panel title (e.g. "method: vary parameter"), or
+                           None.
+      titlesize          = panel title text size.
+      figsize            = figure dimensions in inches.
+      show               = 1 draws the figure; None returns (fig, ax).
 
     Returns:
       0 on malformed input (a printed message names the problem),

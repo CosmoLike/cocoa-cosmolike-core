@@ -18,14 +18,14 @@ def refine_power_tables(
     """Insert log-k samples into all three power tables without moving z nodes.
 
     Arguments:
-        tables = CAMB arrays in the set_cosmology interchange format, with
-            at least log10k_2D, z_2D, lnP_linear, lnP_nonlinear and
-            lnP_linear_cb. log10k_2D[ik] = log10(k / (h/Mpc)) is uniform;
-            z_2D is dimensionless redshift; each flattened lnP array holds
-            ln(P(k,z) / (Mpc/h)^3) with redshift varying fastest, followed
-            by wavenumber: lnP[iz + nz*ik].
+        tables     = CAMB arrays in the set_cosmology interchange format, with
+                     at least log10k_2D, z_2D, lnP_linear, lnP_nonlinear and
+                     lnP_linear_cb. log10k_2D[ik] = log10(k / (h/Mpc)) is
+                     uniform; z_2D is dimensionless redshift; each flattened
+                     lnP array holds ln(P(k,z) / (Mpc/h)^3) with redshift
+                     varying fastest, followed by wavenumber: lnP[iz + nz*ik].
         refinement = positive integer number of intervals replacing each
-            original interval. Eight turns 1,500 k nodes into 11,993.
+                     original interval. Eight turns 1,500 k nodes into 11,993.
     Returns:
         A new dictionary with the dense log10k_2D grid and dense linear,
         nonlinear and cb lnP arrays, flattened in the same order. Other

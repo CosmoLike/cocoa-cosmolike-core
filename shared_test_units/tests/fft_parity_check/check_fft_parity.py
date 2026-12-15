@@ -340,9 +340,9 @@ def build_probe(
     the one-minute budget.
 
     Arguments:
-      paths = the dict from locate_repository
+      paths     = the dict from locate_repository
       toolchain = the dict from locate_toolchain
-      scratch = existing folder that receives the executable
+      scratch   = existing folder that receives the executable
 
     Returns:
       absolute path of the compiled probe executable.
@@ -404,9 +404,9 @@ def build_kernel_probe(
     working tree's.
 
     Arguments:
-      paths = the dict from locate_repository
+      paths     = the dict from locate_repository
       toolchain = the dict from locate_toolchain
-      scratch = existing folder that receives the executable
+      scratch   = existing folder that receives the executable
 
     Returns:
       absolute path of the compiled kernel-probe executable.
@@ -469,12 +469,12 @@ def run_kernel_probe(
     value in hexadecimal-float form.
 
     Arguments:
-      executable = the compiled kernel probe
-      size = number of input k points (KERNEL_BOOST_SIZE or
-        KERNEL_DEFAULT_SIZE)
-      omp_threads = OMP_NUM_THREADS for the child process; the OpenMP
-        runtime reads it at startup, which is why the thread-count
-        comparison needs separate processes
+      executable  = the compiled kernel probe
+      size        = number of input k points (KERNEL_BOOST_SIZE or
+                    KERNEL_DEFAULT_SIZE)
+      omp_threads = OMP_NUM_THREADS for the child process; the OpenMP runtime reads
+                    it at startup, which is why the thread-count comparison needs
+                    separate processes
 
     Returns:
       a dict with "sizes" = (raw, selected, ntotal) and "calls" = list
@@ -554,9 +554,8 @@ def check_production_route(
     default route reproduces itself bitwise in-process.
 
     Arguments:
-      executable = the compiled kernel probe
-      even_lengths = the even admissible lengths from
-        enumerate_admissible
+      executable   = the compiled kernel probe
+      even_lengths = the even admissible lengths from enumerate_admissible
 
     Returns:
       nothing; prints one line per run and a PASS line.
@@ -700,8 +699,8 @@ def expected_selection(
     above an odd number is also at or above the next integer.
 
     Arguments:
-      request = the transform-length request, at least 2
-      all_lengths = sorted admissible lengths from enumerate_admissible
+      request      = the transform-length request, at least 2
+      all_lengths  = sorted admissible lengths from enumerate_admissible
       even_lengths = the even subset, same order
 
     Returns:
@@ -731,7 +730,7 @@ def is_parity_trap(
     covers.
 
     Arguments:
-      request = the transform-length request, at least 2
+      request     = the transform-length request, at least 2
       all_lengths = sorted admissible lengths from enumerate_admissible
 
     Returns:
@@ -970,10 +969,10 @@ def check_refusals(
     enumeration first confirms that none of them is admissible.
 
     Arguments:
-      executable = the compiled probe
-      all_lengths = the enumeration; its last entry is the largest
-        admissible length representable as a long, and the assertion
-        below places it under the exhaustion request
+      executable  = the compiled probe
+      all_lengths = the enumeration; its last entry is the largest admissible length
+                    representable as a long, and the assertion below places it under
+                    the exhaustion request
 
     Returns:
       nothing; prints one line per refusal and a PASS line.

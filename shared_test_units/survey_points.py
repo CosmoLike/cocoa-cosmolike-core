@@ -40,13 +40,15 @@ def _sample_setup(info, reference_dir, recenter=False, bounded=False):
     correlations cannot disappear silently.
 
     Arguments:
-      info = resolved Cobaya Evaluate input, retaining sampler.evaluate.override.
+      info          = resolved Cobaya Evaluate input, retaining
+                      sampler.evaluate.override.
       reference_dir = directory with reference.json and fisher.txt or
                       fisher_fine.txt.
-      recenter = allow an explicitly labeled shift of the saved Fisher
-                 curvature to the Evaluate fiducial, without recalculating it.
-      bounded = use the saved bounded covariance as the joint proposal,
-                with its inverse as the conditional precision.
+      recenter      = allow an explicitly labeled shift of the saved Fisher
+                      curvature to the Evaluate fiducial, without recalculating
+                      it.
+      bounded       = use the saved bounded covariance as the joint proposal,
+                      with its inverse as the conditional precision.
 
     Returns:
       (prior, names, center, precision, bounds, missing, source), with names
@@ -280,11 +282,11 @@ def fisher_region(info, reference_dir, *, recenter=False, bounded=False):
     in the same parameter order as the focused and broad dictionaries.
 
     Arguments:
-      info = fully resolved Evaluate input with its fiducial override.
+      info          = fully resolved Evaluate input with its fiducial override.
       reference_dir = directory of the saved Fisher reference.
-      recenter = explicitly shift its covariance proposal to the example
-                 fiducial when saved centers differ.
-      bounded = use the saved bounded covariance for contours.
+      recenter      = explicitly shift its covariance proposal to the example
+                      fiducial when saved centers differ.
+      bounded       = use the saved bounded covariance for contours.
 
     Returns:
       (names, center, covariance): names is a list, center is length n,
@@ -308,10 +310,10 @@ def point_source(info, reference_dir, *, recenter=False, bounded=False):
     borrowed Fisher matrix cannot be mistaken for a forecast of the example.
 
     Arguments:
-      info = fully resolved Evaluate input with its fiducial override.
+      info          = fully resolved Evaluate input with its fiducial override.
       reference_dir = directory of the saved Fisher reference.
-      recenter = explicitly allow a shifted covariance proposal.
-      bounded = use the saved bounded covariance as proposal.
+      recenter      = explicitly allow a shifted covariance proposal.
+      bounded       = use the saved bounded covariance as proposal.
 
     Returns:
       dict with absolute source directory, both likelihood names, a
@@ -333,7 +335,7 @@ def _inside_test_region(point, use_emulator):
     keeps the draw inside the range used for CAMB and hybrid emulator tests.
 
     Arguments:
-      point = sampled and fixed cosmological coordinates as a dictionary.
+      point        = sampled and fixed cosmological coordinates as a dictionary.
       use_emulator = whether the example uses the tighter hybrid route.
 
     Returns:
@@ -383,14 +385,16 @@ def draw_points(
     region; a rejected candidate is replaced by the next seeded proposal.
 
     Arguments:
-      info = resolved Cobaya Evaluate input retaining sampler.evaluate.override.
+      info          = resolved Cobaya Evaluate input retaining
+                      sampler.evaluate.override.
       reference_dir = matching saved Fisher reference directory.
-      count = number of rows per set, integer from 1 through 25.
-      seed = integer seed of both independent random streams.
-      recenter = explicitly shift a borrowed Fisher curvature to the
-                 Evaluate fiducial; report point_source's approximation label.
-      bounded = use the saved bounded covariance as the joint Gaussian
-                proposal rather than the inverse unbounded Fisher matrix.
+      count         = number of rows per set, integer from 1 through 25.
+      seed          = integer seed of both independent random streams.
+      recenter      = explicitly shift a borrowed Fisher curvature to the
+                      Evaluate fiducial; report point_source's approximation
+                      label.
+      bounded       = use the saved bounded covariance as the joint Gaussian
+                      proposal rather than the inverse unbounded Fisher matrix.
 
     Returns:
       (focused, broad), two lists of count dictionaries of sampled Cobaya

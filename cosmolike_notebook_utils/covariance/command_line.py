@@ -35,11 +35,13 @@ def load_run_configuration(
     """Read one explicitly specified cosmology with Cobaya's YAML machinery.
 
     Arguments:
-        filename = input YAML path. Paths inside it are relative to the
-            working directory, as in Cocoa's likelihood example commands.
-        survey = project adapter exposing configuration().
+        filename      = input YAML path. Paths inside it are relative to the
+                        working directory, as in Cocoa's likelihood example
+                        commands.
+        survey        = project adapter exposing configuration().
         default_space = native "real" or "fourier" measurement space.
-        joint = True restricts the selected-cluster forecast to real space.
+        joint         = True restricts the selected-cluster forecast to real
+                        space.
     Returns:
         (settings, run): resolved survey/cosmology settings, with the parsed
         YAML in settings["run_yaml"], and run options containing space,
@@ -269,11 +271,13 @@ def run_covariance(
     """Evaluate and save one YAML-configured covariance through production C.
 
     Arguments:
-        interface = compiled project module; covariance must be enabled.
-        survey = adapter exposing configuration, initialize and compute.
+        interface     = compiled project module; covariance must be enabled.
+        survey        = adapter exposing configuration, initialize and
+                        compute.
         default_space = native "real" or "fourier" measurement space.
-        joint = True for the angular cluster 6x2pt+N adapter.
-        argv = explicit command arguments; None reads the command line.
+        joint         = True for the angular cluster 6x2pt+N adapter.
+        argv          = explicit command arguments; None reads the command
+                        line.
     Returns:
         Path of the written .npz archive. --help prints usage and exits.
     Side effects:
@@ -393,7 +397,7 @@ def run_covariance(
         """Report elapsed matrix-construction time, excluding initial setup.
 
         Arguments:
-            stage = label printed before the time.
+            stage           = label printed before the time.
             elapsed_seconds = seconds since matrix construction began.
         """
         if run["timing"]:

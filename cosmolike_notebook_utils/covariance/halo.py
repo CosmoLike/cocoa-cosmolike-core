@@ -71,16 +71,18 @@ def halo_trispectrum(
     """Compute five halo trispectrum contributions for all unordered k pairs.
 
     Arguments:
-        interface = initialized project interface.
-        a = one scale factor inside the core's supported interval.
-        k = positive [nk] wavenumbers in inverse c/H0 units.
-        lnm_edges = increasing ln(M/[Msun/h]) panel edges, normally
-            halo_mass_edges().
-        accuracy_boost = 1, 2, 4 or 8; validated only, since the mass and
-            angle rules used here do not depend on it.
-        mnu = neutrino mass of the initialized cosmology, eV; must be zero.
+        interface            = initialized project interface.
+        a                    = one scale factor inside the core's supported
+                               interval.
+        k                    = positive [nk] wavenumbers in inverse c/H0 units.
+        lnm_edges            = increasing ln(M/[Msun/h]) panel edges, normally
+                               halo_mass_edges().
+        accuracy_boost       = 1, 2, 4 or 8; validated only, since the mass and
+                               angle rules used here do not depend on it.
+        mnu                  = neutrino mass of the initialized cosmology, eV;
+                               must be zero.
         integration_accuracy = 0..7, selecting the stored/generated GSL mass and
-            angle rules and the 20+level angle panels.
+                               angle rules and the 20+level angle panels.
     Returns:
         dict with first/second k indices and terms [5,nk*(nk+1)/2].
         Term order is 1h, 2h(13), 2h(22), 3h, 4h; units are (c/H0)^9.
@@ -198,12 +200,15 @@ def halo_power_response(
     """Compute the isotropic fractional-halo response transferred to Pdelta.
 
     Arguments:
-        interface = initialized project interface.
-        a = [na] scale factors; k = [na,nk] positive wavenumbers in inverse
-            c/H0 units, one row per scale factor.
-        lnm_edges = mass panels as in halo_trispectrum.
-        accuracy_boost = 1, 2, 4 or 8; divides the centered derivative step.
-        mnu = initialized neutrino mass in eV; this prescription needs zero.
+        interface            = initialized project interface.
+        a                    = [na] scale factors.
+        k                    = [na,nk] positive wavenumbers in inverse c/H0
+                               units, one row per scale factor.
+        lnm_edges            = mass panels as in halo_trispectrum.
+        accuracy_boost       = 1, 2, 4 or 8; divides the centered derivative
+                               step.
+        mnu                  = initialized neutrino mass in eV; this
+                               prescription needs zero.
         integration_accuracy = 0..7, selecting the stored/generated mass rule.
     Returns:
         [na,nk] dimensional dP/d(delta_b), in (c/H0)^3. P is Pdelta, the

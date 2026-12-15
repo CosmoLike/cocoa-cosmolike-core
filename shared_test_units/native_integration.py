@@ -250,11 +250,11 @@ def _check_power_grids(
     trial of that family must reproduce those arrays bit for bit.
 
     Arguments:
-      model = the Cobaya model after a logposterior evaluation.
-      products = the density fields and linear/nonlinear grids to compare.
-      seed  = the seed of the evaluated point.
-      stored_grids = {(seed, field, nonlinear): (k, z, P) arrays}, filled by the
-                     first trial and read by the others.
+      model        = the Cobaya model after a logposterior evaluation.
+      products     = the density fields and linear/nonlinear grids to compare.
+      seed         = the seed of the evaluated point.
+      stored_grids = {(seed, field, nonlinear): (k, z, P) arrays}, filled by the first trial and
+                     read by the others.
 
     Raises:
       AssertionError when a grid differs from the stored one.
@@ -354,12 +354,12 @@ def _native_trial_info(
     by it.
 
     Arguments:
-      u = project test inputs and compiled interface binding.
-      config = the family's example key and intrinsic-alignment choice.
+      u             = project test inputs and compiled interface binding.
+      config        = the family's example key and intrinsic-alignment choice.
       expected_camb = the ordinary example's complete CAMB extra_args.
-      setting = one value per key in keys.
-      inputs = optional (configuration, warm-up point).
-      keys = the native controls of setting.
+      setting       = one value per key in keys.
+      inputs        = optional (configuration, warm-up point).
+      keys          = the native controls of setting.
 
     Returns:
       (info, like_name, nonlimber): the Cobaya input (a new dict), the
@@ -445,9 +445,8 @@ def _native_reference_key(
     the focused pytest check) shares one entry.
 
     Arguments:
-      store = the store context.
-      u, config, expected_camb, setting, inputs, keys = as in
-        _native_trial_info.
+      store  = the store context.
+      u, config, expected_camb, setting, inputs, keys = as in _native_trial_info.
       family = the probe and IA label.
       points = the (row id, point) pairs; only the points enter the key.
 
@@ -507,13 +506,13 @@ def _checked_native_entry(
     as a trial of that single point, so it runs the checks of every trial.
 
     Arguments:
-      store = the store context.
-      key = the key of the trial; key["reason"] tells the outcome.
-      entry = the stored entry, or None.
+      store   = the store context.
+      key     = the key of the trial; key["reason"] tells the outcome.
+      entry   = the stored entry, or None.
       setting = the native setting of the trial.
-      common = dict of the other _native_trial arguments ("u", "config",
-               "expected_camb", "family", "points", "stored_grids" and,
-               when given, "inputs", "expected_threads", "keys").
+      common  = dict of the other _native_trial arguments ("u", "config", "expected_camb",
+                "family", "points", "stored_grids" and, when given, "inputs", "expected_threads",
+                "keys").
 
     Returns:
       the entry (no check pending), or None when the reference must be
@@ -693,12 +692,12 @@ def _stored_native_trial(
     other ranks. Lookup and validation still use the full list of points.
 
     Arguments:
-      store = the store context, or None.
-      setting = the native setting of the trial.
+      store              = the store context, or None.
+      setting            = the native setting of the trial.
       expected_precision = as in _native_trial.
-      common = dict of the other _native_trial arguments ("u", "config",
-               "expected_camb", "family", "points", "stored_grids" and,
-               when given, "inputs", "expected_threads", "keys").
+      common             = dict of the other _native_trial arguments ("u", "config",
+                           "expected_camb", "family", "points", "stored_grids" and, when given,
+                           "inputs", "expected_threads", "keys").
 
     Returns:
       (vectors, seconds, precision) as _native_trial; seconds is NaN for
@@ -853,35 +852,34 @@ def _native_trial(
          the likelihood scored, so the scored vector is the one compared.
 
     Arguments:
-      u = project test inputs and compiled interface binding.
-      config = the family's example key and intrinsic-alignment choice;
-               space="cluster" selects the joint cluster vector and covariance.
-      expected_camb = the ordinary example's complete CAMB extra_args.
-      family  = one of the project's probe and IA labels.
-      setting = one value per key in keys.
-      points  = the (seed, point) pairs of _native_points.
-      stored_grids = {(seed, field, nonlinear): grid}, shared by the trials of
-                     one family.
-      expected_precision = None in the family's first trial, else the
-                     masked inverse covariance that trial returned.
-      inputs = optional (configuration, warm-up point) for a family whose
-               Fisher calibration samples parameters fixed in the example.
-      expected_threads = OpenMP thread count to check after evaluations.
-      timing_count = time this many initial points, all if omitted, zero for a helper.
-      sweep = optional mapping of additional native settings to output
-              lists, each filled in the same row order as points.
-      projection_controls = optional dictionary for recording and checking
-                            the instantiated non-Limber controls across trials.
-      settings_readback = optional dictionary filled with the instantiated
-                          native controls, CAMB arguments and precision digest.
-      stored = an entry of the project's reference store
-               (reference_store.lookup) holding this trial's vectors. The
-               model is still built and checks 1 and 2 run, and the stored
-               precision digest, mask and row count must match the model
-               (reference_store.check_entry; skipped while the entry's row
-               check is pending, the caller then checks it); then the
-               stored vectors are returned without any evaluation, and
-               seconds is NaN.
+      u                   = project test inputs and compiled interface binding.
+      config              = the family's example key and intrinsic-alignment choice;
+                            space="cluster" selects the joint cluster vector and covariance.
+      expected_camb       = the ordinary example's complete CAMB extra_args.
+      family              = one of the project's probe and IA labels.
+      points              = the (seed, point) pairs of _native_points.
+      stored_grids        = {(seed, field, nonlinear): grid}, shared by the trials of one family.
+      inputs              = optional (configuration, warm-up point) for a family whose Fisher
+                            calibration samples parameters fixed in the example.
+      stored              = an entry of the project's reference store (reference_store.lookup)
+                            holding this trial's vectors. The model is still built and checks 1
+                            and 2 run, and the stored precision digest, mask and row count must
+                            match the model (reference_store.check_entry; skipped while the
+                            entry's row check is pending, the caller then checks it); then the
+                            stored vectors are returned without any evaluation, and seconds is
+                            NaN.
+
+      setting             = one value per key in keys.
+      expected_precision  = None in the family's first trial, else the masked inverse covariance
+                            that trial returned.
+      expected_threads    = OpenMP thread count to check after evaluations.
+      timing_count        = time this many initial points, all if omitted, zero for a helper.
+      projection_controls = optional dictionary for recording and checking the instantiated
+                            non-Limber controls across trials.
+      settings_readback   = optional dictionary filled with the instantiated native controls,
+                            CAMB arguments and precision digest.
+      sweep               = optional mapping of additional native settings to output lists, each
+                            filled in the same row order as points.
 
     Returns:
       (vectors, seconds, precision):
@@ -1159,13 +1157,13 @@ def _write_family_table(
     """Save one likelihood's distances and timings before any pass rule.
 
     Arguments:
-      family    = one of the project's probe and IA labels.
-      points    = the (seed, point) pairs of _native_points.
-      distances = Δχ² of each candidate (rows, candidates order) at
-                  each point (columns in the order printed by _native_points).
-      seconds   = mean CosmoLike time per evaluation of each candidate [s].
+      family            = one of the project's probe and IA labels.
+      points            = the (seed, point) pairs of _native_points.
+      distances         = Δχ² of each candidate (rows, candidates order) at each point (columns
+                          in the order printed by _native_points).
+      seconds           = mean CosmoLike time per evaluation of each candidate [s].
       reference_seconds = the same for the reference.
-      candidates = quadrature controls, one tuple for each measured row.
+      candidates        = quadrature controls, one tuple for each measured row.
 
     Returns:
       None. Writes native_integration_<family>.txt in the output directory.
@@ -1229,8 +1227,7 @@ def _native_setting_text(
     """Write one quadrature setting as compact text, for example (0,4,1,1).
 
     Arguments:
-      setting = the integration level and the probe multipliers, in the
-                order of the native keys.
+      setting = the integration level and the probe multipliers, in the order of the native keys.
 
     Returns:
       A string with the values in %g format, separated by commas without
@@ -1249,7 +1246,7 @@ def _native_summary_score(
     """Format a delta chi2 with two significant digits without hiding a pass.
 
     Arguments:
-      value = measured delta chi2 before rounding.
+      value     = measured delta chi2 before rounding.
       tolerance = strict upper bound for a passing value.
 
     Returns:
@@ -1280,9 +1277,9 @@ def _native_node_counts(
     _native_selection_order compares them after the node counts.
 
     Arguments:
-      setting = integration level (an integer, its sign ignored as in
-                cosmo2D.c) and the shear, galaxy-galaxy lensing and
-                clustering multipliers (positive numbers), in that order.
+      setting = integration level (an integer, its sign ignored as in cosmo2D.c) and the shear,
+                galaxy-galaxy lensing and clustering multipliers (positive numbers), in that
+                order.
 
     Returns:
       (galaxy_nodes, shear_nodes), two integers: G and S above.
@@ -1341,8 +1338,8 @@ def _native_selection_order(
     the selection walks this order.
 
     Arguments:
-      candidates = sequence of settings, each (level, m_ss, m_gs, m_gg, ...)
-                   with the same length.
+      candidates = sequence of settings, each (level, m_ss, m_gs, m_gg, ...) with the same
+                   length.
 
     Returns:
       A list of row indices into candidates, cheapest setting first.
@@ -1402,12 +1399,12 @@ def _native_mcmc_floor(
     class yaml states also enters the floor.
 
     Arguments:
-      u = project test inputs; supplies EXAMPLES and load_frozen_info.
-      families = mapping family name -> configuration with "example" and
-                 "tatt" entries, as passed to native_integration_suite.
-      keys = the integration control names, integration_accuracy first.
-      inputs_factory = None, or a callable returning (resolved info,
-                       warm-up point) for one family configuration.
+      u              = project test inputs; supplies EXAMPLES and load_frozen_info.
+      families       = mapping family name -> configuration with "example" and "tatt" entries, as
+                       passed to native_integration_suite.
+      keys           = the integration control names, integration_accuracy first.
+      inputs_factory = None, or a callable returning (resolved info, warm-up point) for one
+                       family configuration.
 
     Returns:
       Tuple of floats, one per key: the absolute level, then the largest
@@ -1483,7 +1480,7 @@ def _class_yaml_values(
     """Read the controls a likelihood class yaml states, as numbers.
 
     Arguments:
-      u = project test inputs (TESTS_DIR locates likelihood/).
+      u    = project test inputs (TESTS_DIR locates likelihood/).
       name = file name of a class yaml in likelihood/.
       keys = control names.
 
@@ -1517,7 +1514,7 @@ def _native_at_least_floor(
 
     Arguments:
       setting = integration level and probe multipliers, in key order.
-      floor = the result of _native_mcmc_floor, in the same order.
+      floor   = the result of _native_mcmc_floor, in the same order.
 
     Returns:
       True when the absolute level and every multiplier are >= the floor
@@ -1568,21 +1565,20 @@ def _native_postprocessing_choice(
          row.
 
     Arguments:
-      distances = list with one numpy array per family, shape
-                  (n_candidates, n_points): the Δχ² of each candidate (rows in
-                  candidates order) at each eligible point.
-      finer_passes = numpy bool array, shape (n_candidates,): True when the
-                     candidate has Δχ² < tolerance against the finer reference
-                     at every eligible point of every family. Without a finer
-                     reference every entry is True.
-      reference_stable = True when the reference and the finer reference
-                         agree within tolerance at every eligible point.
-      floor = tuple, one value per key: the absolute level and the
-              multipliers a candidate must reach or exceed.
-      tolerance = the Δχ² limit, u.CHI2_TOLERANCE (0.2).
-      candidates = the settings, one per row of every distances array.
-      families = the family names, in the order of distances.
-      seeds = the eligible seeds, one per column of every distances array.
+      distances        = list with one numpy array per family, shape (n_candidates, n_points):
+                         the Δχ² of each candidate (rows in candidates order) at each eligible
+                         point.
+      finer_passes     = numpy bool array, shape (n_candidates,): True when the candidate has Δχ²
+                         < tolerance against the finer reference at every eligible point of every
+                         family. Without a finer reference every entry is True.
+      reference_stable = True when the reference and the finer reference agree within tolerance
+                         at every eligible point.
+      floor            = tuple, one value per key: the absolute level and the multipliers a
+                         candidate must reach or exceed.
+      tolerance        = the Δχ² limit, u.CHI2_TOLERANCE (0.2).
+      candidates       = the settings, one per row of every distances array.
+      families         = the family names, in the order of distances.
+      seeds            = the eligible seeds, one per column of every distances array.
 
     Returns:
       (order, passes, eligible, chosen, warning_lines):
@@ -1750,12 +1746,12 @@ def _native_trial_jobs(
     stay on one rank to preserve the timing calculation.
 
     Arguments:
-      families = family names in record order.
-      settings = ordered integration settings, ending in a finer reference.
-      size = number of MPI ranks, positive integer.
-      npoints = number of changing cosmologies in each trial.
+      families     = family names in record order.
+      settings     = ordered integration settings, ending in a finer reference.
+      size         = number of MPI ranks, positive integer.
+      npoints      = number of changing cosmologies in each trial.
       stored_finer = optional cached finer references by family.
-      shared_rows = optional mutable mapping filled with family tail ranges.
+      shared_rows  = optional mutable mapping filled with family tail ranges.
     Returns:
       List of task mappings from rank to half-open point range. The optional
       shared_rows mapping is filled in place with family/rank tail ranges.
@@ -2169,9 +2165,9 @@ def _native_scan_finer_store(
     Arguments:
       u, families, keys, inputs_factory = as in native_integration_suite.
       finer_setting = the finer reference quadrature.
-      points = the (seed, point) pairs the scan evaluates.
-      producer = path of the project script, recorded in the manifest.
-      recompute = True turns every lookup into a miss.
+      points        = the (seed, point) pairs the scan evaluates.
+      producer      = path of the project script, recorded in the manifest.
+      recompute     = True turns every lookup into a miss.
 
     Returns:
       (store, keys_by_family, entries_by_family): the store context, the
@@ -2286,11 +2282,11 @@ def _print_native_broad_summary(
     """Print the selected postprocessing controls and broad-point accuracy.
 
     Arguments:
-      families = model names, in the order of distances.
+      families  = model names, in the order of distances.
       distances = candidate-to-reference delta chi2 at eligible broad points.
-      chosen = selected row in each distance array.
-      selected = selected integration controls, in keys order.
-      keys = names of those integration controls.
+      chosen    = selected row in each distance array.
+      selected  = selected integration controls, in keys order.
+      keys      = names of those integration controls.
       tolerance = strict per-point delta chi2 limit.
 
     Side effects:
@@ -2347,30 +2343,29 @@ def native_integration_suite(
     """Build the project's native projection quadrature check.
 
     Arguments:
-      u = project configuration, stored survey inputs and native interface.
-      survey = survey name printed in the measured tables.
-      families = probe labels mapped to example keys and IA model choices.
-      select_points = callable returning full-coordinate broad-prior points.
-      candidates = quadrature settings to compare on those points.
-      reference_setting = quadrature used for the plotted distances and runtimes.
-      finer_setting = optional independent refinement. The check stops when the
-                      two references disagree; a candidate is eligible for the
-                      postprocessing choice only when it also passes against it.
-      excluded_seed = optional seed to retain in the raw scores and timing only.
-      keys = one control name per value in every setting tuple.
-      class_yamls = likelihood class defaults to report.
-      inputs_factory = optional callable returning (resolved info, warm-up point).
-      reuse_camb = vary quadrature on the same CAMB prediction after
-                   the ten timing rows of a frozen real-space model.
-      reference_producer = path of the project script that runs the scan.
-                      When given (and finer_setting too), the finer
-                      reference of each family is reused from the project's
-                      reference store when its key matches and written into
-                      it otherwise; the class attribute
-                      recompute_references = True computes it again. The
-                      reference itself is always evaluated: its time is the
-                      unit of the time axis of the figure. None (the
-                      default) uses no store.
+      u                  = project configuration, stored survey inputs and native interface.
+      survey             = survey name printed in the measured tables.
+      families           = probe labels mapped to example keys and IA model choices.
+      select_points      = callable returning full-coordinate broad-prior points.
+      inputs_factory     = optional callable returning (resolved info, warm-up point).
+
+      candidates         = quadrature settings to compare on those points.
+      reference_setting  = quadrature used for the plotted distances and runtimes.
+      finer_setting      = optional independent refinement. The check stops when the two
+                           references disagree; a candidate is eligible for the postprocessing
+                           choice only when it also passes against it.
+      excluded_seed      = optional seed to retain in the raw scores and timing only.
+      keys               = one control name per value in every setting tuple.
+      reuse_camb         = vary quadrature on the same CAMB prediction after the ten timing rows
+                           of a frozen real-space model.
+
+      class_yamls        = likelihood class defaults to report.
+      reference_producer = path of the project script that runs the scan. When given (and
+                           finer_setting too), the finer reference of each family is reused from
+                           the project's reference store when its key matches and written into it
+                           otherwise; the class attribute recompute_references = True computes it
+                           again. The reference itself is always evaluated: its time is the unit
+                           of the time axis of the figure. None uses no store (default: None).
 
     Returns:
       A unittest class that writes broad-prior distances and timings and
@@ -2996,12 +2991,11 @@ def _native_mcmc_controls(
     clustering projection method) must equal the example's.
 
     Arguments:
-      u = project test inputs.
+      u      = project test inputs.
       family = probe and intrinsic-alignment label, named in an error.
-      case = the u.EXAMPLES entry of the family's example.
-      block = the likelihood block of the trial model (benchmark or
-              frozen configuration).
-      label = the name of that model in an error.
+      case   = the u.EXAMPLES entry of the family's example.
+      block  = the likelihood block of the trial model (benchmark or frozen configuration).
+      label  = the name of that model in an error.
 
     Returns:
       (source, ordinary): the example's Evaluate input
@@ -3227,7 +3221,7 @@ def _focused_table_label(
     """Return how a record names the focused table it read.
 
     Arguments:
-      u = project test inputs.
+      u     = project test inputs.
       table = the table path, or None.
 
     Returns:
@@ -3272,22 +3266,21 @@ def check_focused_native_accuracy(
 
     Arguments:
       u, family, config = survey test inputs, family label and IA model.
-      directory = the matching Fisher reference directory.
-      table_hash = the pin of focused_nuisance_25.npz: its payload digest
-                   (common.focused_table_digest) or its file SHA-256.
-      reference_setting = native quadrature used for the comparison;
-        projects with an independently checked finer grid can choose it.
-      finer_setting = optional independent quadrature refinement. When
-        supplied, the saved record includes MCMC-to-finer and
-        reference-to-finer distances on the same 25 points, and both
-        must pass the same prediction-distance bound.
-      store = the project's reference store (reference_store.open_store):
-        the reference and finer trials are reused from it when their key
-        matches and written into it otherwise (_stored_native_trial).
-        None evaluates them.
-      table = None reads directory/focused_nuisance_25.npz and builds the
-        Fisher benchmark; a path reads that LCDM table and builds the
-        frozen example (_focused_native_table_inputs; directory unused).
+      directory         = the matching Fisher reference directory.
+      table_hash        = the pin of focused_nuisance_25.npz: its payload digest
+                          (common.focused_table_digest) or its file SHA-256.
+      reference_setting = native quadrature used for the comparison; projects with an
+                          independently checked finer grid can choose it.
+      finer_setting     = optional independent quadrature refinement. When supplied, the saved
+                          record includes MCMC-to-finer and reference-to-finer distances on the
+                          same 25 points, and both must pass the same prediction-distance bound.
+      store             = the project's reference store (reference_store.open_store): the
+                          reference and finer trials are reused from it when their key matches
+                          and written into it otherwise (_stored_native_trial). None evaluates
+                          them.
+      table             = None reads directory/focused_nuisance_25.npz and builds the Fisher
+                          benchmark; a path reads that LCDM table and builds the frozen example
+                          (_focused_native_table_inputs; directory unused).
 
     Returns:
       None. A failed comparison reports the original Fisher sample index.
@@ -3392,10 +3385,9 @@ def _first_passing_in_order(
     an expensive candidate is never computed when a cheaper one passes.
 
     Arguments:
-      order = list of row indices, cheapest first (_native_selection_order).
-      passes = function of one row index; returns True when the candidate
-               of that row passes. It is called once per tried row, in
-               order.
+      order  = list of row indices, cheapest first (_native_selection_order).
+      passes = function of one row index; returns True when the candidate of that row passes. It
+               is called once per tried row, in order.
 
     Returns:
       (chosen, tried): chosen = the first passing row, or None when no
@@ -3454,12 +3446,12 @@ def _print_focused_native_summary(
     """Print the focused selection result using the selected score arrays.
 
     Arguments:
-      label = probe whose controls and model families are displayed.
-      selected_setting = selected native integration controls.
+      label             = probe whose controls and model families are displayed.
+      selected_setting  = selected native integration controls.
       reference_setting = native controls of the comparison reference.
-      finer_setting = native controls of the finer reference.
-      scores = per-family pairs of per-point delta chi2 arrays.
-      tolerance = strict per-point delta chi2 limit.
+      finer_setting     = native controls of the finer reference.
+      scores            = per-family pairs of per-point delta chi2 arrays.
+      tolerance         = strict per-point delta chi2 limit.
 
     Side effects:
       Prints one summary of the selected setting to standard output.
@@ -3554,27 +3546,29 @@ def select_focused_native_setting(
     trials; every other control is the one the MCMC example runs with.
 
     Arguments:
-      u = project test inputs and compiled interface.
-      label = probe label used in the record names.
-      families = {family name: config with "example" and "tatt"}; every
-                 family must use the same example (one class yaml).
-      directory = the probe's Fisher reference folder.
-      table_hash = the pin of focused_nuisance_25.npz (payload or file digest).
-      candidates = sequence of settings (level, m_ss, m_gs, m_gg).
+      u                 = project test inputs and compiled interface.
+      label             = probe label used in the record names.
+      families          = {family name: config with "example" and "tatt"}; every family must use
+                          the same example (one class yaml).
+      directory         = the probe's Fisher reference folder.
+      table_hash        = the pin of focused_nuisance_25.npz (payload or file digest).
+      table             = None reads directory/focused_nuisance_25.npz and builds the Fisher
+                          benchmark; a path reads that LCDM table and builds the frozen example
+                          (_focused_native_table_inputs; directory unused). The records name the
+                          table and its pin.
+
+      candidates        = sequence of settings (level, m_ss, m_gs, m_gg).
       reference_setting = the reference quadrature.
-      finer_setting = the independent finer quadrature.
-      output = folder for the records; it must not exist yet.
-      mpi_comm = optional communicator. Rank zero chooses the next trial,
-                 checks the references and writes the ordered records.
-      store = the project's reference store (reference_store.open_store):
-              the reference and finer trials of step 1 are reused from it
-              when their key matches and written into it otherwise
-              (_stored_native_trial); None evaluates them. The record
-              lists every entry used.
-      table = None reads directory/focused_nuisance_25.npz and builds the
-              Fisher benchmark; a path reads that LCDM table and builds
-              the frozen example (_focused_native_table_inputs; directory
-              unused). The records name the table and its pin.
+      finer_setting     = the independent finer quadrature.
+
+      store             = the project's reference store (reference_store.open_store): the
+                          reference and finer trials of step 1 are reused from it when their key
+                          matches and written into it otherwise (_stored_native_trial); None
+                          evaluates them. The record lists every entry used.
+      mpi_comm          = optional communicator. Rank zero chooses the next trial, checks the
+                          references and writes the ordered records.
+
+      output            = folder for the records; it must not exist yet.
 
     Returns:
       the selected setting, a tuple in NATIVE_KEYS order.

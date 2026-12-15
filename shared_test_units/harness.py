@@ -512,8 +512,8 @@ def _sequence_op_source_bins(
     Arguments:
       ctx     = the worker context.
       nbin    = the new number of source bins.
-      recount = True also calls init_ntomo_powerspectra (the pair
-                counts follow the new bins).
+      recount = True also calls init_ntomo_powerspectra (the pair counts follow the new
+                bins).
     """
     import numpy as np
     ci = ctx["ci"]
@@ -627,10 +627,9 @@ def _sequence_op_init_data(
 
     Arguments:
       ctx  = the worker context.
-      mask = "frozen" for the likelihood's mask file, or a file name in
-             the same folder.
-      drop = the number of leading kept entries to mask in addition, so
-             two calls can load two different masks.
+      mask = "frozen" for the likelihood's mask file, or a file name in the same folder.
+      drop = the number of leading kept entries to mask in addition, so two calls can load
+             two different masks.
     """
     import numpy as np
     like = ctx["like"]
@@ -680,8 +679,8 @@ def _sequence_op_baryons(
     Arguments:
       ctx     = the worker context.
       sim     = the scenario label, e.g. "antilles-2".
-      allsims = the library file name, in the folder of the likelihood's
-                mask file (the dataset folder).
+      allsims = the library file name, in the folder of the likelihood's mask file (the
+                dataset folder).
     """
     folder = os.path.dirname(ctx["like"].mask_file)
     ctx["ci"].init_baryons_contamination(
@@ -932,10 +931,9 @@ def _sequence_spectra(name):
     """An evaluator returning one family of tomographic spectra, flattened.
 
     Arguments:
-      name = the interface function: xi_pm_tomo, w_gammat_tomo, w_gg_tomo,
-             w_gk_tomo, w_ks_tomo (real space, no arguments), or
-             C_ss_tomo_limber, C_gs_tomo_limber, C_gg_tomo_limber,
-             C_gg_tomo, C_gk_tomo_limber, C_ks_tomo_limber (at
+      name = the interface function: xi_pm_tomo, w_gammat_tomo, w_gg_tomo, w_gk_tomo,
+             w_ks_tomo (real space, no arguments), or C_ss_tomo_limber, C_gs_tomo_limber,
+             C_gg_tomo_limber, C_gg_tomo, C_gk_tomo_limber, C_ks_tomo_limber (at
              SEQUENCE_ELLS).
 
     Returns:
@@ -1372,31 +1370,28 @@ class CocoaTestHarness:
         layout it computes from ggl_exclude.
 
         Arguments:
-          example = a key of the project's EXAMPLES table.
-          tatt    = True selects the TATT IA model, False keeps NLA.
-          high_accuracy = True applies the project's high-accuracy
-                    likelihood settings and
-                    HIGH_ACCURACY_CAMB_EXTRA_ARGS on top of the
-                    frozen configuration (accuracy advisory checks
-                    only; not available for emulator configurations,
-                    which have no camb block).
-          overrides = None, or a pair (likelihood overrides, camb
-                    extra_args overrides) applied on top of the
-                    frozen configuration; _single_model_chi2_impl
-                    builds this pair from one ACCURACY_KNOBS entry.
-          baryon  = None, or a BARYON_METHODS label: the bfmt theory
-                    block is added with that method selected, the
-                    likelihood's external_baryon_suppression switch
-                    is turned on, and the method's parameter point
-                    enters the params block as fixed values.
-          fastpt  = True computes the TATT terms with the python
-                    FAST-PT package (IA_code: 1) instead of the C
-                    cfastpt, adding the fastpt theory block the
-                    computation requires. IA_code only matters under
-                    TATT, so fastpt=True is combined with tatt=True.
-          fastpt_extra_args = the fastpt block's settings table; None
-                    selects FASTPT_FROZEN_SETTINGS, the configuration
-                    the frozen FAST-PT references were computed with.
+          example           = a key of the project's EXAMPLES table.
+          tatt              = True selects the TATT IA model, False keeps NLA.
+          high_accuracy     = True applies the project's high-accuracy likelihood settings
+                              and HIGH_ACCURACY_CAMB_EXTRA_ARGS on top of the frozen
+                              configuration (accuracy advisory checks only; not available
+                              for emulator configurations, which have no camb block).
+          overrides         = None, or a pair (likelihood overrides, camb extra_args
+                              overrides) applied on top of the frozen configuration;
+                              _single_model_chi2_impl builds this pair from one
+                              ACCURACY_KNOBS entry.
+          baryon            = None, or a BARYON_METHODS label: the bfmt theory block is
+                              added with that method selected, the likelihood's
+                              external_baryon_suppression switch is turned on, and the
+                              method's parameter point enters the params block as fixed
+                              values.
+          fastpt            = True computes the TATT terms with the python FAST-PT package
+                              (IA_code: 1) instead of the C cfastpt, adding the fastpt
+                              theory block the computation requires. IA_code only matters
+                              under TATT, so fastpt=True is combined with tatt=True.
+          fastpt_extra_args = the fastpt block's settings table; None selects
+                              FASTPT_FROZEN_SETTINGS, the configuration the frozen FAST-PT
+                              references were computed with.
 
         Returns:
           the input dictionary ready for cobaya's get_model.
@@ -1592,9 +1587,8 @@ class CocoaTestHarness:
         Arguments:
           model   = the cobaya Model the point will be evaluated on.
           example = a key of the project's EXAMPLES table.
-          tatt    = True replaces the TATT_POINT values (nonzero
-                    A2/BTA) in the frozen point; False evaluates it
-                    unchanged.
+          tatt    = True replaces the TATT_POINT values (nonzero A2/BTA) in the frozen
+                    point; False evaluates it unchanged.
 
         Returns:
           a {parameter name: value} dictionary covering every sampled
@@ -1660,21 +1654,18 @@ class CocoaTestHarness:
         load_frozen_info, make_model, build_point, evaluate_chi2.
 
         Arguments:
-          example = a key of the project's EXAMPLES table.
-          tatt    = True evaluates the TATT variant, False the NLA
-                    one.
-          high_accuracy = True evaluates with the pushed numerical
-                    settings (see load_frozen_info).
-          knob    = None, or the label of one ACCURACY_KNOBS entry;
-                    that knob's overrides are applied alone (the
-                    one-at-a-time scan of test_accuracy.py).
-          baryon  = None, or a BARYON_METHODS label: the bfmt theory
-                    block computes the baryonic suppression of the
-                    nonlinear power spectrum
-                    (test_accuracy_baryons.py).
-
-          reference_path = accuracy checks save the ordinary prediction here, or
-                    compare a refinement with it at the same physical point.
+          example        = a key of the project's EXAMPLES table.
+          tatt           = True evaluates the TATT variant, False the NLA one.
+          high_accuracy  = True evaluates with the pushed numerical settings (see
+                           load_frozen_info).
+          knob           = None, or the label of one ACCURACY_KNOBS entry; that knob's
+                           overrides are applied alone (the one-at-a-time scan of
+                           test_accuracy.py).
+          baryon         = None, or a BARYON_METHODS label: the bfmt theory block computes
+                           the baryonic suppression of the nonlinear power spectrum
+                           (test_accuracy_baryons.py).
+          reference_path = accuracy checks save the ordinary prediction here, or compare a
+                           refinement with it at the same physical point.
 
         Returns:
           the prediction distance when reference_path is supplied. Otherwise,
@@ -1810,11 +1801,9 @@ class CocoaTestHarness:
         Arguments:
           example = a key of the project's EXAMPLES table.
           tatt    = True runs the TATT variant, False the NLA one.
-          ee2     = True sources the nonlinear P(k) from
-                    EuclidEmulator2 (non_linear_emul: 1) instead of
-                    the frozen setting; EE2's compute is
-                    OpenMP-threaded, so this variant exercises its
-                    threading inside the race sequence.
+          ee2     = True sources the nonlinear P(k) from EuclidEmulator2 (non_linear_emul:
+                    1) instead of the frozen setting; EE2's compute is OpenMP-threaded, so
+                    this variant exercises its threading inside the race sequence.
 
         Returns:
           (fresh, tenth): chi2 of the first fiducial evaluation and
@@ -1963,8 +1952,8 @@ class CocoaTestHarness:
 
         Arguments:
           baryon = a BARYON_METHODS label.
-          knob   = None for the all-knobs high-accuracy comparison,
-                   or an ACCURACY_KNOBS label evaluated alone.
+          knob   = None for the all-knobs high-accuracy comparison, or an ACCURACY_KNOBS
+                   label evaluated alone.
 
         Returns:
           the delta chi2 as a float.
@@ -2175,17 +2164,16 @@ class CocoaTestHarness:
         parameter of a seeded point is the same with and without it.
 
         Arguments:
-          info    = the cobaya input dictionary of the frozen
-                    configuration (a load_frozen_info result); its
-                    params block holds every parameter's prior.
-          example = a key of the EXAMPLES table; names the frozen
-                    point that fills the parameters no box prior
-                    covers.
-          rng     = a numpy random Generator; the caller seeds it,
-                    which is what makes the draw reproducible.
-          box_overrides = None, or {parameter name: (min, max)}: the
-                    box to draw that parameter from instead of its
-                    frozen one (nmodels_points validates it).
+          info          = the cobaya input dictionary of the frozen configuration (a
+                          load_frozen_info result); its params block holds every parameter's
+                          prior.
+          example       = a key of the EXAMPLES table; names the frozen point that fills the
+                          parameters no box prior covers.
+          rng           = a numpy random Generator; the caller seeds it, which is what makes
+                          the draw reproducible.
+          box_overrides = None, or {parameter name: (min, max)}: the box to draw that
+                          parameter from instead of its frozen one (nmodels_points validates
+                          it).
 
         Returns:
           {parameter name: value} with the same names as the frozen
@@ -2247,23 +2235,20 @@ class CocoaTestHarness:
         vectors of different points.
 
         Arguments:
-          example  = a key of the project's EXAMPLES table.
-          box_overrides = None, or {parameter name: (min, max)}: a
-                     narrower box for a box-prior parameter (see
-                     draw_uniform_point); each must lie inside the
-                     frozen box.
-          hold     = None, or a tuple of parameter names (an entry
-                     ending in "_" is a name prefix; held_parameter)
-                     that every odd model (m = 1, 3, ...) resets to the
-                     frozen point after the draw.
-          amplitude_cut = None, or the largest clustering-amplitude
-                     ratio (largest_amplitude_ratio) a draw may have: a
-                     draw above it is replaced by the next draw of the
-                     same generator, so the points stay a uniform,
-                     reproducible sample of the box inside the cut. It
-                     must exceed 1, the ratio of the fiducial.
-          n_models = the number of points (NMODELS_COUNT).
-          seed     = the seed base (RANDOM_MODEL_SEED).
+          example       = a key of the project's EXAMPLES table.
+          box_overrides = None, or {parameter name: (min, max)}: a narrower box for a
+                          box-prior parameter (see draw_uniform_point); each must lie inside
+                          the frozen box.
+          hold          = None, or a tuple of parameter names (an entry ending in "_" is a
+                          name prefix; held_parameter) that every odd model (m = 1, 3, ...)
+                          resets to the frozen point after the draw.
+          amplitude_cut = None, or the largest clustering-amplitude ratio
+                          (largest_amplitude_ratio) a draw may have: a draw above it is
+                          replaced by the next draw of the same generator, so the points
+                          stay a uniform, reproducible sample of the box inside the cut. It
+                          must exceed 1, the ratio of the fiducial.
+          n_models      = the number of points (NMODELS_COUNT).
+          seed          = the seed base (RANDOM_MODEL_SEED).
 
         Returns:
           (points, held): the list of n_models point dictionaries
@@ -2485,21 +2470,19 @@ class CocoaTestHarness:
         (it does not call a block function of the shim).
 
         Arguments:
-          example = a key of the EXAMPLES table (the cosmic-shear NLA
-                    entry).
-          label   = the file-name tag of this block's printed vectors
-                    ("cocoa", "original").
-          vectors_dir = the directory the per-cosmology vectors are
-                    printed into, shared by the two blocks.
-          save_boost_inputs = record the full-precision vector, survey metric and
-                              actual EE2 arguments for a separate boost-only timing.
-          reference_label = None to only print vectors, or the label
-                    of the block to measure against.
-          original_site = None for the installed build, or the
-                    site-packages path of the original build (the
-                    worker then expects euclidemu2 to resolve there;
-                    the caller prepends it to the child's PYTHONPATH
-                    and the shim is applied).
+          example           = a key of the EXAMPLES table (the cosmic-shear NLA entry).
+          label             = the file-name tag of this block's printed vectors ("cocoa",
+                              "original").
+          vectors_dir       = the directory the per-cosmology vectors are printed into,
+                              shared by the two blocks.
+          save_boost_inputs = record the full-precision vector, survey metric and actual EE2
+                              arguments for a separate boost-only timing.
+          reference_label   = None to only print vectors, or the label of the block to
+                              measure against.
+          original_site     = None for the installed build, or the site-packages path of the
+                              original build (the worker then expects euclidemu2 to resolve
+                              there; the caller prepends it to the child's PYTHONPATH and
+                              the shim is applied).
 
         Returns:
           {"dchi2_vs_reference": per-cosmology list or None}.
@@ -2607,8 +2590,7 @@ class CocoaTestHarness:
         (--ignore-installed protects .local).
 
         Arguments:
-          example = a key of the EXAMPLES table (the cosmic-shear NLA
-                    entry).
+          example = a key of the EXAMPLES table (the cosmic-shear NLA entry).
 
         Returns:
           the per-cosmology delta^T C^-1 delta list, index-aligned
@@ -2660,26 +2642,21 @@ class CocoaTestHarness:
         """Worker-side entry: run one evaluation and save the numbers.
 
         Arguments:
-          function      = "single" or "single_fastpt" (one chi2;
-                          the second computes the TATT terms with
-                          python FAST-PT); "race" or "race_ee2"
-                          (fresh, tenth; "race_ee2" takes the
-                          nonlinear P(k) from EuclidEmulator2);
-                          "bdelta" or "bdrift" (the baryon checks).
-          example       = a key of the project's EXAMPLES table.
-          tatt          = "1" for the TATT variant, "0" for NLA.
-          high_accuracy = "1" for the pushed numerical settings, "0"
-                          not.
-          knob          = an ACCURACY_KNOBS label evaluated alone, or
-                          the empty string for none.
-          baryon        = a BARYON_METHODS label switching the bfmt
-                          theory block on, or the empty string for
-                          none.
+          function       = "single" or "single_fastpt" (one chi2; the second computes the
+                           TATT terms with python FAST-PT); "race" or "race_ee2" (fresh,
+                           tenth; "race_ee2" takes the nonlinear P(k) from EuclidEmulator2);
+                           "bdelta" or "bdrift" (the baryon checks).
+          example        = a key of the project's EXAMPLES table.
+          tatt           = "1" for the TATT variant, "0" for NLA.
+          high_accuracy  = "1" for the pushed numerical settings, "0" not.
+          knob           = an ACCURACY_KNOBS label evaluated alone, or the empty string for
+                           none.
+          baryon         = a BARYON_METHODS label switching the bfmt theory block on, or the
+                           empty string for none.
           reference_path = ordinary-vector file, used only for "prediction".
-          result_path   = file the result is written into as json;
-                          the parent reads it back. Progress prints
-                          go to the inherited stdout, so the terminal
-                          streams them.
+          result_path    = file the result is written into as json; the parent reads it
+                           back. Progress prints go to the inherited stdout, so the terminal
+                           streams them.
 
         Returns:
           nothing; the result lands in result_path.
@@ -2741,8 +2718,7 @@ class CocoaTestHarness:
         """Build one example's model into the worker context.
 
         Arguments:
-          ctx       = the worker context; model, like, point and space
-                      are (re)placed.
+          ctx       = the worker context; model, like, point and space are (re)placed.
           example   = a key of the project's EXAMPLES table.
           overrides = optional {likelihood key: value}.
           tatt      = True builds the TATT variant and its parameter point.
@@ -2806,9 +2782,8 @@ class CocoaTestHarness:
 
         Arguments:
           spec_path   = the json file of the spec.
-          result_path = the npz file the vectors are written to (v0 =
-                        the base, v<k> = after step k; the fresh leg
-                        writes v<upto>).
+          result_path = the npz file the vectors are written to (v0 = the base, v<k> = after
+                        step k; the fresh leg writes v<upto>).
         """
         import numpy as np
         require_cocoa_environment()
@@ -2965,16 +2940,15 @@ class CocoaTestHarness:
         identically.
 
         Arguments:
-          function      = "single", "race", "race_ee2", "bdelta", or
-                          "bdrift" (see _worker).
-          example       = a key of the project's EXAMPLES table.
-          tatt          = True for the TATT variant.
-          high_accuracy = True for the pushed numerical settings.
-          knob          = an ACCURACY_KNOBS label evaluated alone, or
-                          None.
-          baryon        = a BARYON_METHODS label, or None.
-          reference_path = a temporary file shared by one ordinary prediction and
-                           its refinements for a "prediction" worker.
+          function       = "single", "race", "race_ee2", "bdelta", or "bdrift" (see
+                           _worker).
+          example        = a key of the project's EXAMPLES table.
+          tatt           = True for the TATT variant.
+          high_accuracy  = True for the pushed numerical settings.
+          knob           = an ACCURACY_KNOBS label evaluated alone, or None.
+          baryon         = a BARYON_METHODS label, or None.
+          reference_path = a temporary file shared by one ordinary prediction and its
+                           refinements for a "prediction" worker.
 
         Returns:
           the json value the worker wrote: a float for "single"
@@ -3067,20 +3041,17 @@ class CocoaTestHarness:
         _run_isolated for why isolation is mandatory).
 
         Arguments:
-          example = a key of the project's EXAMPLES table.
-          tatt    = True evaluates the TATT variant, False the NLA
-                    one.
-          high_accuracy = True evaluates with the pushed numerical
-                    settings; expect minutes instead of seconds.
-          knob    = None, or the label of one ACCURACY_KNOBS entry;
-                    forwarded to the worker, which applies that
-                    knob's overrides alone (the one-at-a-time scan of
-                    test_accuracy.py).
-          baryon  = None, or a BARYON_METHODS label.
-          fastpt  = True computes the TATT terms with the python
-                    FAST-PT package at FASTPT_FROZEN_SETTINGS (the
-                    frozen FAST-PT reference checks; see
-                    load_frozen_info).
+          example       = a key of the project's EXAMPLES table.
+          tatt          = True evaluates the TATT variant, False the NLA one.
+          high_accuracy = True evaluates with the pushed numerical settings; expect minutes
+                          instead of seconds.
+          knob          = None, or the label of one ACCURACY_KNOBS entry; forwarded to the
+                          worker, which applies that knob's overrides alone (the
+                          one-at-a-time scan of test_accuracy.py).
+          baryon        = None, or a BARYON_METHODS label.
+          fastpt        = True computes the TATT terms with the python FAST-PT package at
+                          FASTPT_FROZEN_SETTINGS (the frozen FAST-PT reference checks; see
+                          load_frozen_info).
 
         Returns:
           the chi2 as a float, or None when a baryon method rejected
@@ -3130,8 +3101,8 @@ class CocoaTestHarness:
 
         Arguments:
           baryon = a BARYON_METHODS label.
-          knob   = None for the all-knobs high-accuracy comparison,
-                   or an ACCURACY_KNOBS label evaluated alone.
+          knob   = None for the all-knobs high-accuracy comparison, or an ACCURACY_KNOBS
+                   label evaluated alone.
 
         Returns:
           the delta chi2 as a float.
@@ -3193,9 +3164,8 @@ class CocoaTestHarness:
         Arguments:
           example = a key of the project's EXAMPLES table.
           tatt    = True runs the TATT variant, False the NLA one.
-          ee2     = True runs the row with the nonlinear P(k) from
-                    EuclidEmulator2 (non_linear_emul: 1), the EE2
-                    race check.
+          ee2     = True runs the row with the nonlinear P(k) from EuclidEmulator2
+                    (non_linear_emul: 1), the EE2 race check.
 
         Returns:
           (fresh, tenth): chi2 of the first fiducial evaluation and
@@ -3251,21 +3221,19 @@ class CocoaTestHarness:
         its prior box (a no-op in the projects that sample all five).
 
         Arguments:
-          example = a key of the project's EXAMPLES table; the
-                    comparison uses "example1" (cosmic shear).
-          fastpt  = False keeps cfastpt (IA_code 0), True selects
-                    python FAST-PT (IA_code 1).
-          high    = True applies the HIGH_ACCURACY settings on top
-                    (the --high=1 option of the tests).
-          fastpt_settings = None, or the fastpt block's extra_args
-                    table (FASTPT_LOW_SETTINGS or
-                    FASTPT_HIGH_SETTINGS).
-          mask    = a fastpt_masks entry: "frozen" (the default)
-                    keeps the example's own tatt_dataset; any other
-                    name swaps the data_file for the frozen variant
-                    "<tatt_dataset stem>_<mask>.dataset", identical
-                    except for its mask_file line (the --mask option
-                    of the tests).
+          example         = a key of the project's EXAMPLES table; the comparison uses
+                            "example1" (cosmic shear).
+          fastpt          = False keeps cfastpt (IA_code 0), True selects python FAST-PT
+                            (IA_code 1).
+          high            = True applies the HIGH_ACCURACY settings on top (the --high=1
+                            option of the tests).
+          fastpt_settings = None, or the fastpt block's extra_args table
+                            (FASTPT_LOW_SETTINGS or FASTPT_HIGH_SETTINGS).
+          mask            = a fastpt_masks entry: "frozen" keeps the example's own
+                            tatt_dataset; any other name swaps the data_file for the frozen
+                            variant "<tatt_dataset stem>_<mask>.dataset", identical except
+                            for its mask_file line (the --mask option of the tests)
+                            (default: "frozen").
 
         Returns:
           the input dictionary ready for cobaya's get_model.
@@ -3378,31 +3346,25 @@ class CocoaTestHarness:
         with their process, so there is no cache to flush by hand.
 
         Arguments:
-          example = a key of the project's EXAMPLES table.
-          fastpt  = False evaluates with cfastpt (IA_code 0), True
-                    with python FAST-PT (IA_code 1).
-          high    = False keeps the frozen default settings; True
-                    applies the HIGH_ACCURACY settings on top.
-          fastpt_settings = None for the cfastpt block; the fastpt
-                    blocks pass FASTPT_LOW_SETTINGS or
-                    FASTPT_HIGH_SETTINGS.
-          label   = the file-name tag of this block's printed
-                    vectors.
-          vectors_dir = the directory the per-point vectors are
-                    printed into, shared by the three blocks of one
-                    sweep.
-          reference_label = None to only print vectors, or the label
-                    of the block to measure against.
-          mask    = a fastpt_masks entry, forwarded to
-                    _fastpt_comparison_info (see there): the
-                    scale-cut mask this block's dataset carries.
-                    Under a non-frozen mask the shipped TATT data
-                    vector does not apply (it was generated under
-                    the frozen mask), so the block regenerates the
-                    baseline: the CFASTPT fiducial vector under the
-                    chosen mask becomes the sweep's data vector and
-                    every reported chi2 is measured against it,
-                    from a zero baseline.
+          example         = a key of the project's EXAMPLES table.
+          fastpt          = False evaluates with cfastpt (IA_code 0), True with python
+                            FAST-PT (IA_code 1).
+          high            = False keeps the frozen default settings; True applies the
+                            HIGH_ACCURACY settings on top.
+          fastpt_settings = None for the cfastpt block; the fastpt blocks pass
+                            FASTPT_LOW_SETTINGS or FASTPT_HIGH_SETTINGS.
+          label           = the file-name tag of this block's printed vectors.
+          vectors_dir     = the directory the per-point vectors are printed into, shared by
+                            the three blocks of one sweep.
+          reference_label = None to only print vectors, or the label of the block to measure
+                            against.
+          mask            = a fastpt_masks entry, forwarded to _fastpt_comparison_info (see
+                            there): the scale-cut mask this block's dataset carries. Under a
+                            non-frozen mask the shipped TATT data vector does not apply (it
+                            was generated under the frozen mask), so the block regenerates
+                            the baseline: the CFASTPT fiducial vector under the chosen mask
+                            becomes the sweep's data vector and every reported chi2 is
+                            measured against it, from a zero baseline.
 
         Returns:
           {"chi2s": the per-point chi2 list (informational; against
@@ -3741,17 +3703,14 @@ class CocoaTestHarness:
         directory that dies with this call.
 
         Arguments:
-          example = a key of the project's EXAMPLES table; the
-                    comparison uses "example1".
-          high    = False compares at the frozen default
-                    camb/cosmolike settings; True repeats all three
-                    blocks with the HIGH_ACCURACY settings (the
-                    --high=1 command line option of the tests).
-          mask    = a fastpt_masks entry, applied to all three
-                    blocks: "frozen" (the default) keeps each
-                    example's own tatt_dataset; any other name swaps
-                    in the matching frozen dataset variant (the
-                    --mask command line option of the tests).
+          example = a key of the project's EXAMPLES table; the comparison uses "example1".
+          high    = False compares at the frozen default camb/cosmolike settings; True
+                    repeats all three blocks with the HIGH_ACCURACY settings (the --high=1
+                    command line option of the tests).
+          mask    = a fastpt_masks entry, applied to all three blocks: "frozen" (the
+                    default) keeps each example's own tatt_dataset; any other name swaps in
+                    the matching frozen dataset variant (the --mask command line option of
+                    the tests).
 
         Returns:
           (chi2_cfastpt, chi2_fastpt_low, chi2_fastpt_high,
@@ -3849,28 +3808,25 @@ class CocoaTestHarness:
         CAMB run. Ten points stay cheap.
 
         Arguments:
-          example = a key of the project's EXAMPLES table; NL1 uses
-                    the cosmic-shear example, NL2 the 3x2pt one.
-          emul    = 1 for EE2's boost below z=10 and CAMB above it,
-                    2 for CAMB's nonlinear spectrum at every redshift.
-          prescription = CAMB's halofit_version. The feedback calculation
-                    uses mead2020_feedback and log10(T_AGN/K) = 7.7.
-                    None keeps the source example's CAMB settings.
-          label   = the file-name tag of this block's printed
-                    vectors ("ee2", "halofit").
-          vectors_dir = the directory the per-cosmology vectors are
-                    printed into, shared by the two blocks of one
-                    sweep.
-          reference_label = None to only print vectors (the
-                    reference block), or the label of the block to
-                    measure against.
-          mask    = a fastpt_masks entry: "frozen" (the default)
-                    keeps the configuration's own dataset; any other
-                    name swaps in the example's tatt_dataset variant
-                    "<stem>_<mask>.dataset", whose mask and
-                    covariance weight the difference (the data
-                    vector it names plays no role in this check's
-                    metric, so no baseline regeneration is needed).
+          example         = a key of the project's EXAMPLES table; NL1 uses the cosmic-shear
+                            example, NL2 the 3x2pt one.
+          emul            = 1 for EE2's boost below z=10 and CAMB above it, 2 for CAMB's
+                            nonlinear spectrum at every redshift.
+          prescription    = CAMB's halofit_version. The feedback calculation uses
+                            mead2020_feedback and log10(T_AGN/K) = 7.7. None keeps the
+                            source example's CAMB settings.
+          label           = the file-name tag of this block's printed vectors ("ee2",
+                            "halofit").
+          vectors_dir     = the directory the per-cosmology vectors are printed into, shared
+                            by the two blocks of one sweep.
+          reference_label = None to only print vectors (the reference block), or the label
+                            of the block to measure against.
+          mask            = a fastpt_masks entry: "frozen" keeps the configuration's own
+                            dataset; any other name swaps in the example's tatt_dataset
+                            variant "<stem>_<mask>.dataset", whose mask and covariance
+                            weight the difference (the data vector it names plays no role in
+                            this check's metric, so no baseline regeneration is needed)
+                            (default: "frozen").
 
         Returns:
           {"dchi2_vs_reference": the per-cosmology delta^T C^-1
@@ -4097,10 +4053,9 @@ class CocoaTestHarness:
         directory that dies with this call.
 
         Arguments:
-          example = a key of the project's EXAMPLES table; NL1 uses
-                    the cosmic-shear example, NL2 the 3x2pt one.
-          mask    = a fastpt_masks entry (the --mask command line
-                    option of the tests).
+          example = a key of the project's EXAMPLES table; NL1 uses the cosmic-shear
+                    example, NL2 the 3x2pt one.
+          mask    = a fastpt_masks entry (the --mask command line option of the tests).
 
         Returns:
           the per-cosmology delta^T C^-1 delta list, index-aligned
@@ -4230,11 +4185,9 @@ def conftest_addoption(
     this option is read, so they keep the baseline copies.
 
     Arguments:
-      parser       = pytest's option parser (supplied by pytest to
-                     the conftest hook).
-      mask_choices = the mask names this project offers, normally the
-                     harness's fastpt_masks tuple; "frozen" alone by
-                     default.
+      parser       = pytest's option parser (supplied by pytest to the conftest hook).
+      mask_choices = the mask names this project offers, normally the harness's fastpt_masks
+                     tuple (default: "frozen" alone).
 
     Returns:
       nothing; the options become readable through config.getoption.
@@ -4309,8 +4262,7 @@ def conftest_configure(config):
     the one-knob refinements individually for MPI assignment.
 
     Arguments:
-      config = pytest's configuration object (supplied by pytest to
-               the conftest hook).
+      config = pytest's configuration object (supplied by pytest to the conftest hook).
 
     --yamls sets COCOA_TEST_YAMLS (baseline_yamls.yaml_folder), the
     folder every reader of an example yaml takes its file from.

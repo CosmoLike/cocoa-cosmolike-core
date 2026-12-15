@@ -34,7 +34,7 @@ def has_oneloop_bias(settings):
 
     Arguments:
         settings = resolved mapping; its optional bias2 and bias_s2 hold one
-            quadratic and one tidal bias per lens bin.
+                   quadratic and one tidal bias per lens bin.
     Returns:
         True when any entry of bias2 or bias_s2 is nonzero. Absent keys
         mean zero, the linear-bias model of earlier settings.
@@ -58,9 +58,10 @@ def observable_rows(
     Each returned row contains all angular bins consecutively.
 
     Arguments:
-        nlens, nsource = positive counts of lens/source redshift bins.
+        nlens, nsource  = positive counts of lens/source redshift bins.
         excluded_gammat = zero-based (lens,source) pairs absent from the
-            measured vector. These do not exclude internal field spectra.
+                          measured vector. These do not exclude internal field
+                          spectra.
     Returns:
         int32 [nobservable,3] array, columns (probe,A,B). Probe IDs are
         0 xi+, 1 xi-, 2 gamma_t and 3 w(theta).
@@ -132,13 +133,14 @@ def compress_operators(
     coarse_ell; this algebra does not claim that a particular grid suffices.
 
     Arguments:
-        operators = float [4,ntheta,nell] bin-averaged angular kernels.
-        ell = increasing [nell] integer multipoles, beginning at two.
-        coarse_ell = [ncoarse] samples uniform in ln(ell+1/2), covering ell.
+        operators     = float [4,ntheta,nell] bin-averaged angular kernels.
+        ell           = increasing [nell] integer multipoles, beginning at two.
+        coarse_ell    = [ncoarse] samples uniform in ln(ell+1/2), covering ell.
         source_factor = optional [nell] transfer per source leg. The default
-            reproduces Cocoa's real-space transformation. Fourier callers
-            supply sqrt[(ell-1)ell(ell+1)(ell+2)]/(ell+1/2)^2, matching
-            the C spectra directly without an angular-kernel conversion.
+                        reproduces Cocoa's real-space transformation. Fourier
+                        callers supply
+                        sqrt[(ell-1)ell(ell+1)(ell+2)]/(ell+1/2)^2, matching the
+                        C spectra directly without an angular-kernel conversion.
     Returns:
         float [4,ntheta,ncoarse] compressed operators. Multipoles, kernels
         and these operators are dimensionless.
@@ -222,12 +224,12 @@ def project_connected(
     are copied from one computation.
 
     Arguments:
-        interface = compiled project exposing covariance_project_connected.
-        rows = int [nobservable,3] from observable_rows.
-        pair_window = float [nobservable,nradial], each W_A W_B, in
-            (c/H0)^-2; this already includes the linear lens biases.
-        projected = float [4*ntheta,4*ntheta,nradial], in (c/H0)^9.
-        measure = float [nradial], dchi/(area*f_K^6), in (c/H0)^-5.
+        interface   = compiled project exposing covariance_project_connected.
+        rows        = int [nobservable,3] from observable_rows.
+        pair_window = float [nobservable,nradial], each W_A W_B, in (c/H0)^-2;
+                      this already includes the linear lens biases.
+        projected   = float [4*ntheta,4*ntheta,nradial], in (c/H0)^9.
+        measure     = float [nradial], dchi/(area*f_K^6), in (c/H0)^-5.
     Returns:
         Dimensionless symmetric [nobservable*ntheta,nobservable*ntheta]
         cNG covariance, retaining the supplied signed contributions.
@@ -265,16 +267,16 @@ def _matter_covariance_tables(
     costly halo and perturbation-theory integrals for each observable pair.
 
     Arguments:
-        interface = initialized project exposing covariance halo components.
-        settings = resolved halo_mass_nquad, lnm_edges, tree_nquad,
-            tree_npanel and response_step integration controls; mnu must
-            be zero for this combined matter prescription.
-        geometry = float [4,nstate], rows a, chi, f_K, dchi; lengths in c/H0.
+        interface  = initialized project exposing covariance halo components.
+        settings   = resolved halo_mass_nquad, lnm_edges, tree_nquad,
+                     tree_npanel and response_step integration controls; mnu
+                     must be zero for this combined matter prescription.
+        geometry   = float [4,nstate], rows a, chi, f_K, dchi; lengths in c/H0.
         coarse_ell = positive float [nk] samples of the angular modes.
-        transform = float [ntransform,nk] compressed measurement operators,
-            including the intended source-leg transfer factors.
-        mask_nell = number of integer mask multipoles, starting at zero.
-        progress = optional callable receiving completed and total shells.
+        transform  = float [ntransform,nk] compressed measurement operators,
+                     including the intended source-leg transfer factors.
+        mask_nell  = number of integer mask multipoles, starting at zero.
+        progress   = optional callable receiving completed and total shells.
     Returns:
         Dict with projected [ntransform,ntransform,nstate] trispectra in
         (c/H0)^9; response [ntransform,nstate] in (c/H0)^3; and
@@ -514,11 +516,11 @@ def realspace_covariance(
 
     Arguments:
         interface = initialized project interface.
-        settings = resolved survey/integration mapping, documented in
-            _survey_covariance; edges_rad contains common angular edges.
-        rows = int32 [nobservable,3], (probe,A,B) from observable_rows.
-        noise = float64 [nfield], independent observed white-noise powers.
-        progress = optional callable taking (stage, elapsed_seconds).
+        settings  = resolved survey/integration mapping, documented in
+                    _survey_covariance; edges_rad contains common angular edges.
+        rows      = int32 [nobservable,3], (probe,A,B) from observable_rows.
+        noise     = float64 [nfield], independent observed white-noise powers.
+        progress  = optional callable taking (stage, elapsed_seconds).
     Returns:
         Owned component/total matrices with angular bins inside each row,
         mean signals, geometry and stage times; see _survey_covariance.
@@ -554,15 +556,15 @@ def fourier_covariance(
 
     Arguments:
         interface = initialized project interface.
-        settings = common resolved mapping plus int32 band_first and
-            band_last arrays with inclusive integer band endpoints >= 2.
-            Bands may overlap. Their endpoints are scientific choices,
-            held fixed under interpolation and quadrature refinements.
-        rows = int32 [nobservable,3], (type,A,B). Type 0 is shear E-E,
-            2 galaxy-E and 3 galaxy-galaxy. Do not include xi- rows: an
-            E-mode spectrum supplies both real-space shear correlations.
-        noise = float64 [nfield], independent observed white-noise powers.
-        progress = optional callable taking (stage, elapsed_seconds).
+        settings  = common resolved mapping plus int32 band_first and band_last
+                    arrays with inclusive integer band endpoints >= 2. Bands may
+                    overlap. Their endpoints are scientific choices, held fixed
+                    under interpolation and quadrature refinements.
+        rows      = int32 [nobservable,3], (type,A,B). Type 0 is shear E-E, 2
+                    galaxy-E and 3 galaxy-galaxy. Do not include xi- rows: an
+                    E-mode spectrum supplies both real-space shear correlations.
+        noise     = float64 [nfield], independent observed white-noise powers.
+        progress  = optional callable taking (stage, elapsed_seconds).
     Returns:
         The same dict as realspace_covariance, with bands innermost.
         pair_area_sr2 is an empty array because it has no Fourier role.
@@ -590,29 +592,32 @@ def _survey_covariance(
 
     Arguments:
         interface = project interface with cosmology and catalogs initialized.
-        settings = resolved integration and physical choices:
-            ell_max, mask_ell_max = signal and footprint multipole cutoffs;
-            ng_ell = supplied samples uniform in ln(ell+1/2);
-            a_edges, radial_nquad = scale-factor panels and GL nodes/panel;
-            nwindow = uniform-a samples for cumulative lensing efficiencies;
-            angle_nquad = GL nodes within each observed angular bin;
-            lnm_edges, halo_mass_nquad = ln(M/[Msun/h]) panels and GL rule;
-            tree_nquad, tree_npanel = relative-wavevector angular rule;
-            response_step = centered finite-difference step in ln(k);
-            area_sr, edges_rad = common footprint area and angular-bin edges;
-            mnu = initialized neutrino mass in eV, which must be zero;
-            gaussian = optional model resolved by forecast.gaussian_model;
-                without it the Gaussian spectra are zero-IA Limber;
-            nonlimber_lmax, nonlimber_nchi = non-Limber cutoff and
-                log-distance samples, read only when gaussian nonlimber is true;
-            bias2, bias_s2 = optional per-lens-bin quadratic and tidal biases
-                (default zero); nonzero values add their one-loop terms to
-                the Gaussian spectra and the returned signal, never to SSC/cNG;
-            band_first, band_last = Fourier bands, see fourier_covariance.
-        rows = int32 [nobservable,3] from observable_rows(...).
-        noise = float [nlens+nsource] white powers from noise_powers(...).
-        progress = optional callable receiving a stage name and elapsed seconds.
-        space = "real" for spin angular bins, "fourier" for integer bands.
+        settings  = resolved integration and physical choices: ell_max,
+                    mask_ell_max = signal and footprint multipole cutoffs;
+                    ng_ell = supplied samples uniform in ln(ell+1/2); a_edges,
+                    radial_nquad = scale-factor panels and GL nodes/panel;
+                    nwindow = uniform-a samples for cumulative lensing
+                    efficiencies; angle_nquad = GL nodes within each observed
+                    angular bin; lnm_edges, halo_mass_nquad = ln(M/[Msun/h])
+                    panels and GL rule; tree_nquad, tree_npanel =
+                    relative-wavevector angular rule; response_step = centered
+                    finite-difference step in ln(k); area_sr, edges_rad = common
+                    footprint area and angular-bin edges; mnu = initialized
+                    neutrino mass in eV, which must be zero; gaussian = optional
+                    model resolved by forecast.gaussian_model; without it the
+                    Gaussian spectra are zero-IA Limber; nonlimber_lmax,
+                    nonlimber_nchi = non-Limber cutoff and log-distance samples,
+                    read only when gaussian nonlimber is true; bias2, bias_s2 =
+                    optional per-lens-bin quadratic and tidal biases (default
+                    zero); nonzero values add their one-loop terms to the
+                    Gaussian spectra and the returned signal, never to SSC/cNG;
+                    band_first, band_last = Fourier bands, see
+                    fourier_covariance.
+        rows      = int32 [nobservable,3] from observable_rows(...).
+        noise     = float [nlens+nsource] white powers from noise_powers(...).
+        progress  = optional callable receiving a stage name and elapsed
+                    seconds.
+        space     = "real" for spin angular bins, "fourier" for integer bands.
 
     Returns:
         dict with gaussian, ssc, cng and total [ndata,ndata] dimensionless

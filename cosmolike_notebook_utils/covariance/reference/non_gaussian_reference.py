@@ -39,15 +39,16 @@ def partition_terms(
     it is omitted, as in the tree diagrams of cng_reference.
 
     Arguments:
-        first_k, second_k = wavenumbers K and Q, positive, in 1/length.
-        power = scalar callable P(k), in length^3.
-        count = [nmass] halos per unit volume in each mass sample, the
-            dn/dlnM dlnM of that node, in length^-3.
-        volume = [nmass] M/rho of each sample, in length^3.
-        bias = [nmass] linear halo bias.
+        first_k, second_k    = wavenumbers K and Q, positive, in 1/length.
+        power                = scalar callable P(k), in length^3.
+        count                = [nmass] halos per unit volume in each mass
+                               sample, the dn/dlnM dlnM of that node, in
+                               length^-3.
+        volume               = [nmass] M/rho of each sample, in length^3.
+        bias                 = [nmass] linear halo bias.
         profile_k, profile_q = [nmass] Fourier profiles u(K|M), u(Q|M).
-        tree_reference = the cng_reference module, supplied explicitly.
-        nquad = Gauss-Legendre nodes over (0,pi).
+        tree_reference       = the cng_reference module, supplied explicitly.
+        nquad                = Gauss-Legendre nodes over (0,pi).
     Returns: float64 [5], the 1h, 2h(1+3), 2h(2+2), 3h and 4h terms in
         length^9, in the term order of non_gaussian_cov.c.
     Discrete mass samples make the moment definition exact for this test;

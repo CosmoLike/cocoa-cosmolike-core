@@ -101,10 +101,10 @@ def _make_evaluate_model(
     """Build a single-survey model from the input and point of an Evaluate test.
 
     Arguments:
-      evaluate_inputs = callable accepting example and tatt keyword arguments
-                        and returning a Cobaya configuration and its point.
-      example = configuration name passed through to the caller.
-      tatt = select the TATT variant when the test supplies two IA models.
+      evaluate_inputs = callable accepting example and tatt keyword arguments and
+                        returning a Cobaya configuration and its point.
+      example         = configuration name passed through to the caller.
+      tatt            = select the TATT variant when the test supplies two IA models.
 
     Returns:
       The Cobaya model, its likelihood name and a sampled-parameter dictionary
@@ -259,24 +259,21 @@ def photoz_conventions_suite(
     and rebuild.
 
     Arguments:
-      u       = the project's cocoa_test_utils module.
-      name    = the class name to build (assigned by the caller to
-                the same module-level name, so test ids do not
-                change).
-      example = the key of u.EXAMPLES the sweep evaluates.
-      interp_default = the project's photoz_interpolation_type
-                default (0 cubic spline, 1 linear, 2+ Steffen).
-      zmid_default = the project's photoz_zmid_convention default
-                (0: the z column holds left bin edges, 1: it holds
-                the sample points). The frozen references carry the
-                project defaults, so the sweep's baseline must sit
-                there, not at a universal (0, 0).
-      zmid_floor = the dead-flag floor of the z-reading flip. The
-                flip shifts every distribution by half a histogram
-                cell, which moves chi2 by about 0.01-0.05 on narrow
-                bins but less on wide ones (about 1e-3 on Delta z =
-                0.2 bins); a dead flag gives exactly zero, so any
-                floor far above numerical noise (1e-8) detects it.
+      u              = the project's cocoa_test_utils module.
+      name           = the class name to build (assigned by the caller to the same
+                       module-level name, so test ids do not change).
+      example        = the key of u.EXAMPLES the sweep evaluates.
+      interp_default = the project's photoz_interpolation_type default (0 cubic spline, 1
+                       linear, 2+ Steffen).
+      zmid_default   = the project's photoz_zmid_convention default (0: the z column holds
+                       left bin edges, 1: it holds the sample points). The frozen
+                       references carry the project defaults, so the sweep's baseline must
+                       sit there, not at a universal (0, 0).
+      zmid_floor     = the dead-flag floor of the z-reading flip. The flip shifts every
+                       distribution by half a histogram cell, which moves chi2 by about
+                       0.01-0.05 on narrow bins but less on wide ones (about 1e-3 on Delta
+                       z = 0.2 bins); a dead flag gives exactly zero, so any floor far
+                       above numerical noise (1e-8) detects it.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -516,17 +513,13 @@ def nonlimber_suite(
 
     Arguments:
       u        = the project's cocoa_test_utils module.
-      name     = the class name to build (assigned by the caller to
-                 the same module-level name, so test ids do not
-                 change).
-      kind     = "gg" (clustering, adopt_limber_gg, the block after
-                 cosmic shear and ggl) or "ggl" (galaxy-galaxy
-                 lensing, adopt_limber_gs, the block after cosmic
+      name     = the class name to build (assigned by the caller to the same module-level
+                 name, so test ids do not change).
+      kind     = "gg" (clustering, adopt_limber_gg, the block after cosmic shear and ggl)
+                 or "ggl" (galaxy-galaxy lensing, adopt_limber_gs, the block after cosmic
                  shear).
-      measured = the delta chi2 measured for this project's frozen
-                 fiducial (survey data).
-      default  = the project's adopt_limber_* default (0 non-Limber,
-                 1 Limber).
+      measured = the delta chi2 measured for this project's frozen fiducial (survey data).
+      default  = the project's adopt_limber_* default (0 non-Limber, 1 Limber).
       rtol     = the relative band around `measured`.
       floor    = the dead-flag floor on the delta chi2.
       example  = the key of u.EXAMPLES the sweep evaluates.
@@ -797,23 +790,20 @@ def lowrank_gg_suite(
     evaluation per model; informational, never asserted).
 
     Arguments:
-      u        = the project's cocoa_test_utils module.
-      name     = the class name to build (assigned by the caller to
-                 the same module-level name, so test ids do not
-                 change).
-      measured = the engine delta chi2 measured for this project's
-                 frozen fiducial.
-      rtol     = the relative band around `measured`.
-      floor    = the dead-flag floor on the delta chi2.
-      example  = the key of u.EXAMPLES the sweep evaluates.
-      default  = the project's nonlimber_lowrank_gg default (0 = FKEM,
-                 1 = the low-rank SVD engine): the sweep starts and
-                 ends on it, with the other engine in between.
-      overrides = optional {likelihood key: value} applied to all
-                 three builds, e.g. {"lmax_nonlimber": 550} for an
-                 FKEM cap that covers every band. Each engine ignores
-                 the other's keys, so one dictionary serves both; with
-                 None every build keeps the frozen configuration.
+      u         = the project's cocoa_test_utils module.
+      name      = the class name to build (assigned by the caller to the same module-level
+                  name, so test ids do not change).
+      measured  = the engine delta chi2 measured for this project's frozen fiducial.
+      rtol      = the relative band around `measured`.
+      floor     = the dead-flag floor on the delta chi2.
+      example   = the key of u.EXAMPLES the sweep evaluates.
+      default   = the project's nonlimber_lowrank_gg default (0 = FKEM, 1 = the low-rank
+                  SVD engine): the sweep starts and ends on it, with the other engine in
+                  between.
+      overrides = optional {likelihood key: value} applied to all three builds, e.g.
+                  {"lmax_nonlimber": 550} for an FKEM cap that covers every band. Each
+                  engine ignores the other's keys, so one dictionary serves both; with
+                  None every build keeps the frozen configuration.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -1150,38 +1140,34 @@ def nonlimber_tolerance_suite(
     corresponding assertion into a printed record only.
 
     Arguments:
-      u              = the project's cocoa_test_utils module.
-      name           = the class name to build (assigned by the caller
-                       to the same module-level name).
-      example        = the key of u.EXAMPLES the suite evaluates (a
-                       configuration with galaxy clustering).
-      bias_parameter = the sampled linear-bias parameter of the highest
-                       lens bin, e.g. "LSST_B1_5".
-      expected_defaults = (gg, gs): the production tolerances this
-                       project's likelihood yamls set, which test 1
-                       asserts, e.g. (0.002, 0.01) (the core defaults)
-                       or (0.0, 0.0) (no early exit).
-      change_bound   = upper bound of the real-space delta^T C^-1 delta
-                       of test 3, or None.
-      noise_bound    = upper bound of sigma at tolerance 0 and the
-                       production cap (tests 4, 5 and the "bound" rule
-                       of 6), or None.
-      handoff_margin = relative margin of test 5 (sigma at cap 150 over
-                       sigma at cap 200), or None.
-      svd_rule       = "not_larger", "bound" or None (record only).
-      svd_margin     = relative margin of the "not_larger" rule.
-      expected_lmax_nonlimber = optional production FKEM cap checked
-                       against the resolved likelihood configuration.
-      evaluate_inputs = optional callable receiving example and tatt
-                       keywords and returning a Cobaya configuration
-                       and fiducial. This uses the live native masked
-                       quadratic for check 1.
-      interface      = the compiled survey module when evaluate_inputs
-                       is supplied.
-      stencil_pair   = "x:y" text of the two non-bias columns, resolved
-                       on the sampled names of the point (for example
-                       "w_growth:w_geometry" for a growth-geometry split);
-                       default "w:wa".
+      u                 = the project's cocoa_test_utils module.
+      name              = the class name to build (assigned by the caller to the same
+                          module-level name).
+      example           = the key of u.EXAMPLES the suite evaluates (a configuration with
+                          galaxy clustering).
+      bias_parameter    = the sampled linear-bias parameter of the highest lens bin, e.g.
+                          "LSST_B1_5".
+      evaluate_inputs   = optional callable receiving example and tatt keywords and
+                          returning a Cobaya configuration and fiducial. This uses the
+                          live native masked quadratic for check 1.
+      interface         = the compiled survey module when evaluate_inputs is supplied.
+
+      expected_defaults = (gg, gs): the production tolerances this project's likelihood
+                          yamls set, which test 1 asserts, e.g. (0.002, 0.01) (the core
+                          defaults) or (0.0, 0.0) (no early exit).
+      change_bound      = upper bound of the real-space delta^T C^-1 delta of test 3, or
+                          None.
+      noise_bound       = upper bound of sigma at tolerance 0 and the production cap
+                          (tests 4, 5 and the "bound" rule of 6), or None.
+      handoff_margin    = relative margin of test 5 (sigma at cap 150 over sigma at cap
+                          200), or None.
+      svd_rule          = "not_larger", "bound" or None (record only).
+      svd_margin        = relative margin of the "not_larger" rule.
+      expected_lmax_nonlimber = optional production FKEM cap checked against the resolved
+          likelihood configuration.
+      stencil_pair      = "x:y" text of the two non-bias columns, resolved on the sampled
+                          names of the point (for example "w_growth:w_geometry" for a
+                          growth-geometry split); default "w:wa".
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -1478,8 +1464,8 @@ def nonlimber_tolerance_suite(
             """Evaluate the masked vector at (x, y, b) (the dv form).
 
             Arguments:
-              param         = 1D array (3,): the plane coordinates (x, y)
-                              of stencil_pair (default w0, wa) and the bias.
+              param         = 1D array (3,): the plane coordinates (x, y) of stencil_pair
+                              (default w0, wa) and the bias.
               AccuracyBoost = unused: the frozen accuracy settings hold.
 
             Returns:
@@ -1525,12 +1511,12 @@ def nonlimber_tolerance_suite(
             """Measure sigma of the three columns at one setting.
 
             Arguments:
-              engine    = "FKEM" (cap = lmax) or "SVD" (the low-rank
-                          engine with its own cap = lmax).
-              lmax      = the engine's non-Limber cap and the shared
-                          FKEM cap used by galaxy shear in both cases.
-              tolerance = the pair (gg_tol, gs_tol), e.g.
-                          NONLIMBER_TOL_CORE_DEFAULTS or (0.0, 0.0).
+              engine    = "FKEM" (cap = lmax) or "SVD" (the low-rank engine with its own
+                          cap = lmax).
+              lmax      = the engine's non-Limber cap and the shared FKEM cap used by
+                          galaxy shear in both cases.
+              tolerance = the pair (gg_tol, gs_tol), e.g. NONLIMBER_TOL_CORE_DEFAULTS or
+                          (0.0, 0.0).
 
             Returns:
               dict: "sigma" {column: sigma}, "center" (the fiducial
@@ -2436,8 +2422,8 @@ def _w_gg_legendre_kernel(
       theta_min_arcmin = lower edge of the angular range, arcmin.
       theta_max_arcmin = upper edge of the angular range, arcmin.
       ntheta           = number of angular bins.
-      lmax             = one past the last multipole of the sum
-                         (Ntable.LMAX, the likelihood key lmax).
+      lmax             = one past the last multipole of the sum (Ntable.LMAX, the
+                         likelihood key lmax).
 
     Returns:
       numpy array (ntheta, lmax): Pl[i, l], with Pl[:, 0] = 0 (the sum
@@ -2516,10 +2502,10 @@ def w_gg_scale_cut_suite(
 
     Arguments:
       u       = the project's cocoa_test_utils module.
-      name    = the class name to build (the caller assigns the class
-                to this same module-level name).
-      example = the key of u.EXAMPLES the checks evaluate; its
-                likelihood must compute galaxy clustering in real space.
+      name    = the class name to build (the caller assigns the class to this same
+                module-level name).
+      example = the key of u.EXAMPLES the checks evaluate; its likelihood must compute
+                galaxy clustering in real space.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -2891,10 +2877,10 @@ def _source_bin_values(
     parameter takes 0, as the likelihood does (params.get(p, 0)).
 
     Arguments:
-      values = {parameter name: value}, the sampled point merged with
-               the model's fixed parameters.
-      suffix = the name part before the bin number, e.g. "_M" (shear
-               calibration) or "_DZ_S" (source photo-z shift).
+      values = {parameter name: value}, the sampled point merged with the model's fixed
+               parameters.
+      suffix = the name part before the bin number, e.g. "_M" (shear calibration) or
+               "_DZ_S" (source photo-z shift).
       nbin   = the number of source bins.
 
     Returns:
@@ -2950,8 +2936,8 @@ def _ss_limber_reference(
 
     Arguments:
       ci       = the compiled interface (reads the n(z) file).
-      like     = the likelihood object (its provider holds CAMB's
-                 results at the evaluated point).
+      like     = the likelihood object (its provider holds CAMB's results at the evaluated
+                 point).
       values   = {parameter name: value} of the evaluated point.
       kmax     = the cut at z = 0 in h/Mpc.
       ells     = numpy array (nell,), the band centers.
@@ -3115,8 +3101,10 @@ def fourier_ss_gs_scale_cut_suite(
     SS_GS_SCALE_CUT_LIMBER_RTOL bound checks 2 and 3, respectively.
 
     Arguments:
-      u = project test inputs; name = public test class name.
-      example = frozen Fourier cosmic-shear and galaxy–galaxy lensing configuration.
+      u                = project test inputs.
+      name             = public test class name.
+      example          = frozen Fourier cosmic-shear and galaxy–galaxy lensing
+                         configuration.
       output_directory = optional destination for native cut grids and configuration.
 
     Returns:
@@ -3624,10 +3612,9 @@ def _pair_block_scores(
     marginalized sub-covariance.
 
     Arguments:
-      delta = theory-vector difference (tested level minus reference),
-              the masked layout of the likelihood.
-      icov  = the masked inverse covariance (zero rows and columns on
-              masked entries).
+      delta = theory-vector difference (tested level minus reference), the masked layout
+              of the likelihood.
+      icov  = the masked inverse covariance (zero rows and columns on masked entries).
       sigma = the square root of the covariance diagonal, per entry.
       pair  = boolean mask of the appended gg-cross entries.
       used  = boolean mask of the entries the likelihood keeps.
@@ -3710,15 +3697,13 @@ def pair_quadrature_suite(
 
     Arguments:
       u               = the project's cocoa_test_utils module.
-      name            = the class name to build (the caller assigns
-                        the class to this same module-level name).
-      example         = the key of u.EXAMPLES; its frozen dataset must
-                        install a gg-cross pair list.
-      fisher_level    = the integration_accuracy the project's Fisher
-                        runs use.
+      name            = the class name to build (the caller assigns the class to this same
+                        module-level name).
+      example         = the key of u.EXAMPLES; its frozen dataset must install a gg-cross
+                        pair list.
+      fisher_level    = the integration_accuracy the project's Fisher runs use.
       reference_level = the level of the reference vector.
-      check_level     = the finer level that shows the reference is
-                        converged (deep tier).
+      check_level     = the finer level that shows the reference is converged (deep tier).
       deep_levels     = the further levels of the deep sweep.
 
     Returns:

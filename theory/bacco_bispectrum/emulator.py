@@ -45,7 +45,7 @@ def checked_bacco_triangles(
     """Check triangles before BACCO's float32 conversion can drop a row.
 
     Arguments:
-      sides = positive side lengths [ntriangle,3] in h/Mpc; any leg order.
+      sides   = positive side lengths [ntriangle,3] in h/Mpc; any leg order.
       k_range = minimum and maximum side accepted by the installed weights.
     Returns:
       sorted float32 triangles with the original row order retained.
@@ -82,9 +82,9 @@ class BaccoColdResponses:
     plain diagnostic arrays, not the native total-matter FeedbackPair.
 
     Arguments:
-      coordinates = omega_cold, omega_baryon, sigma8_cold and five BCM
-        parameters M_c/eta/beta/M1_z0_cen/theta_inn. All five BCM numbers
-        are log10 coordinates; negative eta/beta are expected.
+      coordinates = omega_cold, omega_baryon, sigma8_cold and five BCM parameters
+                    M_c/eta/beta/M1_z0_cen/theta_inn. All five BCM numbers are
+                    log10 coordinates; negative eta/beta are expected.
     Side effects:
       Loads the two installed weight files; never downloads missing data.
       No CAMB or CosmoLike calculation occurs here.
@@ -131,8 +131,8 @@ class BaccoColdResponses:
         """Evaluate both responses at one redshift without extending their domain.
 
         Arguments:
-          z = finite scalar redshift, inside both installed calibration boxes.
-          k = positive power wavenumbers [nk] in h/Mpc, inside P side bounds.
+          z     = finite scalar redshift, inside both installed calibration boxes.
+          k     = positive power wavenumbers [nk] in h/Mpc, inside P side bounds.
           sides = bispectrum triangles [ntriangle,3] in h/Mpc, inside B bounds.
         Returns:
           independent float64 R_P[nk], R_B[ntriangle]. The ratios are queried

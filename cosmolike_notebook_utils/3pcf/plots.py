@@ -626,27 +626,47 @@ def plot_Map3(
     """Plot equal-radius aperture skewness, one panel per ordered source triplet.
 
     Arguments:
-      map3 = list of (R, values), with R[nR] in arcmin and values[ntriplet,nR].
-          R is the common radius of all three apertures, not a triangle-side cut.
-      map3_ref = optional same-form reference on exactly the same R grid.
-      param, colorbarlabel = one sweep value per curve and its colorbar label.
-      triplets = integer[ntriplet,3] zero-based labels; order is preserved.
-      sigma = matching standard deviations, for residual="sigma" or data bars.
-      data = optional (R, observed values), requiring sigma, in absolute mode.
-      residual = percent, sigma, scaled or absolute; used only with a reference.
-      reference_scale = scalar or[ntriplet] positive scale for scaled residuals;
-          None uses max(abs(reference)) in each panel, refusing a zero panel.
-      legend = one label per curve; marker/linestyle/linewidth = cycled sequences.
-      ylim = optional (lower,upper), or one pair per panel row, in displayed units.
-      rescale = 1 annotates a power-of-ten factor per absolute panel; None disables.
-      excluded = optional Boolean[ntriplet]; zeros alone never mean excluded.
-      ncols, figsize, show, cmap = panel columns, inches, display and sweep colors.
-      legendloc, legendfontsize = shared legend location and font size.
+      map3            = list of (R, values), with R[nR] in arcmin and
+                        values[ntriplet,nR]. R is the common radius of all three
+                        apertures, not a triangle-side cut.
+      map3_ref        = optional same-form reference on exactly the same R grid.
+      param           = parameter values indexing the plotted curves.
+      triplets        = integer[ntriplet,3] zero-based labels; order is preserved.
+      sigma           = matching standard deviations, for residual="sigma" or data
+                        bars.
+      data            = optional (R, observed values), requiring sigma, in absolute
+                        mode.
+      excluded        = optional Boolean[ntriplet]; zeros alone never mean excluded.
+
+      residual        = percent, sigma, scaled or absolute; used only with a
+                        reference.
+      reference_scale = scalar or[ntriplet] positive scale for scaled residuals; None
+                        uses max(abs(reference)) in each panel, refusing a zero panel.
+
+      marker, linestyle, linewidth = cycled sequences.
+      cmap            = colormap for the parameter sweep.
+      markersize      = marker size for the plotted samples.
+
+      ylim            = optional (lower,upper), or one pair per panel row, in
+                        displayed units.
+      rescale         = 1 annotates a power-of-ten factor per absolute panel; None
+                        disables.
       xaxislabelsize, yaxislabelsize = shared axis-label sizes in points.
       xaxisticklabelsize, yaxisticklabelsize = tick-label sizes in points.
-      bintextpos, bintextsize = panel-label position in axes fractions and size;
-          bintextpos=None places the labels above the axes instead.
-      markersize, colorbar, colorbarshrink = marker points, colorbar toggle/size.
+
+      colorbarlabel   = text labeling the parameter colorbar.
+      legend          = one label per curve.
+      legendloc       = position of the legend.
+      legendfontsize  = legend text size.
+      colorbar        = colorbar identifying the parameter values.
+      colorbarshrink  = scale factor for the colorbar length.
+
+      ncols           = number of columns of panels.
+      figsize         = figure dimensions in inches.
+      show            = display the finished figure.
+      bintextpos      = panel-label position in axes fractions; None places the labels
+                        above the axes instead.
+      bintextsize     = text size of the bin annotations.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes[nrows,ncols]) when show=None. Inputs are never modified.
@@ -737,18 +757,45 @@ def plot_ia_components(
     """Show named signed IA contributions without adding or flipping any term.
 
     Arguments:
-      components = list of (x, values), values[ncomponent,nx], in supplied units.
-      components_ref = optional same-form reference on the exact same grid.
-      param, colorbarlabel = sweep values and their colorbar label, or None.
-      component_labels = exact operator/field labels, one per row; no inferred sum.
-      coordinate_label, quantity_label = labels including the supplied units.
-      sigma, residual, reference_scale = comparison definitions from plot_Map3.
-      legend, marker, linestyle, linewidth = per-curve labels/style sequences.
-      ylim, rescale = display bounds and optional annotated power-of-ten factors.
-      ncols, figsize, show, xscale, cmap = panel/layout/color controls.
-      legendloc, legendfontsize, xaxislabelsize, yaxislabelsize,
-      xaxisticklabelsize, yaxisticklabelsize, bintextpos, bintextsize,
-      markersize, colorbar, colorbarshrink = same display controls as plot_Map3.
+      components         = list of (x, values), values[ncomponent,nx], in supplied
+                           units.
+      components_ref     = optional same-form reference on the exact same grid.
+      param              = parameter values indexing the plotted curves.
+      component_labels   = exact operator/field labels, one per row; no inferred sum.
+
+      sigma              = uncertainty used to express residuals in standard
+                           deviations.
+      residual           = convention for displaying differences from the reference.
+      reference_scale    = scale used for residuals relative to the reference.
+
+      marker             = marker symbols for the plotted curves.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      cmap               = colormap for the parameter sweep.
+      markersize         = marker size for the plotted samples.
+
+      coordinate_label   = label of the coordinate on the horizontal axis.
+      quantity_label     = label of the measured quantity.
+      ylim               = limits on the displayed vertical coordinate.
+      rescale            = enable the per-panel power-of-ten scaling.
+      xscale             = horizontal-axis scale.
+      xaxislabelsize     = horizontal-axis label size.
+      yaxislabelsize     = vertical-axis label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      legend             = curve labels used in the legend.
+      legendloc          = position of the legend.
+      legendfontsize     = legend text size.
+      colorbar           = colorbar identifying the parameter values.
+      colorbarshrink     = scale factor for the colorbar length.
+
+      ncols              = number of columns of panels.
+      figsize            = figure dimensions in inches.
+      show               = display the finished figure.
+      bintextpos         = position of the bin annotation in panel coordinates.
+      bintextsize        = text size of the bin annotations.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. Inputs are never modified.
@@ -836,20 +883,46 @@ def plot_natural_components(
     """Show real and imaginary parts of all four Gamma components on one slice.
 
     Arguments:
-      gamma = list of (x, complex[4,nx]) arrays on one declared triangle slice.
-      gamma_ref = optional matching reference; no phase conversion occurs here.
-      param, colorbarlabel = parameter values and colorbar label, or None.
-      coordinate_label = horizontal coordinate with units, e.g. phi[rad].
-      slice_label = fixed side lengths/ratio and source triplet, shown in the legend.
-      projection = explicit shear-rotation convention, shown beside slice_label.
-      sigma = optional[8,nx], real rows0..3 then imaginary rows0..3.
-      residual, reference_scale = comparison definitions from plot_Map3.
-      legend, marker, linestyle, linewidth = per-curve labels and styles.
-      ylim, rescale = displayed bounds and optional power-of-ten panel scaling.
-      figsize, show, xscale, cmap = inches, display, coordinate scale and colors.
-      legendloc, legendfontsize, xaxislabelsize, yaxislabelsize,
-      xaxisticklabelsize, yaxisticklabelsize, bintextpos, bintextsize,
-      markersize, colorbar, colorbarshrink = same display controls as plot_Map3.
+      gamma              = list of (x, complex[4,nx]) arrays on one declared triangle
+                           slice.
+      gamma_ref          = optional matching reference; no phase conversion occurs
+                           here.
+      param              = parameter values indexing the plotted curves.
+
+      sigma              = optional[8,nx], real rows0..3 then imaginary rows0..3.
+      residual           = convention for displaying differences from the reference.
+      reference_scale    = scale used for residuals relative to the reference.
+
+      marker             = marker symbols for the plotted curves.
+      linestyle          = line styles for the curves.
+      linewidth          = line widths for the curves.
+      cmap               = colormap for the parameter sweep.
+      markersize         = marker size for the plotted samples.
+
+      coordinate_label   = horizontal coordinate with units, e.g. phi[rad].
+      ylim               = limits on the displayed vertical coordinate.
+      rescale            = enable the per-panel power-of-ten scaling.
+      xscale             = horizontal-axis scale.
+      xaxislabelsize     = horizontal-axis label size.
+      yaxislabelsize     = vertical-axis label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+
+      colorbarlabel      = text labeling the parameter colorbar.
+      slice_label        = fixed side lengths/ratio and source triplet, shown in the
+                           legend.
+      projection         = explicit shear-rotation convention, shown beside
+                           slice_label.
+      legend             = curve labels used in the legend.
+      legendloc          = position of the legend.
+      legendfontsize     = legend text size.
+      colorbar           = colorbar identifying the parameter values.
+      colorbarshrink     = scale factor for the colorbar length.
+
+      figsize            = figure dimensions in inches.
+      show               = display the finished figure.
+      bintextpos         = position of the bin annotation in panel coordinates.
+      bintextsize        = text size of the bin annotations.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes[2,4]) when show=None. Inputs are never modified.
@@ -969,23 +1042,43 @@ def plot_Gamma(
     """Draw one Gamma component over its two triangle sides at a fixed angle.
 
     Arguments:
-      gamma = (theta1,theta2,values), positive arcmin axes and complex values
-          [ntriplet,4,ntheta1,ntheta2]. Neither side nor source order is changed.
-      gamma_ref = optional matching tuple; reference comparison uses residual.
-      param = accepted for shared plotting signatures; must be None (map colors
-          encode signal, so a parameter sweep needs separate calls).
-      colorbarlabel = optional explicit colorbar label including normalization.
-      triplets = zero-based integer[ntriplet,3] source labels.
-      opening_angle_deg, projection = declared angle and shear convention.
-      component, part = natural index 0..3 and real/imaginary part ("real"/"imag").
-      residual = percent, sigma, scaled or absolute as in plot_Map3.
-      reference_scale = optional positive scalar or[ntriplet] for scaled residual.
-      sigma = optional positive[ntriplet,ntheta1,ntheta2] for sigma residual.
-      limits = optional increasing color bounds; must include every finite value.
-      ncols, figsize, show, cmap = panel columns, inches, display and signed map.
-      xaxislabelsize, yaxislabelsize, xaxisticklabelsize, yaxisticklabelsize,
-      bintextpos, bintextsize, colorbar, colorbarshrink = familiar label/color
-          controls, with the same meanings as plot_Map3.
+      gamma              = (theta1,theta2,values), positive arcmin axes and complex
+                           values [ntriplet,4,ntheta1,ntheta2]. Neither side nor
+                           source order is changed.
+      gamma_ref          = optional matching tuple; reference comparison uses
+                           residual.
+      param              = accepted for shared plotting signatures; must be None (map
+                           colors encode signal, so a parameter sweep needs separate
+                           calls).
+      triplets           = zero-based integer[ntriplet,3] source labels.
+
+      opening_angle_deg  = triangle opening angles in degrees.
+      projection         = shear projection defining the component.
+      component          = index of the natural shear component.
+      part               = real or imaginary part to plot.
+
+      residual           = percent, sigma, scaled or absolute as in plot_Map3.
+      reference_scale    = optional positive scalar or[ntriplet] for scaled residual.
+      sigma              = optional positive[ntriplet,ntheta1,ntheta2] for sigma
+                           residual.
+
+      colorbarlabel      = optional explicit colorbar label including normalization.
+      limits             = optional increasing color bounds; must include every finite
+                           value.
+      cmap               = colormap for the parameter sweep.
+      colorbar           = colorbar identifying the parameter values.
+      colorbarshrink     = scale factor for the colorbar length.
+
+      xaxislabelsize     = horizontal-axis label size.
+      yaxislabelsize     = vertical-axis label size.
+      xaxisticklabelsize = horizontal-axis tick label size.
+      yaxisticklabelsize = vertical-axis tick label size.
+
+      ncols              = number of columns of panels.
+      figsize            = figure dimensions in inches.
+      show               = display the finished figure.
+      bintextpos         = position of the bin annotation in panel coordinates.
+      bintextsize        = text size of the bin annotations.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. Inputs are never modified.
@@ -1198,17 +1291,28 @@ def plot_code_comparison(
     """Show a source-versus-port residual without computing either prediction.
 
     Arguments:
-      x = common increasing[nx] coordinates with declared units.
-      reference, ported = real[nseries,nx] arrays; complete arrays belong in
-          the comparison record even if these plotted rows are only slices.
-      labels = one physical component label per row, or numbered series.
-      coordinate_label, quantity_label = axes, including supplied units.
-      residual = scaled(default), absolute, sigma or pointwise percent.
-      reference_scale = positive scalar/[nseries] for scaled mode; None uses
-          each reference row's peak absolute value and refuses all-zero rows.
-      sigma = positive[nseries,nx] errors for sigma mode.
-      legend, ncols, figsize, show, xscale = label and display controls.
-      plot_options = additional named display controls accepted by plot_ia_components.
+      x                = common increasing[nx] coordinates with declared units.
+      reference        = prediction used as the reference curve.
+      ported           = prediction from the native port.
+      labels           = one physical component label per row, or numbered series.
+      sigma            = positive[nseries,nx] errors for sigma mode.
+
+      residual         = scaled, absolute, sigma or pointwise percent
+                         (default: scaled).
+      reference_scale  = positive scalar/[nseries] for scaled mode; None uses each
+                         reference row's peak absolute value and refuses all-zero
+                         rows.
+
+      coordinate_label = label of the coordinate on the horizontal axis.
+      quantity_label   = label of the measured quantity.
+      legend           = curve labels used in the legend.
+      xscale           = horizontal-axis scale.
+
+      ncols            = number of columns of panels.
+      figsize          = figure dimensions in inches.
+      show             = display the finished figure.
+      plot_options     = additional named display controls accepted by
+                         plot_ia_components.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. No array is changed or saved.
@@ -1254,12 +1358,12 @@ def plot_parameter_errors(
     """Compare supplied marginalized parameter errors or their reference ratios.
 
     Arguments:
-      names = unique ordered parameter identifiers; the plot never sorts them.
-      errors = list of finite positive[nparameter] marginalized sigma arrays.
-      errors_ref = optional finite positive[nparameter] reference errors;
-          ratios below1 mean smaller marginalized errors for that parameter.
-      legend = one calculation label per error array, or numbered curves.
-      labels = optional mathematical display labels matching names.
+      names         = unique ordered parameter identifiers; the plot never sorts them.
+      errors        = list of finite positive[nparameter] marginalized sigma arrays.
+      errors_ref    = optional finite positive[nparameter] reference errors; ratios
+                      below1 mean smaller marginalized errors for that parameter.
+      legend        = one calculation label per error array, or numbered curves.
+      labels        = optional mathematical display labels matching names.
       figsize, show = inches and display/return control.
     Returns:
       0 with a named diagnostic for invalid input, None after display, or

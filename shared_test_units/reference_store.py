@@ -170,7 +170,7 @@ def portable(
     depend on the numpy type.
 
     Arguments:
-      value = dictionary, list, tuple or scalar.
+      value      = dictionary, list, tuple or scalar.
       cocoa_root = path of the Cocoa folder.
 
     Returns:
@@ -215,7 +215,7 @@ def physics_digest(
     the numbers, so they enter the identity of the entry.
 
     Arguments:
-      info = the resolved Cobaya input (after cobaya.input.update_info).
+      info       = the resolved Cobaya input (after cobaya.input.update_info).
       cocoa_root = path of the Cocoa folder.
 
     Returns:
@@ -247,8 +247,7 @@ def points_digest(
     numbers the model is evaluated at.
 
     Arguments:
-      points = list of dictionaries; every point names the same
-               parameters.
+      points = list of dictionaries; every point names the same parameters.
 
     Returns:
       the digest, 64 hexadecimal characters (str).
@@ -282,8 +281,7 @@ def precision_digest(
     """Return the digest of a precision matrix: its shape and float64 bytes.
 
     Arguments:
-      precision = the masked inverse covariance (masked rows and columns
-                  zero).
+      precision = the masked inverse covariance (masked rows and columns zero).
 
     Returns:
       the digest, 64 hexadecimal characters (str).
@@ -328,8 +326,8 @@ def payload_digest(
     file never matters.
 
     Arguments:
-      vectors = the reference vectors, one row per point.
-      mask = the mask of the retained data points.
+      vectors          = the reference vectors, one row per point.
+      mask             = the mask of the retained data points.
       precision_sha256 = digest of the precision the vectors belong to.
 
     Returns:
@@ -356,16 +354,16 @@ def make_context(
     """Return the state of one script's use of a store.
 
     Arguments:
-      path = the store folder (it may not exist yet; save() creates it).
-      committed = the committed store of a test run, which lookup()
-                  searches when path has no entry with the key; save()
-                  never writes it. None outside a test run.
-      cocoa_root = path of the Cocoa folder.
+      path           = the store folder (it may not exist yet; save() creates it).
+      committed      = the committed store of a test run, which lookup() searches when path
+                       has no entry with the key; save() never writes it. None outside a test
+                       run.
+      cocoa_root     = path of the Cocoa folder.
       sources_sha256 = digest of every source file of the computation.
-      producer = the script name written into the manifest, relative to
-                 the Cocoa folder (never a path of this machine).
-      recompute = True turns every lookup into a miss, so every reference
-                  is computed again and its entry rewritten.
+      producer       = the script name written into the manifest, relative to the Cocoa
+                       folder (never a path of this machine).
+      recompute      = True turns every lookup into a miss, so every reference is computed
+                       again and its entry rewritten.
 
     Returns:
       dict {"path", "committed", "cocoa_root", "sources_sha256",
@@ -399,8 +397,8 @@ def open_store(
 
     Arguments:
       tests_dir = the project's tests/ folder (u.TESTS_DIR).
-      producer = path of the calling script; the manifest records it
-                 relative to the Cocoa folder.
+      producer  = path of the calling script; the manifest records it relative to the Cocoa
+                  folder.
       recompute = True computes every reference again.
 
     Returns:
@@ -450,12 +448,12 @@ def reference_key(
     same key and then checked on one row (check_stored_row).
 
     Arguments:
-      context = the store context.
-      name = text naming the likelihood or example and the step, for
-             example "test_w0wa_accuracy/shear/lsst_y1.cosmic_shear/high".
-      setting = the full resolved setting dict; paths inside the Cocoa
-                folder are written with $ROOTDIR (portable()).
-      points = the evaluated points.
+      context        = the store context.
+      name           = text naming the likelihood or example and the step, for example
+                       "test_w0wa_accuracy/shear/lsst_y1.cosmic_shear/high".
+      setting        = the full resolved setting dict; paths inside the Cocoa folder are
+                       written with $ROOTDIR (portable()).
+      points         = the evaluated points.
       physics_sha256 = digest of the model physics outside the setting.
 
     Returns:
@@ -561,7 +559,7 @@ def _check_passed(
     record without "payload_sha256" never counts.
 
     Arguments:
-      record = the record, or None when the entry has none.
+      record         = the record, or None when the entry has none.
       sources_sha256 = today's sources digest.
       payload_sha256 = the digest of the entry's numbers (manifest).
 
@@ -584,7 +582,7 @@ def _write_json(
     An interrupted run leaves the previous complete file.
 
     Arguments:
-      path = the file.
+      path  = the file.
       value = the dictionary.
 
     Returns:
@@ -614,10 +612,10 @@ def _find_entry(
       4. the first of the others in the order of their manifest keys.
 
     Arguments:
-      store = the store folder.
-      key = the key of the reference.
+      store          = the store folder.
+      key            = the key of the reference.
       sources_sha256 = today's computation sources digest.
-      checks = the passed row checks, by manifest key.
+      checks         = the passed row checks, by manifest key.
 
     Returns:
       (manifest key, manifest entry), or (None, None).
@@ -687,12 +685,12 @@ def _usage(
     """Append one line of use to context["used"] (the record of the step).
 
     Arguments:
-      context = the store context.
-      key = the key of the entry.
+      context   = the store context.
+      key       = the key of the entry.
       file_name = the entry's file name.
-      status = "reused" or "recomputed".
-      folder = the store holding the entry (the committed store for an
-               entry a test run reused from it); None = context["path"].
+      status    = "reused" or "recomputed".
+      folder    = the store holding the entry (the committed store for an entry a test run
+                  reused from it); None = context["path"].
 
     Returns:
       nothing.
@@ -739,11 +737,10 @@ def lookup(
 
     Arguments:
       context = the store context.
-      key = the key of the reference.
-      check = True when the caller can compute one row of the reference
-              and calls check_stored_row on a pending entry before using
-              it; False (a caller with no row evaluator) turns a pending
-              entry into a miss.
+      key     = the key of the reference.
+      check   = True when the caller can compute one row of the reference and calls
+                check_stored_row on a pending entry before using it; False (a caller with no
+                row evaluator) turns a pending entry into a miss.
 
     Returns:
       dict {"vectors" (float64 (n_points, n_data)), "mask" (int8
@@ -869,7 +866,7 @@ def previous_run_folders(
     An absent, malformed, or linked record is ignored.
 
     Arguments:
-      run = current run folder below chains/data_vector_tests.
+      run  = current run folder below chains/data_vector_tests.
       step = exact step name recorded by run_end_to_end.sh.
 
     Returns:
@@ -923,8 +920,8 @@ def previous_run_entry(
 
     Arguments:
       context = current run's store context.
-      key = exact reference key requested by the current run.
-      step = exact step name recorded by run_end_to_end.sh.
+      key     = exact reference key requested by the current run.
+      step    = exact step name recorded by run_end_to_end.sh.
 
     Returns:
       lookup() entry dict, or None. On a hit key["reason"] names its run.
@@ -1012,12 +1009,12 @@ def save_previous_entry(
     """Save a prior reference in this run after checking its current model.
 
     Arguments:
-      context = current run's store context, written only by rank zero.
-      key = exact reference key, with the source run in its reason.
-      entry = verified previous-run lookup result.
+      context   = current run's store context, written only by rank zero.
+      key       = exact reference key, with the source run in its reason.
+      entry     = verified previous-run lookup result.
       precision = current model's masked inverse covariance.
-      mask = current model's retained-bin mask.
-      count = number of evaluated parameter points.
+      mask      = current model's retained-bin mask.
+      count     = number of evaluated parameter points.
 
     Returns:
       the file name in this run's store. One reused usage record is appended.
@@ -1043,9 +1040,8 @@ def read_point_table(
     """Return the points of a saved point table as a list of {name: float}.
 
     Arguments:
-      path = an .npz file with the arrays "names" and "values" (one row per
-             point), or a text table whose first line is "# name name ..."
-             and whose rows are the points.
+      path = an .npz file with the arrays "names" and "values" (one row per point), or a text
+             table whose first line is "# name name ..." and whose rows are the points.
 
     Returns:
       list of dicts, one per row, in the row order.
@@ -1088,13 +1084,13 @@ def reuse_rows(
     a miss.
 
     Arguments:
-      context = the store context.
-      old_key = the key the reference had at the old points (same name,
-                setting and physics; old_points as the points).
+      context    = the store context.
+      old_key    = the key the reference had at the old points (same name, setting and
+                   physics; old_points as the points).
       old_points = the old points, in the order of the stored rows.
       new_points = the points of this run.
-      precision, evaluate_row, write = as in check_stored_row; evaluate_row
-                 takes the row index of the old entry.
+      precision, evaluate_row, write = as in check_stored_row; evaluate_row takes the row
+          index of the old entry.
 
     Returns:
       None when no usable entry has old_key (or its row check failed); else
@@ -1143,7 +1139,7 @@ def check_row_index(
     index wins (numpy.argmax returns the first maximum).
 
     Arguments:
-      vectors = the stored rows.
+      vectors   = the stored rows.
       precision = the precision the rows are scored with.
 
     Returns:
@@ -1181,16 +1177,15 @@ def check_stored_row(
     caller computes the whole reference and saves it (the miss path).
 
     Arguments:
-      context = the store context.
-      key = the key of the reference; key["reason"] tells the outcome.
-      entry = the stored entry.
-      precision = the precision of the caller's model.
-      evaluate_row = function that computes the reference vector of one
-                     point (the row index of the entry's points) with the
-                     entry's setting, and returns it (n_data values, the
-                     layout of the stored rows).
-      write = True writes the pass record; False only decides (every MPI
-              rank decides alike, rank 0 writes).
+      context      = the store context.
+      key          = the key of the reference; key["reason"] tells the outcome.
+      entry        = the stored entry.
+      precision    = the precision of the caller's model.
+      evaluate_row = function that computes the reference vector of one point (the row index
+                     of the entry's points) with the entry's setting, and returns it (n_data
+                     values, the layout of the stored rows).
+      write        = True writes the pass record; False only decides (every MPI rank decides
+                     alike, rank 0 writes).
 
     Returns:
       True when the entry is reused, False when it must be computed again
@@ -1266,10 +1261,10 @@ def check_entry(
     the number of points.
 
     Arguments:
-      entry = the reused entry.
+      entry     = the reused entry.
       precision = the precision matrix of the caller's model.
-      mask = the mask of the caller's model (any 0/1 numeric array).
-      count = the number of points (rows of the entry).
+      mask      = the mask of the caller's model (any 0/1 numeric array).
+      count     = the number of points (rows of the entry).
 
     Returns:
       nothing.
@@ -1312,11 +1307,11 @@ def save(
     is written, so the entries other steps wrote stay.
 
     Arguments:
-      context = the store context.
-      key = the key of the reference.
-      vectors = the reference vectors, one row per point.
+      context   = the store context.
+      key       = the key of the reference.
+      vectors   = the reference vectors, one row per point.
       precision = the precision matrix of the run.
-      mask = the mask of the retained data points.
+      mask      = the mask of the retained data points.
 
     Returns:
       the file name of the entry inside the store.

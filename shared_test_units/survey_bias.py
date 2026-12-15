@@ -61,7 +61,7 @@ def load_case(
 
     Arguments:
       project = path to one survey project.
-      label = key in that project's accuracy_run.CASES.
+      label   = key in that project's accuracy_run.CASES.
 
     Returns:
       Case selected by label.
@@ -91,7 +91,7 @@ def bias_names(
     bias is sampled in the point bank or fixed at a nonzero value.
 
     Arguments:
-      info = resolved Cobaya input from survey_accuracy.configuration.
+      info   = resolved Cobaya input from survey_accuracy.configuration.
       points = original focused plus broad named parameter dictionaries.
 
     Returns:
@@ -136,8 +136,8 @@ def prepare(
 
     Arguments:
       project = path to one survey project.
-      label = case key in accuracy_run.py.
-      run = run folder containing tests/data_vector/survey_accuracy.
+      label   = case key in accuracy_run.py.
+      run     = run folder containing tests/data_vector/survey_accuracy.
 
     Returns:
       (Case, resolved input, 50 points, modes, provenance) for evaluation.
@@ -271,11 +271,12 @@ def run_case(
     from comparisons made at a matched multipole cap.
 
     Arguments:
-      comm = MPI communicator or None for one process.
+      comm    = MPI communicator or None for one process.
       project = path to one survey project.
-      label = accuracy_run case key.
-      run = directory holding survey_accuracy points and receiving results.
-      check = true to inspect configurations without constructing a model.
+      label   = accuracy_run case key.
+      run     = directory holding survey_accuracy points and receiving
+                results.
+      check   = true to inspect configurations without constructing a model.
 
     Returns:
       None. Rank zero writes a JSON report and compressed prediction arrays.

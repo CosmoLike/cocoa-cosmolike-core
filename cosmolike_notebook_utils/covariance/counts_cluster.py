@@ -39,24 +39,27 @@ def count_matter_cross(
     depend on the survey footprint.
 
     Arguments:
-        interface = compiled project with covariance_project.
-        distance, dchi = positive float [state], f_K and radial weights, L.
-        pair_window = finite float [observable,state], W_A*W_B, L^-2.
-            These are projected matter fields with fixed ensemble-mean
-            normalization. Constant linear galaxy-bias factors can be
-            included; discrete cluster legs and shared-object catalog
-            noise require additional terms and are not covered.
-            Observed-catalog-mean corrections are not supplied here.
-        transfer = finite float [observable,k], product of source-leg spin
-            factors in the intended harmonic convention (ones for scalars).
-        linear_power, i11 = finite float [state,k], nonnegative P_lin in
-            L^3 and the dimensionless biased one-profile moment of all
-            halos, not only the selected ones. Each column follows one
-            angular multipole, with k=(ell+1/2)/f_K per state.
-        moments = output of covariance_cluster_moments on those same k
-            samples. Its selected weights must include the count catalog's
-            radial selection exactly once. J11 [state,count,k] is
-            dimensionless; J02 [state,count,k*(k+1)/2] has units L^3.
+        interface         = compiled project with covariance_project.
+        distance, dchi    = positive float [state], f_K and radial weights, L.
+        pair_window       = finite float [observable,state], W_A*W_B, L^-2. These
+                            are projected matter fields with fixed ensemble-mean
+                            normalization. Constant linear galaxy-bias factors can
+                            be included; discrete cluster legs and shared-object
+                            catalog noise require additional terms and are not
+                            covered. Observed-catalog-mean corrections are not
+                            supplied here.
+        transfer          = finite float [observable,k], product of source-leg spin
+                            factors in the intended harmonic convention (ones for
+                            scalars).
+        linear_power, i11 = finite float [state,k], nonnegative P_lin in L^3 and the
+                            dimensionless biased one-profile moment of all halos,
+                            not only the selected ones. Each column follows one
+                            angular multipole, with k=(ell+1/2)/f_K per state.
+        moments           = output of covariance_cluster_moments on those same k
+                            samples. Its selected weights must include the count
+                            catalog's radial selection exactly once. J11
+                            [state,count,k] is dimensionless; J02
+                            [state,count,k*(k+1)/2] has units L^3.
     Returns:
         Dict of owned, dimensionless one_halo, two_halo and total arrays,
         each [count,observable,multipole]. total is only the non-SSC
@@ -205,19 +208,24 @@ def count_statistics(
     must describe the same background overdensity, mask and radial nodes.
 
     Arguments:
-        interface = compiled project with covariance_counts_shell and
-            covariance_project. It is supplied by the notebook, not imported.
-        distance = positive float [nnode] transverse distances f_K, in L.
-        dchi = positive float [nnode] quadrature weights, in the same L.
-        density = nonnegative float [ncount,nnode] selected abundance, L^-3.
-        derivative = finite float of the same shape, dn_i/d(delta_b), L^-3.
-        area_sr = survey solid angle in steradians, inside (0,4*pi].
-        background_variance = nonnegative float [nnode] sigma_b^2, in L.
-            This is the long-mode Limber strength, not a dimensionless
-            finite-shell variance. Recompute it when the mask changes.
-        two_point_response = optional finite float [ndata,nnode], in L^-1,
-            after the intended angular/bandpower transform and catalog-mean
-            subtraction. None requests no count-two-point SSC block.
+        interface           = compiled project with covariance_counts_shell and
+                              covariance_project. It is supplied by the notebook,
+                              not imported.
+        distance            = positive float [nnode] transverse distances f_K, in L.
+        dchi                = positive float [nnode] quadrature weights, in the same
+                              L.
+        density             = nonnegative float [ncount,nnode] selected abundance,
+                              L^-3.
+        derivative          = finite float of the same shape, dn_i/d(delta_b), L^-3.
+        area_sr             = survey solid angle in steradians, inside (0,4*pi].
+        background_variance = nonnegative float [nnode] sigma_b^2, in L. This is the
+                              long-mode Limber strength, not a dimensionless
+                              finite-shell variance. Recompute it when the mask
+                              changes.
+        two_point_response  = optional finite float [ndata,nnode], in L^-1, after
+                              the intended angular/bandpower transform and
+                              catalog-mean subtraction. None requests no
+                              count-two-point SSC block.
     Returns:
         Dict with mean [ncount] expected counts; poisson, ssc, total
         [ncount,ncount] in squared counts; cross_ssc [ncount,ndata] (zero

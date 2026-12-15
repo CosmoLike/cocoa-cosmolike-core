@@ -187,12 +187,13 @@ def capture(
     retain the same float64 bits at every input state.
 
     Arguments:
-        helper = project Python file defining the controlled input examples.
+        helper    = project Python file defining the controlled input examples.
         interface = directory containing the selected compiled extension.
-        module = import name of that extension.
-        inputs = previously saved NPZ containing all physical inputs.
-        output = output NPZ; a neighboring JSON records identities and controls.
-        threads = OpenMP workers, from one to six; BLAS always uses one.
+        module    = import name of that extension.
+        inputs    = previously saved NPZ containing all physical inputs.
+        output    = output NPZ; a neighboring JSON records identities and
+                    controls.
+        threads   = OpenMP workers, from one to six; BLAS always uses one.
     Returns:
         None. Writes arrays and state records, then clears process-global core
         input after each internal/supplied-bispectrum sequence.

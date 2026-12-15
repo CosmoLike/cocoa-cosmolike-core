@@ -60,14 +60,15 @@ def _own_profile_response(
     compute_forecast. Including it here as well would count it twice.
 
     Arguments:
-        interface = initialized fixed-selection, massless cluster model.
-        settings = resolved mapping; reads cluster_lnm_bounds [2] in
-            ln(M/[Msun/h]) and halo_mass_nquad, the Gauss-Legendre node
-            count per mass panel.
-        geometry = [4,nstate] a,chi,f_K,dchi in the core length unit c/H0.
-        catalogs = selected_windows result on these same states.
-        coarse_ell = [nk] angular modes; transform = [nbin,nk] compressed
-            tangential-shear operators, with their source-leg factor.
+        interface  = initialized fixed-selection, massless cluster model.
+        settings   = resolved mapping; reads cluster_lnm_bounds [2] in ln(M/[Msun/h])
+                     and halo_mass_nquad, the Gauss-Legendre node count per mass
+                     panel.
+        geometry   = [4,nstate] a,chi,f_K,dchi in the core length unit c/H0.
+        catalogs   = selected_windows result on these same states.
+        coarse_ell = [nk] angular modes.
+        transform  = [nbin,nk] compressed tangential-shear operators, with their
+                     source-leg factor.
     Returns:
         [nrichness,nbin,nstate] angularly transformed J11/n in (c/H0)^3.
         It contains no cluster radial window or observed-mean subtraction.
@@ -192,13 +193,13 @@ def _count_area(
     (1.371 sr) at z = 0.4.
 
     Arguments:
-        table = [n,2] float, z strictly increasing and the area in deg^2,
-            nonnegative and at most the full sky.
-        geometry = [4,nstate] a, chi, f_K, dchi of the forecast states: the
-            scale factor, the comoving distance, the comoving angular
-            distance and the shell width, the last three in c/H0.
-        density = [ncount,nstate] selected abundance of every count bin.
-        area_sr = two-point footprint area in steradians.
+        table    = [n,2] float, z strictly increasing and the area in deg^2,
+                   nonnegative and at most the full sky.
+        geometry = [4,nstate] a, chi, f_K, dchi of the forecast states: the scale
+                   factor, the comoving distance, the comoving angular distance and
+                   the shell width, the last three in c/H0.
+        density  = [ncount,nstate] selected abundance of every count bin.
+        area_sr  = two-point footprint area in steradians.
     Returns:
         [nstate] Omega(z) in steradians. States where no count bin has
         clusters keep area_sr: their count shells vanish anyway.
@@ -262,12 +263,12 @@ def _count_variance(
     so it requires V_2pt^2 <= V_count V_2pt, that is V_count >= V_2pt.
 
     Arguments:
-        interface = compiled project with covariance_ssc_mask_variance.
-        area = [nstate] count footprint (_count_area), in sr.
-        area_sr = two-point footprint area in steradians.
-        variance = [nstate] sigma_b^2 of the two-point footprint, in c/H0.
-        distance = [nstate] f_K in c/H0.
-        long_power = [nstate,mask_ell_max+1] linear power of the long modes.
+        interface    = compiled project with covariance_ssc_mask_variance.
+        area         = [nstate] count footprint (_count_area), in sr.
+        area_sr      = two-point footprint area in steradians.
+        variance     = [nstate] sigma_b^2 of the two-point footprint, in c/H0.
+        distance     = [nstate] f_K in c/H0.
+        long_power   = [nstate,mask_ell_max+1] linear power of the long modes.
         mask_ell_max = last multipole of the footprint spectrum.
     Returns:
         [nstate] sigma_b^2 of the count footprint, in c/H0; zero where the
@@ -317,40 +318,38 @@ def compute_forecast(
     """Return the joint angular forecast with separate G, SSC and cNG.
 
     Arguments:
-        interface = caller's initialized galaxy/source/cluster interface.
-            Use massless neutrinos, linear galaxy bias, zero IA, RSD and
-            magnification, lognormal richness selection, selection_model=0
-            and abundance-weighted cluster windows (kernel_mode=1).
-        settings = resolved galaxy forecast configuration plus cg_lens_bin
-            [ncluster_z], cluster_lnm_bounds [2] in ln(M/[Msun/h]), and
-            cluster_ytransform bool. The latter applies the mean model's
-            exact Y operator to every cluster-lensing row and both
-            covariance axes. The optional gaussian mapping
-            (forecast.gaussian_model) selects the Gaussian spectra:
-            nonlimber adds, below nonlimber_lmax, the exact-minus-Limber
-            separable linear correction to every pair with a galaxy or
-            cluster leg (covariance_cluster_nonlimber), and rsd its Kaiser
-            term; ia must be none. Without the mapping the spectra are
-            Limber. SSC and cNG always use the Limber model. Numerical
-            controls come from the common covariance accuracy boost.
-            The optional cluster_area_table [n,2] (z, deg^2) is the survey
-            area of the cluster counts as a function of redshift, the
-            table the likelihood passes to set_cluster_area. With it the
-            mean counts, their Poisson noise and their SSC response use
-            Omega(z) on every shell, and count-count SSC uses the
-            long-mode variance of a cap of area Omega(z). Count-two-point
-            SSC keeps the variance of the two-point footprint, and the
-            two-point blocks (cluster ones included) keep area_deg2.
-            Without the table the counts use area_deg2 at every z.
-            Optional mask_cl is the raw binary-mask power spectrum for
-            SSC and noise pair areas. Its monopole sets the common area
-            and must agree with area_deg2 to 0.1%. A supplied
-            mask_pair_correlation replaces only real-space noise pair
-            areas. Count areas differing from the two-point area still
-            use caps: no cross-spectrum of distinct masks is supplied.
-        progress = optional callable receiving stage and elapsed seconds.
-        backend = None uses notebook wrappers; interface.covariance selects
-            the direct production bindings to the same C calculations.
+        interface = caller's initialized galaxy/source/cluster interface. Use massless
+                    neutrinos, linear galaxy bias, zero IA, RSD and magnification,
+                    lognormal richness selection, selection_model=0 and
+                    abundance-weighted cluster windows (kernel_mode=1).
+        settings  = resolved galaxy forecast configuration plus cg_lens_bin
+                    [ncluster_z], cluster_lnm_bounds [2] in ln(M/[Msun/h]), and
+                    cluster_ytransform bool. The latter applies the mean model's exact
+                    Y operator to every cluster-lensing row and both covariance axes.
+                    The optional gaussian mapping (forecast.gaussian_model) selects
+                    the Gaussian spectra: nonlimber adds, below nonlimber_lmax, the
+                    exact-minus-Limber separable linear correction to every pair with
+                    a galaxy or cluster leg (covariance_cluster_nonlimber), and rsd
+                    its Kaiser term; ia must be none. Without the mapping the spectra
+                    are Limber. SSC and cNG always use the Limber model. Numerical
+                    controls come from the common covariance accuracy boost. The
+                    optional cluster_area_table [n,2] (z, deg^2) is the survey area of
+                    the cluster counts as a function of redshift, the table the
+                    likelihood passes to set_cluster_area. With it the mean counts,
+                    their Poisson noise and their SSC response use Omega(z) on every
+                    shell, and count-count SSC uses the long-mode variance of a cap of
+                    area Omega(z). Count-two-point SSC keeps the variance of the
+                    two-point footprint, and the two-point blocks (cluster ones
+                    included) keep area_deg2. Without the table the counts use
+                    area_deg2 at every z. Optional mask_cl is the raw binary-mask
+                    power spectrum for SSC and noise pair areas. Its monopole sets the
+                    common area and must agree with area_deg2 to 0.1%. A supplied
+                    mask_pair_correlation replaces only real-space noise pair areas.
+                    Count areas differing from the two-point area still use caps: no
+                    cross-spectrum of distinct masks is supplied.
+        progress  = optional callable receiving stage and elapsed seconds.
+        backend   = None uses notebook wrappers; interface.covariance selects the
+                    direct production bindings to the same C calculations.
     Returns:
         Dict with owned, dimensionless gaussian, ssc, cng and total
         [ndata,ndata]; signal [nrow,nbin] two-point means; mean_counts
@@ -990,7 +989,7 @@ def save_forecast(
     """Save joint arrays, row positions and explicit model limits together.
 
     Arguments:
-        result = compute_forecast output, including its resolved settings.
+        result   = compute_forecast output, including its resolved settings.
         filename = destination .npz path outside the likelihood data folder.
     Returns:
         Nothing. Replaces the named file if present. Numerical arrays,

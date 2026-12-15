@@ -28,7 +28,7 @@ def whiten_covariance(
 
     Arguments:
       covariance = finite symmetric [ndata,ndata] covariance.
-      factor = lower Cholesky factor of the analytic covariance.
+      factor     = lower Cholesky factor of the analytic covariance.
     Returns:
       dimensionless symmetric covariance in analytic-whitened coordinates.
     Raises:
@@ -57,7 +57,7 @@ def _restore_precision(
 
     Arguments:
       whitened = symmetric precision in the coordinates L^-1 d.
-      factor = lower Cholesky factor of analytic covariance M=L L^T.
+      factor   = lower Cholesky factor of analytic covariance M=L L^T.
     Returns:
       L^-T whitened L^-1; no eigenvalue repair is performed.
     """
@@ -89,10 +89,12 @@ def precision_expansion(
     a Fisher calculation separately requires a positive precision.
 
     Arguments:
-      analytic = positive definite joint model covariance, fixed independently.
-      sample = unbiased full sample covariance from independent realizations.
+      analytic          = positive definite joint model covariance, fixed
+                          independently.
+      sample            = unbiased full sample covariance from independent
+                          realizations.
       independent_count = number of independent Gaussian summary vectors >2.
-      order = 1 or 2, the expansion truncation order.
+      order             = 1 or 2, the expansion truncation order.
     Returns:
       precision, diagnostics containing residual spectral radius and
       the minimum eigenvalue of the whitened precision polynomial.
@@ -147,8 +149,9 @@ def split_precision_expansion(
     Wishart assumption for this expectation, not the truncation error.
 
     Arguments:
-      analytic = positive definite model fixed independently of both groups.
-      sample_first = unbiased covariance of the first independent group.
+      analytic      = positive definite model fixed independently of both
+                      groups.
+      sample_first  = unbiased covariance of the first independent group.
       sample_second = unbiased covariance of the second independent group.
     Returns:
       second-order precision estimate, which can be indefinite.
@@ -206,14 +209,16 @@ def component_precision_expansion(
     multiplication orders matters: these matrices need not commute.
 
     Arguments:
-      analytic = positive definite model M[ndata,ndata], fixed independently
-          of the simulation group used to estimate component_sample.
-      component_model = positive semidefinite Bm with A=M-Bm also positive
-          semidefinite; the remainder can be zero.
-      component_sample = unbiased Bhat from independent Gaussian B-only
-          summary vectors. A singular sample covariance is permitted.
+      analytic          = positive definite model M[ndata,ndata], fixed
+                          independently of the simulation group used to
+                          estimate component_sample.
+      component_model   = positive semidefinite Bm with A=M-Bm also positive
+                          semidefinite; the remainder can be zero.
+      component_sample  = unbiased Bhat from independent Gaussian B-only
+                          summary vectors. A singular sample covariance is
+                          permitted.
       independent_count = integer number of B-only realizations greater2.
-      order = 1 or 2, the Taylor truncation order.
+      order             = 1 or 2, the Taylor truncation order.
     Returns:
       Precision and diagnostics. No noisy matrix is inverted and no negative
       precision eigenvalue is repaired. The expectation equals the truncated

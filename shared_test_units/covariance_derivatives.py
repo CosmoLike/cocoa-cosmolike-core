@@ -238,11 +238,13 @@ def instantiate(
     range. The caller closes the returned model after the derivative run.
 
     Arguments:
-      settings = Cobaya input returned by inputs, with one likelihood.
-      center = complete sampled parameter dictionary for that input.
-      precision_reader = zero-argument callable returning the current
-          masked precision in native full-row order.
-      native = compiled cosmolike_<project>_interface module.
+      settings         = Cobaya input returned by inputs, with one
+                         likelihood.
+      center           = complete sampled parameter dictionary for that
+                         input.
+      precision_reader = zero-argument callable returning the current masked
+                         precision in native full-row order.
+      native           = compiled cosmolike_<project>_interface module.
 
     Returns:
       (model, likelihood, precision, mask, readback), matching the LSST

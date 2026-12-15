@@ -492,9 +492,8 @@ def fastpt_comparison_points(prefix):
     """Return the 30 comparison points under one project's parameter prefix.
 
     Arguments:
-      prefix = the sampled-parameter prefix of the project's five
-               TATT parameters, e.g. "roman" (roman_A1_1, ...),
-               "DES", or "ROMAN_KL".
+      prefix = the sampled-parameter prefix of the project's five TATT parameters, e.g.
+               "roman" (roman_A1_1, ...), "DES", or "ROMAN_KL".
 
     Returns:
       a list of 30 {parameter name: value} dictionaries, one per
@@ -704,9 +703,9 @@ def timing_record_problem(
     record must name that count, and at least one must exist.
 
     Arguments:
-      path = the record (text file).
-      pattern = a regular expression (re.MULTILINE) whose first group is
-                the OpenMP thread count the record states.
+      path    = the record (text file).
+      pattern = a regular expression (re.MULTILINE) whose first group is the OpenMP
+                thread count the record states.
 
     Returns:
       None when the record may be published; else the reason (text) with
@@ -760,8 +759,8 @@ def assert_aborts(attempt):
     acceptance is already the failure this check exists to catch.
 
     Arguments:
-      attempt = argument-free function performing exactly one call
-        with one malformed input. It runs only in the child process.
+      attempt = argument-free function performing exactly one call with one malformed
+                input. It runs only in the child process.
 
     Returns:
       nothing; an AssertionError in the parent fails the test when
@@ -823,8 +822,8 @@ def own_process(test_file):
     only relays the verdict.
 
     Arguments:
-      test_file = the path of the test module (__file__ in that
-                  module), the file the child process runs.
+      test_file = the path of the test module (__file__ in that module), the file the
+                  child process runs.
 
     Returns:
       the decorator to apply to the test method.
@@ -1018,8 +1017,7 @@ def _evaluate_cached(
 
     Arguments:
       model = the cobaya Model to evaluate on.
-      point = {parameter name: value} covering the sampled
-              parameters.
+      point = {parameter name: value} covering the sampled parameters.
 
     Returns:
       chi2 = -2 ln L of the single likelihood, as a plain float.
@@ -1253,8 +1251,7 @@ def report_accuracy(
       label        = one line naming the probe and IA model.
       chi2_high    = chi2 with HIGH_ACCURACY settings, this run.
       default_ref  = the frozen default-settings reference chi2.
-      default_name = the label printed in parentheses on the
-                     default-settings line.
+      default_name = the label printed in parentheses on the default-settings line.
 
     Returns:
       chi2_high - default_ref, the printed difference.
@@ -1335,15 +1332,13 @@ def report_fastpt_comparison(
 
     Arguments:
       number           = the test number shown in the header.
-      label            = one line naming the example, probe, and the
-                         camb/cosmolike settings.
+      label            = one line naming the example, probe, and the camb/cosmolike
+                         settings.
       chi2_cfastpt     = the per-point chi2 list under IA_code 0.
-      chi2_fastpt_low  = the list under IA_code 1 at
-                         FASTPT_LOW_SETTINGS.
-      chi2_fastpt_high = the list under IA_code 1 at
-                         FASTPT_HIGH_SETTINGS.
-      dchi2_low        = per point, the chi2 of the FASTPT(low)
-                         vector against the CFASTPT vector.
+      chi2_fastpt_low  = the list under IA_code 1 at FASTPT_LOW_SETTINGS.
+      chi2_fastpt_high = the list under IA_code 1 at FASTPT_HIGH_SETTINGS.
+      dchi2_low        = per point, the chi2 of the FASTPT(low) vector against the
+                         CFASTPT vector.
       dchi2_high       = the same for FASTPT(high).
       tol              = the pass limit on max of dchi2_low.
 
@@ -1415,8 +1410,8 @@ def build_original_ee2(prefix_dir):
     before installing into the prefix, breaking the environment.
 
     Arguments:
-      prefix_dir = the directory the build is installed under (a
-                temporary directory owned by the caller).
+      prefix_dir = the directory the build is installed under (a temporary directory
+                   owned by the caller).
 
     Returns:
       the site-packages path inside prefix_dir, for PYTHONPATH.
@@ -1571,9 +1566,9 @@ def draw_nmodels_prior_rows(
     changes only that model's draw.
 
     Arguments:
-      info = resolved Cobaya configuration with its params and prior blocks.
+      info     = resolved Cobaya configuration with its params and prior blocks.
       n_models = number of stress points.
-      seed = base of the per-model seeds, which increase from zero.
+      seed     = base of the per-model seeds, which increase from zero.
 
     Returns:
       (names, values), the sampled column names in Cobaya order and
@@ -1636,13 +1631,12 @@ def draw_gaussian_prior_values(
     block is redrawn from the same generator.
 
     Arguments:
-      info = resolved Cobaya configuration with its params and prior blocks.
+      info  = resolved Cobaya configuration with its params and prior blocks.
       point = {sampled name: value} with every sampled parameter.
-      seed = integer seed of the point; the draws use the generator
-             numpy.random.default_rng([seed, GAUSSIAN_PRIOR_STREAM]).
-      prior = the cobaya Prior of info, built once by a caller that draws
-              many points (Cobaya prints notes at every build); None
-              builds it here.
+      seed  = integer seed of the point; the draws use the generator
+              numpy.random.default_rng([seed, GAUSSIAN_PRIOR_STREAM]).
+      prior = the cobaya Prior of info, built once by a caller that draws many points
+              (Cobaya prints notes at every build); None builds it here.
 
     Returns:
       a new {name: value} dictionary.
@@ -1789,13 +1783,11 @@ def draw_focused_rows(
     squared Fisher distance of the row.
 
     Arguments:
-      proposal = dict above; arrays are numpy float64.
-      check_row = function(row) returning "" when the row passes, else a
-                  short reason name (for example "prior"), counted in
-                  the rejections.
-      seed = integer seed of np.random.default_rng.
-      max_proposals = largest number of proposals (default
-                      FOCUSED_MAX_PROPOSALS).
+      proposal      = dict above; arrays are numpy float64.
+      check_row     = function(row) returning "" when the row passes, else a short reason
+                      name (for example "prior"), counted in the rejections.
+      seed          = integer seed of np.random.default_rng.
+      max_proposals = largest number of proposals (default: FOCUSED_MAX_PROPOSALS).
 
     Returns:
       dict with
@@ -1945,9 +1937,9 @@ def focused_radius2(
     directly.
 
     Arguments:
-      rows = (n, d) float array, columns in the order of matrix.
-      center = (d,) Fisher center.
-      matrix = (d, d) covariance or precision.
+      rows        = (n, d) float array, columns in the order of matrix.
+      center      = (d,) Fisher center.
+      matrix      = (d, d) covariance or precision.
       matrix_kind = "covariance" or "precision".
 
     Returns:
@@ -1984,10 +1976,10 @@ def check_focused_groups(
     different rounding does not fail.
 
     Arguments:
-      radius2 = (n,) float array of r2 values of the saved rows.
+      radius2   = (n,) float array of r2 values of the saved rows.
       dimension = number of coordinates of the Fisher Gaussian.
-      label = file or sample named in an error.
-      inner = optional (n,) bool array of saved group flags.
+      label     = file or sample named in an error.
+      inner     = optional (n,) bool array of saved group flags.
 
     Returns:
       (n,) bool array, True for the inner rows.
@@ -2114,7 +2106,7 @@ def check_reference_focused_table(
     such as the extra TATT parameters); only the Fisher columns enter r2.
 
     Arguments:
-      table = path of the focused table, first line "# name name ...".
+      table     = path of the focused table, first line "# name name ...".
       reference = folder with reference.json and bounded_covariance.txt.
 
     Returns:
@@ -2223,10 +2215,10 @@ def save_npz_deterministic(
     the file exactly like one written by numpy.savez.
 
     Arguments:
-      path = the .npz file to write; an existing file is replaced.
-      arrays = dict {name: numpy array}; each name becomes the member
-               "<name>.npy". Object arrays are refused (allow_pickle
-               off), as numpy.load refuses them by default.
+      path   = the .npz file to write; an existing file is replaced.
+      arrays = dict {name: numpy array}; each name becomes the member "<name>.npy".
+               Object arrays are refused (allow_pickle off), as numpy.load refuses them
+               by default.
 
     Returns:
       nothing.
@@ -2274,7 +2266,7 @@ def cocoa_relative_path(
     project's tests/ folder (Cocoa/projects/<project>/tests).
 
     Arguments:
-      path = a file or folder, absolute or relative to the current folder.
+      path      = a file or folder, absolute or relative to the current folder.
       tests_dir = the project's tests/ folder.
 
     Returns:
@@ -2333,7 +2325,7 @@ def computation_sources_digest(
 
     Arguments:
       cocoa_root = path of the Cocoa folder.
-      project = project folder name.
+      project    = project folder name.
 
     Returns:
       the hexadecimal SHA-256 digest (str).
@@ -2483,9 +2475,8 @@ def sigma8_window_model(
     them.
 
     Arguments:
-      yaml_path = the yaml whose CAMB block the sample is evaluated with.
-      nuisance_prefix = the name prefix of the survey parameters, for
-                        example "LSST_".
+      yaml_path       = the yaml whose CAMB block the sample is evaluated with.
+      nuisance_prefix = the name prefix of the survey parameters, for example "LSST_".
 
     Returns:
       the Cobaya model; the caller closes it (model.close()).
@@ -2521,8 +2512,8 @@ def camb_sigma8(
 
     Arguments:
       model = the sigma8 model.
-      point = the point; it must hold every sampled parameter of the
-              model (the cosmological parameters).
+      point = the point; it must hold every sampled parameter of the model (the
+              cosmological parameters).
 
     Returns:
       sigma8 (float); NaN for an exception, a nonfinite likelihood or a
@@ -2610,8 +2601,8 @@ def report_random_model_summary(deltas):
     max still shows).
 
     Arguments:
-      deltas = the per-model delta chi2 list of the
-               N-random-models check, one float per model.
+      deltas = the per-model delta chi2 list of the N-random-models check, one float per
+               model.
 
     Returns:
       (minimum, median, maximum) of the deltas as floats.

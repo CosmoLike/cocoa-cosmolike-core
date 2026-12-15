@@ -80,7 +80,7 @@ def conda_interpreter_lines(
     """Return every line that launches the Conda interpreter.
 
     Arguments:
-      root = the Cocoa folder or a temporary copy of its layout.
+      root     = the Cocoa folder or a temporary copy of its layout.
       projects = project folders to check alongside the shared tests.
 
     Returns:

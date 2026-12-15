@@ -39,8 +39,8 @@ def inputs(
 
     Arguments:
       project = project folder containing tests/data_vector/accuracy_run.py.
-      label = one key of that file's CASES mapping.
-      run = directory containing tests/data_vector/survey_accuracy.
+      label   = one key of that file's CASES mapping.
+      run     = directory containing tests/data_vector/survey_accuracy.
 
     Returns:
       (case, resolved input, points record, output folder).
@@ -97,8 +97,8 @@ def prepare(
 
     Arguments:
       project = survey project folder.
-      label = key in accuracy_run.CASES.
-      run = isolated test run folder.
+      label   = key in accuracy_run.CASES.
+      run     = isolated test run folder.
 
     Returns:
       JSON record with 25 focused and 50 broad parameter dictionaries.
@@ -162,9 +162,9 @@ def measure(
 
     Arguments:
       project = survey project folder.
-      label = key in accuracy_run.CASES.
-      run = isolated test run folder.
-      comm = MPI communicator, or None for one process.
+      label   = key in accuracy_run.CASES.
+      run     = isolated test run folder.
+      comm    = MPI communicator, or None for one process.
 
     Returns:
       exit code 0 when all focused rows pass, otherwise 1.

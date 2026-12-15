@@ -57,8 +57,8 @@ def _ellipse(
     after multiplication by the covariance's Cholesky factor.
 
     Arguments:
-      center = two fiducial coordinates (Omega_m, 10^9 A_s).
-      covariance = positive definite 2 by 2 marginal covariance.
+      center      = two fiducial coordinates (Omega_m, 10^9 A_s).
+      covariance  = positive definite 2 by 2 marginal covariance.
       probability = enclosed Gaussian probability between zero and one.
 
     Returns:
@@ -195,7 +195,7 @@ def _legend_clear(
     Arguments:
       figure = rendered Matplotlib figure.
       legend = figure's shared legend.
-      axes = 3 by 3 array of plot axes.
+      axes   = 3 by 3 array of plot axes.
 
     Returns:
       None.

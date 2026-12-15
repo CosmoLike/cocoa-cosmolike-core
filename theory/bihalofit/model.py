@@ -575,16 +575,17 @@ class BiHalofit:
     """Own the supplied background and the fitted matter-bispectrum equation.
 
     Arguments:
-      k, p_linear0 = increasing h/Mpc grid and positive P(k,0), (Mpc/h)^3.
-      z, growth = redshift grid beginning at zero and D(z), with D(0)=1.
-      omega_m_z = supplied matter-density fraction, including massive nu.
+      k, p_linear0     = increasing h/Mpc grid and positive P(k,0), (Mpc/h)^3.
+      z, growth        = redshift grid beginning at zero and D(z), with D(0)=1.
+      omega_m_z        = supplied matter-density fraction, including massive nu.
       omega_m_redshift = its coordinate grid; None means the background z.
-      ns, sigma8 = primordial slope and target normalization used by the
-        independent comparison calculation. Trusting raw P normalization is a
-        separate numerical/physical change and is not silently selected.
+      ns, sigma8       = primordial slope and target normalization used by the
+                         independent comparison calculation. Trusting raw P
+                         normalization is a separate numerical/physical change
+                         and is not silently selected.
       fit_nz, table_boost, source_readers = existing C preparation controls.
       variance_nodes, slope_nodes, radius_rtol = explicit refinement controls;
-        defaults use 1000/2000-node rules and a 1e-5 root tolerance.
+          defaults use 1000/2000-node rules and a 1e-5 root tolerance.
 
     The fit is a DMO prescription. Its full, tree, one-halo and three-halo
     components are diagnostics of this equation. Only the positive full B

@@ -151,10 +151,9 @@ def nonlimber_derivative_mode(
     Arguments:
       interface = the caller's compiled interface, providing
                   init_nonlimber_tolerance(gg_tol=..., gs_tol=...).
-      production_gg, production_gs = finite, nonnegative base tolerances
-                  configured in the likelihood or notebook. Do not pass
-                  get_nonlimber_tolerance(): that getter returns the
-                  effective values after division by the accuracy factor.
+      production_gg, production_gs = finite, nonnegative base tolerances configured
+          in the likelihood or notebook. Do not pass get_nonlimber_tolerance(): that
+          getter returns the effective values after division by the accuracy factor.
 
     Returns:
       a context manager for a with block; it yields no value.
@@ -212,14 +211,14 @@ def get_ddv(
     absolute steps, exactly as a fiducial at 0.0 is.
 
     Arguments:
-      dv    = the data-vector function, called as
-              dv(param=<1D array>, AccuracyBoost=AccuracyBoost).
-      index = position of the differentiated parameter inside CV.
-      h     = relative step size (0.02 = two percent); the absolute
-              step when |p0| <= 1e-12. Must be > 0 (assert).
-      CV    = 1D array of fiducial parameter values (required; the
-              None default is a placeholder). Never modified: each
-              evaluation works on a copy.
+      dv            = the data-vector function, called as dv(param=<1D array>,
+                      AccuracyBoost=AccuracyBoost).
+      index         = position of the differentiated parameter inside CV.
+      h             = relative step size (0.02 = two percent); the absolute step
+                      when |p0| <= 1e-12. Must be > 0 (assert).
+      CV            = 1D array of fiducial parameter values (required; the None
+                      default is a placeholder). Never modified: each evaluation
+                      works on a copy.
       AccuracyBoost = forwarded to every dv evaluation.
 
     Returns:
@@ -283,14 +282,14 @@ def get_ddv_dkit(
     produce.
 
     Arguments:
-      dv    = the data-vector function (see get_ddv).
-      index = position of the differentiated parameter inside CV.
-      CV    = 1D array of fiducial parameter values (required; the
-              None default is a placeholder). Never modified.
+      dv            = the data-vector function (see get_ddv).
+      index         = position of the differentiated parameter inside CV.
+      CV            = 1D array of fiducial parameter values (required; the None
+                      default is a placeholder). Never modified.
       AccuracyBoost = forwarded to every dv evaluation.
       min_samples   = minimum number of sample points for the fit.
-      fallback_mode = derivkit's strategy when the fit rejects the
-              samples (see the derivkit documentation).
+      fallback_mode = derivkit's strategy when the fit rejects the samples (see the
+                      derivkit documentation).
 
     Returns:
       1D array: d(data vector)/d(parameter) at the fiducial.
@@ -330,8 +329,8 @@ def add_gaussian_priors(
 
     Arguments:
       F      = Fisher matrix (2D square array), not modified.
-      priors = {parameter index: (mean, sigma)}; only sigma enters a
-               Fisher matrix (the mean shifts no curvature).
+      priors = {parameter index: (mean, sigma)}; only sigma enters a Fisher matrix
+               (the mean shifts no curvature).
 
     Returns:
       a copy of the Fisher matrix with the priors added; the input
@@ -366,10 +365,10 @@ def fisher_from_derivatives(
     they agree to the last bit.
 
     Arguments:
-      D      = 2D (n_data, n_params) array, D[a, p] = d mu_a / d p, with
-               mu_a entry a of the model data vector and p a parameter.
-      invcov = 2D (n_data, n_data) inverse covariance C^-1 of the data
-               vector (the precision matrix).
+      D      = 2D (n_data, n_params) array, D[a, p] = d mu_a / d p, with mu_a entry
+               a of the model data vector and p a parameter.
+      invcov = 2D (n_data, n_data) inverse covariance C^-1 of the data vector (the
+               precision matrix).
 
     Returns:
       the (n_params, n_params) Fisher matrix, in the reciprocal units of
@@ -397,21 +396,20 @@ def get_Fisher(
     errors only.
 
     Arguments:
-      ddv   = derivative function, called as
-              ddv(index=p, h=h, CV=CV, AccuracyBoost=AccuracyBoost)
-              for every parameter p (the project wrappers pass their
-              own get_ddv, which calls this module's get_ddv with the
-              project's dv).
-      CV    = 1D array of fiducial parameter values (required); its
-              length sets the number of columns of D.
-      h     = relative step forwarded to ddv.
-      AccuracyBoost = forwarded to ddv (derivatives want accurate
-              vectors: differences amplify numerical noise).
-      priors  = None, or {index: (mean, sigma)} Gaussian priors
-              added on the diagonal.
-      invcov  = inverse covariance of the data vector, a 2D
-              (n_data, n_data) array matching the length of the
-              vectors ddv returns (required).
+      ddv           = derivative function, called as ddv(index=p, h=h, CV=CV,
+                      AccuracyBoost=AccuracyBoost) for every parameter p (the
+                      project wrappers pass their own get_ddv, which calls this
+                      module's get_ddv with the project's dv).
+      CV            = 1D array of fiducial parameter values (required); its length
+                      sets the number of columns of D.
+      h             = relative step forwarded to ddv.
+      AccuracyBoost = forwarded to ddv (derivatives want accurate vectors:
+                      differences amplify numerical noise).
+      priors        = None, or {index: (mean, sigma)} Gaussian priors added on the
+                      diagonal.
+      invcov        = inverse covariance of the data vector, a 2D (n_data, n_data)
+                      array matching the length of the vectors ddv returns
+                      (required).
 
     Returns:
       the Fisher matrix (n_params x n_params array).
@@ -461,13 +459,13 @@ def get_Fisher2(
     """Assemble F = D^T C^-1 D with derivkit derivatives.
 
     Arguments:
-      dv    = the data-vector function (see get_ddv); the derivkit
-              derivative is built from it per parameter.
-      CV    = 1D array of fiducial parameter values (required).
+      dv            = the data-vector function (see get_ddv); the derivkit
+                      derivative is built from it per parameter.
+      CV            = 1D array of fiducial parameter values (required).
       AccuracyBoost = forwarded to every dv evaluation.
-      priors  = None, or {index: (mean, sigma)} Gaussian priors.
-      invcov  = inverse covariance of the data vector, a 2D
-              (n_data, n_data) array (required).
+      priors        = None, or {index: (mean, sigma)} Gaussian priors.
+      invcov        = inverse covariance of the data vector, a 2D (n_data, n_data)
+                      array (required).
       min_samples, fallback_mode = forwarded to get_ddv_dkit.
 
     Returns:
@@ -644,21 +642,20 @@ def get_stencil_noise(
     on every numerical error.
 
     Arguments:
-      dv    = the data-vector function, called as
-              dv(param=<1D array>, AccuracyBoost=AccuracyBoost); it must
-              return a finite 1D array of length n_data (the size of
-              invcov).
-      index = position of the parameter inside CV, 0 <= index < len(CV).
-      h     = relative step (0.02 = two percent); the absolute step when
-              |p0| <= 1e-12. Finite and > 0.
-      CV    = 1D array of fiducial parameter values (required; the None
-              default is a placeholder). Never modified: each evaluation
-              works on a copy.
+      dv            = the data-vector function, called as dv(param=<1D array>,
+                      AccuracyBoost=AccuracyBoost); it must return a finite 1D array
+                      of length n_data (the size of invcov).
+      index         = position of the parameter inside CV, 0 <= index < len(CV).
+      h             = relative step (0.02 = two percent); the absolute step when
+                      |p0| <= 1e-12. Finite and > 0.
+      CV            = 1D array of fiducial parameter values (required; the None
+                      default is a placeholder). Never modified: each evaluation
+                      works on a copy.
       AccuracyBoost = forwarded to every dv evaluation.
-      invcov = inverse covariance of the data vector, a 2D
-              (n_data, n_data) array (required); it sets the units of
-              sigma. A masked inverse covariance whose masked rows and
-              columns are zero (positive semi-definite) is accepted.
+      invcov        = inverse covariance of the data vector, a 2D (n_data, n_data)
+                      array (required); it sets the units of sigma. A masked inverse
+                      covariance whose masked rows and columns are zero (positive
+                      semi-definite) is accepted.
 
     Returns:
       dict with
@@ -895,9 +892,9 @@ def get_fom_noise_weights(
     Arguments:
       F    = Fisher matrix, a 2D (n, n) array, priors included.
       i, j = the indices of the pair, two distinct integers in [0, n).
-      eps  = None, or a 1D array (n,) with the step of every column in
-             the parameters' own units (the "eps" of get_stencil_noise:
-             h |p0_k|, or h when |p0_k| <= 1e-12); finite and > 0.
+      eps  = None, or a 1D array (n,) with the step of every column in the
+             parameters' own units (the "eps" of get_stencil_noise: h |p0_k|, or h
+             when |p0_k| <= 1e-12); finite and > 0.
 
     Returns:
       dict with
@@ -1037,17 +1034,17 @@ def predict_fom_noise(
     equal the average FoM of noisy matrices.
 
     Arguments:
-      F    = Fisher matrix, a 2D (n, n) array, priors included. One matrix
-             at normal accuracy can supply weights for several settings;
-             this assumes its marginalized covariance is already a useful
-             local reference. Strongly changing degeneracies require a
-             further matrix comparison, not reuse of inaccurate weights.
+      F    = Fisher matrix, a 2D (n, n) array, priors included. One matrix at normal
+             accuracy can supply weights for several settings; this assumes its
+             marginalized covariance is already a useful local reference. Strongly
+             changing degeneracies require a further matrix comparison, not reuse of
+             inaccurate weights.
       i, j = the indices of the pair (as in get_FoM).
-      a    = 1D array (n,) of the diagonal additions, in one over the
-             unit of p_k squared (the "a" of get_stencil_noise for each
-             measured column), with zeros for the columns whose noise
-             was not measured; finite and >= 0. These zeros omit unknown
-             contributions rather than establishing that they vanish.
+      a    = 1D array (n,) of the diagonal additions, in one over the unit of p_k
+             squared (the "a" of get_stencil_noise for each measured column), with
+             zeros for the columns whose noise was not measured; finite and >= 0.
+             These zeros omit unknown contributions rather than establishing that
+             they vanish.
 
     Returns:
       dict with
@@ -1142,28 +1139,29 @@ def plot_Fisher(
     untruncated Gaussian contours next to shaded walls.
 
     Arguments:
-      F      = one full-size Fisher matrix or a list of them (one
-               contour set each); each is inverted before select cuts
-               its covariance down.
-      mu     = 1D array of fiducial parameter values (the Gaussian
-               mean), full length; select cuts it down.
-      F2     = a second matrix or list, sampled as F and drawn after
-               it with the next styles of the cycle.
-      root   = getdist chain root to load and overlay, or None.
-      select = list of parameter indices to show, or None for all.
-      labels = full-length list of LaTeX parameter labels.
-      names  = full-length list of parameter names (getdist ids).
-      filled = True fills the 2D contours.
-      flat_priors = {position in select: (min, max)} truncation
-               boxes, or None for no truncation. The keys count the
-               selected parameters (the columns of the sample array),
-               not the full parameter list: they agree with full
-               indices only when select[j] == j for every key j, as
-               with select None.
+      F           = one full-size Fisher matrix or a list of them (one contour set
+                    each); each is inverted before select cuts its covariance down.
+      mu          = 1D array of fiducial parameter values (the Gaussian mean), full
+                    length; select cuts it down.
+      F2          = a second matrix or list, sampled as F and drawn after it with
+                    the next styles of the cycle.
+      root        = getdist chain root to load and overlay, or None.
+
+      select      = list of parameter indices to show, or None for all.
+      labels      = full-length list of LaTeX parameter labels.
+      names       = full-length list of parameter names (getdist ids).
+      flat_priors = {position in select: (min, max)} truncation boxes, or None for
+                    no truncation. The keys count the selected parameters (the
+                    columns of the sample array), not the full parameter list: they
+                    agree with full indices only when select[j] == j for every key
+                    j, as with select None.
+
+      filled      = True fills the 2D contours.
       chain_names = legend labels, one per drawn set, or None.
-      rng    = numpy random Generator for the sample clouds; None
-               creates a fresh seeded one (reproducible, but then
-               repeated calls reuse identical sample noise).
+
+      rng         = numpy random Generator for the sample clouds; None creates a
+                    fresh seeded one (reproducible, but then repeated calls reuse
+                    identical sample noise).
 
     Returns:
       the getdist subplot plotter holding the figure. The figure is
@@ -1415,22 +1413,22 @@ def plot_Fisher_amplitude_cut(
     contours ignore the flat priors; the axes show the boxes.
 
     Arguments:
-      F           = one Fisher matrix or a list of them (one contour set
-                    each).
-      names       = the parameter names of the rows of F: one list for
-                    every matrix, or a list of lists, one per matrix.
-      fiducial    = {name: value} of the amplitude and the biases (the
-                    contour centers).
+      F           = one Fisher matrix or a list of them (one contour set each).
+      names       = the parameter names of the rows of F: one list for every matrix,
+                    or a list of lists, one per matrix.
+      fiducial    = {name: value} of the amplitude and the biases (the contour
+                    centers).
+
       amplitude   = the name of the amplitude parameter (As_1e9).
       biases      = the names of the linear-bias parameters to show.
-      boxes       = {name: (min, max)} flat-prior boxes of the amplitude
-                    and the biases; they set the axis ranges.
-      labels      = {name: LaTeX label without $}, or None to show the
-                    names.
+      boxes       = {name: (min, max)} flat-prior boxes of the amplitude and the
+                    biases; they set the axis ranges.
       cut         = the largest allowed amplitude ratio A_i.
+
+      labels      = {name: LaTeX label without $}, or None to show the names.
       chain_names = legend labels, one per matrix, or None.
-      figsize     = (width, height) in inches, or None for 1.9-inch
-                    panels.
+
+      figsize     = (width, height) in inches, or None for 1.9-inch panels.
       show        = 1 draws the figure; None returns (fig, axes).
 
     Returns:
@@ -1772,27 +1770,25 @@ def plot_Fisher_prior_walls(
     Gaussian (peak 1).
 
     Arguments:
-      F           = one Fisher matrix or a list of them (one contour set
-                    each).
-      names       = the parameter names of the rows of F: one list for
-                    every matrix, or a list of lists, one per matrix.
-      fiducial    = {name: value} of the shown parameters (the contour
-                    centers).
+      F           = one Fisher matrix or a list of them (one contour set each).
+      names       = the parameter names of the rows of F: one list for every matrix,
+                    or a list of lists, one per matrix.
+      fiducial    = {name: value} of the shown parameters (the contour centers).
+
       params      = the names of the parameters to show.
-      ranges      = {name: (min, max)} axis ranges of the shown
-                    parameters; wider than the boxes, so the walls show.
-      boxes       = {name: (min, max)} flat-prior boxes of shown
-                    parameters, or None; a parameter without a box has
-                    no wall of its own.
-      walls       = list of linear walls ({name: coefficient}, lo, hi):
-                    the prior keeps lo <= sum coefficient*value <= hi
-                    (None for an open side); a wall shades only panels
-                    whose two parameters are exactly its names.
-      labels      = {name: LaTeX label without $}, or None to show the
+      ranges      = {name: (min, max)} axis ranges of the shown parameters; wider
+                    than the boxes, so the walls show.
+      boxes       = {name: (min, max)} flat-prior boxes of shown parameters, or
+                    None; a parameter without a box has no wall of its own.
+      walls       = list of linear walls ({name: coefficient}, lo, hi): the prior
+                    keeps lo <= sum coefficient*value <= hi (None for an open side);
+                    a wall shades only panels whose two parameters are exactly its
                     names.
+
+      labels      = {name: LaTeX label without $}, or None to show the names.
       chain_names = legend labels, one per matrix, or None.
-      figsize     = (width, height) in inches, or None for 2.3-inch
-                    panels.
+
+      figsize     = (width, height) in inches, or None for 2.3-inch panels.
       show        = 1 draws the figure; None returns (fig, axes).
 
     Returns:
@@ -2105,8 +2101,8 @@ def symmetric_matrix(
     accepted floating-point asymmetry only.
 
     Arguments:
-      values = finite square numerical array.
-      name = quantity named in failure messages.
+      values   = finite square numerical array.
+      name     = quantity named in failure messages.
       positive = require a Cholesky factorization when True.
     Returns:
       owned symmetric float64 matrix, with the input's units.
@@ -2257,15 +2253,15 @@ def shear_calibration_derivatives(
 
     Arguments:
       vector      = the shear data vector at the fiducial point, with the
-                    calibration already applied and the mask applied (masked
-                    rows set to zero), in cosmolike's own row order with the
-                    shear rows first. Rows after the shear block must be zero,
-                    and no additive template may be included.
+                    calibration already applied and the mask applied (masked rows
+                    set to zero), in cosmolike's own row order with the shear rows
+                    first. Rows after the shear block must be zero, and no additive
+                    template may be included.
       calibration = the fiducial m_i, in source-bin order (length nsource).
-      nangular    = angular bins per pair (ntheta in real space, the number
-                    of band powers ncl in Fourier space).
-      real_space  = True for a xi+ block followed by a xi- block, False for
-                    one EE block.
+      nangular    = angular bins per pair (ntheta in real space, the number of band
+                    powers ncl in Fourier space).
+      real_space  = True for a xi+ block followed by a xi- block, False for one EE
+                    block.
 
     Returns:
       [ndata, nsource] array: column i holds dv/dm_i. Masked rows stay zero,
@@ -2335,10 +2331,10 @@ def differentiate(
     checked before any model evaluation; no one-sided replacement is made.
 
     Arguments:
-      predict = mean callable, normally ExactMeanCache.
+      predict    = mean callable, normally ExactMeanCache.
       parameters = all reference parameter values.
-      steps = ordered dictionary of positive absolute parameter steps.
-      bounds = optional dictionary mapping names to [minimum, maximum].
+      steps      = ordered dictionary of positive absolute parameter steps.
+      bounds     = optional dictionary mapping names to [minimum, maximum].
     Returns:
       names, reference mean, derivatives at h, derivatives at h/2;
       derivative arrays have shape [ndata, nparameter].
@@ -2436,7 +2432,7 @@ def hartlap_factor(
 
     Arguments:
       simulations = number N_s of simulations behind the covariance.
-      size = number n_d of data rows of the inverted (sub)matrix.
+      size        = number n_d of data rows of the inverted (sub)matrix.
     Returns:
       alpha, a float in (0, 1].
     Raises:
@@ -2472,12 +2468,12 @@ def fisher_matrix(
 
     Arguments:
       derivatives = finite [ndata,nparameter] array in names order.
-      names = unique parameter names matching derivative columns.
-      covariance = optional positive definite [ndata,ndata] matrix.
-      precision = optional positive definite inverse-covariance matrix.
-      priors = optional dictionary of Gaussian standard deviations.
-      simulations = optional number of simulations behind the covariance;
-          None (the default) leaves the Fisher matrix unscaled.
+      names       = unique parameter names matching derivative columns.
+      covariance  = optional positive definite [ndata,ndata] matrix.
+      precision   = optional positive definite inverse-covariance matrix.
+      priors      = optional dictionary of Gaussian standard deviations.
+      simulations = optional number of simulations behind the covariance; None
+                    leaves the Fisher matrix unscaled (default: None).
     Returns:
       [nparameter,nparameter] Fisher matrix; it may be singular.
     Raises:
@@ -2546,7 +2542,7 @@ def resolved_fisher(
 
     Arguments:
       fisher = square information matrix in names order.
-      names = parameter labels for a useful failure message.
+      names  = parameter labels for a useful failure message.
     Returns:
       (matrix, normalized, scales): the symmetrized Fisher matrix, the
       same matrix scaled to unit diagonal, normalized_ij =
@@ -2594,7 +2590,7 @@ def parameter_covariance(
 
     Arguments:
       fisher = square information matrix in names order.
-      names = parameter labels for a useful failure message.
+      names  = parameter labels for a useful failure message.
     Returns:
       marginalized parameter covariance, with squared parameter units.
     Raises:
@@ -2625,8 +2621,8 @@ def figure_of_merit(
 
     Arguments:
       fisher = information matrix in names order.
-      names = unique parameter labels.
-      pair = two distinct names, for example ['w0','wa'].
+      names  = unique parameter labels.
+      pair   = two distinct names, for example ['w0','wa'].
     Returns:
       positive scalar in inverse product-parameter units.
     Raises:
@@ -2667,8 +2663,9 @@ def retained_stencil_noise(
     Arguments:
       stencil_values = finite [nparameter,5,ndata] vectors in the order
                        [-2,-1,0,1,2]; every center must be identical.
-      steps = positive absolute parameter steps, shape [nparameter].
-      invcov = precision matrix for these same data rows, shape [ndata,ndata].
+      steps          = positive absolute parameter steps, shape [nparameter].
+      invcov         = precision matrix for these same data rows, shape
+                       [ndata,ndata].
     Returns:
       dictionary with shared sigma, eps and a arrays [nparameter], and
       shared ddv columns [ndata,nparameter]. These derivatives use the
@@ -2776,11 +2773,11 @@ def make_offset_predictor(
     parameters retain their reference values, including a signed-zero center.
 
     Arguments:
-      predict = callable taking one physical parameter dictionary. Supply
-                ExactMeanCache when centers and repeated points should reuse
-                their vectors. Accuracy settings belong to this callable.
+      predict   = callable taking one physical parameter dictionary. Supply
+                  ExactMeanCache when centers and repeated points should reuse their
+                  vectors. Accuracy settings belong to this callable.
       reference = finite scalar physical parameter dictionary, copied here.
-      names = distinct differentiated parameter names in Fisher-column order.
+      names     = distinct differentiated parameter names in Fisher-column order.
     Returns:
       dv(param, AccuracyBoost=1.0), compatible with the shared estimator.
       Construction evaluates no mean. Each call invokes predict once.
@@ -2862,14 +2859,14 @@ def compare_information(
 
     Arguments:
       derivatives = finite [nrow,nparameter] mean derivatives.
-      names = unique labels in derivative-column order.
-      kind = [nrow] labels xip, xim or map3; both probe groups must occur.
-      covariance, precision = exactly one positive definite full matrix.
-          A supplied precision defines an effective covariance by inversion;
-          its upper block is not the marginal two-point precision.
-      priors = optional Gaussian standard deviations by parameter name.
-      simulations = optional number of simulations behind the covariance;
-          None (the default) leaves every matrix unscaled.
+      names       = unique labels in derivative-column order.
+      kind        = [nrow] labels xip, xim or map3; both probe groups must occur.
+      covariance, precision = exactly one positive definite full matrix. A supplied
+          precision defines an effective covariance by inversion; its upper block is
+          not the marginal two-point precision.
+      priors      = optional Gaussian standard deviations by parameter name.
+      simulations = optional number of simulations behind the covariance; None
+                    leaves every matrix unscaled (default: None).
     Returns:
       dictionary of likelihood, prior and posterior Fisher matrices, plus
       conditional derivatives/covariance (never scaled), original row
@@ -2989,7 +2986,7 @@ def marginalized_errors(
 
     Arguments:
       comparison = dictionary returned by compare_information.
-      names = the same parameter-column labels.
+      names      = the same parameter-column labels.
     Returns:
       arrays dictionary containing only resolved parameter covariances and
       sigmas, and a separate dictionary of human-readable rank statuses.
@@ -3028,8 +3025,8 @@ def five_point(
     constants above).
 
     Arguments:
-      vectors = the vectors at p + FIVE_POINT_OFFSETS[k]*step, in that order:
-                four 1D arrays of one length.
+      vectors = the vectors at p + FIVE_POINT_OFFSETS[k]*step, in that order: four
+                1D arrays of one length.
       step    = the step d, in the units of the parameter.
 
     Returns:
@@ -3087,13 +3084,13 @@ def fisher_bias(
     Arguments:
       F       = Fisher matrix over names (one block, or the sum from combine).
       names   = its parameter names.
-      *shifts = any number of (B, block_names) pairs, passed one after the
-                other (the * collects all remaining arguments into a tuple),
-                as a project's bias-vector builder returns them (for example
-                ModelFisher.bias_vector of the lssty1xdesi wrappers). B is a
-                1D array over block_names. With a block-diagonal covariance
-                (independent datasets), the blocks' B vectors add, as their
-                Fisher matrices do (combine).
+      *shifts = any number of (B, block_names) pairs, passed one after the other
+                (the * collects all remaining arguments into a tuple), as a
+                project's bias-vector builder returns them (for example
+                ModelFisher.bias_vector of the lssty1xdesi wrappers). B is a 1D
+                array over block_names. With a block-diagonal covariance
+                (independent datasets), the blocks' B vectors add, as their Fisher
+                matrices do (combine).
 
     Returns:
       {name: delta_p} over names, in the units of each parameter.
@@ -3134,9 +3131,9 @@ def combine(*blocks):
     w0-w0 entries, and b_a and b_b share no entry (zero cross terms).
 
     Arguments:
-      *blocks = any number of (F, names) pairs, passed one after the other
-                (the * collects them into a tuple); F is the square Fisher
-                matrix of one dataset in the order of its names.
+      *blocks = any number of (F, names) pairs, passed one after the other (the *
+                collects them into a tuple); F is the square Fisher matrix of one
+                dataset in the order of its names.
 
     Returns:
       (F, names): the joint matrix over the union of the names, in order of

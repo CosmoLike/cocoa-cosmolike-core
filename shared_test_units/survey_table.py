@@ -33,7 +33,7 @@ def _read_case(
 
     Arguments:
       label = case key in the survey driver.
-      out = Path of the run-local survey_accuracy directory.
+      out   = Path of the run-local survey_accuracy directory.
 
     Returns:
       Dictionary with points, scored settings and finer vectors [50, n_data].
@@ -96,11 +96,12 @@ def _score_pair(
     """Check recomputed vectors against the saved finer target and scores.
 
     Arguments:
-      label = case label in error messages.
-      role = meaning of the evaluated setting.
-      indices = original broad indices of these rows.
-      rows = evaluator dictionaries containing vector and two component times.
-      target = finer prediction at every broad row, shape [25, n_data].
+      label     = case label in error messages.
+      role      = meaning of the evaluated setting.
+      indices   = original broad indices of these rows.
+      rows      = evaluator dictionaries containing vector and two component
+                  times.
+      target    = finer prediction at every broad row, shape [25, n_data].
       precision = full inverse covariance of the masked data vector.
 
     Returns:
@@ -225,9 +226,9 @@ def _assemble_pair(
     """Restore broad order and refuse a score or covariance mismatch.
 
     Arguments:
-      packets = one evaluator packet per MPI rank.
-      saved = _read_case result for the probe.
-      aliases = role-to-setting-digest mapping.
+      packets  = one evaluator packet per MPI rank.
+      saved    = _read_case result for the probe.
+      aliases  = role-to-setting-digest mapping.
       recorded = role-to-saved-broad-score mapping.
 
     Returns:
@@ -289,15 +290,17 @@ def _evaluate_pair(
     share one actual evaluation; their roles still receive identical rows.
 
     Arguments:
-      comm = optional MPI communicator.
-      project = survey project Path.
-      case = Case used to evaluate this vector.
-      info = resolved Cobaya input for the case.
-      saved = _read_case result for this case's points and finer vectors.
-      settings = role-to-controls mapping in evaluation order.
-      recorded = role-to-saved-broad-score mapping; None if unscored.
-      offset = integer shifting point ownership across cases.
+      project     = survey project Path.
+      case        = Case used to evaluate this vector.
+      info        = resolved Cobaya input for the case.
+      saved       = _read_case result for this case's points and finer vectors.
+      recorded    = role-to-saved-broad-score mapping; None if unscored.
+
+      settings    = role-to-controls mapping in evaluation order.
+      offset      = integer shifting point ownership across cases.
       evaluate_fn = optional callable with the survey_accuracy.evaluate interface.
+
+      comm        = optional MPI communicator.
 
     Returns:
       Rank zero receives role-to-ordered-row mapping; other ranks receive None.
@@ -478,11 +481,11 @@ def _overhead_summary(
     the actual work in each component and their sum.
 
     Arguments:
-      label = w0wa case label.
-      lcdm_label = matching LCDM case label.
+      label            = w0wa case label.
+      lcdm_label       = matching LCDM case label.
       baseline_setting = name of the LCDM selected setting.
-      adopted_setting = name of the w0wa selected setting.
-      rows = role-to-25-ordered-LCDM-broad-row mapping.
+      adopted_setting  = name of the w0wa selected setting.
+      rows             = role-to-25-ordered-LCDM-broad-row mapping.
 
     Returns:
       JSON-compatible overhead record with row evidence and time summaries.
@@ -531,10 +534,10 @@ def run_table(
     presents the comparison across actual case labels.
 
     Arguments:
-      comm = optional MPI communicator shared by all evaluations.
+      comm    = optional MPI communicator shared by all evaluations.
       project = Path of the survey project.
-      cases = ordered label-to-Case mapping from its accuracy driver.
-      out = Path of the run-local survey_accuracy directory.
+      cases   = ordered label-to-Case mapping from its accuracy driver.
+      out     = Path of the run-local survey_accuracy directory.
 
     Returns:
       Rank zero returns the JSON-compatible report; other ranks return None.

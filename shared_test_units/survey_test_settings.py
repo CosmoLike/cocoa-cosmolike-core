@@ -17,7 +17,7 @@ def load(
     """Return the declarations in one project's test settings file.
 
     Arguments:
-      project = path to the owning project folder.
+      project  = path to the owning project folder.
       required = field names that must be declared for this test step.
 
     Returns:

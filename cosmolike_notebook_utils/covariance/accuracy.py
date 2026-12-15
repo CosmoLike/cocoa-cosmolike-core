@@ -31,32 +31,38 @@ def covariance_accuracy(
     """Resolve project-specific base controls and one overall refinement.
 
     Arguments:
-        accuracy_boost = 1, 2, 4 or 8; refines tables and multipole cutoffs.
-        ell_max = base real-space signal cutoff. Fourier band edges stay fixed.
-        mask_ell_max = base cutoff of the survey-footprint spectrum.
-        ng_ell_intervals = base intervals in ln(ell+1/2), from 2 to ell_max.
+        accuracy_boost       = 1, 2, 4 or 8; refines tables and multipole cutoffs.
         non_gaussian_accuracyboost = refines only that interpolation grid.
         window_accuracyboost = multiplies 16384 lensing-window intervals.
-        core_accuracyboost = multiplies the shared core reader table boost.
-        power_accuracyboost = subdivisions of each CAMB log-k interval.
-            Natural cubic preparation fills linear, nonlinear and cb tables;
-            C readers then interpolate linearly. The default eight yields
-            11,993 nodes from 1,500. The global boost multiplies this factor.
-        nonlimber_lmax = base gg/gs correction cutoff, multiplied by the global boost.
-        nonlimber_accuracyboost = 1, 2, 4 or 8; with the global boost, it
-            multiplies the 4096 log-distance intervals. Padding scales with
-            the interval count, preserving every old radial sample and
-            Fourier period.
-        integration_accuracy = independent quadrature level, 0 through 7.
-            Selects 96, 128, 256, 512, 1024, 2048, 4096 or 8192 nodes per
-            radial, mass or angular panel, and adds one tree-angle panel
-            per level to the base 20. It is also passed unchanged to the
-            shared core. GSL supplies one rule over each physical
-            panel, generating nodes when a stored rule is unavailable.
-            accuracy_boost never changes these rules.
-        response_step = base half-width of the centered ln(k) derivative.
-            The overall boost divides this width. Input-power interpolation
-            can limit derivative convergence even with a very small step.
+        core_accuracyboost   = multiplies the shared core reader table boost.
+        power_accuracyboost  = subdivisions of each CAMB log-k interval. Natural cubic
+                               preparation fills linear, nonlinear and cb tables; C
+                               readers then interpolate linearly. The default eight
+                               yields 11,993 nodes from 1,500. The global boost
+                               multiplies this factor.
+        nonlimber_accuracyboost = 1, 2, 4 or 8; with the global boost, it multiplies
+            the 4096 log-distance intervals. Padding scales with the interval count,
+            preserving every old radial sample and Fourier period.
+
+        ell_max              = base real-space signal cutoff. Fourier band edges stay
+                               fixed.
+        mask_ell_max         = base cutoff of the survey-footprint spectrum.
+        ng_ell_intervals     = base intervals in ln(ell+1/2), from 2 to ell_max.
+        nonlimber_lmax       = base gg/gs correction cutoff, multiplied by the global
+                               boost.
+
+        response_step        = base half-width of the centered ln(k) derivative. The
+                               overall boost divides this width. Input-power
+                               interpolation can limit derivative convergence even
+                               with a very small step.
+        integration_accuracy = independent quadrature level, 0 through 7. Selects 96,
+                               128, 256, 512, 1024, 2048, 4096 or 8192 nodes per
+                               radial, mass or angular panel, and adds one tree-angle
+                               panel per level to the base 20. It is also passed
+                               unchanged to the shared core. GSL supplies one rule
+                               over each physical panel, generating nodes when a
+                               stored rule is unavailable. accuracy_boost never
+                               changes these rules.
 
     Internal table boosts are positive integers multiplying the public boost.
     integration_accuracy=0 must already resolve the integrals. Angular
@@ -263,10 +269,10 @@ def load_covariance_accuracy(
     """Read a project's YAML baseline and resolve optional explicit refinements.
 
     Arguments:
-        filename = path to covariance/default.yaml, containing only the
-            covariance_accuracy keyword arguments.
+        filename       = path to covariance/default.yaml, containing only the
+                         covariance_accuracy keyword arguments.
         accuracy_boost = optional overall boost; None uses the YAML value.
-        overrides = optional internal controls overriding that file.
+        overrides      = optional internal controls overriding that file.
     Returns:
         The resolved covariance_accuracy mapping. Unknown keys raise
         TypeError at the covariance_accuracy call, so misspelled accuracy
@@ -289,8 +295,8 @@ def non_gaussian_multipoles(
     """Retain only the supplied table nodes needed to bracket the signal.
 
     Arguments:
-        samples = finite 1D array, uniform in ln(ell+1/2), starting at two
-            and covering ell_max. covariance_accuracy supplies nested nodes.
+        samples = finite 1D array, uniform in ln(ell+1/2), starting at two and
+                  covering ell_max. covariance_accuracy supplies nested nodes.
         ell_max = last measured/integrated signal multipole, at least two.
     Returns:
         Owned float array containing the original nodes through the first

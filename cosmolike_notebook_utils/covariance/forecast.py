@@ -35,24 +35,22 @@ def gaussian_model(
     """Resolve Gaussian-only spectra choices before changing core state.
 
     Arguments:
-        gaussian = optional mapping with nonlimber (bool, default True),
-            rsd (bool, default False: add the lens redshift-space
-            distortions to the Gaussian spectra - the Limber window,
-            and the distortion transfer of the non-Limber recompute
-            when nonlimber is true. Peculiar velocities shift each
-            galaxy's apparent redshift, so galaxies move across the
-            edges of the radial selection; a narrow radial window
-            retains more of this effect than a broad one. rsd=False
-            records an adopted modeling choice: its adequacy is a
-            property of the analyzed forecast, not of bin width
-            alone), ia (none/NLA/TATT,
-            default none), A1, A2 and B_TA (default 0).
-            Amplitudes are constants per source bin: a scalar applies to
-            all bins; an array needs one value per bin. The core supplies
-            the standard growth dependence. No redshift power law is
-            inferred from a two-element list. SSC/cNG retain zero IA and
-            Limber.
-        nsource = number of source bins.
+        gaussian = optional mapping with nonlimber (bool, default True), rsd
+                   (bool, default False: add the lens redshift-space distortions
+                   to the Gaussian spectra - the Limber window, and the
+                   distortion transfer of the non-Limber recompute when nonlimber
+                   is true. Peculiar velocities shift each galaxy's apparent
+                   redshift, so galaxies move across the edges of the radial
+                   selection; a narrow radial window retains more of this effect
+                   than a broad one. rsd=False records an adopted modeling
+                   choice: its adequacy is a property of the analyzed forecast,
+                   not of bin width alone), ia (none/NLA/TATT, default none), A1,
+                   A2 and B_TA (default 0). Amplitudes are constants per source
+                   bin: a scalar applies to all bins; an array needs one value
+                   per bin. The core supplies the standard growth dependence. No
+                   redshift power law is inferred from a two-element list.
+                   SSC/cNG retain zero IA and Limber.
+        nsource  = number of source bins.
     Returns:
         A new mapping with nonlimber, rsd, ia and explicit per-bin
         amplitude lists A1, A2 and B_TA. The supplied mapping is not
@@ -157,9 +155,8 @@ def set_gaussian_model(
 
     Arguments:
         interface = compiled project interface.
-        settings = mapping with source_density_arcmin2 (one entry per
-            source bin) and an optional gaussian mapping (see
-            gaussian_model).
+        settings  = mapping with source_density_arcmin2 (one entry per source
+                    bin) and an optional gaussian mapping (see gaussian_model).
     Side effects:
         Replaces the interface's IA model and amplitudes: TATT when
         requested, otherwise NLA, with constant per-bin amplitudes
@@ -193,24 +190,24 @@ def initialize_forecast(
 
     Arguments:
         interface = caller's compiled project interface, with covariance
-            generation enabled at build time.
-        settings = resolved project mapping. cosmology supplies CAMB inputs;
-            lens_file/source_file are paths relative to project;
-            lens_density_arcmin2/source_density_arcmin2 give one density
-            per bin, in objects per arcmin^2; sigma_e_component gives one
-            per-component shape dispersion per source bin;
-            bias contains one linear bias per lens bin; the optional bias2
-            and bias_s2 contain one quadratic and one tidal bias per lens
-            bin (default zero, linear bias), in the normalization
-            delta_g = b1 delta + (b2/2) delta^2 + (bs2/2) s^2 of the core;
-            photoz_interpolation and photoz_zmid select the project's
-            redshift-file convention.
-            power_refinement, core_accuracyboost and integration_accuracy
-            set the power tables and core accuracy; gaussian is the
-            optional Gaussian IA model (see gaussian_model).
-            lens_photoz_stretch, when present, supplies the per-bin width
-            factors required by the DESxPlanck and DES cluster setters.
-        project = project directory, a Path or string.
+                    generation enabled at build time.
+        settings  = resolved project mapping. cosmology supplies CAMB inputs;
+                    lens_file/source_file are paths relative to project;
+                    lens_density_arcmin2/source_density_arcmin2 give one density
+                    per bin, in objects per arcmin^2; sigma_e_component gives one
+                    per-component shape dispersion per source bin; bias contains
+                    one linear bias per lens bin; the optional bias2 and bias_s2
+                    contain one quadratic and one tidal bias per lens bin
+                    (default zero, linear bias), in the normalization delta_g =
+                    b1 delta + (b2/2) delta^2 + (bs2/2) s^2 of the core;
+                    photoz_interpolation and photoz_zmid select the project's
+                    redshift-file convention. power_refinement,
+                    core_accuracyboost and integration_accuracy set the power
+                    tables and core accuracy; gaussian is the optional Gaussian
+                    IA model (see gaussian_model). lens_photoz_stretch, when
+                    present, supplies the per-bin width factors required by the
+                    DESxPlanck and DES cluster setters.
+        project   = project directory, a Path or string.
     Returns:
         Installed power and background arrays in the set_cosmology format.
         Power tables include the resolved power_refinement. Reinitialize
@@ -441,32 +438,32 @@ def compute_forecast(
 
     Arguments:
         interface = already initialized project interface.
-        settings = resolved project mapping with covariance_accuracy values,
-            cosmology, densities, area_deg2, theta_edges_arcmin, a_edges,
-            lnm_edges, excluded_gammat, band_first and band_last. An
-            optional gaussian entry must be a complete mapping stating
-            nonlimber, rsd and ia (see gaussian_model); an absent entry
-            selects Limber, zero-IA spectra without redshift-space
-            distortions.
-            Optional mask_cl is the raw binary-mask power spectrum from
-            geometry.load_mask_cl. It supplies SSC and the noise pair
-            areas; its area sqrt(4*pi*C_0) must agree with area_deg2 to
-            0.1% and becomes the common area. Optional
-            mask_pair_correlation supplies one measured w_W per angular
-            bin (the fraction of galaxy pairs at that separation that the
-            footprint keeps, geometry.correlation_pair_area) and replaces
-            only the real-space noise pair areas. SSC still uses mask_cl,
-            or a cap when no mask spectrum is supplied. These inputs do
-            not add the coupling of signal multipoles by the mask (the
-            mixing of nearby ell that a masked sky produces) to the
-            Gaussian signal term.
-        space = "real" for angular bins, "fourier" for E-mode bandpowers.
-        backend = None uses notebook wrappers; interface.covariance uses
-            the direct production bindings to the same C calculations.
-        rows = optional int32 [nobservable,3] (type,A,B) table. None selects
-            the project's full galaxy/shear forecast layout. A subset only
-            reduces measured rows; all internal crossed spectra remain.
-        progress = optional callable taking (stage, elapsed_seconds).
+        settings  = resolved project mapping with covariance_accuracy values,
+                    cosmology, densities, area_deg2, theta_edges_arcmin, a_edges,
+                    lnm_edges, excluded_gammat, band_first and band_last. An
+                    optional gaussian entry must be a complete mapping stating
+                    nonlimber, rsd and ia (see gaussian_model); an absent entry
+                    selects Limber, zero-IA spectra without redshift-space
+                    distortions. Optional mask_cl is the raw binary-mask power
+                    spectrum from geometry.load_mask_cl. It supplies SSC and the
+                    noise pair areas; its area sqrt(4*pi*C_0) must agree with
+                    area_deg2 to 0.1% and becomes the common area. Optional
+                    mask_pair_correlation supplies one measured w_W per angular
+                    bin (the fraction of galaxy pairs at that separation that the
+                    footprint keeps, geometry.correlation_pair_area) and replaces
+                    only the real-space noise pair areas. SSC still uses mask_cl,
+                    or a cap when no mask spectrum is supplied. These inputs do
+                    not add the coupling of signal multipoles by the mask (the
+                    mixing of nearby ell that a masked sky produces) to the
+                    Gaussian signal term.
+        space     = "real" for angular bins, "fourier" for E-mode bandpowers.
+        backend   = None uses notebook wrappers; interface.covariance uses the
+                    direct production bindings to the same C calculations.
+        rows      = optional int32 [nobservable,3] (type,A,B) table. None selects
+                    the project's full galaxy/shear forecast layout. A subset
+                    only reduces measured rows; all internal crossed spectra
+                    remain.
+        progress  = optional callable taking (stage, elapsed_seconds).
     Returns:
         Dict with G/SSC/cNG/total, mean signals and diagnostic arrays from
         the survey assembler, plus coordinate (geometric bin or band
@@ -606,9 +603,9 @@ def save_forecast(
     """Write a computed forecast and its resolved settings to a NumPy archive.
 
     Arguments:
-        result = dict returned by compute_forecast.
+        result   = dict returned by compute_forecast.
         filename = output .npz path, outside the likelihood's data directory;
-            numpy.savez appends .npz when the name lacks it.
+                   numpy.savez appends .npz when the name lacks it.
     Returns:
         Nothing. Replaces the named output if it already exists.
         Arrays load with numpy.load(..., allow_pickle=False). settings_json

@@ -94,8 +94,8 @@ def _luminance(rgb):
     brightness measure.
 
     Arguments:
-      rgb = color as (r, g, b) or (r, g, b, a), each channel in
-            [0, 1]; an alpha channel is ignored.
+      rgb = color as (r, g, b) or (r, g, b, a), each channel in [0, 1]; an
+            alpha channel is ignored.
 
     Returns:
       the weighted channel sum, a float in [0, 1].
@@ -116,8 +116,8 @@ def _style_factor(ls):
     is; the factor grows as the mean "on" segment shrinks.
 
     Arguments:
-      ls = a _LINESTYLES entry: the string "-" (solid) or an
-           (offset, dash pattern) tuple.
+      ls = a _LINESTYLES entry: the string "-" (solid) or an (offset, dash
+           pattern) tuple.
 
     Returns:
       a float in [1, 2]: 1 for solid, up to 2 for the shortest
@@ -172,47 +172,48 @@ def plot_response_function(
     the caller computes.
 
     Arguments:
-      k      = wavenumbers in h/Mpc (the x axis).
-      resp   = 4D response array (n_k, n_slice, n_bin, n_bin), as
-               the notebook response functions return it; only the
-               diagonal bins (i, i) are plotted. A 3D array
-               (n_k, n_slice, n_bin) plots bin i directly: the
-               single-bin-index probes (CMB lensing x shear) have no
-               tomographic pair to take a diagonal of.
-      labels = one LaTeX legend label per plotted slice.
-      ylabel = y-axis label (LaTeX string).
-      idx    = position of each label's slice on the array's second
-               axis, or None when label j is slice j.
-      normalize = divide each curve by its own maximum: a
-               display-only shape comparison. Peak normalization
-               removes the amplitude differences between bins and
-               slices (the drawn heights no longer compare physical
-               contributions), takes no absolute value, integrates
-               nothing, and assumes each curve's maximum is positive
-               (a curve with a nonpositive maximum is flipped or
-               blown up by the division). It is not a unit-area or
-               probability normalization.
-      ncolors = how many colors the colormap is split into, or None
-               for one per label. Passing more than len(labels)
-               reproduces figures whose color list was built for a
-               longer slice axis.
-      ntomo  = maximum number of tomographic bins drawn: the first
-               min(ntomo, n_bin); bin (i, i) takes dash pattern i,
-               and the 8 patterns repeat beyond 8 bins.
-      xtickformat = "2g" for two-significant-digit x tick labels
-               (0.01, 0.1, 1, 10), or "scalar" for matplotlib's
-               plain number formatter.
-      cmap   = matplotlib colormap name; label j takes color j of
-               ncolors evenly spaced samples of it.
-      figsize = figure size in inches (width, height).
-      fontsize = one size for every text element; the family
-               knobs below override it one by one.
-      yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
-      xaxisticklabelsize, legendfontsize = the same size names
-               every plotter of plot_datavectors takes; None
-               (default) falls back to fontsize.
-      show   = a true value calls plt.show() at the end; 0 or None
-               leaves the figure open as the current pyplot figure.
+      k           = wavenumbers in h/Mpc (the x axis).
+      resp        = 4D response array (n_k, n_slice, n_bin, n_bin), as the
+                    notebook response functions return it; only the diagonal
+                    bins (i, i) are plotted. A 3D array (n_k, n_slice,
+                    n_bin) plots bin i directly: the single-bin-index probes
+                    (CMB lensing x shear) have no tomographic pair to take a
+                    diagonal of.
+      idx         = position of each label's slice on the array's second
+                    axis, or None when label j is slice j.
+      ntomo       = maximum number of tomographic bins drawn: the first
+                    min(ntomo, n_bin); bin (i, i) takes dash pattern i, and
+                    the 8 patterns repeat beyond 8 bins.
+
+      ylabel      = y-axis label (LaTeX string).
+      normalize   = divide each curve by its own maximum: a display-only
+                    shape comparison. Peak normalization removes the
+                    amplitude differences between bins and slices (the drawn
+                    heights no longer compare physical contributions), takes
+                    no absolute value, integrates nothing, and assumes each
+                    curve's maximum is positive (a curve with a nonpositive
+                    maximum is flipped or blown up by the division). It is
+                    not a unit-area or probability normalization.
+      xtickformat = "2g" for two-significant-digit x tick labels (0.01, 0.1,
+                    1, 10), or "scalar" for matplotlib's plain number
+                    formatter.
+
+      labels      = one LaTeX legend label per plotted slice.
+      ncolors     = how many colors the colormap is split into, or None for
+                    one per label. Passing more than len(labels) reproduces
+                    figures whose color list was built for a longer slice
+                    axis.
+      cmap        = matplotlib colormap name; label j takes color j of
+                    ncolors evenly spaced samples of it.
+
+      figsize     = figure size in inches (width, height).
+      fontsize    = one size for every text element; the family knobs below
+                    override it one by one.
+      show        = a true value calls plt.show() at the end; 0 or None
+                    leaves the figure open as the current pyplot figure.
+      xaxisticklabelsize, legendfontsize = the same size names every plotter
+          of plot_datavectors takes; None falls back to fontsize
+          (default: None).
 
     Returns:
       None in every case: the function opens a new pyplot figure

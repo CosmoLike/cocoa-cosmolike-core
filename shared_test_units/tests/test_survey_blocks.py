@@ -32,8 +32,8 @@ class FakeSurvey:
         """Set optional failure modes for the pure layout checks.
 
         Arguments:
-          leak = whether the first control also changes the second block.
-          converged = whether the first block is insensitive to its control.
+          leak        = whether the first control also changes the second block.
+          converged   = whether the first block is insensitive to its control.
           reset_fails = whether a changed trial leaves a stale value after reset.
 
         Returns:
@@ -194,9 +194,9 @@ class FakeJointInterface:
         """Receive the global controls and active local multipliers.
 
         Arguments:
-          accuracy_boost = native table-size factor, held at one.
+          accuracy_boost       = native table-size factor, held at one.
           integration_accuracy = global quadrature level, held at zero.
-          factors = named multipliers supplied by check_blocks.
+          factors              = named multipliers supplied by check_blocks.
 
         Returns: None.
         Side effects: updates local factor state.
@@ -229,7 +229,7 @@ class TestSurveyBlocks(unittest.TestCase):
         """Run the shared checker against one fake native survey.
 
         Arguments:
-          survey = a FakeSurvey instance supplying native-like functions.
+          survey    = a FakeSurvey instance supplying native-like functions.
           overrides = optional named arguments replacing normal inputs.
 
         Returns: changed retained-row counts for both active blocks.

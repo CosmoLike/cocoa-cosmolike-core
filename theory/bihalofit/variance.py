@@ -194,9 +194,11 @@ class ReferenceVariance:
         """Return owned fit arrays, the power multiplier and their input record.
 
         Arguments:
-          tables = validated linear power, growth and cosmological scalars.
-          fit_nz = coefficient redshift count in the uniform production mode.
-          table_boost = dense-reader ratio used by the reference calculation.
+          tables         = validated linear power, growth and cosmological
+                           scalars.
+          fit_nz         = coefficient redshift count in the uniform production
+                           mode.
+          table_boost    = dense-reader ratio used by the reference calculation.
           source_readers = retain the upstream cubic-reader convention.
         Returns:
           fit dictionary, scalar power multiplier and independent metadata.

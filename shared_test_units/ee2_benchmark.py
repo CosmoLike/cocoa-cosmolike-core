@@ -560,7 +560,7 @@ def install(u, directory):
     its copy in a run of run_end_to_end.sh, so a run never writes tests/.
 
     Arguments:
-      u = the project's test utilities (TESTS_DIR).
+      u         = the project's test utilities (TESTS_DIR).
       directory = the folder --ee2-benchmark wrote.
 
     Returns:

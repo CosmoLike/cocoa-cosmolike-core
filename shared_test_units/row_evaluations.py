@@ -76,14 +76,15 @@ def evaluate_row_jobs(
     Without weights the caller retains the equal division of rows.
 
     Arguments:
-      jobs = ordered evaluate() keyword dictionaries, each with rows and target.
-      row_owners = one sequence per job, in its original point order.
-                   Use identical ranks for points timed at several settings.
-                   Each worker keeps the order of the rows assigned to it.
-      mpi_comm = MPI communicator, or None for one process.
-      run_jobs = callable accepting (jobs, mpi_comm, root_only) returning results in
-                 job order; every result has vectors, costs, mask, precision
-                 and readback arrays.
+      jobs       = ordered evaluate() keyword dictionaries, each with rows and
+                   target.
+      row_owners = one sequence per job, in its original point order. Use identical
+                   ranks for points timed at several settings. Each worker keeps the
+                   order of the rows assigned to it.
+      mpi_comm   = MPI communicator, or None for one process.
+      run_jobs   = callable accepting (jobs, mpi_comm, root_only) returning results
+                   in job order; every result has vectors, costs, mask, precision
+                   and readback arrays.
 
     Returns:
       A list of complete evaluation results in the original job order,

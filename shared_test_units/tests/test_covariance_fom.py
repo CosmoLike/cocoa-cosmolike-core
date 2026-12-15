@@ -51,7 +51,7 @@ def _write_json(path, record):
     """Save a small receipt with the same JSON representation as the runner.
 
     Arguments:
-      path = destination path inside the temporary run.
+      path   = destination path inside the temporary run.
       record = JSON-compatible mapping of resolved inputs.
 
     Returns:
@@ -73,9 +73,9 @@ def _run(
     both the plan and the derivative archive by SHA-256.
 
     Arguments:
-      folder = empty temporary run directory.
+      folder  = empty temporary run directory.
       factors = optional mapping from trial name to positive covariance scale.
-      widths = four prior widths; NaN means no Gaussian prior.
+      widths  = four prior widths; NaN means no Gaussian prior.
 
     Returns:
       Path to the synthetic run folder. Writes plan, derivatives, matrices,
@@ -162,8 +162,8 @@ def _rewrite_matrix(
     check: a corrupt matrix cannot pass merely because its receipt matches.
 
     Arguments:
-      run = synthetic run root.
-      trial = one of the four saved trial names.
+      run     = synthetic run root.
+      trial   = one of the four saved trial names.
       changes = mapping of replacement NumPy archive fields.
 
     Returns:

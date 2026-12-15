@@ -60,8 +60,8 @@ def declared_amplitude_bias_cuts(
     names are not read.
 
     Arguments:
-      priors = the prior block of the yaml ({name: lambda text}); None
-               or an empty block gives no cuts.
+      priors = the prior block of the yaml ({name: lambda text}); None or an empty block
+               gives no cuts.
 
     Returns:
       {prior name: (amplitude name, bias name, A0, b0, limit)}, in the
@@ -170,58 +170,57 @@ def compute_matter_emulator_fisher(
          contours.
 
     Arguments:
-      model, likelihood = initialized CAMB Cobaya model and its likelihood.
-      center = sampled parameter dictionary; fixed inputs come from Cobaya.
-      precision = native precision, including zero masked rows.
-      params = parameter specifications of this same configuration.
-      output = directory for derivatives, priors and bounded samples.
+      model, likelihood   = initialized CAMB Cobaya model and its likelihood.
+      center              = sampled parameter dictionary; fixed inputs come from Cobaya.
+      precision           = native precision, including zero masked rows.
+      params              = parameter specifications of this same configuration.
+      rows                = optional unmasked data subset; requires the full covariance.
+      covariance          = full covariance, only used when selecting data rows.
 
-      steps = optional named absolute stencil steps (not relative steps).
-      parameters = optional differentiated names. The complete sampled
-        center still reaches Cobaya, including undifferentiated nuisances.
-        Without this override, ordinary NLA excludes its exact TATT-only
-        A2_1, A2_2 and BTA_1 coordinates: their independent priors factor out.
+      steps               = optional named absolute stencil steps (not relative steps).
+      parameters          = optional differentiated names. The complete sampled center still
+                            reaches Cobaya, including undifferentiated nuisances. Without
+                            this override, ordinary NLA excludes its exact TATT-only A2_1,
+                            A2_2 and BTA_1 coordinates: their independent priors factor out.
+      select_vector       = optional native mask/compression before derivatives.
+      derivative_provider = optional callable(model, likelihood, center, steps) returning
+                            {name: (full derivative at h, full derivative at h/2)}. Supplied
+                            columns replace expensive finite differences for those names; the
+                            remaining parameters retain the common stencil and all priors.
+      amplitude_bias_cuts = optional {external prior name: (amplitude name, bias name,
+                            reference amplitude, reference bias, limit)}. Each explicitly
+                            declared hard prior is (amplitude/A0)*(bias/b0)^2 <= limit. Its
+                            interior curvature is zero; the coupled boundary is retained in
+                            every bounded integral. Other external priors are refused.
+      noise_reference     = optional default-accuracy Fisher directory. Its measured noise
+                            contributions select the higher-accuracy columns. Only the
+                            explicit full audit then evaluates the remaining columns.
+      noise_fraction      = fraction of baseline noise contribution prioritized; omitted
+                            higher-accuracy contributions are unknown in the cheap test.
+      noise_screen        = save the shared fourth-difference/FoM noise diagnostics; requires
+                            a resolved full Fisher matrix and the target cosmology pair.
+      single_step         = use only the fixed h stencil. With a noise reference, measure
+                            only sensitive columns and report the estimated FoM shift.
+      stencil_rows_provider = optional callable(model, likelihood, center, steps) returning
+          {sampled name: boolean mask in the supplied precision order} for one-step stencils
+          whose response is confined to known rows. Disjoint stencils can share the same
+          model calls.
+      screen_points       = optional local share of a single-step MPI refinement.
 
-      select_vector = optional native mask/compression before derivatives.
-      derivative_provider = optional callable(model, likelihood, center, steps)
-        returning {name: (full derivative at h, full derivative at h/2)}.
-        Supplied columns replace expensive finite differences for those names;
-        the remaining parameters retain the common stencil and all priors.
-      stencil_rows_provider = optional callable(model, likelihood, center, steps)
-        returning {sampled name: boolean mask in the supplied precision order}
-        for one-step stencils whose response is confined to known rows.
-        Disjoint stencils can share the same model calls.
-
-      amplitude_bias_cuts = optional {external prior name:
-        (amplitude name, bias name, reference amplitude, reference bias, limit)}.
-        Each explicitly declared hard prior is (amplitude/A0)*(bias/b0)^2
-        <= limit. Its interior curvature is zero; the coupled boundary is
-        retained in every bounded integral. Other external priors are refused.
-
-      mpi_comm = optional communicator passed to the existing shared
-        mpi_batching.run_owned_jobs. A complete h/h2 derivative column is
-        one job; each rank owns a model, and rank zero assembles the result.
-      sample = integrate bounded contours after saving the full Fisher.
-
-      noise_reference = optional default-accuracy Fisher directory. Its
-        measured noise contributions select the higher-accuracy columns.
-        Only the explicit full audit then evaluates the remaining columns.
-      screen_points = optional local share of a single-step MPI refinement.
-      noise_fraction = fraction of baseline noise contribution prioritized;
-        omitted higher-accuracy contributions are unknown in the cheap test.
-      single_step = use only the fixed h stencil. With a noise reference,
-        measure only sensitive columns and report the estimated FoM shift.
-      noise_screen = save the shared fourth-difference/FoM noise diagnostics;
-        requires a resolved full Fisher matrix and the target cosmology pair.
-
-      rows = optional unmasked data subset; requires the full covariance.
-      covariance = full covariance, only used when selecting data rows.
       sample_power, seeds, min_effective = bounded integration controls.
-      fom_pairs = optional FoM target pairs in the --pairs text form of
-        figures.resolve_pairs, for example "omegam:As_1e9,w:wa". None
-        (the default) keeps the targets _fom_targets detects from the
-        parameter names. A given text is saved in fisher.npz (key
-        fom_pairs), and every FoM screen that reads this file uses it.
+      sample              = integrate bounded contours after saving the full Fisher.
+      fom_pairs           = optional FoM target pairs in the --pairs text form of
+                            figures.resolve_pairs, for example "omegam:As_1e9,w:wa". None
+                            keeps the targets _fom_targets detects from the parameter names.
+                            A given text is saved in fisher.npz (key fom_pairs), and every
+                            FoM screen that reads this file uses it (default: None).
+
+      mpi_comm            = optional communicator passed to the existing shared
+                            mpi_batching.run_owned_jobs. A complete h/h2 derivative column is
+                            one job; each rank owns a model, and rank zero assembles the
+                            result.
+
+      output              = directory for derivatives, priors and bounded samples.
 
     Returns:
       sample_matter_emulator_fisher's dictionary of weighted samples.
@@ -595,10 +594,9 @@ def _fisher_parameter_names(
     boundary at zero.
 
     Arguments:
-      model = initialized Cobaya model (sampled_params gives the order).
+      model      = initialized Cobaya model (sampled_params gives the order).
       likelihood = its project likelihood; IA_model 0 means NLA.
-      parameters = optional explicit differentiated names; None selects
-        them as above.
+      parameters = optional explicit differentiated names; None selects them as above.
 
     Returns:
       (sampled, names, inactive_nla): every sampled name in Cobaya's
@@ -652,7 +650,7 @@ def _fisher_fixed_baryon_coordinates(
     fixed_H0, so the bounded integration applies the same cut.
 
     Arguments:
-      names = differentiated parameter names.
+      names  = differentiated parameter names.
       params = parameter specifications of the configuration.
       center = {sampled name: float value}.
 
@@ -691,10 +689,10 @@ def _fisher_bounds_and_steps(
     except that the one-step screen still keeps it inside the prior.
 
     Arguments:
-      names = differentiated parameter names.
-      params = parameter specifications of the configuration.
-      center = {sampled name: float value}.
-      steps = optional {name: absolute step} overrides, or None.
+      names       = differentiated parameter names.
+      params      = parameter specifications of the configuration.
+      center      = {sampled name: float value}.
+      steps       = optional {name: absolute step} overrides, or None.
       single_step = True for the one-step (cheap) screen.
 
     Returns:
@@ -785,8 +783,8 @@ def _fisher_amplitude_cut_arrays(
     strictly inside the cut.
 
     Arguments:
-      cuts = {prior name: (amplitude name, bias name, A0, b0, limit)}.
-      names = differentiated parameter names.
+      cuts   = {prior name: (amplitude name, bias name, A0, b0, limit)}.
+      names  = differentiated parameter names.
       center = {sampled name: float value}.
 
     Returns:
@@ -839,8 +837,8 @@ def _fisher_data_metric(
     leaving them out.
 
     Arguments:
-      precision = native precision [n_data, n_data], zero rows masked.
-      rows = optional unique unmasked integer row indices, or None.
+      precision  = native precision [n_data, n_data], zero rows masked.
+      rows       = optional unique unmasked integer row indices, or None.
       covariance = full covariance [n_data, n_data], needed with rows.
 
     Returns:
@@ -903,11 +901,11 @@ class _FisherPrediction:
     changed the state, and the point is refused.
 
     Arguments:
-      model = initialized Cobaya model.
-      likelihood = its project likelihood.
+      model         = initialized Cobaya model.
+      likelihood    = its project likelihood.
       select_vector = optional native mask/compression of the full vector.
-      n_data = length of the native precision (the selected vector size).
-      selected = indices of the data rows the Fisher matrix uses.
+      n_data        = length of the native precision (the selected vector size).
+      selected      = indices of the data rows the Fisher matrix uses.
     """
 
     def __init__(
@@ -1009,13 +1007,13 @@ def _supplied_derivative_columns(
     """Check the supplied derivative columns and keep their Fisher rows.
 
     Arguments:
-      supplied = {name: (full derivative at h, full derivative at h/2)}
-        returned by the derivative provider.
-      names = differentiated parameter names.
-      single_step = True keeps only the h entry of each pair.
+      supplied      = {name: (full derivative at h, full derivative at h/2)} returned by the
+                      derivative provider.
+      names         = differentiated parameter names.
+      single_step   = True keeps only the h entry of each pair.
       select_vector = optional native mask/compression applied first.
-      n_data = length of the native precision.
-      selected = indices of the Fisher data rows.
+      n_data        = length of the native precision.
+      selected      = indices of the Fisher data rows.
 
     Returns:
       {name: [derivative at h] or [at h, at h/2]}, each at the selected
@@ -1067,14 +1065,14 @@ def _stencil_row_support(
     calls (_fisher_column_jobs groups them).
 
     Arguments:
-      stencil_rows_provider = callable(model, likelihood, center, steps)
-        returning {name: boolean mask in the native precision order}.
+      stencil_rows_provider = callable(model, likelihood, center, steps) returning {name:
+          boolean mask in the native precision order}.
       model, likelihood = the initialized model and its likelihood.
-      center = {sampled name: float value}.
-      remaining_steps = {name: absolute step} of the columns computed
-        by finite differences.
-      n_data = length of the native precision.
-      selected = indices of the Fisher data rows.
+      center            = {sampled name: float value}.
+      remaining_steps   = {name: absolute step} of the columns computed by finite
+                          differences.
+      n_data            = length of the native precision.
+      selected          = indices of the Fisher data rows.
 
     Returns:
       {name: boolean mask at the selected rows}.
@@ -1321,13 +1319,13 @@ def _evaluate_fisher_column(
     ranks.
 
     Arguments:
-      job = one parameter name, or a tuple of names with disjoint rows.
-      single_step = True for the one-step five-point stencil.
-      center = {sampled name: float value}.
+      job            = one parameter name, or a tuple of names with disjoint rows.
+      single_step    = True for the one-step five-point stencil.
+      center         = {sampled name: float value}.
       absolute_steps = {name: absolute step}.
-      bounds = {name: (lower, upper)} prior bounds.
-      cache = ExactMeanCache of the centered prediction.
-      row_support = {name: boolean mask at the Fisher rows}.
+      bounds         = {name: (lower, upper)} prior bounds.
+      cache          = ExactMeanCache of the centered prediction.
+      row_support    = {name: boolean mask at the Fisher rows}.
 
     Returns:
       (error text or None, {name: (derivative at h, derivative at h/2
@@ -1428,11 +1426,11 @@ def _noise_screen_selection(
     of these sets.
 
     Arguments:
-      noise_reference = default-accuracy Fisher directory (fisher.npz).
-      single_step = True for the one-step screen (only the h terms).
-      noise_fraction = fraction of the baseline noise to cover, in (0, 1].
-      names, remaining = differentiated and finite-difference names.
-        Pass None for both to use the Default archive's partition.
+      noise_reference  = default-accuracy Fisher directory (fisher.npz).
+      single_step      = True for the one-step screen (only the h terms).
+      noise_fraction   = fraction of the baseline noise to cover, in (0, 1].
+      names, remaining = differentiated and finite-difference names. Pass None for both to
+                         use the Default archive's partition.
 
     Returns:
       (baseline, baseline_noise, selected_names): the loaded baseline
@@ -1507,12 +1505,12 @@ def _fisher_column_jobs(
     coordinates go first, so different ranks take them.
 
     Arguments:
-      group = names whose columns this round computes.
-      row_support = {name: boolean mask at the Fisher rows}.
-      single_step = True for the one-step screen.
-      baseline_noise = matter_emulator_fisher_noise of the baseline, or
-        None without a noise screen.
-      mpi_comm = MPI communicator, or None.
+      group          = names whose columns this round computes.
+      row_support    = {name: boolean mask at the Fisher rows}.
+      single_step    = True for the one-step screen.
+      baseline_noise = matter_emulator_fisher_noise of the baseline, or None without a noise
+                       screen.
+      mpi_comm       = MPI communicator, or None.
 
     Returns:
       the list of jobs: names and tuples of names.
@@ -1578,14 +1576,14 @@ def _write_selected_noise_screen(
       estimated_fom_shift.txt and estimated_fom_shift_targets.txt.
 
     Arguments:
-      output = Fisher directory of this accuracy setting.
-      baseline = the default-accuracy fisher.npz archive.
-      names = differentiated parameter names.
-      selected_names = columns measured at this setting.
-      supplied_names = names whose columns the provider supplied.
-      absolute_steps = {name: absolute step}.
+      output          = Fisher directory of this accuracy setting.
+      baseline        = the default-accuracy fisher.npz archive.
+      names           = differentiated parameter names.
+      selected_names  = columns measured at this setting.
+      supplied_names  = names whose columns the provider supplied.
+      absolute_steps  = {name: absolute step}.
       stencil_columns = {name: stencil values per step}.
-      single_step = True for the one-step screen.
+      single_step     = True for the one-step screen.
 
     Returns:
       nothing.
@@ -1736,27 +1734,31 @@ def _save_fisher_archive(
       definition.txt (what the matrix includes) in output.
 
     Arguments:
-      output = Fisher directory of this accuracy setting.
-      names, sampled, inactive_nla = differentiated, sampled and
-        omitted NLA names.
-      columns = {name: [derivative at h] or [at h, at h/2]}.
+      output          = Fisher directory of this accuracy setting.
+
+      names           = differentiated names.
+      sampled         = sampled names.
+      inactive_nla    = omitted NLA names.
+      widths          = {name: Gaussian prior scale}.
+      selected        = indices of the Fisher data rows.
+      center          = {sampled name: float value}.
+      lower, upper    = prior bounds in names order.
+      absolute_steps  = {name: absolute step}.
+
+      columns         = {name: [derivative at h] or [at h, at h/2]}.
       stencil_columns = {name: stencil values per step}.
-      remaining = names computed by finite differences.
-      supplied_names = names whose columns the provider supplied.
-      widths = {name: Gaussian prior scale}.
-      arguments = {"precision" or "covariance": metric}.
-      metric = the data metric block [n_rows, n_rows].
-      rows_given = True when the metric is a covariance block.
-      selected = indices of the Fisher data rows.
-      reference = prediction at the center, at the selected rows.
-      center = {sampled name: float value}.
-      lower, upper = prior bounds in names order.
-      absolute_steps = {name: absolute step}.
-      cuts, cut_parameters, cut_scales = the declared amplitude-bias cuts
-        and their two tables (_fisher_amplitude_cut_arrays).
-      fom_pairs = declared FoM target pairs text, or None.
+      remaining       = names computed by finite differences.
+      supplied_names  = names whose columns the provider supplied.
+      arguments       = {"precision" or "covariance": metric}.
+      metric          = the data metric block [n_rows, n_rows].
+      rows_given      = True when the metric is a covariance block.
+      reference       = prediction at the center, at the selected rows.
+
+      cuts, cut_parameters, cut_scales = the declared amplitude-bias cuts and their two
+          tables (_fisher_amplitude_cut_arrays).
+      fom_pairs       = declared FoM target pairs text, or None.
       fixed_baryon_coordinates = {"fixed_omegab": ..., "fixed_H0": ...}.
-      single_step = True for the one-step screen.
+      single_step     = True for the one-step screen.
 
     Returns:
       nothing.
@@ -1897,10 +1899,10 @@ def _write_fisher_noise_records(
       noise_definition.txt (the FoM changes per target) in output.
 
     Arguments:
-      output = Fisher directory holding the fisher.npz just written.
-      names = differentiated parameter names.
+      output          = Fisher directory holding the fisher.npz just written.
+      names           = differentiated parameter names.
       noise_reference = default-accuracy Fisher directory, or None.
-      single_step = True for the one-step screen (h only).
+      single_step     = True for the one-step screen (h only).
 
     Returns:
       nothing.
@@ -2017,9 +2019,9 @@ def _fom_targets(
     is the same.
 
     Arguments:
-      names = parameter names of the Fisher matrix.
+      names  = parameter names of the Fisher matrix.
       center = fiducial values in the same order.
-      pairs = declared target pairs, or None to detect them.
+      pairs  = declared target pairs, or None to detect them.
     Returns:
       (targets, note): targets is a list of (label, pair, kept), with
       kept the indices of the rows and columns that stay in F; note
@@ -2134,9 +2136,9 @@ def _fom_screen_stages(
     gg and gs non-Limber early-exit tolerances to zero for the entire stencil.
 
     Arguments:
-      single_step = True for the cheap test.
+      single_step  = True for the cheap test.
       confirmation = True when fisher_confirmation_settings is supplied.
-      ladder = the list of ladder rungs, or None.
+      ladder       = the list of ladder rungs, or None.
     Returns:
       (stage folder names in run order, {stage: printed name}).
     """
@@ -2258,7 +2260,7 @@ def _top_accuracy_controls(
     Higher's by 3/2. The non-Limber radial boost is not changed.
 
     Arguments:
-      options = the likelihood options of Highest.
+      options   = the likelihood options of Highest.
       camb_args = the CAMB extra_args of Highest.
     Returns:
       (likelihood controls, CAMB controls) to update Highest with.
@@ -2375,16 +2377,15 @@ def _fom_accuracy_table(
     target ("none" when no setting before the last one qualifies).
 
     Arguments:
-      stage_rows = list of (stage, controls, shifts, settings file);
-        controls are the five numerical controls of the table, shifts
-        is None for the ordinary setting, else _read_fom_target_shifts.
+      stage_rows   = list of (stage, controls, shifts, settings file); controls are the five
+                     numerical controls of the table, shifts is None for the ordinary
+                     setting, else _read_fom_target_shifts.
       stage_labels = {stage: printed name of the setting}.
-      tolerance = relative FoM tolerance.
-      mcmc = None, or the "MCMC (as run)" row: {"ratios": {label: exact
-        FoM_full(MCMC as run)/FoM_full(Default)} or None when it was not
-        computed, "note": why not, "settings": its settings file}. It
-        opens every block with verdict "-" and takes no part in the
-        changes or the verdict.
+      tolerance    = relative FoM tolerance.
+      mcmc         = None, or the "MCMC (as run)" row: {"ratios": {label: exact FoM_full(MCMC
+                     as run)/FoM_full(Default)} or None when it was not computed, "note": why
+                     not, "settings": its settings file}. It opens every block with verdict
+                     "-" and takes no part in the changes or the verdict.
     Returns:
       (table text, 1 when any target failed else 0).
     Side effects:
@@ -2858,9 +2859,9 @@ def sample_matter_emulator_fisher(
     """Integrate a saved centered Fisher Gaussian over all prior bounds.
 
     Arguments:
-      output = directory holding compute_matter_emulator_fisher's archive.
-      sample_power = base-two sample exponent per independent Sobol scramble.
-      seeds = at least two distinct integer scrambling seeds.
+      output        = directory holding compute_matter_emulator_fisher's archive.
+      sample_power  = base-two sample exponent per independent Sobol scramble.
+      seeds         = at least two distinct integer scrambling seeds.
       min_effective = minimum importance effective count in each scramble.
     Returns:
       dictionary with names, values, weights, covariance and diagnostics.
@@ -3308,9 +3309,9 @@ def _matter_emulator_plot_columns(
 
     Arguments:
       fisher_names = parameter names of the bounded Fisher samples.
-      point_names = column names of the comparison point table.
-      pairs = the --pairs text; None selects DEFAULT_PAIRS, with planes
-              the Fisher names cannot build left out.
+      point_names  = column names of the comparison point table.
+      pairs        = the --pairs text; None selects DEFAULT_PAIRS, with planes the Fisher
+                     names cannot build left out.
 
     Returns:
       list of column names.
@@ -3437,25 +3438,26 @@ def plot_matter_emulator_fisher(
     percent of the bounded local Fisher distribution, respectively.
 
     Arguments:
-      output = Fisher directory containing bounded_samples.npz.
-      points_file = named-column comparison parameters in saved row order.
+      output         = Fisher directory containing bounded_samples.npz.
+      points_file    = named-column comparison parameters in saved row order.
       distances_file = distances.txt with matching sequential row indices.
-      names = optional displayed cosmological names; None shows the
-        standard names and the columns of pairs
-        (_matter_emulator_plot_columns). A saved contours.json fixes
-        the names to its own.
-      project_name = project label printed on the figure.
       local_points_file, local_distances_file = optional second comparison.
-      amplitude_max = upper plotting and integration bound on 10^9 A_s;
-        a tighter saved prior bound remains in force.
-      omega_m_bounds = comparison interval imposed before marginalization;
-        intersects, rather than widens, the saved prior.
-      show = 1 (the default) saves the PNG and PDF and closes the figure;
-        None saves nothing and returns the open figure, so a test can read
-        the drawn contours, axis ranges and legend. The caller then closes
-        it with matplotlib.pyplot.close.
-      pairs = the --pairs text of figures.resolve_pairs; None (the
-        default) selects DEFAULT_PAIRS.
+
+      names          = optional displayed cosmological names; None shows the standard names
+                       and the columns of pairs (_matter_emulator_plot_columns). A saved
+                       contours.json fixes the names to its own.
+      project_name   = project label printed on the figure.
+      amplitude_max  = upper plotting and integration bound on 10^9 A_s; a tighter saved
+                       prior bound remains in force.
+      omega_m_bounds = comparison interval imposed before marginalization; intersects, rather
+                       than widens, the saved prior.
+      pairs          = the --pairs text of figures.resolve_pairs; None selects DEFAULT_PAIRS
+                       (default: None).
+
+      show           = 1 saves the PNG and PDF and closes the figure; None saves nothing and
+                       returns the open figure, so a test can read the drawn contours, axis
+                       ranges and legend. The caller then closes it with
+                       matplotlib.pyplot.close (default: 1).
     Returns:
       with show = 1, the saved PNG and PDF paths; with show = None, the
       tuple (figure, axes), axes a 2D array of matplotlib axes (rows,

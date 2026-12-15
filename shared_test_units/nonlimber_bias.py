@@ -538,7 +538,7 @@ class BiasStudy:
                                RECEIPT_MODES.
 
         Arguments:
-          u = the project's cocoa_test_utils module.
+          u         = the project's cocoa_test_utils module.
           published = the published study folder.
 
         Returns:

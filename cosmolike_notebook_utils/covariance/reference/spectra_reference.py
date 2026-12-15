@@ -30,9 +30,10 @@ def lensing_efficiency(
     cumulative integrals; this direct sum does not use that decomposition.
 
     Arguments:
-        distance = foreground distance in an arbitrary length unit.
-        source_distance = [nnode] distances in the same unit, all >= distance.
-        source_density = normalized n(z) at these quadrature nodes.
+        distance         = foreground distance in an arbitrary length unit.
+        source_distance  = [nnode] distances in the same unit, all >=
+                           distance.
+        source_density   = normalized n(z) at these quadrature nodes.
         redshift_weights = positive dz integration weights.
     Returns: dimensionless g.
     """
@@ -52,13 +53,13 @@ def power_at_nodes(
     extrapolates linearly in both variables.
 
     Arguments:
-        archive = mapping of the CAMB input arrays archived by survey_inputs:
-            log10k_2D (k in h/Mpc), z_2D, and lnP_linear, lnP_nonlinear
-            (ln P with P in (Mpc/h)^3).
-        ell = [nell] multipoles.
+        archive  = mapping of the CAMB input arrays archived by survey_inputs:
+                   log10k_2D (k in h/Mpc), z_2D, and lnP_linear, lnP_nonlinear
+                   (ln P with P in (Mpc/h)^3).
+        ell      = [nell] multipoles.
         geometry = [4,nnode], rows a, chi, f_K, dchi in c/H0 units.
-        linear = True selects the linear total-matter table, False the
-            nonlinear one.
+        linear   = True selects the linear total-matter table, False the
+                   nonlinear one.
     Returns:
         [nell,nnode] P in (c/H0)^3; edge brackets give power-law k tails.
     """
@@ -105,17 +106,20 @@ def limber_matrix(
     """Integrate every field pair without pair exclusions or positivity cuts.
 
     Arguments:
-        ell = [nell] multipoles >= 1.
-        geometry = [4,nnode], a, chi, f_K, dchi in the supplied length unit;
-            only f_K and dchi enter the integral.
-        windows = [3,nfield,nnode], density, lensing, signed intrinsic terms,
-            in inverse length.
-        nlens = number of lens fields, which precede the source fields.
-        power = [nell,nnode] matter power in the cube of that length unit.
-        rsd = optional [nell,nlens,nnode] additional lens window.
+        ell           = [nell] multipoles >= 1.
+        geometry      = [4,nnode], a, chi, f_K, dchi in the supplied length
+                        unit; only f_K and dchi enter the integral.
+        windows       = [3,nfield,nnode], density, lensing, signed intrinsic
+                        terms, in inverse length.
+        nlens         = number of lens fields, which precede the source
+                        fields.
+        power         = [nell,nnode] matter power in the cube of that length
+                        unit.
+        rsd           = optional [nell,nlens,nnode] additional lens window.
         distance_unit = ratio of desired to supplied distance representation:
-            multiply f_K,dchi by it, divide windows by it, multiply P by its
-            cube. The output must be invariant under this conversion.
+                        multiply f_K,dchi by it, divide windows by it,
+                        multiply P by its cube. The output must be invariant
+                        under this conversion.
     Returns:
         [nell,nfield,nfield] dimensionless symmetric signal spectra.
     """

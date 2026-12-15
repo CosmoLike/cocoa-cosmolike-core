@@ -24,7 +24,7 @@ def _positive_covariance(matrix, label):
 
     Arguments:
       matrix = square covariance array, in the units of its coordinates.
-      label = name of the matrix for a failure message.
+      label  = name of the matrix for a failure message.
 
     Returns:
       owned float64 square array in its original units.
@@ -63,8 +63,8 @@ def _plane(parameter_covariance, first, second, label):
 
     Arguments:
       parameter_covariance = full covariance of sampled parameters.
-      first, second = distinct integer parameter-column indices.
-      label = output target name.
+      first, second        = distinct integer parameter-column indices.
+      label                = output target name.
 
     Returns:
       (2 by 2 float64 array, positive Python float FoM).
@@ -103,14 +103,18 @@ def forecast_metrics(
     (w, w0pwa) maps to (w0, wa) by w0=w and wa=w0pwa-w.
 
     Arguments:
-      total = finite, exactly symmetric, positive definite full covariance
-          [nfull,nfull], in observable squared units.
-      rows = distinct integer indices [nactive] into the full row order.
-      derivatives = finite Jacobian [nactive,nparameter], with rows in the
-          exact order supplied by rows and columns in names order.
-      names = distinct nonempty strings; As_1e9 and omegam are required.
+      total          = finite, exactly symmetric, positive definite full
+                       covariance [nfull,nfull], in observable squared units.
+      rows           = distinct integer indices [nactive] into the full row
+                       order.
+      derivatives    = finite Jacobian [nactive,nparameter], with rows in the
+                       exact order supplied by rows and columns in names
+                       order.
+      names          = distinct nonempty strings; As_1e9 and omegam are
+                       required.
       gaussian_width = [nparameter] Gaussian standard deviations in the
-          corresponding parameter units; NaN marks no Gaussian prior.
+                       corresponding parameter units; NaN marks no Gaussian
+                       prior.
 
     Returns:
       JSON-safe dict with positive FoMs, positive marginalized sigma by
@@ -266,7 +270,7 @@ def metric_shifts(
 
     Arguments:
       base, other = JSON-safe forecast_metrics dictionaries with matching
-          FoM, sigma, and marginal target keys.
+                    FoM, sigma, and marginal target keys.
 
     Returns:
       JSON-safe dict containing fractional fom and sigma shifts and sorted

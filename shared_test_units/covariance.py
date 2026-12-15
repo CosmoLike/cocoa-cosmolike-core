@@ -24,10 +24,12 @@ def check_project_forecast(interface, survey, expected_sizes, directory):
     """Check a project's inputs, two measurement spaces and saved metadata.
 
     Arguments:
-        interface = compiled project module with covariance bindings.
-        survey = project adapter with configuration, initialize and compute.
+        interface      = compiled project module with covariance bindings.
+        survey         = project adapter with configuration, initialize and
+                         compute.
         expected_sizes = (real, Fourier) full measured vector lengths.
-        directory = temporary output directory supplied by the calling test.
+        directory      = temporary output directory supplied by the calling
+                         test.
     Returns:
         Nothing; assertions report a violated contract to pytest.
     Side effects:

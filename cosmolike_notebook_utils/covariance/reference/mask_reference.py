@@ -38,7 +38,7 @@ def cap_pair_area(
     sum_L (2L+1) C_L P_L(cos(theta)).
 
     Arguments:
-        area_sr = cap solid angle in steradians, 0 < area_sr < 2*pi.
+        area_sr      = cap solid angle in steradians, 0 < area_sr < 2*pi.
         lower, upper = bin edges in radians, 0 <= lower < upper < 2*R.
     Returns:
         float, the ordered pair area in sr^2, from a 60-digit quadrature.

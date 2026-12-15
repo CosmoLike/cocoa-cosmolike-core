@@ -26,8 +26,8 @@ def _distance(left, right, precision):
     """Measure the full-covariance squared distance between masked vectors.
 
     Arguments:
-      left = one finite masked prediction.
-      right = matched prediction at the same parameter point.
+      left      = one finite masked prediction.
+      right     = matched prediction at the same parameter point.
       precision = inverse covariance for precisely these retained bins.
 
     Returns: nonnegative finite float Delta chi squared.
@@ -59,7 +59,7 @@ def grid_scores(
     are required so the x4 to x8 distance independently tests convergence.
 
     Arguments:
-      vectors = mapping of copied one-point masked predictions.
+      vectors   = mapping of copied one-point masked predictions.
       precision = two-dimensional inverse covariance for those predictions.
 
     Returns: JSON-compatible mapping from control to its actual values and
@@ -128,8 +128,8 @@ def choose_grids(
     MCMC choice. No timing or result from another survey enters this choice.
 
     Arguments:
-      rows = exactly 50 per-point dictionaries from grid_scores(), in saved
-        focused then broad point order.
+      rows = exactly 50 per-point dictionaries from grid_scores(), in saved focused then
+             broad point order.
 
     Returns: JSON-compatible dictionary with per-control selected values,
       per-point distances and explicit unresolved or broad failing rows.
@@ -211,7 +211,7 @@ def _native_floor(
 
     Arguments:
       native = one candidate's complete native control mapping.
-      floor = native controls from the matching LCDM postprocessing choice.
+      floor  = native controls from the matching LCDM postprocessing choice.
 
     Returns: copied mapping satisfying the LCDM numerical floor.
     Raises: ValueError if a control is missing or the engine differs.
@@ -251,10 +251,10 @@ def native_post_trials(
     Duplicate eligible settings keep their first, cheaper-positioned name.
 
     Arguments:
-      selected = saved setting with native and CAMB mappings.
+      selected   = saved setting with native and CAMB mappings.
       lcdm_floor = native mapping from the LCDM postprocessing selection.
-      ladder = saved complete w0wa accuracy ladder.
-      active = block names, with N denoting cluster counts.
+      ladder     = saved complete w0wa accuracy ladder.
+      active     = block names, with N denoting cluster counts.
 
     Returns: ordered mapping of names to complete settings, ending with
       native_reference and native_finer; every CAMB mapping is identical.
@@ -327,10 +327,10 @@ def run_native_post(
     to finer comparison must pass before a candidate can be selected.
 
     Arguments:
-      comm = MPI communicator or None for serial execution.
-      project = owning project directory.
-      cases = mapping of run labels to configured Case objects.
-      out = current run's writable survey_accuracy directory.
+      comm      = MPI communicator or None for serial execution.
+      project   = owning project directory.
+      cases     = mapping of run labels to configured Case objects.
+      out       = current run's writable survey_accuracy directory.
       recompute = force both native targets to be evaluated again.
 
     Returns: None; only rank zero writes a native_postprocessing.json for

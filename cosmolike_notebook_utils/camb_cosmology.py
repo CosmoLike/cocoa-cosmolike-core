@@ -74,40 +74,43 @@ def get_camb_cosmology(
     CAMBAccuracyBoost and CLAccuracyBoost move only their own side.
 
     Arguments:
-      omegam  = total matter density parameter Omega_m (cold dark
-              matter + baryons + massive neutrinos).
-      omegab  = baryon density parameter Omega_b.
-      H0      = Hubble constant in km/s/Mpc.
-      ns      = scalar spectral index.
-      As_1e9  = 10^9 x A_s (primordial amplitude, so ~2.1).
-      w       = dark-energy equation of state today.
-      w0pwa   = w0 + wa; wa is reconstructed as w0pwa - w.
-      mnu     = sum of neutrino masses in eV (one massive state).
-      AccuracyBoost = overall accuracy knob (see above).
-      kmax    = CAMB maximum k in 1/Mpc before the boost scaling.
-      k_per_logint  = CAMB k samples per log interval before boost.
+      omegam            = total matter density parameter Omega_m (cold dark
+                          matter + baryons + massive neutrinos).
+      omegab            = baryon density parameter Omega_b.
+      H0                = Hubble constant in km/s/Mpc.
+      ns                = scalar spectral index.
+      As_1e9            = 10^9 x A_s (primordial amplitude, so ~2.1).
+      w                 = dark-energy equation of state today.
+      w0pwa             = w0 + wa; wa is reconstructed as w0pwa - w.
+      mnu               = sum of neutrino masses in eV (one massive state).
+
+      non_linear_emul   = 1 replaces the z < 10 nonlinear spectrum with the
+                          EuclidEmulator2 boost on top of the linear one; 2
+                          keeps CAMB's halofit everywhere. Any other value
+                          leaves lnPNL unset, and the function fails at its
+                          return.
+      halofit_version   = CAMB halofit flavor for the nonlinear P(k).
+
+      AccuracyBoost     = overall accuracy knob (see above).
+      kmax              = CAMB maximum k in 1/Mpc before the boost scaling.
+      k_per_logint      = CAMB k samples per log interval before boost.
       CAMBAccuracyBoost = CAMB-only boost multiplier.
-      CLAccuracyBoost   = cosmolike-only boost multiplier; with
-              AccuracyBoost it sets the dyadic z-grid factor m and
-              the number of k nodes.
-      non_linear_emul   = 1 replaces the z < 10 nonlinear spectrum
-              with the EuclidEmulator2 boost on top of the linear
-              one; 2 keeps CAMB's halofit everywhere. Any other value
-              leaves lnPNL unset, and the function fails at its
-              return.
-      lens_potential_accuracy = CAMB lensing accuracy. Scalar mode
-              multiplies this value by the CAMB boost. With
-              explicit_accuracy=True CAMB uses the supplied value.
-      halofit_version = CAMB halofit flavor for the nonlinear P(k).
-      camb_grid_reference_boost = CAMB boost at which kmax and
-              k_per_logint have their supplied values. Increasing the
-              effective CAMB boost above it refines the transfer k grid.
-      explicit_accuracy = supply CAMB's final boost, lensing accuracy
-              and transfer k sampling directly, with AccuracyBoost=1.
-              The CosmoLike boost then sets its distance and power grids
-              as it does in the project likelihood.
-      pk_z_refinement = positive integer multiplying the power-table redshift
-              resolution after the global boost; other grids stay unchanged.
+      CLAccuracyBoost   = cosmolike-only boost multiplier; with AccuracyBoost
+                          it sets the dyadic z-grid factor m and the number
+                          of k nodes.
+      lens_potential_accuracy = CAMB lensing accuracy. Scalar mode multiplies
+          this value by the CAMB boost. With explicit_accuracy=True CAMB uses
+          the supplied value.
+      camb_grid_reference_boost = CAMB boost at which kmax and k_per_logint
+          have their supplied values. Increasing the effective CAMB boost
+          above it refines the transfer k grid.
+      explicit_accuracy = supply CAMB's final boost, lensing accuracy and
+                          transfer k sampling directly, with AccuracyBoost=1.
+                          The CosmoLike boost then sets its distance and
+                          power grids as it does in the project likelihood.
+      pk_z_refinement   = positive integer multiplying the power-table
+                          redshift resolution after the global boost; other
+                          grids stay unchanged.
 
     Returns:
       (log10k_interp_2D, z_interp_2D, lnPL, lnPNL, G_growth, z_growth,

@@ -160,9 +160,9 @@ def evaluate(model, values):
     """Return log prior and log likelihood for one ordered sampled point.
 
     Arguments:
-        model = the Cobaya model of this process.
+        model  = the Cobaya model of this process.
         values = the full sampled point [n_sampled], ordered exactly as
-            model.parameterization.sampled_params() lists the names.
+                 model.parameterization.sampled_params() lists the names.
     Returns:
         (log prior, log likelihood), floats. A point outside the prior
         returns (-inf, -inf) without calling the likelihood.
@@ -188,12 +188,12 @@ def log_probability(values, fixed, fixed_value, temperature):
     """Evaluate the tempered posterior, restoring a fixed profile coordinate.
 
     Arguments:
-      values = sampled point; the reduced point [n_sampled - 1] with the
-        profile coordinate removed when fixed >= 0, or the full ordered
-        point [n_sampled] when fixed = -1.
-      fixed = index of the profiled coordinate in the full point, or -1.
-      fixed_value = value re-inserted at index `fixed` when fixed >= 0,
-        rebuilding the full ordered point.
+      values      = sampled point; the reduced point [n_sampled - 1] with the profile
+                    coordinate removed when fixed >= 0, or the full ordered point
+                    [n_sampled] when fixed = -1.
+      fixed       = index of the profiled coordinate in the full point, or -1.
+      fixed_value = value re-inserted at index `fixed` when fixed >= 0, rebuilding the
+                    full ordered point.
       temperature = divisor of the log posterior; 1 is the true posterior.
 
     Returns:
@@ -210,10 +210,10 @@ def nested_likelihood(values, cobaya_output=False):
     """Exclude the independent prior already represented by Nautilus.
 
     Arguments:
-      values = full sampled point [n_sampled] in the model's order.
-      cobaya_output = True also returns the prior, likelihood and derived
-        values as Nautilus blobs, so the weighted rows can be written
-        without reevaluation.
+      values        = full sampled point [n_sampled] in the model's order.
+      cobaya_output = True also returns the prior, likelihood and derived values as
+                      Nautilus blobs, so the weighted rows can be written without
+                      reevaluation.
 
     Returns:
       float log likelihood plus any external prior factor: Cobaya's full
@@ -254,13 +254,13 @@ def minimize(start, covariance, steps, pool, rng, fixed=-1):
     projects/example/EXAMPLE_PROFILE1.py.
 
     Arguments:
-        start = full sampled point [n_sampled], in the model's sampled order.
-        covariance = [n_sampled, n_sampled] covariance in that order; the fixed
-            row and column are removed before walkers are drawn.
-        steps = emcee steps per walker in each temperature stage (--nstw).
-        pool = schwimmbad MPIPool on the master rank, or None for a serial run.
-        rng = numpy Generator that draws the starting walkers.
-        fixed = index of the parameter held at start[fixed], or -1 for none.
+        start      = full sampled point [n_sampled], in the model's sampled order.
+        covariance = [n_sampled, n_sampled] covariance in that order; the fixed row and
+                     column are removed before walkers are drawn.
+        steps      = emcee steps per walker in each temperature stage (--nstw).
+        pool       = schwimmbad MPIPool on the master rank, or None for a serial run.
+        rng        = numpy Generator that draws the starting walkers.
+        fixed      = index of the parameter held at start[fixed], or -1 for none.
     Returns:
         (best point [n_sampled] including any fixed value, its -2 log posterior)
     """
@@ -403,13 +403,14 @@ def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False, profile=
     sampler.evaluate.override block that misses a sampled parameter.
 
     Arguments:
-        filename = Path of the project's Cobaya YAML.
-        hybrid = enforce emulator restrictions when True; False retains
-            the physical theory specified by the YAML without these restrictions.
-        fiducial = optional path to a separate evaluate YAML for the starting point.
-        mcmc_config = allow joint likelihoods and obtain a reference point from
-            Cobaya when the MCMC input has no explicit evaluate override.
-        profile = optional exact sampled name to validate before evaluating a point.
+        filename    = Path of the project's Cobaya YAML.
+        hybrid      = enforce emulator restrictions when True; False retains the
+                      physical theory specified by the YAML without these restrictions.
+        fiducial    = optional path to a separate evaluate YAML for the starting point.
+        mcmc_config = allow joint likelihoods and obtain a reference point from Cobaya
+                      when the MCMC input has no explicit evaluate override.
+        profile     = optional exact sampled name to validate before evaluating a
+                      point.
     Returns:
         (Cobaya model, sampled parameter names in sampled order,
          start point [n_sampled] from sampler.evaluate.override,
@@ -486,13 +487,13 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
     """Sample with each exact independent prior and save weighted GetDist rows.
 
     Arguments:
-        model = Cobaya model; its prior.pdf gives the one-parameter priors.
-        pool = schwimmbad MPIPool on the master rank, or None.
-        args = parsed stopping options and resolved sampler settings.
-        prefix = output path without extension.
-        names = sampled parameter names in sampled order.
+        model         = Cobaya model; its prior.pdf gives the one-parameter priors.
+        pool          = schwimmbad MPIPool on the master rank, or None.
+        args          = parsed stopping options and resolved sampler settings.
+        prefix        = output path without extension.
+        names         = sampled parameter names in sampled order.
         cobaya_output = record weighted rows and model settings for Cobaya post.
-        resume = restore an existing compatible Nautilus checkpoint.
+        resume        = restore an existing compatible Nautilus checkpoint.
     Returns:
         dict for the YAML run record: converged, log_evidence, evaluations,
         posterior_samples and effective_samples.
@@ -588,7 +589,8 @@ def _run_nautilus_record(model, pool, args, prefix, record, hybrid, mcmc_config)
 
     Arguments:
         model, pool, args, prefix = the arguments passed to run_nautilus.
-        record = output metadata, including input fingerprints and sampled order.
+        record              = output metadata, including input fingerprints and sampled
+                              order.
         hybrid, mcmc_config = the launcher choices affecting the model and rows.
     Returns:
         None. The run's final status goes in record and on disk.
@@ -714,17 +716,20 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
     """Run a serial or MPI example, with one initialized model per process.
 
     Arguments:
-        mode = "minimize", "profile" or "nautilus".
-        project = project directory, a Path or string.
-        example = fixed number in the input and output names, or None to read
-            --case from the command line. The selected numbered YAML must exist
-            in the project, including when --input overrides it.
-        hybrid = False for physical-theory Nautilus examples, whose default
-            input is EXAMPLE_NAUTILUS<example>.yaml. Other modes use hybrid=True.
-        mcmc_config = use mcmc/EXAMPLE_EMUL2_MCMC<example>.yaml for hybrid runs.
-        fiducial_example = evaluate YAML number for an explicit starting point.
-            A --case launcher can supply a function of the case number; a result
-            of None leaves the starting point to the sampled configuration.
+        mode             = "minimize", "profile" or "nautilus".
+        project          = project directory, a Path or string.
+        example          = fixed number in the input and output names, or None to read
+                           --case from the command line. The selected numbered YAML
+                           must exist in the project, including when --input overrides
+                           it.
+        hybrid           = False for physical-theory Nautilus examples, whose default
+                           input is EXAMPLE_NAUTILUS<example>.yaml. Other modes use
+                           hybrid=True.
+        mcmc_config      = use mcmc/EXAMPLE_EMUL2_MCMC<example>.yaml for hybrid runs.
+        fiducial_example = evaluate YAML number for an explicit starting point. A
+                           --case launcher can supply a function of the case number; a
+                           result of None leaves the starting point to the sampled
+                           configuration.
     Side effects:
         Parses the command line and sets the module's _MODEL. Except with
         --check, writes a YAML Nautilus record (JSON for minimize/profile)

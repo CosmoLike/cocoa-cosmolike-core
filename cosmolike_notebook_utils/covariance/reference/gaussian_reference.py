@@ -31,11 +31,12 @@ def harmonic_covariance(
     """Compute the covariance of every supplied pair against every other pair.
 
     Arguments:
-        signal = symmetric [nfield, nfield, nell] angular signal spectra.
-        noise = [nfield] nonnegative white-noise powers for independent fields.
-        pairs = [npair, 2] integer field IDs, including cross-bin pairs.
-        ell_min = nonnegative first integer multipole.
-        fsky = survey area / (4 pi), strictly positive and at most one.
+        signal     = symmetric [nfield, nfield, nell] angular signal spectra.
+        noise      = [nfield] nonnegative white-noise powers for independent
+                     fields.
+        pairs      = [npair, 2] integer field IDs, including cross-bin pairs.
+        ell_min    = nonnegative first integer multipole.
+        fsky       = survey area / (4 pi), strictly positive and at most one.
         include_nn = whether to retain the product of two noise powers.
 
     Returns:
@@ -101,9 +102,9 @@ def project_block(
     """Project one diagonal harmonic covariance with two supplied operators.
 
     Arguments:
-        kernel_left = [nleft, nell] normalized projection weights.
+        kernel_left  = [nleft, nell] normalized projection weights.
         kernel_right = [nright, nell] normalized projection weights.
-        harmonic = [nell] harmonic covariance at the same integer nodes.
+        harmonic     = [nell] harmonic covariance at the same integer nodes.
 
     Returns:
         float64 [nleft, nright] projected covariance, without modifying inputs.
@@ -132,7 +133,7 @@ def spherical_annulus_kernel(
 
     Arguments:
         edges_rad = strictly increasing 1D angular edges in [0, pi].
-        ell_max = highest integer multipole, at least one.
+        ell_max   = highest integer multipole, at least one.
 
     Returns:
         float64 [len(edges_rad)-1, ell_max+1], including the monopole.

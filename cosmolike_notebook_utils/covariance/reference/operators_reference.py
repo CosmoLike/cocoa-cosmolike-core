@@ -28,9 +28,9 @@ def angular_operator(
     """Area-average w, gamma_t and xi+/xi- kernels; rows are +, -, gt, w.
 
     Arguments:
-        edges = [nbin+1] increasing bin edges in radians.
+        edges      = [nbin+1] increasing bin edges in radians.
         multipoles = [nell] integer degrees ell.
-        nquad = Gauss-Legendre nodes per bin.
+        nquad      = Gauss-Legendre nodes per bin.
     Returns: float64 [4, nbin, nell], including (2 ell+1)/(4 pi). Rows are
         xi+ (d^ell_22), xi- (d^ell_2,-2), gamma_t (d^ell_20) and w (P_ell);
         the spin-2 rows are zero for ell < 2.

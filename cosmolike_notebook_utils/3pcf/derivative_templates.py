@@ -21,11 +21,11 @@ def compare_templates(
     """Fit one supplied parameter response with another, for xi and jointly.
 
     Arguments:
-      target, mimic = finite [nrow] responses Delta_p * dmu/dp, in the
-          observable units of each row. The caller declares Delta_p;
-          neither a finite-difference step nor a prior width is inferred.
-      covariance = symmetric positive definite [nrow,nrow] covariance.
-      two_point = boolean [nrow], True for xi and False for Map3.
+      target, mimic = finite [nrow] responses Delta_p * dmu/dp, in the observable
+                      units of each row. The caller declares Delta_p; neither a
+                      finite-difference step nor a prior width is inferred.
+      covariance    = symmetric positive definite [nrow,nrow] covariance.
+      two_point     = boolean [nrow], True for xi and False for Map3.
     Returns:
       Dictionary containing templates[2,nrow] divided by sqrt(C_ii), and
       two_point/joint dictionaries with the fitted coefficient, signed
@@ -142,13 +142,15 @@ def plot_derivative_templates(
     """Draw scaled derivatives above the residuals of xi and joint fits.
 
     Arguments:
-      panels = sequence of dictionaries with coordinate[n], templates[2,n],
-          residuals[2,n], title and coordinate_label. Rows of templates
-          are target/mimic; rows of residuals are xi-fit/joint-fit. All
-          vertical quantities already contain their declared row errors.
+      panels           = sequence of dictionaries with coordinate[n],
+                         templates[2,n], residuals[2,n], title and
+                         coordinate_label. Rows of templates are target/mimic;
+                         rows of residuals are xi-fit/joint-fit. All vertical
+                         quantities already contain their declared row errors.
       parameter_labels = two display labels including parameter scales.
-      figsize = width/height in inches; legendfontsize = outside legend size.
-      show = None returns (fig, axes); otherwise show the figure.
+      figsize          = width/height in inches.
+      legendfontsize   = outside legend size.
+      show             = None returns (fig, axes); otherwise show the figure.
     No curve is renormalized to its peak. Each row shares a linear y range.
     Titles and legends stay outside data rectangles. No files are written,
     no rcParams are changed, and no cosmology is calculated.

@@ -20,10 +20,10 @@ def plot_ia_operator_placement(
     Arguments:
       radius = increasing equal-aperture radii [nrow], in arcminutes.
       values = signed moments [5,8,nrow]; operator order is gravity, linear
-        alignment, density weighting, tidal torque, velocity shear. Placement
-        order is GGG, GGI, GIG, IGG, GII, IIG, IGI, III.
-      title = optional source-triple/assumption label above both panels.
-      show = plotting convention: None returns figure/axes without displaying.
+               alignment, density weighting, tidal torque, velocity shear.
+               Placement order is GGG, GGI, GIG, IGG, GII, IIG, IGI, III.
+      title  = optional source-triple/assumption label above both panels.
+      show   = plotting convention: None returns figure/axes without displaying.
     Returns:
       (figure, axes[2]) or prints one input error and returns 0.
     Side effects:

@@ -76,7 +76,7 @@ def worker(
 
     Arguments:
       directory = saved EE2 benchmark with parameters, redshifts and k in h/Mpc.
-      threads = requested OpenMP team size for this isolated interpreter.
+      threads   = requested OpenMP team size for this isolated interpreter.
 
     Load the Cocoa extension and set its OpenMP team. Refuse a different
     training set, invalid inputs or nonpositive or nonfinite boost arrays.

@@ -197,13 +197,12 @@ def resolve_pairs(
     user gives must resolve completely, or the function raises.
 
     Arguments:
-      names = column names of the table or Fisher matrix, in column order.
-      spec = pair text, planes separated by "," and the two names of one
-        plane by ":"; None selects DEFAULT_PAIRS with missing planes
-        left out.
-      params_info = optional {name: parameter block of a Cobaya yaml};
-        a block with a "latex" entry gives the axis label "$latex$".
-        Without one the label is the name itself.
+      names       = column names of the table or Fisher matrix, in column order.
+      spec        = pair text, planes separated by "," and the two names of one plane
+                    by ":"; None selects DEFAULT_PAIRS with missing planes left out.
+      params_info = optional {name: parameter block of a Cobaya yaml}; a block with a
+                    "latex" entry gives the axis label "$latex$". Without one the label
+                    is the name itself.
 
     Returns:
       list with one dict per plane, in the order of the text:
@@ -313,7 +312,7 @@ def pair_coordinates(
     w0pwa - w for the wa alias) exactly, with no rounding.
 
     Arguments:
-      pair = one entry of resolve_pairs.
+      pair   = one entry of resolve_pairs.
       values = 2D float array (rows, columns).
 
     Returns:
@@ -409,26 +408,26 @@ def _plot(
     x label of its column.
 
     Arguments:
-      curves         = {label: per-pair curve data}; in a real-space
-                       figure each value is a (dxi_plus, dxi_minus)
-                       pair of (npair, nlen) arrays, in a Fourier one
-                       a single (npair, nlen) array. NaN marks masked
-                       bins.
-      path           = the PNG path to write.
-      title          = figure title.
-      grid           = (nrows, ncols) of the panel grid.
+      curves         = {label: per-pair curve data}; in a real-space figure each value
+                       is a (dxi_plus, dxi_minus) pair of (npair, nlen) arrays, in a
+                       Fourier one a single (npair, nlen) array. NaN marks masked bins.
       x              = the angular-bin or band centers.
+      real           = True for xi_pm curves (solid xi_+, dashed xi_-), False for one
+                       C_l curve per label.
+      scale          = factor applied to the fractions before plotting (100 for
+                       percent).
+
+      grid           = (nrows, ncols) of the panel grid.
       x_label        = the x-axis label of the bottom row.
       y_label        = the y-axis label of the first column.
-      real           = True for xi_pm curves (solid xi_+, dashed
-                       xi_-), False for one C_l curve per label.
       panel_fontsize = the font size of the per-panel pair label.
-      scale          = factor applied to the fractions before
-                       plotting (100 for percent).
-      ylim           = None, a symmetric half-width, or (lower, upper)
-                       limits in plotted units.
-      label_y        = pair-label height in axes coordinates; the
-                       interpolation panels use the empty lower margin.
+      ylim           = None, a symmetric half-width, or (lower, upper) limits in
+                       plotted units.
+      label_y        = pair-label height in axes coordinates; the interpolation panels
+                       use the empty lower margin.
+
+      path           = the PNG path to write.
+      title          = figure title.
 
     Returns:
       nothing; the PNG file is written and the figure closed.
@@ -569,26 +568,25 @@ def photoz_convention_figures(
     vector's actual binning.
 
     Arguments:
-      u         = the project's cocoa_test_utils module.
-      out_dir   = the folder the PNG files go into (the figure
-                  script's own folder, tests/data_vector/).
-      kind      = "real" (xi_pm over theta) or "fourier" (C_l over
-                  the bands).
-      ntomo     = the number of source tomographic bins.
-      nlen      = angular bins (real) or bands (fourier) per block.
-      x_min     = the lower edge of the angular range (arcminutes,
-                  real space) or band range (dimensionless
-                  multipoles, Fourier space).
-      x_max     = the upper edge, same units.
-      mask_file = the scale-cut mask of the frozen contract (two
-                  columns, entry index and 0/1; one column accepted).
-      grid      = (nrows, ncols) of the panel grid; the pairs fill
-                  it row by row.
-      example   = the key of u.EXAMPLES to evaluate.
-      zmid_ylim = symmetric half-range or (lower, upper) percent limits (4 by default).
-      interp_ylim = symmetric half-range or (lower, upper) limits in units
-                    of 1e-4 (8 by default); the plotted axis uses percent.
-                   Pass None for either limit to show all pairs on a shared axis.
+      u           = the project's cocoa_test_utils module.
+      kind        = "real" (xi_pm over theta) or "fourier" (C_l over the bands).
+      ntomo       = the number of source tomographic bins.
+      nlen        = angular bins (real) or bands (fourier) per block.
+      x_min       = the lower edge of the angular range (arcminutes, real space) or
+                    band range (dimensionless multipoles, Fourier space).
+      x_max       = the upper edge, same units.
+      mask_file   = the scale-cut mask of the frozen contract (two columns, entry index
+                    and 0/1; one column accepted).
+      example     = the key of u.EXAMPLES to evaluate.
+
+      grid        = (nrows, ncols) of the panel grid; the pairs fill it row by row.
+      zmid_ylim   = symmetric half-range or (lower, upper) percent limits (default: 4).
+      interp_ylim = symmetric half-range or (lower, upper) limits in units of 1e-4; the
+                    plotted axis uses percent. Pass None for either limit to show all
+                    pairs on a shared axis (default: 8).
+
+      out_dir     = the folder the PNG files go into (the figure script's own folder,
+                    tests/data_vector/).
 
     Returns:
       nothing; photoz_zmid_*.png and photoz_interp_*.png are written
@@ -773,8 +771,7 @@ def random_models_amplitude(
 
     Arguments:
       point    = the drawn {parameter name: value} point.
-      fiducial = the frozen {parameter name: value} point, with the
-                 same names.
+      fiducial = the frozen {parameter name: value} point, with the same names.
 
     Returns:
       the largest A_i as a float, or None when the point samples no
@@ -799,8 +796,8 @@ def saved_nmodels_fisher_panel(
 
     Arguments:
       path = contours.json from the chosen hybrid-emulator benchmark.
-      pair = "x:y" text of the plane (the --pairs form); None reads the
-             first plane of DEFAULT_PAIRS, (omegam, As_1e9).
+      pair = "x:y" text of the plane (the --pairs form); None reads the first plane of
+             DEFAULT_PAIRS, (omegam, As_1e9).
 
     Returns:
       The saved 95% and 68% lists of (x, y) polylines, in that order.
@@ -922,70 +919,59 @@ def random_models_triangle(
     other parameters cause.
 
     Arguments:
-      points        = the drawn points, one {parameter name: value}
-                      dict per model, in model order; they must
-                      include omegam.
-      deltas        = the per-model delta chi2 floats, in the same
-                      order. Each must be the nonnegative quadratic
-                      prediction distance
-                      (v_high - v_default)^T C^-1 (v_high - v_default)
-                      the N-models check computes; a signed
-                      difference of likelihood chi2 values is not an
-                      acceptable input (the display would hide its
-                      sign).
-      fiducial      = the frozen {parameter name: value} point.
+      points          = the drawn points, one {parameter name: value} dict per model,
+                        in model order; they must include omegam.
+      deltas          = the per-model delta chi2 floats, in the same order. Each must
+                        be the nonnegative quadratic prediction distance (v_high -
+                        v_default)^T C^-1 (v_high - v_default) the N-models check
+                        computes; a signed difference of likelihood chi2 values is not
+                        an acceptable input (the display would hide its sign).
+      fiducial        = the frozen {parameter name: value} point.
+      limit           = the delta chi2 of the dashed line (the pass limit, or the 0.2
+                        band of an advisory check).
+      held            = None, or one bool per model: True draws the model as a held
+                        diamond.
+      focused         = optional boolean per model, disjoint from held. Triangles mark
+                        the focused draws. When the figure includes prior draws, their
+                        distances define the color scale shared by all groups. The
+                        optional table adds a numeric group column: 0 for prior, 1 for
+                        held and 2 for focused.
 
-      path          = the PNG path to write, or None to write only
-                      data_path.
-      limit         = the delta chi2 of the dashed line (the pass
-                      limit, or the 0.2 band of an advisory check).
-      colorbarlabel = the text of the color bar.
+      fisher_panel    = optional saved 95% and 68% polylines in (Omega_m, 10^9 A_s)
+                        coordinates. In a clustering figure they share the upper-right
+                        panel with the draws. A separate close-up shows the same saved
+                        contour coordinates.
+      pair            = "x:y" text of the plane (the --pairs form of resolve_pairs);
+                        None = the first plane of DEFAULT_PAIRS, (omegam, As_1e9). x is
+                        the horizontal coordinate of the delta chi2 panels; the Fisher
+                        panel shows the whole plane.
+      ia_pair         = (x name, y name) of an intrinsic-alignment plane (for example
+                        the NLA amplitude and redshift slope); with a Fisher panel and
+                        points that carry both names, a third column shows the points
+                        in it, colored like the other panels. Otherwise no panel.
+      ia_labels       = {name: axis label} of the two names; a missing label shows the
+                        name.
+      ia_panel        = its 95% and 68% polylines (summary_ellipses), or None for no
+                        contours.
 
-      held          = None, or one bool per model: True draws the
-                      model as a held diamond.
-      label         = None, or the text naming the case (project,
-                      example, number of models, seed base), drawn
-                      above the panels.
-      color_ceiling = positive upper limit of the delta chi2 color
-                      scale. Larger distances keep the top color.
-      color_floor   = None, or a positive common lower color limit, so
-                      several comparable figures share one scale.
-      delta_limits  = None, or common logarithmic axis bounds of the
-                      delta chi2 panels, shared by comparable figures.
+      colorbarlabel   = the text of the color bar.
+      label           = None, or the text naming the case (project, example, number of
+                        models, seed base), drawn above the panels.
+      color_ceiling   = positive upper limit of the delta chi2 color scale. Larger
+                        distances keep the top color.
+      color_floor     = None, or a positive common lower color limit, so several
+                        comparable figures share one scale.
+      delta_limits    = None, or common logarithmic axis bounds of the delta chi2
+                        panels, shared by comparable figures.
+      colorbar_extend = the arrows of the color bar: "max" (values above the ceiling
+                        saturate) or "both" (also below color_floor).
 
-      data_path     = optional text path for the plotted coordinates and
-                      original distances, in model order.
-      data_header   = None, or text lines written as "#" comments at the
-                      top of data_path, before the column names (the
-                      settings of the calculation); np.loadtxt skips them.
-
-      fisher_panel  = optional saved 95% and 68% polylines in
-                      (Omega_m, 10^9 A_s) coordinates. In a clustering
-                      figure they share the upper-right panel with the draws. A
-                      separate close-up shows the same saved contour coordinates.
-      focused       = optional boolean per model, disjoint from held. Triangles
-                      mark the focused draws. When the figure includes prior
-                      draws, their distances define the color scale shared by
-                      all groups. The optional table adds a numeric group
-                      column: 0 for prior, 1 for held and 2 for focused.
-      pair          = "x:y" text of the plane (the --pairs form of
-                      resolve_pairs); None = the first plane of
-                      DEFAULT_PAIRS, (omegam, As_1e9). x is the
-                      horizontal coordinate of the delta chi2 panels;
-                      the Fisher panel shows the whole plane.
-      colorbar_extend = the arrows of the color bar: "max" (values
-                      above the ceiling saturate) or "both" (also
-                      below color_floor).
-
-      ia_pair       = (x name, y name) of an intrinsic-alignment plane
-                      (for example the NLA amplitude and redshift slope);
-                      with a Fisher panel and points that carry both
-                      names, a third column shows the points in it,
-                      colored like the other panels. Otherwise no panel.
-      ia_labels     = {name: axis label} of the two names; a missing
-                      label shows the name.
-      ia_panel      = its 95% and 68% polylines (summary_ellipses), or
-                      None for no contours.
+      path            = the PNG path to write, or None to write only data_path.
+      data_path       = optional text path for the plotted coordinates and original
+                        distances, in model order.
+      data_header     = None, or text lines written as "#" comments at the top of
+                        data_path, before the column names (the settings of the
+                        calculation); np.loadtxt skips them.
 
     Returns:
       nothing; the PNG and optional table are written.

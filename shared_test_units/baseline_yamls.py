@@ -114,7 +114,7 @@ def baseline_path(
     use yaml_path().
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u        = the project's cocoa_test_utils module.
       relative = the example's path relative to the project, for example
                  "mcmc/EXAMPLE_MCMC3.yaml".
 
@@ -161,8 +161,8 @@ def yaml_path(
 
     Arguments:
       tests_dir = the project's tests/ folder.
-      relative = the example's path relative to the project, for example
-                 "mcmc/EXAMPLE_MCMC3.yaml".
+      relative  = the example's path relative to the project, for example
+                  "mcmc/EXAMPLE_MCMC3.yaml".
 
     Returns:
       the absolute path (str).
@@ -200,7 +200,7 @@ def test_input(
 
     Arguments:
       tests_dir = the project's tests/ folder.
-      relative = the path relative to tests/.
+      relative  = the path relative to tests/.
 
     Returns:
       the absolute path (str).
@@ -225,7 +225,7 @@ def test_output(
 
     Arguments:
       tests_dir = the project's tests/ folder.
-      relative = the path relative to tests/.
+      relative  = the path relative to tests/.
 
     Returns:
       the absolute path (str).
@@ -255,7 +255,7 @@ def record_path(
 
     Arguments:
       tests_dir = the project's tests/ folder.
-      name = the file name of the record.
+      name      = the file name of the record.
 
     Returns:
       the absolute path (str); its parent folder exists.
@@ -358,7 +358,7 @@ def tests_output(
     """Return test_output(u.TESTS_DIR, relative): where a writer puts a file.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u        = the project's cocoa_test_utils module.
       relative = the path relative to tests/.
 
     Returns:
@@ -377,7 +377,7 @@ def tests_path(
     """Return test_input(u.TESTS_DIR, relative): the run's copy, else the committed file.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u        = the project's cocoa_test_utils module.
       relative = the path relative to tests/.
 
     Returns:
@@ -401,7 +401,7 @@ def _class_options(
     out.
 
     Arguments:
-      project_dir = the project folder.
+      project_dir     = the project folder.
       likelihood_name = the Cobaya likelihood name.
 
     Returns:
@@ -439,7 +439,7 @@ def build_baseline(
 
     Arguments:
       project_dir = the project folder.
-      relative = the example's path relative to the project.
+      relative    = the example's path relative to the project.
 
     Returns:
       (example, baseline): the example as Cobaya's yaml reader returns
@@ -562,9 +562,9 @@ def identity_problems(
 
     Arguments:
       project_dir = the project folder.
-      relative = the example's path relative to the project.
-      example = the example dictionary.
-      loaded = the copy read back from the text that would be written.
+      relative    = the example's path relative to the project.
+      example     = the example dictionary.
+      loaded      = the copy read back from the text that would be written.
 
     Returns:
       a list of text lines, empty when the copy is identical in effect.
@@ -623,8 +623,8 @@ def write_baseline_yamls(
          file or the whole file, never half of one).
 
     Arguments:
-      u = the project's cocoa_test_utils module; BASELINE_YAMLS lists
-          the examples (paths relative to the project).
+      u = the project's cocoa_test_utils module; BASELINE_YAMLS lists the examples (paths
+          relative to the project).
 
     Returns:
       0 when every copy was written; 1 when a copy exists or a copy
@@ -766,7 +766,7 @@ def _setting_differences(
     """Return the CosmoLike and CAMB settings in which two configurations differ.
 
     Arguments:
-      example = the resolved example (update_info).
+      example  = the resolved example (update_info).
       baseline = the resolved copy.
 
     Returns:
@@ -823,9 +823,9 @@ def report_differences(
     they are the model, not a numerical setting.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
-      output = path of a tab-separated table (example, block, key,
-               example value, baseline value), or None.
+      u      = the project's cocoa_test_utils module.
+      output = path of a tab-separated table (example, block, key, example value,
+               baseline value), or None.
 
     Returns:
       the number of differing settings (information; never an error).
@@ -888,7 +888,7 @@ def settings_lines(
     resolved (update_info), so a class default appears with its value.
 
     Arguments:
-      info = the resolved configuration.
+      info            = the resolved configuration.
       likelihood_name = the likelihood whose options are listed.
 
     Returns:
@@ -937,7 +937,7 @@ def baseline_main(
         report_differences only; exit 0.
 
     Arguments:
-      u = the project's cocoa_test_utils module.
+      u    = the project's cocoa_test_utils module.
       argv = the command-line words (sys.argv[1:]).
 
     Returns:

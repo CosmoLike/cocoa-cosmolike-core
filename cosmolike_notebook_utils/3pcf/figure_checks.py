@@ -22,8 +22,8 @@ def _touches_box(
     path is tested. A marker-only series contributes vertices, not segments.
 
     Arguments:
-      line = visible Matplotlib Line2D artist.
-      box = text bounding box in display pixels.
+      line   = visible Matplotlib Line2D artist.
+      box    = text bounding box in display pixels.
       radius = extra clearance in pixels, including marker/line thickness.
     Returns:
       True when a drawn path or marker intersects the expanded visible box.

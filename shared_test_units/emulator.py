@@ -587,8 +587,8 @@ def _matter_emulator_emul2_example(
     read w and wa if they vary, or omit them for w=-1.
 
     Arguments:
-      project = project directory below Cocoa/projects.
-      info = benchmark Cobaya input.
+      project         = project directory below Cocoa/projects.
+      info            = benchmark Cobaya input.
       likelihood_name = benchmark survey likelihood key.
 
     Returns:
@@ -676,9 +676,9 @@ def _matter_emulator_support(
     emulator_omegabh2_cap, returns a finite log prior.
 
     Arguments:
-      example = loaded EMUL2 example; {} applies no cuts.
-      points = list of parameter dictionaries.
-      info = benchmark input for fixed parameters.
+      example        = loaded EMUL2 example; {} applies no cuts.
+      points         = list of parameter dictionaries.
+      info           = benchmark input for fixed parameters.
       return_reasons = include failed cut names by point.
 
     Returns:
@@ -727,8 +727,8 @@ def _inside_sigma8_window(
     """Test a point's CAMB sigma8 against inclusive window bounds.
 
     Arguments:
-      model = CAMB reference Cobaya model.
-      point = parameter dictionary.
+      model  = CAMB reference Cobaya model.
+      point  = parameter dictionary.
       window = (lower, upper) sigma8 bounds.
 
     Returns:
@@ -804,11 +804,11 @@ def _matter_emulator_window_draws(
     """Keep the first n_models points inside the sigma8 window.
 
     Arguments:
-      candidates = existing points; draw(k) supplies later indices.
-      draw = new point from candidate index.
-      inside = point predicate for the window.
+      candidates   = existing points; draw(k) supplies later indices.
+      draw         = new point from candidate index.
+      inside       = point predicate for the window.
       window_batch = optional Fisher batch check replacing inside.
-      n_models = accepted point count.
+      n_models     = accepted point count.
 
     Returns:
       (kept, discarded) in candidate order and excluded count.
@@ -935,8 +935,8 @@ def check_benchmark_physics(
     CosmoSIS do not enter these tests.
 
     Arguments:
-      info = benchmark Cobaya input.
-      source = benchmark YAML path named in errors.
+      info    = benchmark Cobaya input.
+      source  = benchmark YAML path named in errors.
       project = project directory named in the repair command.
 
     Raises:
@@ -999,7 +999,7 @@ def check_reference_physics(
 
     Arguments:
       directory = saved reference folder with reference.json.
-      project = directory named in the repair command.
+      project   = directory named in the repair command.
 
     Raises:
       ValueError naming file, differences and regeneration command.
@@ -1060,16 +1060,16 @@ def _matter_emulator_candidate(
     """Build the candidate from the benchmark's fixed model inputs.
 
     Arguments:
-      info = reference Cobaya input after benchmark cuts.
-      likelihood_name = survey likelihood key.
-      root = Cocoa root for shared background and linear models.
-      data_dir = candidate nonlinear-emulator data directory.
-      matter_theory = selected matter-emulator Cobaya class.
+      info                 = reference Cobaya input after benchmark cuts.
+      likelihood_name      = survey likelihood key.
+      root                 = Cocoa root for shared background and linear models.
+      data_dir             = candidate nonlinear-emulator data directory.
+      matter_theory        = selected matter-emulator Cobaya class.
       candidate_extra_args = additional matter-emulator options.
-      use_emulator_switch = True for full EMUL2 without CAMB; False for matter-only
-        spectra with CAMB background and sigma8.
-      emul2_theory = EMUL2 example's theory block; full EMUL2 copies emulbaosn and
-        emulrdrag, unused by the diagnostic.
+      use_emulator_switch  = True for full EMUL2 without CAMB; False for matter-only
+                             spectra with CAMB background and sigma8.
+      emul2_theory         = EMUL2 example's theory block; full EMUL2 copies emulbaosn
+                             and emulrdrag, unused by the diagnostic.
 
     Returns:
       Candidate settings; info remains unchanged.
@@ -1350,84 +1350,100 @@ def run_matter_emulator_prior_check(
     calibration.
 
     Arguments:
-      project = project directory under Cocoa/projects.
-      configuration = evaluate YAML with its nuisance point.
-      get_precision = initialized native masked precision reader.
-      n_models = joint broad draws, default 25; a points_file sets the count.
-      seed = base seed; model i uses default_rng(seed + i).
-      limit = strict upper bound on the point score.
-      points_file = optional named-column joint point table; overrides the example's
-        point and disables random drawing.
-      fisher = run the CAMB-only Fisher/FoM screen, without emulator scores. Both
-        non-Limber early exits are zero during derivatives on every rank; interface
-        settings are restored afterward.
-      output_dir = destination below the project's chains directory.
-      fisher_sample_power = log2 proposals per bounded-Fisher repetition.
-      fisher_center = optional Fisher reference point.
-      fisher_parameters = optional differentiated parameter names.
-      fisher_steps = optional absolute derivative steps by parameter.
-      fisher_probe = None for all rows or "xi" for real-space shear;
-        "xi" requires get_covariance.
-      get_covariance = initialized native full covariance reader.
-      advisory = report prediction errors and finite FoM tolerance misses; invalid
-        sampling and incomplete Fisher calculations still fail.
+      project              = project directory under Cocoa/projects.
+      configuration        = evaluate YAML with its nuisance point.
+      get_precision        = initialized native masked precision reader.
+      points_file          = optional named-column joint point table; overrides the
+                             example's point and disables random drawing.
+      get_covariance       = initialized native full covariance reader.
+      local_points_file    = fixed focused table with focused_models rows; its saved
+                             reference must record the standard physics.
+      fisher_reference     = saved bounded Fisher model; its physics must match the
+                             standard, with mnu=0.06 eV. Validity affects the contour
+                             only.
+
+      n_models             = joint broad draws; a points_file sets the count
+                             (default: 25).
+      limit                = strict upper bound on the point score.
+      fisher               = run the CAMB-only Fisher/FoM screen, without emulator
+                             scores. Both non-Limber early exits are zero during
+                             derivatives on every rank; interface settings are restored
+                             afterward.
+      fisher_probe         = None for all rows or "xi" for real-space shear; "xi"
+                             requires get_covariance.
+      advisory             = report prediction errors and finite FoM tolerance misses;
+                             invalid sampling and incomplete Fisher calculations still
+                             fail.
       candidate_extra_args = additional matter-emulator theory options.
-      use_emulator_switch = True for full EMUL2 scoring; False compares matter spectra
-        only, saves _matter_power_only, and never scores a pass.
-      select_vector = optional native mask/compression after vector checking.
-      focused_models = additional bounded Fisher points; zero skips them.
-      local_points_file = fixed focused table with focused_models rows; its saved
-        reference must record the standard physics.
-      derivative_provider = optional (model, likelihood, center, steps) callable
-        providing exact named derivative columns to the Fisher stage.
-      amplitude_bias_cuts = {prior name: (amplitude, bias, A0, b0, limit)}; each cut
-        requires (amplitude/A0)*(bias/b0)^2 <= limit.
-      mpi_comm = optional MPI communicator; one live model per rank, with rank-ordered
-        point ownership and rank-zero writes. Resubmission keeps completed checkpoint
-        rows.
+      use_emulator_switch  = True for full EMUL2 scoring; False compares matter spectra
+                             only, saves _matter_power_only, and never scores a pass.
+      select_vector        = optional native mask/compression after vector checking.
+      focused_models       = additional bounded Fisher points; zero skips them.
+      amplitude_bias_cuts  = {prior name: (amplitude, bias, A0, b0, limit)}; each cut
+                             requires (amplitude/A0)*(bias/b0)^2 <= limit.
+      sigma8_window        = optional inclusive CAMB sigma8 bounds. Random draws retry
+                             at most 20 n_models times; fixed tables retain every row.
+                             Outside rows are unscored, and failed CAMB rows remain
+                             FAILED.
+
+      fisher_sample_power  = log2 proposals per bounded-Fisher repetition.
+      fisher_center        = optional Fisher reference point.
+      fisher_parameters    = optional differentiated parameter names.
+      fisher_steps         = optional absolute derivative steps by parameter.
+      derivative_provider  = optional (model, likelihood, center, steps) callable
+                             providing exact named derivative columns to the Fisher
+                             stage.
       fisher_accuracy_likelihood = optional refined native Fisher controls.
       fisher_accuracy_camb = optional refined CAMB Fisher controls. Without either
-        override, controls double native sampling up to boost 3, advance integration one
-        level, reach CAMB AccuracyBoost 2 and k_per_logint 50, and double separate 3PCF
-        controls. Larger controls stay. The cheap test compares selected FoM columns.
+                             override, controls double native sampling up to boost 3,
+                             advance integration one level, reach CAMB AccuracyBoost 2
+                             and k_per_logint 50, and double separate 3PCF controls.
+                             Larger controls stay. The cheap test compares selected FoM
+                             columns.
       fisher_confirmation_settings = optional third-stage native/CAMB pair. The cheap
-        screen uses selected columns and default Fisher weights; the full audit runs
-        this stage only when supplied.
-      fisher_top_settings = optional fourth-stage pair. By default the fourth stage
-        reaches native boost 4, integration_accuracy 3, CAMB AccuracyBoost 4,
-        k_per_logint 100 and 4/3 times the 3PCF controls; larger values and the radial
-        non-Limber boost stay. Only the cheap screen runs this stage.
+          screen uses selected columns and default Fisher weights; the full audit runs
+          this stage only when supplied.
+      fisher_top_settings  = optional fourth-stage pair. By default the fourth stage
+                             reaches native boost 4, integration_accuracy 3, CAMB
+                             AccuracyBoost 4, k_per_logint 100 and 4/3 times the 3PCF
+                             controls; larger values and the radial non-Limber boost
+                             stay. Only the cheap screen runs this stage.
       fisher_accuracy_ladder = optional (likelihood, CAMB) dictionaries applied to
-        ordinary controls, replacing the refined, third and fourth stages. Its last two
-        rungs decide tolerance. A ladder cannot save_fisher_contours.
-      fisher_fom_tolerance = relative target-pair FoM limit, default 1%. The explicit
-        audit checks both derivative steps.
-      fisher_reference = saved bounded Fisher model; its physics must match the
-        standard, with mnu=0.06 eV. Validity affects the contour only.
+          ordinary controls, replacing the refined, third and fourth stages. Its last
+          two rungs decide tolerance. A ladder cannot save_fisher_contours.
+      fisher_fom_tolerance = relative target-pair FoM limit. The explicit audit checks
+                             both derivative steps (default: 1%).
       validate_fisher_steps = audit h, h/2 and the refined full matrix.
       save_fisher_contours = integrate bounded contours offline and save
-        output/reference with reference.json, n_models broad draws and 25 focused draws;
-        ignores supplied point tables.
+                             output/reference with reference.json, n_models broad draws
+                             and 25 focused draws; ignores supplied point tables.
       stencil_rows_provider = optional (model, likelihood, center, steps) callable
-        returning changed-row masks by parameter. Disjoint stencils share model calls in
-        the Fisher stage.
-      get_model = Cobaya model builder accepting settings; default make_model. Tests can
-        supply a toy builder without replacing Cobaya at runtime.
-      matter_theory = candidate theory class; default imports emulmps from
-        EMULATOR_CODE_DIR. An existing import from another directory raises; use a fresh
-        process for each code checkout.
-      run_jobs = (mpi_comm, jobs, evaluate) job owner; default
-        cosmolike_notebook_utils.mpi_batching.run_owned_jobs.
-      emulator_code_dir = candidate code path, else EMULATOR_CODE_DIR.
-      emulator_data_dir = candidate data path, else EMULATOR_DATA_DIR. Absent variables
-        use the installed external_modules/code/emulators/emultrf and data/emultrf.
-      sigma8_window = optional inclusive CAMB sigma8 bounds. Random draws retry at most
-        20 n_models times; fixed tables retain every row. Outside rows are unscored, and
-        failed CAMB rows remain FAILED.
-      project_name = optional survey/probe title on the distance figure.
-      fisher_fom_pairs = optional --pairs FoM targets; None detects them.
-      plot_pairs = optional --pairs figure and contour planes; None uses
-        figures.DEFAULT_PAIRS.
+          returning changed-row masks by parameter. Disjoint stencils share model calls
+          in the Fisher stage.
+      fisher_fom_pairs     = optional --pairs FoM targets; None detects them.
+
+      seed                 = base seed; model i uses default_rng(seed + i).
+      mpi_comm             = optional MPI communicator; one live model per rank, with
+                             rank-ordered point ownership and rank-zero writes.
+                             Resubmission keeps completed checkpoint rows.
+      get_model            = Cobaya model builder accepting settings. Tests can supply a
+                             toy builder without replacing Cobaya at runtime
+                             (default: make_model).
+      matter_theory        = candidate theory class; default imports emulmps from
+                             EMULATOR_CODE_DIR. An existing import from another
+                             directory raises; use a fresh process for each code
+                             checkout.
+      run_jobs             = (mpi_comm, jobs, evaluate) job owner
+                             (default: cosmolike_notebook_utils.mpi_batching.run_owned_jobs).
+      emulator_code_dir    = candidate code path, else EMULATOR_CODE_DIR.
+      emulator_data_dir    = candidate data path, else EMULATOR_DATA_DIR. Absent
+                             variables use the installed
+                             external_modules/code/emulators/emultrf and data/emultrf.
+
+      output_dir           = destination below the project's chains directory.
+      project_name         = optional survey/probe title on the distance figure.
+      plot_pairs           = optional --pairs figure and contour planes; None uses
+                             figures.DEFAULT_PAIRS.
 
     The Fisher screen reports up to three FoMs: (w0, wa), marginalized
     (10^9 A_s, Omega_m), and fixed w0=-1, wa=0 (10^9 A_s, Omega_m).
@@ -1803,7 +1819,7 @@ def _broad_draw_prior(
     missing from the YAML, so nuisance values vary.
 
     Arguments:
-      info = benchmark Cobaya input.
+      info       = benchmark Cobaya input.
       base_point = evaluated sampled point.
 
     Returns:
@@ -1837,8 +1853,8 @@ def _draw_broad_point(
 
     Arguments:
       settings = MatterEmulatorCheckSettings with seed and n_models.
-      run = _PriorCheckRun with configuration.
-      index = draw index.
+      run      = _PriorCheckRun with configuration.
+      index    = draw index.
 
     Returns:
       {name: value}, including fixed fiducial and sampled coordinates.
@@ -1893,7 +1909,7 @@ def _sigma8_window_model(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with configuration.
+      run      = _PriorCheckRun with configuration.
 
     Returns:
       Live CAMB Cobaya model; the caller closes it.
@@ -2044,9 +2060,9 @@ def _window_draws(
     _draw_broad_point. Each candidate costs a CAMB evaluation.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with configuration and points.
-      model = CAMB model measuring sigma8.
+      settings     = MatterEmulatorCheckSettings for this call.
+      run          = _PriorCheckRun with configuration and points.
+      model        = CAMB model measuring sigma8.
       window_batch = ordered Fisher check, or None to use model.
 
     Returns:
@@ -2093,7 +2109,7 @@ def _prior_check_point_table(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with configuration fields.
+      run      = _PriorCheckRun with configuration fields.
 
     Returns:
       (points, points_file, points_path, n_models): parameter dictionaries,
@@ -2168,7 +2184,7 @@ def _prior_check_output(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points.
+      run      = _PriorCheckRun with points.
 
     Returns:
       Result folder (pathlib.Path).
@@ -2217,7 +2233,7 @@ def _run_fisher_calibration(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
+      run      = _PriorCheckRun with points and output.
 
     Returns:
       Failed FoM target count, or 1 on calibration failure; all ranks agree.
@@ -2340,7 +2356,7 @@ def _check_fisher_screen_options(
     cheap screen. Top settings require a cheap screen without a ladder.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
+      settings    = MatterEmulatorCheckSettings for this call.
       single_step = True for cheap screen.
 
     Returns:
@@ -2383,7 +2399,7 @@ def _write_fisher_setup(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
+      run      = _PriorCheckRun with points and output.
 
     Returns:
       (points, points_file, window_discarded): rank-zero accepted rows,
@@ -2442,10 +2458,10 @@ def _zero_nonlimber_early_exit(
     0.002 (gg) and 0.01 (gs).
 
     Arguments:
-      stage_settings = one Fisher stage's Cobaya input, changed in place.
+      stage_settings  = one Fisher stage's Cobaya input, changed in place.
       likelihood_name = survey likelihood key.
       native_defaults = likelihood options with Cobaya defaults; only declared
-        tolerances are set.
+                        tolerances are set.
 
     Returns:
       Nothing; stage_settings is changed in place.
@@ -2468,8 +2484,8 @@ def _fisher_derivative_mode(
 
     Arguments:
       likelihood = project likelihood of the stage.
-      project = resolved directory; its cosmolike_<name>_interface is the fallback
-        module name.
+      project    = resolved directory; its cosmolike_<name>_interface is the fallback
+                   module name.
 
     Returns:
       Context manager; nullcontext if the interface has no setter and binds no
@@ -2564,10 +2580,10 @@ def _fisher_stage_settings(
     Every stage disables both non-Limber early exits. Identical resolved stages fail.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with configuration.
+      settings        = MatterEmulatorCheckSettings for this call.
+      run             = _PriorCheckRun with configuration.
       native_defaults = likelihood controls with Cobaya defaults.
-      stages = ordered stage names.
+      stages          = ordered stage names.
 
     Returns:
       {stage: Cobaya input}, in stage order.
@@ -2806,15 +2822,16 @@ def _run_fisher_stage(
     model closes even on failure.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output.
-      stage = current stage name.
-      current = stage Cobaya input.
-      stages = ordered stage names.
-      stage_labels = {stage: printed name}.
-      single_step = True for cheap screen.
+      settings            = MatterEmulatorCheckSettings for this call.
+      run                 = _PriorCheckRun with output.
+      stage               = current stage name.
+      current             = stage Cobaya input.
+      stages              = ordered stage names.
+      stage_labels        = {stage: printed name}.
+
+      single_step         = True for cheap screen.
       reference_precision = first-stage precision, or None for Default.
-      screen_points = local (name, multiple) pairs, or None for all points.
+      screen_points       = local (name, multiple) pairs, or None for all points.
 
     Returns:
       (reference_precision, stage_row, physics): precision; rank-zero
@@ -2993,14 +3010,16 @@ def _write_fisher_stage_records(
     """Write one stage's time and resolved settings on rank zero.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output.
-      stage = current stage name.
-      stage_labels = {stage: printed name}.
-      destination = stage Fisher folder.
-      record = likelihood/CAMB controls from _fisher_stage_record.
-      seconds = elapsed stage time [s].
-      single_step = True for cheap screen.
+      settings       = MatterEmulatorCheckSettings for this call.
+      run            = _PriorCheckRun with output.
+      stage          = current stage name.
+      stage_labels   = {stage: printed name}.
+
+      destination    = stage Fisher folder.
+      record         = likelihood/CAMB controls from _fisher_stage_record.
+      seconds        = elapsed stage time [s].
+
+      single_step    = True for cheap screen.
       baseline_stage = True for Default, which has no shift file.
 
     Returns:
@@ -3059,9 +3078,9 @@ def _fisher_full_audit_gate(
     broadcast to keep MPI calls aligned.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output.
-      stages = ordered stage names.
+      settings    = MatterEmulatorCheckSettings for this call.
+      run         = _PriorCheckRun with output.
+      stages      = ordered stage names.
       single_step = True for cheap screen, which skips comparison.
 
     Returns:
@@ -3104,15 +3123,16 @@ def _finish_fisher_calibration(
     verdict.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output and points_file.
-      stage_rows = cheap-screen FoM rows.
-      stage_labels = {stage: printed name}.
-      physics = CAMB physics of the last stage.
-      single_step = True for cheap screen.
+      settings         = MatterEmulatorCheckSettings for this call.
+      run              = _PriorCheckRun with output and points_file.
+      stage_rows       = cheap-screen FoM rows.
+      stage_labels     = {stage: printed name}.
+      physics          = CAMB physics of the last stage.
+
+      single_step      = True for cheap screen.
       window_discarded = broad draws outside sigma8 window, or None.
-      start = calibration start from perf_counter.
-      window_batch = distributed sigma8 reference check, or None.
+      start            = calibration start from perf_counter.
+      window_batch     = distributed sigma8 reference check, or None.
 
     Returns:
       Failed FoM target count; full audit returns 1 on failure, else 0.
@@ -3169,12 +3189,12 @@ def _save_fisher_reference(
     may differ.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output and points_file.
-      destination = calibration fisher/ folder.
-      single_step = True for cheap screen.
+      settings         = MatterEmulatorCheckSettings for this call.
+      run              = _PriorCheckRun with output and points_file.
+      destination      = calibration fisher/ folder.
+      single_step      = True for cheap screen.
       window_discarded = excluded broad draws, or None.
-      window_batch = ordered CAMB sigma8 check, or None.
+      window_batch     = ordered CAMB sigma8 check, or None.
 
     Returns:
       Nothing.
@@ -3270,7 +3290,7 @@ def _load_fisher_reference(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun for this call.
+      run      = _PriorCheckRun for this call.
 
     Returns:
       (reference, reference_note): loaded record or None and quality or
@@ -3356,7 +3376,7 @@ def _broad_window_points(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
+      run      = _PriorCheckRun with points and output.
 
     Returns:
       (points, window_note): accepted points and exclusion count text.
@@ -3463,11 +3483,11 @@ def _write_comparison_metadata(
     checkpoints could mix vectors. YAML comments do not affect the parsed settings.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
-      inside = EMUL2-support mask by point.
+      settings     = MatterEmulatorCheckSettings for this call.
+      run          = _PriorCheckRun with points and output.
+      inside       = EMUL2-support mask by point.
       support_cuts = EMUL2 support cut names.
-      window_note = sigma8-window draw record or empty text.
+      window_note  = sigma8-window draw record or empty text.
 
     Returns:
       Nothing.
@@ -3564,11 +3584,11 @@ def _comparison_provenance(
     already enter the compared settings.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
-      inside = EMUL2-support mask by point.
+      settings     = MatterEmulatorCheckSettings for this call.
+      run          = _PriorCheckRun with points and output.
+      inside       = EMUL2-support mask by point.
       support_cuts = EMUL2 support cut names.
-      window_note = sigma8-window draw record or empty text.
+      window_note  = sigma8-window draw record or empty text.
 
     Returns:
       (provenance, receipt_text): compared and record-only text.
@@ -3743,10 +3763,10 @@ def _compare_routes(
     reference; the candidate otherwise scores only points inside the CAMB sigma8 window.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
-      inside = EMUL2-support mask [n_models].
-      support_reasons = failed support cuts by point.
+      settings           = MatterEmulatorCheckSettings for this call.
+      run                = _PriorCheckRun with points and output.
+      inside             = EMUL2-support mask [n_models].
+      support_reasons    = failed support cuts by point.
       candidate_settings = candidate Cobaya input.
 
     Returns:
@@ -3921,9 +3941,9 @@ def _route_model(
     when a window is set. One rank's failure stops all ranks.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun for this call.
-      route = "camb" or "candidate".
+      settings       = MatterEmulatorCheckSettings for this call.
+      run            = _PriorCheckRun for this call.
+      route          = "camb" or "candidate".
       route_settings = Cobaya input for the route.
 
     Returns:
@@ -3971,9 +3991,9 @@ def _verify_emul2_candidate(
     and H0 from direct input.
 
     Arguments:
-      model = live candidate Cobaya model.
+      model          = live candidate Cobaya model.
       route_settings = candidate Cobaya input.
-      rank = MPI rank; zero prints confirmation.
+      rank           = MPI rank; zero prints confirmation.
 
     Returns:
       Nothing.
@@ -4036,8 +4056,8 @@ def _route_precision(
     read the same matrix.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output.
+      settings            = MatterEmulatorCheckSettings for this call.
+      run                 = _PriorCheckRun with output.
       reference_precision = first-route matrix or None.
 
     Returns:
@@ -4088,9 +4108,9 @@ def _resume_route(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output and n_models.
-      route = "camb" or "candidate".
-      n_data = prediction length, equal to precision size.
+      run      = _PriorCheckRun with output and n_models.
+      route    = "camb" or "candidate".
+      n_data   = prediction length, equal to precision size.
 
     Returns:
       (rows, loglike_rows, sigma8_rows, done): predictions
@@ -4185,17 +4205,19 @@ def _evaluate_route_point(
     mismatch marks changing getter state rather than an emulator error.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points.
-      route = "camb" or "candidate".
-      model = live Cobaya route model.
-      likelihood = project likelihood of the model.
-      n_data = prediction length, equal to precision size.
-      inside = EMUL2-support mask [n_models].
+      settings        = MatterEmulatorCheckSettings for this call.
+      run             = _PriorCheckRun with points.
+      route           = "camb" or "candidate".
+      model           = live Cobaya route model.
+      likelihood      = project likelihood of the model.
+      n_data          = prediction length, equal to precision size.
+
+      inside          = EMUL2-support mask [n_models].
       support_reasons = failed support cuts by point.
-      outside_window = sigma8 exclusion mask [n_models], candidate only.
-      camb_sigma8 = CAMB sigma8 [n_models], candidate only.
-      job = one-tuple of point index.
+      outside_window  = sigma8 exclusion mask [n_models], candidate only.
+      camb_sigma8     = CAMB sigma8 [n_models], candidate only.
+
+      job             = one-tuple of point index.
 
     Returns:
       (index, vector or None, log-likelihood, status, sigma8);
@@ -4309,16 +4331,18 @@ def _save_route_round(
     """Save one checkpoint round on rank zero.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with output.
-      route = "camb" or "candidate".
-      gathered = _evaluate_route_point results, including None for idle ranks; None on
-        other ranks.
-      rows = prediction checkpoint array, updated in place.
+      settings     = MatterEmulatorCheckSettings for this call.
+      run          = _PriorCheckRun with output.
+      route        = "camb" or "candidate".
+      gathered     = _evaluate_route_point results, including None for idle ranks; None
+                     on other ranks.
+
+      rows         = prediction checkpoint array, updated in place.
       loglike_rows = likelihood checkpoint array, updated in place.
-      sigma8_rows = CAMB sigma8 checkpoint array, updated in place.
-      done = completion flags, updated in place.
-      status = rank-zero status.txt or text buffer.
+      sigma8_rows  = CAMB sigma8 checkpoint array, updated in place.
+      done         = completion flags, updated in place.
+
+      status       = rank-zero status.txt or text buffer.
 
     Returns:
       Nothing.
@@ -4390,16 +4414,18 @@ def _write_comparison_records(
     is neither a profile likelihood nor a marginalized exclusion test.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun with points and output.
-      vectors = route predictions [n_models, n_data].
-      loglikes = route log-likelihoods [n_models].
+      settings            = MatterEmulatorCheckSettings for this call.
+      run                 = _PriorCheckRun with points and output.
+      vectors             = route predictions [n_models, n_data].
+      loglikes            = route log-likelihoods [n_models].
       reference_precision = native precision [n_data, n_data].
-      inside = EMUL2-support mask [n_models].
-      support_reasons = failed support cuts by point.
-      camb_sigma8 = CAMB sigma8 [n_models].
-      outside_window = sigma8 exclusion mask [n_models].
-      window_note = sigma8-window draw record, or empty text.
+
+      inside              = EMUL2-support mask [n_models].
+      support_reasons     = failed support cuts by point.
+      camb_sigma8         = CAMB sigma8 [n_models].
+      outside_window      = sigma8 exclusion mask [n_models].
+
+      window_note         = sigma8-window draw record, or empty text.
 
     Returns:
       (summary, distances, finite, passed, scored, finite_reference):
@@ -4526,7 +4552,7 @@ def _focused_table_input(
 
     Arguments:
       settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun for this call.
+      run      = _PriorCheckRun for this call.
 
     Returns:
       (local_input, setup_error) on every rank: table or None and a
@@ -4593,14 +4619,16 @@ def _finish_comparison(
     nonnegative candidate distance make the comparison incomplete.
 
     Arguments:
-      settings = MatterEmulatorCheckSettings for this call.
-      run = _PriorCheckRun for this call.
-      scores = six-part result of _write_comparison_records.
-      camb_sigma8 = CAMB sigma8 [n_models].
-      reference = saved Fisher reference or None.
+      settings       = MatterEmulatorCheckSettings for this call.
+      run            = _PriorCheckRun for this call.
+      scores         = six-part result of _write_comparison_records.
+      camb_sigma8    = CAMB sigma8 [n_models].
+
+      reference      = saved Fisher reference or None.
       reference_note = contour quality or absence reason.
-      local_input = compared focused table or None.
-      setup_error = focused-check failure reason or None.
+      local_input    = compared focused table or None.
+
+      setup_error    = focused-check failure reason or None.
       focused_failed = focused comparison failure count.
 
     Returns:
@@ -4798,17 +4826,19 @@ def draw_matter_emulator_focused_points(
         proposal's group still needs points.
 
     Arguments:
-      summary = Fisher names, center, covariance and lower/upper limits.
-      destination = folder receiving table and records.
-      seed = Gaussian proposal seed.
-      base_point = benchmark coordinates absent from Fisher.
-      prior_info = benchmark Cobaya input for hard priors.
+      summary         = Fisher names, center, covariance and lower/upper limits.
+      base_point      = benchmark coordinates absent from Fisher.
+      prior_info      = benchmark Cobaya input for hard priors.
       support_example = matched EMUL2 example for emulator_* cuts.
-      support_info = benchmark input for fixed support coordinates.
-      window_check = exact CAMB sigma8 test on one joint point, optional.
-      window_label = description of the CAMB window.
-      window_comm = MPI communicator for independent sigma8 checks.
-      window_batch = root-only batch check in place of window_check/comm.
+      support_info    = benchmark input for fixed support coordinates.
+
+      seed            = Gaussian proposal seed.
+      window_check    = exact CAMB sigma8 test on one joint point, optional.
+      window_label    = description of the CAMB window.
+      window_comm     = MPI communicator for independent sigma8 checks.
+      window_batch    = root-only batch check in place of window_check/comm.
+
+      destination     = folder receiving table and records.
 
     Returns:
       focused_points.txt path; columns use all base_point names when supplied, otherwise

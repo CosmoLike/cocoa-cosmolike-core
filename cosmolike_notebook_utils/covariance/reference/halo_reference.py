@@ -31,13 +31,15 @@ def moments(
     """Return I11 and all-pairs I02/I12/I13/I04 from sampled physical inputs.
 
     Arguments:
-        mass, dlnmass = [nmass] mass abscissae and dlnM quadrature weights.
-        number_density, bias = [na,nmass] dn/dlnM in length^-3 and linear
-            cb halo bias.
-        profile = [na,nk,nmass] normalized NFW Fourier profiles u(k|M).
-        profile_min = [na,nk] profile at the lower mass cutoff.
-        rho_cb = cb mean density in mass / length^3, in the mass unit of
-            the mass argument.
+        mass, dlnmass        = [nmass] mass abscissae and dlnM quadrature
+                               weights.
+        number_density, bias = [na,nmass] dn/dlnM in length^-3 and linear cb
+                               halo bias.
+        profile              = [na,nk,nmass] normalized NFW Fourier profiles
+                               u(k|M).
+        profile_min          = [na,nk] profile at the lower mass cutoff.
+        rho_cb               = cb mean density in mass / length^3, in the
+                               mass unit of the mass argument.
     Returns: I11 [na,nk] and five moments [5,na,npair], with i-major pairs.
         A pair (K,Q) takes the profile k indices i <= j, so
         npair = nk*(nk+1)/2. The rows are I02(K,Q), I12(K,Q), I13(K,Q,Q),

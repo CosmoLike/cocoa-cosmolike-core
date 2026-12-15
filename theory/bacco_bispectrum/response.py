@@ -48,16 +48,17 @@ class FeedbackPair:
 
     Arguments:
       z, logk, logu, v = uniform increasing axes, each with >=4 nodes.
-        logk=ln(k/[h/Mpc]). For sorted B sides a<=b<=c, k=b,
-        u=a/b and v=(c-b)/a. z>=0, logu<=0, and 0<=v<=1.
-      log_power = ln(P_hydro/P_DMO), [nz,nk].
-      log_bispectrum = ln(B_hydro/B_DMO), [nz,nk,nu,nv].
-      metadata = source/name and the explicit conventions checked below.
-        Only total-matter, fixed-ratio, NLA-baseline feedback is supported.
-        domain='clamp' explicitly holds each boundary value outside the
-        measured range; domain='error' refuses those queries.
-      boost = positive integer dense-grid interval multiplier. The C model
-        uses natural cubic preparation and uniform linear hot-path reads.
+                         logk=ln(k/[h/Mpc]). For sorted B sides a<=b<=c, k=b, u=a/b and
+                         v=(c-b)/a. z>=0, logu<=0, and 0<=v<=1.
+      log_power        = ln(P_hydro/P_DMO), [nz,nk].
+      log_bispectrum   = ln(B_hydro/B_DMO), [nz,nk,nu,nv].
+      metadata         = source/name and the explicit conventions checked below. Only
+                         total-matter, fixed-ratio, NLA-baseline feedback is supported.
+                         domain='clamp' explicitly holds each boundary value outside the
+                         measured range; domain='error' refuses those queries.
+      boost            = positive integer dense-grid interval multiplier. The C model
+                         uses natural cubic preparation and uniform linear hot-path
+                         reads.
     Returns:
       immutable owned arrays, metadata and native constructor dictionary.
     Raises:
@@ -185,8 +186,8 @@ def feedback_power_tables(
     """Modify only nonlinear P for the existing two-point CFASTPT calculation.
 
     Arguments:
-      model = C model owning the paired response table.
-      tables = DMO physical-table dictionary with [nz,nk] nonlinear power.
+      model     = C model owning the paired response table.
+      tables    = DMO physical-table dictionary with [nz,nk] nonlinear power.
       amplitude = finite common log-response amplitude used for Map3 too.
     Returns:
       a shallow dictionary copy with a new nonlinear-P array. Linear P,
@@ -308,7 +309,7 @@ def continued_triangles(
     """Map physical triangles to a stated emulator boundary and return a taper.
 
     Arguments:
-      sides = positive valid triangles [n,3] in h/Mpc; arbitrary leg order.
+      sides    = positive valid triangles [n,3] in h/Mpc; arbitrary leg order.
       settings = BaccoSettings with k anchors and high-k policy.
     Returns:
       sorted float32 interior triangles and a log-response factor [n].
@@ -354,9 +355,9 @@ def total_power_response(
 
     Arguments:
       cold_response = positive R_P,cb, any shape.
-      cold_weight = a=C/sqrt(P_m), in [0,1] with matching shape. The
-        neutrino amplitude fraction is 1-a; neutrino auto-power stays fixed.
-      mode = coherent_linear_neutrinos or cold_on_total.
+      cold_weight   = a=C/sqrt(P_m), in [0,1] with matching shape. The neutrino amplitude
+                      fraction is 1-a; neutrino auto-power stays fixed.
+      mode          = coherent_linear_neutrinos or cold_on_total.
     Returns:
       positive total response. The coherent choice gives
       R_P,m=(1-a+a*sqrt(R_P,cb))^2 and preserves the component covariance's
@@ -389,9 +390,9 @@ def total_bispectrum_response(
 
     Arguments:
       cold_response = positive independent R_B,cb[n].
-      leg_power = R_P,cb[n,3], evaluated at the physical three sides.
-      cold_weight = a_i[n,3] from the same amplitude mixture as power.
-      mode = coherent_linear_neutrinos or cold_on_total.
+      leg_power     = R_P,cb[n,3], evaluated at the physical three sides.
+      cold_weight   = a_i[n,3] from the same amplitude mixture as power.
+      mode          = coherent_linear_neutrinos or cold_on_total.
     Returns:
       R_B,m[n]. Seven mixed placements use a_i*sqrt(R_P,i) or 1-a_i;
       the pure-cold placement uses prod(a_i)*R_B,cb. This is an explicit
@@ -484,10 +485,10 @@ class BaccoFeedback:
 
         Arguments:
           parameters = current cosmology plus all five BACCO coordinates.
-          tables = current DMO arrays; P_m,NL and, at nonzero neutrino mass,
-            explicit CAMB P_nu,L are required, with z and k in h/Mpc.
-          metadata = current CAMB record with omega_nu_h2 and sigma8_cb.
-          accuracy = global and individual response-table sampling controls.
+          tables     = current DMO arrays; P_m,NL and, at nonzero neutrino mass, explicit
+                       CAMB P_nu,L are required, with z and k in h/Mpc.
+          metadata   = current CAMB record with omega_nu_h2 and sigma8_cb.
+          accuracy   = global and individual response-table sampling controls.
         Returns:
           an immutable FeedbackPair for the native total-matter reader.
           Each pair is fixed at its recorded point; the producer regenerates
@@ -837,10 +838,12 @@ def _cold_weights(
     """Infer a cold amplitude from total nonlinear and linear-neutrino powers.
 
     Arguments:
-      k = physical h/Mpc queries, any shape; z = scalar redshift.
-      fraction = exact CAMB Omega_nu/Omega_m.
-      nonlinear, neutrino = log-power spline surfaces; neutrino may be None
-        only for fraction=0. source_logk bounds the supplied table domain.
+      k                   = physical h/Mpc queries, any shape.
+      z                   = scalar redshift.
+      fraction            = exact CAMB Omega_nu/Omega_m.
+      nonlinear, neutrino = log-power spline surfaces; neutrino may be None only for
+                            fraction=0.
+      source_logk         = bounds the supplied table domain.
     Returns:
       a=1-f_nu*sqrt(P_nu,L/P_m,NL), same shape as k.
     Raises:

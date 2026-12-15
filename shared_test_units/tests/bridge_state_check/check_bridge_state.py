@@ -117,8 +117,8 @@ def run_child(
     """Run one sequence in a child process and return what it reported.
 
     Arguments:
-      name = the sequence name (a key of SEQUENCES)
-      build = build folder of the extension the child imports
+      name    = the sequence name (a key of SEQUENCES)
+      build   = build folder of the extension the child imports
       threads = OMP_NUM_THREADS of the child
 
     Returns:
@@ -169,7 +169,7 @@ def require_success(
     """Assert that a child finished normally and reported a result.
 
     Arguments:
-      run = the dict from run_child
+      run  = the dict from run_child
       name = the sequence name, for the message
 
     Returns:
@@ -193,8 +193,8 @@ def require_refusal(
     went through.
 
     Arguments:
-      run = the dict from run_child
-      name = the sequence name, for the message
+      run        = the dict from run_child
+      name       = the sequence name, for the message
       diagnostic = text the refusal must print
 
     Returns:
@@ -217,7 +217,7 @@ def check_ia_switch(
     """Stage 3: binned to power law against a fresh power-law process.
 
     Arguments:
-      live = build folder of the live extension
+      live    = build folder of the live extension
       threads = OpenMP threads of the children
 
     Returns:
@@ -261,9 +261,9 @@ def check_round_trip(
     """Stage 4: power law -> binned -> power law against a fresh process.
 
     Arguments:
-      live = build folder of the live extension
+      live    = build folder of the live extension
       threads = OpenMP threads of the children
-      fresh = the fresh power-law result of stage 3
+      fresh   = the fresh power-law result of stage 3
 
     Returns:
       nothing.
@@ -301,7 +301,7 @@ def check_ct_refusal(
     """Stage 5: the C_t setter under the binned mode exits through log_fatal.
 
     Arguments:
-      live = build folder of the live extension
+      live    = build folder of the live extension
       threads = OpenMP threads of the children
 
     Returns:
@@ -328,7 +328,7 @@ def check_source_resize(
     """Stage 6: bin-count changes refuse until the matching table arrives.
 
     Arguments:
-      live = build folder of the live extension
+      live    = build folder of the live extension
       threads = OpenMP threads of the children
 
     Returns:
@@ -385,9 +385,9 @@ def check_control(
     """Compare a consistent sequence across two current-compatible builds.
 
     Arguments:
-      live = build folder of the live extension
+      live      = build folder of the live extension
       reference = build folder of the reference extension
-      threads = OpenMP threads of the children
+      threads   = OpenMP threads of the children
 
     Returns:
       nothing.
@@ -435,7 +435,7 @@ def analytic_point(
 
     Arguments:
       numpy = the numpy module
-      nbin = number of source bins (at most three)
+      nbin  = number of source bins (at most three)
 
     Returns:
       a dict of the installer arrays.
@@ -492,9 +492,9 @@ def install_background(
     """Install cosmology, tables, sources and scalars; no IA state.
 
     Arguments:
-      core = the extension's core submodule
+      core  = the extension's core submodule
       numpy = the numpy module
-      nbin = number of source bins
+      nbin  = number of source bins
 
     Returns:
       nothing.
@@ -560,9 +560,9 @@ def install_sources(
     """Declare nbin source bins and install their matching n(z) table.
 
     Arguments:
-      core = the extension's core submodule
+      core  = the extension's core submodule
       numpy = the numpy module
-      nbin = number of source bins
+      nbin  = number of source bins
 
     Returns:
       nothing.
@@ -582,9 +582,9 @@ def install_ia(
     """Select an IA redshift mode (TATT model) and install its amplitudes.
 
     Arguments:
-      core = the extension's core submodule
-      numpy = the numpy module
-      mode = IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION
+      core   = the extension's core submodule
+      numpy  = the numpy module
+      mode   = IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION
       values = one of the amplitude dicts (POWER_LAW, BINNED, ...)
 
     Returns:
@@ -641,9 +641,9 @@ def multipoles(
     with the IA dictionary the bridge translates from the structs.
 
     Arguments:
-      core = the extension's core submodule
+      core  = the extension's core submodule
       numpy = the numpy module
-      bins = three source-bin indices of the sampled triplet
+      bins  = three source-bin indices of the sampled triplet
 
     Returns:
       (ia, table): the IA dictionary and the b_L array.
@@ -673,7 +673,7 @@ def ia_result(
     """The IA part of a stage 3 or 4 result, after the final power law.
 
     Arguments:
-      core = the extension's core submodule
+      core  = the extension's core submodule
       numpy = the numpy module
 
     Returns:
@@ -998,8 +998,8 @@ def child_main(
     """Run one sequence against the extension in build and print its result.
 
     Arguments:
-      name = the sequence name
-      build = build folder holding the extension
+      name    = the sequence name
+      build   = build folder holding the extension
       threads = OpenMP threads of the extension
 
     Returns:
