@@ -17,6 +17,9 @@ Exit 0 when every file passes; 1 otherwise.
 import re
 import sys
 
+# SIG matches the first line of a C/C++ function definition whose
+# argument list continues on the next line; SIG1 matches a complete
+# one-line signature. Both capture the function name.
 SIG = re.compile(
     r"^(?:static\s+)?(?:inline\s+)?"
     r"(?:const\s+)?[A-Za-z_][A-Za-z0-9_:<>,\s\*&]*?"
@@ -27,6 +30,7 @@ SIG1 = re.compile(
     r"(?:const\s+)?[A-Za-z_][A-Za-z0-9_:<>,\s\*&]*?"
     r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(.*\)\s*\{?\s*$",
 )
+# function names the audit exempts: entry points and binding macros
 SKIP = {
     "main",
     "PYBIND11_MODULE",

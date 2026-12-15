@@ -66,9 +66,18 @@ def compare_templates(
     ):
         raise ValueError("Covariance is not symmetric in row-error units.")
     templates = responses / error[None, :]
+    # Cholesky writes correlation = L L^T with L lower triangular; L is
+    # used below to measure norms in whitened (unit-variance) units.
     factor = np.linalg.cholesky(correlation)
+    # second is a boolean row mask; np.ix_ turns two masks into a
+    # row/column mesh, so block22 is the xi-xi correlation block and
+    # block23 the xi-Map3 block.
     block22 = correlation[np.ix_(second, second)]
     block23 = correlation[np.ix_(second, ~second)]
+    # Schur complement of the xi block: with B = block23, solving with
+    # the xi factor gives L22^-1 B, so conditional becomes
+    # C33 - B^T C22^-1 B, the Map3 correlation after conditioning on xi,
+    # without forming an explicit inverse.
     factor22 = np.linalg.cholesky(block22)
     whitened23 = np.linalg.solve(factor22, block23)
     conditional = correlation[np.ix_(~second, ~second)]

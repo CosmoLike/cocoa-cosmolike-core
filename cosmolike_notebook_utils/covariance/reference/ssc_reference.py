@@ -72,6 +72,8 @@ def mask_variance(
     """
     ell = np.arange(len(mask_cl))
     weights = (2*ell+1)*mask_cl/area_sr**2
+    # einsum "pl,l->p": for every radial node p, sum
+    # power[p,l]*weights[l] over the multipole index l
     return np.einsum(
         "pl,l->p",
         power,
@@ -120,6 +122,8 @@ def project_limber(
     The contraction is NumPy's einsum, written independently of the C
     projection loop.
     """
+    # einsum "ip,p,p,jp->ij": C[i,j] = sum over radial node p of
+    # response[i,p]*radial_weights[p]*sigma2[p]*response[j,p]
     return np.einsum(
         "ip,p,p,jp->ij",
         response,

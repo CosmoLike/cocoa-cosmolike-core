@@ -8,7 +8,7 @@ and exit 1.
 
 This is a text-comparison aid, not a proof that the two sources
 compile to the same behavior. Known limits: the final whitespace
-collapse also normalizes whitespace INSIDE string and character
+collapse also normalizes whitespace inside string and character
 literals, so an edit that only changes spacing inside a quoted
 string passes unnoticed, and preprocessor tricks (macros spanning
 comment syntax, line splices) are outside this simple scanner. For

@@ -42,8 +42,13 @@ def plot_ia_operator_placement(
             or np.any(0.0 == components[0, 0])):
         print("Supply increasing radii and finite [5,8,nrow] terms with nonzero GGG.")
         return 0
+    # operator 0 (gravity) with placement 0 (GGG): the normalizing moment
     gravity = components[0, 0]
+    # sum over the eight galaxy placements for each operator, in units
+    # of the gravity-only GGG moment
     operator_curves = np.sum(components, axis=1) / gravity[None, :]
+    # operators 2 and 3 (density weighting and tidal torque): the
+    # higher-order TATT terms, kept per placement for the second panel
     residual = np.sum(components[2:4], axis=0) / gravity[None, :]
     figure, axes = plt.subplots(
         nrows=1,
@@ -97,6 +102,8 @@ def plot_ia_operator_placement(
         linewidth=2.2,
         label="Total IA",
     )
+    # placement indices grouped by how many intrinsic (I) galaxies
+    # appear: one (GGI, GIG, IGG), two (GII, IIG, IGI), three (III)
     groups = (
         (
             1,

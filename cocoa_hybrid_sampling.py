@@ -187,12 +187,18 @@ def evaluate(model, values):
 def log_probability(values, fixed, fixed_value, temperature):
     """Evaluate the tempered posterior, restoring a fixed profile coordinate.
 
-    With fixed >= 0, `values` is the REDUCED point [n_sampled - 1]: the
-    profile coordinate was removed, and this call re-inserts fixed_value at
-    index `fixed` to rebuild the full ordered point. With fixed = -1,
-    `values` is already the full point [n_sampled]. Returns
-    (log prior + log likelihood)/temperature; a point outside the prior
-    returns -inf, which emcee treats as zero probability.
+    Arguments:
+      values = sampled point; the reduced point [n_sampled - 1] with the
+        profile coordinate removed when fixed >= 0, or the full ordered
+        point [n_sampled] when fixed = -1.
+      fixed = index of the profiled coordinate in the full point, or -1.
+      fixed_value = value re-inserted at index `fixed` when fixed >= 0,
+        rebuilding the full ordered point.
+      temperature = divisor of the log posterior; 1 is the true posterior.
+
+    Returns:
+      float (log prior + log likelihood)/temperature. A point outside the
+      prior returns -inf, which emcee treats as zero probability.
     """
     if fixed >= 0:
         values = np.insert(values, fixed, fixed_value)
@@ -203,13 +209,17 @@ def log_probability(values, fixed, fixed_value, temperature):
 def nested_likelihood(values, cobaya_output=False):
     """Exclude the independent prior already represented by Nautilus.
 
-    `values` is the full sampled point [n_sampled] in the model's order.
-    Returns log likelihood plus any external prior factor: Cobaya's full log
-    prior minus its independent one-parameter part, which Nautilus samples.
-    A point outside the prior returns -inf.
+    Arguments:
+      values = full sampled point [n_sampled] in the model's order.
+      cobaya_output = True also returns the prior, likelihood and derived
+        values as Nautilus blobs, so the weighted rows can be written
+        without reevaluation.
 
-    For Cobaya output, store the prior, likelihood and derived values as
-    Nautilus blobs so the weighted rows can be written without reevaluation.
+    Returns:
+      float log likelihood plus any external prior factor: Cobaya's full
+      log prior minus its independent one-parameter part, which Nautilus
+      samples. A point outside the prior returns -inf. With cobaya_output,
+      a tuple (score, *log priors, *log likelihoods, *derived) instead.
     """
     if cobaya_output:
         result = _MODEL.logposterior(values, cached=False, return_derived=True)

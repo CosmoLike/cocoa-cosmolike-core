@@ -37,7 +37,13 @@ def check_gsl_akima(
     library = Path(sys.prefix) / 'lib/libgsl.dylib'
     if 'darwin' != sys.platform:
         library = Path(sys.prefix) / 'lib/libgsl.so'
+    # CDLL loads the shared library into the process; its attributes are
+    # the library's C functions, callable from Python.
     gsl = ctypes.CDLL(str(library))
+    # ctypes assumes every C argument and return value is an int unless
+    # told otherwise, so each GSL signature is declared (argtypes and
+    # restype) before the first call: pointers and doubles must not be
+    # truncated to int.
     pointer = ctypes.POINTER(ctypes.c_double)
     gsl.gsl_spline_alloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
     gsl.gsl_spline_alloc.restype = ctypes.c_void_p
@@ -57,13 +63,21 @@ def check_gsl_akima(
     gsl.gsl_spline_eval_deriv.argtypes = gsl.gsl_spline_eval.argtypes
     gsl.gsl_spline_eval_deriv.restype = ctypes.c_double
     gsl.gsl_spline_free.argtypes = [ctypes.c_void_p]
+    # in_dll reads a global variable exported by the library: the GSL
+    # interpolation-type descriptor that selects the Akima method.
     kind = ctypes.c_void_p.in_dll(gsl, 'gsl_interp_akima')
     spline = gsl.gsl_spline_alloc(kind, knots.size)
     if not spline:
         raise MemoryError('GSL could not allocate the illustrative Akima spline.')
     native_values = np.empty_like(query)
     native_slopes = np.empty_like(query)
+    # GSL allocated the spline, so Python's garbage collector does not
+    # know it: the finally clause frees it even when the initialization
+    # or a comparison below fails.
     try:
+        # .ctypes.data_as reinterprets the numpy buffer as a C double*
+        # without copying: knots and values must stay alive and
+        # contiguous while GSL reads them.
         status = gsl.gsl_spline_init(
             spline,
             knots.ctypes.data_as(pointer),
@@ -72,6 +86,8 @@ def check_gsl_akima(
         )
         if 0 != status:
             raise RuntimeError(f'GSL Akima initialization returned status {status}.')
+        # the trailing None is GSL's optional accelerator cache; a plain
+        # lookup on each call is fine at illustration sizes
         for index, coordinate in enumerate(query):
             native_values[index] = gsl.gsl_spline_eval(
                 spline,
@@ -265,7 +281,7 @@ def main():
         'axes.titlesize': 12,
         'axes.labelsize': 11,
     })
-    # Each column represents one reconstruction; rows differ ONLY in their
+    # Each column represents one reconstruction; rows differ only in their
     # displayed coordinate range. All columns share each row's vertical scale
     # so different smoothing widths can be compared without axis rescaling.
     fig, axes = plt.subplots(

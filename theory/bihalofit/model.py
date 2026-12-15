@@ -77,8 +77,10 @@ def uniform_segments(
 # Retain the C literal for 1/(2 pi^2) while comparing numerical conventions.
 # It converts dimensional P into Delta^2=k^3 P/(2 pi^2).
 INVERSE_TWO_PI_SQUARED = 0.05066059182116888572
-# Historical source fingerprint of the C equation used for this port.
-# The current C projection library no longer implements that equation.
+# SHA-256 of the C source text this Python fit was transcribed from. The
+# provenance record stores it, so a prepared table can be traced to that
+# exact equation: the C projection library itself holds no BiHalofit fit
+# and only receives the finished bispectrum table.
 C_SOURCE_SHA256 = (
     "af3c533d7a85ddf493ab5840823134206fcd154ac2d5cd648875185de41ac351"
 )
@@ -195,6 +197,14 @@ class _Curve:
         y,  # values on the interpolation coordinates
         natural=False,  # use natural endpoint conditions for the interpolating spline
     ):
+        """Copy the nodes and fit one cubic spline per declared uniform piece.
+
+        With natural=True each uniform piece gets a natural cubic (second
+        derivative zero at its ends); with natural=False one not-a-knot
+        cubic covers the whole range, as the upstream readers do. The end
+        slopes from the outermost node pairs let read() extend the values
+        with their original slope beyond the grid.
+        """
         self.x = np.array(
             x,
             dtype=np.float64,
@@ -470,7 +480,7 @@ def _upper_gamma(
 def fit_redshifts(
     zmax,  # upper redshift of the tabulated calculation
     fit_nz=33,  # redshift sampling of the BiHalofit fit
-    source_readers=False,  # readers supplying the source tables
+    source_readers=False,  # True keeps the upstream not-a-knot cubic readers
 ):
     """Return uniform production or upstream-comparison fit anchors."""
     fit_nz = _integer(
@@ -592,13 +602,20 @@ class BiHalofit:
         sigma8,  # present-day linear rms fluctuation in spheres of radius 8 Mpc/h
         fit_nz=33,  # redshift sampling of the BiHalofit fit
         table_boost=8,  # multiplier on the bispectrum interpolation grid
-        source_readers=False,  # readers supplying the source tables
-        omega_m_redshift=None,  # matter density fraction as a function of redshift
+        source_readers=False,  # True keeps the upstream not-a-knot cubic readers
+        omega_m_redshift=None,  # redshift grid of omega_m_z; None means the background z
         variance_nodes=1000,  # number of nodes in the smoothed-variance integral
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve
         variance=None,  # provider of the smoothed variance used in the fit
     ):
+        """Validate and copy every input table, then prepare the readers.
+
+        The class docstring defines each argument. Validation runs before
+        any set-up: a malformed table raises ValueError and leaves no
+        state behind. The copies make the instance independent of the
+        caller's arrays.
+        """
         self.k = _axis(values=k, name="power k")
         self.z = _axis(values=z, name="background z")
         if 0.0 >= self.k[0] or 0.0 != self.z[0]:
@@ -1093,7 +1110,7 @@ def prepare_reference_bispectrum(
     axes,  # coordinates of the bispectrum interpolation table
     fit_nz=33,  # redshift sampling of the BiHalofit fit
     table_boost=8,  # multiplier on the bispectrum interpolation grid
-    source_readers=False,  # readers supplying the source tables
+    source_readers=False,  # True keeps the upstream not-a-knot cubic readers
 ):
     """Prepare a complete B table and its consistently normalized power.
 
@@ -1205,9 +1222,16 @@ class BiHalofitProducer:
         logu,  # logarithmic triangle-ratio nodes
         v,  # second triangle-shape coordinate
         boost=2,  # multiplier on the interpolation-grid resolution
-        domain="error",  # range of supported triangle coordinates
+        domain="error",  # "error" raises on out-of-range triangles, "clamp" clips them
         block_size=65536,  # number of triangle samples to evaluate in each block
     ):
+        """Validate the uniform output axes and store the evaluation policy.
+
+        The four axes must be uniformly spaced, with z >= 0, logu <= 0 and
+        v in [0, 1] bounding the triangle coordinates. boost, domain and
+        block_size are recorded for later prepare() calls; no table is
+        built here.
+        """
         self.z = _axis(
             values=z,
             name="baseline z",
@@ -1264,7 +1288,7 @@ class BiHalofitProducer:
         tables,  # matter power and background tables used for the fit
         fit_nz=33,  # redshift sampling of the BiHalofit fit
         table_boost=8,  # multiplier on the bispectrum interpolation grid
-        source_readers=False,  # readers supplying the source tables
+        source_readers=False,  # True keeps the upstream not-a-knot cubic readers
         variance_nodes=1000,  # number of nodes in the smoothed-variance integral
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve

@@ -1,4 +1,11 @@
-"""Prepare dense power tables once, before the covariance C calculations."""
+"""Prepare dense power tables once, before the covariance C calculations.
+
+The four-halo trispectrum subtracts large, nearly equal terms, so a small
+interpolation error in P(k,z) can be amplified. refine_power_tables inserts
+extra log-k samples into the CAMB tables with a cubic spline of ln P, so
+the C kernels keep their fast linear lookups, on a finer grid. Every
+covariance component receives the same dense tables.
+"""
 
 import numpy as np
 from scipy.interpolate import CubicSpline

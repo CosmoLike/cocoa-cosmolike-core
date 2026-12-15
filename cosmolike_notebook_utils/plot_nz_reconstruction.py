@@ -5,7 +5,7 @@ and its lightweight redraw command. It uses measured curves and cell areas;
 no spline is refitted and no cosmology calculation is performed here.
 
 A distribution is one source or lens tomographic bin. A histogram cell is
-one redshift interval WITHIN that distribution. Keeping those two meanings
+one redshift interval inside that distribution. Keeping those two meanings
 of "bin" separate is essential when choosing the close-up and labelling bars.
 
 Run this file with the directory containing probability.json and probability.npz
@@ -60,7 +60,7 @@ def plot_nz_four_reconstructions(
     for row in rows:
         if "original" == row["arm"]:
             originals.append(row)
-    # 1. Choose one tomographic distribution using the ORIGINAL cubic's
+    # 1. Choose one tomographic distribution using the "original" cubic arm's
     # all-cell redistribution score. This highlights where that interpretation
     # changes the supplied histogram most; it does not select whichever
     # Akima curve makes the largest contrast. An exact tie keeps the first
@@ -104,7 +104,7 @@ def plot_nz_four_reconstructions(
         # Cell probability divided by cell width is the histogram density,
         # so this comparison also has the right units for irregular cells.
         # diff(heights)[j] compares cells j and j+1; their shared edge has
-        # index j+1. The added one therefore locates the EDGE, not a centre.
+        # index j+1. The added one therefore locates the edge, not a centre.
         # argmax keeps the first edge if two absolute jumps are equal.
         probabilities = arrays[sample + "_original_target"][tomo]
         widths = np.diff(edges)
@@ -135,7 +135,7 @@ def plot_nz_four_reconstructions(
             color="0.45",
             linewidth=.8,
         )
-        # The audit sampled every C reader densely on this SAME window
+        # The audit sampled every C reader densely on this same window
         # (_sample_histogram_edge in shared_test_units/redshift.py). Draw those values
         # directly; another Python spline would alter the measured curves.
         plotted_values = [heights[left:right]]
@@ -174,11 +174,14 @@ def plot_nz_four_reconstructions(
     axes[0].legend(fontsize=8.5, loc="best")
     axes[0].grid(alpha=.15)
 
-    # The right panel uses EVERY source/lens distribution, not just the
-    # close-up's selected one. Each saved score is 50*sum(abs(q/sum(q)-p))
-    # percent: p is normalized input cell mass, q is integrated reader area
-    # in that same cell. Dividing by sum(q) isolates redistribution between
-    # cells; total-area loss is a separate measurement in the README.
+    # The right panel uses every source/lens distribution, not just the
+    # close-up's selected one. Each saved score is
+    # 100 * (1/2) * sum(abs(q/sum(q) - p)): p is normalized input cell mass
+    # and q is integrated reader area in that same cell. The 100 converts a
+    # mass fraction to percent; the 1/2 counts each moved mass once, not
+    # once as a loss and again as a gain. Dividing by sum(q) isolates
+    # redistribution between cells; total-area loss is a separate
+    # measurement in the README.
     bin_labels = []
     values_by_arm = {}
     for arm in arms:

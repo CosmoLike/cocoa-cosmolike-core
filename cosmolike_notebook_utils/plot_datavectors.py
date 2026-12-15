@@ -215,8 +215,8 @@ def plot_C_ss_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,\ell (\ell+1) C_{\ell}^{EE}/(2 \pi)$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
@@ -606,7 +606,7 @@ def plot_xi(
     hspace=0.05,  # matplotlib layout knobs
     markersize = 3,  # marker size in points, used with marker
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = None,  # accepted for a uniform signature
     ylabel = None,  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
@@ -1128,8 +1128,8 @@ def plot_C_gs_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|C_{\ell}^{gs}|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
@@ -1547,8 +1547,8 @@ def plot_C_gg_tomo(
     colorbar=1,  # None suppresses the colorbar even with param set
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,C_{\ell}^{gg}$",  # with rescale, the single global y-axis label of the glued row
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
@@ -1938,8 +1938,8 @@ def plot_gammat_tomo_limber(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|\gamma_{t}(\theta)|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
@@ -2382,8 +2382,8 @@ def plot_wtheta_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|w_{t}(\theta)|$",  # with rescale, the single global y-axis label of the glued row
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size

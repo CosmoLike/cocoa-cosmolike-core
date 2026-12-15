@@ -24,7 +24,7 @@ def reference_matter_fraction(
     tables,  # matter power and background tables used for the fit
     redshift,  # redshift where the matter fraction is required
 ):
-    """Return the legacy CPL fraction for explicit upstream comparisons only.
+    """Return the upstream code's flat-CPL matter fraction, for comparisons only.
 
     This preserves the upstream equation independently of the toy distance
     tables used by those tests. Production derives a pressureless fraction
@@ -172,7 +172,7 @@ def reference_physics_model(
 
 
 class ReferenceVariance:
-    """Retain the independent Python calculation for legacy comparisons.
+    """Retain the independent Python calculation for upstream comparisons.
 
     This reference integrates the original finite log-k rules and rescales
     power to the separate sigma8 value. SharedVariance never applies that
@@ -218,7 +218,7 @@ class ReferenceVariance:
         # BiHalofit also validates a background, although density fractions
         # do not enter its smoothing integrals. Use a supplied background
         # when available; otherwise retain the internal fit's flat CPL
-        # background for this explicit legacy reference only.
+        # background for this explicit upstream reference only.
         if "omega_m_z" in tables:
             matter_fraction = tables["omega_m_z"]
         else:
@@ -297,6 +297,13 @@ class SharedVariance:
     """
 
     def __init__(self, compiled):
+        """Bind the compiled module and reset the C core once.
+
+        compiled.core.initial_setup() mutates the C library's global
+        state, so constructing a SharedVariance has a side effect beyond
+        this object. The unboosted variance sampling copied here is the
+        baseline that later accuracy requests scale.
+        """
         self.compiled = compiled
         compiled.core.initial_setup()
         self.baseline = deepcopy(x=compiled.core.variance_sampling())

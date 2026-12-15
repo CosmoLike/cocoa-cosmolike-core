@@ -151,7 +151,7 @@ def nonlimber_derivative_mode(
     Arguments:
       interface = the caller's compiled interface, providing
                   init_nonlimber_tolerance(gg_tol=..., gs_tol=...).
-      production_gg, production_gs = finite, nonnegative BASE tolerances
+      production_gg, production_gs = finite, nonnegative base tolerances
                   configured in the likelihood or notebook. Do not pass
                   get_nonlimber_tolerance(): that getter returns the
                   effective values after division by the accuracy factor.
@@ -303,6 +303,7 @@ def get_ddv_dkit(
     # func is a one-argument closure over CV and dv: derivkit varies
     # x, and func rebuilds the full parameter array around it
     def func(x):
+        """Return the data vector with parameter `index` of CV set to x."""
         p = np.array(
             CV,
             dtype = np.float64,
@@ -546,6 +547,8 @@ def get_FoM(
             "so its inverse is no parameter covariance.",
         )
     C = np.linalg.inv(symmetric)
+    # np.ix_ builds the row/column index mesh, so this keeps the 2x2 block
+    # with rows i, j and columns i, j: the pair's marginal covariance
     C = C[np.ix_([i, j], [i, j])]
     eigenvalues = np.linalg.eigvalsh(C)
     if np.any(0 >= eigenvalues):
@@ -970,6 +973,8 @@ def get_fom_noise_weights(
     # the copy is an independent array
     sigma2 = np.diag(covariance).copy()
     pair = [i, j]
+    # np.ix_(pair, pair) keeps rows i, j and columns i, j: the pair's
+    # 2x2 marginal covariance block
     pair_covariance = covariance[np.ix_(pair, pair)]
     pair_information = np.linalg.inv(pair_covariance)
     # cross[:, k] = (F^-1)_{w,k}, the pair's rows of column k of F^-1:
@@ -1239,6 +1244,8 @@ def plot_Fisher(
         for Fi in F2:
             Fi = 0.5 * (Fi + Fi.T)
             C = np.linalg.inv(Fi)
+            # keep the rows and columns of idx (np.ix_ builds the index
+            # mesh): the marginal covariance of the drawn parameters
             C = C[np.ix_(idx, idx)]
             y = rng.multivariate_normal(
                 mu,
@@ -1483,6 +1490,8 @@ def plot_Fisher_amplitude_cut(
         rows = []
         for name in shown:
             rows.append(name_lists[k].index(name))
+        # np.ix_(rows, rows) keeps those rows and columns: the covariance
+        # restricted to the plotted parameters
         covariances.append(covariance[np.ix_(rows, rows)])
     center = np.array([fiducial[name] for name in shown])
 
@@ -1496,6 +1505,7 @@ def plot_Fisher_amplitude_cut(
                 *(bias_value/fiducial[bias_name])**2)
 
     def axis_label(name):
+        """Return the TeX axis label of a parameter, or the bare name."""
         if name in labels:
             return f"${labels[name]}$"
         return name
@@ -1622,6 +1632,7 @@ def plot_Fisher_amplitude_cut(
                     )
                 pair = [col, row]
                 for k in range(len(covariances)):
+                    # the pair's 2x2 block: rows and columns col, row
                     cov2 = covariances[k][np.ix_(pair, pair)]
                     for level, style in ((2.30, "-"), (6.18, "--")):
                         x_line, y_line = _gaussian_contour(
@@ -1851,6 +1862,8 @@ def plot_Fisher_prior_walls(
         rows = []
         for name in params:
             rows.append(name_lists[k].index(name))
+        # np.ix_(rows, rows) keeps those rows and columns: the covariance
+        # restricted to the plotted parameters
         covariances.append(covariance[np.ix_(rows, rows)])
     center = np.array([fiducial[name] for name in params])
 
@@ -1865,6 +1878,7 @@ def plot_Fisher_prior_walls(
         return (values < low) | (values > high)
 
     def axis_label(name):
+        """Return the TeX axis label of a parameter, or the bare name."""
         if name in labels:
             return f"${labels[name]}$"
         return name
@@ -1971,6 +1985,7 @@ def plot_Fisher_prior_walls(
                     )
                 pair = [col, row]
                 for k in range(len(covariances)):
+                    # the pair's 2x2 block: rows and columns col, row
                     cov2 = covariances[k][np.ix_(pair, pair)]
                     for level, style in ((2.30, "-"), (6.18, "--")):
                         x_line, y_line = _gaussian_contour(
@@ -2906,6 +2921,9 @@ def compare_information(
             lower=True,
         )
         matrix = inverse_factor.T @ inverse_factor
+    # np.ix_ builds a row/column index mesh: matrix[np.ix_(a, b)] is the
+    # block with rows a and columns b. Index 2 means the xi rows and
+    # index 3 the Map3 rows of the covariance.
     block22 = matrix[np.ix_(second, second)]
     block23 = matrix[np.ix_(second, third)]
     block33 = matrix[np.ix_(third, third)]

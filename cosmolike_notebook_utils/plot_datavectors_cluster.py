@@ -297,7 +297,7 @@ def _plot_cluster_panels(
     colorbarshrink,  # scale factor for the colorbar length
     markersize,  # marker size for the plotted samples
     rescale,  # enable the per-panel power-of-ten scaling
-    alphatextpos,  # angular-bin label position in panel coordinates
+    alphatextpos,  # alpha rescale label position in panel coordinates
     ydecades,  # number of decades shown on the vertical axis
     legendfontsize,  # legend text size
 ):
@@ -801,7 +801,7 @@ def plot_N_cluster(
     datalabel = None,  # legend label for the measured data
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
-    xaxisticklabelsize = 14,  # axis-label and tick-number font sizes in points
+    xaxisticklabelsize = 14,  # horizontal-axis tick label size
     bintextpos = [0.8, 0.85],  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # matplotlib layout knobs
@@ -1243,7 +1243,7 @@ def plot_gammat_cluster_tomo(
     gammat_ref = None,  # None, or one (theta, gammat) pair used as the ratio reference
     param = None,  # list of parameter values
     colorbarlabel = None,  # colorbar label (LaTeX string), or None
-    richness = None,  # which richness bins are drawn, counted from 0: None
+    richness = None,  # richness bins drawn, counted from 0; None draws every bin
     data = None,  # measured data points and their uncertainties
     marker = None,  # list of matplotlib markers
     linestyle = None,  # line styles for the curves
@@ -1253,11 +1253,11 @@ def plot_gammat_cluster_tomo(
     legend = None,  # one label per list entry, or None
     legendloc = None,  # None (the default) lays the legend right above the panels
     richnesslabel = None,  # labels for the cluster richness bins
-    richnesslegend = 1,  # None suppresses that legend, which
+    richnesslegend = 1,  # None suppresses the richness line-style legend
     datalabel = None,  # legend label for the measured data
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
-    xaxisticklabelsize = 20,  # axis-label and tick-number font sizes in points
+    xaxisticklabelsize = 20,  # horizontal-axis tick label size
     bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 13),  # matplotlib layout knobs
@@ -1267,8 +1267,8 @@ def plot_gammat_cluster_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
-    ydecades = 4,  # with rescale
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|\gamma_{t}(\theta)|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
@@ -1430,7 +1430,7 @@ def plot_sigma_cluster_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # angular coordinates included in the figure
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|\Sigma(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -1656,7 +1656,7 @@ def plot_wcc_tomo(
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
     richnesslabel = None,  # one label per drawn pair for the legend of the line styles
-    richnesslegend = 1,  # None suppresses that legend, which
+    richnesslegend = 1,  # None suppresses the richness line-style legend
     datalabel = None,  # legend label for the measured data
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
@@ -1670,7 +1670,7 @@ def plot_wcc_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|w_{cc}(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -1910,7 +1910,7 @@ def plot_wcg_tomo(
     theta_wcg_ref = None,  # None, or one (theta, wcg) pair used as the ratio reference
     param = None,  # parameter values indexing the plotted curves
     colorbarlabel = None,  # text labeling the parameter colorbar
-    richness = None,  # which richness bins are drawn, counted from 0: None
+    richness = None,  # richness bins drawn, counted from 0; None draws every bin
     pairs = None,  # which (cluster z bin, lens bin) pairs get a panel
     data = None,  # measured data points and their uncertainties
     marker = None,  # marker symbols for the plotted curves
@@ -1935,7 +1935,7 @@ def plot_wcg_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|w_{cg}(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2072,7 +2072,7 @@ def plot_C_cs_tomo_limber(
     colorbarshrink = 0.5,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cs}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2209,7 +2209,7 @@ def plot_C_cc_tomo_limber(
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cc}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2306,7 +2306,7 @@ def plot_C_cg_tomo_limber(
     colorbarlabel = None,  # text labeling the parameter colorbar
     lmin = 30,  # minimum multipole shown
     lmax = 1500,  # maximum multipole shown
-    richness = None,  # which richness bins are drawn, counted from 0: None
+    richness = None,  # richness bins drawn, counted from 0; None draws every bin
     pairs = None,  # which (cluster z bin, lens bin) pairs get a panel
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
@@ -2328,7 +2328,7 @@ def plot_C_cg_tomo_limber(
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
-    alphatextpos = [0.05, 0.12],  # angular-bin label position in panel coordinates
+    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cg}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size

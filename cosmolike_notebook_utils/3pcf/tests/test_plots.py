@@ -28,6 +28,8 @@ import numpy as np
 import pytest
 
 
+# repository root of cosmolike_core: with it on sys.path, the
+# cosmolike_notebook_utils imports resolve without installing anything
 CORE = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CORE))
 plots = importlib.import_module("cosmolike_notebook_utils.3pcf")
