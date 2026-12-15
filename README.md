@@ -30,6 +30,8 @@ measures correlations of galaxy positions. Galaxy–galaxy lensing measures
 background-galaxy distortions around foreground galaxies. Cosmic shear
 measures correlations between the distortions of background galaxies.
 
+**Table 1.** The three 3x2pt measurements and their statistics.
+
 | Measurement | Angular spectrum | Real-space statistic |
 | --- | --- | --- |
 | Galaxy clustering | $`C_\ell^{gg}`$ | $`w(\theta)`$ |
@@ -45,11 +47,12 @@ the data; constructing that covariance is a separate calculation.
 Two terms recur throughout this guide. A **fiducial point** is the
 chosen set of parameter values at which a prediction or comparison is
 made. A **nuisance parameter** models an uncertainty in the relation
-between cosmology and the measured quantities — galaxy bias,
-photometric-redshift shifts, shear calibration or intrinsic alignments —
+between cosmology and the measured quantities (galaxy bias,
+photometric-redshift shifts, shear calibration or intrinsic alignments)
 and is varied alongside the cosmological parameters.
 
-The core also contains CMB-lensing cross correlations, halo-occupation
+The core also contains cross correlations with CMB lensing (gravitational
+lensing of the cosmic microwave background), halo-occupation
 calculations, and a separate cluster sector. Which observables and model
 options are available in an analysis depends on the project's interface
 and likelihood. [Krause & Eifler](https://arxiv.org/abs/1601.05779)
@@ -70,23 +73,11 @@ are reference material for particular calculations.
 > Gaussian spectra support non-Limber gg/gs and NLA/TATT,
 > retaining every internal cross-bin spectrum. SSC/cNG keep their zero-IA
 > Limber model. Forecasts use massless neutrinos and a spherical-cap
-> footprint — an idealized round survey patch, not a measured sky mask.
+> footprint: an idealized round survey patch, not a measured sky mask.
 > Numerical and Fisher convergence remain to be established
 > before inference. DES cluster also has a joint angular 6x2pt+N forecast
 > with explicitly limited cluster cNG and count-cross approximations.
 > DES×Planck covers galaxy–shear only; CMB covariance remains separate work.
-
-> [!WARNING]
-> **CLI for production; notebook wrappers for exploration.**
->
-> Run production and HPC calculations from YAML through the optimized
-> `_interface` bindings. Notebook `_wrapper` APIs expose intermediate
-> quantities for exploration; copying and rearranging their arrays adds
-> overhead. Both routes call the same C kernels.
->
-> Use project CLI entry points as the production performance baseline.
-> The measured wrapper/CLI runtime ratio and its conditions are in
-> [Cocoa's main README](https://github.com/CosmoLike/cocoa#overview).
 
 # Running a likelihood example <a name="likelihood"></a>
 
@@ -109,7 +100,21 @@ The `unset` is required: the compile script does nothing while the key
 `IGNORE_COSMOLIKE_LSST_Y1_CODE` is set, which Cocoa's installation can
 leave in place.
 
-**Step :three:**: evaluate the LSST Y1 cosmic-shear likelihood.
+**Step :three:**: set the OpenMP threads (below, 8) and one BLAS thread.
+
+- Linux
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=close; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=disabled; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+**Step :four:**: evaluate the LSST Y1 cosmic-shear likelihood.
 
     cobaya-run ./projects/lsst_y1/EXAMPLE_EVALUATE1.yaml
 
@@ -160,6 +165,8 @@ For `EXAMPLE_EVALUATE_COVARIANCE.ipynb`, enable covariance generation:
 
 **Step :four:**: open the URL printed by Jupyter and choose a notebook.
 
+**Table 2.** The LSST Y1 example notebooks.
+
 | Notebook in `projects/lsst_y1/` | Purpose |
 | --- | --- |
 | `EXAMPLE_EVALUATE1.ipynb` | Calculate and inspect cosmic-shear predictions. |
@@ -181,6 +188,8 @@ Within a Cocoa installation this repository is located at
 to this repository. The C headers describe the available calls; function
 comments define their inputs, units and equations.
 
+**Table 3.** Where each responsibility lives in the repository.
+
 | Folder or file | Responsibility |
 | --- | --- |
 | [cosmolike/](cosmolike/README.md) | Source guide to data-vector physics, halo statistics, cluster extensions and C++ interfaces. |
@@ -189,7 +198,7 @@ comments define their inputs, units and equations.
 | [cfastpt/](cfastpt/) | C implementation of FAST-PT mode-coupling integrals. |
 | [cosmolike_notebook_utils/](cosmolike_notebook_utils/) | Shared cosmology preparation, plotting, Fisher and covariance tools. |
 | [cocoa_hybrid_sampling.py](cocoa_hybrid_sampling.py) | Shared CPU/MPI hybrid minimization, profiles and Nautilus entry points, reading each project's evaluate YAML. |
-| [shared_test_units/](shared_test_units/README.md) | Shared harness of the project test suites: frozen-state loading, worker processes and the measurement helpers. |
+| [shared_test_units/](shared_test_units/README.md) | Shared harness of the project tests: frozen-state loading, worker processes and the measurement helpers. |
 | [shared_test_units/suites.py](shared_test_units/suites.py) | Factories that build the shared test classes for one project; their docstrings are the test reports' documentation. |
 | [shared_test_units/freeze.py](shared_test_units/freeze.py) | The freeze generator behind each project's `tests/generate_frozen_reference.py`: it writes the frozen references the tests compare against. |
 | [shared_test_units/figures.py](shared_test_units/figures.py) | The shared diagnostic figures of the data-vector checks (photo-z conventions, N-random-models). |
@@ -208,6 +217,8 @@ deliberately replaces them, and nothing else writes them.
 
 ## Data-vector C files
 
+**Table 4.** The data-vector C sources and what each computes.
+
 | Source | What to look for |
 | --- | --- |
 | [cosmo3D.c](cosmolike/cosmo3D.c) | Supplied power spectra, distances and growth; FFTLog mass variances and their mass derivatives. |
@@ -219,7 +230,7 @@ deliberately replaces them, and nothing else writes them.
 | [pt_cfastpt.c](cosmolike/pt_cfastpt.c) | Perturbation-theory and intrinsic-alignment tables built with the shared C FAST-PT engine. |
 | [halo.c](cosmolike/halo.c) | Halo abundance, bias, concentration, profiles, galaxy occupation and halo-model intrinsic alignment. |
 | [baryons.c](cosmolike/baryons.c) | Baryonic modifications of the matter power spectrum. |
-| [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV split of the clustering spectra, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
+| [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV (large-scale/small-scale) split of the clustering spectra, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
 | [tinker_emulator.c](cosmolike/tinker_emulator.c) | Legacy mass-function and halo-bias emulator code; excluded from the current project builds. |
 | [basics.c](cosmolike/basics.c) | Integration, interpolation, allocation and numerical utilities. |
 | [structs.c](cosmolike/structs.c), [structs.h](cosmolike/structs.h) | Shared cosmological, survey, nuisance and numerical state. |
@@ -231,22 +242,24 @@ requirements do not change data-vector pair selection or integration grids.
 
 ## C++ interfaces: production and notebooks
 
-We chose **Armadillo** to make the Python notebook API easy to develop
-and use: spectra, halo quantities and covariance components appear as
-arrays with clear physical axes. Armadillo is a C++ library for vectors,
-matrices and three-dimensional arrays called cubes.
+The notebook API uses **Armadillo**, a C++ library for vectors,
+matrices and three-dimensional arrays called cubes: spectra, halo
+quantities and covariance components appear as arrays with named
+physical axes.
 
-C++ serves as a thin connecting layer. **pybind11** exposes the notebook
+C++ is a thin connecting layer. **pybind11** exposes the notebook
 functions to Python, and **CARMA** converts between Armadillo and NumPy
 arrays. The numerical calculations remain in the shared C code.
 
 The C files own the numerical calculations. Two C++ layers expose those
 same calculations for different uses:
 
+**Table 5.** The two C++ layers over the shared C code.
+
 | Layer | Intended use | Array handling |
 | --- | --- | --- |
 | `_interface` | Command-line runs and production likelihoods. | Keep numerical work in C and avoid notebook conversions. The covariance production path borrows contiguous NumPy inputs directly. |
-| `_wrapper` | Jupyter exploration and intermediate quantities. | Accept and return named Armadillo vectors, matrices and cubes. Copies are acceptable when they make experimentation easier. |
+| `_wrapper` | Jupyter exploration and intermediate quantities. | Accept and return named Armadillo vectors, matrices and cubes. Copies are acceptable in this exploratory layer. |
 
 **The wrappers are adapters, not a second numerical implementation.**
 Integration, SIMD arithmetic, table building and matrix-assembly loops
@@ -260,6 +273,18 @@ Command-line script -> production _interface -> shared covariance C
 Jupyter notebook    -> Armadillo _wrapper    -> shared covariance C
 ```
 
+> [!WARNING]
+> **CLI for production; notebook wrappers for exploration.**
+>
+> Run production and HPC calculations from YAML through the optimized
+> `_interface` bindings. Notebook `_wrapper` APIs expose intermediate
+> quantities for exploration; copying and rearranging their arrays adds
+> overhead. Both routes call the same C kernels.
+>
+> Use project CLI entry points as the production performance baseline.
+> The measured wrapper/CLI runtime ratio and its conditions are in
+> [Cocoa's main README](https://github.com/CosmoLike/cocoa#overview).
+
 ### Production interface
 
 [generic_interface.cpp](cosmolike/generic_interface.cpp) installs
@@ -270,6 +295,8 @@ a new survey covariance.
 Covariance command-line scripts use the project's `ci.covariance`
 submodule. This path bypasses the Armadillo notebook wrappers. Inputs use
 contiguous NumPy storage; returned arrays own their values.
+
+**Table 6.** The covariance production interfaces.
 
 | Covariance production source | Boundary it exposes |
 | --- | --- |
@@ -290,6 +317,8 @@ and `output` blocks; the driver evaluates one specified cosmology.
 Wrappers expose individual calculation steps for inspection: spectra,
 halo moments, radial windows, integration operators and matrix components.
 Their C++ signatures document the physical axes and units.
+
+**Table 7.** The covariance notebook wrappers.
 
 | Notebook wrapper | Quantities to inspect |
 | --- | --- |
@@ -340,6 +369,8 @@ background-response description of SSC.
 The [covariance physics guide](cosmolike/covariances/README.md) derives
 the equations, conventions and approximations for each component.
 
+**Table 8.** The covariance C sources.
+
 | C source | Calculation |
 | --- | --- |
 | [fftlog_cov.c](cosmolike/covariances/fftlog_cov.c), [nonlimber_cov.c](cosmolike/covariances/nonlimber_cov.c) | Shared-plan FFTLog and all-pairs Gaussian gg/gs non-Limber corrections. |
@@ -380,7 +411,7 @@ shear covariance with the appropriate xi+/xi- signs. The CLI uses the same
 mapping under `covariance.gaussian` in its Cobaya-style YAML.
 
 The joint selected-cluster forecast retains its separate Limber, zero-IA
-restriction. Its galaxy/shear-only adapter supports the new Gaussian options.
+restriction. Its galaxy/shear-only adapter supports these Gaussian options.
 
 The notebook's configuration cell exposes one covariance accuracy setting:
 
@@ -396,7 +427,8 @@ interpolation tables from the baseline in each project's
 
 A separate `integration_accuracy` selects
 fixed quadrature rules: levels 0/1/2/3/4/5/6/7 use
-96/128/256/512/1024/2048/4096/8192 nodes per panel. GSL supplies one
+96/128/256/512/1024/2048/4096/8192 nodes per panel. GSL (the GNU
+Scientific Library) supplies one
 Gauss–Legendre rule over each physical panel, generating the nodes and
 weights when a stored table is unavailable. The global boost leaves this rule
 unchanged. Wide angular bins use several panels to resolve oscillations.
@@ -410,15 +442,15 @@ boost is a numerical comparison reference, not a guarantee of convergence.
 The DES cluster notebook also uses
 [`forecast_cluster.py`](cosmolike_notebook_utils/covariance/forecast_cluster.py)
 to assemble every row of the angular cluster
-$`6\times2\mathrm{pt}+N`$ layout - a full matrix layout under declared
-approximations, not a complete physical model - with
+$`6\times2\mathrm{pt}+N`$ layout (a full matrix layout under declared
+approximations, not a complete physical model) with
 absolute counts, all Gaussian and SSC cross blocks, and the same Y
 localization used by its mean model.
 
 Its cluster cNG treats clusters as
 linearly biased matter tracers; count cross covariance contains SSC only.
 Selected-cluster one-halo cNG and non-SSC count–spectrum terms are omitted
-and recorded in each output. The [DES cluster running guide](../../../projects/des_cluster/covariance/README.md#joint)
+and recorded in each output. The [DES cluster running guide](https://github.com/SBU-COSMOLIKE/cocoa_des_cluster/tree/main/covariance#joint)
 explains those limits, the known Y null rows, and the saved row positions.
 
 > [!NOTE]
@@ -441,8 +473,10 @@ once. MPI ranks own their models locally and exchange parameter arrays and
 scalar scores. See the [LSST Y1 hybrid examples](https://github.com/CosmoLike/cocoa_lsst_y1#cobaya_base_code_examples_emul2)
 for CPU setup, output formats, convergence limits and multi-node launch steps.
 The [validation record](dev_scripts/hybrid_sampling_validation_20261007.json)
-covers all 16 project configurations and short serial/two-rank sampler checks;
-it does not establish full-chain convergence or multi-node scaling.
+covers 16 project configurations (eight projects, two evaluate examples
+each) and short serial/two-rank sampler checks, and pins the exact script
+revision it checked by SHA-256; it does not establish full-chain
+convergence or multi-node scaling.
 
 Nautilus uses `--split-threshold` to decide when to split the volume that
 encloses its live points. A smaller threshold asks it to try more splits.
@@ -459,6 +493,8 @@ The notebooks keep their survey inputs and initialization in their
 project. Reusable calculations live here. The shared package does not
 import a particular project's compiled module: the caller supplies an
 initialized interface or a data-vector function where needed.
+
+**Table 9.** The shared Python tools.
 
 | File or package | Purpose |
 | --- | --- |
@@ -493,7 +529,22 @@ and have compiled the LSST Y1 interface.
 
     source start_cocoa.sh
 
-**Step :two:**: run the data-vector tests.
+**Step :two:**: set the OpenMP threads (the race checks need at least
+two) and one BLAS thread.
+
+- Linux
+
+      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=close; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=disabled; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+**Step :three:**: run the data-vector tests.
 
     python -m pytest projects/lsst_y1/tests/data_vector
 
@@ -516,7 +567,21 @@ and have compiled LSST Y1 with the covariance sources.
     unset IGNORE_COSMOLIKE_LSST_Y1_COVARIANCE
     source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
 
-**Step :three:**: run the covariance tests.
+**Step :three:**: set the OpenMP threads and one BLAS thread.
+
+- Linux
+
+      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=close; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=disabled; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+**Step :four:**: run the covariance tests.
 
     python -m pytest projects/lsst_y1/tests/covariance
 
@@ -528,10 +593,12 @@ or external study directory is required.
 ### The project forecast check <a name="cov_forecast_check"></a>
 
 Every other project's covariance sector runs one shared check,
-[shared_test_units/covariance.py](shared_test_units/covariance.py)'s
-`check_project_forecast`, against its own galaxy/shear forecast adapter
+[shared_test_units/covariance.py](shared_test_units/covariance.py),
+against its own galaxy/shear forecast adapter
 and compiled bindings, using the project's redshift files and catalog
 inputs with small numerical grids and a few measured rows:
+
+**Table 10.** What the shared per-project forecast check covers.
 
 | Check | Purpose |
 | --- | --- |
@@ -544,7 +611,7 @@ inputs with small numerical grids and a few measured rows:
 | Output archive | Read arrays and resolved survey metadata without pickle. |
 
 The independent algebra and projection references live once, in LSST
-Y1's covariance component suite; the per-project check covers that
+Y1's covariance component tests; the per-project check covers that
 project's binding and inputs and does not duplicate those references.
 Use each project's covariance notebook for full matrices and numerical
 refinement: subset positivity alone does not establish full-matrix
@@ -554,13 +621,9 @@ data-vector-only build the sector reports skips; a skip in a
 deliberately disabled build is expected and is not a successful
 covariance check.
 
-A data-vector-only build reports skips for the optional covariance tests.
 Each project separates `tests/data_vector` from `tests/covariance`.
 [shared_test_units/](shared_test_units/README.md) supplies the data-vector test machinery;
 project `tests/cocoa_test_utils.py` files supply their configurations.
-[shared_test_units/covariance.py](shared_test_units/covariance.py) checks each
-project's galaxy/shear forecast adapter with small measured subsets.
-The independent component references remain in LSST Y1's covariance tests.
 
 ## The shared data-vector checks <a name="dv_checks"></a>
 
@@ -582,7 +645,7 @@ of model or setting gives $`\delta=d_{\rm alt}-d_{\rm base}`$, and
 measures the squared size of that change in the survey metric. A value of zero
 means the predictions agree on the directions retained by the precision.
 
-Three more terms recur in the table below. A **frozen reference** is a
+Three more terms recur in Table 11. A **frozen reference** is a
 saved set of inputs and outputs used to detect changes: the tests
 recompute and compare. A **cache** is a saved intermediate result reused
 until its inputs change; several checks exist to catch a cache that did
@@ -594,6 +657,8 @@ concurrent execution, for example two OpenMP workers writing one table.
 Start in the project's `tests/data_vector/` folder. A single file can
 collect several classes, one per probe or physical comparison. The
 following filenames are from LSST Y1.
+
+**Table 11.** The LSST Y1 data-vector test files.
 
 | LSST Y1 file | What it checks |
 |---|---|
@@ -623,9 +688,11 @@ The shared example checks compare the score at a frozen fiducial and
 test repeatability after nine intervening cosmologies. Projects that
 run both NLA and TATT perform both checks for each model.
 
-| check | pass limit | a failure means |
+**Table 12.** The two frozen-example checks.
+
+| Check | Pass limit | A failure means |
 |-------|------------|-----------------|
-| drift | the recomputed chi2 must stay within 0.2 of the value stored in `frozen/reference_chi2.json` | code or data changed the numbers |
+| drift | the recomputed $`\chi^2`$ must stay within 0.2 of the value stored in `frozen/reference_chi2.json` | code or data changed the numbers |
 | race condition | the fiducial evaluated on its own versus evaluated again after nine other cosmologies; the two must agree within 1e-4 | leftover state or an OpenMP race |
 
 The repeatability worker also compares every entry of the two scored
@@ -646,11 +713,12 @@ guide identifies which configuration a check evaluates.
 
 The TATT drift tests compare against synthetic data vectors generated
 at freeze time rather than the shipped survey vector: against the
-shipped vector the TATT chi2 sits away from its minimum, where it
+shipped vector the TATT $`\chi^2`$ sits away from its minimum, where it
 responds linearly to tiny numerical changes; at its own minimum the
-response is quadratic and the drift bounds stay meaningful. Each
+response is quadratic, so tiny numerical changes stay well inside the
+drift bound. Each
 frozen TATT configuration therefore evaluates against its own
-generated vector, and the reference chi2 is zero by construction.
+generated vector, and the reference $`\chi^2`$ is zero by construction.
 
 ### The zero-baseline mechanism <a name="dv_zero_baseline"></a>
 
@@ -674,7 +742,7 @@ the fastpt theory block (`IA_code: 1`). The sweep evaluates both at 30
 fixed points across the intrinsic-alignment prior (20 drawn across the
 prior plus a one-parameter-at-a-time family), cosmology at the
 fiducial, on each likelihood the project ships. At every point the
-cfastpt data vector is the fiducial, so the reported delta chi2 is
+cfastpt data vector is the fiducial, so the reported $`\Delta\chi^2`$ is
 zero for identical vectors and quadratic in their difference; the pass
 limit is 0.2. A second FAST-PT evaluation at doubled boosts repeats
 the measurement as an advisory, so the residual grid response of the
@@ -697,7 +765,7 @@ the Python tables again with `set_IA_PS` and `set_bias_PS`.
 Two shared pytest options steer the sweep (registered by each
 project's conftest): `--high=1` applies the pushed camb/cosmolike
 settings of the accuracy checks to every sweep block, and `--mask`
-reruns the sweep under another scale-cut mask - each choice is a
+reruns the sweep under another scale-cut mask: each choice is a
 frozen TATT dataset variant differing only in its `mask_file` line,
 with `--mask=ones` keeping every data point (the strictest
 comparison) and the 0.2 pass rule unchanged. Under a non-frozen mask
@@ -711,6 +779,8 @@ nonlinear matter spectrum. CAMB supplies the common linear spectrum and
 background. Each prescription produces an observable data vector at the
 same ten cosmologies spanning matter fraction, spectral tilt and scalar
 amplitude. Other sampled parameters stay at the survey's frozen fiducial.
+
+**Table 13.** The three nonlinear matter-power prescriptions.
 
 | Prescription | Nonlinear power |
 |---|---|
@@ -736,7 +806,7 @@ physics test compiles the pre-modification build (commit `ff59f66`)
 at test time into a
 temporary prefix from the local clone (offline; `.local` untouched)
 and evaluates both builds at the ten shared cosmologies: the
-per-cosmology delta chi2 of the original against the modified build
+per-cosmology $`\Delta\chi^2`$ of the original against the modified build
 must stay below 0.2. The original lacks `get_boost2` and silently
 overflows beyond 101 redshifts, so its worker carries a compatibility
 adapter that leaves its numerics untouched. A second test is the race
@@ -767,7 +837,9 @@ difference at the tested settings. A further independent refinement is
 needed to assess the remaining error in the pushed calculation.
 [Shared accuracy checks](shared_test_units/suites.py)
 
-| setting | what it controls |
+**Table 14.** The varied accuracy settings.
+
+| Setting | What it controls |
 |---------|------------------|
 | `accuracyboost` (cosmolike) | sizes of cosmolike's internal lookup tables, including the dyadic z grid of the power-spectrum tables: every coarser grid's nodes are a subset of every finer grid's, so a higher boost tightens the same interpolation instead of moving the nodes |
 | `integration_accuracy` (cosmolike) | global quadrature level. Each integral family selects a base Gauss–Legendre rule from its ladder. [Projection rules](cosmolike/cosmo2D.c) |
@@ -790,6 +862,8 @@ The quadrature order rounds up after multiplying by the factor. For
 example, level `0` selects 128 nodes for the galaxy clustering pair rule.
 Setting `integration_accuracy_gg: 2.0` increases it to 256 nodes. Shared lensing
 efficiency, halo and FFTLog grids keep their existing global controls.
+
+**Table 15.** The per-probe radial integration factors.
 
 | Likelihood setting | Radial integral |
 | --- | --- |
@@ -866,13 +940,17 @@ the file also holds the draw settings and a SHA-256 fingerprint of the
 pushed configuration. The full refreeze (`--overwrite`) keeps existing
 `nmodels_*.npz` files rather than recomputing them; `--nmodels` is
 their only writer. The check itself costs one model build at the
-default settings and one evaluation per point. Before evaluating, it
+default settings and one evaluation per point.
+
+Before evaluating, the check
 loads the input table or regenerates the draws and requires exact equality
 with the coordinates stored alongside the pushed predictions.
 The frozen-configuration checks also require the fingerprint to match.
 An input mismatch prompts regeneration with
 `generate_frozen_reference.py --nmodels`. Without a stored file the
-check is skipped with the same instruction. The fingerprint covers the
+check is skipped with the same instruction.
+
+The fingerprint covers the
 resolved likelihood and theory blocks (path entries left out); it does
 not hash code or the contents of the files those blocks name, so a
 changed implementation or a changed same-name input file calls for its
@@ -881,37 +959,46 @@ When the intended fiducial or prior changes, review the project input
 table or draw configuration before regenerating the pushed vectors.
 
 The report streams one block per model and ends with the min/median/max
-delta chi2. The check also draws each point's delta chi2 against two
-explanatory coordinates - an association across the tested points, not
-an established causal decomposition - and prints the file path: the matter density
-$\Omega_m$ (a higher $\Omega_m$ raises the shear signal and pushes the
+$`\Delta\chi^2`$. The check also draws each point's $`\Delta\chi^2`$ against two
+explanatory coordinates (an association across the tested points, not
+an established causal decomposition) and prints the file path. The first
+coordinate is the matter density
+$`\Omega_m`$: a higher $`\Omega_m`$ raises the shear signal and pushes the
 matter power deeper into the nonlinear regime, where the relative
-error itself grows) and, when the configuration samples linear galaxy
-biases, the largest clustering-amplitude ratio
-$A_s b_i^2/(A_s b_i^2)_{\rm fid}$ over the lens bins (a numerical
+error itself grows. The second, when the configuration samples linear galaxy
+biases, is the largest clustering-amplitude ratio
+$`A_s b_i^2/(A_s b_i^2)_{\mathrm{fid}}`$ over the lens bins: a numerical
 error that is a fixed fraction of the signal grows by that ratio, and
-its delta chi2 against the fiducial covariance by the ratio squared).
-The figure is a triangle: the diagonal panels show delta chi2
-against each quantity, and the lower panel shows $\Omega_m$ against the
-amplitude ratio, colored by delta chi2, which tells whether a failing
-point at low amplitude sits at high $\Omega_m$. All x axes are linear
-and the delta chi2 axes are logarithmic. The figure goes into the
+its $`\Delta\chi^2`$ against the fiducial covariance by the ratio squared.
+
+The figure is a triangle: the diagonal panels show $`\Delta\chi^2`$
+against each quantity, and the lower panel shows $`\Omega_m`$ against the
+amplitude ratio, colored by $`\Delta\chi^2`$, which tells whether a failing
+point at low amplitude sits at high $`\Omega_m`$. All x axes are linear
+and the $`\Delta\chi^2`$ axes are logarithmic. The figure goes into the
 folder
 `COCOA_ACCURACY_NMODELS_FIGURES` names, or into the system temporary
 folder when the variable is unset, so an ordinary run changes no
 project file. Its name carries the example and seed base; a pinned input
 table records each accepted row's actual seed.
 Current-prior checks save the plotted values alongside the PNG and
-saturate the color scale at Δχ² = 1.
+saturate the color scale at $`\Delta\chi^2 = 1`$.
 
 ### Halo-model checks (opt-in) <a name="dv_halo_slow"></a>
 
-Every halo-model or HOD check in the fleet, in whichever sector it
-lives (a project's halo data-vector suite, a covariance halo-moment
+Every halo-model or HOD (halo-occupation distribution) check in the
+fleet, in whichever sector it
+lives (a project's halo data-vector tests, a covariance halo-moment
 comparison), is gated behind one shared environment variable and
-skips with its reason unless it is set:
+skips with its reason unless it is set.
 
-    COCOA_HALO_SLOW=1 python -m pytest <the halo test file>
+**Step :one:**: enable the halo tier.
+
+    export COCOA_HALO_SLOW=1
+
+**Step :two:**: run the halo checks.
+
+    python -m pytest <the halo test file>
 
 The gate exists because each such check costs dozens of full halo
 evaluations or mass integrations. The convention is fleet-wide: a new
@@ -932,18 +1019,18 @@ double-power-law point keeps the baryon fraction inside SP(k)'s
 calibrated band over the full redshift grid).
 
 The accuracy checks regenerate their vector on the fly per run (the
-zero-baseline mechanism) and report the default-versus-pushed delta
-chi2 with feedback on - a pure numerics response that can never see
+zero-baseline mechanism) and report the default-versus-pushed
+$`\Delta\chi^2`$ with feedback on, a pure numerics response that can never see
 drift; a first check also runs the one-setting-at-a-time scan with
 one feedback method on, so a large delta names the setting causing
 it. The drift tests hold a vector frozen at freeze time
 (`generate_frozen_reference.py --baryons`) still, so they measure
-drift and nothing else: a chi2 above the tolerance means cosmolike or
+drift and nothing else: a $`\Delta\chi^2`$ above the tolerance means cosmolike or
 the `bfmt` block changed its prediction since the freeze.
 
 ### Photo-z convention checks <a name="dv_photoz"></a>
 
-The likelihood exposes runtime knobs for how the n(z) table files
+The likelihood exposes runtime settings for how the n(z) table files
 become the smooth distributions the Limber integrals consume, declared
 in the likelihood yamls and defaulting to the historical behavior:
 `photoz_interpolation_type` (0 = cubic spline, 1 = linear, 2+ =
@@ -954,7 +1041,7 @@ z + dz/2; 1 = the column holds Z_MID sample points; the two readings
 differ by a rigid dz/2 shift of every distribution). The test
 evaluates the frozen fiducial under the default, each alternative,
 and the default again in one process, measuring every alternative
-against the default with delta chi2 = delta^T C^-1 delta under the
+against the default with $`\Delta\chi^2 = \delta^T C^{-1} \delta`$ under the
 masked inverse covariance. The assertions are a dead-flag floor on
 each alternative (an out-of-date n(z) cache would give exactly zero), the
 frozen-reference check on the default, and a bit-identical round trip
@@ -970,17 +1057,17 @@ choose how the galaxy-galaxy lensing and galaxy clustering spectra are
 computed: `0` takes the multipoles below the non-Limber cap (150 by
 default; likelihoods that bind the key `lmax_nonlimber` can raise it)
 from the FKEM split of Fang, Krause,
-Eifler & MacCrann (arXiv:1911.11947) - a spherical-Bessel FFTLog
+Eifler & MacCrann (arXiv:1911.11947), where a spherical-Bessel FFTLog
 integral projects the separable linear power spectrum without the
-Limber approximation, and what linear theory misses is added in
-Limber - and `1` uses the Limber approximation at every multipole.
+Limber approximation and what linear theory misses is added in
+Limber, and `1` uses the Limber approximation at every multipole.
 The hybrid is not exact: its Limber part carries the nonlinear
 remainder, which is why the
 [low-rank thin-bin engine](cosmolike/README.md#thin_bins) exists as a
 second clustering route. Each test evaluates the
 frozen 3x2pt fiducial with the default, the other setting, and the
 default again in one process and reports
-delta chi2 = delta^T C^-1 delta of the non-Limber minus the Limber
+$`\Delta\chi^2 = \delta^T C^{-1} \delta`$ of the non-Limber minus the Limber
 vector, with per-bin (clustering) or per-pair (lensing)
 contributions. The assertions are a dead-flag floor, that only the
 expected sector's entries change, a bit-identical round trip back to
@@ -995,14 +1082,14 @@ Projects that measure clustering in thin lens bins use the
 [thin-bin extensions](cosmolike/README.md#thin_bins) of the angular
 calculation and add two test families for them.
 
-`test_nonlimber_lowrank_gg.py` compares the two non-Limber clustering
-engines - the FKEM split above (`nonlimber_lowrank_gg: 0`, the code
-default) and the low-rank engine (`1`) - by evaluating the frozen
+The engine checks inside `test_nonlimber.py` compare the two non-Limber
+clustering engines, the FKEM split above (`nonlimber_lowrank_gg: 0`, the
+code default) and the low-rank engine (`1`), by evaluating the frozen
 fiducial with each in one process. A project's likelihood may configure
 either engine as its own default; the sweep starts and ends on the
 engine the frozen configuration selects, with the other in between. The
 assertions follow the non-Limber family: a dead-flag floor on the
-engine delta chi2, only clustering entries change, a bit-identical
+engine $`\Delta\chi^2`$, only clustering entries change, a bit-identical
 round trip back to the configured engine, agreement with the project's
 recorded delta, and the frozen-reference check on the configured
 default.
@@ -1021,26 +1108,26 @@ full table.
 ### The sector-ladder cache check <a name="dv_cache_ladder"></a>
 
 cosmolike caches every expensive stage behind its own key, and a
-partial-invalidation bug - one sector's update path leaving behind an
-out-of-date static another sector consumes - produces wrong data
+partial-invalidation bug (one sector's update path leaving behind an
+out-of-date static another sector consumes) produces wrong data
 vectors only in mixed update sequences, which the per-point checks
 never exercise.
 The test walks a deterministic ladder in one process (cosmology-only
 steps, then IA-only, source-photo-z, lens-photo-z and
 shear-calibration steps), evaluating after every step, then scrambles
 every sector at once and returns to the ladder's final point: the
-pipeline must reproduce the recorded data vector and chi2 bit for
+pipeline must reproduce the recorded data vector and $`\chi^2`$ bit for
 bit, and a second instance walking the mirrored sector order must
 land on the same vector. The shear-calibration steps must equal the
-analytic (1+m_i)(1+m_j) block rescale to 1e-12, a no-op update must
+analytic $`(1+m_i)(1+m_j)`$ block rescale to $`10^{-12}`$, a no-op update must
 change nothing, and both intrinsic-alignment models run (the TATT
 ladder exercises the FAST-PT rebuild machinery).
 
 ### Setting sequences <a name="dv_sequences"></a>
 
-A notebook changes cosmolike settings between evaluations - bin
+A notebook changes cosmolike settings between evaluations (bin
 counts, pair lists, the intrinsic-alignment or bias model, the run
-mode, a baryon scenario, non-Limber multipole caps - without
+mode, a baryon scenario, non-Limber multipole caps) without
 restarting the kernel. Each setting-sequence test applies one such
 sequence of changes in a single process, evaluating after every step,
 and compares each result bit for bit with a separate process that saw
@@ -1063,10 +1150,14 @@ the previous data, mask and covariance, along with loaded baryon
 principal components, the templates for changes caused by feedback.
 Load the next model's measurements and any templates it uses.
 
-Each `test_setting_sequences.py` binds the shared tests and any
-project-specific sequences for CMB lensing, cluster probes, galaxy
-cross-bin pairs or the non-Limber caps.
-[Native cache and reset rules](.claude/skills/cosmolike-dev/references/state_invalidation.md)
+Most projects bind the shared sequence tests inside
+`test_cache_consistency.py` (Table 11). DES Y6 and DES cluster keep
+them in a separate `test_setting_sequences.py`, and DES 3PCF has one
+for its covariance sector. Project-specific sequences cover CMB
+lensing, cluster probes, galaxy cross-bin pairs or the non-Limber
+caps. The cache ownership and reset behavior these tests exercise is
+described in [the data-vector source
+guide](cosmolike/README.md#ownership).
 
 # Appendix <a name="appendix"></a>
 
@@ -1150,9 +1241,8 @@ single growth factor.
 
 Halo peak heights, abundance, bias and halo-occupation mass integrals use
 $`\sigma_{cb}`$ and $`\bar\rho_{cb,0}=\rho_{\rm crit,0}(\Omega_m-\Omega_\nu)`$.
-The total-matter variance remains available for diagnostics. The former
-`halo_matter_field` YAML option and initializer are retired; halo
-statistics always use cb.
+The total-matter variance remains available for diagnostics. Halo
+statistics always use cb; no YAML option selects the field.
 
 In the notebook variance diagnostic, `field=0` selects total matter and
 `field=1` selects cb. This diagnostic choice does not change the field
@@ -1204,6 +1294,8 @@ integrates the mass–richness distribution over the selected bins.
 cluster modeling framework. Implementing these observables does not
 transfer that paper's validation to an arbitrary survey configuration.
 
+**Table 16.** The cluster C and C++ sources.
+
 | Cluster source | Responsibility |
 | --- | --- |
 | [structs_cluster.c](cosmolike/structs_cluster.c), [header](cosmolike/structs_cluster.h) | Cluster state and defaults. |
@@ -1227,6 +1319,8 @@ calculated even when the arrays have the correct shape.
 
 Here $`h=H_0/(100\,\mathrm{km}\,\mathrm{s}^{-1}\,\mathrm{Mpc}^{-1})`$
 is the dimensionless Hubble parameter, and $`c`$ is the speed of light.
+
+**Table 17.** Units on the two sides of the interfaces.
 
 | Quantity | Cosmology input tables | Core and covariance components |
 | --- | --- | --- |
@@ -1267,7 +1361,8 @@ The cosmology and CAMB settings stay fixed in these refinement comparisons.
 Numerical convergence and the validity of a physical approximation are
 separate questions.
 
-The code reuses expensive work across many outputs. FFTW plans are
+The code reuses expensive work across many outputs. FFTW (the fast
+Fourier transform library) plans are
 created serially and reused; independent transforms use separate worker
 buffers. Expensive functions can be sampled on a coarse grid, expanded
 with a cubic spline during table construction, and read by linear
@@ -1281,7 +1376,7 @@ perform the same arithmetic on several independent values. These paths
 are enabled in the supported builds, including debug builds.
 
 CosmoLike's explicit OpenMP loops distribute independent work within a
-process. OpenBLAS stays at one thread, including normal and cluster
+process. OpenBLAS (the linear-algebra library) stays at one thread, including normal and cluster
 covariance inversions. This prevents a matrix operation from launching
 another thread team inside the numerical calculation.
 
@@ -1292,7 +1387,7 @@ covariance generator is not currently supplied.
 
 > [!NOTE]
 > The supported optimized build keeps strict floating-point arithmetic.
-> `COSMOLIKE_AGGRESSIVE_MODE` is retired. Do not add `-ffast-math`,
+> Do not add `-ffast-math`,
 > `-Ofast` or unsafe reassociation flags to the project Makefiles.
 > `COSMOLIKE_DEBUG_MODE` remains available for diagnostics.
 
@@ -1305,9 +1400,10 @@ Timing comparisons require a quiet machine and one calculation at a time.
 ## FAQ: Why does the cNG read the power spectrum in log k? <a name="logk"></a>
 
 The cNG angle integrals evaluate the linear power at the internal
-momentum $`\lvert\mathbf{k}+\mathbf{q}\rvert`$ - the magnitude of the
-sum of the two coupled wavevectors - for every wavenumber pair and
-every angular node: at the baseline grids that is 15,852,480 table
+momentum $`\lvert\mathbf{k}+\mathbf{q}\rvert`$ (the magnitude of the
+sum of the two coupled wavevectors) for every wavenumber pair and
+every angular node: at the baseline grids, 8,256 wavenumber pairs
+times 1,920 angular nodes gives 15,851,520 table
 reads per radial shell, the largest single cost of a covariance run.
 The power table is sampled in $`\log_{10}k`$, so each read needs one
 logarithm to locate its table cell.
@@ -1332,7 +1428,7 @@ existed only to feed the reader.
 
 This is a performance arrangement, not a model change: the shifted sum
 can differ from the logarithm of the quotient in the last floating-point
-bits, and only the cNG passes through this reader - the Gaussian and
+bits, and only the cNG passes through this reader; the Gaussian and
 SSC blocks do not. The measured construction-time ratios, with their
 dates and machines, stay in the maintainers' performance records rather
 than in this guide.
@@ -1370,7 +1466,7 @@ in every data-space direction.
 [Friedrich et al.](https://arxiv.org/abs/2012.08568) examine covariance
 approximations through parameter estimation and goodness of fit. The
 data-vector $`\lvert\Delta\chi^2\rvert<0.2`$ regression criterion is not
-a covariance convergence criterion. The new Roman generator still needs
-positivity checks for each generated configuration and parameter-constraint
-convergence tests; the existing supplied Roman covariance has not been
-replaced by this work.
+a covariance convergence criterion. A covariance generated with these
+tools (the Roman generator's output included) still needs positivity
+checks for each generated configuration and parameter-constraint
+convergence tests before it replaces a supplied covariance.

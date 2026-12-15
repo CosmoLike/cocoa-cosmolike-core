@@ -1,5 +1,7 @@
 # BACCO feedback in a joint shear forecast <a name="bacco"></a>
 
+# Table of contents
+
 1. [Physical inputs and parameter meanings](#bacco-inputs)
 2. [Converting the power response](#bacco-power)
 3. [Converting the bispectrum response](#bacco-bispectrum)
@@ -8,7 +10,8 @@
 6. [Using the Cobaya theory block](#cobaya)
 
 Gas ejection and cooling change the distribution of matter inside and
-around halos. BACCO's Burger2025 emulators predict the corresponding
+around halos. BACCO's Burger2025 emulators, fits trained on cosmological
+simulations, predict the corresponding
 changes in the power spectrum and bispectrum using the same baryonic
 correction model. The joint calculation needs both predictions: the power
 spectrum determines the shear correlations $`\xi_+`$ and $`\xi_-`$, while
@@ -22,7 +25,7 @@ The emulators describe cold dark matter and baryons together. Lensing
 also responds to massive neutrinos. This note defines the approximation
 used to connect those matter fields, the continuation outside emulator
 training ranges, and the checks needed before interpreting a forecast.
-The separate [executed validation record](../../../../../projects/des_3pcf/tests/studies/bacco_validation.md)
+The separate [executed validation record](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/bacco_validation.md)
 reports interpolation checks and a five-parameter Fisher comparison.
 Numerical agreement between implementations cannot establish the missing
 physical calibration described below.
@@ -71,7 +74,11 @@ joint forecast needs a separately predicted bispectrum response.
 
 The five sampled feedback coordinates retain the names used by Cocoa's
 `bfmt` theory block. Each is a base-ten logarithm. Their physical meaning
-comes from the model that redistributes halo gas and stellar mass.
+comes from the model that redistributes halo gas and stellar mass; Table 1
+lists the five coordinates.
+
+**Table 1.** The five sampled feedback coordinates, the quantity each one
+sends to BACCO, and its physical role.
 
 | Sampled parameter | Quantity sent to BACCO | Physical role |
 |---|---|---|
@@ -108,7 +115,13 @@ has been tested.
 
 The installed weight files determine the accepted parameter bounds.
 Rounded ranges in a paper or example are insufficient for a derivative
-point near a boundary. The local Burger2025 weights have these limits:
+point near a boundary. Table 2 lists the limits of the installed Burger2025
+weights: the loader (`emulator.py`) reads each emulator's trained bounds and
+side range from the weight files and refuses values outside them, and
+`tests/data_vector/test_baryon_scenarios.py` pins the side range.
+
+**Table 2.** Parameter and wavenumber limits read from the installed
+Burger2025 weight files.
 
 | Coordinate | Lower bound | Upper bound |
 |---|---:|---:|
@@ -364,12 +377,14 @@ and uses unity beyond $`z=4`$. The width of one in redshift is a chosen
 continuation setting. Conversion to total matter uses the CAMB spectra
 and mass fractions at the actual requested redshift.
 
-**Collapsed triangles.** Response grids can include the endpoint
+**Collapsed triangles.** Response grids can include the flattened endpoint
 $`k_3=k_1+k_2`$. A one-sided limit from nondegenerate triangles supplies
-its value. The chosen interior point must remain nondegenerate after
-BACCO's float32 conversion. Silent removal of a triangle would shift
-every subsequent table entry. Preparation approaches an exact zero side
-through a limit instead of sending it into the emulator.
+its value: preparation moves the longest side just inside the triangle by
+one float32 step (`np.nextafter`), so the chosen interior point remains
+nondegenerate after BACCO's float32 conversion. Silent removal of a
+triangle would shift every subsequent table entry. A zero or negative side
+is not continued; preparation refuses it with a `ValueError`
+(`response.py`).
 
 Preparation continues the cold responses first and then converts them
 to total matter at the physical query. In the mixed-bispectrum formula,
@@ -431,7 +446,9 @@ then the existing interpolation prepares dense arrays for linear reads.
 A single prepared table is fixed during its native calculation. The
 project replaces that table when the cosmology or a feedback parameter
 changes; a fixed native object does not imply cosmology-independent
-BACCO physics.
+BACCO physics. Table 3 lists what each kind of change requires.
+
+**Table 3.** The preparation each kind of input change requires.
 
 | Input that changes | Required preparation |
 |---|---|
@@ -461,8 +478,8 @@ that convention.
 Use `camb` and an absolute matter-bispectrum producer, such as `bihalofit`,
 for a gravity-only prediction. Add `bacco_bispectrum` for baryonic feedback.
 BACCO supplies dimensionless ratios, not an absolute bispectrum:
-$`P_H=R_P P_D`$ and $`B_H=R_B B_D`$. Replacing BiHalofit with the response
-block alone would leave $`B_D`$ unspecified. Another gravity-only bispectrum
+$`P^H=R_P\,P^D`$ and $`B^H=R_B\,B^D`$. Replacing BiHalofit with the response
+block alone would leave $`B^D`$ unspecified. Another gravity-only bispectrum
 producer can replace BiHalofit without changing this response component.
 
 ```yaml
@@ -476,9 +493,14 @@ likelihood:
 ```
 
 This fragment omits the cosmological, nuisance and five feedback parameters.
-The numbered DES evaluate, MCMC and Nautilus YAMLs contain the complete
-setup as commented options: enable the likelihood switch, five feedback
-parameters and response block together. These options retain the existing
+The numbered DES evaluate YAMLs, `EXAMPLE_EVALUATE1.yaml` to
+`EXAMPLE_EVALUATE6.yaml`, contain the complete setup as commented options:
+enable the likelihood switch, the five feedback parameters and the response
+block together. The EMUL2 sampler examples (`mcmc/EXAMPLE_EMUL2_MCMC*.yaml`
+and the `EXAMPLE_EMUL2_NAUTILUS*.py` scripts) cannot carry these options:
+`bacco_bispectrum` reads CAMB results, and the likelihood refuses
+`external_baryon_response` with `use_emulator: 2`
+(`likelihood/_cosmolike_prototype_base.py`). These options retain the existing
 simulation covariance; they are not a measurement of feedback parameters.
 The supplied fiducial is inside the training domain. Before sampling, choose
 priors that respect the installed emulator bounds; out-of-domain responses
@@ -486,12 +508,13 @@ fail rather than silently becoming unity. Do not also enable `bfmt` for this
 paired route: the power response is already included.
 
 Cocoa's start/stop scripts link and unlink this bundled directory under
-`cobaya/theories/bacco_bispectrum`. `IGNORE_BACCO_BISPECTRUM_CODE` skips that
+`cobaya/cobaya/theories/bacco_bispectrum`. `IGNORE_BACCO_BISPECTRUM_CODE` skips that
 registration and is unset by `stop_cocoa.sh`. The existing BACCO installation
 must supply both Burger2025 weight files; this component downloads nothing.
 
 The component requests the current `CAMBdata` plus power interpolators
-through Cobaya. It reads cold sigma8 at exactly 8 Mpc/h from those transfer
+through Cobaya. It reads $`\sigma_{8,c}`$ at a radius of exactly
+$`8\,h^{-1}{\rm Mpc}`$ from those transfer
 functions, preserving the provider's primordial amplitude and massive
 neutrinos. It does not start a private CAMB calculation. Its `baryon_response`
 product contains `native` (uniform response arrays, boost and boundary
@@ -502,14 +525,15 @@ changes, while rebuilding the response when feedback or cosmology changes.
 
 `response_settings.nz/nk/nu/nv` control the coarse response grids;
 `response_settings.boost` sets their dense-reader preparation factor. The
-likelihood's usual `feedback_table_boost` can further refine that reader.
+`feedback_table_boost` stage of the likelihood's `threepcf_accuracy` preset
+can further refine that reader.
 `background_nz` and `power_nk` control the spectra used in the neutrino
 conversion. Their log-k range can extend to 1000 h/Mpc while the actual
 CAMB transfer calculation ends at `kmax_boltzmann=5` in 1/Mpc. Continuation
 and coarse-grid refinement must be checked separately.
 
 The DES likelihood passes DMO power and the paired response into its owned
-three-point model. For two-point shear it installs $`P_D R_P`$ using the
+three-point model. For two-point shear it installs $`P^D R_P`$ using the
 existing nonlinear-power setter and its cache invalidation. This leaves
 linear power unchanged. In three-point terms the matter/NLA baseline gets
 $`R_B`$; quadratic IA retains DMO inputs. The fixed covariance also remains

@@ -9,16 +9,16 @@
 7. [Why data vectors and covariances manage work differently](#ownership)
 8. [Running an example and its tests](#running)
 9. [Appendix](#appendix)
-   1. [Which units and array axes matter?](#units)
-   2. [How are expensive calculations reused?](#numerics)
-   3. [Where do covariance calculations belong?](#covariances)
+   1. [FAQ: Which units and array axes matter?](#units)
+   2. [FAQ: How are expensive calculations reused?](#numerics)
+   3. [FAQ: Where do covariance calculations belong?](#covariances)
    4. [Gaussian spectra and the data-vector boundary](#gaussian_boundary)
 
 # What this directory calculates <a name="overview"></a>
 
-The separate [3pcf/ guide](3pcf/README.md) describes the new three-point
+The separate [3pcf/ guide](3pcf/README.md) describes the three-point
 aperture and covariance components. Their numerical C files and both C++
-adapters live entirely in that directory; they do not alter the established
+adapters live entirely in that directory; they do not alter the
 data-vector routines described below.
 
 These C and C++ files predict the **mean data vector** used by Cocoa's
@@ -29,6 +29,8 @@ structure at different distances.
 
 The ordinary galaxy and shear analysis combines three kinds of correlation,
 usually called **3x2pt**:
+
+**Table 1.** The three 3x2pt correlations, their spectra and real-space forms.
 
 | Measurement | Physical question | Spectrum | Real-space correlation |
 | --- | --- | --- | --- |
@@ -57,6 +59,8 @@ of fluctuations around the mean prediction.
 The prediction combines three-dimensional structure with the survey's
 selection of galaxies. Each stage answers a different physical question:
 
+**Table 2.** The stages of a prediction and their main source files.
+
 | Stage | What it supplies | Main source |
 | --- | --- | --- |
 | Cosmological input | Matter power, growth and the relation between distance and redshift. | [cosmo3D.c](cosmo3D.c) |
@@ -80,7 +84,7 @@ the redshift distribution is normalized, $`\int n_i(z)\,dz=1`$, and the
 radial selection weight is $`W_i(\chi)=n_i(z)\,dz/d\chi`$ (`W_gal` in
 [radial_weights.c](radial_weights.c)). Its shape decides which
 distances contribute; galaxy bias enters the model factors separately.
-Enlarging the catalogue while keeping the same normalized selection
+Enlarging the catalog while keeping the same normalized selection
 therefore changes the shot noise, not the mean overdensity spectrum.
 For shear, the weight instead encodes the lensing geometry: matter can
 distort only sources behind it.
@@ -143,6 +147,8 @@ a quantity, then read its function comment for assumptions and units.
 
 ## Inputs and radial projection
 
+**Table 3.** Input and radial-projection sources.
+
 | Source and header | Responsibility |
 | --- | --- |
 | [cosmo3D.c](cosmo3D.c), [header](cosmo3D.h) | Read linear/nonlinear power, cb power, distances and growth. Build the FFTLog mass-variance tables and their logarithmic mass slopes. |
@@ -153,12 +159,12 @@ a quantity, then read its function comment for assumptions and units.
 Each likelihood YAML can select the source/lens histogram reconstruction
 with `photoz_histogram_akima`:
 
-- **0 (default):** preserve the original curve through bin centres, using
+- **0 (default):** preserve the original curve through bin centers, using
   `photoz_interpolation_type` for its preparation.
 - **1:** overlap-average the histogram onto a uniform grid, then fit Akima
-  through its cell centres. `photoz_histogram_akima_factor` selects **3**
+  through its cell centers. `photoz_histogram_akima_factor` selects **3**
   (default), **5** or **7** cells per original uniform bin. All retain its
-  centre.
+  center.
   This is a reconstruction choice and never scales with an accuracy boost.
 
 The alternative's final table stores algebraically subdivided Akima cubics;
@@ -192,8 +198,12 @@ predictions; it is not the change in goodness of fit to observed data.
 
 ![Original cubic and three Akima preparation choices](figures/histogram_original_cubic_vs_three_five_seven_akima.png)
 
-The illustration uses one uniform histogram and matching axes across columns.
+**Figure 1.** One uniform toy histogram prepared with the original cubic
+and the three Akima factors, with matching axes across columns.
+
 Preparation points lie at these fractions of each bin width, from its left edge:
+
+**Table 4.** Preparation-point positions inside each histogram bin.
 
 | Preparation factor | Point positions within each bin |
 |---|---|
@@ -201,54 +211,65 @@ Preparation points lie at these fractions of each bin width, from its left edge:
 | 5 | 1/10, 3/10, 1/2, 7/10, 9/10 |
 | 7 | 1/14, 3/14, 5/14, 1/2, 9/14, 11/14, 13/14 |
 
-All three factors retain the original bin centre. More points narrow the
+All three factors retain the original bin center. More points narrow the
 smoothed edge; all three Akima curves still redistribute probability between bins.
 
-| Project | Original → 3 | 3 → 5 | 3 → 7 | 5 → 7 |
+**Table 5.** Distances $`\Delta\chi^2`$ between reconstruction choices,
+from the [study record](../dev_scripts/nz_akima_manual_study.json), which
+keeps the full precision.
+
+| Project | $`\Delta\chi^2`$, original → 3 | $`\Delta\chi^2`$, 3 → 5 | $`\Delta\chi^2`$, 3 → 7 | $`\Delta\chi^2`$, 5 → 7 |
 |---|---:|---:|---:|---:|
-| LSST Y1 | 0.02145265 | 0.009772072 | 0.01650432 | 0.005330874 |
-| Roman real | 0.04098763 | 0.003217879 | 0.004495904 | 0.0002784492 |
-| Roman Fourier | 0.3884214 | 0.03066017 | 0.06344008 | 0.006038686 |
-| Roman KL | 0.3654277 | 0.0671849 | 0.1395857 | 0.01358566 |
-| DES Y3 | 0.07438433 | 0.001364246 | 0.003688686 | 0.0006181514 |
-| DES × Planck | 0.1304652 | 0.002228624 | 0.002972851 | 0.0001359452 |
-| DES cluster | 0.3804323 | 0.00781692 | 0.01416825 | 0.002362326 |
+| LSST Y1 | 0.02 | $`9.8\times10^{-3}`$ | 0.02 | $`5.3\times10^{-3}`$ |
+| Roman real | 0.04 | $`3.2\times10^{-3}`$ | $`4.5\times10^{-3}`$ | $`2.8\times10^{-4}`$ |
+| Roman Fourier | 0.39 | 0.03 | 0.06 | $`6.0\times10^{-3}`$ |
+| Roman KL | 0.37 | 0.07 | 0.14 | 0.01 |
+| DES Y3 | 0.07 | $`1.4\times10^{-3}`$ | $`3.7\times10^{-3}`$ | $`6.2\times10^{-4}`$ |
+| DES × Planck | 0.13 | $`2.2\times10^{-3}`$ | $`3.0\times10^{-3}`$ | $`1.4\times10^{-4}`$ |
+| DES cluster | 0.38 | $`7.8\times10^{-3}`$ | 0.01 | $`2.4\times10^{-3}`$ |
 
 The 5→7 distances are smaller than 3→5 for all seven projects at these
-settings. We use practical stability relative to Δχ² = 0.2, rather than an
-exact continuum requirement. This does not identify the true sub-bin density
-or guarantee accuracy at other cosmologies. Earlier boost refinements still
-show measurable changes; the [earlier scan](../dev_scripts/nz_akima_prior_native_refinement.json)
-is retained separately from the final capped rerun. The current [study record](../dev_scripts/nz_akima_manual_study.json)
-includes the effect of refining the previously capped redshift moments.
+settings. We use practical stability relative to $`\Delta\chi^2 = 0.2`$,
+rather than an exact continuum requirement. This does not identify the true
+sub-bin density or guarantee accuracy at other cosmologies. A
+[separate scan record](../dev_scripts/nz_akima_prior_native_refinement.json)
+measures boost refinements with the source/lens mean-redshift quadrature at
+its native resolution; the [study record](../dev_scripts/nz_akima_manual_study.json)
+includes the effect of refining the capped redshift moments.
 
 **Numerical check with the reconstruction held fixed.** Only the two accuracy
-settings change, from each current likelihood YAML's defaults to boost 5 and
+settings change, from the defaults recorded in the
+[study record](../dev_scripts/nz_akima_manual_study.json) to boost 5 and
 level 7. The original n(z) interpretation and all physical inputs stay fixed.
+The DES cluster likelihood YAML `combo_6x2pt_N.yaml` sets
+`integration_accuracy: 2`; its recorded distance starts from level 1.
 
-| Project | Default boost / integration level | Original default → refined Δχ² |
+**Table 6.** Distance $`\Delta\chi^2`$ between each recorded default and
+boost 5, level 7; the record keeps the full precision.
+
+| Project | Recorded boost / integration level | $`\Delta\chi^2`$, recorded default → refined |
 |---|---:|---:|
-| LSST Y1 | 1 / 0 | 0.002165317 |
-| Roman real | 1 / 0 | 0.01362654 |
-| Roman Fourier | 2 / 0 | 0.009719738 |
-| Roman KL | 1 / 0 | 0.006599444 |
-| DES Y3 | 1 / 0 | 0.005614897 |
-| DES × Planck | 1 / 0 | 0.02212658 |
-| DES cluster | 1 / 1 | 0.0249203 |
+| LSST Y1 | 1 / 0 | $`2.2\times10^{-3}`$ |
+| Roman real | 1 / 0 | 0.01 |
+| Roman Fourier | 2 / 0 | $`9.7\times10^{-3}`$ |
+| Roman KL | 1 / 0 | $`6.6\times10^{-3}`$ |
+| DES Y3 | 1 / 0 | $`5.6\times10^{-3}`$ |
+| DES × Planck | 1 / 0 | 0.02 |
+| DES cluster | 1 / 1 | 0.02 |
 
 These studies are **not collected by ordinary pytest**. Run each project's
 `tests/studies/study_nz_reconstruction.py` explicitly; its `tests/studies/README.md`
 provides commands, two-panel compiled-reader plots, area accounting and raw
 records. The first preparation factor stays fixed under numerical refinement.
-Lightweight synthetic reader checks and frozen likelihood regressions remain
-in the usual tests. DES Y6 is excluded from statistical distances because it
-has no supplied physical covariance. Covariance generation with Akima kernels
-requires its own line-of-sight integration checks.
+Synthetic reader checks and the stored-reference likelihood checks remain
+in the usual tests. DES Y6 has no `tests/studies/` reconstruction study;
+the saved record covers the seven projects of Tables 5 and 6. Covariance
+generation with Akima kernels requires its own line-of-sight integration
+checks.
 
-The illustration is reproducible with `dev_scripts/plot_nz_akima_preparation.py`;
+Figure 1 is reproducible with `dev_scripts/plot_nz_akima_preparation.py`;
 it uses uniform toy bins and is separate from the actual survey-reader figures.
-Uniform-grid preparation is mandatory in both reconstruction modes; the
-compile-time direct-GSL bypass has been retired.
+Uniform-grid preparation is mandatory in both reconstruction modes.
 
 Photometric-redshift, or **photo-z**, parameters change the inferred
 redshift distribution of a sample. Magnification changes observed galaxy
@@ -258,6 +279,8 @@ positions. Their weights and inclusion depend on the observable and model.
 
 ## Galaxy and halo physics
 
+**Table 7.** Galaxy- and halo-physics sources.
+
 | Source and header | Responsibility |
 | --- | --- |
 | [bias.c](bias.c), [header](bias.h) | Evaluate galaxy-bias coefficients and their redshift dependence, including the redshift-space counterterm $`\alpha_2`$ of the [thin-bin extensions](#thin_bins). These specify how the galaxy field responds to the underlying matter field. |
@@ -265,7 +288,7 @@ positions. Their weights and inclusion depend on the observable and model.
 | [pt_cfastpt.c](pt_cfastpt.c), [header](pt_cfastpt.h) | Build perturbative galaxy-bias and intrinsic-alignment tables through the [C FAST-PT engine](../cfastpt/). Upsample its results for repeated interpolation. |
 | [halo.c](halo.c), [header](halo.h) | Calculate halo abundance, bias, concentration, density profiles, halo occupation and the corresponding galaxy–matter, galaxy–galaxy and halo-alignment terms. |
 | [baryons.c](baryons.c), [header](baryons.h) | Load and interpolate baryonic power-ratio tables used to modify the matter spectrum. |
-| [cosmo2D_scuts.c](cosmo2D_scuts.c), [header](cosmo2D_scuts.h) | Physical-scale-cut diagnostics: measure how spatial wavenumbers contribute to shear and CMB-lensing–shear observables (the response function), and split the Fourier galaxy-clustering spectra into parts below and above a redshift-dependent wavenumber cut (the IR/UV split). [Both criteria](#physical-scale-cuts) are explained below. |
+| [cosmo2D_scuts.c](cosmo2D_scuts.c), [header](cosmo2D_scuts.h) | Physical-scale-cut diagnostics: measure how spatial wavenumbers contribute to shear and CMB-lensing–shear observables (the response function), and split the galaxy-clustering observables, Fourier $`C_\ell^{gg}`$ and real-space $`w(\theta)`$, into parts below and above a redshift-dependent wavenumber cut (the IR/UV split). [Both criteria](#physical-scale-cuts) are explained below. |
 
 **Intrinsic alignment** is a correlation of galaxy shapes with their local
 environment, in addition to gravitational lensing. The nonlinear alignment
@@ -324,12 +347,15 @@ grows as $`k^{0.2}`$ toward high k. Periodically repeating a growing tail
 can contaminate the computed variance. The engine subtracts that power
 law before the transform and restores its analytic smoothing integral
 afterward. This leaves the supplied power and its extrapolation unchanged.
-Low-k subtraction applies when $`s_{\rm low}<b`$; high-k subtraction also
-includes equality, using a slope tolerance of $`10^{-10}`$. The Gaussian
+Low-k subtraction applies when $`s_{\rm low}<b-10^{-10}`$; high-k
+subtraction applies when $`s_{\rm high}\geq b-10^{-10}`$, which includes
+the constant weighted tail $`s_{\rm high}=b`$. The shared tolerance
+$`10^{-10}`$ keeps roundoff in a matched spectrum from selecting
+inconsistent treatments in different rows. The Gaussian
 analytic term requires $`s>0`$; the top-hat term requires $`0<s<4`$.
 Spectra whose weighted tails already decay retain the ordinary path.
 
-## Physical scale cuts
+## Physical scale cuts <a name="physical-scale-cuts"></a>
 
 On small spatial scales (large wavenumber $`k`$), nonlinear clustering,
 baryonic feedback and galaxy-bias modeling make the predicted spectra
@@ -339,9 +365,9 @@ signal comes from wavenumbers above a chosen cut $`k_{\rm max}`$?
 
 The **response function** of
 [Doux et al.](https://arxiv.org/abs/2011.06469) (eq. 17) serves the
-shear and CMB-lensing–shear observables. For an observable $`X`$ — one
+shear and CMB-lensing–shear observables. For an observable $`X`$ (one
 multipole of $`C_\ell^{\gamma\gamma}`$ or $`C_\ell^{\kappa\gamma}`$, or
-one angular bin of $`\xi_\pm`$ or $`w_{\kappa\gamma}`$ — it measures the
+one angular bin of $`\xi_\pm`$ or $`w_{\kappa\gamma}`$), it measures the
 fraction of the total logarithmic response contributed by modes below
 the cut:
 
@@ -371,7 +397,7 @@ opposite sign cannot cancel out of the fraction. Two similar-looking
 objects must not be confused: the rate at which the cut observable
 builds up is $`dX({<}K)/d\ln K=I_X(K)`$, while
 $`d\ln X({<}K)/d\ln K=I_X(K)/X({<}K)`$ carries the moving cumulative in
-its denominator — the code never divides by the cumulative. A data point is kept
+its denominator; the code never divides by the cumulative. A data point is kept
 when $`\mathrm{RF}\geq\alpha`$ (0.95 in that
 paper), so at most the fraction $`1-\alpha`$ of its response comes from
 beyond the cut. The derivative is tabulated through the Limber relation
@@ -380,8 +406,9 @@ $`k_{\rm max}`$ at every redshift.
 
 The **UV-fraction scale cut** of
 [arXiv:2603.13031](https://arxiv.org/abs/2603.13031) (following
-DeRose et al. 2025) serves the Fourier galaxy-clustering spectra
-$`C_\ell^{gg}`$, including the cross-bin pairs. Each spectrum is split
+DeRose et al. 2025) serves the galaxy-clustering observables: the Fourier
+spectra $`C_\ell^{gg}`$, including the cross-bin pairs, and the real-space
+correlation $`w(\theta)`$. Each spectrum is split
 into the part sourced by trusted modes and the rest,
 
 ```math
@@ -415,11 +442,11 @@ though with different thresholds: the Limber integrals apply each
 line-of-sight node's own threshold $`k_{\rm max}/D(z)`$, while the
 non-Limber engines window their FFTLog wavenumbers after the radial
 transforms, with one threshold per lens bin (per pair for the crosses)
-evaluated at the bin's mean redshift — by then the radial integral has
+evaluated at the bin's mean redshift: by then the radial integral has
 run and the integrand no longer carries a redshift label.
 This matters for thin lens bins. Their clustering signal retains power
-from radial modes along the line of sight — modes the Limber
-approximation drops — and the split counts the small-scale part of
+from radial modes along the line of sight (modes the Limber
+approximation drops), and the split counts the small-scale part of
 those modes toward $`C_\ell^{\rm UV}`$ too. Including those radial
 modes changes the UV fraction rather than guaranteeing an ordering: on
 the thin-bin configurations measured so far the non-Limber cut removes
@@ -431,13 +458,16 @@ $`\ell`$: the UV fraction grows toward finer angular scales, and every
 band up to the first failing one is kept, later dips notwithstanding.
 Raising $`k_{\rm max}`$ keeps a superset of the bands, enforced
 conservatively where sign changes make the raw fraction non-monotonic.
+The same two rules select the kept angular bins of $`w(\theta)`$, where
+the trusted scales are the largest angles, so the kept bins form a
+suffix in $`\theta`$.
 The window exists only inside this diagnostic: once the mask is chosen,
 the likelihood evaluates the full, unwindowed theory prediction for the
 selected rows with their matching covariance. Nothing filters the
-observed catalogue. The `cosmo2D_scuts_wrapper.cpp` exports expose both
+observed catalog. The `cosmo2D_scuts_wrapper.cpp` exports expose both
 criteria to notebooks: response-function tables for the shear
-observables, and the full/IR spectra, UV fractions and kept-band masks
-for clustering.
+observables, and the full/IR parts, UV fractions and kept-bin masks of
+the clustering spectra and of $`w(\theta)`$.
 
 One subtlety arises where the split meets the one-loop galaxy bias
 model (its parameters $`b_2`$ and $`b_{s^2}`$ are defined in the next
@@ -454,14 +484,14 @@ P_{\rm wn}=-\frac{\sigma_4}{2}\,c_i\,c_j\,D^2(z_i)\,D^2(z_j),
 \qquad \sigma_4=\int\frac{d^3q}{(2\pi)^3}\,P_{\rm lin}^2(q),
 ```
 
-for bins $`i`$ and $`j`$ — one factor $`D^2`$ per galaxy field, at the
+for bins $`i`$ and $`j`$, with one factor $`D^2`$ per galaxy field at the
 redshift of its modes: the plateau and $`P_{\rm wn}`$ cancel
 exactly as $`k\to 0`$. The sign of $`P_{\rm wn}`$ follows
 $`-c_i c_j`$: negative for an auto spectrum, where $`c_ic_j=c_i^2>0`$,
 but either sign for a cross pair whose two bins have opposite
 $`c_b`$. The low-rank non-Limber engine of the next
-section must project the raw, positive sum — its factorization takes a
-square root — and restores $`P_{\rm wn}`$ through a Limber term. That
+section must project the raw, positive sum (its factorization takes a
+square root) and restores $`P_{\rm wn}`$ through a Limber term. That
 is exact without the window, because a constant power projects
 identically with and without the Limber approximation: by the closure
 relation of the spherical Bessel functions $`j_\ell`$,
@@ -496,13 +526,13 @@ treats the plateau and its subtraction consistently
 
 A spectroscopic lens sample can be split into many narrow redshift bins.
 Two features of the angular calculation exist for that regime, and both
-are off unless a project turns them on: a project that leaves them off
-computes exactly the prediction it computed before they existed.
+are off unless a project turns them on: with both off, the prediction is
+bit for bit the ordinary clustering calculation.
 
 **Cross-bin pair spectra.** A photometric 3x2pt data vector usually
 keeps only the clustering auto spectra $`C_\ell^{g_ig_i}`$. That is a
 configured data-vector choice, reasonable when broad bins far apart in
-redshift share little structure — though even bins with disjoint
+redshift share little structure. Even bins with disjoint
 redshift supports are not exactly uncorrelated: radial modes near a
 shared boundary and lensing magnification couple them. Thin bins share
 structure strongly: adjacent
@@ -559,8 +589,8 @@ the default switching multipole of 150. Two provisions address this:
   \sqrt{P_g(k,z)}\simeq\sum_{r=1}^{n_{\rm rank}}T_r(k)\,Z_r(z),
   ```
 
-  each of which one FFTLog transform can project — a finite-rank
-  representation, truncated at `nonlimber_lowrank_rank` — and the
+  each of which one FFTLog transform can project (a finite-rank
+  representation, truncated at `nonlimber_lowrank_rank`), and the
   spectrum at two different redshifts is approximated by the geometric
   mean $`P_g(k;z_1,z_2)\simeq\sqrt{P_g(k,z_1)\,P_g(k,z_2)}`$.
 
@@ -577,8 +607,8 @@ the default switching multipole of 150. Two provisions address this:
 
   The geometric mean reproduces a bin's own spectrum exactly at equal
   times. For a cross pair of two samples with different one-loop
-  biases it is an approximation even at the same redshift —
-  $`\sqrt{P_iP_j}`$ is not the bilinear cross spectrum — and the
+  biases it is an approximation even at the same redshift
+  ($`\sqrt{P_iP_j}`$ is not the bilinear cross spectrum), and the
   Limber residual term restores that difference, which is second order
   in the two bins' bias differences. At unequal times the geometric
   mean assumes the two tracer fields are fully correlated: the
@@ -601,22 +631,21 @@ linear growth rate), the engines use the one-loop
 $`P_{\delta\Theta}`$ and $`P_{\Theta\Theta}`$ at unequal times, with
 both time orderings of the propagator terms. Galaxies keep linear bias
 in these rows and the redshift-space mapping stays linear. The loop
-terms are exactly separable — fixed $`k`$-shapes times powers of the
+terms are exactly separable: fixed $`k`$-shapes times powers of the
 growth factor per redshift leg (second-order kernels:
 [Bernardeau et al.](https://arxiv.org/abs/astro-ph/0112551);
 closed-form propagator integrals:
-[Carlson, White & Padmanabhan](https://arxiv.org/abs/0905.0479)) — so
-they ride a few extra FFTLog rows per bin, no decomposition involved,
-and the Limber term subtracts their Limber limit: the loops cancel at
-high multipole exactly as the linear Kaiser terms do, and the engines'
-halofit hand-off on the redshift-space rows is untouched. With the
-default 0 the prediction is the one computed before the feature
-existed, bit for bit. The cost is the extra rows: on the thinnest
-layout the feature was validated on (90 clustering bins at
-$`\Delta z = 0.02`$), one full data-vector evaluation on an
-eight-core laptop went from 62 s to 82 s with the flag on. The model
-specification is the collaborator description distributed with the
-project that uses the feature
+[Carlson, White & Padmanabhan](https://arxiv.org/abs/0905.0479)). They
+therefore ride a few extra FFTLog rows per bin, no decomposition
+involved, and the Limber term subtracts their Limber limit: the loops
+cancel at high multipole exactly as the linear Kaiser terms do, and the
+engines' halofit hand-off on the redshift-space rows is untouched. With
+the default 0 the rows keep their linear spectra and the prediction is
+unchanged bit for bit. The cost of the flag is the extra rows per bin;
+the thinnest validated layout is 90 clustering bins at
+$`\Delta z = 0.02`$.
+The model specification is the collaborator description distributed
+with the project that uses the feature
 (`projects/lssty1xdesi/notes/Notes_Nonlinear_Kaiser.pdf`, Stage II,
 and the FKEM-row discussion of that project's
 `notes/higher_order_bias`).
@@ -626,6 +655,8 @@ models perturbative galaxies only. The nonlinear Kaiser flag refuses
 them too, for the same reason.
 
 ## Shared numerical support
+
+**Table 8.** Shared numerical sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -640,8 +671,8 @@ computed table associated with the wrong inputs.
 
 The fixed per-bin arrays of these structures hold `MAX_SIZE_ARRAYS`
 entries (20 by default, defined in [structs.h](structs.h)). A project
-whose tomography needs more bins — for example a spectroscopic sample
-split into many thin bins — raises the constant at compile time from
+whose tomography needs more bins (for example a spectroscopic sample
+split into many thin bins) raises the constant at compile time from
 its own `MakefileCosmolike` (`COMMON_FLAGS += -DMAX_SIZE_ARRAYS=80`).
 Each project compiles its own copy of these sources, so the setting
 never affects another project.
@@ -652,6 +683,8 @@ The `_interface` layer serves the normal Python likelihood and command-line
 workflow. It prepares the C state, assembles the requested prediction and
 evaluates the comparison with the supplied data. It calls the C physics
 functions directly, without going through the notebook `_wrapper` API.
+
+**Table 9.** Production-interface sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -678,22 +711,23 @@ and notebook inspection.
 
 # C++ wrappers for Python notebooks <a name="wrappers"></a>
 
-We chose **Armadillo** to make the Python notebook API easy to develop
-and use. Spectra, halo quantities and intermediate calculations can be
-exposed as arrays with physical axes, such as multipole and redshift bin.
-Armadillo is a C++ library for vectors, matrices and three-dimensional
-arrays called cubes.
+The notebook wrappers use **Armadillo**, a C++ library for vectors,
+matrices and three-dimensional arrays called cubes. Spectra, halo
+quantities and intermediate calculations are exposed as arrays with
+physical axes, such as multipole and redshift bin.
 
-C++ serves as a thin connecting layer. **pybind11** exposes the functions
+C++ is a thin connecting layer here. **pybind11** exposes the functions
 to Python, and **CARMA** converts between Armadillo and NumPy arrays.
 The wrappers arrange inputs and outputs around calls to the shared C
 calculations. Their purpose is to support notebook experimentation.
+
+**Table 10.** Notebook-wrapper sources and what they expose.
 
 | Source and header | Quantities available to inspect |
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
 | [halo_wrapper.cpp](halo_wrapper.cpp), [header](halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
-| [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the shear and CMB-lensing–shear observables, and the IR/UV split of the galaxy-clustering spectra with its UV fractions and kept-band masks. |
+| [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the shear and CMB-lensing–shear observables, and the IR/UV split of the galaxy-clustering spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
 | [cosmo2D_wrapper_cluster.cpp](cosmo2D_wrapper_cluster.cpp), [header](cosmo2D_wrapper_cluster.hpp) | Cluster counts, spectra, correlations and cluster-lensing outputs before or after the likelihood's transformation. |
 | [halo_wrapper_cluster.cpp](halo_wrapper_cluster.cpp), [header](halo_wrapper_cluster.hpp) | Richness-selection probabilities, selected abundance/bias, halo profiles and cluster radial weights. |
 
@@ -717,6 +751,8 @@ Cluster counts and correlations require a selection by observed
 different richness bins with different probabilities. Integrating those
 probabilities over the halo population determines the selected abundance
 and its clustering bias.
+
+**Table 11.** Cluster sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -746,7 +782,7 @@ directly: the code applies a dimensionless linear matrix to the
 $`\gamma_t`$ angular bins. In the illustrative single-lens-plane limit,
 where one constant $`\Sigma_{\rm crit}`$ serves a bin pair, the result
 equals $`Y(R)/\Sigma_{\rm crit}`$: the critical surface density is not
-removed by the angular matrix — it stays in the normalization exactly
+removed by the angular matrix; it stays in the normalization exactly
 as it does in $`\gamma_t`$ itself. The transformed statistic is
 dimensionless like $`\gamma_t`$ because no conversion to a physical
 surface density is applied, despite the symbol $`\Sigma`$ some outputs
@@ -755,9 +791,8 @@ carry.
 A broad source distribution alone does not spoil that limit: at a
 fixed lens redshift $`z_l`$, radius-independent normalized source
 weights $`w(z_s)`$ still give one effective factor,
-$`\Sigma_{\rm eff}^{-1}=\int dz_s\,w(z_s)\,
-\Sigma_{\rm crit}^{-1}(z_l,z_s)`$, so
-$`\gamma_t(R)=\Delta\Sigma(R)\,\Sigma_{\rm eff}^{-1}`$ — the geometric
+$`\Sigma_{\rm eff}^{-1}=\int dz_s\,w(z_s)\,\Sigma_{\rm crit}^{-1}(z_l,z_s)`$,
+so $`\gamma_t(R)=\Delta\Sigma(R)\,\Sigma_{\rm eff}^{-1}`$: the geometric
 factor is averaged, not removed. For the broad lens/source stack of the
 actual cluster prediction, which integrates over lens redshift as well,
 the geometric factor need not separate into one common constant, and
@@ -765,7 +800,7 @@ the supplied angular operator acts directly on the predicted shear.
 
 Two consequences matter when reading a transformed vector. The last
 angular bin of every transformed row is identically zero because
-$`Y(R_{\max})=0`$ by construction — the transform has no value there;
+$`Y(R_{\max})=0`$ by construction. The transform has no value there;
 it is not a measured absence of lensing. And $`Y`$ at one angular bin
 reads the shear at neighboring bins out to $`R_{\max}`$, so the
 transformation needs the full unmasked $`\gamma_t`$ prediction: apply
@@ -786,6 +821,8 @@ to the likelihood. **Covariance generation never runs inside MCMC.**
 MCMC, or Markov chain Monte Carlo, explores parameter values by repeatedly
 calling the likelihood. Those calls change the mean prediction while
 using the same supplied covariance.
+
+**Table 12.** How the data-vector and covariance calculations manage work.
 
 | Design question | Data-vector calculation | Covariance generation |
 | --- | --- | --- |
@@ -929,16 +966,30 @@ sources are compiled through the project, not as a standalone program.
 
     source start_cocoa.sh
 
-**Step :two:**: enable and compile the LSST Y1 data-vector interface.
+**Step :two:**: select the number of OpenMP cores (below, we set it to 8).
+
+- Linux
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=close; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=disabled; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+**Step :three:**: enable and compile the LSST Y1 data-vector interface.
 
     unset IGNORE_COSMOLIKE_LSST_Y1_CODE
     source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
 
-**Step :three:**: evaluate the cosmic-shear likelihood at the YAML cosmology.
+**Step :four:**: evaluate the cosmic-shear likelihood at the YAML cosmology.
 
     cobaya-run ./projects/lsst_y1/EXAMPLE_EVALUATE1.yaml
 
-**Step :four:**: run the separate data-vector tests.
+**Step :five:**: run the separate data-vector tests.
 
     python -m pytest ./projects/lsst_y1/tests/data_vector
 
@@ -950,12 +1001,14 @@ intermediate predictions interactively.
 
 # Appendix <a name="appendix"></a>
 
-## Which units and array axes matter? <a name="units"></a>
+## FAQ: Which units and array axes matter? <a name="units"></a>
 
 The cosmology setter converts astronomical input units to the units used
 by the C calculations. A direct halo or spectrum query can instead expect
 those internal units. The wrapper header specifies which convention its
 arguments use.
+
+**Table 13.** Unit and axis conventions to check.
 
 | Quantity | Convention to check |
 | --- | --- |
@@ -972,13 +1025,13 @@ $`h/\mathrm{Mpc}`$ by 2997.92458 before passing it to a core halo-power
 query. The [input-table guide](../README.md#units) also explains flattening
 order and the separate growth grid.
 
-## How are expensive calculations reused? <a name="numerics"></a>
+## FAQ: How are expensive calculations reused? <a name="numerics"></a>
 
 Many calls read a cached table: an expensive calculation is performed
 when its inputs change, then reused for many queries. For example,
 `halo.c` integrates over halo mass to build spectra on scale-factor and
 wavenumber grids. Later calls interpolate those spectra. A first call
-can consequently include work that later calls reuse.
+can include work that later calls reuse.
 
 Several builders evaluate a coarse set of samples, use cubic splines to
 fill a denser table, and use linear interpolation for repeated reads.
@@ -999,7 +1052,7 @@ convergence of an angular transform or physical model. See the
 [accuracy and parallelism guide](../README.md#numerics) for the supported
 build modes and the division between OpenMP and Python process scheduling.
 
-## Where do covariance calculations belong? <a name="covariances"></a>
+## FAQ: Where do covariance calculations belong? <a name="covariances"></a>
 
 The files described above optimize the mean prediction and its likelihood
 evaluation. `covariances/` owns covariance-specific integrations, tables

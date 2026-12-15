@@ -34,7 +34,7 @@ probability and some NumPy suffice: the
 [data-vector guide](../cosmolike/README.md) explains the observables
 and the C calculation that produces the quantities plotted here, and
 the [covariance physics guide](../cosmolike/covariances/README.md)
-explains the covariance components. A useful first path reads the
+explains the covariance components. A first path reads the
 data-vector guide's overview and units, then
 [the plotting conventions](#plotting) and [units](#units) here, and
 then [the Fisher section](#fisher), which defines the forecast its
@@ -68,7 +68,8 @@ import cosmolike_notebook_utils as cnu
 ```
 
 `import cosmolike_notebook_utils as cnu` binds the CAMB helper, the
-galaxy/shear plotters and the Fisher tools. Some module groups are
+galaxy/shear plotters, the response and scale-cut plotters and the
+Fisher tools. Some module groups are
 deliberately not bound by that line and are imported explicitly where
 they are used:
 
@@ -88,7 +89,7 @@ usually imported by a project's notebook wrappers, which re-export
 their functions, so notebooks rarely import them directly.
 
 How one data-vector figure is produced, from a notebook to the
-screen. The return conventions in this diagram belong to the
+screen. The return conventions in Figure 1 belong to the
 `plot_datavectors` families; the other modules follow their own
 contracts, listed with [the plotting conventions](#plotting):
 
@@ -101,7 +102,13 @@ flowchart TB
   C --> F["Malformed input: one Bad Input message, returns 0"]
 ```
 
+**Figure 1.** From the notebook's parameters to one data-vector
+figure: the call path and the return cases of the `plot_datavectors`
+plotting functions.
+
 # The modules <a name="modules"></a>
+
+**Table 1.** The package's modules and what each supplies.
 
 | Module | What it supplies |
 | --- | --- |
@@ -109,11 +116,13 @@ flowchart TB
 | [plot_datavectors.py](plot_datavectors.py) | Tomographic panel grids of the galaxy/shear data vectors: `plot_C_ss_tomo_limber`, `plot_xi`, `plot_C_gs_tomo_limber`, `plot_gammat_tomo_limber`, `plot_C_gg_tomo`, `plot_wtheta_tomo`, and the baryonic-feedback sweep `plot_baryon_suppression`. |
 | [plot_datavectors_cluster.py](plot_datavectors_cluster.py) | The cluster observables: `plot_N_cluster` counts, cluster lensing (`plot_gammat_cluster_tomo`, `plot_sigma_cluster_tomo`, `plot_C_cs_tomo_limber`), cluster clustering and cluster x galaxy, in the same panel conventions. `plot_sigma_cluster_tomo` receives the already transformed localized cluster-lensing statistic (the data vector's Y operator applied to gamma_t, with calibration and selection factors); its last angular bin is a constructed zero, not a measured zero signal (the operator subtracts the outermost bin's estimate from itself), and is omitted from the curves; the [covariance guide](covariance/README.md#real_space_and_fourier_assembly) defines the transformation. |
 | [plot_response.py](plot_response.py) | `plot_response_function`: how each data-vector entry responds to the matter power spectrum. It draws the arrays the notebook wrappers compute: local response curves (the entry's contribution per logarithmic wavenumber interval, divided by the fixed full entry) and the accumulated absolute fraction RF(k_max), normalized by the total over the finite response table so it rises from 0 to 1 for a nonzero entry. The optional peak division is display-only. |
+| [plot_scale_cuts.py](plot_scale_cuts.py) | `plot_scale_cuts`: the per-bin scale cut (`l_max` of the Fourier band powers, `theta_min` in real space) against $`k_{\mathrm{max}}`$ at $`z = 0`$, one curve per bin, drawn from the cuts the compiled interface computed. |
 | [fisher.py](fisher.py) | Finite-difference and derivkit derivatives of a supplied data-vector function (`get_ddv`, `get_ddv_dkit`), the five-point stencil the project drivers share (`FIVE_POINT_OFFSETS`, `FIVE_POINT_WEIGHTS`, `five_point`), Fisher assembly and algebra (`get_Fisher`, `get_Fisher2`, `fisher_from_derivatives`, `fisher_bias`, `combine`, `marginalized_sigma`, `stable_inverse`), `get_FoM`, Gaussian priors and getdist contour plots (`plot_Fisher`). |
 | [caches.py](caches.py) | Caches of notebook results, kept in a project's `chains/`: `read_or_build` reads `<folder>/<name>.npz` when the file is there and otherwise computes and writes it. A cache made with other settings stops the read with a message naming every difference, and `write_fisher_cache` never replaces a file without `overwrite=True`. |
 | [mpi_batching.py](mpi_batching.py) | Independent jobs on MPI ranks: a greedy coloring that groups tomographic bins into batches so no batch holds both bins of a cross pair (`pair_coloring`, `bins_of_color`), and the fixed job-to-rank assignment and loop (`task_owners`, `run_owned_jobs`, `peak_rss_mb`). |
 | [plot_nz_reconstruction.py](plot_nz_reconstruction.py) | `plot_nz_four_reconstructions`: regenerate the manual study’s two-panel figure from saved compiled-reader samples and bin-area measurements; no cosmology calculation. |
 | [plot_covariances.py](plot_covariances.py) | Covariance figures from supplied arrays: split correlation triangles, component maps and histograms, and standard deviations per angular or multipole bin. |
+| [plot_thread_scaling.py](plot_thread_scaling.py) | `plot_thread_scaling`: speedup figures from supplied thread-scaling records (ten parameter points at one, four and eight OpenMP threads per workload); it performs no timing itself and is imported explicitly by the scaling test drivers. |
 | [covariance/](covariance/README.md) | Preparation and assembly of Gaussian, super-sample and connected non-Gaussian covariance forecasts, with accuracy controls, eigenvalue diagnostics and independent test oracles. |
 | [3pcf/](3pcf/README.md) | Three-point shear, aperture and joint covariance figures from supplied arrays, with the component conventions and interpretation of the paper comparisons. |
 
@@ -161,7 +170,7 @@ different probes look alike and notebooks can swap them:
   wrapper returns), then the optional reference, then `param` and
   `colorbarlabel` for a parameter sweep colored by one colorbar.
 - **Without a reference** each panel shows the probe's display
-  statistic (the table below) with its own y-range; **with a
+  statistic (Table 2) with its own y-range; **with a
   reference** every family shows value/reference - 1 on one shared
   linear band, with the panels glued edge to edge.
 - **`rescale = 1`** glues the absolute panels instead: each panel is
@@ -177,6 +186,9 @@ different probes look alike and notebooks can swap them:
 
 The display statistic differs by family; the input arrays are never
 changed:
+
+**Table 2.** The display statistic each plotting family draws when no
+reference is passed.
 
 | Function | Without a reference it draws | y axis |
 | --- | --- | --- |
@@ -200,7 +212,7 @@ the path it is given.
 `get_camb_cosmology(...)` runs CAMB once and returns the tuple that
 `set_cosmology` consumes: log10 wavenumber grids, the linear and
 nonlinear ln-power tables, distances and the growth table, on the same
-nested grids the likelihoods build. Its `AccuracyBoost` knob follows
+nested grids the likelihoods build. Its `AccuracyBoost` setting follows
 the likelihoods' split: the CAMB side receives the factor
 `1 + (AccuracyBoost - 1)/3`, and the grid densities scale with the
 boost. The growth factor is normalized at the end of the 2D redshift
@@ -261,6 +273,10 @@ flowchart TB
   C --> E["plot_Fisher: getdist contour figure"]
 ```
 
+**Figure 2.** The Fisher helper chain: the notebook's data-vector
+function feeds the finite-difference derivatives, the matrix assembly,
+and the figure-of-merit and contour outputs.
+
 The Fisher helpers build forecasts from any function that maps a
 parameter vector to a data vector. Here `my_datavector` is the
 notebook's own wrapper around the compiled interface, called as
@@ -296,6 +312,17 @@ in per-user cache files under the project's `chains/`.
 is there, computed and written when it is missing, and never replaced;
 a read with other settings stops with a message naming every
 difference, so no notebook silently mixes two set-ups.
+
+The Fisher module also supplies `fisher_matrix`, `compare_information` and
+`marginalized_errors`. These accept derivative and covariance arrays; no
+survey interface is imported. For joint xi/Map3 comparisons (a two-point
+vector joined with third aperture-mass moments), the conditional
+calculation retains the cross-covariance before measuring the additional
+information. When the covariance is a sample covariance of $`N_s`$ simulations,
+pass `simulations=N_s`: each vector's information is then multiplied by its
+own Hartlap factor $`(N_s - n_d - 2)/(N_s - 1)`$ (`hartlap_factor`), and priors
+stay unscaled. The default, None, leaves every matrix unchanged. Project
+scripts own the input files and the model evaluations.
 
 ## Choosing Fisher accuracy from a default-accuracy base <a name="fisher-noise"></a>
 
@@ -389,10 +416,30 @@ exit can create a discontinuous derivative. The separate CAMB/emulator
 mean comparison retains its own matched plain-mead2020 prescription.
 
 Both the broad draws and the bounded Fisher use the example priors
-intersected with $-2<w_0$, $1<10^9 A_s\leq3.5$, $H_0<85$ in
-km/s/Mpc and $0.2<\Omega_m<0.5$. In CPL examples `w` means today's
-$w_0$. The separately sampled $w_0+w_a$ keeps its example prior.
-In fixed-$w$ examples the calculation keeps the specified value.
+intersected with the cosmology test box of
+[`shared_test_units/emulator.py`](../shared_test_units/emulator.py):
+
+**Table 3.** The cosmology test box. Each bound intersects the example
+prior of the matching sampled coordinate; a fixed coordinate is only
+checked against it.
+
+| Coordinate | Bound |
+| --- | --- |
+| $`10^9 A_s`$ | $`1 < 10^9 A_s \leq 3.5`$ |
+| $`H_0`$ | $`H_0 < 85`$ km/s/Mpc |
+| $`\Omega_m`$ | $`0.2 < \Omega_m < 0.475`$ |
+| $`n_s`$ | $`0.89 \leq n_s \leq 1.04`$ |
+| today's $`w_0`$ | $`-2 < w_0`$ |
+| $`w_0 + w_a`$ | $`w_0 + w_a < -0.4`$ |
+
+In CPL examples (the two-parameter dark-energy equation of state
+$`w(a) = w_0 + w_a(1 - a)`$) `w` means today's $`w_0`$, and the $`w_0 + w_a`$ bound
+acts on the sampled sum coordinate `w0pwa` or on `w` shifted by a fixed
+`wa`. A YAML that declares the emulator support caps (the EMUL2
+examples) is cut further, to $`w_0 \geq -1.35`$,
+$`w_0 + w_a \leq -0.7`$, $`n_s \leq 1.0625`$ and
+$`\Omega_b h^2 < 0.035`$. In fixed-`w` examples the calculation keeps
+the specified value.
 
 The base retains its h and h/2 stencils in `fisher/default_accuracy/`.
 `matter_emulator_fisher_noise` calls the shared functions above without
@@ -432,6 +479,8 @@ alone never certifies derivative convergence.
 
 # Units and array conventions <a name="units"></a>
 
+**Table 4.** Units and array conventions shared by the modules.
+
 | Quantity | Convention |
 | --- | --- |
 | Angle | The plotters take and display theta in arcminutes; the C core integrates in radians, and the project wrappers convert. |
@@ -452,7 +501,7 @@ the compiled interface directly.
 assembles complete Gaussian + SSC + cNG forecasts in real and Fourier
 space, through the same C kernels the production command line uses.
 Its guide documents the array conventions, the one `accuracy_boost`
-knob and the independent `integration_accuracy` ladder, the eigenvalue
+setting and the independent `integration_accuracy` ladder, the eigenvalue
 diagnostics, and the independent oracles that test the C components.
 Covariance generation must be enabled at compilation
 (`IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE`); reading a supplied
@@ -532,8 +581,8 @@ NaN before dividing. The `ylim` band of the ratio mode is
 typed around 1 and drawn as ylim - 1, so it brackets that zero line.
 For covariances, `covariance.diagnostics.covariance_modes` reports the
 correlation eigenvalues of the matrix a figure summarizes; a plot can
-hide a negative mode that the eigenvalues expose. The project test
-suites under `projects/<name>/tests/` remain the quantitative checks;
+hide a negative mode that the eigenvalues expose. The project tests
+under `projects/<name>/tests/` remain the quantitative checks;
 figures complement them.
 
 ## The n(z) reconstruction study <a name="nz_study"></a>
@@ -567,7 +616,11 @@ uniform-grid lookup.
 
 ![Original, 3-, 5- and 7-point preparation on an illustrative histogram](../cosmolike/figures/histogram_original_cubic_vs_three_five_seven_akima.png)
 
-This figure is a **toy histogram**, generated by
+**Figure 3.** The original cubic and the 3-, 5- and 7-point Akima
+preparations of the same toy histogram; the lower row closes in on one
+edge.
+
+Figure 3 shows a **toy histogram**, generated by
 [`dev_scripts/plot_nz_akima_preparation.py`](../dev_scripts/plot_nz_akima_preparation.py):
 its coordinate is in original histogram-bin widths, not redshift. The
 upper row shows the whole prescribed histogram; the lower row fixes the
@@ -578,6 +631,9 @@ comparable. It does not use the survey-dependent selection rule below.
 
 The preparation points lie at these fractions of each original bin
 width, measured from its left edge:
+
+**Table 5.** The preparation-point positions of each Akima factor,
+as fractions of the original bin width from its left edge.
 
 | Preparation factor | Point positions within each bin |
 |---|---|
@@ -699,9 +755,25 @@ inside that window. The algorithm does not special-case DES cluster.
 
 ### Run the study <a name="nz_run"></a>
 
-From `cocoa/Cocoa/` with the Conda cocoa environment active, source
-`start_cocoa.sh`, set the thread environment as in the main Cocoa
-README, and run (replacing `<project>` by the survey folder name):
+We assume the Conda cocoa environment is active, `source
+start_cocoa.sh` has been run, and Bash is open in `cocoa/Cocoa`.
+Replace `<project>` by the survey folder name.
+
+**Step :one:**: set the thread environment.
+
+- Linux
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=close; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=disabled; \
+      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
+      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+
+**Step :two:**: run the study.
 
 ```bash
 python -m pytest projects/<project>/tests/studies/study_nz_reconstruction.py -v -s
@@ -710,25 +782,18 @@ python -m pytest projects/<project>/tests/studies/study_nz_reconstruction.py -v 
 The study computes all four reconstructions, compares the default and
 refined settings, measures cell areas and regenerates the figure.
 Results are saved in the temporary directory printed at completion. To
-keep the results in a directory of your choice, run instead:
+keep the results in a directory of your choice, run instead (with the
+Step 1 environment):
 
 ```bash
 python projects/<project>/tests/studies/study_nz_reconstruction.py --output <folder>
 ```
 
 Use a new output directory to preserve earlier results. To run one
-stage, select `--part defaults`, `--part refined` or `--part compare`.
+stage, select `--part defaults`, `--part refined`, `--part compare` or
+`--part plot`; the default, `--part all`, runs all four in that order.
 The options `--boost` and `--integration-accuracy` change the numerical
 accuracy; the preparation factors remain 3, 5 and 7. The saved records
 (comparison, defaults, refined, probability, and their adjacent NPZ
 arrays) land in each survey's `tests/studies/results/`.
 
-The Fisher module also supplies `fisher_matrix`, `compare_information` and
-`marginalized_errors`. These accept derivative and covariance arrays; no
-survey interface is imported. For joint xi/Map3 comparisons, the conditional
-calculation retains the cross-covariance before measuring the additional
-information. When the covariance is a sample covariance of N_s simulations,
-pass `simulations=N_s`: each vector's information is then multiplied by its
-own Hartlap factor (N_s - n_d - 2)/(N_s - 1) (`hartlap_factor`), and priors
-stay unscaled. The default, None, leaves every matrix unchanged. Project
-scripts own the input files and the model evaluations.

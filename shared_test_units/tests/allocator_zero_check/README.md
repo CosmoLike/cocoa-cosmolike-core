@@ -38,9 +38,14 @@ not claim a reproduced crash. It requires the candidate to
 honor the declared empty-array contract and preserve the reference's
 positive layouts. Array-count overflow and negative dimensions are outside this
 check; callers must supply nonnegative counts whose allocation arithmetic
-fits the existing size types.
+fits the existing size types. The two generic allocators `malloc1d_generic`
+and `calloc1d_generic`, which take an element size in bytes, are also
+outside this check: `check_allocators.c` does not call them.
 
 ## Run
+
+Assume Cocoa has been compiled, the Cocoa Conda environment is active
+(`conda activate cocoa`), and the working directory is `cocoa/Cocoa`.
 
 **Step :one:**: Activate the Cocoa environment and enter the core repository.
 
@@ -73,8 +78,11 @@ Full data-vector and covariance comparisons belong to their project checks.
 ## Recorded results
 
 The [saved validation record](validation_20261119.json) contains five
-successful runs in each of the strict, UBSan and ASan modes. Positive
-layouts match the preceding implementation, and the candidate's empty and
-positive cases give identical output at one and six OpenMP workers.
-The record identifies the source, compiler commands, executables and output
-hashes; it does not extend the checks to negative or overflowing counts.
+successful runs in each of the strict, UBSan and ASan modes. In the
+recorded runs, positive layouts match the reference implementation, and
+the candidate's empty and positive cases give identical output at one and
+six OpenMP workers. The record pins the exact `basics.c`, driver sources,
+compiler commands, executables and outputs it tested by SHA-256; compare
+those hashes with the current files before quoting its results for a
+changed tree. It does not extend the checks to negative or overflowing
+counts.

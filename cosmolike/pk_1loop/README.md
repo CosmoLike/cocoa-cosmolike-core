@@ -26,7 +26,7 @@ along the line of sight. Its measured redshift difference includes both
 cosmic expansion and the galaxies' peculiar velocities. A redshift survey
 therefore measures an anisotropic power spectrum $`P^s_g(k,\mu)`$, where
 $`k`$ is the Fourier wavenumber and $`\mu`$ is the cosine of its angle to the
-line of sight. On large scales, coherent velocities enhance the power
+line of sight. On large scales, coherent velocities increase the power
 along the line of sight by the Kaiser factor $`(b_1+f\mu^2)^2`$ relative
 to the linear matter power. Here $`b_1`$ is the linear tracer bias and
 $`f`$ is the linear growth rate.
@@ -43,6 +43,8 @@ model of **velocileptors** to native CosmoLike.
 [Upstream EPT examples](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/notebooks/EPT%20Examples.ipynb) ·
 [Native moment definitions](pt_rept.h) · [Redshift-space projection](multipoles_pk.h)
 
+**Table 1.** The four calculation stages and the physical output of each.
+
 | Stage | Physical output |
 |---|---|
 | Prepare the cold density and velocity spectra | Full and smooth power, scale-dependent growth and tracer normalizations |
@@ -57,8 +59,9 @@ and baryons. Adding one-loop corrections to a nonlinear provider spectrum
 would count nonlinear evolution twice. The native interface reads the
 shared density table with `p_lin_cb` and takes the positive linear
 velocity-divergence auto power $`P_{\theta\theta,\rm cb}`$ at each tracer
-redshift. In the growing-mode convention $`\theta=-\nabla\!\cdot
-\boldsymbol v/(aH)`$ and the scale-dependent growth used by REPT is
+redshift. In the growing-mode convention
+$`\theta=-\nabla\!\cdot\boldsymbol v/(aH)`$, and the scale-dependent
+growth used by REPT is
 
 ```math
  f(k,z)=\sqrt{P_{\theta\theta,\rm cb}(k,z)/P_{\rm cb}(k,z)}.
@@ -128,6 +131,8 @@ theory (EPT) and moment calculation in **velocileptors**. It evaluates both
 the full and smooth anchor inputs. [Native moment calculation](pt_rept.c) ·
 [velocileptors EPT implementation](https://github.com/sfschen/velocileptors/tree/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/EPT)
 
+**Table 2.** The 31 moment rows of the anchor tables, in C row order.
+
 | C rows, counting from zero | Contents |
 |---|---|
 | 0–6 | Density, with seven Eulerian bias combinations |
@@ -161,7 +166,7 @@ P_{\rm loop}(k,\mu)={}&P_\delta-u\mu^2 V
 ```
 
 The symbols follow the density, velocity, dispersion, third and fourth
-moment groups in the table. Their powers of $`k`$ convert the velocity
+moment groups in Table 2. Their powers of $`k`$ convert the velocity
 moments into power-spectrum units. Each group is evolved and resummed
 as described below. [Native angular coefficients](multipoles_pk.c) ·
 [Chen, Vlah & White on one-loop velocity statistics](https://doi.org/10.1088/1475-7516/2020/07/062)
@@ -169,7 +174,7 @@ as described below. [Native angular coefficients](multipoles_pk.c) ·
 ## How do redshift evolution and BAO damping work? <a name="resummation"></a>
 
 The first tracer redshift supplied to the interface is the anchor $`z_*`$.
-The DR1 prescription defines $`D^2(z)=P_{\rm cb}(k_*,z)/P_{\rm cb}(k_*,z_*)`$
+The DR1 (DESI Data Release 1) prescription defines $`D^2(z)=P_{\rm cb}(k_*,z)/P_{\rm cb}(k_*,z_*)`$
 at $`k_*=1\,h/\mathrm{Mpc}`$. Each anchor one-loop moment scales as $`D^4`$
 and the displacement variance scales as $`D^2`$. The linear full and smooth
 powers already refer to the target redshift. This factorization uses a
@@ -248,6 +253,8 @@ and the cubic combination ($`b_3`$) in the velocileptors convention. Their
 normalizations belong to this basis. [Coefficient order](multipoles_pk.h) ·
 [Reference Eulerian bias conversion](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/EPT/ept_fftw.py)
 
+**Table 3.** The 19 coefficient columns of the projected basis.
+
 | Columns, counting from zero | Coefficients, in order |
 |---|---|
 | 0–5 | $`1,b_1,b_1^2,b_2,b_1 b_2,b_2^2`$ |
@@ -281,10 +288,10 @@ physical counterterms; the angular power uses the scale-dependent $`f(k,z)`$.
 $`a_2=\alpha_{2p}`$, the four raw counterterm weights are
 $`(b_1^2a_0,\ b_1 f_8(a_0+a_2),\ f_8^2a_2,\ 0)`$. Thus the raw
 $`\mu^4`$ counterterm can be nonzero with only two sampled amplitudes.
-The stochastic weights are $`(P_{\rm shot}\,s_{0p},\
-P_{\rm shot}f_{\rm sat}\sigma_v^2 s_{2p},\ 0)`$, with shot noise,
-satellite fraction and velocity-dispersion scale from the tracer
-prescription. The raw counterterm coefficients have length-squared units.
+The stochastic weights are
+$`(P_{\rm shot}\,s_{0p},\ P_{\rm shot}f_{\rm sat}\sigma_v^2 s_{2p},\ 0)`$,
+with shot noise, satellite fraction and velocity-dispersion scale from
+the tracer prescription. The raw counterterm coefficients have length-squared units.
 The stochastic coefficients carry power, power times length squared,
 and power times length to the fourth, respectively.
 
@@ -303,8 +310,11 @@ stacked with $`k`$ varying first, then the reconstructed BAO distances are
 appended. The full-shape projection uses AP factors at its effective
 redshift. The BAO entries instead compare $`D_H/r_d`$ and $`D_M/r_d`$ to
 their fiducial values at the reconstruction redshift, where $`D_H=c/H`$
-and $`D_M=(1+z)D_A`$. An isotropic BAO entry uses
-$`(\alpha_\parallel\alpha_\perp^2)^{1/3}`$. The Lyα block supplies two
+and $`D_M=(1+z)D_A`$. Writing $`\alpha_\parallel`$ and $`\alpha_\perp`$
+for the ratios of $`D_H/r_d`$ and $`D_M/r_d`$ to their fiducial values,
+an isotropic BAO entry uses $`(\alpha_\parallel\alpha_\perp^2)^{1/3}`$;
+these ratios are distinct from the full-shape dilations $`q_\parallel`$
+and $`q_\perp`$ above. The Lyα block supplies two
 BAO distances. The released data and their row ordering give 444
 measurements across seven blocks. `data/README.md` ·
 [DESI DR1 full-shape and BAO data](https://data.desi.lbl.gov/doc/releases/dr1/vac/full-shape-bao-clustering/)
@@ -333,6 +343,8 @@ provider, installs the shared spectra, supplies survey inputs and
 registers the Python bindings. A project using this directory can call
 the following interfaces according to the inputs already available.
 
+**Table 4.** The callable entry points: each row names one interface and its inputs and result.
+
 | Entry point | Inputs and result |
 |---|---|
 | [`rept_power_templates_interface`](rept_interface.hpp) | The production theory call. It reads the installed cold density, takes velocity and geometry, and returns the projected basis and the two rms values per tracer. The Armadillo cube is $`(n_k,19,3n_z)`$ with slice $`3i_z+i_\ell`$. |
@@ -360,6 +372,8 @@ combine the current values, so changing setter order applies each factor
 exactly once. The angular rule uses the separate global
 `integration_accuracy` level. [Resolution rules](accuracy_pk.cpp) ·
 `likelihood/full_shape_bao.yaml`
+
+**Table 5.** The local sampling options with their unit and DESI counts.
 
 | Local option | Unit count | DESI sampling count |
 |---|---:|---:|
@@ -439,7 +453,8 @@ takes those products back to wavenumber. [Native transforms](pt_rept.c) ·
 One outer OpenMP team at a time distributes independent full and smooth
 correlations and then transforms the resulting loop terms. Each worker
 executes the same serial FFTW plans on its own aligned real and complex
-buffers. Contiguous grids allow SIMD multiplication by the weights.
+buffers. Contiguous grids allow SIMD multiplication by the weights
+(one processor instruction acting on several adjacent values).
 Conjugating the Fourier product reflects the padded input. For an odd
 logical length, the inverse crop uses the right padding, one sample
 shorter than the left. [FFTW new-array execution contract](https://www.fftw.org/fftw3_doc/New_002darray-Execute-Functions.html) ·
@@ -452,8 +467,9 @@ The endpoint pair, logical count and team size determine whether the
 loop workspace can be reused. Every call refills the cosmology-dependent
 full and smooth rows. The normalization transform owns a second cache
 keyed by its grid count. The multipole projector owns its per-call
-scratch. Armadillo/BLAS run serially for the small algebra operations
-while the native outer loops own their OpenMP teams.
+scratch. Armadillo and the BLAS linear-algebra routines it calls run
+serially for the small algebra operations while the native outer loops
+own their OpenMP teams.
 
 Callers serialize computation, reconfiguration and reset. The Python
 binding retains the interpreter lock while calling the shared workspace.
@@ -477,11 +493,32 @@ serialize access before entering these kernels. [Loop input checks](pt_rept.c) �
 
 ## How can users verify a calculation? <a name="checks"></a>
 
-Run from Bash in the installed `Cocoa/` directory with the Cocoa
-environment active, the DESI interface compiled and the platform thread
-limits set. `tests/README.md`
+Assume Cocoa and the DESI project interface have been compiled, the Cocoa
+Conda environment is active, and the working directory is `cocoa/Cocoa`.
+The project's `tests/README.md` describes each check in detail.
 
-**Step :one:** Run the native tests, including analytic limits, public
+**Step :one:**: Activate Cocoa's project and library paths.
+
+```bash
+source start_cocoa.sh
+```
+
+**Step :two:**: Set the OpenMP thread count for each worker and give BLAS
+one thread.
+
+- Linux
+
+      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+- macOS (arm)
+
+      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+**Step :three:**: Run the native tests, including analytic limits, public
 spectra, original data windows, AP coverage and state changes.
 
 ```bash
@@ -493,7 +530,7 @@ Each comparison answers a different question.
 - **Implementation.** Supplying the same anchor inputs, tracer kinematics
   and matched projection resolution compares native moments and the
   survey calculation with independent velocileptors predictions. A
-  separately frozen public example runs the native CAMB-to-likelihood
+  separately stored public example runs the native CAMB-to-likelihood
   path at the public settings. `tests/frozen/dr1_release_reference.json`
 - **Native numerical accuracy.** Varying grids with fixed provider
   spectra measures $`\delta m^\mathsf T C^{-1}\delta m`$ after the window.

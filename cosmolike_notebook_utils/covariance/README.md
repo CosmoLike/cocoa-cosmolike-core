@@ -18,8 +18,10 @@ requested matrix blocks. The caller supplies its initialized project
 interface; the package never imports a survey's compiled module. Forecast
 assembly does not load likelihood data. The separate comparison reader loads
 a supplied covariance only when requested by the notebook. Each project
-supplies an `EXAMPLE_EVALUATE_COVARIANCE.ipynb` and an
-`EXAMPLE_EVALUATE_COVARIANCE.yaml` for its standalone Python runner.
+that generates covariances with this package supplies an
+`EXAMPLE_EVALUATE_COVARIANCE.ipynb` notebook and, except DES Y6, an
+`EXAMPLE_EVALUATE_COVARIANCE.yaml` for its standalone Python runner;
+the DES Y6 runner reads `covariance/DESY6_6x2ptN_COVARIANCE_FIT.yaml`.
 
 The CLI and notebook share this Python assembly and the same numerical C
 code. CLI runs select `backend=ci.covariance`, the direct production
@@ -42,7 +44,8 @@ fluctuations larger than the survey. See
 [Takada & Hu](https://arxiv.org/abs/1302.6994), and the
 [C implementation and physics guide](../../cosmolike/covariances/README.md).
 
-The whole workflow, from a project's inputs to a saved forecast:
+Figure 1 traces the whole workflow from a project's inputs to a saved
+forecast.
 
 ```mermaid
 flowchart TB
@@ -60,6 +63,9 @@ flowchart TB
   I --> K["CLI archive: compute_covariance.py"]
 ```
 
+**Figure 1.** From adapter inputs through the Gaussian, SSC and cNG
+branches to the saved forecast and its figures.
+
 The two spectrum branches are deliberately distinct. The non-Limber,
 RSD, IA and one-loop bias choices extend the Gaussian spectra and the
 saved Gaussian mean only; SSC and cNG, including the survey-mean
@@ -68,6 +74,8 @@ snapshot ([details below](#gaussian_physics)). Requesting an extended
 Gaussian model therefore does not add matching SSC/cNG physics.
 
 ## Files <a name="files"></a>
+
+**Table 1.** The package's modules and the calculation each one owns.
 
 | File | Calculation and responsibility |
 | --- | --- |
@@ -85,6 +93,7 @@ Gaussian model therefore does not add matching SSC/cNG physics.
 | `transform_cluster.py` | Apply the cluster-lensing localization to both sides of a supplied joint covariance, including every count and two-point cross block. |
 | `sampling.py` | `DenseLogTable`: coarse exact samples → cubic construction of a dense uniform log-k table → linear lookup by arithmetic index. Signed quantities remain signed. |
 | `likelihood.py` | Read a dataset's total covariance and scale-cut mask; select identical entries from computed components and the supplied matrix, retaining original indices. |
+| `precision.py` | Correct an analytic joint precision matrix using independent simulation vectors (the precision-matrix expansion). |
 | `diagnostics.py` | Check symmetry, diagonal variances, raw/correlation eigenvalues and generalized covariance ratios. No clipping or diagonal correction is applied. |
 | `reference/` | Independent NumPy/SciPy/mpmath algorithms for component tests. Production assembly never calls these oracles. |
 | [`../plot_covariances.py`](../plot_covariances.py) | Matplotlib correlation comparisons, component maps/histograms and scale-dependent standard deviations. |
@@ -127,10 +136,10 @@ The component `interface.covariance_*` calls accept `float64` arrays
 (field/band IDs use `int32`). C-order, Fortran-order, sliced and read-only
 inputs keep their original values and layout.
 
-We chose Armadillo to make the Python notebook API easy to develop and use.
-This C++ library provides vectors, matrices and three-dimensional arrays
-(cubes) for thin notebook wrappers. pybind11 exposes their functions to
-Python, and CARMA converts between Armadillo and NumPy arrays.
+The notebook wrappers are thin Armadillo code: that C++ library supplies
+the vectors, matrices and three-dimensional arrays (cubes) they pass
+around. pybind11 exposes their functions to Python, and CARMA converts
+between Armadillo and NumPy arrays.
 
 Returned NumPy arrays have independent storage and may use Fortran order.
 Their axes remain as documented, and the values survive later interface
@@ -219,7 +228,7 @@ by one linear bias per density leg; count cross terms contain SSC only.
 Selected-cluster one-halo cNG corrections and non-SSC count–spectrum
 terms remain outside this forecast. Every output records those omissions.
 For an executable example and its physical choices, use the
-[DES cluster guide](../../../../../projects/des_cluster/covariance/README.md#joint).
+[DES cluster guide](https://github.com/SBU-COSMOLIKE/cocoa_des_cluster/tree/main/covariance#joint).
 The result includes count means and positions, all six two-point families,
 separate components, and the optional Y transformation on every cross block.
 `valid_indices` excludes only its defined last-bin null modes. Numerical
@@ -288,7 +297,7 @@ afterwards; no eigenvalue correction is part of the transformation.
 
 `survey.realspace_covariance` and `survey.fourier_covariance` receive an initialized project interface,
 resolved integration settings, the observable row map and catalog noise.
-It returns separate Gaussian, SSC, cNG and total matrices, the projected
+Each returns separate Gaussian, SSC, cNG and total matrices, the projected
 mean signals and elapsed times by calculation stage. CAMB setup, output
 writing and eigenvalue diagnostics remain outside this function.
 `survey.observable_rows` puts angular bins inside each tomographic row,
@@ -314,7 +323,8 @@ projection. Optional
 per-lens-bin `bias2` and `bias_s2` settings (quadratic and tidal bias,
 default zero) add the Limber one-loop galaxy-bias terms of the core
 C-FAST-PT to the Gaussian spectra and the mean signal only; SSC/cNG keep
-linear bias.
+linear bias. A nonzero `bias_s2` while every `bias2` is zero raises a
+ValueError: set `bias2`, or set `bias_s2` to zero.
 
 SSC uses the isotropic fractional halo response transferred
 to the chosen nonlinear matter power, with galaxy survey-mean subtraction.
@@ -348,7 +358,8 @@ checks and resolution/Fisher comparisons before use for inference.
 ## One accuracy boost <a name="one_accuracy_boost"></a>
 
 Each project stores its integration baseline in `covariance/default.yaml`.
-The notebook reads it through the project's `configuration` function.
+The notebook reads it through the project adapter's `configuration`
+function (for lsst_y1, `lsst_y1_covariance.configuration`).
 `accuracy_boost=1` means that project baseline; small grids used only to test
 program wiring belong in tests. The project README records the numerical
 refinements used to assess its defaults.
@@ -359,6 +370,9 @@ factors 6 and 4 when only `accuracy_boost` changes from 1 to 2. The global
 boost also increases signal/mask cutoffs and divides the response derivative
 step. Physical bins, their Fourier-band endpoints, survey densities and
 CAMB inputs remain fixed.
+
+**Table 2.** The base accuracy controls and the quantity the global
+boost refines in each.
 
 | Base control | Quantity refined by the global boost |
 | --- | --- |
@@ -380,7 +394,7 @@ power refinement; the example notebooks do this for each boost.
 The returned settings retain both `accuracy_parameters` (the base controls)
 and the effective node counts and grids. Internal controls can be varied one
 at a time when diagnosing convergence, for example
-`survey.configuration(accuracy_boost=1, non_gaussian_accuracyboost=3)`.
+`lsst_y1_covariance.configuration(accuracy_boost=1, non_gaussian_accuracyboost=3)`.
 Supported global values are 1, 2, 4 and 8.
 
 Quadrature has its own independent control, `integration_accuracy`.
@@ -411,7 +425,7 @@ require the global rule and reject these two overrides.
 Low-level tests may also use the stored 64-node rule, and the smooth
 low-mass Wynn tail has its own 32-4096 ladder; sizes outside these
 ladders are rejected. Compare, for example,
-`survey.configuration(accuracy_boost=1, integration_accuracy=1)` with the
+`lsst_y1_covariance.configuration(accuracy_boost=1, integration_accuracy=1)` with the
 level-zero baseline to isolate quadrature refinement, and scan
 successive levels until the matrix stabilizes before accepting a
 project default; the ladder above level 4 exists exactly for such
@@ -482,18 +496,23 @@ also returns the raw eigenvalues for inspection. Rescaling neither removes
 negative modes nor adds variance to make a matrix pass.
 
 The notebook computes full G+SSC+cNG forecasts in both spaces.
-Selected-cluster non-Limber corrections and production FoM convergence
-remain separate work.
+Production FoM convergence remains separate work.
+
+The shared `precision.py` module implements sample-covariance corrections
+and the precision-matrix expansion. It consumes arrays supplied by the
+project; it neither loads DES data nor calls a physical model. The DES
+`EXAMPLE_COVARIANCE_PME.ipynb` illustrates the analytic-plus-simulation
+calculation with an explicitly synthetic covariance ensemble.
 
 Selected cluster mass moments are returned by physical name: `density` and
 `biased_density` have shape `[state,selection]`; `J01` and `J11` have shape
 `[state,selection,k]`; `J02`, `J03_KKQ` and `J03_KQQ` have shape
 `[state,selection,kpair]`. The count–matter helper reads `J11` and `J02`
-directly. These named results replace packed `single` and `pair` role axes.
+directly.
 
 ## Gaussian physics in notebooks and YAML <a name="gaussian_physics"></a>
 
-`survey.configuration(gaussian={"nonlimber": True, "ia": "NLA", "A1": 0.6})`
+`lsst_y1_covariance.configuration(gaussian={"nonlimber": True, "ia": "NLA", "A1": 0.6})`
 selects non-Limber gg/gs and a constant per-bin NLA amplitude. The CLI reads
 the same mapping from `covariance.gaussian`. Use `ia: none` to omit IA;
 `ia: TATT` additionally accepts `A2` and `B_TA`. Each amplitude may be a
@@ -502,9 +521,10 @@ lens redshift-space-distortion window to every Gaussian spectrum with a
 lens field; the non-Limber correction then carries the matching exact
 distortion transfer. A mapping that omits `rsd` resolves to `rsd: false`
 when the configuration is built, and the resolved choice is written into
-the saved settings; a stored Gaussian model without an `rsd` entry is
-refused with an error naming the missing key, never read as false. TATT
-requires `rsd: false`, and SSC/cNG never include RSD.
+the saved settings; the galaxy/shear assembly refuses a stored Gaussian
+model without an `rsd` entry with an error naming the missing key, never
+reading it as false. TATT requires `rsd: false`, and SSC/cNG never
+include RSD.
 
 The C kernels own the model calculation. `forecast.py` validates and
 installs the amplitudes; `survey.py` selects Gaussian spectra and passes
@@ -519,25 +539,20 @@ The global boost refines the cutoff and grid together, preserving old
 radial nodes. `integration_accuracy` independently selects GSL rules.
 The low-level `covariance_spectra` exposes the same model for diagnostics.
 
-The joint selected-cluster forecast still requires Limber and zero IA;
-it rejects unsupported Gaussian model requests. Its separate galaxy/shear
-adapter supports the choices described here.
-
-The shared `precision.py` module implements sample-covariance corrections
-and the precision-matrix expansion. It consumes arrays supplied by the
-project; it neither loads DES data nor calls a physical model. The DES
-`EXAMPLE_COVARIANCE_PME.ipynb` illustrates the analytic-plus-simulation
-calculation with an explicitly synthetic covariance ensemble.
+The joint selected-cluster forecast accepts the same mapping with
+`ia: none` only, and its `rsd: true` requires `nonlimber: true`, because
+its Kaiser term enters only through the exact projection; other requests
+raise a ValueError. Unlike the galaxy/shear assembly, it reads a missing
+`rsd` entry as false. Its SSC and cNG stay Limber as well.
 
 ## Survey masks and cluster-count area <a name="survey_geometry"></a>
 
 A survey area specifies how much sky was observed; it does not describe
 holes, disconnected regions or the pairs lost near a boundary. The
-optional inputs below let both `forecast.compute_forecast` and
-`forecast_cluster.compute_forecast` use more of that information. These
-features were adapted from João Rebouças's upstream
-[PR 63](https://github.com/CosmoLike/cocoa-cosmolike-core/pull/63) and
-[PR 64](https://github.com/CosmoLike/cocoa-cosmolike-core/pull/64).
+optional inputs of Table 3 let both `forecast.compute_forecast` and
+`forecast_cluster.compute_forecast` use more of that information.
+
+**Table 3.** Optional survey-geometry inputs and what each one changes.
 
 | Setting | Input and effect |
 |---|---|
@@ -556,9 +571,9 @@ forecast includes the supplied arrays and resolved area.
 
 For a binary mask with solid angle $`\Omega`$, its monopole obeys
 
-$$
+```math
 C_0^W=\frac{\Omega^2}{4\pi}.
-$$
+```
 
 Do not divide the spectrum by this monopole, by area, or by sky fraction.
 The area derived from it must agree with `area_deg2` within 0.1%; that
@@ -573,10 +588,10 @@ The pair factor $`w_W`$ is normalized to the number of pairs expected
 without boundary losses. For angular bin $`[\theta_-,\theta_+]`$, its
 ordered-pair area is
 
-$$
+```math
 A_{\rm pair}=\Omega\,2\pi
 (\cos\theta_- - \cos\theta_+)\,w_W.
-$$
+```
 
 Multiplication by the two catalog densities gives the ordered-pair count.
 No additional factor of two belongs here. A measured factor must use this
@@ -613,9 +628,9 @@ variance by the two-point variance. An area table cannot determine the
 actual cross-spectrum of two footprints. Writing the two auto variances
 as $`V_N`$ and $`V_2`$, this approximation gives the window matrix
 
-$$
+```math
 \begin{pmatrix}V_N&V_2\\V_2&V_2\end{pmatrix}.
-$$
+```
 
 Its determinant is $`V_2(V_N-V_2)`$. If the count variance is smaller,
 the assumed cross term violates the Cauchy bound and the forecast raises

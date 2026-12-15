@@ -20,7 +20,8 @@
 15. [Matter fraction and expansion history](#matter-fraction-and-expansion-history)
 16. [Upstream interpolation comparisons](#upstream-interpolation-comparisons)
 17. [Relation to the ordinary radial kernels](#relation-to-the-ordinary-radial-kernels)
-18. [Why the physical-model file remains](#why-the-physical-model-file-remains)
+18. [What the physical-model file does](#what-the-physical-model-file-does)
+19. [Python and native responsibilities](#python-and-native-responsibilities)
 
 ## What can be calculated? <a name="scope"></a>
 
@@ -43,8 +44,8 @@ measures part of that extra structure.
 The parameter dependence of the three-point function can differ from that
 of the two-point function, which can help separate cosmology from
 uncertain galaxy-shape physics. The gain depends on their shared
-covariance and on the model assumptions; additional array entries alone
-do not establish additional independent information.
+covariance and on the model assumptions; more array entries alone
+do not establish more independent information.
 
 This directory predicts those means and their joint covariance under
 stated estimator assumptions. It sits beside `covariances/` and leaves
@@ -55,8 +56,10 @@ intrinsic-shape parameters. An optional CAMB producer in the companion
 project calculates the power and background tables. The C functions read
 those tables; they do not run a Boltzmann solver.
 
-The following table maps the calculation. The next sections define its
+Table 1 maps the calculation. The next sections define its
 physical quantities before introducing their storage and interfaces.
+
+**Table 1.** The implemented calculations with their inputs and results.
 
 | Implemented calculation | Input | Result |
 |---|---|---|
@@ -85,14 +88,14 @@ builds, survey-file readers, model preparation and Fisher calculations.
 It follows the `lsst_y1` separation of core numerics, project
 registration and tests, and it keeps the full two-point vector next to
 the three-point rows. Predicted means and analytic covariances define a
-forecast; reproducing a published posterior additionally needs that
+forecast; reproducing a published posterior also needs that
 analysis's data, cuts, priors and likelihood choices. No survey accuracy
 or measured speedup follows from the component tests alone.
 
 Readers interested in the observable can follow Sections 2–6 without
 reading the C++ interfaces. To change the implementation, continue
 through the ownership and numerical sections, then read the relevant
-source header from Section 7 and its function comments.
+source header from Table 4 in Section 7 and its function comments.
 [NUMERICS.md](NUMERICS.md) gives the table and integration rules.
 [COVARIANCE.md](COVARIANCE.md) gives the full physical covariance
 construction and its estimator restrictions.
@@ -115,8 +118,10 @@ B_m(k_1,k_2,k_3;z).
 The Dirac delta enforces translation invariance: the three wavevectors
 must close into a triangle. Their lengths $`k_1,k_2,k_3`$ therefore obey
 the triangle inequalities. A larger $`k`$ means a smaller spatial scale.
+
 The theory provider always supplies the full matter bispectrum through
-a [required table](#supplied-bispectrum). The project theory block implements
+a [required table](#supplied-bispectrum). The shared
+[`bihalofit` theory block](../../theory/bihalofit/README.md) implements
 BiHalofit; the C projection library does not contain a second matter fit. A
 separate tree-level result supplies the lowest-order gravitational
 perturbation-theory reference. Both the fit and the tree-level result are
@@ -263,8 +268,10 @@ IA dictionary answer these questions before integration:
 - `intrinsic_legs: 0` to `7`: read bits 0, 1 and 2 as intrinsic shapes
   on the corresponding ordered source legs.
 
-The baseline includes gravity until a placement is chosen. The
-placements map to `intrinsic_legs` values as follows:
+The baseline includes gravity until a placement is chosen. Table 2
+maps the placements to `intrinsic_legs` values.
+
+**Table 2.** The `intrinsic_legs` value of each galaxy placement.
 
 | Placement | GGG | GGI | GIG | IGG | GII | IIG | IGI | III |
 |---|---|---|---|---|---|---|---|---|
@@ -342,7 +349,7 @@ approximation to refine. The minus sign in the definition of $`\mu`$
 also fixes the $`(-1)^L`$ factor in the angular coupling. It cannot be
 changed independently of that coupling.
 
-Shear has two components, conveniently written
+Shear has two components, written
 $`\gamma=\gamma_1+i\gamma_2`$. Rotating the axes by an angle changes
 its phase by twice that angle; this is the meaning of a spin-two field.
 Let $`g_a`$ denote the shear at vertex $`a`$ after rotating it into a
@@ -453,7 +460,7 @@ finite-triangle mean need an estimator comparison before they are used
 together. An aperture radius is a smoothing scale; it is not an angular
 cut on each side of a galaxy triangle.
 
-The project estimator guide (`Cocoa/projects/des_3pcf/ESTIMATOR.md`)
+The [estimator FAQ of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#estimator)
 describes the original side-bin bank, the explicit cuts and the
 representative-side choices. The optional `pixel_window` array holds
 scalar $`W(\ell)`$ values at consecutive integer multipoles from zero.
@@ -462,22 +469,25 @@ Raw projected bispectra and the ordinary $`\xi_\pm`$ remain unsmoothed
 building blocks. A physical model and each prepared grid own independent
 copies, so a grid remains valid after its model is released.
 
-The scalar HEALPix convention of this implementation reads the
-TEMPERATURE column of the pixel-window file at `nside=1024` through
-$`\ell=3071`$, with linear interpolation between integer multipoles and
-zero above. HEALPix is the equal-area pixelization of the sphere used by
-survey maps, and `nside` is its resolution parameter. The third-leg
+The C reader interpolates linearly between those integer multipoles and
+returns zero above the last sample. The DES project fills the array from
+the official HEALPix pixel-window table at `nside=1024` (its TEMPERATURE
+column, through $`\ell=3071`$; the project's
+`data/pixel_window_manifest.yaml` records the file). HEALPix is the
+equal-area pixelization of the sphere used by survey maps, and `nside`
+is its resolution parameter. The third-leg
 window $`W_3`$ enters the angular integral; the windows $`W_1`$ and
 $`W_2`$ apply after prepared-multipole interpolation, so support cannot
 leak across their hard cutoff.
 
 This scalar convention requires comparison with the actual shear
 estimator. The analytic covariance does not apply these pixel factors
-and refuses a pixel-smoothed model; a covariance from elsewhere needs
-its own matching estimator definition. Refining the third-leg cutoff
+and stops the process on a pixel-smoothed model; a covariance from
+elsewhere needs its own matching estimator definition. Refining the third-leg cutoff
 inside the angular integral remains part of a survey-accuracy study.
 
-The two paths share the physical bispectrum and separate at the observable:
+The two paths share the physical bispectrum and separate at the
+observable (Figure 1).
 
 ```mermaid
 flowchart TD
@@ -491,6 +501,9 @@ flowchart TD
   H --> I["Integrate only the measured triangles"]
   I --> J["Finite-triangle aperture statistic"]
 ```
+
+**Figure 1.** The two routes from the physical bispectrum to an aperture
+moment: the full-filter integral and the finite-triangle chain.
 
 ### The finite side–angle–side integral
 
@@ -517,7 +530,7 @@ For each output radius triplet, the prepared weights include this measure,
 the sum with radii two and three exchanged, and the final factor one
 quarter. The radius exchange implements the mirrored-orientation
 convention of the DES Y6 aperture calculation. If $`W`$ denotes
-those complete weights, the C contraction is simply
+those complete weights, the C contraction is
 
 ```math
 \langle M_1M_2M_3\rangle_{\rm grid}
@@ -532,7 +545,8 @@ component. There is no complex conjugation in this multiplication. Do not
 apply another factor one quarter after calling the contraction.
 
 The adapter expects components already in this centroid and
-component-order convention. In Rafael Gomes's Y6 backend, the conversion
+component-order convention. In the DES Y6 backend
+([desy6-3pcf](https://github.com/rchgomes/desy6-3pcf)), the conversion
 from the fastnc output arrays is `-[Gamma0, Gamma1, Gamma3, Gamma2]`.
 The C routine does not perform that conversion or infer the convention
 from the data. The higher-level `TransformPlan.aperture_from_multipoles`
@@ -584,9 +598,11 @@ and products of a power spectrum with a trispectrum. This is a
 bookkeeping of distinct physical correlations, not six alternative
 estimates of the same matrix.
 
-The physical engine returns each of the following six families separately.
-Here $`P`$, $`B`$ and $`T`$ denote power, bispectrum and connected
-trispectrum ingredients after their required projections.
+The physical engine returns each of the six families of Table 3
+separately. Here $`P`$, $`B`$ and $`T`$ denote power, bispectrum and
+connected trispectrum ingredients after their required projections.
+
+**Table 3.** The six covariance families and the blocks each contributes to.
 
 | Family | Physical content | Contributes to |
 |---|---|---|
@@ -837,7 +853,29 @@ independent sample groups. It does not create simulated information or
 make correlated patches independent. Its statistical assumptions and
 finite-sample tests are separate from the C covariance integral.
 
+The project implements fixed-covariance Fisher calculations and
+precision-matrix expansion using the full joint covariance. Their
+physical interpretation still requires numerical refinement, a matched
+estimator and explicit priors. The pinned Y3 inputs are candidates for
+published-analysis comparisons. The Y6 repository provides its pipeline
+but keeps measured vectors, joint covariance and trained networks
+external. A forecast configuration must therefore identify its source
+curves and noise inputs rather than silently borrowing Y3 values.
+
+The [compression FAQ of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#compression)
+explains optional fixed linear statistics and the normalized Percival
+finite-simulation likelihood. Conditional $`\xi`$ compression preserves
+the joint local Gaussian response information while keeping each
+aperture third-moment measurement; $`\xi`$-only compression can lose
+information from the cross-covariance.
+
+Finite-simulation inference requires a raw sample covariance and stated
+Gaussian-mock and independence assumptions. It is a separate statistical
+choice from precision-matrix expansion.
+
 ## Files and the two C++ adapters <a name="files"></a>
+
+**Table 4.** The source files and the responsibility of each.
 
 | File | Responsibility |
 |---|---|
@@ -849,6 +887,7 @@ finite-sample tests are separate from the C covariance integral.
 | [aperture_3pcf.c](aperture_3pcf.c), [header](aperture_3pcf.h) | Finite aperture geometry, contractions and the bin-averaged xi mean |
 | [covariance_3pcf.c](covariance_3pcf.c), [header](covariance_3pcf.h) | Filtered pairs, Gaussian map contractions and response matrices |
 | [covariance_physics_3pcf.c](covariance_physics_3pcf.c), [header](covariance_physics_3pcf.h) | Halo preparation and physical joint covariance, including actual xi-bin spin weights |
+| [threepcf_core_bridge.c](threepcf_core_bridge.c), [header](threepcf_core_bridge.h) | Bridge between the ordinary core's global structs and the three-point physics model: reads the installed cosmology, sources and IA amplitudes, adapts units and layout, and assembles the model input |
 | [threepcf_interface.cpp](threepcf_interface.cpp), [header](threepcf_interface.hpp) | Creates the `production` and `notebook` pybind submodules and registers the aperture and covariance contraction functions in both; the notebook entries copy inputs and delegate to the wrapper |
 | [threepcf_wrapper.cpp](threepcf_wrapper.cpp), [header](threepcf_wrapper.hpp) | Notebook adapter with owned Armadillo arrays |
 | [physics_interface.cpp](physics_interface.cpp), [header](physics_interface.hpp) | Registers the physical model and projection grids in both submodules; production entries borrow contiguous inputs |
@@ -886,6 +925,15 @@ diagnostics when they answer a question about the model; the final
 vector does not require them. Neither interface changes the underlying
 scientific formulas.
 
+Two kinds of refusal exist. Argument checks at the Python adapters raise
+`ValueError`, which a `try/except` can catch. Checks inside the C
+calculation print a fatal message and end the process with `exit(1)`; no
+Python exception is raised, and a Jupyter kernel dies with the process.
+Where this guide says a calculation "stops the process", it is this
+second kind.
+
+**Table 5.** Reading paths through the sources for common tasks.
+
 | Reading task | Follow these stages |
 |---|---|
 | One aperture mean from matter | `physics_3pcf.h` model and projection contracts; `physics_grid_3pcf.c` preparation; direct full-filter contraction or the transform/aperture chain |
@@ -899,6 +947,8 @@ Every angle and aperture radius is in radians. Angular spectra use the
 normalization in the displayed pair integral. The C code reads packed
 row-major arrays: the last index changes fastest. Real and imaginary
 parts are separate arrays, each with the same dimensions.
+
+**Table 6.** Array shapes and the meaning of each index.
 
 | Quantity | Shape | Meaning of indices |
 |---|---|---|
@@ -1082,7 +1132,9 @@ from the previous model behind a new label. The physical model owns
 immutable copies of its input arrays. Editing a caller's original power
 table therefore does not partially alter a live model. Construct a new
 model to use the new table, and keep the old model if an A/B comparison
-still needs it.
+still needs it. Table 7 lists each owner.
+
+**Table 7.** Owners of prepared state and the operation that changes each.
 
 | Owner | Owned definition | Operation that changes it |
 |---|---|---|
@@ -1108,20 +1160,22 @@ The ordinary two-point bridge has a different ownership problem: its
 compiled module has one mutable process-wide state, which a raw notebook
 cell can change without telling the project.
 
-`CoreTwoPoint.spectra()` therefore resets and reinstalls its complete
-shear configuration before loading the new arrays: numerical controls,
-source counts, TATT, nonlinear runmode, photo-z conventions and the
-inactive internal baryon contamination. It also clears internal shifts
-and calibrations, because the project already applies those effects in
-its source preparation and final mean.
+The project likelihood (`des_3pcf.joint_shear`, through
+`_cosmolike_prototype_base.py`) therefore resets that state with
+`initial_setup` and reinstalls its complete shear configuration from the
+YAML keys: numerical controls, source counts, TATT, nonlinear runmode,
+photo-z conventions and the inactive internal baryon contamination. At
+every evaluation it also sets the internal photo-z shifts and shear
+calibrations to zero, because the project applies those effects in its
+own source preparation and final mean.
 
 The reset protects against partly configured raw notebook models as well
-as complete ones. The bridge's adapter controls are immutable, with
-integration levels 0–7 supported explicitly.
+as complete ones.
 
-This restoration reconstructs input splines; the bridge already
-invalidates the ordinary numerical tables on every spectra request.
-Calls that mutate the same ordinary module must stay sequential. A
+This restoration reconstructs input splines; the compiled core
+invalidates its ordinary numerical tables when a new cosmology is
+installed. Calls that mutate the same ordinary module must stay
+sequential. A
 transform plan likewise owns reusable scratch and is not reentrant.
 Neither borrowed input arrays nor OpenMP inside C permits simultaneous
 Python callers to modify those owners.
@@ -1159,7 +1213,7 @@ for these identical-operator state checks. It is generally not the right
 requirement for independent quadratures or different source conventions.
 
 For survey predictions, inspect the full vector rather than a few plotted
-points. With a matched covariance, a useful measure of a numerical change
+points. With a matched covariance, a measure of a numerical change
 is $`\Delta\chi^2=\Delta m^T\mathcal C^{-1}\Delta m`$. This
 weights correlated errors by the measurement's precision. Also compare
 the derivatives and marginalized Fisher errors: cancellation in a
@@ -1193,7 +1247,7 @@ applicable global factor.
 The line-of-sight calculation uses a fixed trapezoidal integral in comoving
 distance. It subdivides its input redshift nodes interval by interval, and
 the physical model evaluates the distance at every new node. The
-subdivision is the next power of two above
+subdivision is the smallest power of two at or above
 `accuracy_boost * integration_accuracy_boost * chi_boost`. Thus all old nodes
 and both limits remain present, including for a nonuniform baseline grid.
 The resolver refuses a subdivision above 1024. A boost of three requests
@@ -1208,13 +1262,16 @@ doubling its resolution twice.
 
 ### Individual stages <a name="accuracy-stages"></a>
 
+**Table 8.** The individual accuracy controls and the global multiplier
+each one obeys.
+
 | Control | Quantity refined | Global factor |
 |---|---|---|
 | `chi_boost` | LOS intervals, with nested old nodes | Both |
 | `kernel_boost` | Source-window redshift grid | Sampling |
 | `source_boost` | Independent uniform source-density grid, when the configuration declares one | Sampling |
 | `fit_z_boost` | Matter-fit redshift anchors | Sampling |
-| `bispectrum_boost` | Four coarse axes of the required supplied absolute bispectrum | Sampling |
+| `bispectrum_boost` | Accepted by the validated dictionary but read by no calculation; the supplied table's upsampling is the `boost` entry of its `baseline` dictionary | Sampling |
 | `feedback_table_boost` | Paired response dense interpolation ratio | Sampling |
 | `feedback_z_boost` | BACCO response redshift intervals | Sampling |
 | `feedback_k_boost` | BACCO response log-wavenumber intervals | Sampling |
@@ -1237,6 +1294,10 @@ doubling its resolution twice.
 | `covariance_mass_boost` | Halo mass quadrature | Integration |
 | `profile_boost` | Halo-profile input radius intervals | Sampling |
 | `profile_upsample_boost` | Halo-profile dense interpolation ratio | Sampling |
+| `variance_mass_boost` | Shared-smoothing top-hat mass sampling ([Shared smoothing controls](#shared-smoothing)) | Sampling |
+| `variance_a_boost` | Shared-smoothing scale-factor tables | Sampling |
+| `variance_radius_boost` | Shared-smoothing Gaussian radii | Sampling |
+| `variance_inverse_boost` | Shared-smoothing inverse Gaussian-variance table | Sampling |
 
 `power_table_boost` changes dense physical-table reads. The supplied
 matter bispectrum is a separate table; `bispectrum_boost` refines its
@@ -1249,14 +1310,16 @@ Coarse covariance-profile samples and their dense interpolation ratio
 also refine different approximations. Test them individually before
 increasing all controls together.
 
-For the [supplied BiHalofit route](../../theory/bihalofit/README.md), the coarse baseline
-intervals grow by `accuracy_boost * bispectrum_boost`. Its explicit
-`physics.bispectrum_table.boost` stays fixed. Doubling the coarse intervals
-on all four axes therefore multiplies the stored table size by roughly
-sixteen, even though the global factor enters each axis only once. The
-49-by-193-by-97-by-33 example stores 30,271,857 double values, about 231 MiB
+For the [supplied BiHalofit route](../../theory/bihalofit/README.md),
+the coarse baseline axes are the theory block's `baseline_nz`,
+`baseline_nk`, `baseline_nu` and `baseline_nv` counts, and its
+`baseline_boost` key sets the `boost` entry of the baseline dictionary,
+the C-side dense upsampling. Doubling the coarse counts
+on all four axes multiplies the stored table size by roughly
+sixteen. The default
+49-by-193-by-97-by-33 table stores 30,271,857 double values, about 231 MiB
 for one table; Python ownership, C ownership and temporary preparation need
-additional memory. Change an individual YAML axis count when isolating that
+additional memory. Change an individual axis count when isolating that
 axis's error. The Python fit's `fit_z_boost` and `power_table_boost` control
 different approximations and remain independent of baseline interpolation.
 
@@ -1265,7 +1328,7 @@ fixed response file has no emulator from which to obtain new input values;
 only its dense interpolation can be refined. For dynamic BACCO, a global
 sampling boost increases all four input counts and the dense multiplier,
 so its memory cost can grow rapidly. Refine one axis at a time. The
-[BACCO notebook](../../../../../projects/des_3pcf/EXAMPLE_FISHER_BACCO.ipynb) distinguishes these sampling
+[BACCO notebook](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/notes/baryonic_feedback/EXAMPLE_FISHER_BACCO.ipynb) distinguishes these sampling
 checks from changes to the physical continuation beyond the trained domain.
 
 Projection settings still expose the individual axis counts (`nr`, `nu`,
@@ -1277,8 +1340,9 @@ choices; a boost does not switch between them.
 
 ### Shared smoothing controls <a name="shared-smoothing"></a>
 
-`physics.variance_source: shared` asks the ordinary CosmoLike smoothing
-engine for the fit's nonlinear radius, effective index and sigma8(z).
+`variance_source: shared`, a key of the `bihalofit` theory block, asks
+the ordinary CosmoLike smoothing
+engine for the fit's nonlinear radius, effective index and $`\sigma_8(z)`$.
 The default `local` retains the reference calculation while the full joint
 mean and Fisher acceptance checks are completed. This selector is separate
 from the matter prescription: the Python theory producer consumes those
@@ -1286,24 +1350,28 @@ copied variance arrays and always supplies the complete B table to C.
 
 The project prepares the `local` fit through the independent Python
 `ReferenceVariance` calculation and passes its owned arrays to the theory producer. Its
-finite log-k integration, radius solve and scalar sigma8 normalization
-retain the old reference convention. The normalization multiplies only
+finite log-k integration, radius solve and scalar $`\sigma_8`$
+normalization retain the reference convention. The normalization multiplies only
 the three-point model's linear power; the ordinary two-point calculation
 receives the original supplied spectrum. The saved metadata records the
 multiplier and all inputs. Neither mode can silently normalize the other's
-spectrum. Native constructors require the complete B table and never fit
+spectrum.
+
+Native constructors require the complete B table and never fit
 it from smoothing arrays. Original-library equation comparisons use the
-Python BiHalofit implementation against frozen pre-removal C and fastnc
-outputs. Projection comparisons use `reference_physics_model`, which now
+Python BiHalofit implementation against stored reference C and fastnc
+outputs. Projection comparisons use `reference_physics_model`, which
 prepares an explicit, small Python B table; its coarse sampling is not a
 survey accuracy result.
 
-`physics.variance_growth: factorized` installs P(k,0)D(z)^2 and retains the
+`variance_growth: factorized`, the second selector of that block,
+installs $`P(k,0)D(z)^2`$ and retains the
 existing three-point effective-growth approximation. `evolving` instead
-requires the complete linear P(k,z) table. With massive neutrinos those are
-different physical choices. The shared route trusts the supplied power
-amplitude; it does not rescale it to a second sigma8 scalar. The metadata
-records that choice and the Boltzmann provider's exact neutrino density.
+requires the complete linear $`P(k,z)`$ table. With massive neutrinos those
+are different physical choices. The shared route trusts the supplied power
+amplitude; it does not rescale it to a second scalar $`\sigma_8`$. The
+metadata records that choice and the Boltzmann provider's exact neutrino
+density.
 
 Four controls refine the shared tables: `variance_mass_boost` for top-hat
 mass sampling, `variance_a_boost` for both scale-factor tables,
@@ -1323,30 +1391,36 @@ The component tests check those ownership rules and compare the C and Python
 fits using the same shared arrays.
 
 The joint NLA and TATT comparisons pass on factorized-growth inputs prepared
-with CAMB AccuracyBoost 2, k_per_logint 50 and 1025 uniform log-k samples.
-At four-times shared sampling, the largest parameter-pair FoM differences
-from the refined independent reference are 0.0541% for NLA and 0.0581% for
+with CAMB `AccuracyBoost: 2`, `k_per_logint: 50` and 1025 uniform log-k
+samples. At four-times shared sampling, the largest parameter-pair FoM
+differences from the refined independent reference stay below 0.055% for
+NLA and 0.059% for
 TATT, including both derivative steps. All two-point stencil rows remain
 bitwise unchanged. NLA refinement from four to eight times sampling changes
-any pair FoM by at most 0.0356%; there is no equivalent full TATT refinement
-run. These are comparisons at specified inputs, not a universal forecast
-accuracy guarantee. The older coarse-input calculation failed the same
-comparison because the legacy scalar normalization changed the spectrum.
-Some marginalized errors still change by about 2.8% under derivative-step
-halving in both NLA methods. Defaults and native compatibility remain
-separate from this acceptance record.
+any pair FoM by at most 0.036%; there is no equivalent full TATT refinement
+run.
+
+These are comparisons at specified inputs, recorded with their saved
+results in the project's `tests/studies/shared_variance_validation.md`,
+not a universal forecast accuracy guarantee. Sensitivity to the
+derivative step itself is a separate question, examined in the project's
+`tests/studies/fisher_accuracy_validation.md`. Defaults and native
+compatibility remain separate from this acceptance record.
 
 For analytic covariance, the shared route supplies halo variances and
 logarithmic mass slopes at the exact requested mass and line-of-sight
-nodes. It preserves the existing M200m density convention, Sheth-Tormen
+nodes. The project covariance driver does not accept this route:
+`covariance/des_3pcf_covariance.py` refuses `variance_source: shared`
+and supports only `local`. It preserves the existing M200m density convention, Sheth-Tormen
 mass function and Duffy concentration parameters. Shared smoothing does
 not replace these physical prescriptions. The saved metadata includes
 separate fit and halo variance records. A declared
 `single_fluid_effective_growth` neutrino approximation requires factorized
 growth; an evolving halo prescription needs its own physical validation.
 
-The optional Cobaya `bihalofit` theory block uses the same `variance_source` and
-`variance_growth` selectors. Its `variance_accuracy` mapping supplies the
+Both selectors are keys of the optional Cobaya `bihalofit` theory block
+(`theory: bihalofit: variance_source`, `variance_growth` in the project's
+example YAMLs). Its `variance_accuracy` mapping supplies the
 shared smoothing controls. The project setup must make the compiled 3PCF
 interface importable when this route is selected. The local Python
 reference does not require that compiled dependency.
@@ -1374,13 +1448,15 @@ dark-matter-only. Native preparation copies uniform axes, upsamples the
 logarithmic ratios with natural cubic splines, and leaves only
 arithmetic-index linear reads inside projection loops. OpenMP workers
 share the independent upsampling lines during that preparation, and the
-prepared tables do not depend on the worker count. The amplitude
+prepared tables do not depend on the worker count.
+
+The amplitude
 participates in the mean and batch identities. The response owner
 cannot be edited after construction, and boundary behavior is an
-explicit choice: refuse out-of-range queries or hold each boundary
-value.
+explicit choice: stop the process on out-of-range queries or hold each
+boundary value.
 
-The project response guide (`Cocoa/projects/des_3pcf/FEEDBACK.md`)
+The [baryonic feedback section of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#feedback)
 defines units, array order, metadata, the executed teaching notebook and
 calibration limits. The covariance does not acquire a feedback response
 from this mean calculation.
@@ -1394,7 +1470,9 @@ cosmology as the power and background arrays passed alongside it. It
 plays a different role from the baryonic feedback ratio of Section 12.
 The feedback table stores the dimensionless ratio
 $`R_B=B_{\rm hydro}/B_{\rm DMO}`$, while the supplied table stores B
-with its units. A short numerical example separates the two: a baseline
+with its units.
+
+A short numerical example separates the two: a baseline
 value of $`10^6(\mathrm{Mpc}/h)^6`$ is a bispectrum, a response of
 $`0.8`$ is a pure number, and applying that response to that baseline
 multiplies them, giving $`8\times10^5(\mathrm{Mpc}/h)^6`$. Supplying B
@@ -1409,14 +1487,15 @@ the background `z` axis. Neither takes `omega_de`, `w0`, `wa`, or `ns`.
 The provider passes `omega_m_z` because the halo covariance needs the
 background matter fraction and the C code cannot infer it from a B
 table. `omega_m` keeps its usual role of setting the lensing and
-intrinsic-alignment amplitudes. The legacy scalar `sigma8` argument remains
+intrinsic-alignment amplitudes. The scalar `sigma8` argument is
 accepted but does not normalize the supplied power.
 
-Every constructor now requires a supplied `baseline` and `omega_m_z`.
-The ordinary `PhysicsModel` spelling retains legacy scalar and variance
-keywords for migration, but those fields cannot activate a local fit or
+Every constructor requires a supplied `baseline` and `omega_m_z`.
+The ordinary `PhysicsModel` spelling also accepts scalar and `variance`
+keywords, but those fields cannot activate a local fit or
 renormalize power. Prefer `PhysicsModelWithBispectrum`, which makes the
-required physical inputs explicit. Missing B raises an error.
+required physical inputs explicit. A missing `baseline` raises
+`ValueError`.
 
 The shared core still provides smoothing snapshots for the theory block
 and halo covariance. Nonlinear radius, effective slope and rms amplitude
@@ -1434,7 +1513,9 @@ $`v=(c-b)/a`$. Each axis must be uniform and carry at least four nodes,
 and `logk` and `logu` are natural logarithms. `log_bispectrum` holds the
 logarithm of the positive numerical value of B in
 $`(\mathrm{Mpc}/h)^6`$, flattened from the shape `[nz,nk,nu,nv]` with
-`v` varying fastest. Because the table stores a logarithm, it can only
+`v` varying fastest.
+
+Because the table stores a logarithm, it can only
 represent a strictly positive B. A model whose bispectrum reaches zero
 or turns negative cannot be forced into the table by taking an absolute
 value or clipping; the provider must choose a representation that
@@ -1446,9 +1527,9 @@ splines, and leaves only uniform arithmetic-index linear reads inside
 the repeated integrals. The `boost` entry sets how much denser that
 prepared table is than the input; it refines the reading of the cubic
 curve and cannot recover a feature the input sampling missed. The
-`clamp` entry chooses the boundary behavior: `clamp=0` makes the code
-reject any query outside the table, while `clamp=1` holds each boundary
-value. Holding the boundary is a continuation assumption about B outside
+`clamp` entry chooses the boundary behavior: with `clamp=0` the C read
+stops the process on any query outside the table, while `clamp=1` holds
+each boundary value. Holding the boundary is a continuation assumption about B outside
 the declared domain, so it needs its own accuracy check.
 
 The supplied B feeds the projected NLA baseline and the covariance terms
@@ -1456,7 +1537,7 @@ that contain B. The tree-level diagnostic components keep their own
 rules. Component 1 is still calculated from the linear power spectrum.
 Components 2 and 3 ask for the internal fit's separate one-halo and
 three-halo pieces, which a general supplied full B does not determine,
-so the code refuses those two requests. The perturbative
+so the C calculation stops the process on those two requests. The perturbative
 IA residuals and the covariance's independent halo integrals keep their
 existing prescriptions. One responsibility stays with the caller: a
 supplied table that already contains a baryonic feedback effect must not
@@ -1469,7 +1550,9 @@ every table value, the background fraction, the sizes and the
 preparation controls. For the supplied baseline that comparison is
 byte-for-byte on the arrays, so even a signed zero counts as a change;
 the older bridge setters compare exact numerical values without a
-tolerance. A repeated call with identical input reuses the model, a call
+tolerance.
+
+A repeated call with identical input reuses the model, a call
 with changed input constructs another model, and an older Python owner
 keeps its own arrays either way. Passing `None` clears only the supplied
 baseline, while resetting the core also clears the stored override.
@@ -1493,8 +1576,8 @@ these calls must run sequentially within one process. Retaining an older
 immutable owner does not make concurrent entry safe, and neither does
 the fact that the internal OpenMP workers run in parallel.
 
-The [Python producer guide](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/BIHALOFIT_PYTHON.md)
-(`Cocoa/projects/des_3pcf/BIHALOFIT_PYTHON.md`) explains the optional
+The [BiHalofit producer guide](../../theory/bihalofit/README.md)
+explains the optional
 BiHalofit producer. It separates three different questions: whether the
 producer agrees with the equations, how interpolation refinement
 behaves, and how much the final observable changes once the covariance
@@ -1524,8 +1607,11 @@ Special thanks go to:
   for the two-dimensional FFTLog work credited by the original transforms.
 
 Users of this implementation must give appropriate credit to the
-original software and scientific papers. Cite the works below alongside
-Cocoa/CosmoLike and the other methods used in the calculation.
+original software and scientific papers. Cite the works of Table 9
+alongside Cocoa/CosmoLike and the other methods used in the calculation.
+
+**Table 9.** The original scientific works and the contribution each
+provides here.
 
 | Original scientific work | Contribution used here |
 |---|---|
@@ -1546,29 +1632,7 @@ Every comparison with these works must keep their source conventions,
 estimators and publication assumptions identifiable. Source attribution
 does not replace the license notices.
 
-The project implements fixed-covariance Fisher calculations and
-precision-matrix expansion using the full joint covariance. Their
-physical interpretation still requires numerical refinement, a matched
-estimator and explicit priors. The pinned Y3 inputs are candidates for
-published-analysis comparisons. The Y6 repository provides its pipeline
-but keeps measured vectors, joint covariance and trained networks
-external. A forecast configuration must therefore identify its source
-curves and noise inputs rather than silently borrowing Y3 values.
-
-The project's compression guide
-(`Cocoa/projects/des_3pcf/COMPRESSION.md`) explains optional fixed
-linear statistics and the normalized Percival finite-simulation
-likelihood. Conditional $`\xi`$ compression preserves the joint local
-Gaussian response information while keeping each aperture third-moment
-measurement; $`\xi`$-only compression can lose information from the
-cross-covariance.
-
-Finite-simulation inference requires a raw sample covariance and stated
-Gaussian-mock and independence assumptions. It is a separate statistical
-choice from precision-matrix expansion.
-
-
-## Matter fraction and expansion history
+## Matter fraction and expansion history <a name="matter-fraction-and-expansion-history"></a>
 
 The theory block uses the redshift-dependent matter fraction in BiHalofit's
 coefficient `d_n`. C uses the supplied fraction for the halo covariance's
@@ -1576,23 +1640,29 @@ collapse-threshold correction. These are separate from `omega_m` today,
 which sets lensing and intrinsic-alignment prefactors.
 
 For pressureless matter, mass conservation gives
-`Omega_m(z) = Omega_m0 * (1+z)^3 / E(z)^2`, where `E = H(z)/H0`.
-A provider can reconstruct this from its own H(z) table; in the h units
-used here, `E = 2997.92458 * dz_dchi`. Massive neutrinos require their
+$`\Omega_m(z)=\Omega_{m,0}(1+z)^3/E(z)^2`$, where $`E=H(z)/H_0`$.
+A provider can reconstruct this from its own $`H(z)`$ table; in the
+h units used here, $`E=2997.92458\times dz/d\chi`$, where
+$`2997.92458\,\mathrm{Mpc}/h`$ is the Hubble distance $`c/H_0`$ in
+these units and $`dz/d\chi`$ is the supplied redshift derivative in
+$`h/\mathrm{Mpc}`$. Massive neutrinos require their
 actual density evolution. CAMB supplies the sum of its baryon, CDM and
 massive-neutrino fractions. C copies this table without reconstructing a
 second background model.
 
 Install B and its background together with
 `core.set_baseline_bispectrum(baseline, omega_m_z, sigma8)`. Resupply after
-changing cosmology or power. The bridge refuses a missing or stale B;
+changing cosmology or power. The bridge stops the process when B is
+missing or out of date;
 clearing it never selects a fallback fit. Identical resends at unchanged
 state reuse the model. Older model owners retain their copied arrays.
-Direct constructors can use `omega_m_redshift` for an independent fraction
-axis; the bridge uses the installed background z grid.
+The `PhysicsModel` constructors accept `omega_m_redshift` for an
+independent fraction axis; `PhysicsModelWithBispectrum` does not take
+that argument and reads the fraction on the background `z` axis, and the
+bridge uses the installed background z grid.
 
 
-## Upstream interpolation comparisons
+## Upstream interpolation comparisons <a name="upstream-interpolation-comparisons"></a>
 
 `physics_reference_3pcf.c` owns the not-a-knot solver and binary interval search
 used by `source_readers=True`. These functions retain the upstream boundary
@@ -1603,7 +1673,7 @@ physical queries. The comparison code is compiled into the same library, but
 production does not select it. Neither route uses mutable GSL accelerators.
 
 
-## Relation to the ordinary radial kernels
+## Relation to the ordinary radial kernels <a name="relation-to-the-ordinary-radial-kernels"></a>
 
 The three-point and ordinary kernels share their continuum geometry, but use
 different units, finite-grid normalizations, source-shift handling and sampling.
@@ -1612,11 +1682,11 @@ checks required before replacing preparation. Immutable three-point models must
 keep copied weights even if their preparation eventually uses shared routines.
 
 
-## Why the physical-model file remains
+## What the physical-model file does <a name="what-the-physical-model-file-does"></a>
 
 `physics_3pcf.c` reads a supplied matter bispectrum and combines it with
-intrinsic galaxy shapes before integrating along the line of sight. It no
-longer contains BiHalofit or a local variance calculation. It uses the shared
+intrinsic galaxy shapes before integrating along the line of sight. It
+contains neither BiHalofit nor a local variance calculation. It uses the shared
 natural-cubic solver, piecewise-uniform indexing, allocation and quadrature
 from `basics.c`; scalar linear interpolation uses `LERP` from `basics.h`.
 Its table structs retain the copied inputs and their boundary conventions.
@@ -1635,16 +1705,16 @@ The shared Cobaya theory component is `bihalofit`, selected in the YAML
 `matter_bispectrum`, power, background and growth. It does not start either
 theory calculation itself. An alternative theory block may supply the same
 bispectrum arrays without depending on BiHalofit. The direct producer is
-also available to older explicit-table CLI/Fisher studies.
+also available to explicit-table CLI/Fisher studies.
 
 The project extension contains both ordinary shear spectra and three-point
 operations. Its likelihood follows the LSST Y1 initialization and evaluation
 methods. The native joint-data singleton owns the selected data, covariance,
 optional compression, Cholesky factor and normalized score. Inputs live in
-`data/`, generated products in ignored `chains/`, and frozen comparisons in
-`tests/`.
+`data/`, generated products in ignored `chains/`, and stored reference
+comparisons in `tests/`.
 
-## Python and native responsibilities
+## Python and native responsibilities <a name="python-and-native-responsibilities"></a>
 
 There is no separate `cosmolike_3pcf` Python package. Survey readers belong
 in the project's `scripts/`; matter-response formulas belong in `theory/`;
@@ -1671,6 +1741,6 @@ functions selects CAMB or a matter-bispectrum fitting formula.
 
 Its Python-facing fixed quadrature uses GSL's fixed Legendre workspace.
 The ordinary `glfixed` table missed the existing normalization test at
-4096/8192 nodes by roughly 3e-10; the fixed workspace passes the polynomial
+4096/8192 nodes by roughly $`3\times10^{-10}`$; the fixed workspace passes the polynomial
 and oscillatory checks without relaxing their tolerances. Logarithmic
-rules include the dx=x dln(x) Jacobian in their returned weights.
+rules include the $`dx=x\,d\ln x`$ Jacobian in their returned weights.

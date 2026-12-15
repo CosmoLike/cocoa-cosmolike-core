@@ -8,15 +8,16 @@
 6. [Finding the implementation](#files)
 7. [Checking the shared code itself](#core_tests)
 8. [Appendix](#appendix)
-   1. [What does a frozen reference contain?](#snapshot)
-   2. [When should a reference be refreshed?](#refresh)
-   3. [How can a new project use these checks?](#new_project)
-   4. [Where should users look when a check fails?](#debug)
+   1. [FAQ: What does a frozen reference contain?](#snapshot)
+   2. [FAQ: When should a reference be refreshed?](#refresh)
+   3. [FAQ: How can a new project use these checks?](#new_project)
+   4. [FAQ: Where should users look when a check fails?](#debug)
 
 # Running a frozen data-vector check <a name="run"></a>
 
 A frozen check measures whether the currently installed likelihood reproduces
-a saved result when given the same data, parameters and numerical settings.
+a saved result when given the same data, parameters and numerical settings;
+the saved inputs live in each project's `tests/frozen/` folder.
 The example below evaluates LSST Y1 cosmic shear, galaxy–galaxy lensing and
 galaxy clustering together (3×2pt), at one saved cosmology.
 
@@ -97,7 +98,7 @@ directly at that same final configuration.
 
 One return-to-point test evaluates the fiducial, visits nine perturbed
 cosmologies in the same model, then evaluates the fiducial again. A difference
-can expose a stale cache or a parallel calculation that depends on execution
+can expose an out-of-date cache or a parallel calculation that depends on execution
 order. The worker compares the final data-vector entries as well as the
 scalar statistic. Repeating a fiducial without the detour exercises fewer
 state transitions. [Harness and worker checks](harness.py)
@@ -137,8 +138,8 @@ imply close predictions. Checks comparing two physics prescriptions, such
 as two nonlinear matter-power models, can show real modeling differences.
 [Data-vector comparisons in the core guide](../README.md#dv_checks)
 
-Choose the MCMC baseline — the default settings of MCMC, evaluate, Nautilus,
-minimization and profile runs — using **25 focused and 25 broad-prior joint
+Choose the MCMC baseline (the default settings of MCMC, evaluate, Nautilus,
+minimization and profile runs) using **25 focused and 25 broad-prior joint
 cosmology and nuisance draws** for each configuration. Save seeds and
 coordinates, reuse the same points across candidates, and keep known failures
 as separate checks. Compare each candidate with a stable higher-accuracy
@@ -156,7 +157,9 @@ or over the broad points, and whose added cost stays, in CosmoLike time and
 in CAMB time separately, under 10% of the base or under 0.01 s per
 evaluation. The script's record commits each candidate's CosmoLike and CAMB
 times with a hash of its settings: one warm-up, then the mean over ten
-changing points, at the actual OpenMP thread count with one BLAS thread.
+changing points, with one BLAS thread. Timing runs use five OpenMP
+threads, or every usable core of a machine with fewer than five; the
+drivers stop with that instruction when `OMP_NUM_THREADS` differs.
 Re-timing is a separate explicit step outside the reproduction order;
 timings taken during a run are reported and never select. Apply any YAML
 change explicitly.
@@ -171,7 +174,7 @@ MCMC baseline; the user decides whether to request more precision or to
 correct those points in postprocessing. Repeated-call and thread-count
 checks address determinism separately.
 
-In `accuracy_suite`, A0 varies one numerical setting at the frozen
+In `accuracy_suite`, A0 varies one numerical setting at the stored
 fiducial. The all-settings checks use the same probe, nuisance point and
 masked precision with the project's pushed settings. The worker checks
 the captured vector against its own likelihood score, then reports the
@@ -183,7 +186,7 @@ one EuclidEmulator2 (EE2) reference at each cosmology. The distances quantify th
 of changing the physical prescription. [Nonlinear power comparison](../README.md#dv_halofit_ee2)
 
 For the LSST Y1 CFASTPT versus Python FAST-PT comparison, `--high=0`
-selects the frozen numerical settings and `--high=1` selects the comparison's
+selects the stored numerical settings and `--high=1` selects the comparison's
 higher settings. `--mask=frozen` uses the stored scale cuts. The allowed mask
 names come from the project. LSST Y1 also offers `--mask=ones`. These switches
 apply to the comparison checks that read them.
@@ -203,8 +206,19 @@ Use the project's MCMC numerical settings on both sides. Keep the data
 selection, input cosmology, nuisance parameters and nonlinear prescription
 matched. In particular, raising CAMB to Fisher settings on one side changes
 two things at once. Assess emulator support using the project's training
-domain requirements and prior cuts. The shared comparison uses
-$`0.2<\Omega_m<0.475`$ and $`0.89\le n_s\le1.04`$. A narrower
+domain requirements and prior cuts. The shared comparison intersects the
+example priors with the test box of [emulator.py](emulator.py):
+
+    0.2 < Omega_m < 0.475
+    0.89 <= n_s <= 1.04
+    1 < 10^9 A_s <= 3.5
+    H_0 < 85 km/s/Mpc
+    w_0 > -2
+    w_0 + w_a < -0.4
+    Omega_b h^2 < 0.035
+
+It also checks that the example priors carry the EMUL2 support caps
+$`w_0\ge-1.35`$, $`w_0+w_a\le-0.7`$ and $`n_s\le1.0625`$. A narrower
 project prior or training limit further restricts the allowed points.
 
 LSST Y1 stores its joint inputs in `tests/fisher_reference/` for shear
@@ -319,13 +333,13 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [projection_suites.py](projection_suites.py) | Projection, photo-z, non-Limber and scale-cut comparisons. |
 | [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
 | [nonlimber_bias.py](nonlimber_bias.py) | Compare FKEM and SVD clustering with freely varying quadratic galaxy bias. |
-| [redshift.py](redshift.py) | Histogram and Akima redshift reconstructions on matched survey inputs. |
+| [redshift.py](redshift.py) | Histogram and Akima (a local cubic interpolation that limits overshoot) redshift reconstructions on matched survey inputs. |
 | [redshift_cache.py](redshift_cache.py) | Changing redshift tables and checking a restored native state. |
 | [redshift_study.py](redshift_study.py) | Producing and comparing saved redshift study results. |
 | [redshift_figures.py](redshift_figures.py) | Plotting saved reconstructions and per-bin changes. |
 | [covariance.py](covariance.py) | Checking a project's compiled covariance forecast and survey layout. |
 | [covariance_checks.py](covariance_checks.py) | Row permutations, invalid covariance sums and false FoM plateaus. |
-| [covariance_derivatives.py](covariance_derivatives.py) | Fixed CPL derivative inputs for the survey covariance checks. |
+| [covariance_derivatives.py](covariance_derivatives.py) | Fixed CPL (the $`w(a)=w_0+w_a(1-a)`$ dark-energy parametrization) derivative inputs for the survey covariance checks. |
 | [covariance_fom.py](covariance_fom.py) | Covariance sensitivity measured with one fixed set of data-vector derivatives. |
 | [covariance_profiles.py](covariance_profiles.py) | Resolve matched forecast settings, verify CAMB and report advisory accuracy differences. |
 | [covariance_diagnostics.py](covariance_diagnostics.py) | Score paired fixed-truth noise and swap individual covariance components. |
@@ -410,7 +424,7 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_matter_emulator_draws.py](tests/test_matter_emulator_draws.py) | Eligibility of sampled cosmologies and the accuracy settings used to evaluate them. |
 | [test_previous_run.py](tests/test_previous_run.py) | Check earlier runs, changed settings, forced recomputation and damaged files. |
 | [test_w0wa_jobs.py](tests/test_w0wa_jobs.py) | Check MPI assignment, common warm-ups and ordering with one, two and 18 ranks. |
-| [test_reference_store.py](tests/test_reference_store.py) | When a stored reference is reused or computed again: each key part, the one-row check of other sources, Git LFS pointers, changed numbers and atomic writes. |
+| [test_reference_store.py](tests/test_reference_store.py) | When a stored reference is reused or computed again: each key part, the one-row check of other sources, Git LFS (large-file storage) pointers, changed numbers and atomic writes. |
 | [test_interpreter_guard.py](tests/test_interpreter_guard.py) | No test driver or script launches the Conda interpreter (`$CONDA_PREFIX/bin/python`) instead of the `.local` virtual environment's `python`. |
 | [test_threads.py](tests/test_threads.py) | Thread settings in fresh Python processes and serial access to independent utilities. |
 | [test_accuracy_diagnostic_mpi.py](tests/test_accuracy_diagnostic_mpi.py) | Complete timing records and collective root failures without model builds. |
@@ -489,7 +503,7 @@ Keep the inputs and build hashes together when comparing numerical runs.
 
 # Appendix <a name="appendix"></a>
 
-## What does a frozen reference contain? <a name="snapshot"></a>
+## FAQ: What does a frozen reference contain? <a name="snapshot"></a>
 
 For projects using the shared freeze tool, `tests/frozen/` contains the
 survey inputs needed for these checks. A copy of the source evaluate YAML
@@ -510,7 +524,7 @@ one. Python bytecode and operating-system metadata are excluded. A matching
 manifest establishes input identity. The live likelihood calculation then
 tests whether the current implementation still reproduces the reference.
 
-## When should a reference be refreshed? <a name="refresh"></a>
+## FAQ: When should a reference be refreshed? <a name="refresh"></a>
 
 Refresh after an intentional change in the physical inputs or reference
 definition. First review the changed inputs, settings and expected physical
@@ -553,7 +567,7 @@ older archive without the required checksums needs a fresh calculation.
 Pass `--recompute-references` to calculate the references again.
 The new run measures its own times.
 
-## How can a new project use these checks? <a name="new_project"></a>
+## FAQ: How can a new project use these checks? <a name="new_project"></a>
 
 Start with LSST Y1's `tests/cocoa_test_utils.py`, `tests/conftest.py` and
 `tests/data_vector/test_examples.py`. Keep the compiled interface, likelihood
@@ -568,7 +582,7 @@ adding checks that compare two numerical settings. A project with different
 observables can supply its own tests while using the shared comparison and
 reporting code where the predictions have the same meaning.
 
-## Where should users look when a check fails? <a name="debug"></a>
+## FAQ: Where should users look when a check fails? <a name="debug"></a>
 
 **Table 7.** First comparisons after a failure: each row pairs a symptom with the comparison to run first.
 
