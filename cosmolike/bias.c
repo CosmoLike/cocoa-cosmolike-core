@@ -118,7 +118,7 @@ double gbs2(const double z, const int ni)
     }
     case BS2_FROM_B1:
     {
-      ans = -4. / 7. * (gb1(z, ni) - 1.0); // 1405.1447v4.pdf
+      ans = -4. / 7. * (gb1(z, ni) - 1.0); // arXiv:1405.1447
       break;
     }
     default:

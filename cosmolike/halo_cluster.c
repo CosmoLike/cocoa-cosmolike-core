@@ -101,8 +101,9 @@
 //   cluster_p1h_table = P1h on exact ln k nodes from those weights
 //   cluster_nfw_*  = a private copy of halo.c's NFW kernel (nfw_um and its
 //                    f, G table), verified against halo.c's u_nfw_c
-//   cluster_nfw_um4 = that kernel on four mass nodes per SIMDe vector (a
-//                    private copy of halo.c's nfw_um4), bitwise the scalar
+//   cluster_nfw_um4 = that kernel on four mass nodes per SIMDe vector
+//                    (a private copy of nfw_um4, halo_profile.h),
+//                    bitwise the scalar
 //                    kernel on each node
 //   cluster_warmup = builds every lazy cluster table on one thread
 //
@@ -146,7 +147,8 @@
 
 // halo.c's collapse threshold and halo overdensity (its delta_c and Delta
 // macros are private to halo.c). The private copies must hold the same
-// values: nu = delta_c/(sigma D) feeds halo.c's fnu, hb1nu and conc, and
+// values: nu = delta_c/sigma_cb(M, a) feeds halo.c's fnu, hb1nu and
+// conc (no separate growth factor: sigma_cb is evaluated at a), and
 // Delta fixes r_Delta = (3M/(4 pi Delta rho_m))^(1/3) of the NFW profile
 // (checked against u_nfw_c at every P1h refill).
 static const double CLUSTER_DELTA_C    = 1.686;  // linear collapse threshold
@@ -189,8 +191,8 @@ static const double CLUSTER_1H_SKIP = 1.0e-20;
 // ln k at k ~ 1-30 h/Mpc, which the p_gm step does not resolve.
 static const int CLUSTER_K_REFINE = 4;
 
-// NFW f, G table of the private kernel: the halo.c values (NFW_TMIN,
-// NFW_TASY), which the check against u_nfw_c requires.
+// NFW f, G table of the private kernel: the halo_profile.h values
+// (NFW_TMIN, NFW_TASY), which the check against u_nfw_c requires.
 static const double CLUSTER_NFW_TMIN = 1e-10; // reads clamp below
 static const double CLUSTER_NFW_TASY = 50.0;  // asymptotic series above
 
@@ -396,7 +398,7 @@ static inline cluster_tinker_params cluster_tinker_params_fixed(
 
 // Eq. 8 itself, in halo.c's operation order (fnu_core)
 static inline double cluster_tinker_fnu(
-    const double nu,                   // peak height delta_c/(sigma D)
+    const double nu,                   // peak height delta_c/sigma_cb(M, a)
     const cluster_tinker_params* p     // from cluster_tinker_params_fixed
   )
 {
@@ -455,8 +457,10 @@ static void cluster_tinker_check(void)
 //   u m(c) = [g(x) - g(xu)] + 2 g(xu) sin^2(c x/2) + [f(xu) - 1/xu] sin(c x)
 //   x = k r_s,  xu = (1 + c) x,  m(c) = ln(1 + c) - c/(1 + c)
 //
-// halo.c keeps its kernel (nfw_um) and its f, G table static, and its
-// exported u_nfw_c recomputes r_Delta, ln(1 + c) and ln x on every call.
+// halo.c keeps its f, G table static; the kernel readers (nfw_um,
+// halo_profile.h static inline functions) read only such a table, and
+// halo.c's exported u_nfw_c recomputes r_Delta, ln(1 + c) and ln x on
+// every call.
 // The P1h sums call the kernel once per (a node, k node, mass node), so
 // this file holds a copy of the table and of the scalar kernel with the
 // per-node factors hoisted out; cluster_nfw_check verifies the copy
@@ -588,15 +592,17 @@ static inline double cluster_nfw_um(
 
 
 // ============================================================================
-// [SECTION] SIMDe PATH OF THE NFW KERNEL (private copy of halo.c's nfw_um4)
+// [SECTION] SIMDe PATH OF THE NFW KERNEL (private copy of nfw_um4,
+// halo_profile.h)
 // ============================================================================
 //
 // cluster_nfw_um on four mass nodes at once, for the P1h sums of
 // cluster_p1h_table (pass B): cluster_nfw_um4 is cluster_nfw_um with each
 // of its four arguments carrying four nodes, and each lane of its result
-// bitwise the scalar cluster_nfw_um of that node. halo.c keeps its vector
-// kernel (nfw_um4 and its helpers) static, as it keeps the scalar one, so
-// this file holds a copy of them that reads the private table cluster_nfw_.
+// bitwise the scalar cluster_nfw_um of that node. The shared vector
+// kernel (nfw_um4 and its helpers) lives in halo_profile.h, which this
+// file does not include; this file holds its own copy of those
+// kernels, reading the private table cluster_nfw_.
 // The operations are halo.c's, statement for statement; its headers carry
 // the long form of every explanation below.
 //
@@ -850,8 +856,9 @@ static inline __attribute__((always_inline)) v4d cluster_nfw_read4(
 // scalar path.
 //
 // cluster_nfw_um needs sin(c x/2) and sin(c x) per node, about half of
-// the kernel's cost. There is no vector sine here (the rule of halo.c's
-// nfw_sin4): a vector math library would give a different last bit from
+// the kernel's cost. There is no vector sine here (the rule of
+// halo_profile.h's nfw_sin4): a vector math library would give a
+// different last bit from
 // libm, and the vector path must be bitwise cluster_nfw_um. So the four
 // angles are written out of the v4d into a plain double[4], sin is called
 // on each one exactly as the scalar path does, and the four sines are
@@ -1272,7 +1279,7 @@ enum {
   AN_MU,        // <ln lambda|M_q, z_r>
   AN_INV_SIG,   // 1/(sqrt(2) sigma_lnlambda)
   AN_DN_1H,     // dn_q(a) (M_q/rho_m)/m(c)
-  AN_CONC,      // c = conc(M_q, D)
+  AN_CONC,      // c = conc(M_q, a)
   AN_LN1C,      // ln(1 + c)
   AN_RS,        // r_s = r_Delta/c
   AN_LNRS,      // ln r_s
@@ -1499,8 +1506,8 @@ static void cluster_mass_tables(void)
                 cluster.hmf_alpha_mode);
       exit(1);
     }
-    // inside the ln M range of halo.c's sigma2 and dlognudlogm tables,
-    // which clamp outside it
+    // inside the ln M range of the sigma2 and dlognudlogm tables
+    // (built in cosmo3D.c's sigma2_fields_build), which clamp outside it
     if (!(cluster.m[RANGE_MIN] >= limits.halo_m[RANGE_MIN]) ||
         !(cluster.m[RANGE_MAX] <= limits.halo_m[RANGE_MAX]) ||
         !(cluster.m[RANGE_MAX] > cluster.m[RANGE_MIN])) {

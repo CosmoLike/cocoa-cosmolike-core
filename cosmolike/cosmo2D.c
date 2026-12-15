@@ -855,7 +855,8 @@ void limber_fill_interp(
         simde_mm256_fmadd_pd(vt, simde_mm256_sub_pd(v1, v0), v0));
     }
   }
-  for (; l < lmax; l++) { // scalar tail: the last lmax % 4 multipoles
+  for (; l < lmax; l++) { // scalar tail: the last (lmax - lmin) % 4
+                          // multipoles (the vector loop starts at lmin)
     const double r = (ln_ell[l] - a) * inv_dx;
     const int i = (int) floor(r);
     const int ic = i < 0 ? 0 : (i >= n - 1 ? n - 2 : i);
@@ -1993,21 +1994,30 @@ double w_gg_tomo(
     //
     //   Bin-averaging over [theta_min, theta_max]:
     //
-    //     Pl(i,l) = 1/(xmin - xmax) * integral_{xmax}^{xmin} P_l(x) dx
+    //     Pbar(i,l) = 1/(xmin - xmax) * integral_{xmax}^{xmin} P_l(x) dx
     //
     // ANALYTIC BIN INTEGRATION:
     //   The Legendre recurrence relation gives a closed-form antiderivative:
     //
     //     integral P_l(x) dx = [P_{l+1}(x) - P_{l-1}(x)] / (2l+1)
     //
-    //   The bin-averaged kernel is the difference at the two bin edges:
+    //   The averaged polynomial is the difference at the two bin edges:
     //
-    //     Pl(i,l) = [P_{l+1}(xmin) - P_{l+1}(xmax) - P_{l-1}(xmin) + P_{l-1}(xmax)]
-    //               / [(2l+1) * (xmin - xmax)]
+    //     Pbar(i,l) = [ P_{l+1}(xmin) - P_{l+1}(xmax)
+    //                   - P_{l-1}(xmin) + P_{l-1}(xmax) ]
+    //                 / [(2l+1) * (xmin - xmax)]
     //
-    //   The (2l+1) from the antiderivative cancels with the (2l+1)/(4*pi)
-    //   prefactor from the Legendre expansion, leaving just 1/(4*pi) as the
-    //   overall normalization.
+    //   The stored kernel also carries the (2l+1)/(4*pi) prefactor of the
+    //   Legendre expansion, so the header sum w(theta_i) = sum_l Pl(i,l)
+    //   * C_l needs no further factor:
+    //
+    //     Pl(i,l) = (2l+1)/(4*pi) * Pbar(i,l)
+    //             = [ P_{l+1}(xmin) - P_{l+1}(xmax)
+    //                 - P_{l-1}(xmin) + P_{l-1}(xmax) ]
+    //               / [4*pi * (xmin - xmax)]
+    //
+    //   The (2l+1) from the antiderivative cancels against the expansion
+    //   prefactor, leaving just 1/(4*pi) as the overall normalization.
     //
     // NOTATION:
     //   Pmin[i][l] = P_l(xmin[i])       Pmax[i][l] = P_l(xmax[i])
@@ -2282,7 +2292,7 @@ double w_gk_tomo(
     //
     //   Bin-averaging over [theta_min, theta_max]:
     //
-    //     Pl(i,l) = 1/(xmin - xmax) * integral_{xmax}^{xmin} P_l(x) dx
+    //     Pbar(i,l) = 1/(xmin - xmax) * integral_{xmax}^{xmin} P_l(x) dx
     //
     //   with x = cos(theta), so xmin = cos(theta_min), xmax = cos(theta_max)
     //   (set_bin_average's convention: the min/max names track the theta
@@ -2293,14 +2303,23 @@ double w_gk_tomo(
     //
     //     integral P_l(x) dx = [P_{l+1}(x) - P_{l-1}(x)] / (2l+1)
     //
-    //   The bin-averaged kernel is the difference at the two bin edges:
+    //   The averaged polynomial is the difference at the two bin edges:
     //
-    //     Pl(i,l) = [P_{l+1}(xmin) - P_{l+1}(xmax) - P_{l-1}(xmin) + P_{l-1}(xmax)]
-    //               / [(2l+1) * (xmin - xmax)]
+    //     Pbar(i,l) = [ P_{l+1}(xmin) - P_{l+1}(xmax)
+    //                   - P_{l-1}(xmin) + P_{l-1}(xmax) ]
+    //                 / [(2l+1) * (xmin - xmax)]
     //
-    //   The (2l+1) from the antiderivative cancels with the (2l+1)/(4*pi)
-    //   prefactor from the Legendre expansion, leaving just 1/(4*pi) as the
-    //   overall normalization.
+    //   The stored kernel also carries the (2l+1)/(4*pi) prefactor of the
+    //   Legendre expansion, so the header sum w(theta_i) = sum_l Pl(i,l)
+    //   * C_l needs no further factor:
+    //
+    //     Pl(i,l) = (2l+1)/(4*pi) * Pbar(i,l)
+    //             = [ P_{l+1}(xmin) - P_{l+1}(xmax)
+    //                 - P_{l-1}(xmin) + P_{l-1}(xmax) ]
+    //               / [4*pi * (xmin - xmax)]
+    //
+    //   The (2l+1) from the antiderivative cancels against the expansion
+    //   prefactor, leaving just 1/(4*pi) as the overall normalization.
     //
     // NOTATION:
     //   Pmin[i][l] = P_l(xmin[i])       Pmax[i][l] = P_l(xmax[i])
@@ -2677,7 +2696,9 @@ double w_ks_tomo(
 // evaluate them once at all quadrature nodes and pass flat arrays to the
 // vectorized inner loops.
 //
-// Memory layout: data[CN_NPARAMS][npts], contiguous via malloc2d.
+// Memory layout: data[CN_NPARAMS][npts], one malloc2d block (each row
+// is padded to a 64-byte cache-line boundary, so consecutive rows are
+// not strictly back to back).
 // ---------------------------------------------------------------------------
 typedef struct {
   int npts;       // number of Gauss-Legendre quadrature points (= w->n;
@@ -2937,10 +2958,15 @@ static cosmo_nodes create_cosmo_nodes_lens(
 // Pure arithmetic on preloaded scalars for vectorization.
 //
 // Extends NLA with tidal torquing (C2), density weighting (bta) and
-// one-loop IA kernels (tt, ta, ta_dE, mix). The formula expands the product
-//   (WK1 - WS1*IA1) * (WK2 - WS2*IA2) * PK
-// where IA_i includes linear (C1*PK), density-weighted (C1*bta*ta_dE),
-// and quadratic (C2*mix, C2^2*tt) contributions.
+// one-loop IA kernels (tt, ta, ta_dE, mix). The structure is the
+// expanded product
+//   (WK1 - WS1*IA1) * (WK2 - WS2*IA2)
+// with the linear piece IA_i = C1i*PK. In the terms beyond linear
+// order the one-loop spectra stand in the place of PK - they are
+// complete correlators, not factors that multiply PK: C1*bta picks
+// the density-weighted kernels ta_dE and ta, 5*C2 the mixed kernels
+// mixA+mixB and mixEE, and 25*C2*C2 the tidal-tidal kernel tt (the 5
+// and 25 are explained below).
 //
 // Where the factors 5 and 25 come from: Blazek et al. 2019
 // (arXiv:1708.09247) define the tidal-torquing amplitude as
@@ -3343,8 +3369,13 @@ static void C_ss_tomo_limber_work(
   // unless the IA model is TATT.
   // This avoids the IA model switch inside the loop, so the SIMD reduction
   // over quadrature points (p) sees only pure arithmetic - no branches.
-  // The restrict pointers are hoisted before the p-loop to eliminate
-  // gather instructions and enable contiguous AVX2 vector loads.
+  // The row pointers are hoisted before the p-loop, so the p index
+  // walks each row contiguously (vector loads instead of gathers).
+  // restrict adds a separate promise: no store through one pointer
+  // changes data read through another, so the compiler skips
+  // conservative reload checks. On auto spectra (Z1NZ == Z2NZ) some
+  // rows alias; that stays within the C99 restrict rules because the
+  // aliased rows are const and only read.
   //
   // Ell prefactor (1812.05995 eqs 74-79): two spin-2 shear fields, each
   // carrying the curved-sky factor sqrt((l-1)*l*(l+1)*(l+2))/(l+0.5)^2,
@@ -3855,8 +3886,11 @@ void dC_ss_dlnk_tomo_limber_work(
   // term multiplies one of them.
   // This avoids the IA model switch inside the loop, so the SIMD body over
   // the nell contiguous nodes of each f sees only pure arithmetic.
-  // The restrict pointers are hoisted before the inner loops to eliminate
-  // gather instructions and enable contiguous vector loads.
+  // The row pointers are hoisted before the inner loops, so the inner
+  // index walks each row contiguously (vector loads instead of
+  // gathers); restrict separately promises no aliasing between rows
+  // written and rows read, so the compiler skips conservative reload
+  // checks. Rows that may legally alias are const and only read.
   // -----------------------------------------------------------------------
   #pragma omp parallel
   {
@@ -4380,9 +4414,10 @@ void C_ss_tomo_limber_fill(
 // The last term (bk*k^2*PK) is the higher-derivative counterterm that absorbs
 // sensitivity to small-scale modes beyond the perturbative regime.
 //
-// This function returns the one-loop piece only - it does not include the
-// tree-level b1*PK contribution, which is handled separately in the calling
-// NLA/TATT core functions to enforce one-loop consistency (oneloop x linear IA
+// This function returns the one-loop piece only - it does not include
+// the tree-level b1*PK contribution, which is handled separately in the
+// calling TATT core functions (they reduce to NLA when the one-loop IA
+// kernels vanish) to enforce one-loop consistency (oneloop x linear IA
 // only, avoiding two-loop cross terms).
 //
 // Parameters:
@@ -4408,9 +4443,12 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
     const double bs2,  // gbs2(z, nl): tidal (s^2) galaxy bias
     const double b3,   // gb3(z, nl): third-order galaxy bias
     const double bk,   // gbK(z, nl): higher-derivative bias coefficient
-    const double d1d2, // D^4 * P_{delta,delta2}(k): one-loop matter-b2 correlator
-    const double d1s2, // D^4 * P_{delta,s2}(k): one-loop matter-tidal correlator
-    const double d1p3  // D^4 * P_{delta,psi3}(k): one-loop matter-b3 correlator
+    const double d1d2, // P_{delta,delta2}(k): one-loop matter-b2 correlator
+                       // (growth not applied; the g4 factor applies it here)
+    const double d1s2, // P_{delta,s2}(k): one-loop matter-tidal correlator
+                       // (growth not applied, as d1d2)
+    const double d1p3  // P_{delta,psi3}(k): one-loop matter-b3 correlator
+                       // (growth not applied, as d1d2)
   ) // inline necessary for vectorization
 {
    return 0.5*g4*(b2*d1d2 + bs2*d1s2 + b3*d1p3) + (bk * k * k * PK);
@@ -4420,7 +4458,7 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 // TATT galaxy-shear (galaxy-galaxy lensing) Limber integrand core.
 // Pure arithmetic on preloaded scalars for SIMD vectorization.
 //
-// Extends the NLA core with tidal torquing (C2), density weighting
+// Extends the NLA model with tidal torquing (C2), density weighting
 // (BTA) and one-loop IA kernels.
 // The intrinsic alignment field is:
 //   IA = C1*PK + IATATT
@@ -4588,7 +4626,7 @@ double C_gs_tomo_limber_nointerp(
 //     WB[5] = bs2         (tidal galaxy bias, 0 if no oneloop)
 //     WB[6] = b3          (third-order galaxy bias, 0 if no oneloop)
 //     WB[7] = bK          (higher-derivative bias, 0 if no oneloop)
-//     WB[8..9] = unused (allocated to 10 for alignment)
+//     WB[8..9] = unused spare slots (malloc3d pads the rows itself)
 //   WC[5][clustering_nbin][shear_nbin][npts]: source weights and IA amplitudes
 //     WC[0] = W_kappa     (lensing convergence kernel)
 //     WC[1] = W_source    (source galaxy distribution)
@@ -4673,7 +4711,7 @@ static void C_gs_tomo_limber_work(
   const int hod = include_HOD_GX;
   // halo-model IA (include_halo_IA): the source IA leg becomes f_rc C1
   // P_delta f_2h + P_1h,dI (see C_ss_tomo_limber_work); Limber, NLA and
-  // perturbative-bias galaxies only in this version
+  // perturbative-bias galaxies only
   const int halo_ia = include_halo_IA;
   if (1 == halo_ia && (1 == hod || NULL != table_lin)) {
     log_fatal("include_halo_IA: needs include_HOD_GX = 0 and the "
@@ -5047,7 +5085,8 @@ static void C_gs_tomo_limber_work(
   // Main integration loop.
   // Always calls _tatt_core (it reduces to NLA when the TATT kernels
   // KIA[2..5] keep their zero4d initialization, i.e. without TATT).
-  // restrict pointers hoisted for contiguous AVX2 loads.
+  // Row pointers hoisted so loads are contiguous; restrict promises
+  // no aliasing, which removes conservative reload checks.
   //
   // Ell prefactors (1812.05995 eqs 74-79):
   //   ell_prefactor  = l*(l+1)/(l+0.5)^2       (magnification)
@@ -5128,7 +5167,7 @@ static void C_gs_tomo_limber_work(
              2. source leg = WK P - WS (f_rc C1 P f_2h + P_1h,dI)
              3. C_l^gs = sum_p [lens x source + WGAL oneloop (WK - WS f_rc
                 C1)] (dchi/da) ep2 w_p / f_K^2 - the one-loop bias meets
-                the tree-level IA only, as in the NLA core               */
+                the tree-level IA only, as in the NLA case               */
           const double* restrict PKT  = KHI[0][ZLNZ][i];
           const double* restrict P1DI = KHI[1][ZLNZ][i];
           const double* restrict frc  = FRC[ZLNZ];
@@ -5850,9 +5889,11 @@ void C_gs_tomo_limber_fill(
 // ---------------------------------------------------------------------------
 // GG = GALAXY CLUSTERING
 // ---------------------------------------------------------------------------
-// GG opens the four remaining probe families (GG, GK, KS, KK). Unlike SS
-// and GS, these have Npowerspectra = nbin (auto-correlations only for GG,
-// or one index per bin for GK/KS/KK), not nbin*(nbin+1)/2. GG, GK and KS
+// GG opens the four remaining probe families (GG, GK, KS, KK). Their
+// spectrum counts differ from SS (nbin*(nbin+1)/2 bin pairs) and GS
+// (tomo.ggl_Npowerspectra overlapping lens-source pairs): GG keeps
+// auto-correlations only and GK and KS carry one spectrum per bin
+// (Npowerspectra = nbin for each of the three). GG, GK and KS
 // use the same _work batch design as SS and GS (cosmo_nodes, precomputed
 // radial weights and kernels, SIMD-vectorized quadrature); KK uses a
 // scalar GSL quadrature per multipole (a single spectrum, no tomography).
@@ -6075,8 +6116,8 @@ double C_gg_tomo_limber_nointerp(
 // (C_cl_tomo_lowrank) replaces only that DD part and must subtract it
 // with the same nodes, the same mask and the same summation order as the
 // full term, or the four-term combination stops cancelling at high l at
-// machine precision. Every pre-existing caller passes NULL for both DD
-// outputs, which skips every new branch: a bitwise no-op for them.
+// machine precision. A caller that passes NULL for both DD outputs
+// skips every DD branch and gets the plain full-plus-linear fill.
 //
 // Returns:
 //   nothing; the results are written into the non-NULL outputs
@@ -6450,7 +6491,9 @@ static void C_gg_tomo_limber_work(
   }
 
   // -----------------------------------------------------------------------
-  // Main integration loop. restrict pointers hoisted for contiguous loads.
+  // Main integration loop. Row pointers are hoisted so the inner index
+  // walks contiguous rows; restrict promises no aliasing (no reload
+  // checks).
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
   for (int zl=0; zl<nbin; zl++) {
@@ -6789,11 +6832,9 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
 }
 
 // ---------------------------------------------------------------------------
-// The two FKEM outputs of C_gg_tomo_limber_nl_lin_dd_nointerp_ells (the
-// name and signature every pre-existing caller uses): full model and
-// linear term, no DD split. Passing NULL for both DD outputs makes the
-// engine skip every DD branch, so this wrapper is bitwise the function
-// it used to be.
+// The two FKEM outputs of C_gg_tomo_limber_nl_lin_dd_nointerp_ells:
+// full model and linear term, no DD split. This wrapper passes NULL
+// for both DD outputs, so the engine skips every DD branch.
 // ---------------------------------------------------------------------------
 void C_gg_tomo_limber_nl_lin_nointerp_ells(
     const double* ells,      // array of multipole values (length nell)
@@ -7332,7 +7373,9 @@ static void C_gk_tomo_limber_work(
   }
 
   // -----------------------------------------------------------------------
-  // Main integration loop. restrict pointers hoisted for contiguous loads.
+  // Main integration loop. Row pointers are hoisted so the inner index
+  // walks contiguous rows; restrict promises no aliasing (no reload
+  // checks).
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
   for (int zl=0; zl<nbin; zl++) {
@@ -8076,8 +8119,10 @@ static void C_ks_tomo_limber_work(
 
   // -----------------------------------------------------------------------
   // Main integration loop.
-  // The restrict pointers are hoisted before the p-loop to eliminate
-  // gather instructions and enable contiguous AVX2 vector loads.
+  // The row pointers are hoisted before the p-loop, so the p index
+  // walks each row contiguously (vector loads instead of gathers);
+  // restrict separately promises no aliasing between rows written and
+  // rows read, so the compiler skips conservative reload checks.
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i = 0; i < nell; i++) {
@@ -8494,8 +8539,11 @@ void dC_ks_dlnk_tomo_limber_work(
   // after the loop's implicit barrier the same team fills the dC rows and
   // divides each one to dlnC = dC/C while it is still cache-hot. No
   // intermediate dC table exists and no pass re-reads the output.
-  // The restrict pointers are hoisted before the inner loops to eliminate
-  // gather instructions and enable contiguous vector loads.
+  // The row pointers are hoisted before the inner loops, so the inner
+  // index walks each row contiguously (vector loads instead of
+  // gathers); restrict separately promises no aliasing between rows
+  // written and rows read, so the compiler skips conservative reload
+  // checks. Rows that may legally alias are const and only read.
   // -----------------------------------------------------------------------
   #pragma omp parallel
   {
@@ -9562,8 +9610,8 @@ void cfftlog_ells_p2(
   // supported - every row aliased to row 0's table, or every row
   // distinct - so the y[1] == y[0] test decides completely; a
   // partially aliased y would be a caller bug this guard cannot see.
-  // A caller with distinct rows (every pre-existing one) has
-  // y[1] != y[0], takes n_y_rows = SIZE1, and this loop is unchanged.
+  // A caller with distinct rows has y[1] != y[0] and takes
+  // n_y_rows = SIZE1: every row is filled independently.
   const int n_y_rows = (SIZE1 > 1 && y[1] == y[0]) ? 1 : SIZE1;
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<n_y_rows; i++) {
@@ -10073,7 +10121,12 @@ static inline void nl_kaiser_rows(
 //   5. For each block, assemble the integrand:
 //        F = Fy_density + Fy_RSD + bmag * l*(l+1) * Fy_mag / y^2
 //      and integrate:
-//        Cl_fftlog = (2/pi) * dlnk * sum_q[ F^2 * (k*c/H0)^3 * P_lin(k) ]
+//        Cl_fftlog = (2/pi) * dlnk * sum_q[ F^2 * (k*c/H0)^3
+//                                           * P_lin(k, a_piv) / D(a_piv)^2 ]
+//      with a_piv the bin's pivot scale factor (1/(1 + zmean), or 1
+//      when the separable anchor is off): the kernels carry D(a), so
+//      the separable linear spectrum is anchored at a_piv and divided
+//      by D(a_piv)^2.
 //      With a nonzero redshift-space counterterm alpha_2, F^2 gains
 //      alpha_2 k^2 (Fy_density + Fy_RSD) Fy_RSD (has_alpha2_galaxies).
 //      With the nonlinear Kaiser flag on, the sum also gains the loop
@@ -10533,7 +10586,7 @@ static double** C_cl_tomo_core(
         const double tcl = simd_array_sum(vres[i][k], nchi);
         Cl[i][k] = tcl * dlnk * 2. / M_PI + CLnl[i][k] - CLlin[i][k];
       }
-      const int L = kk - 1; // check convergeence
+      const int L = kk - 1; // check convergence
       
       const double denom = CLnl[i][L];
       if (fabs(denom) > 1e-300) {
@@ -10780,7 +10833,8 @@ void C_gg_tomo_ells(
 //   sqrt((l-1) l (l+1) (l+2))/(l + 1/2)^2.
 //
 // ALGORITHM:
-//   1. Radial kernels on a log-spaced chi grid (z = 0.002 to 4, Ntable.NL_Nchi
+//   1. Radial kernels on a log-spaced chi grid (z = 0.002 to
+//      Ntable.NL_zmax, Ntable.NL_Nchi
 //      points). Rows 0..nlens-1 are the lens bins (slots density, RSD,
 //      magnification, as in C_cl_tomo); rows nlens..nlens+nsrc-1 are the
 //      source bins (slot 2 only; slots 0 and 1 stay zero).
@@ -12609,7 +12663,11 @@ void cfftlog_ells_p2_lowrank(
 //
 // Cache invalidation:
 // the static work arrays and the decomposition factor tables rebuild
-// when NULL or when (Ntable.random, nbins, nrank, lmax) change; their
+// when NULL or when (Ntable.random, nbins, nrank, lmax, SIZE1)
+// change; SIZE1 adds two rows per bin when use_nonlinear_kaiser_GG is
+// on, so a flip of that flag also rebuilds. The cross-pair storage
+// keeps its own keys (npairs, Ntable.random, nbins, nchi, lmax), and
+// an auto-only caller never allocates it. The
 // contents, kernels and transforms are recomputed at every call (the
 // caller caches the output instead). Three separate layers: the
 // buffers persist across calls, the physical contents are recomputed
@@ -12637,6 +12695,12 @@ void cfftlog_ells_p2_lowrank(
 //   runs  - the runs, [2*nruns]: run r covers l = runs[2r]..runs[2r+1]-1,
 //           ascending, none longer than the block of 16
 //   nruns - number of runs
+//   npairs - cross pairs to correct (0 = autos only)
+//   pair_i - first bin of each pair [npairs]
+//   pair_j - second bin of each pair [npairs]
+//   Clx    - cross output [npairs][>= lowrank_DD_GG_lmax], or NULL:
+//            the non-Limber correction of each pair (the cross-bin
+//            section below has the contract)
 //
 // Returns:
 //   CLnl, the Limber C_l(P_delta) at the run multipoles, indexed
@@ -13559,9 +13623,11 @@ static double** C_cl_tomo_lowrank_core(
     // combination restores the difference (the cross-pair header,
     // step 5, has the algebra).
     //
-    // The sum over the wavenumber grid plus the pair four-term Limber
-    // combination (the tables of the pair batch above) closes C_l of
-    // the pair, mirroring the auto combination line for line.
+    // The sum over the wavenumber grid and the Limber tables of the
+    // pair batch above close the non-Limber correction of the pair,
+    // not its full C_l: unlike the auto combination, the line below
+    // adds no CLnlx term, so Clx stores Delta C_l = C_l - C_l^limber
+    // and the Fourier splice adds the pair Limber value back later.
     //
     // Deterministic: every (pair, multipole) writes only its own
     // vresx_pool row and Clx entry.
@@ -13667,7 +13733,7 @@ static double** C_cl_tomo_lowrank_core(
 
 // ---------------------------------------------------------------------------
 // The low-rank counterpart of C_cl_tomo: blocks of 16 multipoles up to
-// the path's OWN cap lowrank_DD_GG_lmax (not limits.LMAX_NOLIMBER), the
+// the path's own cap lowrank_DD_GG_lmax (not limits.LMAX_NOLIMBER), the
 // per-bin early exit, and the Limber continuation of converged bins.
 // w_gg_tomo dispatches here when use_lowrank_DD_GG = 1.
 // ---------------------------------------------------------------------------
@@ -13756,9 +13822,11 @@ void C_cl_tomo_lowrank(
 //
 // Why a stash? The pair corrections come out of the same core run as
 // the autos - the transforms are shared, and a second run would
-// double the dominant cost. So the auto fill (C_gg_tomo_lowrank_ells,
-// which the data-vector assembly calls first) leaves the band-center
-// corrections here, and C_gg_cross_tomo_ells consumes them.
+// double the dominant cost. So the Fourier auto fill (the low-rank
+// C_gg_tomo_lowrank_ells or the FKEM C_gg_tomo_fkem_pairs_ells,
+// whichever path is active; the data-vector assembly calls it first)
+// leaves the band-center corrections here, and C_gg_cross_tomo_ells
+// consumes them.
 //
 // The supported sequence is a caller obligation: the auto entry
 // first, then the pair entry, in the same evaluation, with identical
@@ -13936,10 +14004,9 @@ static void C_gg_tomo_lowrank_ells(
 // quadrature node builder, the batched pair Limber integrals, and the
 // Fourier-space entry point the extended data vector calls.
 //
-// Pre-existing code gains only branches taken with a pair list
-// installed (C_gg_tomo_ells dispatches to the FKEM twin of this
-// section): a project that never sets a pair list runs the exact code
-// it always did.
+// Without an installed pair list none of this section runs:
+// C_gg_tomo_ells dispatches to the FKEM twin of this section only
+// when the project sets a pair list.
 //
 // The pair list is data, not a rule: the measured pairs come from
 // redshift proximity (adjacent thin bins, and same-z bins of
@@ -14486,9 +14553,10 @@ void C_gg_kwindow_white_noise_ells(
     // where x = chi at the node and K^2 I_l is the k integral of
     // k^2 j_l(k x_a) j_l(k x_b) up to K. One m iteration evaluates one
     // integer multipole l; the inner pair of loops walks bin i's nodes
-    // against bin j's. The restrict row pointers (order l and its two
-    // neighbors, for both bins) let the innermost loop read the Bessel
-    // tables contiguously.
+    // against bin j's. Hoisting the row pointers (order l and its two
+    // neighbors, for both bins) lets the innermost loop read the
+    // Bessel tables contiguously; restrict promises they do not alias
+    // the output rows, so the compiler skips reload checks.
     for (int m=0; m<nls; m++) {
       const int l = ls[m];
       const double* restrict jla  = Ji[l];
@@ -14887,7 +14955,8 @@ static cosmo_nodes create_cosmo_nodes_lens_pair(
 //    templates, as in the auto. With use_nonlinear_kaiser_GG on they
 //    do carry the Limber limit of the loop velocity rows (the nlk
 //    gate below), again as in the auto. With linear-only galaxies and
-//    that flag off, every output is the pre-one-loop sum bit for bit.
+//    that flag off, every output is exactly the linear-bias sum, with
+//    no extra terms.
 //
 // Computes, for every pair n = (i, j) of the installed list and every
 // multipole in lx,

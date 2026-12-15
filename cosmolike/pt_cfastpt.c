@@ -31,7 +31,7 @@
 // is one divide - no binary search: r = j*ddst/dsrc. Natural cubic
 // coefficients come from spline_coeffs_uniform and are evaluated in Horner
 // form, the same scheme as the n(z) fine-grid upsampling in
-// redshift_spline.c. The VALUE is splined, not its log: several FPT
+// redshift_spline.c. The value itself is splined, not its log: several FPT
 // spectra cross zero. The internal grid stops one internal spacing below
 // k_max, so the few output points past its last node evaluate clamped at
 // that node. That is harmless only while no consumer reads physically
@@ -305,7 +305,7 @@ void get_FPT_bias(void)
       config.nu             = -2.;
       config.c_window_width = 0.65;
       // N_pad and N_extrap are point counts, but what they protect is a
-      // LENGTH in ln k (span = count * dlnk). The FFTLog convolution is
+      // length in ln k (span = count * dlnk). The FFTLog convolution is
       // circular: N_pad zero-pads so the slowly decaying kernel tails do
       // not wrap around and alias into the physical k range, and N_extrap
       // extends P(k) as power laws so the array does not end in a sharp
@@ -334,8 +334,8 @@ void get_FPT_bias(void)
  
     // --- accumulate 13 Fy terms into 5 bias spectra ---
     // parallel over the outputs, like get_FPT_IA's group accumulation:
-    // each thread owns its output row (no reduction needed), and the
-    // per-term parallel regions of the legacy code collapse into one
+    // each thread owns its output row (no reduction needed), and all
+    // terms share one parallel region
     #pragma omp parallel for schedule(static)
     for (int out = 0; out < NOUT; out++) {
       memset(tab_int[out], 0, sizeof(double) * Nk);
@@ -935,7 +935,7 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
 
     // -------------------------------------------------------------------------
-    // Group 0: IA_tt E-mode, remind: {alpha, beta, l1, l2, l}
+    // Group 0: IA_tt E-mode, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_tt_E[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -959,7 +959,7 @@ void get_FPT_IA(void)
     };
 
     // -------------------------------------------------------------------------
-    // Group 1: IA_tt B-mode, remind:  {alpha, beta, l1, l2, l}
+    // Group 1: IA_tt B-mode, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_tt_B[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -982,7 +982,7 @@ void get_FPT_IA(void)
     };
 
     // -------------------------------------------------------------------------
-    // Group 2: IA_ta deltaE1, remind:  {alpha, beta, l1, l2, l}
+    // Group 2: IA_ta deltaE1, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_ta_dE1[][NCOLS] = {
       { 0,  0, 0, 2, 0},
@@ -994,7 +994,7 @@ void get_FPT_IA(void)
     double coeff_ta_dE1[] = {2*(17./21.), 2*(4./21.), 1., 1.};
 
     // -------------------------------------------------------------------------
-    // Group 3: IA_ta 0E0E, remind:  {alpha, beta, l1, l2, l}
+    // Group 3: IA_ta 0E0E, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_ta_0E0E[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -1006,7 +1006,7 @@ void get_FPT_IA(void)
     double coeff_ta_0E0E[] = {29./90., 5./63., 19./18., 19./35.};
 
     // -------------------------------------------------------------------------
-    // Group 4: IA_ta 0B0B, remind:  {alpha, beta, l1, l2, l}
+    // Group 4: IA_ta 0B0B, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_ta_0B0B[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -1019,7 +1019,7 @@ void get_FPT_IA(void)
     double coeff_ta_0B0B[] = {2./45., -44./63., -8./9., -16./35., 2.};
 
     // -------------------------------------------------------------------------
-    // Group 5: IA_mix A, remind:  {alpha, beta, l1, l2, l}
+    // Group 5: IA_mix A, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_mix_A[][NCOLS] = {
       { 0,  0, 0, 0, 0},
@@ -1045,7 +1045,7 @@ void get_FPT_IA(void)
     };
 
     // -------------------------------------------------------------------------
-    // Group 6: IA_mix D_EE, remind:  {alpha, beta, l1, l2, l}
+    // Group 6: IA_mix D_EE, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_mix_DEE[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -1064,7 +1064,7 @@ void get_FPT_IA(void)
     };
 
     // -------------------------------------------------------------------------
-    // Group 7: IA_mix D_BB, remind:  {alpha, beta, l1, l2, l}
+    // Group 7: IA_mix D_BB, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
     int terms_mix_DBB[][NCOLS] = {
       {0, 0, 0, 0, 0},
@@ -1268,7 +1268,7 @@ void get_FPT_IA(void)
       }
       fpt_config.c_window_width = 0.65;
       // N_pad and N_extrap are point counts, but what they protect is a
-      // LENGTH in ln k (span = count * dlnk). The FFTLog convolution is
+      // length in ln k (span = count * dlnk). The FFTLog convolution is
       // circular: N_pad zero-pads so the slowly decaying kernel tails do
       // not wrap around and alias into the physical k range, and N_extrap
       // extends P(k) as power laws so the array does not end in a sharp
@@ -1341,7 +1341,7 @@ void get_FPT_IA(void)
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
-    // Next section is gonna need the following definitions
+    // The next section needs the following definitions
     const double dL = log(k[1] / k[0]);  // log-spacing of k grid
     const long Ncut = floor(3. / dL);     // transition index from exact to asymptotic
   
@@ -1414,7 +1414,8 @@ void get_FPT_IA(void)
                 + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
       }
 
-      // Region 3: r ~ 1, above midpoint (same exact formula, mirrored)
+      // Region 3: r ~ 1, above midpoint (the same exact formula,
+      // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
         double r = exps[i];
         double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
@@ -1516,7 +1517,8 @@ void get_FPT_IA(void)
                 - 29./315.*r2) / 2.;
       }
 
-       // Region 3: r ~ 1, above midpoint (same exact formula, mirrored)
+       // Region 3: r ~ 1, above midpoint (the same exact formula,
+      // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
         double r = exps[i];
         double r2 = r*r, r3 = r2*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4;

@@ -220,8 +220,9 @@ static double halo_wynn_cov(
 // Lazy core tables are warmed before workers read them (stage 2). There
 // is no covariance static cache; grouped scratch is released before
 // return. Writable rows cannot alias inputs or each other. Public reader
-// table precision remains part of the supplied core state and must be
-// included in the eventual covariance accuracy scan.
+// table precision is part of the supplied core state: an accuracy scan
+// of this covariance has to vary it together with the covariance's own
+// controls.
 // ---------------------------------------------------------------------------
 void halo_moments_cov(
     const int na,                  // scale-factor count

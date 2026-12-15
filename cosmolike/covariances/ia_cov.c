@@ -225,7 +225,9 @@ void tatt_spectra_cov(
   //      a source B mode is I alone, since lensing makes no B mode here.
   //   2. At one shell a Limber spectrum adds W_X W_Y P_XY dchi/f_K^2. Lens
   //      and lensing windows respond to delta; the alignment of a source
-  //      enters through its density window n_s and its amplitudes. With
+  //      enters through its density window n_s - shorthand, in the
+  //      formulas below, for the radial window n_s(z) H/H0, the same
+  //      factor the file header writes out - and its amplitudes. With
   //      gi = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7), the delta-I power
   //      beyond NLA is -gi.
   //   3. Corrections beyond NLA at one shell, before dchi/f_K^2:
@@ -300,7 +302,8 @@ void tatt_spectra_cov(
 
         // The second field is always a source here. c12, c22 and b2 are its
         // C1, C2 and b_TA (b2 is not a galaxy bias); n2 is its density
-        // window n_s2; gi2 = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7) is its
+        // window n_s2 (the radial n_s(z) H/H0); gi2 = C1 b_TA
+        // (rows 2+3) - 5 C2 (rows 6+7) is its
         // delta-I power beyond NLA, without the minus sign.
         const double c12 = amplitude[0][source2][node];
         const double c22 = amplitude[1][source2][node];

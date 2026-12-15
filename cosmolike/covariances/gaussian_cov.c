@@ -400,8 +400,9 @@ void gaussian_project_cov(
       // Copy the completed SIMD sums into the valid output rows and
       // columns. Repeated edge inputs contributed only discarded lanes.
       // scalar: covariance[left+row][right+column] = total[row][column]
-      // for every row < nleft and column < nright; the loop bounds below
-      // drop the repeated edge rows and columns.
+      // for every tile offset (row, column) with left + row < nleft and
+      // right + column < nright; the loop bounds below drop the
+      // repeated edge rows and columns.
       for (int row=0;
            row<tile_rows
            && left+row<nleft;
@@ -532,8 +533,10 @@ double annulus_pair_area_cov(
 // pair are one measurement, and the factor two converts the ordered count
 // into the number of distinct pairs, N_unordered = N_ordered/2.
 // For gamma_t only one shear component is measured and only the direct
-// lens-lens/source-source pairing exists, because a lens catalog never
-// shares an ID with a source catalog. For xi_+ or xi_-, the tangential
+// lens-lens/source-source pairing contributes: the exchanged pairing
+// would correlate a position (count) factor with a randomly oriented
+// ellipticity, whose zero mean removes the term - even when the lens
+// and source samples are the same catalog. For xi_+ or xi_-, the tangential
 // and cross components each contribute the same variance: multiply the
 // w expression by two. In xi_+ versus xi_-, these two contributions enter
 // with opposite signs and cancel. Every other mixed pair of estimators

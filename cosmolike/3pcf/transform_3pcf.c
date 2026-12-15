@@ -736,7 +736,7 @@ void transform_natural_3pcf(
     //
     //   Gamma_0^(M): J_(M-3)(ell1*theta1) J_(-M-3)(ell2*theta2)
     //   Gamma_1^(M): J_(M-1)(ell1*theta1) J_(-M-1)(ell2*theta2),
-    //                paired with H_M(ell2,ell1) = H_(-M)(ell1,ell2)
+    //                paired with H_(-M)(ell1,ell2), legs kept in order
     //   Gamma_2^(M): J_(M+1)(ell1*theta1) J_(-M-3)(ell2*theta2)
     //   Gamma_3^(M): J_(M-3)(ell1*theta1) J_(-M+1)(ell2*theta2)
     //
@@ -744,12 +744,15 @@ void transform_natural_3pcf(
     // spin-2 projection phase, which raises the Bessel order of its
     // leg by four: Gamma_2 raises the first-leg order and Gamma_3 the
     // second-leg order relative to Gamma_0. Conjugating vertex 1
-    // instead exchanges the roles of the two legs, so Gamma_1 couples
-    // to H of the exchanged arguments. This loop transforms H_M for
-    // one signed M at a time, so it uses that identity in reverse:
-    // transforming H_M with Gamma_1's orders written at -M (the table
-    // rows below) produces Gamma_1^(-M), which lands in the -M slot
-    // (destination below).
+    // instead flips the sign of the Fourier index: Gamma_1^(M)
+    // couples to H_(-M)(ell1, ell2) with the legs kept in order.
+    // (Writing that as H_M(ell2, ell1) needs the leg-exchange
+    // symmetry b_L(ell1, ell2) = b_L(ell2, ell1), which ordered
+    // tomographic TATT lacks - the file header; the symmetric
+    // transpose shortcut relies on it, this loop does not.) The loop
+    // transforms H_M for one signed M at a time, so it writes
+    // Gamma_1's orders at -M (the table rows below), and the result
+    // lands in the -M slot (destination below).
     const int order1[4] = {mode-3, -mode-1, mode+1, mode-3};
     const int order2[4] = {-mode-3, mode-1, -mode-3, -mode+1};
     const double* completed[4] = {NULL, NULL, NULL, NULL};

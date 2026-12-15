@@ -167,10 +167,6 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
     int sign = (i % 2 ? -1 : 1);
     sum += sign * exp(log_pf + log_term);
   }
-  // log of the Racah sum term (without sign or prefactor):
-  //   log((i+1)!) - log((i-a-b-e)!) - log((i-c-d-e)!) - log((i-a-c-f)!)
-  //              - log((i-b-d-f)!) - log((a+b+c+d-i)!) - log((a+d+e+f-i)!)
-  //              - log((b+c+e+f-i)!)
   return sum;
 }
 
@@ -206,7 +202,8 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 //
 //   - Wigner symbols are evaluated in order of increasing cost, with
 //     early exits when any symbol is zero. w1 (depends only on J1) is
-//     hoisted to the J1 loop, w2 (depends on J1, J2) to the J2 loop.
+//     hoisted to the J1 loop, w2 = w3j(l1, J2, l) (depends on J2, for
+//     the fixed l1 and l) to the J2 loop.
 //
 // INPUT LAYOUT: terms[i] = {alpha, beta, l1, l2, l} (Ncols columns)
 // OUTPUT LAYOUT: out[row] = {alpha, beta, J1, J2, Jk} (same Ncols columns)

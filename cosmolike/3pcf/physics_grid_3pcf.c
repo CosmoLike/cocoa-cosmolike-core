@@ -1077,7 +1077,9 @@ static double* source_legendre_weights(
 // struct declaration of physics_grid_3pcf documents each axis.
 static size_t multipole_grid_index(
   const physics_grid_3pcf* grid, // supplies lmax, nell and npsi
-  const int component, // total=0, NLA baseline=1, residual IA=2
+  const int component, // stored plane: 0 = NLA baseline, 1 = residual
+                       // IA (not the public total=0/baseline=1/
+                       // residual=2 codes; 2 would index out of bounds)
   const int chart, // ordered-leg chart, 0 or 1
   const int order, // Legendre degree L, in [0,lmax]
   const int scale, // ELL node, in [0,nell)
@@ -1357,7 +1359,7 @@ static void prepare_multipole_grid(
 //   rmax, the largest middle side: the longer leg at the widest
 //     magnitude, ELL cos(psi_min), which the closing side can exceed
 //     when mu < 0. The companion 1/sqrt(2) is the equal-leg value and
-//     only acts as a floor, because cos(psi_min) >= cos(pi/4).
+//     is only a floor, because cos(psi_min) >= cos(pi/4).
 //   umin, the smallest smallest/middle ratio, from the two mechanisms
 //     that squeeze a triangle: the mu cap closing an equal-leg pair,
 //     where the ratio is ell3/ell1 = sqrt(2 epmu), and the most
@@ -1571,9 +1573,10 @@ static physics_grid_3pcf* allocate_grid(
     grid->baseline_ratio = calloc1d((int)nbaseline);
   }
   if (has_residual) {
-    // calloc1d zero-fills, and that zero fill matters physically: it
-    // is what lets a pure-NLA grid keep untouched residual planes at
-    // exactly zero.
+    // calloc1d zero-fills the residual table before the residual pass
+    // writes it. (A pure-NLA grid never enters this branch; its
+    // residual multipole planes stay exactly zero because
+    // grid->multipoles is itself calloc1d-zeroed at allocation.)
     grid->residual = calloc1d((int)nresidual);
     if (settings->residual_scaling) {
       grid->log_residual_scale = calloc1d(grid->np);

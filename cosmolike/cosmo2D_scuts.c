@@ -197,8 +197,11 @@ static void legendre_sums_filtered(
 //     -> root-find RF(kk) = alpha, one kk per data point.
 //
 // Observables: Fourier C_ss (EE and BB) and C_ks; real-space xi_pm and
-// w_ks. This file only tabulates RF: the root-find happens downstream
-// of the cosmo2D_scuts_wrapper.cpp exports.
+// w_ks. For these, the file only tabulates RF: the root-find happens
+// downstream of the cosmo2D_scuts_wrapper.cpp exports. A second,
+// independent criterion fills the second half of the file: the
+// UV-fraction scale cut of the gg spectra (arXiv:2603.13031), which
+// computes its kept-bin counts here in C.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -345,7 +348,9 @@ static void limber_krow_blend(
 //
 // One table entry = one Limber node. At fixed l, the Limber relation
 // k = (l + 1/2)/chi makes each k select a single line-of-sight point
-// (k the comoving wavenumber, in h/Mpc; chi the comoving distance):
+// (k the comoving wavenumber in h/Mpc; the chi of this relation is the
+// comoving distance in the matching unit Mpc/h, so the product k chi
+// is dimensionless):
 //
 //   fixed l:  k -> chi = (l + 1/2)/k -> a(chi) -> one evaluation of
 //   the C_ss integrand core at that node
@@ -388,7 +393,8 @@ static void limber_krow_blend(
 // recomputes when any of these change:
 //   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
-// (allocation and grid limits rebuild on Ntable.random alone).
+// (allocation and grid limits rebuild on Ntable.random, or on a change
+// of tomo.shear_Npowerspectra, which also forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -608,7 +614,8 @@ double dC_ss_dlnk_tomo_limber(
 // recomputes when any of these change:
 //   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
-// (allocation and grid limits rebuild on Ntable.random alone).
+// (allocation and grid limits rebuild on Ntable.random, or on a change
+// of tomo.shear_Npowerspectra, which also forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -769,7 +776,9 @@ double dlnC_ss_dlnk_tomo_limber(
 // Cached dC_ks/dlnk (2011.06469 eq 17): interpolates a (ln k, ln l)
 // table filled by dC_ks_dlnk_tomo_limber_work (cosmo2D.c).
 //
-// One table entry = one Limber node, as in the ss case:
+// One table entry = one Limber node, as in the ss case (with k in
+// h/Mpc the chi of this relation is in Mpc/h; the fK below is the same
+// distance expressed in c/H0 units):
 //
 //   fixed l:  k -> chi = (l + 1/2)/k -> a(chi) -> one evaluation of
 //   the C_ks integrand core (W_kappa - W_source*IA_A1)*W_k*P_delta
@@ -807,7 +816,9 @@ double dlnC_ss_dlnk_tomo_limber(
 //   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
 // (the same keys as the C_ks C_ell cache; the CMB beam enters only
-// downstream, in the w_ks projection, so cmb.random is not a key here).
+// downstream, in the w_ks projection, so cmb.random is not a key here.
+// Allocation and grid limits rebuild on Ntable.random, or on a change
+// of redshift.shear_nbin, which also forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -995,8 +1006,10 @@ double dC_ks_dlnk_tomo_limber(
 // recomputes when any of these change:
 //   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
-// (cmb.random is not a key: the CMB beam enters only downstream, in the
-// w_ks projection).
+// (cmb.random is not a key: the CMB beam enters only downstream, in
+// the w_ks projection. Allocation and grid limits rebuild on
+// Ntable.random, or on a change of redshift.shear_nbin, which also
+// forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -1485,7 +1498,7 @@ void RF_C_ks_tomo_limber_work(
 //
 // Pipeline (the same design as the C_ell -> xi_pm real-space pipeline):
 //   1. read dC_ss/dlnk at this k on the cached dC table's own multipole
-//      log-grid — an exact-node read in ln l, so only the ln k direction
+//      log-grid (an exact-node read in ln l), so only the ln k direction
 //      is interpolated;
 //   2. gather those rows onto every integer multipole with the vectorized
 //      linear interpolation of limber_fill_interp;
@@ -1493,7 +1506,7 @@ void RF_C_ks_tomo_limber_work(
 //      restrict pointers and a SIMD reduction, as in xi_pm_tomo);
 //   4. normalize by xi_pm(theta).
 // Steps 1 and 2 combined equal one bilinear (ln k, ln l) read of the
-// 2D table at each integer multipole — same knots, same weights — so
+// 2D table at each integer multipole (same knots, same weights), so
 // splitting the read loses no accuracy and no per-multipole cache is
 // needed.
 //
@@ -1548,7 +1561,8 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
     for (int i=0; i<Ntable.Ntheta; i++)
-    { // Cocoa: dont thread (init of static variables inside set_bin_average)
+    { // Cocoa: do not thread (static variables inside set_bin_average
+      // are initialized on first call)
       bin_avg r = set_bin_average(i, 0);
       xmin[i] = r.xmin;
       xmax[i] = r.xmax;
@@ -1745,7 +1759,8 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
 // recomputes when any of these change:
 //   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
-// (allocation and grid limits rebuild on Ntable.random alone).
+// (allocation and grid limits rebuild on Ntable.random, or on a change
+// of tomo.shear_Npowerspectra, which also forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -1944,18 +1959,18 @@ double dlnxi_dlnk_pm_tomo(
 // Pipeline (the same design as dlnxi_dlnk_pm_tomo_nointerp, with the
 // w_ks projection in place of xi_pm's):
 //   1. read dC_ks/dlnk at this k on the cached dC table's own multipole
-//      log-grid — an exact-node read in ln l, so only the ln k direction
+//      log-grid (an exact-node read in ln l), so only the ln k direction
 //      is interpolated;
 //   2. gather those rows onto every integer multipole with the vectorized
 //      linear interpolation of limber_fill_interp;
-//   3. Legendre-sum against the bin-averaged Pl kernel — the same spin-0
-//      x spin-2 (gamma_t-type) kernel as w_ks_tomo — with each multipole
+//   3. Legendre-sum against the bin-averaged Pl kernel (the same spin-0
+//      x spin-2, gamma_t-type kernel as w_ks_tomo) with each multipole
 //      weighted by the CMB filter cmbf(l) = beam_cmb(l) (times the
 //      HEALPix pixel window when one is loaded), exactly as w_ks_tomo
 //      filters its C_l before summing;
 //   4. normalize by w_ks(theta).
 // Steps 1 and 2 combined equal one bilinear (ln k, ln l) read of the
-// 2D table at each integer multipole — same knots, same weights — so
+// 2D table at each integer multipole (same knots, same weights), so
 // splitting the read loses no accuracy and no per-multipole cache is
 // needed.
 //
@@ -1969,8 +1984,12 @@ double dlnxi_dlnk_pm_tomo(
 // Cache invalidation:
 // Ntable.random (or a tomography-size change)
 // rebuilds the static geometry; cmbf refills on cmb.random or
-// Ntable.random. No cosmology key is needed: the cosmology enters only
-// through the cached dC and w_ks tables read on every call.
+// Ntable.random only. A change of redshift.shear_nbin alone therefore
+// reallocates cmbf without refilling it (the body note below): bump
+// cmb.random or Ntable.random together with the bin count, or cmbf is
+// read with unfilled heap memory. No cosmology key is needed: the
+// cosmology enters only through the cached dC and w_ks tables read on
+// every call.
 //
 // Parameters:
 //   k - wavenumber in (Mpc/h)^-1
@@ -2015,7 +2034,8 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
     for (int i=0; i<Ntable.Ntheta; i++)
-    { // Cocoa: dont thread (init of static variables inside set_bin_average)
+    { // Cocoa: do not thread (static variables inside set_bin_average
+      // are initialized on first call)
       bin_avg r = set_bin_average(i, 0);
       xmin[i] = r.xmin;
       xmax[i] = r.xmax;
@@ -2183,7 +2203,8 @@ double* dlnw_ks_dlnk_tomo_nointerp(
 //   redshift.random_shear, Ntable.random, cmb.random
 // (cmb.random is a key here, unlike the Fourier-space dC tables, because
 // the CMB beam enters the w_ks projection; allocation and grid limits
-// rebuild on Ntable.random alone).
+// rebuild on Ntable.random, or on a change of redshift.shear_nbin,
+// which also forces a refill).
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -3338,8 +3359,10 @@ void gs_scale_cuts_tomo_ells_work(
 //
 // The Fourier entry has no early exit (tol = 0): every bin is computed
 // non-Limber up to the cap. The non-Limber w_gg_tomo instead switches a
-// bin to Limber once |C_l/C_l^limber - 1| < 0.002, so the two full
-// w(theta) differ by that switching step. The cut takes its full w from
+// bin to Limber once |C_l/C_l^limber - 1| < nonlimber_tolerance_gg()
+// (Ntable.NL_tol_gg, 0.002 by default, scaled by the accuracy boost;
+// 0 disables the switch), so the two full w(theta) can differ by that
+// switching step. The cut takes its full w from
 // this driver too, so w, w_IR and w_UV share one sequence.
 //
 // Every path that turns the window on turns it off again right after

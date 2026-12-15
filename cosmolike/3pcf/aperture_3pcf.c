@@ -87,10 +87,13 @@ typedef simde__m128d v2d;
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 // Work in units of the first aperture radius R1. The triangle then has
-// its vertices at 0, at the real number side = d2/R1, and at the
-// complex number other = (d3/R1) exp(i phi). Each vertex sits at a
-// complex offset q_i from the triangle centroid, and the three offsets
-// add to zero because the centroid is their mean.
+// its vertices at x_0 = 0 (the vertex of radius R1), at the complex
+// number x_1 = other = (d3/R1) exp(i phi) (the vertex of radius R2),
+// and at the real number x_2 = side = d2/R1 (the vertex of radius R3).
+// Each vertex carries a complex offset q_i = c - x_i pointing from the
+// vertex to the centroid c = (side + other)/3 (the code's centroid[i]),
+// and the three offsets add to zero because the centroid is the mean
+// of the vertices.
 //
 // The offsets carry the two pieces of the kernel. Their squared
 // lengths |q_i|^2 feed the Gaussian aperture convolution, and these

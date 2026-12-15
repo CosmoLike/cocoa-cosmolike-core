@@ -758,7 +758,7 @@ double tinker_emulator_massfunc(const double m, const double a) // Neff hardcode
 }
 
 double tinker_emulator_B1_emuonly(const double m, const double a, const double *const cosmo) 
-{ // bias rountine 
+{ // bias routine
   double emu_param[6]; // A, a, B, b, C, c, in eq 7 of 1907.13167
   predict_tinker_bias_parameters(cosmo[0], cosmo[1], cosmo[2], cosmo[3], cosmo[4], cosmo[5], 
     cosmo[6], 1.0/a - 1.0, emu_param);

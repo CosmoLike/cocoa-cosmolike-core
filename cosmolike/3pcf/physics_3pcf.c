@@ -207,12 +207,15 @@ struct physics_model_3pcf {
   double* kernel_z;        // uniform kernel-grid redshifts [kernel_nz]
   double* kernel_chi;      // distances at the kernel nodes [kernel_nz]
   double* kernel_growth;   // growth at the kernel nodes [kernel_nz]
-  double* kernel_lens;     // lensing efficiency W_kappa [nbin,kernel_nz]
+  double* kernel_lens;     // W_kappa / [chi (1+z)] [nbin,kernel_nz]
+                           // (the common factor is restored later by
+                           // field_kernel_physics)
   double* kernel_shape; // NLA kernel over chi(1+z) [nbin,kernel_nz]
   double* los_z;        // LOS node redshifts [nlos]
   double* los_chi;      // LOS node comoving distances [nlos]
   double* los_dchi;     // trapezoid integration weights [nlos]
-  double* los_lens;     // W_kappa resampled on LOS nodes [nbin,nlos]
+  double* los_lens;     // kernel_lens resampled on LOS nodes
+                        // [nbin,nlos] (same divided convention)
   double* los_shape;    // NLA kernel resampled on LOS nodes [nbin,nlos]
   physics_power_row* los_power; // [mode,nlos], fixed redshift brackets
 };
@@ -692,11 +695,12 @@ static double trapezoid(
 //
 // Four products come out of this pass, all owned by the model:
 //
-//   1. kernel_lens: the lensing efficiency W_kappa of every source
-//      bin on the uniform kernel redshift grid. W_kappa(chi) is the
+//   1. kernel_lens: the lensing efficiency of every source bin on
+//      the uniform kernel redshift grid, stored without the common
+//      chi (1 + z) factor (next paragraphs): the stored row is the
 //      Poisson prefactor (3/2) Omega_m (H0/c)^2 times the mean of the
 //      source efficiency (chi_s - chi)/chi_s over the bin's
-//      normalized source distribution.
+//      normalized source distribution, i.e. W_kappa / [chi (1 + z)].
 //   2. kernel_shape, plus a source-grid variant: the NLA source
 //      kernel, the normalized source density per unit comoving
 //      distance n(z) dz/dchi, stored divided by chi (1 + z) (next
@@ -1735,7 +1739,7 @@ static void triangle_physics(
 
 
 // ===========================================================================
-// [SECTION] MATTER BISPECTRUM (BIHALOFIT AND BARYONS)
+// [SECTION] MATTER BISPECTRUM (SUPPLIED TABLE, TREE LEVEL AND BARYONS)
 // ===========================================================================
 
 // baryon_physics: the baryonic correction ratio of the matter
@@ -2161,8 +2165,10 @@ static void ia_prepared(
   // EEB,EBE,BEE, where d is density, E and B are the shape modes, and
   // the three letters name legs 1, 2, 3 in order. In ordering c the
   // helicity arguments sit on legs c, c+1, c+2 (mod 3): the single
-  // shape of a 002 term and the lone B of a mixed term sit on leg
-  // c+2, and the single density of a 022 term on leg c. For example
+  // shape of a 002 term sits on leg c+2, the single density of a 022
+  // term on leg c, and the lone B of a mixed term on leg c+2 in the
+  // eb entries (helicities 0,1 on legs c+1, c+2) but on leg c+1 in
+  // the be entries (helicities 1,0). For example
   // single_e = {0, 2, 1} sends c = 0, 1, 2 to ddE, Edd, dEd - the
   // entries whose E sits on leg c+2; the other arrays follow the same
   // placement rule.
@@ -2590,8 +2596,8 @@ double physics_projected_3pcf(
   // sides to k = ell/chi, evaluates the matter bispectrum with its
   // baryon and feedback ratios and the seven all-E residual terms,
   // and contracts them with the node's precomputed weights. The
-  // weights carry all tomography, so one matter fit and one tensor
-  // evaluation per node suffice.
+  // weights carry all tomography, so one matter-bispectrum evaluation
+  // and one tensor evaluation per node suffice.
   for (int node=0; node<count; node++) {
     const double distance = model->los_chi[node];
     const double redshift = model->los_z[node];
@@ -3085,7 +3091,7 @@ void physics_projection_batch_evaluate_3pcf(
 
 
 // ===========================================================================
-// [SECTION] MULTIPOLES, ACCESSORS AND NLA ANGULAR POWER
+// [SECTION] MULTIPOLES, TABLE READERS AND NLA ANGULAR POWER
 // ===========================================================================
 
 // physics_multipoles_3pcf: the Legendre coefficients b_L of the
@@ -3216,7 +3222,8 @@ void physics_multipoles_3pcf(
         //   b_L = sum_node legendre[L][node]*values[node].
         // The vector loop forms two orders at once - lane 0 carries L
         // and lane 1 carries L + 1, both reading the same node
-        // sequence - and the scalar tail below covers an odd lmax.
+        // sequence - and the scalar tail below covers the last order
+        // when lmax is even (lmax + 1 orders, an odd count).
         int order = 0;
         for (; order + 1<=lmax; order += 2) {
           // Both independent L accumulators start at zero.
@@ -3775,7 +3782,7 @@ void physics_aperture_integrate_3pcf(
       closure[offset] = third;
       // The compensation U(0) = 0 removes this isolated degenerate
       // triangle, so the reader never receives a zero closing side;
-      // do not call a three-positive-side fit with one.
+      // the bispectrum readers take three positive sides, never a zero.
       values[offset] = third == 0.0 ? 0.0
         : reader(context, ell[first], ell[second], third)
         *ell[first]*dell[first]*ell[second]*dell[second]*dphi[angle]

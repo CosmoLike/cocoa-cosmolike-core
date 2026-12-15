@@ -201,8 +201,9 @@ void J_abJ1J2Jk(
     }
  
     // -------------------------------------------------------------------------
-    // s_Ntotal = 2*N + 1 is the size of the complex-to-complex FFT used
-    // in the convolution step. The convolution inputs a and b each have
+    // s_Ntotal = next_fft_size(2*N + 1): the complex-to-complex FFT size
+    // of the convolution step, 2*N + 1 rounded up to a product of small
+    // primes. The convolution inputs a and b each have
     // N+1 complex elements (indices 0..N, representing the positive and
     // negative frequency modes plus the zero-padding). The linear (non-
     // circular) convolution of two arrays of length N+1 produces an output
@@ -219,7 +220,7 @@ void J_abJ1J2Jk(
     // don't affect the linear convolution result.
     s_Ntotal = next_fft_size(2*N + 1);
     
-    // c2r size is NOT padded — zero-padding in the frequency domain would
+    // c2r size is never padded: zero-padding in the frequency domain would
     // add spurious high-frequency components and change the reconstruction.
     // 2*N = 10200 = 2^3 × 3 × 5^2 × 17, which FFTW handles reasonably well.
     s_c2r_size = 2*N; 
@@ -241,8 +242,9 @@ void J_abJ1J2Jk(
     // tau_l[l] = 2*pi*l / (dlnx * N) for l = 0, 1, ..., N
     //   The Fourier freq. of the convolution output. They are used as the imaginary
     //   argument to g_m_vals when computing the Gamma-ratio kernel for Jk (the 
-    //   third angular momentum in the recoupling scheme). The output has N+1 modes
-    //   b/c the convolution of 2 length-N sequences produces a longer result.
+    //   third angular momentum in the recoupling scheme). The output has N+1
+    //   kept modes: the linear convolution of two length-(N+1) sequences has
+    //   2*N + 1 entries, of which the h = 0..N half is used downstream.
     // -------------------------------------------------------------------------
     s_eta_len = halfN + 1;
     s_tau_len = N + 1;
@@ -268,9 +270,10 @@ void J_abJ1J2Jk(
     // (no tapering below the cutoff). The sin term makes the transition smooth
     // (continuous first derivative at both ends).
     //
-    // Ncut = halfN * c_window_width determines how many high-frequency modes are
-    // tapered. A typical value c_window_width = 0.65 means the top 65% of freq.
-    // are untouched, and the remaining 35% near Nyquist are smoothly rolled off
+    // Ncut = halfN * c_window_width determines how many high-frequency
+    // modes are tapered. A typical value c_window_width = 0.65 tapers
+    // the 65% of frequencies nearest Nyquist and leaves the bottom 35%
+    // untouched.
     //
     // The weights are applied in reverse order to the FFT output:
     //   out[halfN - i] *= c_win[i]
@@ -286,7 +289,8 @@ void J_abJ1J2Jk(
     // -------------------------------------------------------------------------
     // Cached x_full (padded k grid)
     // The k grid is deterministic from k_min/k_max/N, so x_full never changes.
-    // The per-call work only rebuilds f_unbias (which changing power spectrum fx).
+    // The per-call work only rebuilds f_unbias (which changes with the
+    // power spectrum fx).
     // -------------------------------------------------------------------------
     s_x_full = malloc(sizeof(double) * N);
 
@@ -429,17 +433,17 @@ void J_abJ1J2Jk(
   // ---------------------------------------------------------------------------
   // PRECOMPUTE WINDOWED FFTs FOR UNIQUE ALPHA/BETA VALUES
   //
-  // In the original code, each term i computed two biased arrays:
+  // A per-term computation would bias and forward-FFT two arrays for
+  // every term:
   //   fb1[i] = f_unbias / x^nu1   where nu1 = -2 - alpha[i]
   //   fb2[i] = f_unbias / x^nu2   where nu2 = -2 - beta[i]
-  // then forward-FFT'd each one and applied c_window. This was done
-  // inside the per-term loop, resulting in 2*Nterms forward FFTs.
+  // with c_window applied to each - 2*Nterms forward FFTs in all.
   //
-  // Key insight: fb1 depends only on alpha (not on J1, J2, Jk, or beta),
+  // fb1 depends only on alpha (not on J1, J2, Jk, or beta),
   // and fb2 depends only on beta (not on J1, J2, Jk, or alpha). The J
   // values only enter later when fb is multiplied by the g_m(J) Gamma
   // ratios. So if multiple terms share the same alpha, their fb1 arrays
-  // are identical — we can compute the FFT once and reuse it.
+  // are identical, so one FFT is computed and reused.
   //
   // Procedure:
   //   1. Find unique alpha values → compute FFT(fb) + c_window once each
@@ -652,9 +656,9 @@ void J_abJ1J2Jk(
     //   FFT(conv) = FFT(a) * FFT(b)
     //
     // a contains the windowed FFT of fb1 (biased by alpha) multiplied
-    // by g_m(J1) — the first leg of the FAST-PT two-point integral.
+    // by g_m(J1): the first leg of the FAST-PT two-point integral.
     // b contains the windowed FFT of fb2 (biased by beta) multiplied
-    // by g_m(J2) — the second leg.
+    // by g_m(J2): the second leg.
     //
     // The convolution result cv is normalized here by 1/Ntotal 
     // FFTW's backward transform is unnormalized. 
@@ -684,15 +688,15 @@ void J_abJ1J2Jk(
     // recoupling scheme (J1, J2, Jk).
     //
     // cv[N] is forced real because it's the Hermitian midpoint of the
-    // complex-valued convolution — any imaginary part is numerical noise.
+    // complex-valued convolution: any imaginary part is numerical noise.
     //
     // The result out_vary is the input for the final c2r IFFT (Step 6).
-    // Its length is s_c2r_size/2 + 1, which may be larger than N+1 due
-    // to FFT-friendly padding (e.g., 2*N=10200 padded to s_c2r_size=10240).
-    // The physical data fills indices 0..N; the remaining indices
-    // N+1..s_c2r_size/2 are zero-padded to match the padded transform size.
-    // This padding does not affect the result — we read the same output
-    // indices in Step 7 regardless of the padded size.
+    // Its length is s_c2r_size/2 + 1 = N + 1: s_c2r_size is exactly 2*N,
+    // never padded (the setup comment above explains why frequency-domain
+    // padding would change the reconstruction). The physical data fills
+    // indices 0..N, so the zero-fill loop below has nothing to do and
+    // runs zero iterations; it would only fill extra slots if a padded
+    // c2r size were ever used.
     // ------------------------------------------------------------------------
     cv[i_term][N] = creal(cv[i_term][N]); // Hermitian midpoint must be real
     const double complex *fz = s_gm_tau[Jk[i_term]];
@@ -708,7 +712,7 @@ void J_abJ1J2Jk(
     // Step 6: Final backward c2r FFT
     //
     // Transform out_vary (complex, length N+1) back to real space
-    // (length 2*N). This is the last FFT in the FAST-PT pipeline —
+    // (length 2*N). This is the last FFT in the FAST-PT pipeline;
     // the result is the real-space contribution of this term to the
     // output power spectrum, still in the padded/extrapolated grid.
     // ------------------------------------------------------------------------
@@ -750,7 +754,7 @@ void J_abJ1J2Jk(
 // -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// J_abl_ar: Core FAST-PT computation engine for scalar bias integrals
+// J_abl: Core FAST-PT computation engine for scalar bias integrals
 // ---------------------------------------------------------------------------
 // Name breakdown
 //   J        The function computes J-type integrals
@@ -766,22 +770,21 @@ void J_abJ1J2Jk(
 // KEY DIFFERENCES FROM J_abJ1J2Jk (used by IA/TATT):
 //   - J_abJ1J2Jk has 3 angular momenta (J1, J2, Jk) with g_m at fixed
 //     nu=-0.5. The Jk kernel is applied to the convolution output.
-//   - J_abl_ar has 1 angular momentum (ell) but variable nu (via alpha/beta).
+//   - J_abl has 1 angular momentum (ell) but variable nu (via alpha/beta).
 //     The convolution output is post-processed with f_z() instead of g_m(Jk).
-//   - J_abJ1J2Jk normalizes by pi^(3/2)/8/x. J_abl_ar normalizes by
+//   - J_abJ1J2Jk normalizes by pi^(3/2)/8/x. J_abl normalizes by
 //     (-1)^ell * 2^(2+2*nu+alpha+beta) / (pi^2) * x^(-p-2).
 //
-// ALGORITHM PER TERM
-//   1. Multiply FFT(fb) by g_m(ell+0.5, nu1, eta_m) -> pad1
-//   2. Multiply FFT(fb) by g_m(ell+0.5, nu2, eta_m) -> pad2
-//      (or pad2 = pad1 if alpha == beta, i.e., self-convolution)
-//   3. Reconstruct negative frequencies via conjugate symmetry
-//   4. FFT(pad1) -> a1, FFT(pad2) -> b1                      (2 FFTs)
-//   5. Pointwise multiply: a1 *= b1 / Ntotal
-//   6. IFFT(a1) -> conv_out                                   (1 FFT)
-//   7. Extract h_part, multiply by conj(f_z) * 2^(i*tau_l)
-//   8. IFFT(out_vary) -> out_ifft                             (1 FFT)
-//   9. Extract and normalize Fy
+// ALGORITHM PER TERM (numbered as the step labels in the body)
+//   1. Build pad1: windowed FFT(fb) times g_m(ell+0.5, nu1, eta_m),
+//      negative frequencies reconstructed by conjugate symmetry
+//   2. Build pad2 the same way with nu2 (pad2 = pad1 when
+//      alpha == beta: a self-convolution)
+//   3-4. Convolution via FFT: forward-FFT both pads, pointwise
+//      multiply with the 1/Ntotal normalization, backward FFT (3 FFTs)
+//   5. Extract the h = 0..N part and multiply by conj(f_z)
+//   6. Final backward c2r FFT                                 (1 FFT)
+//   7. Extract and normalize Fy
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
  
@@ -789,7 +792,7 @@ void J_abJ1J2Jk(
 // g_m_vals cache
 // ---------------------------------------------------------------------------
 //
-// File-scope because it is shared between get_cached_gm_abl() and J_abl_ar().
+// File-scope because it is shared between get_cached_gm_abl() and J_abl().
 //
 // Unlike J_abJ1J2Jk, where g_m is indexed by a small integer J value
 // (g_m(J+0.5, -0.5, eta_m)), here g_m takes variable parameters:
@@ -801,9 +804,11 @@ void J_abJ1J2Jk(
 //   alpha=1 side: (1.5, 0.5), (3.5, 0.5)
 //   beta=-1 side: (1.5,-1.5), (3.5,-1.5)
 //
-// The cache is invalidated at the start of each J_abl_ar call because ell
-// values may differ between bias and IA code paths. Within a single call,
-// the 7 unique combinations are computed once and reused across the 13 terms.
+// The cache is invalidated at the start of each J_abl call, so entries
+// from an earlier call with different (ell, nu) parameters are never
+// reused. Within a single call, the 7 unique combinations are computed
+// once and reused across the 16 per-call lookups (two per term when
+// alpha != beta).
 // ---------------------------------------------------------------------------
 #define GM_ABL_MAX 16
 static int    s_abl_gm_count = 0;
@@ -1040,9 +1045,10 @@ void J_abl(
     // (no tapering below cutoff). The sin term makes the transition
     // smooth (continuous first derivative at both ends).
     //
-    // Ncut = halfN * c_window_width: how many high-frequency modes are
-    // tapered. Typical c_window_width = 0.65 means the top 65% of
-    // frequencies are untouched, remaining 35% near Nyquist are rolled off.
+    // Ncut = halfN * c_window_width: how many modes each taper band
+    // covers. Typical c_window_width = 0.65 makes each band span 65%
+    // of the halfN frequencies (the two loops that apply the window
+    // are described at their site below).
     // -----------------------------------------------------------------------
     s_abl_Ncut = (long)(halfN * config->c_window_width);
     s_abl_c_win = malloc(sizeof(double) * (s_abl_Ncut + 1));
@@ -1056,8 +1062,11 @@ void J_abl(
     // Template arrays for FFTW plans.
     // Plans are created once on these arrays; fftw_execute_dft_r2c /
     // fftw_execute_dft / fftw_execute_dft_c2r then applies the same
-    // algorithm to the actual working arrays (which must have matching
-    // alignment -- fftw_malloc guarantees this).
+    // algorithm to the actual working arrays, which must match the
+    // templates' alignment: the complex templates and buffers come from
+    // fftw_malloc, while the real arrays (template and per-call) both
+    // come from plain malloc, so each pair is planned and executed with
+    // the same alignment class.
     // -----------------------------------------------------------------------
     s_abl_fb_template  = malloc(sizeof(double) * N);
     s_abl_r2c_template = fftw_malloc(sizeof(fftw_complex) * (halfN + 1));
@@ -1087,13 +1096,14 @@ void J_abl(
   // -------------------------------------------------------------------------
   // INVALIDATE PER-CALL g_m CACHE
   //
-  // The g_m cache is keyed by (ell_val, nu_param). These values differ
-  // between bias calls (ell=0,1,2,3,4; nu varies with alpha/beta) and
-  // IA calls (different ell set). Resetting ensures no stale entries
-  // from a prior call with different parameters.
+  // The g_m cache is keyed by (ell_val, nu_param): ell = 0,1,2,3,4 and
+  // nu varying with alpha/beta across the 13 bias terms. Resetting
+  // ensures no stale entries from a prior call with different
+  // parameters survive.
   //
-  // Within a single call, the cache hits for the 7 unique (ell, nu) pairs
-  // among the 13 bias terms, avoiding 6 redundant g_m_vals computations.
+  // Within a single call, the cache hits for the 7 unique (ell, nu)
+  // pairs among the 16 lookups (one per term, two when alpha != beta),
+  // avoiding 9 redundant g_m_vals computations.
   // -------------------------------------------------------------------------
   s_abl_gm_count = 0;
  
@@ -1185,9 +1195,12 @@ void J_abl(
   free(fb);
  
   // ---------------------------------------------------------------------------
-  // Apply c_window tapering to suppress high-frequency ringing. The weights are
-  // applied so that c_win[0] multiplies the Nyquist frequency (strongest 
-  // suppression)  and c_win[Ncut] multiplies the cutoff frequency (no suppression).
+  // c_window tapering of the convolution output. Two bands, written as
+  // the loops execute (c_win rises from c_win[0] = 0 to c_win[Ncut] = 1):
+  // the first loop scales out[halfN - Ncut .. halfN] by c_win[0 .. Ncut]
+  // (zero at index halfN - Ncut, one at index halfN); the second loop
+  // scales out[0 .. Ncut] by c_win[Ncut .. 0] (one at index 0, zero at
+  // index Ncut).
   // ---------------------------------------------------------------------------
   for (long i = 0; i <= s_abl_Ncut; i++)
   {
@@ -1202,8 +1215,9 @@ void J_abl(
   // PRE-POPULATE g_m CACHE (before parallel loop)
   //
   // get_cached_gm_abl modifies file-scope statics (s_abl_gm_count++),
-  // so it is NOT thread-safe. We populate all unique (ell, nu) pairs
-  // here in a serial loop. The parallel term loop below then only reads
+  // so it is not thread-safe. The serial loop below populates all
+  // unique (ell, nu) pairs
+  // before threading. The parallel term loop below then only reads
   // from the cache (cache hits return a pointer without any writes).
   //
   // For the 13 bias terms there are 7 unique pairs:
@@ -1228,7 +1242,7 @@ void J_abl(
   //
   // Each thread needs its own working arrays to avoid data races.
   // Allocated as contiguous blocks (one large malloc), then sliced
-  // into per-term pointers — same pattern as J_abJ1J2Jk.
+  // into per-term pointers (the same pattern as J_abJ1J2Jk).
   //
   // Memory layout (stride per term shown):
   //   pad_block:  Nterms * 2*(N+1) complex  (pad1 + pad2 interleaved)

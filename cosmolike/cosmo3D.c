@@ -57,7 +57,7 @@
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// aux funtions
+// aux functions
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
@@ -516,7 +516,7 @@ struct growths norm_growfac_all(const double a, const bool normalize_z0)
   // ---------------------------------------------------------------
   // First lookup: G(z=0), used as the z=0 normalization. With z=0
   // and a piecewise-uniform grid that starts at z=0, the bracket is
-  // always j=0; we pick that explicitly to skip the search entirely.
+  // always j=0, picked explicitly to skip the search entirely.
   // ---------------------------------------------------------------
   double growfact1;
   {
@@ -817,7 +817,7 @@ double p_nonlin(const double k, const double a)
 // ----------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// P_lin at ONE scale factor and n wavenumbers: out[m] = p_lin(k[m], a).
+// P_lin at one scale factor and n wavenumbers: out[m] = p_lin(k[m], a).
 //
 // Why it exists: the Limber fills evaluate P on a (node, multipole) grid,
 // and a node fixes a. p_lin recomputes the z half of its bilinear read
@@ -865,7 +865,7 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
 }
 
 // ---------------------------------------------------------------------------
-// P_nl at ONE scale factor and n wavenumbers: out[m] = p_nonlin(k[m], a).
+// P_nl at one scale factor and n wavenumbers: out[m] = p_nonlin(k[m], a).
 // The z half of the bilinear read runs once, the k half per wavenumber,
 // with p_nonlin's expressions verbatim: every out[m] is bitwise
 // p_nonlin(k[m], a) (see p_lin_at_a for the reasoning).
@@ -986,7 +986,7 @@ double Pdelta(double io_kNL, double io_a)
 }
 
 // ---------------------------------------------------------------------------
-// Pdelta at ONE scale factor and n wavenumbers: out[m] = Pdelta(k[m], a),
+// Pdelta at one scale factor and n wavenumbers: out[m] = Pdelta(k[m], a),
 // bitwise (Pdelta's dispatch, then p_lin_at_a or p_nonlin_at_a). The
 // Limber fills call it once per quadrature node with the node's Limber
 // wavenumbers k = (l + 1/2)/f_K of every multipole.
@@ -1049,7 +1049,8 @@ double f_K(double chi)
   K = (cosmology.Omega_m + cosmology.Omega_v - 1.);
   if (K > 1e-6) 
   { // closed
-    K_h = sqrt(K); // K in units H0/c see BS eq. 2.30
+    K_h = sqrt(K); // K_h in units H0/c (K itself carries (H0/c)^2);
+                   // BS01 eq. 2.30
     f = 1. / K_h * sin(K_h * chi);
   } else if (K < -1e-6) 
   { // open
@@ -1167,8 +1168,8 @@ double MG_Sigma(double a __attribute__((unused))) {
 //      Delta^2(k,a) = k^3 P(k,a) / (2 pi^2).
 //
 //    Delta^2 is the variance per logarithmic interval in wavenumber.
-//    For cb we integrate P_cb at this a, rather than growing a z=0
-//    variance with a single growth factor. Massive neutrinos make the
+//    For cb the build integrates P_cb at this a, rather than growing a
+//    z=0 variance with a single growth factor. Massive neutrinos make the
 //    growth depend on k, hence on the mass scale being smoothed.
 //
 // 3. Replace a separate integral at every R by a Fourier transform.
@@ -1202,7 +1203,7 @@ double MG_Sigma(double a __attribute__((unused))) {
 //      Mellin(s) = ------------------------------------------------- .
 //                  2^(4-s) Gamma((5-s)/2)^2 Gamma(4-s/2)
 //
-//    Thus we need not integrate each oscillatory mode numerically.
+//    Thus no oscillatory mode needs a numerical integration.
 //    Multiply each FFT coefficient by Mellin(s), then sum the modes
 //    at every lnR with an inverse FFT. The factor R^(-b) restores the
 //    real power removed before the forward transform.
@@ -1295,9 +1296,10 @@ static struct sigma_fields_cache {
 // this way and needs a different, potentially more expensive algorithm.
 // FFTW supports such lengths too; they are not invalid.
 //
-// We therefore append zeros until the length has only the chosen prime
-// factors, as in the non-Limber calculation. We also require an even N
-// so our real-FFT indexing has a Nyquist coefficient at N/2. The even
+// The build therefore appends zeros until the length has only the
+// chosen prime factors, as in the non-Limber calculation, and requires
+// an even N so the real-FFT indexing has a Nyquist coefficient at N/2.
+// The even
 // requirement is this implementation's convention, not an FFTW limit.
 //
 // Algorithm:
@@ -1347,8 +1349,9 @@ static int sigma2_fft_size(
 //
 // Why a spline is needed:
 //   the inverse FFT gives sigma^2 at its own radii, while halo integrals
-//   ask for values at a different set of mass nodes. We interpolate
-//   ln(sigma^2/a^2) and dln sigma/dlnM, which vary smoothly with lnR.
+//   ask for values at a different set of mass nodes. The spline
+//   interpolates ln(sigma^2/a^2) and dln sigma/dlnM, which vary
+//   smoothly with lnR.
 //
 // Write the polynomial in interval j as
 //
@@ -1426,7 +1429,7 @@ static void sigma2_spline_coeffs(
 // s_high > b. The constant high-k case s_high = b is treated too below.
 // Extending the same growing tail to larger k does not cure that image.
 //
-// Subtract each growing endpoint power law at ALL k before the transform,
+// Subtract each growing endpoint power law at all k before the transform,
 // then add its analytic infinite integral A R^-s Mellin_W(s). Linearity
 // makes this an identity for the supplied spectrum, not a change of its
 // extrapolation. This removes the growing weighted endpoint terms.
@@ -1533,7 +1536,7 @@ static inline double sigma2_tail_residual(
 static inline void sigma2_restore_tails(
   double* variance, // unnormalized inverse FFT at this radius
   double* derivative, // its unnormalized d/dlnR transform
-  const double lnR, // radius in Mpc/h
+  const double lnR, // ln(R / (Mpc/h)): the logarithm of the radius
   const double bias, // fixed FFTLog weighting exponent
   const double lnnfft, // logarithm of the FFTW normalization
   const struct sigma2_tails* tails // this row's analytic endpoint terms
@@ -1573,7 +1576,7 @@ static inline void sigma2_restore_tails(
 //   The supplied spectrum is continued to lower and higher k with its
 //   edge power laws, just as p_lin does. This retains high-k power that
 //   contributes to small halos. Only after that physical continuation
-//   do we append zeros, if necessary, to reach a transform length that
+//   are zeros appended, if necessary, to reach a transform length that
 //   FFTW can factor efficiently. The two operations must not be swapped.
 //
 // Threading and plan reuse follow cfftlog_ells_p1/p2 in cosmo2D.c:
@@ -2196,7 +2199,7 @@ double sigma2(
 
 
 // ---------------------------------------------------------------------------
-// Variance of the smoothed linear TOTAL-MATTER density at (M,a), from
+// Variance of the smoothed linear total-matter density at (M,a), from
 // the saved top-hat table of sigma2_fields_build (its field 0 slice,
 // built from cosmology.lnPL).
 //
@@ -2204,7 +2207,7 @@ double sigma2(
 // (Takahashi et al., arXiv:1911.07886) and the halofit convention it
 // inherits (Smith et al., astro-ph/0207664) calibrate their background
 // quantities - sigma8(z), the nonlinear radius and the effective
-// spectral slope - on the variance of the TOTAL matter field, the
+// spectral slope - on the variance of the total matter field, the
 // field whose spectra the simulations measured. Production halo
 // statistics instead use the cold dark matter + baryon variance
 // (sigma2 above selects HALO_FIELD_CB): halos form from the clustering
@@ -2235,7 +2238,7 @@ double sigma2_matter(
 //
 //    The halofit family of nonlinear fits defines its background not
 //    through halo masses but through a smoothing radius of the linear
-//    TOTAL-MATTER density field. Smoothing with a Gaussian ball of
+//    total-matter density field. Smoothing with a Gaussian ball of
 //    radius R instead of a uniform sphere gives the variance
 //
 //      sigma_G^2(R,a) = integral dlnk Delta^2(k,a) exp(-(k R)^2),
@@ -2293,7 +2296,7 @@ double sigma2_matter(
 //    sigma_G^2 strictly decreases with R (its lnR derivative is
 //    -2 integral dlnk Delta^2 x^2 e^(-x^2) < 0), so y = ln sigma_G^2
 //    is monotone in lnR and has a single-valued inverse. At each a the
-//    build tabulates lnR on a UNIFORM grid in y, filled by one
+//    build tabulates lnR on a uniform grid in y, filled by one
 //    monotone merge pass over the dense row (a table construction, not
 //    a per-read search). The reader then finds y = 0, i.e.
 //    sigma_G = 1, by pure index arithmetic, like every other reader in

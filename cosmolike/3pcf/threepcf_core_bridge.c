@@ -408,8 +408,10 @@ static void supplied_clear(void)
 // Query-only selectors and amplitudes are read afresh by the IA adapter.
 // ---------------------------------------------------------------------------
 
-// The four background scalars. sigma8 must be positive; all four
-// must be finite. A change also flags the supplied matter bispectrum
+// The four background scalars. sigma8 must be positive, and a NaN in
+// any of the four stops the program (bridge_require_finite rejects
+// NaN only, so an infinity passes these checks - including the
+// sigma8 > 0 test). A change also flags the supplied matter bispectrum
 // as out of date (the refresh then demands a resupply): that table
 // is computed outside the bridge for one specific background, so new
 // scalars silently kept with the old table would mix two cosmologies.
@@ -1255,9 +1257,11 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   }
 
   // Growth: the G table stores G = (1+z) D (set_growth's D = G a
-  // convention), so D = G a with a = 1/(1+z), normalized by the z = 0
-  // node so D(0) = 1 exactly, as the model contract requires. The
-  // grid-equality guard above makes the z = 0 node the first one.
+  // convention), so D = G a with a = 1/(1+z), normalized by node 0 so
+  // D = 1 there. The model contract requires the supplied z grid to
+  // start at z = 0; the guards above check only that chi, G and lnP
+  // share one grid, not that zrow[0] is 0, so that contract rests on
+  // the supplier.
   if (!(0.0 != cosmology.G[1][0])) {
     log_fatal("threepcf bridge: growth table has G(z=0) = 0");
     exit(1);
@@ -1381,11 +1385,12 @@ void reset_threepcf_core_bridge(void)
 // units, the same validation, the same fdiff change detection on the
 // stored values and the same cache-key bump on change (bridge_draw
 // stands in for the RandomNumber singleton). Deliberate divergences,
-// each tied to machinery this module does not compile:
+// each tied to machinery the bridge does not exercise (cosmo3D.c
+// itself is compiled and linked - the variance tables below call it):
 //   - set_distances calls no set_chi_bucket_index (cosmo3D.c): the
 //     bridge walks the stored z axis directly;
-//   - set_growth leaves the growth-rate row f at zero (the five-point
-//     stencil serves f_growth in cosmo3D.c; nothing here reads it);
+//   - set_growth leaves the growth-rate row f at zero (f_growth in
+//     cosmo3D.c reads that row; no bridge path calls it);
 //   - set_source_sample runs no nz_source_photoz warm-up and keeps no
 //     spline-convention caches (redshift_spline.c);
 //   - no OpenMP fill loops: these tables install once per model, and
@@ -1534,8 +1539,8 @@ void threepcf_core_set_growth(
       cosmology.G[0][i] = z[i];
       cosmology.G[1][i] = G[i];
       // row 2 (the growth rate f from set_growth's five-point
-      // stencil) stays zero: its readers live in cosmo3D.c, which
-      // this module does not compile, and the bridge reads rows 0-1
+      // stencil) stays zero: its reader is cosmo3D.c's f_growth,
+      // which no bridge path calls, and the bridge reads rows 0-1
       cosmology.G[2][i] = 0.0;
     }
     cosmology.random = bridge_draw();

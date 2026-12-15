@@ -21,8 +21,9 @@
 // points, not histogram densities. Their integral over z need not be one.
 // The galaxy-histogram option photoz_histogram_akima therefore belongs to
 // redshift_spline.c, including the source/lens samples of a cluster analysis.
-// Here the normalized cluster n(z) is constructed AFTER multiplying the
-// selection by the volume element and, optionally, the predicted abundance.
+// Here the normalized cluster n(z) is constructed only after multiplying
+// the selection by the volume element and, optionally, the predicted
+// abundance.
 //
 // In a DES cluster run, both files therefore matter, for different reasons:
 //   - galaxy source/lens histograms use the chosen cubic or Akima reader;
@@ -41,7 +42,8 @@
 // does that for the kernel tables: one call of phi_cluster, nz_cluster
 // and g_cluster fills every bin and every richness row, because each
 // builder below fills all of them at once. The pair maps are warmed by
-// the interface (any accessor call, see the pair-map banner).
+// the interface (one call of any lookup function below; see the
+// pair-map banner).
 //
 // Nothing in this file writes the nominal bin edges cluster.zbin or the
 // kernel support cluster.zdist_z (both [RANGE_MIN|RANGE_MAX][bin]): the
@@ -990,7 +992,7 @@ double g_cluster(const double a, const int ni, const int nl)
 //   cluster.cc_npowerspectra = zdist_nbin  (cluster bins with an auto w_cc)
 // so the rule that defines a pair lives in one place. The interface sets
 // the bin counts and cg_lens_bin, draws a new cluster.random_pairs, then
-// calls any accessor below once, serially (the warm-up), and only then
+// calls any lookup function below once, serially (the warm-up), and only then
 // reads the counts. The richness pairs per z bin, R(R+1)/2 with
 // R = richness_nbin, have no struct field.
 //

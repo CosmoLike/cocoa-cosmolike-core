@@ -358,50 +358,6 @@ static inline double covariance_nfw_3pcf(
 }
 
 
-// ---------------------------------------------------------------------------
-// covariance_halos_3pcf: tabulate, for every requested (redshift, mass)
-// node, the halo ingredients that the connected covariance terms read -
-// the variance sigma^2(M,z) of the smoothed linear density field, the
-// halo mass function dn/dM, the linear halo bias b_1, the NFW
-// concentration c - and, when nk_profile > 0, the normalized NFW
-// transform u(k) at the requested profile wavenumbers.
-//
-// Power input. The model's linear provider supplies P_linear(k, z=0)
-// times the squared growth factor D(z)^2. That is one scale-independent
-// growth law; it does not supply the separate cold matter+baryon
-// spectrum that a massive-neutrino halo prescription would need.
-//
-// Variance. The smoothing radius R follows from M = (4 pi/3) rho_m R^3,
-// and the top-hat variance is
-//
-//   sigma^2(M,z) = int k^2 dk P(k,z) W^2(kR) / (2 pi^2).
-//
-// Because R is proportional to M^(1/3), the ln M derivative of sigma^2
-// is the ln R derivative times 1/3, which the quadrature evaluates with
-// the factor 2/3 on W dW/dln R (the 2 from differentiating W^2).
-//
-// Mass function and bias. The Sheth-Tormen multiplicity f(nu) of Sheth
-// and Tormen (1999), arXiv:astro-ph/9901122, with peak height
-// nu = delta_c/sigma, converts the variance slope into the abundance
-//
-//   dn/dM = -(rho_m/M^2) f(nu) (d ln sigma^2 / d ln M)/2,
-//
-// and the peak-background split of the same multiplicity gives the
-// linear bias b_1(nu): the response of halo abundance to a long
-// background density mode.
-//
-// Concentration. The default follows the full-sample mean-density fit
-// of Duffy et al. (2008), arXiv:0804.2486, Table 1, calibrated at
-// z = 0..2 for M200m halos:
-//
-//   c = 10.14 (M / 2e12 Msun/h)^-0.081 (1+z)^-1.01.
-//
-// Its coefficients and pivot are explicit inputs, because extrapolating
-// the fit or substituting another one is a physical assumption the
-// caller must own. r200 is comoving and uses today's mean density.
-//
-// Parameters and units: see the declaration in covariance_physics_3pcf.h.
-// ---------------------------------------------------------------------------
 // Check a supplied variance snapshot before any quadrature or parallel
 // read. Keeping its coordinates alongside its values makes a changed
 // mass/LOS grid an explicit mismatch, rather than a silently stale table.
@@ -450,6 +406,50 @@ static void covariance_variance_check_3pcf(
   }
 }
 
+// ---------------------------------------------------------------------------
+// covariance_halos_3pcf: tabulate, for every requested (redshift, mass)
+// node, the halo ingredients that the connected covariance terms read -
+// the variance sigma^2(M,z) of the smoothed linear density field, the
+// halo mass function dn/dM, the linear halo bias b_1, the NFW
+// concentration c - and, when nk_profile > 0, the normalized NFW
+// transform u(k) at the requested profile wavenumbers.
+//
+// Power input. The model's linear provider supplies P_linear(k, z=0)
+// times the squared growth factor D(z)^2. That is one scale-independent
+// growth law; it does not supply the separate cold matter+baryon
+// spectrum that a massive-neutrino halo prescription would need.
+//
+// Variance. The smoothing radius R follows from M = (4 pi/3) rho_m R^3,
+// and the top-hat variance is
+//
+//   sigma^2(M,z) = int k^2 dk P(k,z) W^2(kR) / (2 pi^2).
+//
+// Because R is proportional to M^(1/3), the ln M derivative of sigma^2
+// is the ln R derivative times 1/3, which the quadrature evaluates with
+// the factor 2/3 on W dW/dln R (the 2 from differentiating W^2).
+//
+// Mass function and bias. The Sheth-Tormen multiplicity f(nu) of Sheth
+// and Tormen (1999), arXiv:astro-ph/9901122, with peak height
+// nu = delta_c/sigma, converts the variance slope into the abundance
+//
+//   dn/dM = -(rho_m/M^2) f(nu) (d ln sigma^2 / d ln M)/2,
+//
+// and the peak-background split of the same multiplicity gives the
+// linear bias b_1(nu): the response of halo abundance to a long
+// background density mode.
+//
+// Concentration. The default follows the full-sample mean-density fit
+// of Duffy et al. (2008), arXiv:0804.2486, Table 1, calibrated at
+// z = 0..2 for M200m halos:
+//
+//   c = 10.14 (M / 2e12 Msun/h)^-0.081 (1+z)^-1.01.
+//
+// Its coefficients and pivot are explicit inputs, because extrapolating
+// the fit or substituting another one is a physical assumption the
+// caller must own. r200 is comoving and uses today's mean density.
+//
+// Parameters and units: see the declaration in covariance_physics_3pcf.h.
+// ---------------------------------------------------------------------------
 void covariance_halos_3pcf(
   const physics_model_3pcf* model, // linear power and cosmology
   const covariance_input_3pcf* input, // k/dk, M/dM and the halo prescription
@@ -1159,10 +1159,11 @@ static void covariance_prepare_3pcf(
   // Fill the per-triangle tables: each geometry node fixes the closure
   // side |q+p|, and one worker owns one node, filling every field's
   // closure filter and - for a finite window - the window value and the
-  // kernel of every quadratic shape there. A zero closure carries zero
-  // compensated aperture weight, so its isolated angular node simply
-  // stores zero instead of asking the bispectrum provider for a
-  // zero-length triangle.
+  // kernel of every quadratic shape there. The zero-closure node (the
+  // antiparallel equal-length triangle) is harmless here and handled
+  // downstream: the bispectrum loop skips it through its closure > 0
+  // guard, a compensated aperture filter stores U(0) = 0 at it, and an
+  // unfiltered leg (radius 0) stores 1.
   if (work->has_cubic || !in->large_area) {
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
     for (size_t g=0; g<ng; g++) {
@@ -2105,7 +2106,7 @@ static void covariance_halo_terms_3pcf(
   // direct Fourier expression below, so that branch never touches
   // displaced xi profiles or profile interpolation. Cubic H and P*T
   // still need the aperture profiles and their pair products. A finite
-  // center window additionally needs every response transformed to the
+  // center window also needs every response transformed to the
   // survey multipoles q.
   const size_t radius_fourier = covariance_product_3pcf(nrad, nl);
   double* unique_filter = need_profiles
@@ -2215,7 +2216,9 @@ static void covariance_halo_terms_3pcf(
       // Transform this halo's filtered profile to real space once per
       // unique aperture radius:
       //   profile_real(u) = int ell dell/(2*pi) J0(ell u) u_NFW U_R,
-      // the filtered convergence the aperture at offset u sees. Every
+      // the filtered convergence the aperture at offset u sees. The
+      // stored u_NFW rows (nfw[l]) already carry the halo amplitude
+      // (M/rho_m)/chi^2 of the Phi equation above. Every
       // row with that radius reads the same table, and one worker owns
       // one radius.
       #pragma omp parallel for \
@@ -2245,7 +2248,8 @@ static void covariance_halo_terms_3pcf(
       }
 
       // Tangential shear profile of this halo on the wide grid:
-      //   shear(u) = int ell dell/(2*pi) J2(ell u) u_NFW.
+      //   shear(u) = int ell dell/(2*pi) J2(ell u) u_NFW,
+      // with u_NFW again the amplitude-carrying stored profile nfw[l].
       // J2 appears because shear is the spin-2 distortion sourced by
       // the convergence profile. The spline fill then prepares the
       // fine-grid samples that the displaced xi endpoints read.
@@ -2294,7 +2298,8 @@ static void covariance_halo_terms_3pcf(
           zero += work->radial_volume[r]*response_real[(size_t)s*nr + r];
         }
         // A quadratic shape's zero mode has the direct Fourier
-        // expression sum_l (ell dell/2pi) Q(l,l,pi) u^2(l), which
+        // expression sum_l (ell dell/2pi) Q(l,l,pi) u^2(l) - u(l) the
+        // amplitude-carrying stored profile nfw[l] - which
         // replaces the radial sum here: it avoids truncating the
         // halo-offset quadrature and is the same expression the
         // large-area branch above uses.

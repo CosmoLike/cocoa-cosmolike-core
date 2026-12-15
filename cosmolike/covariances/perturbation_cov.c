@@ -46,7 +46,7 @@ typedef simde__m128d v2d;
 //   <1/(1+r^2-2 r cos theta)> = 1/|1-r^2|.
 //
 // The absolute value is why the result has one branch for r <= 1 and
-// another for r >= 1 (study report 10, Section 2.3-2.4):
+// another for r >= 1:
 //
 //   <F3(k,-k,q)> = -r^2 (9-r^2)/126            for r <= 1,
 //                = -(21 r^2 - 12 + 7/r^2)/252  for r >= 1.
@@ -95,8 +95,7 @@ static double paired_f3_cov(
 //
 // Each term separately contains ratios such as (s.q)/s^2 that grow without
 // bound as s -> 0 near k=-q; their sum stays finite because
-// s.k + s.q = s^2. Combine them algebraically before evaluation (study
-// report 10, Section 2.4):
+// s.k + s.q = s^2. Combine them algebraically before evaluation:
 //
 //   G = -(P_K+P_Q)/28 - mu (K P_Q/Q + Q P_K/K)/2
 //       + { (2/7)[(Q+K mu)^2 P_Q + (K+Q mu)^2 P_K]

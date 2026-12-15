@@ -69,7 +69,8 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
   }
 
   // Walk pairs (x[i], x[i+1]) and close out a segment whenever the spacing
-  // changes, or we hit the end of the array. The (i == n-1) guard handles
+  // changes, or the scan hits the end of the array. The (i == n-1)
+  // guard handles
   // the final segment without a duplicated close-out block after the loop.
   for (int i = 1; i < n; i++) {
     // At i == n-1, x[i+1] doesn't exist; reuse dx so is_break fires from
@@ -94,8 +95,9 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
       }
 
       // Record the segment that just ended.
-      // Note: when i == n-1 we extend through index n-1 (n - begin
-      // points); otherwise we stop at index i (i - begin + 1 points,
+      // Note: when i == n-1 the segment extends through index n-1
+      // (n - begin points); otherwise it stops at index i (i - begin + 1
+      // points,
       // because index i is shared with the next segment as its start).
       start[nseg]  = begin;
       len[nseg]    = (i == n - 1) ? n - begin : i - begin + 1;
@@ -144,7 +146,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
 //                        64 bit  64 bit  64 bit  64 bit
 //                      <----------- 256 bits ---------->
 //
-// When you add two such boxes, all 4 slots are added in parallel:
+// Adding two such boxes adds all 4 slots in parallel:
 //
 //   box_a = [ 1.0 | 2.0 | 3.0 | 4.0 ]
 //   box_b = [ 5.0 | 6.0 | 7.0 | 8.0 ]
@@ -164,12 +166,13 @@ double simd_horizontal_sum(simde__m256d four_lanes)
 }
 
 // ---------------------------------------------------------------------------
-// SIMD-accelerated horizontal sum of a double array using AVX2.
+// SIMD-accelerated horizontal sum of a double array (SIMDe: AVX2 on
+// x86-64, NEON on arm64).
 //
 // Computes: result = a[0] + a[1] + ... + a[n-1]
 //
 // Uses two independent 256-bit accumulators (4 doubles each) to exploit
-// instruction-level parallelism — the CPU can issue adds to both accumulators
+// instruction-level parallelism: the CPU can issue adds to both accumulators
 // simultaneously since they have no data dependency. This halves the
 // effective latency of the reduction chain compared to a single accumulator.
 //
@@ -537,7 +540,7 @@ void** malloc2d_int(
   int** tab = (int**) raw_block;
   #pragma omp parallel for
   for (int i = 0; i < nx; ++i) {
-    // with padding, we need to use the byte-level cast 
+    // with padding, the copy needs the byte-level cast
     // (char*) raw_block + nxp*sizeof(int*) to get the exact padded offset
     tab[i] = (int*) ((char*) raw_block + nxp*sizeof(int*)) + i * nyp;
   }
@@ -2091,8 +2094,9 @@ void hankel_kernel_FT_3D(
 // reference results were computed with. The one-dimensional FFTLog
 // convolutions of the Limber and cluster pipelines admit 7 to the
 // radix set and take their even lengths from
-// next_even_fft_size_radix7, whose header comment explains why
-// evenness cannot be imposed by rounding or a single retry. The
+// next_even_fft_size_radix7, which rounds the request up to an even
+// start and scans even candidates only (its body comment shows this
+// matches scanning every integer and retrying past odd results). The
 // two-dimensional FFTLog of the three-point transform stays with 2, 3
 // and 5 and asks for an even length here, because its frequency
 // bookkeeping gives the Nyquist frequency - the highest frequency a
@@ -2100,7 +2104,8 @@ void hankel_kernel_FT_3D(
 // which only an even N provides.
 // ---------------------------------------------------------------------------
 
-// One upward scan serves both public entry points. Starting from
+// One upward scan serves the three public entry points (next_fft_size,
+// next_even_fft_size, next_even_fft_size_radix7). Starting from
 // start, the scan steps by step and accepts the first candidate whose
 // division by every admitted radix leaves one. bound caps the scan
 // for a caller whose lengths must fit a narrower integer type than
@@ -2126,11 +2131,9 @@ static long next_fft_size_scan(const long start, const long step,
 
 // A request below 1 is rejected: the scan's candidate would reach 0,
 // which the repeated division by 2 maps back to 0, so the radix test
-// used to spin forever on a zero or negative request. Exhaustion - no
+// would spin forever on a zero or negative request. Exhaustion - no
 // admissible length between the request and the end of the long range
 // - aborts as well, instead of handing the caller an unusable 0.
-// Both checks change behavior only for requests that previously hung
-// or received that 0.
 long next_fft_size(const long n)
 {
   if (n < 1) {

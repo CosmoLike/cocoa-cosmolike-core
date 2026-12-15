@@ -22,6 +22,9 @@
 //   5. oneloop_bias_spectra_cov
 //                         - the one-loop galaxy-bias terms (b2, bs2) added
 //                           to every spectrum with a lens field
+//   also public: tree_averages_logk_cov (angle-averaged tree-level
+//                F2/G2 kernels on log-k rows) and free_radial_cov (the
+//                release call for every heap radial snapshot)
 //
 // Units follow the core: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3 and radial windows in (c/H0)^-1, so the spectra are
@@ -149,7 +152,7 @@ void power_rows_cov(
 
 
 // ---------------------------------------------------------------------------
-// Read linear matter power for rows of base-10 LOG wavenumbers plus a shift.
+// Read linear matter power for rows of base-10 log wavenumbers plus a shift.
 //
 // The connected-covariance angle integrals read P_lin at the internal
 // momentum |K+Q| for every (pair, angle) sample. Under Limber that grid is
@@ -325,7 +328,7 @@ void linear_power_logk_rows_cov(
 // 2. tree_averages_cov is lane safe under any split of the pair list,
 //    because of how its SIMD lanes work. A v2d register holds two
 //    doubles, called lanes 0 and 1, and the kernel gives each lane one
-//    COMPLETE (K,Q) pair: at every angle node it broadcasts the shared
+//    complete (K,Q) pair: at every angle node it broadcasts the shared
 //    node values to both lanes (set1_pd), packs the two pairs' own
 //    values side by side (set_pd), and updates two separate running
 //    sums with one fused multiply-add,
@@ -346,7 +349,7 @@ void linear_power_logk_rows_cov(
 //    The starred lane duplicates the block's last pair so the register
 //    reads stay valid; the kernel computes it and throws it away. In
 //    all three layouts pair 2's sum adds the same numbers in the same
-//    order, so every layout returns identical doubles. The EVEN block
+//    order, so every layout returns identical doubles. The even block
 //    size below is therefore not a correctness requirement but an
 //    efficiency one: with an odd size every block would pay one wasted
 //    duplicate lane, with an even size only an odd npair's final block
@@ -391,7 +394,7 @@ void tree_averages_logk_cov(
 
   // 128 pairs x nangle doubles is about 2 MB at the production angle
   // rule: large enough to occupy the OpenMP team in both stages, small
-  // enough to stay cache resident between them. EVEN, so only an odd
+  // enough to stay cache resident between them. Even, so only an odd
   // npair's final block pays the kernel's duplicated tail lane (the
   // header's worked example shows the lanes; results are identical for
   // any block size).

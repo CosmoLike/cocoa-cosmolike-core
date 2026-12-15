@@ -480,8 +480,9 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
         //   K(n)/K(n-2) = (n-2+s)/(n-s), with s = exponent - 1/2.
         //
         // The phase, bin-average and taper factors do not depend on
-        // the order and ride along unchanged from the order-2 seed,
-        // so each parity needs only one direct GSL evaluation.
+        // the order and ride along unchanged from each parity's seed
+        // (order 0 for even orders, order 1 for odd ones), so each
+        // parity needs only one direct GSL evaluation.
         const double complex exponent = nu1+I*eta;
         work->kernel[target] =
             work->kernel[(size_t)(order-2)*nfft+index]

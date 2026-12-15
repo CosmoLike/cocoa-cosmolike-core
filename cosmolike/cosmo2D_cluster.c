@@ -34,7 +34,7 @@
 //
 //   C_xx_tomo_limber_batch_rows
 //     -> create_cosmo_nodes_cluster  Gauss-Legendre nodes per cluster bin
-//                                    in TWO panels: the bin's support and
+//                                    in two panels: the bin's support and
 //                                    its foreground (magnification)
 //     -> C_xx_tomo_limber_work       weights per node, spectra per (node,
 //                                    l), one vectorized sum per (row, l)
@@ -426,7 +426,8 @@ static inline __attribute__((always_inline)) void limber_load_pairs4(
   // the right values of lanes 2,3
   const v2d vright_high = simde_mm_unpackhi_pd(vpair2, vpair3);
 
-  // row[j] on all four lanes (set_m128d joins the halves, low first)
+  // row[j] on all four lanes; set_m128d(high, low) puts vleft_low in
+  // lanes 0,1 and vleft_high in lanes 2,3
   *vleft = simde_mm256_set_m128d(vleft_high, vleft_low);
 
   // row[j+1] on all four lanes
@@ -943,7 +944,8 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
 static void limber_table_cluster_update(
     limber_table_cluster* T,        // the statistic's static table
     const int nrows,                // rows of the statistic's block
-    const int smooth_in_ln_ell,     // 1: exact grid N_ell_internal (P1b)
+    const int smooth_in_ln_ell,     // 1: Ntable.N_ell[NODES_COARSE]
+                                    //    exact nodes, upsampled (P1b)
     const uint64_t* keys,           // the statistic's current keys
     const int nkeys,                // number of keys
     limber_batch_rows batch_rows    // the statistic's exact Limber batch
@@ -1149,9 +1151,9 @@ static void cluster_leg_at_nodes(
 
 
 // ---------------------------------------------------------------------------
-// Nonlinear matter power at every (cluster bin, multipole, node), at the
-// Limber wavenumber k = (l + 1/2)/f_K: the P_delta accessor the galaxy
-// spectra of cosmo2D.c read.
+// Nonlinear matter power at every (cluster bin, multipole, node), at
+// the Limber wavenumber k = (l + 1/2)/f_K: the same Pdelta(k, a)
+// lookup the galaxy spectra of cosmo2D.c read.
 // ---------------------------------------------------------------------------
 static void nonlinear_power_at_nodes(
     const cosmo_nodes* cn_all,   // nodes per cluster bin
@@ -1241,10 +1243,13 @@ static void linear_power_at_nodes(
 
 
 // ---------------------------------------------------------------------------
-// Warm the lazily built tables every cluster Limber integrand reads, single
-// threaded, before any parallel region: every cluster table
-// (cluster_warmup, the contract of halo_cluster.h), then one call of each
-// reader at a support node.
+// Warm the cosmo2D-side readers every cluster Limber integrand calls,
+// single threaded, before any parallel region: one call of W_cluster,
+// W_mag_cluster, bcl_richness and Pdelta at a support node. It does not
+// call cluster_warmup() - the halo_cluster.h tables are warmed by the
+// outer entry points, which call cluster_warmup() first. Calling a
+// _work function directly without that call leaves those tables cold
+// and risks an OpenMP race on their first build.
 // ---------------------------------------------------------------------------
 static void warmup_cluster_leg(
     const cosmo_nodes* cn_all,  // nodes per cluster bin
@@ -1297,7 +1302,7 @@ static void check_cluster_setup(void)
 //   3. one-halo (eq 22): the clusters' own halo profile; no bias, no
 //      magnification, no alignment:
 //        W_kappa W_c P1h_nl
-//   4. The magnification enters with a PLUS sign and the coefficient C_c,
+//   4. The magnification enters with a plus sign and the coefficient C_c,
 //      exactly as cosmo2D.c's galaxy term W_mag ep b_mag: C_c = -2 gives
 //      b W_c - 2 W_mag,c, the geometric dilution of a flux-free sample.
 
@@ -1530,7 +1535,7 @@ static void C_cs_tomo_limber_work(
       // Local restrict pointers: without them the compiler cannot prove
       // that rows reached through pointer-to-pointer indirection do not
       // alias inside the collapse(2) region, and it reloads every operand
-      // (the cosmo2D.c idiom; see SKILL.md)
+      // (the cosmo2D.c idiom)
       const double* restrict weight        = limber_weight[ni];
       const double* restrict kernel        = cluster_kernel[ni][nl];
       const double* restrict density       = cluster_density[ni][nl];
@@ -1652,7 +1657,8 @@ static const limber_table_cluster* C_cs_tomo_limber_table(void)
   const int nkeys = cluster_keys_cs(keys);
 
   const int nrows            = cluster.cs_npowerspectra*cluster.richness_nbin;
-  const int smooth_in_ln_ell = 1; // exact grid: N_ell_internal nodes
+  const int smooth_in_ln_ell = 1; // Ntable.N_ell[NODES_COARSE] exact
+                                  // nodes, spline-upsampled
 
   limber_table_cluster_update(&table, nrows, smooth_in_ln_ell, keys, nkeys,
     C_cs_tomo_limber_batch_rows);
@@ -2034,7 +2040,9 @@ static void check_cluster_setup_cg(void)
 //   galaxy_density         [cg pair][node]   b_1 W_gal     (on the nodes of
 //   galaxy_magnification   [cg pair][node]   b_mag W_mag    the pair's
 //                                                            cluster bin)
-//   p_nonlinear            [cluster bin][l][node]          P_NL(k, a)
+//   p_matter               [cluster bin][l][node]  P_NL(k, a), or with
+//                          apiv the separable linear spectrum
+//                          (linear_power_at_nodes: the FKEM split)
 //
 // Output: table[n*richness_nbin + nl][i] for cg pair n = (ZC_cg(n),
 // ZG_cg(n)), richness bin nl, multipole lx[i].
@@ -2507,8 +2515,10 @@ static double** legendre_kernel_cluster(const int spin)
 
 // ---------------------------------------------------------------------------
 // Growth pivot of each cluster bin: a_piv = 1/(1 + zbar), zbar the mean
-// redshift of the bin's radial kernel nz_cluster (richness bin 0: the
-// volume kernel is the same for every richness bin), by the trapezoid rule
+// redshift of the bin's radial kernel nz_cluster at richness bin 0
+// (with the volume kernel the shape is richness independent; with
+// CLUSTER_KERNEL_ABUNDANCE it is not, and the pivot still uses the
+// richness bin 0 kernel), by the trapezoid rule
 // on 512 points of the support. The analog of zmean(lens bin) in
 // C_cl_tomo: the separable growth D(z)/D(z_piv) is exact at the pivot.
 // ---------------------------------------------------------------------------
@@ -3189,7 +3199,7 @@ typedef void (*nonlimber_rows)(double** Cl, const int nrows);
 //      below the table, table fill above); with a non-Limber hook, the
 //      multipoles below each row's freeze point are then replaced by the
 //      non-Limber values; then the Legendre sums, collapse(2) over
-//      (row, theta) with a vectorized sum over l.
+//      4 x 4 (row, theta) tiles with a vectorized sum over l.
 //
 // Thread safety: call outside parallel regions.
 // ---------------------------------------------------------------------------
@@ -3323,7 +3333,7 @@ static void check_real_space_setup(const int nt)
 // ---------------------------------------------------------------------------
 // Cluster tangential shear gamma_t(theta_nt) of richness bin nl, cluster
 // bin ni and source bin ns: full-sky, bin-averaged spin-2 Legendre sum of
-// C_cs (eq 12). This is gamma_t BEFORE the Y transform (eq 15), the
+// C_cs (eq 12). This is gamma_t before the Y transform (eq 15), the
 // selection bias (eq 23) and the shear calibration (1 + m): the interface
 // applies all three on the data vector. It is computed at every theta bin
 // regardless of the mask, because the Y transform mixes neighbouring bins.
@@ -3516,7 +3526,8 @@ double w_cg_tomo(
 // Survey area at redshift z in deg^2: linear interpolation of
 // cluster.area_table. Stops outside the table: the table must cover the
 // counts integration range of every cluster bin. Binary search over the
-// strictly increasing z row (a few hundred calls per counts fill).
+// strictly increasing z row (one call per integration node of a counts
+// fill).
 // ---------------------------------------------------------------------------
 static double cluster_area_deg2(
     const double z  // redshift

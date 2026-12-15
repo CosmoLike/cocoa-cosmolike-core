@@ -247,7 +247,7 @@ void limber_cluster_cov(
       // Fix each lane's physical role before visiting shells. A cluster
       // partner (field >= nbase) reads q_c' b_c'; a galaxy reads its
       // biased W_g; a source (nlens <= field < nbase) reads W_s and
-      // additionally receives the selected halo's profile P_cm^1h of the
+      // also receives the selected halo's profile P_cm^1h of the
       // left cluster's richness row and the shear factor F_ell.
       for (int lane=0; lane<2; lane++) {
         const int left = pairs[0][pair_id[lane]];

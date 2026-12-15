@@ -36,9 +36,10 @@
 // are not thread-safe: the first call after any stamp change must
 // happen outside OpenMP regions, which is why builders warm the caches
 // single-threaded, e.g. "(void) nz_source_photoz(0., 0)".
-// The exceptions carry no stamp and are built once: the pair maps
-// Z1/Z2/N_shear and ZCL1/ZCL2/N_CL (they depend only on the bin counts)
-// and the reference distances of test_kmax.
+// The exceptions carry no stamp: the pair maps Z1/Z2/N_shear and
+// ZCL1/ZCL2/N_CL depend only on the bin counts and rebuild when their
+// bin count changes; the reference distances of test_kmax are built
+// once.
 // ---------------------------------------------------------------------------
 
 #include <assert.h>
@@ -68,7 +69,7 @@
 // -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Highest true redshift where the SHIFTED source n(z) can be nonzero.
+// Highest true redshift where the shifted source n(z) can be nonzero.
 //
 // nz_source_photoz evaluates the tabulated n(z) at z - dz_j (dz_j =
 // nuisance.photoz[0][0][j], the photo-z shift of source bin j), so a
@@ -932,7 +933,7 @@ double zdistr_histo_n(double z, const int ni)
 //   both histogram edges; their placement is explained beside the fit.
 //
 //   Split each polynomial into smaller intervals for the final table.
-//   This stores the SAME curve: there is no second spline fit. The number
+//   This stores the same curve: there is no second spline fit. The number
 //   of subdivisions is ceil(max(4, nz_fine_sampling_factor) / prep_factor).
 //   At the default lookup density, 3x preparation gets 2x subdivision;
 //   5x and 7x need none. Every curve stays fixed under refinement.
@@ -1045,7 +1046,7 @@ static double nz_histogram_akima(
       }
 
       // Each pointer owns a GSL spline with its own internal storage.
-      // Free those objects using the OLD bin count, then free the pointer
+      // Free those objects using the old bin count, then free the pointer
       // array itself. Freeing only that array would leak the GSL storage.
       if (NULL != t->splines) {
         for (int i = 0; i < t->ntomo_cache; i++) {
@@ -1208,8 +1209,8 @@ static double nz_histogram_akima(
       ranges[RANGE_MAX][i] = fine[last + 1];
 
       // Akima interpolates only between its first and last sample.
-      // Our samples sit at cell centres, half a cell inside either edge.
-      // Add a sample half a cell OUTSIDE each edge, repeating the nearest
+      // The samples sit at cell centres, half a cell inside either edge.
+      // Add a sample half a cell outside each edge, repeating the nearest
       // cell's density. Both histogram edges then lie inside the fitted
       // range, so their remaining half-cells can be evaluated normally.
       // Queries outside the histogram still return zero below.
@@ -1223,7 +1224,7 @@ static double nz_histogram_akima(
       t->prepared[i][0] = t->prepared[i][1];
       t->prepared[i][nprep + 1] = t->prepared[i][nprep];
 
-      // Fit once, then store the SAME polynomial on smaller intervals.
+      // Fit once, then store the same polynomial on smaller intervals.
       // For example, if one Akima piece is P(u) = a + b*u + c*u^2 + d*u^3,
       // a subinterval starting at u0 with width h stores P(u0 + h*t).
       // Expanding this expression changes coefficients, not the curve.
@@ -1309,7 +1310,7 @@ static double nz_histogram_akima(
 //   At query time, a shift photo-z model is applied:
 //     z → z − Δz_i
 //   where Δz_i = nuisance.photoz[0][0][nj] is the per-bin shift.
-//   Unlike nz_lens_photoz, there is no stretch factor — only a shift.
+//   Unlike nz_lens_photoz, there is no stretch factor, only a shift.
 //
 // RECONSTRUCTION CHOICE:
 //   photoz_histogram_akima = 0 follows the midpoint path described below.
@@ -1516,7 +1517,7 @@ double nz_source_photoz(double zz, const int nj)
     // --- 4. PREPARE A UNIFORM GRID FOR REPEATED INTEGRAND QUERIES ---
     // Fit the original density samples, sample that curve on a finer grid,
     // and fit a natural cubic to those fine samples. Unlike the Akima
-    // branch, this IS a second fit, so its accuracy depends on the grid.
+    // branch, this one truly refits, so its accuracy depends on the grid.
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
@@ -2046,7 +2047,7 @@ double nz_lens_photoz(double zz, int nj)
     // --- 4. PREPARE A UNIFORM GRID FOR REPEATED INTEGRAND QUERIES ---
     // Fit the original density samples, sample that curve on a finer grid,
     // and fit a natural cubic to those fine samples. Unlike the Akima
-    // branch, this IS a second fit, so its accuracy depends on the grid.
+    // branch, this one truly refits, so its accuracy depends on the grid.
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
@@ -2355,6 +2356,7 @@ double zmean(const int ni)
 //     - cosmology.random          (χ(a) depends on cosmological parameters)
 //     - nuisance.random_photoz_shear  (source photo-z nuisance shifts)
 //     - redshift.random_shear         (source n(z) distribution)
+//     - redshift.shear_nbin           (the bin count sizes the table)
 //
 // Parameters:
 //   ainput — scale factor at which to evaluate the lensing efficiency
@@ -2373,7 +2375,7 @@ double g_tomo(double ainput, const int ni) {
   // x = fine trapezoid steps per coarse table cell (Na - 1 = x*(N_a - 1))
   const int x  = 60*(1 + abs(Ntable.high_def_integration));
   const int Na = x * (Ntable.N_a - 1) + 1;
-  // start of the SHIFTED source support (zmax_source_photoz)
+  // start of the shifted source support (zmax_source_photoz)
   const double amin = 1.0/(zmax_source_photoz() + 1.0);
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q
   // integrand divides by chi(a')
@@ -2434,7 +2436,7 @@ double g_tomo(double ainput, const int ni) {
         // kernel there from the running sums: g = P - chi * Q
         if (i % x == 0) {
           const int k = i / x;
-          table[j][k] = P - chi(amin+i*da) * Q; // that is glens
+          table[j][k] = P - chi(amin+i*da) * Q; // the lensing efficiency
         }
       }
     }
@@ -2508,6 +2510,7 @@ double g_tomo(double ainput, const int ni) {
 //     - cosmology.random          (χ(a) depends on cosmology)
 //     - nuisance.random_photoz_shear  (source photo-z shifts)
 //     - redshift.random_shear         (source n(z) distribution)
+//     - redshift.shear_nbin           (the bin count sizes the table)
 //
 // Parameters:
 //   a  — scale factor at which to evaluate
@@ -2515,7 +2518,7 @@ double g_tomo(double ainput, const int ni) {
 //
 // Returns:
 //   g2(a, ni), linearly interpolated from the precomputed table.
-//   Returns 0 if a is outside the tabulated range.
+//   Returns 0 if a ≤ a_min or a > 1 − dac (outside the tabulated range).
 // ---------------------------------------------------------------------------
 double g2_tomo(double a, int ni)
 {
@@ -2528,7 +2531,7 @@ double g2_tomo(double a, int ni)
   // x = fine trapezoid steps per coarse table cell (Na - 1 = x*(N_a - 1))
   const int x = 60*(1 + abs(Ntable.high_def_integration));
   const int Na = x * (Ntable.N_a - 1) + 1;
-  // start of the SHIFTED source support (zmax_source_photoz)
+  // start of the shifted source support (zmax_source_photoz)
   const double amin = 1.0 / (zmax_source_photoz() + 1.0);
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q and R
   // integrands divide by chi(a')
@@ -2679,6 +2682,7 @@ double g2_tomo(double a, int ni)
 //     - cosmology.random       (χ(a) depends on cosmological parameters)
 //     - nuisance.random_photoz_clustering  (photo-z nuisance shifts)
 //     - redshift.random_clustering         (lens n(z) distribution)
+//     - redshift.clustering_nbin           (the bin count sizes the table)
 //
 // Parameters:
 //   a  — scale factor at which to evaluate the lensing efficiency
@@ -2808,7 +2812,3 @@ double g_cmb(double a)
   
   return f_K(chi_cmb - chi(a))/fchi_cmb;
 }
-
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------

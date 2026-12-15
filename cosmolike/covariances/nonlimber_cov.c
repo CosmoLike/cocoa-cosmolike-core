@@ -410,7 +410,9 @@ void nonlimber_pairs_cov(
       // spin input of field f-nlens, already used at iteration
       // f-nlens < f. The spin input read now, row nlens+f > f, has not
       // been overwritten yet; the redshift-space rows, nlens+nfield+f,
-      // are never overwritten.
+      // are never overwritten. (The strict inequalities assume
+      // nlens >= 1; with nlens = 0, row f is field f's own spin input,
+      // read and replaced node by node like a lens density row.)
       for (int field=0; field<nfield; field++) {
         const double* spin = transfer[index][radial->nlens+field];
         double* output = transfer[index][field];

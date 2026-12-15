@@ -250,8 +250,8 @@ void ssc_mask_variance_cov(
 //
 // The local-mean correction is Takada & Hu (2013), Eq. 23: for a density
 // measured against the survey mean, dP_W/d delta_b = dP/d delta_b - 2P.
-// Its radial form here follows by differentiating the projected estimator;
-// see the external study's derivation, report 10, Section 3.5. U for a
+// Its radial form here follows by differentiating the projected
+// estimator. U for a
 // general counts/RSD/magnification estimator must be supplied explicitly.
 // It is not automatically the short-mode, ell-dependent window W_A.
 //

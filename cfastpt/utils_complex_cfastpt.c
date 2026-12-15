@@ -61,10 +61,11 @@ static inline double complex lngamma_lanczos(double complex z) {
 // ---------------------------------------------------------------------------
 // lngamma_ratio: Compute ln(Gamma(a)) - ln(Gamma(b)) in a single pass.
 //
-// Instead of two independent lngamma_lanczos calls (each doing 9 complex
-// divisions, a clog, etc.), this fused version shares the Lanczos series
-// loop: both xa and xb are accumulated in the same iteration, halving
-// the number of complex divisions.
+// Instead of two independent lngamma_lanczos calls, this fused version
+// shares one Lanczos series loop: both xa and xb accumulate in the same
+// iteration (8 complex divisions each, 16 in all - the same arithmetic
+// as two separate calls, at half the loop overhead), and the constant
+// 0.5*ln(2*pi) terms cancel in the difference, so they are never formed.
 //
 // The Lanczos approximation (g=7) gives:
 //   ln(Gamma(z+1)) = 0.5*ln(2*pi) + (z+0.5)*ln(z+g+0.5) - (z+g+0.5) + ln(x(z))
@@ -74,8 +75,10 @@ static inline double complex lngamma_lanczos(double complex z) {
 // leaving only the difference of the remaining terms.
 //
 // ASSUMPTION: Re(a) >= 0.5 and Re(b) >= 0.5, so the Lanczos reflection
-// formula (for Re(z) < 0.5) is not needed. This holds for all FAST-PT
-// calls where a and b come from (mu+1+q)/2 with mu >= 0.5.
+// formula (for Re(z) < 0.5) is not needed. For the FAST-PT callers
+// (g_m_vals and gamma_ratios), a and b are (mu + 1 +/- q_real)/2 plus
+// an imaginary part, so the assumption holds exactly when
+// |q_real| <= mu; mu >= 0.5 alone is not sufficient.
 //
 // Parameters:
 //   a, b:  complex arguments with Re(a) >= 0.5 and Re(b) >= 0.5
@@ -105,7 +108,8 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
 //
 // This kernel appears in the Mellin-space representation of the FAST-PT
 // convolution integrals. The mu parameter controls the spherical Bessel function 
-// order (mu = J + 0.5 for the J_abJ1J2Jk_ar terms), and q_real is the biasing exponent.
+// order (mu = J + 0.5 for the J_abJ1J2Jk terms), and q_real is the
+// biasing exponent.
 //
 // Uses lngamma_ratio for numerical stability: the log of the Gamma ratio
 // is computed in a single Lanczos pass (no overflow), then exponentiated.
@@ -174,9 +178,10 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
 //   2. The factor sqrt(pi)/2 * 2^z, where the power 2^z = exp(z * ln2)
 //      is computed for complex z via cexp.
 //
-// The relationship between f_z and the original gamma_ratios formulation:
-//   f_z encodes g_l = exp(z*ln2 + lngamma((l+z)/2) - lngamma((3+l-z)/2))
-//   specialized to l=0, rewritten in terms of g_m_vals for efficiency.
+// Altogether the function returns
+//   f(z) = sqrt(pi)/2 * 2^z * Gamma((1 + z)/2) / Gamma((2 - z)/2),
+// with the Gamma ratio supplied by g_m_vals at mu = 0.5, q = z - 0.5
+// (Step 1) and the prefactor applied in Step 2.
 //
 // Parameters:
 //   z_real:  real part of z (the biasing exponent nu)
@@ -216,26 +221,28 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
 // using the convolution theorem: FFT(in1) * FFT(in2) -> IFFT -> out.
 //
 // Used by IA_ta (deltaE2 term) and IA_mix (B term) for the direct
-// convolution integrals that don't go through J_abJ1J2Jk_ar.
+// convolution integrals that do not go through J_abJ1J2Jk.
 //
-// OPTIMIZATIONS (vs original fftconvolve_real):
-// 1. Static caching of memory blocks and FFTW plans. The sizes N1 and N2
-//    are always Nk and 2*Nk-1 (set by the IA kernel), so they never change
-//    across calls. Plans and buffers are created once and reused.
+// Design:
+// 1. Static caching of memory blocks and FFTW plans. The sizes N1 and
+//    N2 (Nk and 2*Nk - 1, set by the IA kernel) change only when the
+//    FAST-PT grid size changes; the guard below rebuilds the plans and
+//    buffers when they do, and otherwise reuses them.
 // 2. Two template r2c plans + one c2r plan instead of creating/destroying
 //    3 plans per call. The r2c plans use fftw_execute (same buffers), the
 //    c2r plan uses fftw_execute_dft_c2r to write directly into 'out'.
 // 3. Pre-zero-pad tails once at allocation time. Per-call memcpy only
 //    writes the data portion; the zero-padded tail is untouched.
-// 4. Eliminated the separate output array 'c' — the backward FFT writes
-//    directly into the caller's 'out' buffer via fftw_execute_dft_c2r.
+// 4. No separate output array: the backward FFT writes directly into
+//    the caller's 'out' buffer via fftw_execute_dft_c2r.
 // ---------------------------------------------------------------------------
 
 // Not thread-safe: uses static buffers/plans.
 void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
   //---------------------------------------------------------------------------
   // STATIC CACHE: buffers and plans persist across calls.
-  // Rebuilt only if N1 or N2 change (which in practice never happens).
+  // Rebuilt only if N1 or N2 change (only when the FAST-PT grid size
+  // changes, e.g. under an internal accuracy boost).
   // ---------------------------------------------------------------------------
   static long s_N1 = 0, s_N2 = 0;       // cached input sizes
   static long s_Ntotal = 0;              // N1 + N2 - 1 (output/FFT size)
@@ -311,7 +318,7 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
   // buffer instead of an intermediate array.
   fftw_execute_dft_c2r(s_pc, s_a1, out);
   
-  // FFTW's backward transform is unnormalized — divide by Ntotal
+  // FFTW's backward transform is unnormalized: divide by Ntotal
   for (long i = 0; i < s_Ntotal; i++) {
     out[i] *= s_inv_Ntotal;
   }

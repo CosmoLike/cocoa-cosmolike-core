@@ -145,10 +145,11 @@
 //
 // Suffixes:
 //
-//   *_work       = batched computation over many inputs
-//   int_for_*,
-//   int_*        = integrand of a mass or radius integral
-//   (no suffix)  = the cached table, read by interpolation
+//   *_tables     = builds or refills a cached table (hod_tables,
+//                  ia_tables)
+//   (no suffix)  = the cached reader, interpolating its table
+//   (*_params_at, *_shape and *_core: the fit splits of hb1nu and fnu,
+//   listed with the quantities above)
 // ---------------------------------------------------------------------------
 
 #define delta_c 1.686
@@ -639,7 +640,8 @@ static double tinker_alpha(
     //   d = (c_{j+1} - c_j)/(3 hc),
     //
     // with y = alpha_coarse and c = spline_curv. (The clamp on j is a
-    // guard only: the last dense node has r = 133.)
+    // guard only: the last dense node, aa = 1, has r = (NC - 1) + PAD,
+    // inside the coarse range.)
     for (int i=0; i<ND; i++) {
       const double r = (lim[0] + i*lim[2] - aa0)/hc;
 
@@ -751,7 +753,7 @@ double fnu(
 //   CONCENTRATION_BHATTACHARYA_2013 (the default) or
 //   CONCENTRATION_DUFFY_2008; other values abort.
 //
-// CONCENTRATION_DUFFY_2008: Duffy et al. 2008 (0804.2486 Table 1, FULL
+// CONCENTRATION_DUFFY_2008: Duffy et al. 2008 (0804.2486 Table 1, full
 // halo sample, mean-200 row: the same Delta = 200 rho_mean definition),
 //
 //   c(M,a) = 10.14 (M/M_piv)^-0.081 a^1.01,   M_piv = 2e12 Msun/h,
@@ -1342,8 +1344,9 @@ static struct {
 static void hod_tables(void)
 {
   // --- 1. ALLOCATION ---
-  // Rebuild: sizes, allocations, the GL nodes x_q, w_q and the a grid
-  // (first call, or Ntable or the clustering n(z) changed).
+  // Rebuild: sizes, allocations and the GL nodes x_q, w_q (first call,
+  // or Ntable or the clustering n(z) changed). The a grid is built in
+  // the refill block below, as the header says.
   if (NULL == hod_.tab ||
       fdiff2(hod_.cache[1], Ntable.random) ||
       fdiff2(hod_.cache[3], redshift.random_clustering))
@@ -1781,14 +1784,40 @@ static void halo_warmup(
 
 
 // ---------------------------------------------------------------------------
+// Thomas multipliers of the natural-spline tridiagonal system solved in
+// ln_k_spline_upsample (its header below derives the system). They
+// depend only on the node count, so the callers compute them once per
+// rebuild and reuse them for every row; mult[0] = mult[n_coarse-1] = 0
+// encodes the natural end conditions (zero curvature at both ends).
+//
+// Parameters:
+//   n_coarse - coarse nodes, pads included
+//   mult     - [n_coarse] output: the Thomas multipliers
+// ---------------------------------------------------------------------------
+static void ln_k_spline_multipliers(
+    const int n_coarse,
+    double* restrict mult
+  )
+{
+  mult[0] = 0.0;
+  for (int q=1; q<n_coarse-1; q++) {
+    mult[q] = 1.0/(4.0 - mult[q-1]);
+  }
+  mult[n_coarse-1] = 0.0;
+}
+
+
+// ---------------------------------------------------------------------------
 // Dense ln k values of a smooth function known exactly on a coarse ln k
 // grid: the 1-halo sums of p_gm and p_gg are evaluated at every
 // k_step-th ln k node only (plus pad nodes beyond each end, which keep
 // the natural spline's end conditions away from the table's range) and
 // filled in between by a natural cubic spline of their logarithm.
 //
-//   coarse node c sits at ln k = lnk_first + (c - pad) k_step dlnk,
-//   dense node j at ln k = lnk_first + j dlnk
+//   with lnk_first the first padded coarse node (the callers set it to
+//   lim[0] - pad k_step dlnk, lim[0] the first dense node):
+//   coarse node c sits at ln k = lnk_first + c k_step dlnk,
+//   dense node j at ln k = lim[0] + j dlnk
 //
 // The spline follows spline_coeffs_uniform (basics.h): curvatures from
 // the tridiagonal system [1 4 1] c = (3/h^2) (second differences),
@@ -1809,19 +1838,6 @@ static void halo_warmup(
 //   curv      - [n_coarse] scratch: the spline curvatures c_q
 //   ln_dense  - [n_dense] output: the spline at the dense nodes
 // ---------------------------------------------------------------------------
-static void ln_k_spline_multipliers(
-    const int n_coarse,
-    double* restrict mult
-  )
-{
-  mult[0] = 0.0;
-  for (int q=1; q<n_coarse-1; q++) {
-    mult[q] = 1.0/(4.0 - mult[q-1]);
-  }
-  mult[n_coarse-1] = 0.0;
-}
-
-
 static void ln_k_spline_upsample(
     const double* restrict ln_coarse,
     const int n_coarse,
@@ -1921,8 +1937,8 @@ static void ln_k_spline_upsample(
 // in every bin (u_g's condition, checked in the refill); else abort.
 //
 // Thread safety: the single-threaded halo_warmup call before the
-// threaded loops builds every lazy table the rows read (its header). One
-// parallel region per bin.
+// threaded loops builds every lazy table the rows read (its header).
+// One parallel region, collapse(2) over all (bin, a-row) pairs.
 //
 // Cache invalidation:
 //   rebuild block (table, lim, gl, bin_tab, a_tab, k_tab, k_mult; every
@@ -1931,10 +1947,11 @@ static void ln_k_spline_upsample(
 //     clustering n(z))
 //   refill: cosmology.random, Ntable.random, nuisance.random_galaxy_bias
 //     (HOD, gc, and the magnification bias that widens amax_lens),
-//     redshift.random_clustering, nuisance.random_photoz_clustering or
-//     redshift.random_shear (the source n(z) edge amax_lens widens to);
-//     the per-bin a ranges (amin_lens, amax_lens: they move with the
-//     lens photo-z shift and stretch) are set at every refill
+//     redshift.random_clustering, nuisance.random_photoz_clustering,
+//     redshift.random_shear (the source n(z) edge amax_lens widens to),
+//     or the OpenMP max thread count (it sizes the thread-private
+//     scratch); the per-bin a ranges (amin_lens, amax_lens: they move
+//     with the lens photo-z shift and stretch) are set at every refill
 //
 // Parameters:
 //   k  - wavenumber in (c/H0)^-1
@@ -1969,7 +1986,8 @@ double p_gm(
                                    // a-row) iteration's scratch: c,
                                    // ln(1+c), r_s, ln r_s and the same
                                    // for c_g = gc c, then W1, W0
-  static double*** k_tab   = NULL; // [n_threads][3][n_dense + pads]:
+  static double*** k_tab   = NULL; // [n_threads][3][n_dense + n_coarse]
+                                   // (Ntable.N_k_nlin + n_coarse):
                                    // the coarse ln k scratch (coarse
                                    // ln GM02, curvatures,
                                    // dense ln GM02)
@@ -2002,10 +2020,9 @@ double p_gm(
 
     nbin  = redshift.clustering_nbin;
     na    = Ntable.halo_na_lens; // a nodes per lens bin
-    // mass-node ladder: the default already lands far inside the
-    // code's chi2 error budget (measured ladder: the skill file's
-    // halo.c numerics); high_def_integration steps toward the largest
-    // GSL rule
+    // mass-node ladder: a measured convergence ladder puts the default
+    // far inside the code's chi2 error budget; high_def_integration
+    // steps toward the largest GSL rule
     if (0 == abs(Ntable.high_def_integration)) {
       nnode = Ntable.halo_nm;
     }
@@ -2065,7 +2082,8 @@ double p_gm(
 
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
-  // any of the six tags differs from the table's
+  // any of the seven tags differs from the table's (the seventh is the
+  // OpenMP max thread count, which sizes the thread-private scratch)
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
@@ -2503,7 +2521,8 @@ double p_gg(
                                     // (bin, a-row) iteration's scratch:
                                     // c_g, ln(1+c_g), r_s,g, ln r_s,g,
                                     // W2, W1
-  static double*** k_tab    = NULL; // [n_threads][3][n_dense + pads]:
+  static double*** k_tab    = NULL; // [n_threads][3][n_dense + n_coarse]
+                                    // (Ntable.N_k_nlin + n_coarse):
                                     // the coarse ln k scratch (coarse
                                     // ln G02, curvatures,
                                     // dense ln G02)
@@ -2536,10 +2555,9 @@ double p_gg(
 
     nbin  = redshift.clustering_nbin;
     na    = Ntable.halo_na_lens; // a nodes per lens bin
-    // mass-node ladder: the default already lands far inside the
-    // code's chi2 error budget (measured ladder: the skill file's
-    // halo.c numerics); high_def_integration steps toward the largest
-    // GSL rule
+    // mass-node ladder: a measured convergence ladder puts the default
+    // far inside the code's chi2 error budget; high_def_integration
+    // steps toward the largest GSL rule
     if (0 == abs(Ntable.high_def_integration)) {
       nnode = Ntable.halo_nm;
     }
@@ -2606,7 +2624,8 @@ double p_gg(
 
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
-  // any of the six tags differs from the table's
+  // any of the seven tags differs from the table's (the seventh is the
+  // OpenMP max thread count, which sizes the thread-private scratch)
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
@@ -2949,7 +2968,7 @@ double p_gg(
 // Sign convention: the readers return P_dI^1h with the sign of a_1h;
 // the C_l cores of cosmo2D.c subtract it, as they subtract the NLA term
 // (P_dI^phys = -[f_rc C_1 P_delta f_2h + P_dI^1h], C_1(a) the NLA
-// amplitude IA_A1_Z1 of cosmo2D.c, > 0 for A_IA > 0). Radial alignment,
+// amplitude IA_A1_Z1 of IA.c, > 0 for A_IA > 0). Radial alignment,
 // a_1h > 0, is a negative dI correlation, the same sense as A_IA > 0.
 //
 // Scope: the matter-intrinsic and intrinsic-intrinsic 1-halo terms. The

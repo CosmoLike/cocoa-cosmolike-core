@@ -268,7 +268,9 @@ void reset_cmb_struct(void)
 }
 
 void reset_Ntable_struct(void)
-{ // Multiples of 8 (cache line; OpenMP Core usually set to 4/8; AVX2)
+{ // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
+  // of 8 (cache line, AVX2 width, common 4/8-thread teams); refinement
+  // factors and physical counts need not be.
   Ntable.LMAX     = 100000;
   Ntable.random   = 0.0;
   Ntable.N_a      = 256;   // N_a       
@@ -279,13 +281,12 @@ void reset_Ntable_struct(void)
   Ntable.N_ell[NODES_COARSE] = 192; // ss/gs table coarse grid; 0 = exact N_ell      
   // Ntheta: number of real-space angular bins (init_binning_real_space
   // sets it); cosmo2D.c's real-space projections and set_bin_average in
-  // basics.c read it, contrary to the trailing note on the next line
-  Ntable.Ntheta   = 256;   // N_theta (not used by cosmo2d) 
+  // basics.c read it
+  Ntable.Ntheta   = 256;
   Ntable.N_M[NODES_DENSE]      = 1024;  // N_M, M = mass (Halo Model)
   // N_M[NODES_COARSE]: no table reads this slot (structs.h); the FFTLog
-  // variance of cosmo3D.c fills every N_M[NODES_DENSE] node itself, so
-  // the trailing note on the next line does not apply
-  Ntable.N_M[NODES_COARSE] = 192; // coarse sigma^2(M) nodes (upsampled to N_M)
+  // variance of cosmo3D.c fills every N_M[NODES_DENSE] node itself
+  Ntable.N_M[NODES_COARSE] = 192;
   Ntable.halo_uks_n[UKS_N_LNC] = 40;       // u_KS coarse ln c nodes (u_KS not compiled)
   Ntable.halo_uks_n[UKS_N_LNZ] = 64;       // u_KS coarse ln z nodes (u_KS not compiled)
   Ntable.halo_nfw_n = 131072; // u_nfw_c exact dense ln t nodes (halo.c)
@@ -297,8 +298,8 @@ void reset_Ntable_struct(void)
   Ntable.halo_uks_m[UKS_M_LNC1D] = 70;     // u_KS dense refinement: ln c (1D)
   Ntable.halo_hmf_n[NODES_COARSE][HMF_TINKER_2010] = 128;  // tinker_alpha exact aa
   Ntable.halo_hmf_n[NODES_DENSE][HMF_TINKER_2010] = 4096; // tinker_alpha dense aa
-  Ntable.halo_nm = 64;       // spectra mass nodes at hdi 0: chi2 ladder in
-                             // the skill file (floor: 64)
+  Ntable.halo_nm = 64;       // spectra mass nodes at hdi 0: a measured
+                             // chi2 convergence ladder sets the floor 64
   Ntable.halo_nk_step = 4;   // p_gm/p_gg coarse ln k step at hdi 0
   Ntable.halo_na_lens = 51;  // p_gm/p_gg a nodes per lens bin
   Ntable.halo_ia_lmax = 6;   // halo IA multipoles: F21's l <= 6
@@ -349,8 +350,3 @@ void reset_Ntable_struct(void)
   // path for values down to 0.27, and 1.0 recovers that path exactly
   Ntable.FPT_internal_accuracy_boost = 0.5;
 }
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------

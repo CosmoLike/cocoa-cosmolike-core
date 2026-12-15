@@ -41,7 +41,7 @@ static double LF_coefficients[2][5] =
  { 
     {-1.,0.,0.,0.,0.},
     {-1.,0.,0.,0.,0.}
-  }; //{ Phistat, alpha, Mstar, Q, P} [0][] = red, [1][] = all
+  }; //{ Phi_star, alpha, Mstar, Q, P} [0][] = red, [1][] = all
 
 static double LF_coefficients_GAMA[2][5] =
   {
@@ -281,8 +281,8 @@ double A_IA_Joachimi(const double a)
 // overdensities, opposite to the tangential lensing shear. The callers
 // apply that minus sign: they subtract W_source * IA_A1_Z1 from the
 // lensing kernel (cosmo2D.c, cosmo2D_cluster.c, covariances/). The
-// COCOA warnings in the body compare with C1_TA of the original CosmoLike
-// TATT code (cosmo2D_fullsky_TATT.c, not part of this library), which
+// sign convention differs from C1_TA of the original CosmoLike TATT
+// code (cosmo2D_fullsky_TATT.c, not part of this library), which
 // carried the sign itself.
 //
 // Parameters:
@@ -299,8 +299,8 @@ void IA_A1_Z1Z2(
     double res[2]
   )
 { 
-  // COCOA (WARNING): THERE IS MINUS SIGN DIFFERENCE COMPARED TO C1_TA 
-  // COCOA (WARNING): IN ORIGINAL COSMOLIKE (SEE: cosmo2D_fullsky_TATT.c)
+  // (the header above records the sign difference from the original
+  // CosmoLike C1_TA)
 
   if (!(a>0)) 
   {
@@ -376,9 +376,9 @@ double IA_A1_Z1(const double a, const double growfac_a, const int n1)
 // terms linear in C2, 25 in the C2^2 term; cosmo2D.c,
 // covariances/ia_cov.c), and carries one power of Omega_m, the scaling
 // the DES Y1 cosmic-shear analysis adopted for C1 and C2 alike (Troxel et
-// al. 2018, as noted by Blazek et al. 2019). The COCOA warning in the
-// body compares with C2_TT of the original CosmoLike TATT code, which
-// included the 5.
+// al. 2018, as noted by Blazek et al. 2019). C2_TT of the original
+// CosmoLike TATT code (cosmo2D_fullsky_TATT.c, not part of this
+// library) included the 5.
 //
 // Parameters: as IA_A1_Z1Z2.
 // ---------------------------------------------------------------------------
@@ -389,8 +389,8 @@ void IA_A2_Z1Z2(
     const int n2, 
     double res[2]
   )
-{ // COCOA (WARNING): THERE IS factor x5 DIFFERENCE COMPARED TO C2_TT 
-  // COCOA (WARNING): IN ORIGINAL COSMOLIKE (SEE: cosmo2D_fullsky_TATT.c)
+{ // (the header above records the factor-5 difference from the
+  // original CosmoLike C2_TT)
   if (!(a>0)) 
   {
     log_fatal("a>0 not true");

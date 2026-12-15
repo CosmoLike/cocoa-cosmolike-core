@@ -9970,7 +9970,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   fid = H5Fopen(allsims, H5F_ACC_RDONLY, H5P_DEFAULT);
   if (fid < 0) {log_fatal("Failed to open HDF5 file %s", allsims); exit(1);}
 
-  { // READ REDSHIFT
+  { // read the snapshot redshifts zBins
     if (sprintf(ch, "/%s/zBins", sim) < 0) {
       log_fatal("array allocation failed"); exit(1);
     }
@@ -10012,7 +10012,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     }
     free(tmp);
   }
-  { // READ LOG(K)
+  { // read logkBins: log10(k / (h/Mpc)), the wavenumber grid
     if (sprintf(ch, "/%s/logkBins", sim) < 0) {
       log_fatal("array allocation failed"); exit(1);
     }
@@ -10053,7 +10053,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     }
     free(tmp);
   }
-  { // READ P(K,Z)
+  { // read logPkR/sim<tag>: log10 of the ratio
+    // S = P_hydro(k, z) / P_DMO(k, z), not the power spectrum itself
     if (sprintf(ch, "/%s/logPkR/sim%d", sim, tag) < 0)  {
       log_fatal("array allocation failed"); exit(1);
     }
