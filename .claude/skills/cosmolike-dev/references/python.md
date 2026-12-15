@@ -58,7 +58,10 @@ Words used below:
    typing. Do not leave a choice between a compact idiom and an explicit
    form open: the explicit form is the answer on cold paths.
 4. Match the file: its indentation, its naming, its docstring format, its
-   comment density. A rename is its own commit.
+   comment density. The exception is the `Arguments:` layout of Section 7
+   (Docstrings): a block that the change writes or edits takes that layout
+   in full. The other blocks of the file are not reflowed in passing
+   (Section 9). A rename is its own commit.
 
 
 ## 3. Cold paths: explicit, C-like control flow
@@ -203,8 +206,9 @@ Every module, function, method and class has one.
 - A function docstring has, as applicable:
   - a first sentence with a subject and a verb;
   - the mechanism and the reason it is built this way;
-  - an `Arguments:` block naming every parameter, in the file's format
-    (`name = what it is, units / shape / valid range`);
+  - an `Arguments:` block naming every parameter as
+    `name = what it is, units / shape / valid range`, in the layout given
+    after this list;
   - a `Returns:` block with type, shape and units;
   - a `Raises:` block, or the refusal conditions;
   - side effects: files written, figures drawn, state changed;
@@ -218,6 +222,51 @@ C_cs [n_ell, n_richness, n_cluster_z, n_source]
 
 legend: n_ell = multipoles, n_richness = richness bins,
         n_cluster_z = cluster redshift bins, n_source = source bins
+```
+
+The `Arguments:` layout helps the eye find one argument in a long list:
+
+- Prefer one entry per argument. Two names may share an entry when one
+  description is exact for both, such as the two ends of a range
+  (`lmin, lmax = multipole range on the horizontal axis`).
+- The `=` signs of the block sit in one column. Continuation lines start
+  under the first word of the description. The entries keep the file's
+  indent under `Arguments:`.
+- A name longer than 20 characters does not set the column. It keeps one
+  space before its `=`. Its continuation lines start 4 spaces to the
+  right of the name.
+- A block with more than eight entries is split into groups by role, with
+  one blank line between groups. Inside a group, keep the signature order.
+- For a plotting function the groups are, in this order: the data (`ell`,
+  `C_ss`, `C_ss_ref`, `param`); the curve style (`linestyle`, `marker`);
+  the axes (`lmin`, `lmax`, `ylim`, `rescale`); the legend and colorbar
+  (`legend`, `colorbarlabel`); the figure (`figsize`, `show`). For another
+  function, prefer inputs, then settings that change the result, then run
+  control (MPI, threads, seeds), then outputs (files and records).
+- When an entry gives its default value, the default goes last, as
+  `(default: value)`, kept on one line. When that value switches a
+  behavior on or off (None often does), the entry also says what it does.
+  Do not add defaults that the signature already shows.
+
+Part of the block of `plot_C_ss_tomo_limber`; its curve-style and figure
+groups are left out:
+
+```python
+    Arguments:
+      ell           = 1D array of multipoles, shared by every C_ss entry.
+      C_ss          = list of 3D arrays [n_ell, n_bins, n_bins], one per
+                      curve.
+      C_ss_ref      = 3D reference array; the panels then show
+                      C / C_ref - 1 (default: None).
+      param         = sweep values that color the curves and the
+                      colorbar (default: None).
+
+      lmin, lmax    = multipole range on the horizontal axis.
+      rescale       = 1 multiplies each panel by its own power of ten;
+                      None keeps one y-range per panel (default: None).
+
+      legend        = one label per curve (default: None).
+      colorbarlabel = LaTeX label of the sweep colorbar (default: None).
 ```
 
 ### Comments
@@ -377,8 +426,9 @@ figures of different probes look alike and notebooks can swap them.
   inside panels count from 1.
 - **The color of a swept curve is read from the same normalization as the
   colorbar**, so a curve and the bar agree for a sweep of any length.
-- **The docstring** lists every argument in the `name = description` form
-  of the file and ends with the three return cases (0, None, `(fig, axes)`).
+- **The docstring** lists every argument in the `Arguments:` layout of
+  Section 7 (Docstrings) and ends with the three return cases (0, None,
+  `(fig, axes)`).
 - **Check the figure, not only the code.** Render every mode on real or
   saved arrays (absolute, rescaled, ratio, with data, with markers, with an
   excluded panel) and look at the images: overlapping tick labels, a legend
