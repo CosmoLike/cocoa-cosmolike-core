@@ -86,8 +86,11 @@
         NUMEXPR_NUM_THREADS COCOA_TEST_YAMLS; do
       LAUNCHER+=( -x "${VAR}" )
     done
-    if [ "${STAGE}" = 2 ] && [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
-      # Three equal groups can span two sockets. Keep the groups disjoint.
+    if [ "${STAGE}" = 2 ] && [ "${COVARIANCE_MATRIX_PACKAGES:-}" = 2 ]; then
+      # Keep the whole OpenMP team on one socket for both Stage 2 launches.
+      LAUNCHER+=( --bind-to core --report-bindings )
+      LAUNCHER+=( --rank-by slot --map-by "ppr:1:package:pe=${2:?}" )
+    elif [ "${STAGE}" = 2 ] && [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
       LAUNCHER+=( --bind-to core --report-bindings )
       LAUNCHER+=( --rank-by slot --map-by "slot:pe=${2:?}" )
     else
@@ -247,6 +250,9 @@
     MATRIX_RANKS="${RANKS}"
     if [ "${MATRIX_RANKS}" -gt "${COVARIANCE_PROFILES:-4}" ]; then
       MATRIX_RANKS="${COVARIANCE_PROFILES:-4}"
+    fi
+    if [ "${COVARIANCE_MATRIX_PACKAGES:-}" = 2 ] && [ "${MATRIX_RANKS}" -gt 2 ]; then
+      MATRIX_RANKS=2
     fi
     MATRIX_THREADS=$((THREADS * RANKS / MATRIX_RANKS))
     PYTEST_THREADS=$((RANKS * THREADS))
