@@ -16,9 +16,9 @@ from scipy.linalg import solve_triangular
 from scipy.stats import chi2
 
 from .covariance_metrics import _positive_covariance, forecast_metrics, metric_shifts
+from .covariance_profiles import HALO, comparison_pairs, trial_names
 
 
-_PROFILES = ("mcmc", "midpoint", "postprocessing")
 _TERMS = ("total", "gaussian", "ssc", "cng")
 _SWAP_TERMS = ("gaussian", "ssc", "cng")
 # These are observed-PTE decision levels, not covariance-accuracy tolerances.
@@ -136,7 +136,7 @@ def diagnostics(
     n_mocks=10000,
     seed=137,
 ):
-    """Evaluate three covariances and six one-component replacements.
+    """Evaluate the original covariances and one-component replacements.
 
     The full input matrices have already passed the survey driver's row,
     component-sum and positivity checks. This function checks retained
@@ -146,7 +146,7 @@ def diagnostics(
     their signed shifts use the Postprocessing forecast as reference.
 
     Arguments:
-      components     = mapping for mcmc, midpoint and postprocessing; each
+      components     = three standard profiles and optional halo trials. Each
                        maps total, gaussian, ssc and cng to full covariance
                        matrices [n_full,n_full], in observable squared units.
       rows           = retained full-matrix indices [n_rows] in the same
@@ -161,7 +161,7 @@ def diagnostics(
 
     Returns:
       JSON-safe mapping with original goodness-of-fit statistics, pairwise
-      decision changes, and six swap records. A valid swap has forecast,
+      decision changes, and swap records. A valid swap has forecast,
       shifts and goodness-of-fit; an invalid one has a reason and nulls.
       All PTE statistics use n_rows degrees of freedom.
 
@@ -178,12 +178,18 @@ def diagnostics(
         raise ValueError(f"seed must be a nonnegative integer; got {seed!r}.")
     if 0 > seed:
         raise ValueError(f"seed must be a nonnegative integer; got {seed!r}.")
-    if not hasattr(components, "keys") or set(components) != set(_PROFILES):
-        raise ValueError(f"Components must name exactly {_PROFILES}.")
-    for profile in _PROFILES:
+    if not hasattr(components, "keys"):
+        raise ValueError("Components must be a mapping of covariance profiles.")
+    profiles = trial_names(components)
+    for profile in profiles:
         terms = components[profile]
         if not hasattr(terms, "keys") or set(terms) != set(_TERMS):
             raise ValueError(f"{profile} must contain exactly {_TERMS} covariance terms.")
+    for profile in HALO:
+        if profile in components and not np.array_equal(
+            components[profile]["gaussian"], components["postprocessing"]["gaussian"]
+        ):
+            raise ValueError(f"{profile} changed the fixed Gaussian covariance")
 
     reference_total = components["postprocessing"]["total"]
     reference_forecast = forecast_metrics(
@@ -210,7 +216,7 @@ def diagnostics(
         "swaps": {},
     }
     original_pte = {}
-    for profile in _PROFILES:
+    for profile in profiles:
         full = _positive_covariance(
             matrix=components[profile]["total"],
             label=f"{profile} full covariance",
@@ -236,23 +242,25 @@ def diagnostics(
         original_pte[profile] = pte
 
     truth_pte = original_pte["postprocessing"]
-    for profile in _PROFILES:
+    for profile in profiles:
         gof = result["originals"][profile]["gof"]
         gof["crossings_vs_truth"] = _crossings(
             first_pte=truth_pte,
             second_pte=original_pte[profile],
         )
-    pairs = (("mcmc", "midpoint"), ("mcmc", "postprocessing"),
-             ("midpoint", "postprocessing"))
-    for first, second in pairs:
+    for first, second in comparison_pairs(components):
         result["original_pairs"][f"{first}__{second}"] = _crossings(
             first_pte=original_pte[first],
             second_pte=original_pte[second],
         )
 
     reference_full = np.asarray(reference_total, dtype=np.float64)
-    for source in ("mcmc", "midpoint"):
+    for source in profiles:
+        if source == "postprocessing":
+            continue
         for term in _SWAP_TERMS:
+            if source in HALO and term == "gaussian":
+                continue
             label = f"{term}_from_{source}"
             source_term = np.asarray(components[source][term], dtype=np.float64)
             reference_term = np.asarray(components["postprocessing"][term],

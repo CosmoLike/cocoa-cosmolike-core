@@ -2,7 +2,7 @@
 
 Each candidate covariance gives parameter widths and figures of merit
 with one fixed set of data-vector derivatives. A survey can supply three
-profiles for an advisory comparison. Other surveys use the four-trial
+profiles with optional halo quadrature trials. Other surveys use the four-trial
 screen for convergence in quadrature and interpolation. Both paths
 reject inconsistent components, layouts and nonpositive total matrices.
 
@@ -512,11 +512,11 @@ def _check_inputs(
             ):
                 predictions[trial][key] = resolved[key]
     else:
-        if tuple(profiles) != covariance_profiles.NAMES:
-            raise ValueError("Supply MCMC, Midpoint and Postprocessing in that order")
-        for label, profile in profiles.items():
+        for label in covariance_profiles.trial_names(profiles):
+            profile = profiles[label]
             resolved = covariance_profiles.resolve(original=settings, profile=profile)
             predictions[label] = covariance_profiles.controls(settings=resolved)
+        covariance_profiles.check_halo_controls(trials=predictions)
     plan = {
         "project": project.name, "space": space, "center": center, "steps": steps,
         "highest": [native["accuracyboost"], native["integration_accuracy"],
@@ -616,12 +616,12 @@ def _matrices(
     folder = run / "matrices"
     folder.mkdir(exist_ok=True)
     if profiles is None:
-        schedule = assignments(size)
+        assigned = assignments(size)[rank::size]
     else:
-        schedule = tuple(reversed(covariance_profiles.NAMES))
-        if size > len(schedule):
-            raise ValueError("Use at most one rank per covariance profile")
-    for name in schedule[rank::size]:
+        assigned = covariance_profiles.assigned_trials(
+            profiles=profiles, rank=rank, size=size,
+        )
+    for name in assigned:
         target = folder / (name + ".npz")
         receipt = target.with_suffix(".json")
         if profiles is None:
@@ -693,8 +693,9 @@ def compare(
         if plan.get("profiles") != profiles:
             raise ValueError("Saved covariance profiles differ from the survey inputs")
         definitions = plan["trials"]
-        if set(definitions) != set(covariance_profiles.NAMES):
+        if set(definitions) != set(profiles):
             raise ValueError("Incomplete covariance profile set")
+        covariance_profiles.check_halo_controls(trials=definitions)
     for name, pair in definitions.items():
         path = run / "matrices" / (name + ".npz")
         receipt = json.loads(path.with_suffix(".json").read_text())
@@ -778,7 +779,7 @@ def compare(
 
 def main(
     project,  # path to the project
-    profiles=None,  # optional three-profile comparison
+    profiles=None,  # optional survey profiles and independent halo trials
 ):
     """Run one covariance step for the supplied project folder.
 

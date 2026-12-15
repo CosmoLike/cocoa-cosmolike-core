@@ -76,9 +76,14 @@ def test_same_path_changed_mask(tmp_path):
     assert before["mask_file"] != after["mask_file"]
 
 
-def _archives(run):
-    """Write three unequal four-row covariances with one shared derivative archive."""
+def _archives(run, include_halo=False):
+    """Write four-row covariances with one shared derivative archive."""
     base, specifications = _inputs()
+    if include_halo:
+        for level, name in enumerate(profiles.HALO, start=1):
+            specifications[name] = dict(
+                specifications["postprocessing"], integration_accuracy_halo=level,
+            )
     matrices = run / "matrices"
     derivatives = run / "derivatives"
     matrices.mkdir()
@@ -113,7 +118,7 @@ def _archives(run):
         derivatives / "inputs.json",
         {"run": ids["plan"], "sha256": ids["derivatives"], "layout": layout},
     )
-    for i, name in enumerate(profiles.NAMES):
+    for i, name in enumerate(specifications):
         actual = json.loads(json.dumps(definitions[name]))
         spec = specifications[name]
         actual["cosmology"]["accuracy_record"] = {
@@ -124,14 +129,17 @@ def _archives(run):
             "halofit_version": "mead2020",
             "max_eta_k": 18000.0,
         }
-        total = (1 + i) * (MIXING @ MIXING.T)
+        shape = MIXING @ MIXING.T
+        gaussian = 0.75 * min(1 + i, 3) * shape
+        ssc = 0.125 * (1 + i) * shape
+        cng = 0.125 * (1 + i) * shape
         path = matrices / (name + ".npz")
         np.savez(
             file=path,
-            gaussian=0.75 * total,
-            ssc=0.125 * total,
-            cng=0.125 * total,
-            total=total,
+            gaussian=gaussian,
+            ssc=ssc,
+            cng=cng,
+            total=gaussian + ssc + cng,
             rows=ROWS,
             coordinate=COORDINATE,
             settings_json=json.dumps(actual),
@@ -160,6 +168,66 @@ def test_advisory_report(tmp_path):
     assert 6 == len(record["diagnostics"]["swaps"])
     assert 4 == len((tmp_path / "convergence.tsv").read_text().splitlines())
     assert "postprocessing" in (tmp_path / "convergence.md").read_text()
+
+
+def test_halo_report_and_placement(tmp_path):
+    """Compare each pair within a ladder and build each trial only once."""
+    specs = _archives(tmp_path, include_halo=True)
+    for size in range(1, 6):
+        jobs = []
+        for rank in range(size):
+            tasks = profiles.assigned_trials(profiles=specs, rank=rank, size=size)
+            if rank == 0 and size > 1:
+                assert tasks == ("halo_256",)
+            jobs.extend(tasks)
+        assert sorted(jobs) == sorted(specs)
+    assert 0 == driver.compare(run=tmp_path, profiles=specs)
+    result = json.loads((tmp_path / "convergence.json").read_text())
+    noise = result["diagnostics"]
+    assert result["advisory"] and "selected" not in result
+    assert set(result["metrics"]) == set(noise["originals"]) == set(specs)
+    assert noise["truth"] == "postprocessing"
+    assert (noise["seed"], noise["n_mocks"]) == (137, 10000)
+    assert len(noise["swaps"]) == 10
+    assert len(result["comparisons"]) == 6
+    for pair in ("postprocessing__halo_128", "postprocessing__halo_256",
+                 "halo_128__halo_256"):
+        assert result["comparisons"][pair]["largest_percent"] > 0
+        assert pair in noise["original_pairs"]
+    for name in profiles.HALO:
+        assert f"gaussian_from_{name}" not in noise["swaps"]
+        for term in ("ssc", "cng"):
+            assert noise["swaps"][f"{term}_from_{name}"]["status"] == "valid"
+    assert len((tmp_path / "convergence.tsv").read_text().splitlines()) == 6
+    assert "halo_128 to halo_256" in (tmp_path / "convergence.md").read_text()
+
+
+def test_reject_changed_gaussian_with_consistent_receipt(tmp_path):
+    """A halo-only trial must leave G unchanged, even if total and hashes agree."""
+    specs = _archives(tmp_path, include_halo=True)
+    path = tmp_path / "matrices/halo_128.npz"
+    with np.load(path, allow_pickle=False) as saved:
+        arrays = dict(saved)
+    arrays["gaussian"] *= 1.01
+    arrays["total"] = arrays["gaussian"] + arrays["ssc"] + arrays["cng"]
+    np.savez(file=path, **arrays)
+    receipt = json.loads(path.with_suffix(".json").read_text())
+    receipt["sha256"] = driver._hash(path)
+    driver._save(path.with_suffix(".json"), receipt)
+    with pytest.raises(ValueError, match="fixed Gaussian"):
+        driver.compare(run=tmp_path, profiles=specs)
+
+
+def test_reject_mixed_controls_and_incomplete_halo_pair(tmp_path):
+    """Changing angular integration or losing an endpoint confounds the comparison."""
+    _archives(tmp_path, include_halo=True)
+    trials = json.loads((tmp_path / "plan.json").read_text())["trials"]
+    trials["halo_256"]["angle_nquad"] *= 2
+    with pytest.raises(ValueError, match="angle_nquad"):
+        profiles.check_halo_controls(trials=trials)
+    del trials["halo_256"]
+    with pytest.raises(ValueError, match="Incomplete"):
+        profiles.check_halo_controls(trials=trials)
 
 
 def test_stale_profile_and_camb(tmp_path):

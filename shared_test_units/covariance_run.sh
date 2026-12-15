@@ -90,7 +90,7 @@
       # Keep the whole OpenMP team on one socket for both Stage 2 launches.
       LAUNCHER+=( --bind-to core --report-bindings )
       LAUNCHER+=( --rank-by slot --map-by "ppr:1:package:pe=${2:?}" )
-    elif [ "${STAGE}" = 2 ] && [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
+    elif [ "${STAGE}" = 2 ] && [ -n "${COVARIANCE_PROFILES:-}" ]; then
       LAUNCHER+=( --bind-to core --report-bindings )
       LAUNCHER+=( --rank-by slot --map-by "slot:pe=${2:?}" )
     else
@@ -108,7 +108,7 @@
     # A different allocation requires a new binding check. Profile runs
     # also recheck the plan and the hashes of any expensive saved work.
     if [ "${NAME}" != worker_preflight ] && covariance_done "${NAME}" &&
-       { [ "${COVARIANCE_PROFILES:-}" != 3 ] || [ "${NAME}" = pytest ]; }; then
+       { [ -z "${COVARIANCE_PROFILES:-}" ] || [ "${NAME}" = pytest ]; }; then
       printf '  [%s] %s (done)\n' "${STAGE}" "${NAME}"
       return 0
     fi
@@ -324,7 +324,7 @@
 
     covariance_stage_counts
     covariance_stage 2 'production covariance ladder'
-    if [ "${COVARIANCE_PROFILES:-}" = 3 ]; then
+    if [ -n "${COVARIANCE_PROFILES:-}" ]; then
       covariance_step matrix_preflight mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
         "${SHARED}/worker_preflight.py" "${PROJECT_DIR}" \
         --ranks "${MATRIX_RANKS}" --threads "${MATRIX_THREADS}" --directory "${RUN_DIR}" \

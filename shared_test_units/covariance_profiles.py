@@ -13,6 +13,112 @@ from .covariance_metrics import metric_shifts
 
 
 NAMES = ("mcmc", "midpoint", "postprocessing")
+HALO = ("halo_128", "halo_256")
+
+
+def trial_names(records):
+    """Order the three profiles and any additional halo trials.
+
+    Arguments:
+      records = mapping keyed by trial name.
+    Returns:
+      Tuple of three or five names in reporting order.
+    Raises:
+      ValueError if a profile is missing, the halo pair is incomplete
+      or a name is unknown.
+    """
+    if set(records) == set(NAMES):
+        return NAMES
+    if set(records) == set(NAMES + HALO):
+        return NAMES + HALO
+    raise ValueError(f"Incomplete covariance profile set: {list(records)}")
+
+
+def comparison_pairs(records):
+    """Share the Postprocessing row between the two comparisons.
+
+    Arguments:
+      records = mapping keyed by the names accepted by trial_names.
+    Returns:
+      List of (source, target) pairs, three per ladder.
+    Raises:
+      ValueError for an incomplete or unknown trial set.
+    """
+    pairs = [
+        ("mcmc", "midpoint"),
+        ("mcmc", "postprocessing"),
+        ("midpoint", "postprocessing"),
+    ]
+    if trial_names(records) == NAMES + HALO:
+        pairs.extend([
+            ("postprocessing", "halo_128"),
+            ("halo_128", "halo_256"),
+            ("postprocessing", "halo_256"),
+        ])
+    return pairs
+
+
+def check_halo_controls(trials):
+    """Check that the additional trials vary only halo integration.
+
+    Arguments:
+      trials = resolved controls for all three or five matrices.
+    Returns:
+      None. The three-profile comparison has no separate halo trials.
+    Raises:
+      ValueError for an incomplete trial set, incorrect quadrature orders
+      or a change outside the halo nodes, tree panels and level metadata.
+    """
+    if trial_names(trials) == NAMES:
+        return
+    baseline = trials["postprocessing"]
+    for level, name in enumerate(("postprocessing", *HALO)):
+        trial = trials[name]
+        nodes = (96, 128, 256)[level]
+        expected = dict(baseline)
+        expected.update(
+            integration_accuracy_halo=level,
+            halo_mass_nquad=nodes,
+            radial_nquad=nodes,
+            tree_nquad=nodes,
+            tree_npanel=20 + level,
+        )
+        if level:
+            expected["accuracy_parameters"] = dict(
+                baseline["accuracy_parameters"], integration_accuracy_halo=level,
+            )
+        if trial != expected:
+            wrong = [key for key in expected if trial.get(key) != expected[key]]
+            raise ValueError(f"{name} does not isolate halo quadrature: {wrong}")
+
+
+def assigned_trials(
+    profiles,  # numerical inputs by trial name
+    rank,  # zero-based MPI rank
+    size,  # number of ranks in this matrix step
+):
+    """Give the most expensive halo integral its own rank when possible.
+
+    Arguments:
+      profiles = three profiles, optionally with the two halo trials.
+      rank     = rank index from zero through size minus one.
+      size     = number of ranks, at most the number of trials.
+    Returns:
+      Tuple of matrix names this rank builds in sequence.
+    Raises:
+      ValueError for invalid ranks or an incomplete trial set.
+    """
+    names = trial_names(profiles)
+    if not 0 <= rank < size <= len(names):
+        raise ValueError("Use at most one rank per covariance profile")
+    schedule = tuple(reversed(names))
+    if size > 1 and names == NAMES + HALO:
+        if rank == 0:
+            return schedule[:1]
+        # Rank zero owns the first job. Cycle the rest over ranks 1 to size-1.
+        workers = size - 1
+        return schedule[rank::workers]
+    return schedule[rank::size]
 
 
 def _anchored_grid(
@@ -53,6 +159,8 @@ def resolve(
     from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
 
     parameters = dict(original["accuracy_parameters"])
+    if "integration_accuracy_halo" in profile:
+        parameters["integration_accuracy_halo"] = profile["integration_accuracy_halo"]
     parameters.update(
         integration_accuracy_limber=profile["integration_accuracy_limber"],
         core_accuracyboost=profile["accuracyboost"],
@@ -147,7 +255,7 @@ def check_camb(settings):
 
 def report(
     run,  # directory of this calculation
-    metrics,  # Fisher metrics for the three profiles
+    metrics,  # Fisher metrics for each covariance
     components,  # full matrices, indexed by profile then term
     timing,  # initialization and construction time by profile
     fixed,  # checked derivative archive
@@ -167,17 +275,17 @@ def report(
     """
     from .covariance_diagnostics import diagnostics
 
+    names = trial_names(metrics)
     comparisons = {}
-    for index, source in enumerate(NAMES):
-        for target in NAMES[index + 1:]:
-            shifts = metric_shifts(base=metrics[source], other=metrics[target])
-            shifts["largest_percent"] = -1.0
-            for target_name, change in shifts["fom"].items():
-                percent = abs(100 * change)
-                if percent > shifts["largest_percent"]:
-                    shifts["largest_target"] = target_name
-                    shifts["largest_percent"] = percent
-            comparisons[source + "__" + target] = shifts
+    for source, target in comparison_pairs(metrics):
+        shifts = metric_shifts(base=metrics[source], other=metrics[target])
+        shifts["largest_percent"] = -1.0
+        for target_name, change in shifts["fom"].items():
+            percent = abs(100 * change)
+            if percent > shifts["largest_percent"]:
+                shifts["largest_target"] = target_name
+                shifts["largest_percent"] = percent
+        comparisons[source + "__" + target] = shifts
 
     noise = diagnostics(
         components=components,
@@ -195,7 +303,7 @@ def report(
         "diagnostics": noise,
     }
     relative_time = {}
-    for name in NAMES:
+    for name in names:
         elapsed = timing[name]["matrix_s"]
         if not np.isfinite(elapsed) or elapsed <= 0:
             raise ValueError(f"Invalid construction time for {name}: {elapsed}")
@@ -216,7 +324,7 @@ def report(
     ]
     table = [headings]
     print("  Advisory comparison    fixed derivatives and paired Gaussian noise")
-    for name in NAMES:
+    for name in names:
         score = noise["originals"][name]["gof"]
         row = [name]
         for target in targets:
@@ -251,6 +359,10 @@ def report(
     markdown.extend(["", "## Signed FoM changes", ""])
     for pair, shift in comparisons.items():
         source, target = pair.split("__")
+        if target == "halo_128":
+            label = "Halo quadrature at fixed Postprocessing settings (96, 128, 256)"
+            markdown.extend(["## " + label, ""])
+            print("  " + label)
         values = []
         for label, fraction in shift["fom"].items():
             values.append(f"{label} {100 * fraction:+.4g}%")
