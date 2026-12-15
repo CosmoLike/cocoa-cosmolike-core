@@ -2,9 +2,8 @@
 
 Each survey's Evaluate configuration supplies its sampled cosmology and
 nuisance point. A five-point Fisher stencil differentiates the model vector
-there once; covariance refinements reuse those columns. This adapter selects
-the optical likelihood in the four galaxy surveys and the joint cluster
-likelihood for des_cluster, whose covariance has the cluster row layout.
+there once; covariance refinements reuse those columns. The project declares
+the Evaluate example and likelihood whose rows match its covariance.
 
 The hard galaxy-amplitude prior is a maximum over lens bins. For positive
 primordial amplitude, that maximum is equivalent to one cut per lens bin.
@@ -21,17 +20,7 @@ from pathlib import Path
 import re
 
 import numpy as np
-
-
-# Each case samples both CPL coordinates. The cluster covariance includes
-# counts and cluster correlations, so it uses its joint 6x2pt+N example.
-CASES = {
-    "desy1xplanck": (4, "combo_3x2pt"),
-    "roman_fourier": (3, "combo_3x2pt"),
-    "roman_kl": (3, "combo_3x2pt"),
-    "des_cluster": (5, "combo_6x2pt_N"),
-    "des_y6": (3, "combo_3x2pt"),
-}
+from .survey_test_settings import load as load_survey_settings
 
 
 def _separate_amplitude_cuts(
@@ -152,8 +141,7 @@ def inputs(
     tolerances are zero throughout the stencils.
 
     Arguments:
-      project = Path of desy1xplanck, roman_fourier, roman_kl,
-          des_cluster, or des_y6 under Cocoa/projects.
+      project = Path of a survey project with a derivative_case declaration.
 
     Returns:
       (model_input, center, steps): a resolved Cobaya input without sampler,
@@ -171,9 +159,11 @@ def inputs(
     from .survey_accuracy import Case, configuration
 
     project = Path(project)
-    if project.name not in CASES:
-        raise ValueError(f"No covariance derivative adapter for {project.name}.")
-    example, probe = CASES[project.name]
+    declarations = load_survey_settings(
+        project=project,
+        required=("derivative_case",),
+    )
+    example, probe = declarations["derivative_case"]
     case = Case(example=example, probe=probe, reference="3x2pt")
     model_input = deepcopy(configuration(project=project, case=case))
     center = model_input.pop("sampler")["evaluate"]["override"]
@@ -242,8 +232,8 @@ def instantiate(
     """Build one model and read its matched precision, mask and vector.
 
     A direct model evaluation installs the native likelihood state. The
-    cluster survey reads its joint 2812-row precision, mask and vector;
-    every other survey reads the optical 3x2pt state. Native early exits
+    cluster likelihood reads its joint precision, mask and vector;
+    other likelihoods read the optical 3x2pt state. Native early exits
     must remain zero, so finite-difference stencils use a fixed multipole
     range. The caller closes the returned model after the derivative run.
 
@@ -270,8 +260,6 @@ def instantiate(
         raise ValueError("The precision reader must be callable.")
     name, = settings["likelihood"]
     project_name = name.split(".", 1)[0]
-    if project_name not in CASES:
-        raise ValueError(f"No covariance derivative adapter for {project_name}.")
     model = make_model(settings)
     try:
         likelihood = model.likelihood[name]
@@ -286,7 +274,7 @@ def instantiate(
         early_exit = tuple(native.get_nonlimber_tolerance())
         if early_exit != (0.0, 0.0):
             raise ValueError(f"Native derivative early exits must be zero; got {early_exit}.")
-        cluster = "des_cluster" == project_name
+        cluster = bool(getattr(likelihood, "has_clusters", False))
         if cluster:
             mask = np.asarray(native.get_mask_cluster()).copy()
             vector = np.asarray(native.compute_data_vector_cluster_masked()).copy()

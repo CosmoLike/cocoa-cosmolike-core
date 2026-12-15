@@ -23,7 +23,7 @@ import time
 import numpy as np
 from cobaya.yaml import yaml_load_file
 
-from shared_test_units.redshift import _snapshot
+from shared_test_units.redshift import _physical_covariance, _snapshot
 
 
 def calculate(harness, native, project, output, part, boost=5.0, level=7,
@@ -32,7 +32,7 @@ def calculate(harness, native, project, output, part, boost=5.0, level=7,
 
     Arguments:
         harness, native: Project test utilities and compiled interface.
-        project: Survey name; DES Y6 has no physical covariance for this study.
+        project: Survey name matched to the harness's declared covariance input.
         output: Destination directory, outside the stored test inputs.
         part: 'defaults' evaluates original only; 'refined' evaluates four curves.
         boost, level: Refined interpolation and integration settings.
@@ -43,8 +43,11 @@ def calculate(harness, native, project, output, part, boost=5.0, level=7,
         The measurement dictionary. The adjacent NPZ holds model vectors;
         inverse_covariance.npz stores the common masked inverse covariance once.
     """
-    if project == "des_y6":
-        raise ValueError("DES Y6 has no physical covariance for a survey Delta chi2")
+    if not _physical_covariance(harness=harness, project=project):
+        raise ValueError(
+            f"{project} test inputs use a placeholder covariance; "
+            "choose a case with a physical survey covariance"
+        )
     if part not in ("defaults", "refined") or level not in range(8) or boost < 1:
         raise ValueError("Use defaults/refined, boost >= 1 and level between 0 and 7")
     output = Path(output).resolve()

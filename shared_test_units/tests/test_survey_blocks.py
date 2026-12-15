@@ -11,9 +11,8 @@ import unittest
 import numpy as np
 
 from shared_test_units.survey_blocks import (
+    CMB_BLOCKS,
     CLUSTER_BLOCKS,
-    DESY1XPLANCK_BLOCKS,
-    SURVEY_CASES,
     check_blocks,
     check_block_sensitivity,
 )
@@ -344,20 +343,16 @@ class TestSurveyBlocks(unittest.TestCase):
             self.check_fake(survey)
 
     def test_survey_definitions(self):
-        """The joint surveys retain their native probe orders.
+        """The core wrappers retain their native six and seven-block orders.
 
-        Arguments: none.
         Returns: None.
         Side effects: none.
         """
-        self.assertEqual(DESY1XPLANCK_BLOCKS, ("ss", "gs", "gg", "gk", "ks", "kk"))
+        self.assertEqual(CMB_BLOCKS, ("ss", "gs", "gg", "gk", "ks", "kk"))
         self.assertEqual(CLUSTER_BLOCKS, ("ss", "gs", "gg", "cg", "N", "cc", "cs"))
-        y6_blocks, y6_active = SURVEY_CASES[("des_y6", "observed_4x2ptN")]
-        self.assertEqual(y6_blocks, CLUSTER_BLOCKS)
-        self.assertEqual(y6_active, ("gg", "cg", "N", "cc", "cs"))
 
     def test_joint_wrapper_uses_native_cluster_getters(self):
-        """The wrapper probes the measured 4x2pt+N mask and restores it.
+        """The wrapper probes a synthetic joint mask and restores it.
 
         Arguments: none.
         Returns: None.
@@ -366,14 +361,16 @@ class TestSurveyBlocks(unittest.TestCase):
         like = FakeJointLike()
         ci = FakeJointInterface()
         original = ci.compute_data_vector_cluster_masked()
+        active = ("gg", "cg", "N", "cc", "cs")
+        self.assertEqual(ci.get_mask_cluster(), [0, 0, 1, 1, 1, 1, 1])
         counts = check_blocks(
-            like,
-            ci,
-            ci.compute_data_vector_cluster_masked,
-            "des_y6",
-            "observed_4x2ptN",
+            like=like,
+            ci=ci,
+            read_vector=ci.compute_data_vector_cluster_masked,
+            block_names=CLUSTER_BLOCKS,
+            expected_active=active,
         )
-        self.assertEqual(counts, {"gg": 1, "cg": 1, "N": 1, "cc": 1, "cs": 1})
+        self.assertEqual(counts, {name: 1 for name in active})
         self.assertEqual(ci.compute_data_vector_cluster_masked(), original)
 
 

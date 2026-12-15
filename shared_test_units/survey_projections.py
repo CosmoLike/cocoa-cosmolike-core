@@ -63,6 +63,7 @@ def variants(
     ci,  # compiled interface that the likelihood initialized
     read_vector,  # callable returning the full masked native vector
     active,  # retained probe names in raw block order
+    gg_cap_source="strict",  # strict cap or the survey's production low-rank cap
 ):
     """Return one-control projection trials and matched Limber comparisons.
 
@@ -70,8 +71,8 @@ def variants(
     a named Limber pair share doubled radial resolution, doubled exact
     multipole cap and zero early-exit tolerances; they differ only in the
     named probe's Limber flag. The FKEM/SVD pair uses those same settings,
-    one exact cap, and differs only in the gg density engine. The Roman KL
-    SVD comparison keeps the project's 4000-multipole SVD ceiling.
+    one exact cap, and differs only in the gg density engine. The project
+    may supply its production SVD ceiling for that matched comparison.
 
     Arguments:
       like = initialized likelihood at the current CAMB parameter point;
@@ -79,6 +80,7 @@ def variants(
       ci = its native project interface with projection setters.
       read_vector = callable returning the full masked native prediction.
       active = names of retained probe blocks, using N for cluster counts.
+      gg_cap_source = "strict" or "lowrank" for the matched gg pair's cap.
 
     Returns:
       OrderedDict mapping descriptive setting labels to copied float64
@@ -99,6 +101,10 @@ def variants(
     """
     if 0 != int(like.use_emulator) or like.provider is None:
         raise ValueError("projection variants require an evaluated CAMB provider")
+    if gg_cap_source not in ("strict", "lowrank"):
+        raise ValueError(
+            f"gg cap source {gg_cap_source!r} must be strict or lowrank"
+        )
     if not callable(getattr(like, "set_cosmo_related", None)):
         raise ValueError("projection variants require like.set_cosmo_related")
 
@@ -334,7 +340,7 @@ def variants(
 
     if "gg" in active_names and 0 == int(getattr(like, "include_HOD_GX", 0)):
         pair_lmax = strict_lmax
-        if "roman_kl" in type(like).__module__:
+        if "lowrank" == gg_cap_source:
             pair_lmax = base["lowrank_lmax"]
         suffix = (
             f"; lmax_nonlimber={pair_lmax}"

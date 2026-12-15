@@ -1,9 +1,10 @@
 """Check copied core variances and their optional halo-covariance consumer.
 
-Use a private extension on PYTHONPATH and put the DES 3PCF test directory
-and its data_vector directory there too. These checks use a power-law
-oracle and controlled arrays. They establish neither survey convergence
-nor equivalence of factorized growth and an evolving linear spectrum.
+Set COCOA_3PCF_MODULE to the selected native extension and
+COCOA_3PCF_TEST_HELPER to the project file providing controlled covariance
+inputs. Put the extension and its dependencies on PYTHONPATH. These checks
+use a power-law oracle and controlled arrays. They establish neither survey
+convergence nor equivalence of factorized growth and an evolving spectrum.
 """
 
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from shared_test_units.worker_process import run_worker
+from shared_test_units.tests.native_3pcf import selected_helper, selected_module
 
 import numpy as np
 import pytest
@@ -18,8 +20,8 @@ from scipy.integrate import simpson
 from scipy.optimize import brentq
 from scipy.special import gamma
 
-import cosmolike_des_3pcf_interface as compiled
-from covariance.test_physical_covariance import u as survey_utils
+compiled = selected_module()
+survey_utils = selected_helper()
 
 
 def install_power(
@@ -365,7 +367,7 @@ def test_reset_and_thread_count(spectral_slope):
         z=z,
         mass=mass,
     )
-    compiled.set_omp_threads(nthreads=6)
+    compiled.set_omp_threads(nthreads=4)
     parallel = request_snapshot(
         core=core,
         z=z,

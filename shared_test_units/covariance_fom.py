@@ -23,6 +23,7 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+from .survey_test_settings import load as load_survey_settings
 
 
 # The two single-control trials separate quadrature error from interpolation.
@@ -316,15 +317,16 @@ def _resolve(project):
     unsupported mass or nonlinear prescription before any expensive work."""
     from cosmolike_notebook_utils.covariance.command_line import load_run_configuration
 
-    joint = project.name == "des_cluster"
-    adapter = "des_cluster_joint_covariance" if joint else f"{project.name}_covariance"
+    declarations = load_survey_settings(project=project, required=("covariance",))
+    covariance = declarations["covariance"]
+    adapter = covariance["adapter"]
+    source_name = covariance["source"]
+    joint = covariance["joint"]
     module = importlib.import_module(adapter)
     ci = importlib.import_module(f"cosmolike_{project.name}_interface")
     if not getattr(ci, "has_covariance", False):
         raise RuntimeError("Rebuild the project with covariance support before running these tests")
-    source = project / "EXAMPLE_EVALUATE_COVARIANCE.yaml"
-    if project.name == "des_y6":
-        source = project / "tests/covariance/forecast.yaml"
+    source = project / source_name
     settings, options = load_run_configuration(filename=source, survey=module, joint=joint)
     if settings["cosmology"]["mnu"] != 0 or settings["cosmology"]["halofit_version"] != "mead2020":
         raise ValueError("Full covariance needs massless neutrinos and HMCode2020")
@@ -343,7 +345,9 @@ def _derivative_inputs(project):
     Use the survey's data-vector test ladder. Keep both dark-energy
     parameters free at the ΛCDM center. Abort on a changed physics
     prescription or an active non-Limber early exit."""
-    if project.name not in ("lsst_y1", "roman_real", "des_y3"):
+    declarations = load_survey_settings(project=project, required=("covariance",))
+    matched_derivatives = declarations["covariance"]["matched_derivatives"]
+    if not matched_derivatives:
         from .covariance_derivatives import inputs
 
         return inputs(project)
@@ -377,7 +381,11 @@ def _derivatives(
     retained-row by parameter array in fisher.npz and records the layout
     and input hashes. A column, scale cut or runtime setting that disagrees
     with the requested model fails this step. Close the model on failure."""
-    if project.name in ("lsst_y1", "roman_real", "des_y3"):
+    declarations = load_survey_settings(project=project, required=("covariance",))
+    covariance = declarations["covariance"]
+    matched_derivatives = covariance["matched_derivatives"]
+    cluster_precision = covariance["cluster_precision"]
+    if matched_derivatives:
         import mcmc_w0wa_fisher as matched
     else:
         from . import covariance_derivatives as matched
@@ -389,7 +397,7 @@ def _derivatives(
     model, like, precision, mask, readback = matched.instantiate(
         settings=model_input,
         center=center,
-        precision_reader=(ci.get_inv_cov_masked_cluster if project.name == "des_cluster"
+        precision_reader=(ci.get_inv_cov_masked_cluster if cluster_precision
                           else ci.get_inv_cov_masked),
         native=ci,
     )
@@ -478,8 +486,12 @@ def _check_inputs(
     }
     if center.get("w", -1.) != -1. or center.get("w0pwa", -1.) != -1. or center.get("wa", 0.) != 0.:
         raise ValueError("The fixed ΛCDM target needs a Fisher center at w0=-1, wa=0")
-    if project.name == "lsst_y1" and plan["highest"] != [3, 5, 1, 3, 75]:
-        raise ValueError("Highest must be the data-vector 3/5/1 and 3/75 setting")
+    declarations = load_survey_settings(project=project, required=("covariance",))
+    expected_highest = declarations["covariance"]["highest"]
+    if expected_highest is not None and plan["highest"] != list(expected_highest):
+        raise ValueError(
+            f"Highest {plan['highest']} differs from declared {expected_highest}"
+        )
     # Record physical inputs and file contents as well as the numerical
     # settings. A resumed comparison must never mix survey definitions.
     plan["model_sha256"] = _fingerprint(model)

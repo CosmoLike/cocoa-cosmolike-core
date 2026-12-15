@@ -8,6 +8,8 @@ supply an independent implementation of the finite operator.
 """
 
 import gc
+import importlib
+import os
 from pathlib import Path
 import sys
 
@@ -17,7 +19,23 @@ from shared_test_units.worker_process import run_worker
 import numpy as np
 import pytest
 
+# Only the private build has the tracer and a copy of the transform oracle.
+# An ordinary variance run can select a module without either of those.
+if not Path(__file__).with_name("test_transform.py").is_file():
+    pytest.skip(
+        "Run the FFTW tests in the private tree made by build_validation.py",
+        allow_module_level=True,
+    )
+
 from test_transform import numpy_two_bessel, u as transform_utils
+
+
+@pytest.fixture(scope="session")
+def compiled():
+    """Load the explicitly selected instrumented native extension."""
+    module = importlib.import_module(os.environ["COCOA_3PCF_MODULE"])
+    module.set_omp_threads(nthreads=1)
+    return module
 
 
 def settings(case="baseline"):
@@ -322,8 +340,8 @@ def test_notebook_evaluate_and_strict_production_types(compiled):
     assert_bits(actual=plan.inverse(order1=2, order2=3), expected=expected)
 
 
-def test_natural_plan_reuses_fft_pair_with_six_workers(compiled):
-    """Retained finite-triangle plans use two recipes at 1, 4, 6 workers."""
+def test_natural_plan_reuses_fft_pair_across_workers(compiled):
+    """Retained finite-triangle plans use two recipes across worker counts."""
     (
         ell,
         phi,
@@ -331,12 +349,11 @@ def test_natural_plan_reuses_fft_pair_with_six_workers(compiled):
         multipoles,
     ) = transform_utils.small_transform_inputs()
     references = None
+    workers_to_check = [1, 4]
+    if 6 <= int(os.environ.get("OMP_THREAD_LIMIT", "6")):
+        workers_to_check.append(6)
     try:
-        for workers in (
-            1,
-            4,
-            6,
-        ):
+        for workers in workers_to_check:
             compiled.set_omp_threads(nthreads=workers)
             before = compiled._fftw_trace_counts()
             plan = compiled.production.TransformPlan(
@@ -435,7 +452,7 @@ def child(case):
     """Select a private extension by path before importing it."""
     project = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(project / "interface"))
-    import cosmolike_des_3pcf_interface as compiled
+    compiled = importlib.import_module(os.environ["COCOA_3PCF_MODULE"])
 
     compiled.set_omp_threads(nthreads=1)
     arguments = settings()

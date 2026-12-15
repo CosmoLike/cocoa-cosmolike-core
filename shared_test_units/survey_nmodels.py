@@ -20,6 +20,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared_test_units import survey_accuracy, survey_points
+from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
 EXTRA_BROAD_SEED = 20137
@@ -108,7 +109,11 @@ def prepare(
     """
     case, info, selected, folder = inputs(project=project, label=label, run=run)
     reference = proposal(project=project, run=run, selected=selected)
-    bounded = project.name == "desy1xplanck"
+    declarations = load_survey_settings(
+        project=project,
+        required=("bounded_proposal",),
+    )
+    bounded = declarations["bounded_proposal"]
     unused_focused, extra = survey_points.draw_points(
         info=info,
         reference_dir=reference,
@@ -180,13 +185,17 @@ def measure(
     if len(record["points"]) != 75:
         raise ValueError(f"{label} N-models record needs 75 rows")
     reference = proposal(project=project, run=run, selected=selected)
+    declarations = load_survey_settings(
+        project=project,
+        required=("bounded_proposal",),
+    )
     unused_focused, extra = survey_points.draw_points(
         info=info,
         reference_dir=reference,
         count=25,
         seed=EXTRA_BROAD_SEED,
         recenter=case.recenter,
-        bounded=project.name == "desy1xplanck",
+        bounded=declarations["bounded_proposal"],
     )
     expected = selected["focused"] + selected["broad"] + extra
     if (record["points"] != expected or record["source"] != selected["source"]

@@ -25,42 +25,12 @@ from shared_test_units.emulator import (
     _matter_emulator_support,
 )
 from shared_test_units.survey_settings import apply_settings
+from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
 # A benchmark name selects exactly the likelihood measured by its survey
 # accuracy case. The example entries are the live joint probes without a
 # saved joint E5 point bank.
-BENCHMARKS = {
-    "desy1xplanck": (
-        ("benchmark.yaml", "w0wa_shear", "cosmic_shear"),
-        ("6x2pt/benchmark.yaml", "w0wa_6x2pt", "combo_6x2pt"),
-    ),
-    "roman_fourier": (
-        ("benchmark.yaml", "shear", "cosmic_shear"),
-        ("3x2pt/benchmark.yaml", "w0wa_3x2pt", "combo_3x2pt"),
-    ),
-    "roman_kl": (
-        ("benchmark.yaml", "shear", "cosmic_shear"),
-        ("3x2pt/benchmark.yaml", "w0wa_3x2pt", "combo_3x2pt"),
-    ),
-    "des_cluster": (
-        ("w0wa/benchmark.yaml", "4x2pt_N", "combo_4x2pt_N"),
-    ),
-    "des_y6": (),
-}
-LIVE = {
-    "desy1xplanck": (),
-    "roman_fourier": (),
-    "roman_kl": (),
-    "des_cluster": (
-        ("EXAMPLE_EVALUATE5.yaml", "w0wa_6x2pt_N", "combo_6x2pt_N"),
-    ),
-    "des_y6": (
-        ("EXAMPLE_EVALUATE1.yaml", "3x2pt_tatt", "combo_3x2pt"),
-        ("EXAMPLE_EVALUATE6.yaml", "shear_tatt", "cosmic_shear"),
-        ("EXAMPLE_EVALUATE8.yaml", "4x2pt_N", "combo_6x2ptN"),
-    ),
-}
 E5_SEED = 40137
 E5_MAX_BATCHES = 20
 SIGMA8_WINDOW = (0.6, 1.0)
@@ -155,8 +125,12 @@ def prepare(project, run):
     Returns: none.
     Side effects: writes only YAMLs and the change log inside run.
     """
+    declarations = load_survey_settings(
+        project=project,
+        required=("benchmarks", "live_e5"),
+    )
     reference = run / "tests/fisher_reference"
-    for relative, label, likelihood in BENCHMARKS[project.name]:
+    for relative, label, likelihood in declarations["benchmarks"]:
         apply_one(
             project=project,
             run=run,
@@ -164,7 +138,7 @@ def prepare(project, run):
             label=label,
             likelihood=likelihood,
         )
-    for relative, label, likelihood in LIVE[project.name]:
+    for relative, label, likelihood in declarations["live_e5"]:
         apply_one(
             project=project,
             run=run,
@@ -210,7 +184,11 @@ def e5_points(project, run, comm):
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()
     declared = cases(project)
-    for relative, label, unused_likelihood in LIVE[project.name]:
+    selections = load_survey_settings(
+        project=project,
+        required=("live_e5", "bounded_proposal"),
+    )
+    for relative, label, unused_likelihood in selections["live_e5"]:
         case = declared[label]
         info = survey_accuracy.configuration(project=project, case=case)
         source = run / "tests/data_vector/survey_accuracy" / label / "points.json"
@@ -266,7 +244,7 @@ def e5_points(project, run, comm):
                                 count=25,
                                 seed=E5_SEED + batch,
                                 recenter=case.recenter,
-                                bounded=project.name == "desy1xplanck",
+                                bounded=selections["bounded_proposal"],
                             )
                             candidates = {"focused": focused, "broad": broad}
                     except Exception as error:

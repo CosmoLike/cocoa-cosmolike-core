@@ -23,6 +23,7 @@ from cobaya.yaml import yaml_dump, yaml_load_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared_test_units.survey_accuracy import configuration
+from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
 def prepare(
@@ -40,6 +41,14 @@ def prepare(
     if label not in module.CASES:
         raise ValueError(f"Unknown Fisher case {label} in {cases_path}")
     case = module.CASES[label]
+    declarations = load_survey_settings(
+        project=project,
+        required=(
+            "fisher_keep_dark_energy",
+            "fisher_amplitude_benchmark",
+            "fisher_remove_amplitude_cut",
+        ),
+    )
     interface = Path(os.environ.get("COCOA_TEST_INTERFACE_DIR", project / "interface"))
     sys.path.insert(0, str(interface))
     sys.path.insert(0, str(project / "tests"))
@@ -54,18 +63,19 @@ def prepare(
         if "prior" in specification:
             if center.get(name) != -1.0:
                 raise ValueError(f"{label} needs an LCDM center with {name}=-1")
-            if project.name != "des_y6":
+            if not declarations["fisher_keep_dark_energy"]:
                 params[name] = {"value": -1.0, "latex": specification.get("latex", name)}
                 center.pop(name)
         elif specification.get("value") != -1.0:
             raise ValueError(f"{label} needs fixed {name}=-1 for an LCDM Fisher summary")
-    if project.name == "desy1xplanck" and "gg" in case.active:
+    amplitude_file = declarations["fisher_amplitude_benchmark"]
+    if amplitude_file is not None and "gg" in case.active:
         from compare_emulator_camb import AMPLITUDE_BIAS_CUTS
 
         prior = info.get("prior", {})
         if "amplitude_cut" not in prior:
             raise ValueError(f"{label} needs the clustering amplitude prior")
-        benchmark = project / "tests/fisher_reference/6x2pt/benchmark.yaml"
+        benchmark = project / "tests/fisher_reference" / amplitude_file
         split = yaml_load_file(str(benchmark))["prior"]
         del prior["amplitude_cut"]
         for name in AMPLITUDE_BIAS_CUTS:
@@ -73,7 +83,7 @@ def prepare(
                 raise ValueError(f"{benchmark} needs the declared {name} prior")
             prior[name] = split[name]
         info["prior"] = prior
-    if project.name == "des_cluster":
+    if declarations["fisher_remove_amplitude_cut"]:
         from compare_emulator_camb import remove_redundant_amplitude_cut
 
         remove_redundant_amplitude_cut(info, info)

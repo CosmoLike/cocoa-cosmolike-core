@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Capture unchanged-route outputs for comparison across private builds.
 
-This script evaluates small analytic inputs from the project's component
-fixtures. It does not construct a cosmology, load DES observations, or time
-an implementation. Run it in separate processes against the pinned old and
-new extensions, then compare every saved array exactly. Use one and four
+This script evaluates small analytic inputs from the selected project's
+controlled-input module. It does not load survey observations or time an
+implementation. Run it in separate processes against current supplied-B
+extensions, then compare every saved array exactly. Use one and four
 OpenMP threads in separate processes to check preparation ownership.
 
 Arguments select the interface folder, pinned fixture folder, output NPZ,
@@ -16,6 +16,7 @@ BLAS stays at one thread while OpenMP owns the requested worker count.
 
 import argparse
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -25,7 +26,8 @@ import sys
 
 def capture(
     *,
-    interface,  # Directory containing cosmolike_des_3pcf_interface.so
+    interface,  # Directory containing the selected native extension
+    module,  # Explicit import name of the selected native extension
     fixtures,  # project tests directory containing cocoa_test_utils.py
     output,  # Destination NPZ; its parent must already exist
     threads,  # OpenMP workers, between one and six
@@ -33,7 +35,8 @@ def capture(
     """Save deterministic default-route predictions and their source identity.
 
     Arguments:
-        interface: Directory containing cosmolike_des_3pcf_interface.so.
+        interface: Directory containing the selected native extension.
+        module: Explicit import name of that extension.
         fixtures: Project tests/ folder holding the harness cocoa_test_utils.py.
         output: Destination NPZ; its parent must already exist.
         threads: OpenMP workers, between one and six.
@@ -56,7 +59,7 @@ def capture(
             raise ValueError(f"{name} must be one; assign workers to OpenMP")
         os.environ[name] = "1"
     os.environ["OMP_NUM_THREADS"] = str(threads)
-    binary = interface / "cosmolike_des_3pcf_interface.so"
+    binary = interface / (module + ".so")
     fixture = fixtures / "cocoa_test_utils.py"
     for path in (binary, fixture):
         if not path.is_file():
@@ -65,10 +68,14 @@ def capture(
     # The theory packages (bihalofit) live in cosmolike_core.
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     import numpy as np
-    import cosmolike_des_3pcf_interface as compiled
+    compiled = importlib.import_module(module)
+    if Path(compiled.__file__).resolve() != binary.resolve():
+        raise ImportError(
+            f"Imported {compiled.__file__}; expected the selected {binary}"
+        )
     # Load the harness by path, under the name the project tests use.
     harness_spec = importlib.util.spec_from_file_location(
-        "des_3pcf_cocoa_test_utils",
+        "cocoa_selected_3pcf_test_helper",
         fixture,
     )
     harness = importlib.util.module_from_spec(harness_spec)
@@ -114,7 +121,7 @@ def capture(
         inputs["source_readers"] = source_readers
         model = reference_physics_model(factory=compiled.PhysicsModel, **inputs)
         prefix = f"source{int(source_readers)}"
-        for component in range(4):
+        for component in (0, 1):
             results[f"{prefix}_matter{component}"] = model.matter(
                 sides=sides,
                 redshifts=redshifts,
@@ -153,9 +160,11 @@ def capture(
             results[f"{prefix}_radial_{name}"] = values
     np.savez(file=output, **results)
     identity = {
-        "binary": str(binary.resolve()),
+        "module": module,
+        "interface_contract": "supplied_full_b",
+        "matter_components": [0, 1],
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-        "fixture": str(fixture.resolve()),
+        "fixture": fixture.name,
         "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
         "threads": threads,
         "blas_threads": 1,
@@ -176,6 +185,7 @@ def main():
         type=Path,
         required=True,
     )
+    parser.add_argument("--module", required=True)
     parser.add_argument(
         "--fixtures",
         type=Path,
@@ -194,6 +204,7 @@ def main():
     arguments = parser.parse_args()
     capture(
         interface=arguments.interface,
+        module=arguments.module,
         fixtures=arguments.fixtures,
         output=arguments.output,
         threads=arguments.threads,

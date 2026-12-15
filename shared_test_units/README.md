@@ -333,6 +333,8 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [fisher.py](fisher.py) | Derivatives, baseline Fisher information, noise estimates and bounded samples. |
 | [emulator.py](emulator.py) | Matched theory predictions, reference archives and FoM stage selection. |
 | [freeze.py](freeze.py) | Creating reference configurations, data, statistics and manifests. |
+| [survey_test_settings.py](survey_test_settings.py) | Load the chosen project's `tests/survey_test_settings.py` by path. The project declares the example numbers, benchmark files, masks and forecast choices. |
+| [interface_logging.py](interface_logging.py) | Check C diagnostic levels on a compiled interface supplied by a project test. |
 | [survey_accuracy.py](survey_accuracy.py) | Joint focused and broad comparisons. The two reference predictions are saved in `reference.npz` for each survey case. |
 | [survey_refinement.py](survey_refinement.py) | Local grid tests and the native postprocessing comparison. Its separate pair uses `native_post_reference.npz`. |
 | [survey_benchmarks.py](survey_benchmarks.py) | Preparing run-local emulator and Fisher inputs at selected survey settings. |
@@ -418,7 +420,7 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_fastpt_distribution.py](tests/test_fastpt_distribution.py) | FAST-PT MPI assembly and record ownership with synthetic sweeps. |
 | [test_fisher_mpi.py](tests/test_fisher_mpi.py) | Work distribution and numerical order of the MPI Fisher refinements. |
 | [test_fisher_windows.py](tests/test_fisher_windows.py) | Fisher window handling under pytest and under `mpirun`. |
-| [test_interface_logging.py](tests/test_interface_logging.py) | Compiled interface log setters controlling C diagnostics. |
+| [test_survey_test_settings.py](tests/test_survey_test_settings.py) | Independent project settings and missing declarations. |
 | [test_mpi_pytest.py](tests/test_mpi_pytest.py) | MPI job boundaries without constructing cosmological models. |
 | [test_native_mpi.py](tests/test_native_mpi.py) | Native integration trials assigned across MPI ranks. |
 | [test_native_output.py](tests/test_native_output.py) | The focused native selection summary from selected score arrays. |
@@ -435,7 +437,7 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_survey_table.py](tests/test_survey_table.py) | Paired survey table arithmetic and score reconciliation without models. |
 | [test_terminal_output.py](tests/test_terminal_output.py) | Regression checks for human-readable test output and the full step log. |
 | [test_worker_launches.py](tests/test_worker_launches.py) | Subprocess creation kept in one place so new tests inherit rank affinity. |
-| [test_worker_preflight.py](tests/test_worker_preflight.py) | The Linux preflight's rejection paths without a cluster allocation. |
+| [test_worker_preflight.py](tests/test_worker_preflight.py) | Wrong worker placement, separate probe files on resume and failed builds. |
 | [test_worker_process.py](tests/test_worker_process.py) | Worker launches preserving rank affinity and subprocess behavior. |
 
 **Step :four:**: To check native FFT lengths, run the standalone driver
@@ -454,6 +456,10 @@ one and four OpenMP threads. The requested length 242 illustrates the
 problem. The next two admissible sizes are 243 and 245, while the smallest
 suitable even size is 250. [FFT parity check](tests/fft_parity_check/check_fft_parity.py)
 
+A project run checks launch sites in the shared code and its own project.
+The two launch checks in a standalone core run inspect all participating
+projects. [Project selection](tests/cocoa_launch_scope.py)
+
 The remaining native checks take explicit builds, inputs or output paths.
 Use the linked entry point or guide to select the relevant one. The pytest
 command above requires none of these specialist builds.
@@ -463,15 +469,17 @@ command above requires none of these specialist builds.
 | Standalone entry point | Calculation and inputs |
 | --- | --- |
 | [Allocator driver](tests/allocator_zero_check/README.md) | `run_checks.py` builds a C driver and tests empty extents, alignment and ownership against a specified source revision. |
-| [Bridge state driver](tests/bridge_state_check/check_bridge_state.py) | `check_bridge_state.py` builds current and reference interfaces, then compares state transitions in separate processes. |
-| [Bridge cache capture](tests/bridge_cache_check/README.md) | `capture.py freeze` saves project inputs. `capture.py capture` evaluates a specified native interface on those inputs. |
-| [Likelihood state driver](tests/likelihood_state_check/check_likelihood_state.py) | `check_likelihood_state.py` uses a specified LSST Y1 extension and fresh output directory. Its [input tests](tests/likelihood_state_check/test_inputs.py) exercise file-copy isolation independently. |
-| [Supplied bispectrum capture](tests/supplied_baseline_check/capture_default.py) | `capture_default.py` reads the specified DES three-point extension and project test inputs, then saves arrays for reference comparisons. |
-| [Retained FFT plan guide](tests/threepcf_fft_plan_check/RUN_RECORD.md) | `build_validation.py` prepares an instrumented extension and a separate pytest directory. Run the generated transform tests against that build. |
-| [Three-point variance guide](tests/threepcf_variance_check/VALIDATION.md) | `test_snapshot.py` and `test_fit_input.py` exercise the chosen DES three-point extension, the project’s helpers and optional fit inputs. |
+| [Bridge state driver](tests/bridge_state_check/check_bridge_state.py) | Compare state transitions in fresh processes using `--interface` and `--module`. Add `--reference-interface` to compare compatible builds. |
+| [Bridge cache capture](tests/bridge_cache_check/README.md) | Freeze controlled inputs and compare bridge states for two supplied bispectra. |
+| [Likelihood input checks](tests/likelihood_state_check/test_inputs.py) | Check [copy and hash verification](tests/likelihood_state_check/check_likelihood_state.py) with temporary files. A survey owns the likelihood command and frozen cases. |
+| [Supplied bispectrum capture](tests/supplied_baseline_check/VALIDATION.md) | Save predictions for a complete bispectrum table using the selected extension and project input functions. |
+| [Retained FFT plan guide](tests/threepcf_fft_plan_check/RUN_RECORD.md) | Build a private extension with FFTW counters and run the copied transform checks. |
+| [Three-point variance guide](tests/threepcf_variance_check/VALIDATION.md) | Check shared smoothing integrals, supplied inputs and covariance calculations with a selected 3PCF interface. |
 
-The [source maintenance and study records](../dev_scripts/README.md) explain
-the historical measurements kept alongside these checks.
+Each project keeps its measured records, module names and example choices
+under its own `tests/` folder. For a worked example, see
+`projects/des_3pcf/tests/studies/native_3pcf_validation.md` in Cocoa.
+Keep the inputs and build hashes together when comparing numerical runs.
 
 
 # Appendix <a name="appendix"></a>

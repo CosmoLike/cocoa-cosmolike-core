@@ -35,6 +35,7 @@ from . import baseline_yamls, survey_points
 from .common import make_model
 from .projection_suites import _check_native_threads, _masked_vector_fn
 from .reference_store import previous_run_folders
+from .survey_test_settings import load as load_survey_settings
 
 
 LIMIT = 0.2
@@ -141,11 +142,20 @@ def configuration(
             resolved["params"][key] = {"value": float(value)}
     if case.probe == "combo_2x2pt":
         # The joint example's numerical overrides also apply to this mask.
+        declarations = load_survey_settings(
+            project=project,
+            required=("two_by_two_parent_sampler", "two_by_two_parent_examples"),
+        )
         parent = replace(case, probe="combo_3x2pt")
-        if project.name in ("roman_fourier", "roman_kl"):
-            parent = replace(parent, sampler=2)
-        if project.name == "des_y6":
-            parent = replace(parent, example=1 if case.example == 4 else 3)
+        if declarations["two_by_two_parent_sampler"] is not None:
+            parent = replace(
+                parent,
+                sampler=declarations["two_by_two_parent_sampler"],
+            )
+        examples = declarations["two_by_two_parent_examples"]
+        parent_example = examples.get(case.example, examples.get("default"))
+        if parent_example is not None:
+            parent = replace(parent, example=parent_example)
         joint = configuration(project=project, case=parent)
         shared = controls(joint)
         for key, value in shared["native"].items():
@@ -289,7 +299,12 @@ def sample(
             probe = "4x2pt_N"
         if case.tatt:
             probe += "_tatt"
-        if project.name == "des_y6" and probe != "4x2pt_N":
+        declarations = load_survey_settings(
+            project=project,
+            required=("fisher_reference_suffix",),
+        )
+        if ("tatt_or_nla" == declarations["fisher_reference_suffix"]
+                and probe != "4x2pt_N"):
             name, = info["likelihood"]
             probe += "_tatt" if info["likelihood"][name]["IA_model"] else "_nla"
         reference = Path(run).resolve() / "survey_fisher" / probe / "reference"
@@ -298,11 +313,15 @@ def sample(
             # A fixed-dark-energy result cannot supply varying w coordinates.
             if ("prior" not in info["params"]["w"] or "w" in summary["names"]):
                 source = reference
+    declarations = load_survey_settings(
+        project=project,
+        required=("bounded_proposal",),
+    )
     args = dict(
         info=info,
         reference_dir=source,
         recenter=case.recenter,
-        bounded=project.name == "desy1xplanck",
+        bounded=declarations["bounded_proposal"],
     )
     focused, broad = survey_points.draw_points(**args, count=COUNT)
     origin = survey_points.point_source(**args)
@@ -452,6 +471,10 @@ def evaluate(
     read, read_mask, read_precision, read_data = survey(ci=ci, case=case)
     trial = model_input(info=info, setting=setting)
     name, = trial["likelihood"]
+    declarations = load_survey_settings(
+        project=project,
+        required=("block_cases", "block_probe_overrides", "projection_gg_cap"),
+    )
     rows = []
     with make_model(info=trial) as model:
         like = model.likelihood[name]
@@ -513,11 +536,12 @@ def evaluate(
                          sum(part.timer.time_sum for part in theory) - camb_before]
                 _check_native_threads(ci=ci, expected=team)
                 if getattr(like, "use_baryon_pca", False):
-                    if project.name != "desy1xplanck":
+                    prefix = declarations.get("baryon_prefix")
+                    if prefix is None:
                         raise ValueError(f"{name} needs its baryon parameter prefix")
                     coefficients = []
                     for pc in range(like.npcs):
-                        coefficients.append(point.get(f"DES_BARYON_Q{pc + 1}", 0.0))
+                        coefficients.append(point.get(f"{prefix}{pc + 1}", 0.0))
 
                     def read():
                         return ci.compute_data_vector_masked_with_baryon_pcs(Q=coefficients)
@@ -536,18 +560,19 @@ def evaluate(
                 )
                 row = {"vector": vector, "time": times}
                 if mode == "blocks":
-                    from .survey_blocks import SURVEY_CASES, check_blocks
+                    from .survey_blocks import check_blocks
 
                     probe = case.probe
-                    if project.name == "des_y6" and "N" in case.active:
-                        probe = "observed_4x2ptN"
-                    if (project.name, probe) in SURVEY_CASES:
+                    probe = declarations["block_probe_overrides"].get(probe, probe)
+                    block_cases = declarations["block_cases"]
+                    if probe in block_cases:
+                        block_names, expected_active = block_cases[probe]
                         row["response"] = check_blocks(
                             like=like,
                             ci=ci,
                             read_vector=read,
-                            project=project.name,
-                            probe=probe,
+                            block_names=block_names,
+                            expected_active=expected_active,
                         )
                     row["retained"] = int(mask.sum())
                     row["length"] = int(mask.size)
@@ -555,7 +580,13 @@ def evaluate(
                     from .survey_projections import variants
                     from .survey_refinement import grid_scores
 
-                    vectors = variants(like=like, ci=ci, read_vector=read, active=case.active)
+                    vectors = variants(
+                        like=like,
+                        ci=ci,
+                        read_vector=read,
+                        active=case.active,
+                        gg_cap_source=declarations["projection_gg_cap"],
+                    )
                     row["grid_scores"] = grid_scores(vectors=vectors, precision=precision)
                     row["distances"] = projection_distances(
                         vectors=vectors,

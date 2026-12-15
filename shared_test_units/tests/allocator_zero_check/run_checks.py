@@ -25,6 +25,28 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def save_record(
+    output,  # directory holding the build logs and results.json
+    record,  # hashes, compiler commands and run results
+):
+    """Write paths relative to the recorded build roles, including compiler flags.
+
+    The commands that actually run still use their full local paths.
+    Replace the longer roots first when the output lies inside Cocoa.
+    """
+    roots = {
+        str(output): "${OUTPUT}",
+        os.environ["ROOTDIR"]: "${ROOTDIR}",
+        os.environ["CONDA_PREFIX"]: "${CONDA_PREFIX}",
+        os.environ["C_COMPILER"]: "${C_COMPILER}",
+    }
+    text = json.dumps(record, indent=2)
+    for path in sorted(roots, key=len, reverse=True):
+        if os.path.isabs(path):
+            text = text.replace(path, roots[path])
+    (output / "results.json").write_text(text + "\n")
+
+
 def run_command(
     command,  # command and arguments run in the child process
     directory,  # working directory for the child process
@@ -169,8 +191,7 @@ def main():
     ]
     for source in sources:
         record["source_hashes"][str(source)] = digest(path=source)
-    result_path = output / "results.json"
-    result_path.write_text(json.dumps(record, indent=2) + "\n")
+    save_record(output=output, record=record)
     for mode, mode_flags in modes.items():
         directory = output / mode
         directory.mkdir()
@@ -256,7 +277,7 @@ def main():
             raise RuntimeError(f"Allocator output depends on worker count: {mode}")
         mode_record["positive_layout_equal"] = True
         mode_record["empty_and_positive_worker_outputs_equal"] = True
-        result_path.write_text(json.dumps(record, indent=2) + "\n")
+        save_record(output=output, record=record)
         print(f"{mode}: five runs passed; positive layouts match; workers 1/6 agree.")
 
 

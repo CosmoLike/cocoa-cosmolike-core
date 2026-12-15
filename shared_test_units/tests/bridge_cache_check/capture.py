@@ -1,7 +1,7 @@
 """Freeze small bridge inputs and compare numerical outputs across builds.
 
-Run freeze once, then run capture in separate processes against the original
-and changed extensions. The input NPZ contains every physical array, scalar,
+Run freeze once, then run capture in separate processes against current
+supplied-B extensions. The input NPZ contains every physical array, scalar,
 query coordinate and response table consumed below. No survey data,
 covariance or mask is used: these are controlled raw-observable comparisons.
 The copied test fixtures define the inputs; capture always reloads the saved
@@ -14,6 +14,7 @@ with a2, bta, ct and the legacy fb set to zero, as that API requires.
 
 import argparse
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -37,16 +38,14 @@ def digest(*, path):
 
 def environment(
     *,
-    project,  # project tree holding the copied Python code and test inputs
     threads,  # OpenMP workers, from one to six
 ):
-    """This helper selects copied project sources and bounded worker counts.
+    """Set bounded worker counts before numerical imports.
 
     BLAS libraries each receive one worker; OpenMP receives the requested
     workers. Setting this before importing NumPy avoids nested thread pools.
 
     Arguments:
-        project = project tree holding the copied Python code and test inputs.
         threads = OpenMP workers, from one to six.
     Returns:
         None. Updates this process's environment and Python import search path.
@@ -65,21 +64,20 @@ def environment(
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
-def harness(*, project):
-    """This helper loads the copied project's test harness by path.
+def harness(*, helper):
+    """Load the selected project's controlled-input module by path.
 
-    The fixture functions live in tests/cocoa_test_utils.py. Loading it by
-    path, under the name the project tests use, never picks another
-    project's harness.
+    Loading by path prevents another project's same-named module from being
+    selected through an earlier Python import.
 
     Arguments:
-        project = project tree holding the copied tests/ folder.
+        helper = path to the selected project's controlled-input module.
     Returns:
         The loaded harness module.
     """
     spec = importlib.util.spec_from_file_location(
-        "des_3pcf_cocoa_test_utils",
-        project / "tests/cocoa_test_utils.py",
+        "cocoa_selected_3pcf_test_helper",
+        helper,
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -88,7 +86,7 @@ def harness(*, project):
 
 def freeze(
     *,
-    project,  # copied project tree defining the input examples
+    helper,  # project Python file defining controlled input examples
     output,  # destination NPZ archive; its neighboring JSON records hashes
 ):
     """This function saves controlled inputs before comparing two builds.
@@ -98,20 +96,22 @@ def freeze(
     arrays, rather than independently generating apparently similar inputs.
 
     Arguments:
-        project = copied project tree defining the input examples.
+        helper = project Python file defining the controlled input examples.
         output = destination NPZ archive; its neighboring JSON records hashes.
     Returns:
         None. Writes the input archive and its identification record.
     """
-    environment(project=project, threads=1)
+    environment(threads=1)
     import numpy as np
-    utils = harness(project=project)
+    utils = harness(helper=helper)
 
     arrays = {}
     for name, value in utils.physical_inputs().items():
         arrays["physical__" + name] = np.asarray(value)
     for name, value in utils.baseline_input(varying=False).items():
         arrays["baseline__" + name] = np.asarray(value)
+    for name, value in utils.baseline_input(varying=True).items():
+        arrays["reference_baseline__" + name] = np.asarray(value)
     for name, value in utils.paired_input().native.items():
         arrays["feedback__" + name] = np.asarray(value)
     arrays["omega_m_z"] = np.full(shape=arrays["physical__z"].shape,
@@ -167,15 +167,15 @@ def freeze(
     # Keyword expansion writes one named NPZ member per input dictionary key.
     np.savez_compressed(file=output, **arrays)
     record = {"input_sha256": digest(path=output), "fixture_sha256": {}}
-    name = "tests/cocoa_test_utils.py"
-    record["fixture_sha256"][name] = digest(path=project / name)
+    record["fixture_sha256"][helper.name] = digest(path=helper)
     output.with_suffix(".json").write_text(json.dumps(record, indent=2) + "\n")
 
 
 def capture(
     *,
-    project,  # copied project Python/test tree
+    helper,  # project Python file defining controlled input examples
     interface,  # directory containing the selected compiled extension
+    module,  # import name of the selected compiled extension
     inputs,  # previously saved NPZ containing all physical inputs
     output,  # output NPZ; a neighboring JSON records identities and controls
     threads,  # OpenMP workers, from one to six
@@ -187,8 +187,9 @@ def capture(
     retain the same float64 bits at every input state.
 
     Arguments:
-        project = copied project Python/test tree.
+        helper = project Python file defining the controlled input examples.
         interface = directory containing the selected compiled extension.
+        module = import name of that extension.
         inputs = previously saved NPZ containing all physical inputs.
         output = output NPZ; a neighboring JSON records identities and controls.
         threads = OpenMP workers, from one to six; BLAS always uses one.
@@ -196,11 +197,14 @@ def capture(
         None. Writes arrays and state records, then clears process-global core
         input after each internal/supplied-bispectrum sequence.
     """
-    environment(project=project, threads=threads)
+    environment(threads=threads)
     sys.path.insert(0, str(interface))
     import numpy as np
-    import cosmolike_des_3pcf_interface as compiled
-    install_bridge = harness(project=project).install_bridge
+    compiled = importlib.import_module(module)
+    binary = Path(compiled.__file__).resolve()
+    if binary.parent != interface.resolve():
+        raise ImportError(f"Imported {binary}; expected extension in {interface}")
+    install_bridge = harness(helper=helper).install_bridge
 
     compiled.set_omp_threads(nthreads=threads)
     # The context manager closes the archive even if reading one member fails.
@@ -212,6 +216,7 @@ def capture(
     for prefix in (
         "physical",
         "baseline",
+        "reference_baseline",
         "feedback",
     ):
         values = {}
@@ -223,6 +228,11 @@ def capture(
                 else:
                     values[key] = value
         dictionaries[prefix] = values
+        if not values:
+            raise ValueError(
+                f"Input archive has no {prefix} arrays; rerun freeze with "
+                "the selected project helper"
+            )
     results = {}
     records = []
     controls = json.loads(frozen["controls_json"].item())
@@ -235,7 +245,11 @@ def capture(
         "prescription",
         "restored",
     )
-    for supplied in (False, True):
+    baseline_cases = (
+        ("varying", dictionaries["reference_baseline"]),
+        ("constant", dictionaries["baseline"]),
+    )
+    for baseline_case, baseline in baseline_cases:
         install_bridge(
             compiled=compiled,
             inputs=dictionaries["physical"],
@@ -253,12 +267,11 @@ def capture(
             table_boost=controls["table_boost"],
             fit_nz=controls["fit_nz"],
         )
-        if supplied:
-            core.set_baseline_bispectrum(
-                baseline=dictionaries["baseline"],
-                omega_m_z=frozen["omega_m_z"],
-                sigma8=dictionaries["physical"]["sigma8"],
-            )
+        core.set_baseline_bispectrum(
+            baseline=baseline,
+            omega_m_z=frozen["omega_m_z"],
+            sigma8=dictionaries["physical"]["sigma8"],
+        )
         generations = []
         parameters_record = []
         for phase in phases:
@@ -290,7 +303,7 @@ def capture(
                               amplitude=amplitude)
             model = core.model_from_core()
             parameters = core.ia_parameters_from_core()
-            prefix = f"supplied{int(supplied)}__{phase}__"
+            prefix = f"{baseline_case}__{phase}__"
             results[prefix + "matter"] = model.matter(
                 sides=frozen["sides"],
                 redshifts=frozen["redshifts"],
@@ -321,7 +334,7 @@ def capture(
             parameters_record.append(parameters)
         records.append(
             {
-                "supplied": supplied,
+                "baseline_case": baseline_case,
                 "phases": phases,
                 "generations": generations,
                 "ia": parameters_record,
@@ -330,9 +343,9 @@ def capture(
         core.initial_setup()
     # Every result dictionary key becomes a named NPZ member in this archive.
     np.savez_compressed(file=output, **results)
-    binary = Path(compiled.__file__).resolve()
     record = {
-        "binary": str(binary),
+        "module": module,
+        "interface_contract": "supplied_full_b",
         "binary_sha256": digest(path=binary),
         "inputs_sha256": digest(path=inputs),
         "capture_source_sha256": digest(path=Path(__file__)),
@@ -349,7 +362,7 @@ def capture(
 def main():
     """This entry point selects input saving or a single-build evaluation.
 
-    Separate invocations ensure the old and new extensions never coexist in
+    Separate invocations ensure the compared extensions never coexist in
     one Python process. Explicit paths identify every saved artifact.
 
     Arguments:
@@ -362,7 +375,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("freeze", "capture"))
     parser.add_argument(
-        "--project",
+        "--helper",
         type=Path,
         required=True,
     )
@@ -372,6 +385,7 @@ def main():
         required=True,
     )
     parser.add_argument("--interface", type=Path)
+    parser.add_argument("--module")
     parser.add_argument("--inputs", type=Path)
     parser.add_argument(
         "--threads",
@@ -381,13 +395,14 @@ def main():
     )
     options = parser.parse_args()
     if "freeze" == options.mode:
-        freeze(project=options.project, output=options.output)
+        freeze(helper=options.helper, output=options.output)
     else:
-        if options.interface is None or options.inputs is None:
-            parser.error("capture requires --interface and --inputs")
+        if options.interface is None or options.inputs is None or options.module is None:
+            parser.error("capture requires --interface, --module and --inputs")
         capture(
-            project=options.project,
+            helper=options.helper,
             interface=options.interface,
+            module=options.module,
             inputs=options.inputs,
             output=options.output,
             threads=options.threads,

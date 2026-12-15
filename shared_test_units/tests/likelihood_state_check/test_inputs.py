@@ -2,8 +2,7 @@
 
 The small files stand for a measured vector and its hash manifest. These
 tests exercise replacement during a comparison without requiring CAMB or
-the compiled likelihood. Numerical process checks live in the companion
-command-line program.
+the compiled likelihood. Projects supply the cases for numerical comparisons.
 """
 
 import json

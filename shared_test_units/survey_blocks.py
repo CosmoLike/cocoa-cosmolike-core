@@ -15,50 +15,13 @@ import numpy as np
 
 
 # The six slots come from compute_data_vector_Mx2pt_N_sizes<0,6>.
-DESY1XPLANCK_BLOCKS = ("ss", "gs", "gg", "gk", "ks", "kk")
+CMB_BLOCKS = ("ss", "gs", "gg", "gk", "ks", "kk")
 
 # The three slots come from compute_data_vector_Mx2pt_N_sizes<0,3>.
 OPTICAL_BLOCKS = ("ss", "gs", "gg")
 
 # The seven slots come from compute_data_vector_cluster_sizes().
 CLUSTER_BLOCKS = ("ss", "gs", "gg", "cg", "N", "cc", "cs")
-
-# These names specify which raw blocks must have retained rows after native
-# probe selection and scale cuts. DES Y6 uses its observed 4x2pt+N mask with
-# combo_6x2ptN, which stores the seven-block joint layout.
-SURVEY_CASES = {
-    ("desy1xplanck", "cosmic_shear"): (DESY1XPLANCK_BLOCKS, ("ss",)),
-    ("desy1xplanck", "combo_2x2pt"): (DESY1XPLANCK_BLOCKS, ("gs", "gg")),
-    ("desy1xplanck", "combo_2x2pt_ss_sg"): (
-        DESY1XPLANCK_BLOCKS, ("ss", "gs")
-    ),
-    ("desy1xplanck", "combo_2x2pt_ss_sk"): (
-        DESY1XPLANCK_BLOCKS, ("ss", "ks")
-    ),
-    ("desy1xplanck", "combo_3x2pt"): (
-        DESY1XPLANCK_BLOCKS, ("ss", "gs", "gg")
-    ),
-    ("desy1xplanck", "combo_3x2pt_ks_gk_kk"): (
-        DESY1XPLANCK_BLOCKS, ("gk", "ks", "kk")
-    ),
-    ("desy1xplanck", "combo_3x2pt_ss_sk_sk"): (
-        DESY1XPLANCK_BLOCKS, ("ss", "ks", "kk")
-    ),
-    ("desy1xplanck", "combo_6x2pt"): (
-        DESY1XPLANCK_BLOCKS, DESY1XPLANCK_BLOCKS
-    ),
-    ("des_cluster", "cosmic_shear"): (OPTICAL_BLOCKS, ("ss",)),
-    ("des_cluster", "combo_2x2pt"): (OPTICAL_BLOCKS, ("gs", "gg")),
-    ("des_cluster", "combo_3x2pt"): (OPTICAL_BLOCKS, OPTICAL_BLOCKS),
-    ("des_cluster", "combo_4x2pt_N"): (
-        CLUSTER_BLOCKS, ("gg", "cg", "N", "cc", "cs")
-    ),
-    ("des_cluster", "combo_6x2pt_N"): (CLUSTER_BLOCKS, CLUSTER_BLOCKS),
-    ("des_y6", "observed_4x2ptN"): (
-        CLUSTER_BLOCKS, ("gg", "cg", "N", "cc", "cs")
-    ),
-}
-
 
 def _read_masked_vector(
     read_vector,  # native function returning the full masked prediction
@@ -234,10 +197,10 @@ def check_blocks(
     like,  # initialized survey likelihood at the evaluated point
     ci,  # compiled interface used by that likelihood
     read_vector,  # callable returning the native full masked prediction
-    project,  # project name in SURVEY_CASES
-    probe,  # likelihood or observed-data case name in SURVEY_CASES
+    block_names,  # raw block names in native order, supplied by the project
+    expected_active,  # blocks with retained rows in this survey case
 ):
-    """Check one registered survey case with its actual native layout.
+    """Check one supplied survey case with its actual native layout.
 
     The source vector is read before changing controls and checked again
     after restoration. This catches a callback that restores factor values
@@ -247,24 +210,22 @@ def check_blocks(
       like = initialized likelihood with pinned global and local controls.
       ci = compiled project interface with native size, mask and setters.
       read_vector = callable returning a full raw-length masked vector.
-      project = project identifier in SURVEY_CASES.
-      probe = likelihood name, or observed_4x2ptN for DES Y6 measured data.
+      block_names = ordered raw probe names supplied by the project test.
+      expected_active = names whose blocks retain measured rows.
 
     Returns:
       A mapping from active probe name to changed retained-row count.
 
     Raises:
-      ValueError for an unregistered case.
+      ValueError for an inconsistent block declaration.
       AssertionError for invalid native layout, cross-block response, or
         failure to restore the original prediction.
 
     Side effects: temporarily changes native integration multipliers and
     recomputes predictions; restores their starting values; writes no files.
     """
-    case = (project, probe)
-    if case not in SURVEY_CASES:
-        raise ValueError(f"survey case {case} is not registered in SURVEY_CASES")
-    names, active = SURVEY_CASES[case]
+    names = tuple(block_names)
+    active = tuple(expected_active)
     base = {}
     for name in names:
         key = f"integration_accuracy_{name.lower()}"
@@ -314,6 +275,6 @@ def check_blocks(
         restored = np.asarray(read_vector(), dtype=float)
         if not np.array_equal(restored, original):
             raise AssertionError(
-                f"survey case {case} did not restore its original native vector"
+                "survey block check did not restore its original native vector"
             )
     return counts

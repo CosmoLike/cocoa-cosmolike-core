@@ -1,390 +1,270 @@
-"""Check optional fit anchors, owned model inputs and bridge state validity.
+"""Check supplied matter tables beside the shared variance calculation.
 
-The deliberately simple anchor arrays are controlled numerical inputs. They
-establish selection and ownership, not the accuracy of the shared FFTLog fit.
-The companion test_snapshot.py compares that engine with separate integrals.
+The projection model reads an absolute matter bispectrum supplied by theory.
+The legacy fit-anchor argument cannot select or renormalize that bispectrum.
+The companion test_snapshot.py checks the shared FFTLog variance numerically.
 """
 
-import importlib.util
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from shared_test_units import worker_process
+from shared_test_units.tests.native_3pcf import selected_helper, selected_module
 
 import numpy as np
 import pytest
 
-import cosmolike_des_3pcf_interface as compiled
+compiled = selected_module()
+inputs = selected_helper()
 
-# The helpers live in the project harness tests/cocoa_test_utils.py, found on
-# PYTHONPATH. Load it by path under the name the project tests use, so a run
-# next to those tests shares one copy and never picks another project's.
-HARNESS_NAME = "des_3pcf_cocoa_test_utils"
-if HARNESS_NAME not in sys.modules:
-    harness_path = next(
-        Path(entry) / "cocoa_test_utils.py"
-        for entry in sys.path
-        if (Path(entry) / "cocoa_test_utils.py").is_file()
-    )
-    harness_spec = importlib.util.spec_from_file_location(HARNESS_NAME, harness_path)
-    sys.modules[HARNESS_NAME] = importlib.util.module_from_spec(harness_spec)
-    harness_spec.loader.exec_module(sys.modules[HARNESS_NAME])
-physical_inputs = sys.modules[HARNESS_NAME].physical_inputs
-baseline_input = sys.modules[HARNESS_NAME].baseline_input
-install_bridge = sys.modules[HARNESS_NAME].install_bridge
-
-
-SIDES = np.array(object=[[
-    0.3,
-    0.4,
-    0.5,
-], [
-    0.8,
-    1.0,
-    1.3,
-]])
-REDSHIFTS = np.array(object=[0.2, 0.8])
-
-
-def fit_input():
-    """Return positive smooth anchors on the model's entire redshift range."""
-    z = np.linspace(
-        start=0.0,
-        stop=2.0,
-        num=33,
-    )
-    return {
-        "z": z,
-        "rnl": 1.0 / (1.0 + z)**2,
-        "neff": np.full(shape=z.size, fill_value=-1.8),
-        "sigma8": 0.8 / (1.0 + z),
-    }
+SIDES = np.array([[0.3, 0.4, 0.5], [0.8, 1.0, 1.3]])
+REDSHIFTS = np.array([0.2, 0.8])
 
 
 def matter(model):
-    """Read two nonsymmetric triangles from one immutable owner."""
+    """Read two unequal triangles from one immutable model owner."""
     return model.matter(sides=SIDES, redshifts=REDSHIFTS)
 
 
-@pytest.mark.parametrize("adapter", ["production", "notebook"])
-def test_fit_anchors_select_amplitude_and_own_inputs(adapter):
-    """Supplying fit arrays keeps P's amplitude and consumes each fit field."""
-    inputs = physical_inputs()
-    fit = fit_input()
-    factory = getattr(compiled, adapter).PhysicsModel
-    model = factory(**inputs, variance=fit)
-    wave = np.ascontiguousarray(inputs["k"][10:60:8])
-    expected = inputs["p_linear0"][10:60:8]
-    actual = model.power(
-        k=wave,
-        z=np.zeros_like(a=wave),
-        mode=0,
-    )
-    np.testing.assert_allclose(
-        actual=actual,
-        desired=expected,
-        rtol=2.0e-14,
-    )
-    reference = matter(model=model)
-    inputs["sigma8"] = 1.1
-    other_scalar = factory(**inputs, variance=fit)
-    np.testing.assert_array_equal(x=matter(model=other_scalar), y=reference)
-    for field in (
-        "rnl",
-        "neff",
-        "sigma8",
-    ):
-        changed = {name: values.copy() for name, values in fit.items()}
-        changed[field] *= 1.1
-        different = factory(**inputs, variance=changed)
-        assert not np.array_equal(a1=matter(model=different), a2=reference)
-    for values in fit.values():
-        values[:] = 99.0
-    inputs["p_linear0"][:] = 99.0
-    np.testing.assert_array_equal(x=matter(model=model), y=reference)
-
-
-def test_fit_notebook_accepts_strides_and_matches_production():
-    """Notebook copying accepts sliced anchors and keeps the same C result."""
-    inputs = physical_inputs()
-    fit = fit_input()
-    copied = {}
-    for name, values in fit.items():
-        storage = np.repeat(a=values, repeats=2)
-        copied[name] = storage[::2]
-    first = compiled.production.PhysicsModel(**inputs, variance=fit)
-    second = compiled.notebook.PhysicsModel(**inputs, variance=copied)
-    np.testing.assert_array_equal(x=matter(model=first), y=matter(model=second))
-
-
-@pytest.mark.parametrize("adapter", ["production", "notebook"])
-def test_supplied_b_accepts_fit_amplitude_contract(adapter):
-    """Supplied B remains unchanged while its linear IA power keeps input P."""
-    inputs = physical_inputs()
-    for name in (
-        "omega_de",
-        "w0",
-        "wa",
-        "ns",
-    ):
-        del inputs[name]
-    inputs["omega_m_z"] = np.full(shape=inputs["z"].size, fill_value=0.3)
-    model = getattr(compiled, adapter).PhysicsModelWithBispectrum(
-        **inputs,
-        baseline=baseline_input(varying=False),
-        variance=fit_input(),
-    )
-    np.testing.assert_allclose(
-        actual=matter(model=model),
-        desired=7.0,
-        rtol=2.0e-14,
-    )
-    wave = np.ascontiguousarray(inputs["k"][10:60:8])
-    np.testing.assert_allclose(
-        actual=model.power(
-            k=wave,
-            z=np.zeros_like(a=wave),
-            mode=0,
-        ),
-        desired=inputs["p_linear0"][10:60:8],
-        rtol=2.0e-14,
-    )
-
-
-def test_bridge_variance_reuse_replace_clear_reset():
-    """A/B/A, identical resends and reset preserve retained model owners."""
-    inputs = physical_inputs()
-    install_bridge(
-        compiled=compiled,
-        inputs=inputs,
-        install_scalars=True,
-    )
-    core = compiled.core
-    legacy = core.model_from_core()
-    legacy_values = matter(model=legacy)
-    fit = fit_input()
-    core.set_variance(variance=fit)
-    first = core.model_from_core()
-    values = matter(model=first)
-    assert first is not legacy
-    core.set_variance(variance=fit)
-    assert core.model_from_core() is first
-    changed = {name: row.copy() for name, row in fit.items()}
-    changed["rnl"] *= 1.1
-    core.set_variance(variance=changed)
-    second = core.model_from_core()
-    assert not np.array_equal(a1=matter(model=second), a2=values)
-    core.set_variance(variance=fit)
-    np.testing.assert_array_equal(x=matter(model=core.model_from_core()),
-                                  y=values)
-    fit["rnl"][:] = 99.0
-    np.testing.assert_array_equal(x=matter(model=first), y=values)
-    core.set_variance()
-    np.testing.assert_array_equal(x=matter(model=core.model_from_core()),
-                                  y=legacy_values)
-    core.initial_setup()
-    np.testing.assert_array_equal(x=matter(model=first), y=values)
-    install_bridge(
-        compiled=compiled,
-        inputs=inputs,
-        install_scalars=True,
-    )
-    np.testing.assert_array_equal(x=matter(model=core.model_from_core()),
-                                  y=legacy_values)
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        "power",
-        "cosmology",
-        "mass_nodes",
-        "scale_factor_nodes",
-        "gaussian_radius_nodes",
-        "gaussian_scale_factor_nodes",
-        "gaussian_inverse_nodes",
-    ],
-)
-def test_bridge_refuses_stale_fit_and_accepts_resupply(change):
-    """State changes refuse stale arrays; explicit resupply renews validity."""
-    setup = (
-        "from test_fit_input import *\n"
-        "inputs = physical_inputs()\n"
-        "install_bridge(compiled=compiled, inputs=inputs, install_scalars=True)\n"
-        "core = compiled.core\n"
-        "fit = fit_input()\n"
-        "core.set_variance(variance=fit)\n"
-        "first = core.model_from_core()\n"
-        "before = matter(model=first)\n"
-    )
-    if "power" == change:
-        mutation = (
-            "linear = inputs['growth'][:, None]**2 * inputs['p_linear0'][None, :]\n"
-            "core.set_linear_power_spectrum(log10k=np.log10(inputs['k']), "
-            "z=inputs['z'], lnP=np.log(1.1 * linear).ravel(order='F'))\n"
-        )
-    elif "cosmology" == change:
-        mutation = (
-            "core.set_cosmological_parameters(omega_matter=0.31, "
-            "omega_baryon=0.05, hubble=70.0, omega_nu_h2=0.0)\n"
-        )
-    else:
-        mutation = (
-            "sampling = core.variance_sampling()\n"
-            f"sampling[{change!r}] *= 2\n"
-            "core.set_variance_sampling(**sampling)\n"
-        )
-    failed = worker_process.run_worker(
-        args=[
-            sys.executable,
-            "-c",
-            setup + mutation + "core.model_from_core()",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert 0 != failed.returncode
-    assert "supplied variance is stale" in failed.stdout + failed.stderr
-    finish = (
-        "core.set_variance(variance=fit)\n"
-        "second = core.model_from_core()\n"
-        "assert second is not first\n"
-        "np.testing.assert_array_equal(x=matter(model=first), y=before)\n"
-        "core.set_variance()\n"
-        "core.model_from_core()\n"
-    )
-    worker_process.run_worker(
-        args=[
-            sys.executable,
-            "-c",
-            setup + mutation + finish,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-@pytest.mark.parametrize("adapter", ["production", "notebook"])
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "missing",
-        "extra",
-        "shape",
-        "nonfinite",
-        "negative",
-        "segments",
-    ],
-)
-def test_fit_refusals(
-    adapter,  # interface object that supplies the native calculation
-    bad,  # invalid fit input selected by the test
+def install_baseline(
+    core,  # native three-point bridge
+    physical,  # installed power and cosmology inputs
+    baseline,  # absolute matter bispectrum table
 ):
-    """Malformed dictionaries or physical anchors fail before a model exists."""
-    source = (
-        "from test_fit_input import *\n"
-        "inputs = physical_inputs()\n"
-        "fit = fit_input()\n"
+    """Certify a complete supplied B against the installed physical inputs."""
+    core.set_baseline_bispectrum(
+        baseline=baseline,
+        omega_m_z=np.full(shape=physical["z"].shape, fill_value=0.3),
+        sigma8=physical["sigma8"],
     )
-    changes = {
-        "missing": "del fit['neff']\n",
-        "extra": "fit['other'] = fit['neff']\n",
-        "shape": "fit['neff'] = fit['neff'][:-1]\n",
-        "nonfinite": "fit['neff'][2] = np.inf\n",
-        "negative": "fit['rnl'][2] = -1.0\n",
-        "segments": "fit['z'] = np.linspace(start=0.0, stop=2.0, num=33)**1.2\n",
+
+
+@pytest.mark.parametrize("adapter", ["production", "notebook"])
+def test_supplied_b_owns_inputs_and_preserves_power(adapter):
+    """Changing caller arrays cannot change the full B or linear power."""
+    physical = inputs.supplied_inputs()
+    baseline = inputs.baseline_input(varying=False)
+    factory = getattr(compiled, adapter).PhysicsModelWithBispectrum
+    model = factory(**physical, baseline=baseline)
+    expected_matter = matter(model)
+    wave = np.ascontiguousarray(physical["k"][10:60:8])
+    expected_power = physical["p_linear0"][10:60:8].copy()
+    np.testing.assert_allclose(expected_matter, 7.0, rtol=2.0e-14)
+    baseline["log_bispectrum"][:] = 99.0
+    physical["p_linear0"][:] = 99.0
+    np.testing.assert_array_equal(matter(model), expected_matter)
+    np.testing.assert_allclose(
+        model.power(k=wave, z=np.zeros_like(wave), mode=0),
+        expected_power,
+        rtol=2.0e-14,
+    )
+
+
+@pytest.mark.parametrize("adapter", ["production", "notebook"])
+def test_legacy_fit_argument_does_not_select_matter(adapter):
+    """A retired fit input cannot silently replace the theory-supplied B."""
+    physical = inputs.supplied_inputs()
+    baseline = inputs.baseline_input(varying=False)
+    redshift = np.linspace(start=0.0, stop=2.0, num=33)
+    fit = {
+        "z": redshift,
+        "rnl": 1.0 / (1.0 + redshift)**2,
+        "neff": np.full(shape=redshift.size, fill_value=-1.8),
+        "sigma8": 0.8 / (1.0 + redshift),
     }
-    source += changes[bad]
-    source += "print('CONSTRUCTOR_REACHED', flush=True)\n"
-    source += f"compiled.{adapter}.PhysicsModel(**inputs, variance=fit)\n"
+    factory = getattr(compiled, adapter).PhysicsModelWithBispectrum
+    first = factory(**physical, baseline=baseline)
+    second = factory(**physical, baseline=baseline, variance=fit)
+    np.testing.assert_array_equal(matter(first), matter(second))
+    fit["rnl"] *= 1.1
+    third = factory(**physical, baseline=baseline, variance=fit)
+    np.testing.assert_array_equal(matter(first), matter(third))
+
+
+def test_notebook_copies_strided_baseline():
+    """The copying adapter accepts sliced B arrays with the same prediction."""
+    physical = inputs.supplied_inputs()
+    baseline = inputs.baseline_input(varying=False)
+    sliced = {}
+    for name, value in baseline.items():
+        if isinstance(value, np.ndarray):
+            sliced[name] = np.repeat(value, 2)[::2]
+        else:
+            sliced[name] = value
+    first = compiled.production.PhysicsModelWithBispectrum(
+        **physical,
+        baseline=baseline,
+    )
+    second = compiled.notebook.PhysicsModelWithBispectrum(
+        **physical,
+        baseline=sliced,
+    )
+    np.testing.assert_array_equal(matter(first), matter(second))
+
+
+@pytest.mark.parametrize(
+    "mode,diagnostic",
+    [
+        ("missing", "install a theory-supplied matter bispectrum"),
+        ("strided", "production baseline arrays must be contiguous float64"),
+    ],
+)
+def test_current_input_refusals(
+    mode,  # missing table or noncontiguous production input
+    diagnostic,  # required diagnostic from the native guard
+):
+    """Missing B and a noncontiguous production table fail in native code."""
     result = worker_process.run_worker(
         args=[
             sys.executable,
-            "-c",
-            source,
+            "-B",
+            str(Path(__file__)),
+            mode,
+            "none",
         ],
         capture_output=True,
         text=True,
     )
-    assert "CONSTRUCTOR_REACHED" in result.stdout
-    assert 0 != result.returncode
+    assert 1 == result.returncode
+    assert diagnostic in result.stdout + result.stderr
 
 
-def test_piecewise_fit_anchors_are_supported():
-    """Two uniform redshift segments need no binary-search interpolation."""
-    z = np.concatenate(
-        (
-            np.linspace(
-                start=0.0,
-                stop=1.0,
-                num=17,
-            )[:-1],
-            np.linspace(
-                start=1.0,
-                stop=2.0,
-                num=33,
-            ),
-        ),
-    )
-    fit = {
-        "z": z,
-        "rnl": 1.0 / (1.0 + z)**2,
-        "neff": np.full(shape=z.size, fill_value=-1.8),
-        "sigma8": 0.8 / (1.0 + z),
-    }
-    inputs = physical_inputs()
-    first = compiled.production.PhysicsModel(**inputs, variance=fit)
-    second = compiled.notebook.PhysicsModel(**inputs, variance=fit)
-    np.testing.assert_array_equal(x=matter(model=first), y=matter(model=second))
-
-
-def test_shared_snapshot_feeds_direct_and_bridge_models():
-    """Actual shared FFTLog anchors reach both immutable model constructors."""
-    inputs = physical_inputs()
-    install_bridge(
+def test_bridge_replacement_and_reset():
+    """A/B/A table changes rebuild while returned models retain their B."""
+    physical = inputs.physical_inputs()
+    inputs.install_bridge(
         compiled=compiled,
-        inputs=inputs,
+        inputs=physical,
         install_scalars=True,
     )
     core = compiled.core
-    z = np.linspace(
-        start=0.0,
-        stop=40.0,
-        num=4001,
+    first_table = inputs.baseline_input(varying=False)
+    install_baseline(
+        core=core,
+        physical=physical,
+        baseline=first_table,
     )
-    linear = inputs["p_linear0"][:, None] / (1.0 + z[None, :])**2
-    core.set_linear_power_spectrum(
-        log10k=np.log10(inputs["k"]),
-        z=z,
-        lnP=np.log(linear).ravel(),
+    first = core.model_from_core()
+    first_values = matter(first)
+    install_baseline(
+        core=core,
+        physical=physical,
+        baseline=first_table,
     )
-    snapshot = core.variance_snapshot(
-        z=np.linspace(
-            start=0.0,
-            stop=2.0,
-            num=33,
-        ),
-        include_fit=True,
+    assert core.model_from_core() is first
+    second_table = inputs.baseline_input(amplitude=14.0, varying=False)
+    install_baseline(
+        core=core,
+        physical=physical,
+        baseline=second_table,
     )
-    fit = {
-        name: snapshot[name]
-        for name in (
-            "z",
-            "rnl",
-            "neff",
-            "sigma8",
-        )
-    }
-    core.set_variance(variance=fit)
-    bridge = core.model_from_core()
-    direct = compiled.production.PhysicsModel(**inputs, variance=fit)
-    np.testing.assert_allclose(
-        actual=matter(model=bridge),
-        desired=matter(model=direct),
-        rtol=3.0e-12,
+    second = core.model_from_core()
+    np.testing.assert_allclose(matter(second), 2.0 * first_values, rtol=2.0e-14)
+    assert second is not first
+    install_baseline(
+        core=core,
+        physical=physical,
+        baseline=first_table,
     )
-    before = matter(model=bridge)
+    np.testing.assert_array_equal(matter(core.model_from_core()), first_values)
     core.initial_setup()
-    np.testing.assert_array_equal(x=matter(model=bridge), y=before)
+    np.testing.assert_array_equal(matter(first), first_values)
+
+
+@pytest.mark.parametrize("change", ["power", "cosmology"])
+def test_bridge_refuses_stale_b_and_accepts_resupply(change):
+    """A power or cosmology edit requires a matching supplied B."""
+    command = [
+        sys.executable,
+        "-B",
+        str(Path(__file__)),
+        "stale",
+        change,
+    ]
+    failed = worker_process.run_worker(
+        args=command,
+        capture_output=True,
+        text=True,
+    )
+    assert 1 == failed.returncode
+    assert "supplied matter bispectrum is out of date" in (
+        failed.stdout + failed.stderr
+    )
+    command[3] = "resupply"
+    passed = worker_process.run_worker(
+        args=command,
+        capture_output=True,
+        text=True,
+    )
+    assert 0 == passed.returncode, passed.stdout + passed.stderr
+
+
+def child(
+    mode,  # refusal or recovery sequence
+    change,  # input replaced after constructing the first model
+):
+    """Exercise a fatal bridge guard in a separate interpreter."""
+    physical = inputs.physical_inputs()
+    inputs.install_bridge(
+        compiled=compiled,
+        inputs=physical,
+        install_scalars=True,
+    )
+    core = compiled.core
+    baseline = inputs.baseline_input(varying=False)
+    if "missing" == mode:
+        core.model_from_core()
+        return
+    if "strided" == mode:
+        sliced = {}
+        for name, value in baseline.items():
+            if isinstance(value, np.ndarray):
+                sliced[name] = np.repeat(value, 2)[::2]
+            else:
+                sliced[name] = value
+        supplied = inputs.supplied_inputs()
+        compiled.production.PhysicsModelWithBispectrum(
+            **supplied,
+            baseline=sliced,
+        )
+        return
+    install_baseline(
+        core=core,
+        physical=physical,
+        baseline=baseline,
+    )
+    first = core.model_from_core()
+    before = matter(first)
+    if "power" == change:
+        linear = physical["growth"][:, None]**2 * physical["p_linear0"][None, :]
+        core.set_linear_power_spectrum(
+            log10k=np.log10(physical["k"]),
+            z=physical["z"],
+            lnP=np.log(1.1 * linear).ravel(order="F"),
+        )
+    elif "cosmology" == change:
+        core.set_cosmological_parameters(
+            omega_matter=0.31,
+            omega_baryon=0.05,
+            hubble=70.0,
+            omega_nu_h2=0.0,
+        )
+    else:
+        raise ValueError(f"Unknown change: {change}")
+    if "resupply" == mode:
+        install_baseline(
+            core=core,
+            physical=physical,
+            baseline=baseline,
+        )
+    elif "stale" != mode:
+        raise ValueError(f"Unknown mode: {mode}")
+    second = core.model_from_core()
+    if "resupply" == mode:
+        np.testing.assert_array_equal(matter(first), before)
+        np.testing.assert_array_equal(matter(second), before)
+
+
+if "__main__" == __name__:
+    child(mode=sys.argv[1], change=sys.argv[2])

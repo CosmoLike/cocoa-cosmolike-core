@@ -50,11 +50,11 @@ selecting different treatments for an exactly matched spectrum.
 
 ## Checks and limits
 
-The expanded component tests pass, 54 in strict mode and 54 under
-UBSan. It includes five analytic spectral slopes, curved spectra activating
-neither, either or both corrections, derivative-step checks, one/six-worker
-equality, reset, copied ownership and stale-state refusals. The power-law
-and curved-spectrum accuracy bounds remain 0.1%.
+The component tests cover five analytic slopes and curved spectra that
+activate neither, either or both corrections. They check the derivative
+step, compare one and four workers and exercise reset, copied inputs and
+stale-state refusals. The power-law and curved-spectrum accuracy bounds
+remain 0.1%.
 
 The independent low-tail quadrature must extend below $`k = 10^{-7}\,h`$/Mpc.
 For $`\Delta^2 \propto \sqrt{k}`$, truncating there omits approximately
@@ -66,14 +66,6 @@ by more than a factor of three and the original 0.1% bound after two nested
 refinements. This is a recorded resolution requirement, not evidence that
 default sampling suffices for every spectrum.
 
-Separate processes captured an ordinary turnover spectrum and the saved
-DES fiducial spectrum, with identical input arrays. All 18 snapshot fields
-are byte-identical before and after the correction. The mass queries span
-401 samples inside the density-adjusted supported mass range, at three
-redshifts. These checks cover total matter with factorized input growth;
-they do not establish a cb-field forecast or the final shared-variance
-adoption for the three-point provider.
-
-The committed record is [`tail_validation.json`](tail_validation.json),
-which saves the pass totals, the snapshot bit comparison and the file
-hashes of the checks above.
+Use the [variance checks](VALIDATION.md) to test the corrected moments
+and their dependence on sampling. Survey-level tests also need the full
+data vector, derivatives and covariance of the project.

@@ -62,8 +62,12 @@ python shared_test_units/tests/allocator_zero_check/run_checks.py \
 
 The script writes compiler commands, source/executable/output hashes and
 comparison results to `results.json`. Each build and process has its own
-log. Any failed build, assertion, sanitizer exit or layout mismatch stops
-the script. It runs no survey likelihood and measures no performance.
+log. The recorded commands use `${ROOTDIR}`, `${CONDA_PREFIX}`,
+`${C_COMPILER}` and `${OUTPUT}` for paths from the local environment.
+The archived run names its LLVM installation `${LLVM_PREFIX}` and its
+private build area `${SCRATCH}`. Any failed build, assertion, sanitizer
+exit or layout mismatch stops the script. It runs no survey likelihood
+and measures no performance.
 Full data-vector and covariance comparisons belong to their project checks.
 
 ## Recorded results

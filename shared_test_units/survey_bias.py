@@ -33,6 +33,7 @@ from shared_test_units.survey_accuracy import (
     distance,
     evaluate,
 )
+from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
 # The LSST free-quadratic-bias comparison uses this flat support for b2.
@@ -145,6 +146,10 @@ def prepare(
       ValueError when points, bias inputs or projection controls disagree.
     """
     case = load_case(project=project, label=label)
+    declarations = load_survey_settings(
+        project=project,
+        required=("bias_production", "bias_fourier_layout"),
+    )
     if "gg" not in case.active:
         raise ValueError(f"{label} has no galaxy clustering block")
     source = run / "tests/data_vector/survey_accuracy" / label / "points.json"
@@ -197,11 +202,16 @@ def prepare(
             or base["lmax_nonlimber"] <= 0):
         raise ValueError(f"{label} needs active non-Limber gg and positive controls")
     cap = int(base["lmax_nonlimber"])
-    if project.name == "roman_kl":
+    production = declarations["bias_production"]
+    if production is not None:
+        production_rank, production_cap = production
         if (1 != base["nonlimber_lowrank_gg"]
-                or 2 != base["nonlimber_lowrank_rank"]
-                or 4000 != base["nonlimber_lowrank_lmax"]):
-            raise ValueError("Roman KL production must retain SVD rank 2 to 4000")
+                or production_rank != base["nonlimber_lowrank_rank"]
+                or production_cap != base["nonlimber_lowrank_lmax"]):
+            raise ValueError(
+                f"{project.name} production must retain SVD rank "
+                f"{production_rank} to {production_cap}"
+            )
         cap = int(base["nonlimber_lowrank_lmax"])
     radial = float(base["nonlimber_accuracyboost"])
     modes = {}
@@ -222,10 +232,10 @@ def prepare(
         block["nonlimber_tolerance_gg"] = 0.0
         block["nonlimber_tolerance_gs"] = 0.0
         modes[name] = setting
-    if project.name == "roman_kl":
+    if production is not None:
         setting = deepcopy(modes["svd5"])
         block = setting["likelihood"][likelihood_name]
-        block["nonlimber_lowrank_rank"] = 2
+        block["nonlimber_lowrank_rank"] = production_rank
         modes["svd2_matched"] = setting
         setting = deepcopy(modes["svd2_matched"])
         block = setting["likelihood"][likelihood_name]
@@ -257,8 +267,8 @@ def run_case(
 
     Every rank owns a strided set of complete points for every mode. The
     inverse covariance is obtained from the same survey model and mask as
-    the vectors. The KL production-cap result is a separate diagnostic:
-    its galaxy–shear cap is 225 while all matched modes use 4000.
+    the vectors. A declared production-cap result is a separate diagnostic
+    from comparisons made at a matched multipole cap.
 
     Arguments:
       comm = MPI communicator or None for one process.
@@ -277,6 +287,10 @@ def run_case(
         project=project,
         label=label,
         run=run,
+    )
+    declarations = load_survey_settings(
+        project=project,
+        required=("bias_production", "bias_fourier_layout"),
     )
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()
@@ -338,7 +352,7 @@ def run_case(
             raise ValueError(f"{label} cluster block sizes disagree with its vector")
         gg_start = sum(sizes[:2])
         gg_end = gg_start + sizes[2]
-    elif project.name.startswith("roman_"):
+    elif declarations["bias_fourier_layout"]:
         sizes = list(ci.compute_data_vector_3x2pt_fourier_sizes())
         if len(sizes) != 3 or sum(sizes) > vectors["fkem"].shape[1]:
             raise ValueError(f"{label} Fourier block sizes disagree with its vector")
@@ -368,7 +382,7 @@ def run_case(
         ("fkem", "fkem_radial"),
         ("svd16", "svd16_radial"),
     )
-    if project.name == "roman_kl":
+    if declarations["bias_production"] is not None:
         pairs += (
             ("svd2_matched", "svd5"),
             ("svd2_matched", "svd16"),

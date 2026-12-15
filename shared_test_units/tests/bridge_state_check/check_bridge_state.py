@@ -1,137 +1,34 @@
 #!/usr/bin/env python3
-"""Check the state transitions of the three-point core bridge.
+"""Check state transitions of a supplied-bispectrum three-point bridge.
 
-What is being checked. cosmolike/3pcf/threepcf_core_bridge.c fills the
-global Cosmolike structs through its own installers (set_source_sample,
-init_IA, set_nuisance_ia, ...) and builds the immutable three-point model
-from them. A notebook or a likelihood calls those installers many times in
-one process, so the bridge must stay correct across every change of state,
-not only after a fresh setup. Two transitions failed before the fix that
-this check guards (red-team review of 2026-11-18):
+Use --interface and --module to select a current native extension. Each
+sequence runs in a fresh process, so fatal native guards cannot end the
+parent check and state from one sequence cannot affect another. The tests
+compare IA mode switches and source-bin resizing against fresh-process
+results, require named refusals, and check that retained models remain valid.
 
-  - IA mode switch. The registry slot nuisance.ia[1][2] is the A2
-    amplitude of source bin 2 under IA_REDSHIFT_BINNING, but the
-    velocity-shear amplitude C_t under IA_REDSHIFT_EVOLUTION. The
-    power-law setter writes only entries 0 and 1 of the A2 row, so an old
-    binned A2 of bin 2 survived a switch to the power law and was read as
-    C_t (A2 = [0.7, 0.8, 1.7] gave ct = 1.7; a fresh setup gives 0.0). The
-    fix resets every IA amplitude on a mode change, and the C_t setter
-    refuses every mode other than the power law.
-  - Source-table size. set_source_sample_size changes the declared bin
-    count without touching the stored n(z) table, which has one row per
-    bin plus the redshift row. Building the model before a matching table
-    arrived read the row past the end of the allocation (signal 11). The
-    fix refuses the build through log_fatal until the matching table is
-    installed.
+A second current-compatible extension may be supplied with
+--reference-interface. The consistent IA sequence must then give identical
+bitwise fingerprints in both builds.
 
-How the check works, stage by stage:
-  1. validate the repository layout, the des_3pcf build files, the cocoa
-     environment and the reference revision;
-  2. build two des_3pcf extensions out of tree, with the project's
-     MakefileCosmolike, into a scratch folder: the LIVE build from the
-     working tree, and a REFERENCE build that is the same working tree
-     with the two bridge files (threepcf_core_bridge.c and .h) taken from
-     the reference revision, the last commit before the fix;
-  3. binned to power law: a three-bin binned install with
-     A2 = [0.7, 0.8, 1.7] and zero B_TA, then a switch to the power law
-     and its amplitudes. C_t must read 0.0, and the IA dictionary and the
-     predicted b_L multipoles must equal those of a fresh process that
-     only ever installed the power law, bitwise;
-  4. round trip: the power law with an explicitly installed
-     C_t = 0.25 (read back before the switch, to prove it was set), then
-     binned (nonzero bin-2 A2) and back to the power law, reinstalling
-     the amplitudes at each step as a caller would. C_t must read 0.0
-     until the caller installs it again, because a mode change resets
-     every IA amplitude, an explicit C_t included; the IA dictionary and
-     b_L must equal the fresh process bitwise. A retained C_t would not
-     be harmless: at the default ct_mode = 0 the velocity-shear term is
-     C_t times C_1(z), not switched off;
-  5. C_t refusal: the C_t setter called under the binned mode must stop
-     the child through log_fatal with exit code 1, within a timeout;
-  6. source-table size: after a two-bin install, declaring three bins
-     and requesting the model must exit 1 with the bridge's diagnostic,
-     never on a signal; the same holds for shrinking from three bins to
-     two. Then, in one process, 2 -> 3 -> 2 bins each with a matching
-     reinstall must build every time, and the final two-bin model must
-     reproduce the first one bitwise;
-  7. control: one consistent sequence (a correct power-law setup, a
-     model, a C_t change and a rebuild) gives bitwise-identical IA
-     dictionaries, b_L multipoles and radial tables in the live and the
-     reference build. The fix must be invisible to every consistent
-     sequence.
+Example, from Cocoa with its local Python environment active:
 
-Every sequence runs in its own child process (this script calls itself
-with --child), so a crash or a log_fatal exit is observed from outside,
-and two sequences never share struct state. Every child's output must be
-free of sanitizer reports, so a --debug run (both extensions built with
-COSMOLIKE_DEBUG_MODE=1, which adds UBSan) checks the same paths for
-undefined behavior.
-
-The reference revision. Stage 7 compares against the bridge files of
-REFERENCE_REVISION and keeps every other source live, so only the bridge
-differs between the two builds. Once the bridge changes for another
-reason, pass --reference with a revision whose bridge differs from the
-live one only by changes meant to be invisible.
-
-How to run it (from the Cocoa/ folder, cocoa environment active, so the
-compiler, pybind11 and the gsl/fftw headers of the environment are
-found):
-
-    conda activate cocoapy311
-    source start_cocoa.sh
-    python ./external_modules/code/cosmolike_core/shared_test_units/tests/\\
-bridge_state_check/check_bridge_state.py
-
-Optional arguments: --debug builds both extensions with UBSan;
---threads N sets the OpenMP threads of the children (default 4);
---reference REV replaces the reference revision.
-
-Expected output: one PASS line per stage and a final line
-"bridge state check: PASS" with exit code 0. On any failure an
-AssertionError names the sequence and the disagreeing values, and the
-exit code is nonzero. The builds land in a scratch_* folder created next
-to this script and are removed before the script returns, pass or fail.
+    python "$CORE/shared_test_units/tests/bridge_state_check/check_bridge_state.py" \\
+      --interface "$INTERFACE" --module "$MODULE" --threads 1
 """
 
 import argparse
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from shared_test_units import worker_process
 
-# The reference revision: the parent of commit dbb0a0f ("Reset the IA
-# registry on a mode change and guard the source table"), so the
-# reference build still carries the unreset IA registry the comparison
-# must detect. Stage 7 builds its bridge files.
-REFERENCE_REVISION = "c13325993bb51b8687c21651263e05aadfd128a8"
-
-# The two files of the fix that the extension compiles (the third file of
-# the fix, generic_interface.cpp, is not part of the des_3pcf build).
-BRIDGE_FILES = (
-    os.path.join(
-        "cosmolike",
-        "3pcf",
-        "threepcf_core_bridge.c",
-    ),
-    os.path.join(
-        "cosmolike",
-        "3pcf",
-        "threepcf_core_bridge.h",
-    ),
-)
-
-# Name of the compiled module; the des_3pcf makefile writes it into the
-# folder make runs in.
-MODULE = "cosmolike_des_3pcf_interface"
-
-# A child builds at most a few small models; seconds suffice. The timeout
+# A child evaluates at most a few small models. The timeout
 # only exists so a hanging child fails the check instead of stalling it.
 CHILD_TIMEOUT_SECONDS = 300
 
@@ -210,218 +107,6 @@ BINNED = {
         0.0,
     ),
 }
-
-
-def locate_repository():
-    """Resolve the cosmolike_core and des_3pcf paths and validate them.
-
-    The script lives in cosmolike_core/shared_test_units/tests/bridge_state_check/,
-    so the repository root is three levels up and the Cocoa root three more
-    (Cocoa/external_modules/code/cosmolike_core). Every file the build
-    needs is checked here, so a moved file fails with its path instead of
-    as a make error.
-
-    Returns:
-      a dict with the repository root ("core"), the Cocoa root ("cocoa"),
-      the des_3pcf makefile ("makefile") and registration file
-      ("interface").
-
-    Raises:
-      AssertionError naming the first missing file.
-    """
-    here = os.path.dirname(os.path.abspath(__file__))
-    core = os.path.dirname(os.path.dirname(os.path.dirname(here)))
-    cocoa = os.path.dirname(os.path.dirname(os.path.dirname(core)))
-    project = os.path.join(
-        cocoa,
-        "projects",
-        "des_3pcf",
-        "interface",
-    )
-    paths = {
-        "core": core,
-        "cocoa": cocoa,
-        "makefile": os.path.join(project, "MakefileCosmolike"),
-        "interface": os.path.join(project, "interface.cpp"),
-    }
-    required = [paths["makefile"], paths["interface"]]
-    for name in BRIDGE_FILES:
-        required.append(os.path.join(core, name))
-    for path in required:
-        assert os.path.isfile(path), (
-            f"missing file for the extension build: {path}; run this "
-            "script from a Cocoa checkout that has the des_3pcf project")
-    return paths
-
-
-def locate_toolchain():
-    """Check the cocoa environment the des_3pcf makefile builds with.
-
-    The makefile takes its include and library paths from CONDA_PREFIX
-    and asks the Python interpreter for the pybind11 and numpy headers,
-    so the environment must be active and this interpreter must provide
-    both packages.
-
-    Returns:
-      a dict with "make" (absolute path of make) and "python" (this
-      interpreter, handed to the makefile so the headers match it).
-
-    Raises:
-      AssertionError with the activation commands when something is
-      missing.
-    """
-    prefix = os.environ.get("CONDA_PREFIX", "")
-    assert "" != prefix, (
-        "CONDA_PREFIX is not set: activate the cocoa environment first "
-        "(conda activate cocoapy311; source start_cocoa.sh)")
-    make = shutil.which("make")
-    assert make is not None, "no make found on PATH"
-    for package in ("numpy", "pybind11"):
-        probe = worker_process.run_worker(
-            [
-                sys.executable,
-                "-c",
-                f"import {package}",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert 0 == probe.returncode, (
-            f"this interpreter ({sys.executable}) cannot import {package}; "
-            "activate the cocoa environment first")
-    return {"make": make, "python": sys.executable}
-
-
-def validate_reference(
-    paths,  # the dict from locate_repository
-    revision,  # a git revision of cosmolike_core
-):
-    """Check that the reference revision holds both bridge files.
-
-    Arguments:
-      paths = the dict from locate_repository
-      revision = a git revision of cosmolike_core
-
-    Returns:
-      nothing.
-
-    Raises:
-      AssertionError when git cannot read a bridge file at the revision.
-    """
-    for name in BRIDGE_FILES:
-        probe = worker_process.run_worker(
-            [
-                "git",
-                "-C",
-                paths["core"],
-                "cat-file",
-                "-e",
-                f"{revision}:{name}",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert 0 == probe.returncode, (
-            f"git cannot read {name} at revision {revision}: "
-            f"{probe.stderr.strip()}")
-
-
-def prepare_reference_tree(
-    paths,  # the dict from locate_repository
-    revision,  # the reference revision
-    scratch,  # existing scratch folder
-):
-    """Write the reference source tree: live sources, reference bridge.
-
-    The des_3pcf makefile reads cosmolike/ and log.c/ under its CORE
-    folder, so both are copied from the working tree, and then the two
-    bridge files are replaced by their content at the reference revision
-    (git show prints a file as stored in that commit).
-
-    Arguments:
-      paths = the dict from locate_repository
-      revision = the reference revision
-      scratch = existing scratch folder
-
-    Returns:
-      absolute path of the reference CORE folder.
-    """
-    tree = os.path.join(scratch, "reference_core")
-    for folder in ("cosmolike", "log.c"):
-        shutil.copytree(
-            os.path.join(paths["core"], folder),
-            os.path.join(tree, folder),
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
-    for name in BRIDGE_FILES:
-        show = worker_process.run_worker(
-            [
-                "git",
-                "-C",
-                paths["core"],
-                "show",
-                f"{revision}:{name}",
-            ],
-            capture_output=True,
-            check=True,
-        )
-        with open(os.path.join(tree, name), "wb") as handle:
-            handle.write(show.stdout)
-    return tree
-
-
-def build_extension(
-    paths,  # the dict from locate_repository
-    toolchain,  # the dict from locate_toolchain
-    core,  # the source tree (the live repository or the reference tree)
-    folder,  # new build folder inside the scratch folder
-    debug,  # True for the UBSan debug build (COSMOLIKE_DEBUG_MODE=1)
-):
-    """Build the des_3pcf extension from one source tree.
-
-    make runs in the build folder, where the makefile expects the
-    project's interface.cpp and writes its objects and the extension;
-    CORE points it at the source tree, ROOTDIR at the Cocoa root for the
-    shared libraries, and PYTHON at this interpreter.
-
-    Arguments:
-      paths = the dict from locate_repository
-      toolchain = the dict from locate_toolchain
-      core = the source tree (the live repository or the reference tree)
-      folder = new build folder inside the scratch folder
-      debug = True for the UBSan debug build (COSMOLIKE_DEBUG_MODE=1)
-
-    Returns:
-      absolute path of the build folder that holds the extension.
-
-    Raises:
-      AssertionError with the end of make's output when the build fails.
-    """
-    os.makedirs(folder)
-    shutil.copy(paths["interface"], folder)
-    command = [
-        toolchain["make"],
-        "-f",
-        paths["makefile"],
-        "-j8",
-        f"ROOTDIR={paths['cocoa']}",
-        f"CORE={core}",
-        f"PYTHON={toolchain['python']}",
-    ]
-    if debug:
-        command.append("COSMOLIKE_DEBUG_MODE=1")
-    build = worker_process.run_worker(
-        command,
-        cwd=folder,
-        capture_output=True,
-        text=True,
-    )
-    assert 0 == build.returncode, (
-        f"extension build in {folder} failed with exit code "
-        f"{build.returncode}:\n{build.stdout[-3000:]}\n{build.stderr[-3000:]}")
-    library = os.path.join(folder, MODULE + ".so")
-    assert os.path.isfile(library), f"make produced no {library}"
-    return folder
 
 
 def run_child(
@@ -697,7 +382,7 @@ def check_control(
     reference,  # build folder of the reference extension
     threads,  # OpenMP threads of the children
 ):
-    """Stage 7: a consistent sequence is unchanged by the fix.
+    """Compare a consistent sequence across two current-compatible builds.
 
     Arguments:
       live = build folder of the live extension
@@ -707,13 +392,13 @@ def check_control(
     Returns:
       nothing.
     """
-    new = require_success(run_child(
+    selected = require_success(run_child(
         "consistent",
         live,
         threads,
     ),
                           "consistent (live)")
-    old = require_success(
+    comparison = require_success(
         run_child(
             "consistent",
             reference,
@@ -721,13 +406,13 @@ def check_control(
         ),
         "consistent (reference)",
     )
-    for key in new:
-        assert new[key] == old[key], (
-            f"the consistent sequence differs between the live and the "
-            f"reference build in {key!r}:\n{new[key]}\n{old[key]}")
+    for key in selected:
+        assert selected[key] == comparison[key], (
+            f"the consistent sequence differs between current builds "
+            f"in {key!r}:\n{selected[key]}\n{comparison[key]}")
     print(
-        "PASS stage 7: the consistent sequence gives bitwise-identical "
-        "IA dictionaries, b_L and radial tables before and after the fix",
+        "PASS consistent sequence: bitwise-identical IA dictionaries, "
+        "b_L and radial tables across the selected builds",
     )
 
 
@@ -742,7 +427,7 @@ def analytic_point(
 ):
     """Deterministic analytic inputs for one model, with nbin source bins.
 
-    The forms repeat physical_inputs of the des_3pcf data-vector tests: a
+    The forms use controlled spectra and source densities: a
     smooth linear spectrum, a nonlinear table that evolves differently
     from D^2, chi(z) = 3000 z / (1 + 0.35 z) in Mpc/h, D(z) = 1/(1+z) (so
     the core's G = D (1+z) is one), and source densities
@@ -850,6 +535,20 @@ def install_background(
         source_readers=1,
         table_boost=8,
         fit_nz=33,
+    )
+    baseline = {
+        "z": numpy.linspace(0.0, 2.0, 4),
+        "logk": numpy.linspace(-16.0, 16.0, 5),
+        "logu": numpy.linspace(-40.0, 0.0, 6),
+        "v": numpy.linspace(0.0, 1.0, 4),
+        "log_bispectrum": numpy.full(4 * 5 * 6 * 4, numpy.log(7.0)),
+        "boost": 2,
+        "clamp": 0,
+    }
+    core.set_baseline_bispectrum(
+        baseline=baseline,
+        omega_m_z=numpy.full(point["z"].shape, 0.3),
+        sigma8=0.8,
     )
 
 
@@ -1308,7 +1007,10 @@ def child_main(
     """
     import numpy
     sys.path.insert(0, build)
-    import cosmolike_des_3pcf_interface as compiled
+    module = os.environ.get("COCOA_3PCF_MODULE")
+    if not module:
+        raise ValueError("COCOA_3PCF_MODULE must name the selected extension")
+    compiled = importlib.import_module(module)
     where = os.path.dirname(os.path.abspath(compiled.__file__))
     assert where == os.path.abspath(build), (
         f"imported {compiled.__file__} instead of the extension in {build}")
@@ -1318,95 +1020,57 @@ def child_main(
 
 
 def main():
-    """Validate, build both extensions, run every stage, clean up.
-
-    Returns:
-      nothing; prints the stage results and the final PASS line.
-    """
+    """Run every state sequence against an explicitly selected current build."""
     parser = argparse.ArgumentParser(
-        description="Check the state transitions of the three-point bridge.",
+        description="Check the supplied-B three-point bridge state transitions.",
     )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="build both extensions with UBSan",
-    )
+    parser.add_argument("--interface", type=Path)
+    parser.add_argument("--module")
+    parser.add_argument("--reference-interface", type=Path)
     parser.add_argument(
         "--threads",
         type=int,
         default=4,
         help="OpenMP threads of every child (default 4)",
     )
-    parser.add_argument(
-        "--reference",
-        default=REFERENCE_REVISION,
-        help="revision of the reference bridge files",
-    )
-    parser.add_argument(
-        "--child",
-        choices=sorted(SEQUENCES),
-        help=argparse.SUPPRESS,
-    )
+    parser.add_argument("--child", choices=sorted(SEQUENCES),
+                        help=argparse.SUPPRESS)
     parser.add_argument("--build", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.child is not None:
-        child_main(
-            arguments.child,
-            arguments.build,
-            arguments.threads,
-        )
+        if arguments.build is None:
+            parser.error("--child requires --build")
+        child_main(arguments.child, arguments.build, arguments.threads)
         return
-    assert 0 < arguments.threads, "--threads must be positive"
-
-    paths = locate_repository()
-    toolchain = locate_toolchain()
-    validate_reference(paths, arguments.reference)
-    print(f"repository: {paths['core']}")
-    print(f"reference:  {arguments.reference} (bridge files only)")
-    print(f"build:      {'debug (UBSan)' if arguments.debug else 'strict'}")
-    print("PASS stage 1: layout, environment and reference revision")
-    # The scratch folder lands next to this script with a scratch_
-    # prefix; mkdtemp creates it with a unique suffix so two runs cannot
-    # collide. The finally block removes it on every exit path.
-    here = os.path.dirname(os.path.abspath(__file__))
-    scratch = tempfile.mkdtemp(prefix="scratch_", dir=here)
-    try:
-        live = build_extension(
-            paths,
-            toolchain,
-            paths["core"],
-            os.path.join(scratch, "live"),
-            arguments.debug,
+    if arguments.interface is None or not arguments.module:
+        parser.error(
+            "current checks require --interface and --module; the older "
+            "source-revision builder remains in Git history at 324d8fc"
         )
-        tree = prepare_reference_tree(
-            paths,
-            arguments.reference,
-            scratch,
+    if arguments.threads < 1:
+        parser.error(f"--threads must be positive; observed {arguments.threads}")
+    live = str(arguments.interface.resolve())
+    if not Path(live).is_dir():
+        parser.error(f"--interface is not a directory: {live}")
+    reference = None
+    if arguments.reference_interface is not None:
+        reference = str(arguments.reference_interface.resolve())
+        if not Path(reference).is_dir():
+            parser.error(f"--reference-interface is not a directory: {reference}")
+    os.environ["COCOA_3PCF_MODULE"] = arguments.module
+    fresh = check_ia_switch(live, arguments.threads)
+    check_round_trip(live, arguments.threads, fresh)
+    check_ct_refusal(live, arguments.threads)
+    check_source_resize(live, arguments.threads)
+    if reference is None:
+        require_success(
+            run_child("consistent", live, arguments.threads),
+            "consistent",
         )
-        reference = build_extension(
-            paths,
-            toolchain,
-            tree,
-            os.path.join(scratch, "reference"),
-            arguments.debug,
-        )
-        print("PASS stage 2: live and reference extensions built")
-        fresh = check_ia_switch(live, arguments.threads)
-        check_round_trip(
-            live,
-            arguments.threads,
-            fresh,
-        )
-        check_ct_refusal(live, arguments.threads)
-        check_source_resize(live, arguments.threads)
-        check_control(
-            live,
-            reference,
-            arguments.threads,
-        )
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    print("bridge state check: PASS")
+        print("PASS consistent IA sequence and radial table")
+    else:
+        check_control(live, reference, arguments.threads)
+    print("bridge state check: PASS (current supplied-B interface)")
 
 
 if "__main__" == __name__:

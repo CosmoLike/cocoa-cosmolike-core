@@ -19,6 +19,7 @@ from shared_test_units.worker_process import run_worker
 
 
 def main():
+    """Build the private extension and prepare its isolated test directory."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output",
@@ -30,6 +31,11 @@ def main():
         type=Path,
         required=True,
     )
+    parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--module", required=True)
+    parser.add_argument("--helper", type=Path, required=True)
+    parser.add_argument("--transform-test", type=Path, required=True)
+    parser.add_argument("--threads", type=int, choices=range(1, 7), default=4)
     parser.add_argument(
         "--python",
         type=Path,
@@ -44,9 +50,11 @@ def main():
     arguments = parser.parse_args()
     here = Path(__file__).resolve().parent
     core = here.parents[2]  # The core repository above shared_test_units/.
-    project = arguments.root / "projects" / "des_3pcf"
+    project = arguments.project.resolve()
     output = arguments.output.resolve()
     root = arguments.root.resolve()
+    if not arguments.transform_test.is_file() or not arguments.helper.is_file():
+        parser.error("Provide existing --transform-test and --helper Python files")
     if output == root or root in output.parents:
         raise ValueError("Validation output must be outside the Cocoa tree")
     output.mkdir(parents=True, exist_ok=True)
@@ -94,17 +102,43 @@ $(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
         handle.write(extra)
     tests = output / "tests" / "data_vector"
     tests.mkdir(parents=True, exist_ok=True)
-    # The private project is outside Cocoa/projects. Its conftest also
-    # supplies the core path to the fresh-process comparisons.
-    config = (project / "tests/conftest.py").read_text()
-    location = 'CORE = PROJECT.parents[1] / "external_modules" / "code" / "cosmolike_core"'
-    if 1 != config.count(location):
-        raise RuntimeError("Cannot locate the shared worker path in DES 3PCF conftest.py.")
-    private_config = config.replace(location, f"CORE = Path({str(core)!r})")
+    # The copied tests need the selected module in both pytest and children.
+    private_paths = repr([str(interface), str(core)])
+    private_config = (
+        "import importlib\n"
+        "import os\n"
+        "import sys\n"
+        "import pytest\n"
+        "\n"
+        f"NATIVE_PATHS = {private_paths}\n"
+        f"os.environ['COCOA_3PCF_MODULE'] = {arguments.module!r}\n"
+        "for path in reversed(NATIVE_PATHS):\n"
+        "    sys.path.insert(0, path)\n"
+        "previous = os.environ.get('PYTHONPATH')\n"
+        "paths = list(NATIVE_PATHS)\n"
+        "if previous:\n"
+        "    paths.append(previous)\n"
+        "os.environ['PYTHONPATH'] = os.pathsep.join(paths)\n"
+        "\n"
+        "@pytest.fixture(scope='session')\n"
+        "def compiled():\n"
+        "    module = importlib.import_module(os.environ['COCOA_3PCF_MODULE'])\n"
+        "    module.set_omp_threads(nthreads=1)\n"
+        "    return module\n"
+    )
     (tests.parent / "conftest.py").write_text(private_config)
-    shutil.copy2(src=project / "tests/cocoa_test_utils.py", dst=tests.parent / "cocoa_test_utils.py")
-    for path in sorted((project / "tests" / "data_vector").glob(
-            "test_transform*.py")):
+    helper_source = arguments.helper.read_text()
+    root_line = "ROOT_DIR = PROJECT_DIR.parents[1]"
+    if root_line in helper_source:
+        helper_source = helper_source.replace(
+            root_line,
+            f"ROOT_DIR = Path({str(root)!r})",
+        )
+    (tests.parent / "cocoa_test_utils.py").write_text(helper_source)
+    shutil.copy2(src=arguments.transform_test, dst=tests / "test_transform.py")
+    for path in sorted(arguments.transform_test.parent.glob("test_transform_*.py")):
+        if path == arguments.transform_test:
+            continue
         shutil.copy2(src=path, dst=tests / path.name)
     shutil.copy2(src=here / "test_retained_plan.py",
                  dst=tests / "test_retained_plan.py")
@@ -116,9 +150,15 @@ $(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
         "BLIS_NUM_THREADS",
     ):
         environment[name] = "1"
-    environment["OMP_NUM_THREADS"] = "6"
+    environment["OMP_NUM_THREADS"] = str(arguments.threads)
+    environment["OMP_THREAD_LIMIT"] = str(arguments.threads)
     environment["OMP_DYNAMIC"] = "FALSE"
     environment["CONDA_PREFIX"] = str(arguments.conda)
+    environment["COCOA_3PCF_MODULE"] = arguments.module
+    python_paths = [str(interface), str(core)]
+    if environment.get("PYTHONPATH"):
+        python_paths.append(environment["PYTHONPATH"])
+    environment["PYTHONPATH"] = os.pathsep.join(python_paths)
     command = [
         "make",
         "-f",

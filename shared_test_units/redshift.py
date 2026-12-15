@@ -11,6 +11,40 @@ import os
 from pathlib import Path
 
 import numpy as np
+from .survey_test_settings import load as load_survey_settings
+
+
+def _physical_covariance(
+    harness,  # project test module under tests/
+    project,  # project name supplied by the study
+):
+    """Read whether this project's selected test inputs carry a survey covariance.
+
+    Arguments:
+      harness = the project's test harness module, located under tests/.
+      project = project name supplied by the caller.
+
+    Returns:
+      True for physical survey covariance; False for a placeholder metric.
+    Side effects: none.
+    """
+    project_path = Path(harness.__file__).resolve().parents[1]
+    if project_path.name != project:
+        raise ValueError(
+            f"harness belongs to {project_path.name}, not {project}; "
+            "pass the matching project name"
+        )
+    declarations = load_survey_settings(
+        project=project_path,
+        required=("redshift_physical_covariance",),
+    )
+    physical = declarations["redshift_physical_covariance"]
+    if not isinstance(physical, bool):
+        raise ValueError(
+            f"{project_path}/tests/survey_test_settings.py must declare "
+            "redshift_physical_covariance as True or False"
+        )
+    return physical
 
 
 def compare_akima_preparation(
@@ -46,12 +80,13 @@ def compare_akima_preparation(
     tuple
         Measurement dictionary, a dictionary of full-length model vectors,
         and the inverse covariance with masked rows and columns zeroed.
-        DES Y6's identity metric has no statistical interpretation.
+        A declared placeholder metric has no statistical interpretation.
         COCOA_NZ_REPORT_DIR optionally saves the record and vectors, using
         separate filenames for each preparation factor.
     """
     if preparation_factor not in (5, 7):
         raise ValueError("Comparison factor must be 5 or 7; baseline is 3")
+    physical_covariance = _physical_covariance(harness=harness, project=project)
     name = "five" if 5 == preparation_factor else "seven"
     harness.require_cocoa_environment()
     harness.verify_frozen()
@@ -181,13 +216,13 @@ def compare_akima_preparation(
         "accuracyboost": boost,
         "preparation_factors": [3, preparation_factor],
         "delta_chi2": distance,
-        "physical_covariance": "des_y6" != project,
+        "physical_covariance": physical_covariance,
         "roundtrip_bitwise_equal": True,
         "yaml_live_bitwise_equal": True,
         "inverse_covariance_unchanged": True,
     }
     label = "Delta chi2"
-    if "des_y6" == project:
+    if not record["physical_covariance"]:
         label = "Identity-covariance distance (not survey Delta chi2)"
     print(f"{project}: 3x -> {preparation_factor}x {label} = {distance:.12g}")
     vectors = {"three": three, name: alternative}
@@ -287,10 +322,11 @@ def compare_histogram_reconstructions(
     -------
     dict
         Model distance, inputs and settings. If COCOA_NZ_REPORT_DIR is set,
-        also save full precision vectors and this record there. DES Y6's
-        identity-covariance distance is explicitly a software diagnostic.
+        also save full precision vectors and this record there. A declared
+        placeholder-covariance distance is a software diagnostic.
     """
     harness.require_cocoa_environment()
+    physical_covariance = _physical_covariance(harness=harness, project=project)
     harness.verify_frozen()
     likelihood_name = harness.EXAMPLES[example]["likelihood"]
     info = harness.load_frozen_info(example=example, tatt=False)
@@ -435,13 +471,13 @@ def compare_histogram_reconstructions(
         "chi2_to_data_akima": akima_chi2,
         "full_vector_size": int(original.size),
         "selected_vector_size": int(np.count_nonzero(selected)),
-        "physical_covariance": "des_y6" != project,
+        "physical_covariance": physical_covariance,
         "default_roundtrip_bitwise_equal": True,
         "yaml_and_live_selection_bitwise_equal": True,
         "inverse_covariance_unchanged": True,
     }
     label = "Delta chi2"
-    if "des_y6" == project:
+    if not record["physical_covariance"]:
         label = "Identity-covariance software distance (not survey Delta chi2)"
     print(f"\n{project}: {label} = {distance:.12g}")
     print(f"  integration_accuracy={integration_accuracy}, accuracyboost={boost:g}")

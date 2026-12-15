@@ -1,7 +1,7 @@
 """Check covariance convergence records without evaluating a cosmological model.
 
 A fixed four-row data-vector Jacobian and four covariance archives exercise the
-same file reader used after an LSST covariance run. The test computes the full
+same file reader used after a survey covariance run. The test computes the full
 Fisher matrix independently, including a Gaussian prior and the likelihood's
 retained-row order. All archives live in a temporary directory.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from shared_test_units.covariance_fom import TRIALS, _rows, assignments, compare
+from shared_test_units.covariance_fom import TRIALS, assignments, compare
 
 
 # Four distinct rows make a changed row order visible to the Fisher calculation.
@@ -96,7 +96,7 @@ def _run(
     derivative_dir.mkdir(parents=True)
     matrix_dir.mkdir()
     plan = run / "plan.json"
-    _write_json(plan, {"project": "lsst_y1", "trials": TRIALS})
+    _write_json(plan, {"project": "toy", "trials": TRIALS})
     layout = {
         "size": 4,
         "space": "real",
@@ -320,35 +320,3 @@ def test_compare_requires_both_controls_and_strict_limit(tmp_path):
         "both": 1.011,
     })
     assert 1 == compare(run)
-
-
-def test_lsst_retained_mask_keeps_observable_identity():
-    """The shipped LSST mask retains only rows with covariance identities.
-
-    The real 1560-row mask gives a model-free check that selected galaxy–shear
-    pairs map to the reduced covariance layout without changing probe or bin.
-    """
-    project = Path(__file__).resolve().parents[5] / "projects" / "lsst_y1"
-    mask_file = project / "tests/frozen/data/lsst_y1_M1_GGLOLAP0.05.mask"
-    mask_table = np.loadtxt(mask_file)
-    np.testing.assert_array_equal(mask_table[:, 0], np.arange(1560))
-    mask = mask_table[:, 1].astype(bool)
-    all_pairs = [(lens, source) for lens in range(5) for source in range(5)]
-    native = _rows(lenses=5, sources=5, ggl=all_pairs, space="real")
-    included = []
-    for pair_index, pair in enumerate(all_pairs):
-        first = (30 + pair_index) * 26
-        if np.any(mask[first:first + 26]):
-            included.append(pair)
-    measured = _rows(lenses=5, sources=5, ggl=included, space="real")
-    assert (60, 3) == native.shape
-    assert 1560 == mask.size
-    lookup = {tuple(row): index for index, row in enumerate(measured)}
-    mapped = []
-    for row in np.flatnonzero(mask):
-        observable, angular = divmod(int(row), 26)
-        identity = tuple(native[observable])
-        assert identity in lookup
-        mapped.append(lookup[identity] * 26 + angular)
-    assert len(mapped) == len(set(mapped))
-    assert len(included) < len(all_pairs)
