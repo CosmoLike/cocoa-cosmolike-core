@@ -78,7 +78,8 @@ fftw_plan trace_plan_r2c(
     int columns, // second padded dimension
     double* input, // planning real buffer
     fftw_complex* output, // planning half-spectrum buffer
-    unsigned flags // must remain FFTW_ESTIMATE for this ownership change
+    unsigned flags // must be FFTW_ESTIMATE: other planner flags run
+                   // trial transforms that overwrite the given buffers
   )
 {
   require(flags == FFTW_ESTIMATE, "planner default changed");

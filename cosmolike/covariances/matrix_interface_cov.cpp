@@ -46,9 +46,12 @@ using index_array_cov = py::array_t<int, py::array::c_style>;
 // is read or changed in this calculation.
 //
 // ARRAYS CROSSING THE BOUNDARY
-//   spectra[nell,nfield,nfield]  signal C_AB at ell_min..ell_min+nell-1,
-//                                with shear legs in the observed-shear
-//                                convention; dimensionless
+//   spectra[nell,nfield,nfield]  signal C_AB at ell_min..ell_min+nell-1;
+//                                real space wants shear legs in the
+//                                observed-shear convention, while the
+//                                Fourier binding averages the
+//                                core-convention C_ell of the measured
+//                                bandpowers; dimensionless
 //   noise[nfield]                white noise 1/n or sigma_component^2/n,
 //                                n per steradian; nonnegative
 //   rows[nobs,3] or [nobs,2]     int32 (probe,A,B) in real space, (A,B)
@@ -66,7 +69,7 @@ using index_array_cov = py::array_t<int, py::array::c_style>;
 // read, so no warm-up is needed; the conversion calls no BLAS routine.
 // ---------------------------------------------------------------------------
 static matrix_array_cov gaussian_matrix_cpp(
-    const matrix_array_cov& spectra,   // [ell][field][field], observed signal
+    const matrix_array_cov& spectra,   // [ell][field][field], signal (above)
     const matrix_array_cov& noise,     // [field], nonnegative white powers
     const index_array_cov& rows,       // real: [probe,A,B]; Fourier: [A,B]
     const matrix_array_cov& operators, // real [4,bin,ell], Fourier [bin,ell]
@@ -127,8 +130,9 @@ static matrix_array_cov gaussian_matrix_cpp(
   const int ndata = nobs*nbin;      // dimension of the returned covariance
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
-  // here so the production caller gets an exception before a C primitive
-  // runs. The outer loop visits each array once; the inner loop scans its
+  // here, before a C primitive runs (critical + exit, like every check
+  // in this file). The outer loop visits each array once; the inner
+  // loop scans its
   // flat C-order storage.
   for (const auto* array : {&spectra, &noise, &operators, &pair_area}) {
     for (py::ssize_t index=0; index<array->size(); index++) {
@@ -193,7 +197,7 @@ static matrix_array_cov gaussian_matrix_cpp(
     }
   }
 
-  // --- 2. PREPARE CONTIGUOUS SPECTRA AND REUSABLE BLOCK SCRATCH ---
+  // --- 2. PREPARE CONTIGUOUS SPECTRA AND ROW MAPS ---
 
   // C integrates along ell. In the input, adjacent values instead belong
   // to different fields. This one transpose gives each Wick input a full
@@ -399,7 +403,8 @@ sum order. No input or cosmology/likelihood state is changed.
       R"doc(Compute a real-space Gaussian matrix from supplied field spectra.
 
 spectra[ell,field,field] contains signal in the observed-shear convention;
-noise[field] gives independent white shot/shape powers per steradian.
+noise[field] gives independent white shot/shape noise powers in steradians
+(1/n or sigma_e^2/n, with the number density n per steradian).
 Optional b_spectra has the same axes and units as spectra and contains
 source-source BB signals, with galaxy rows/columns zero. EB and gB vanish
 by parity. The xi+/xi- BB signs are applied in C; pure noise is not doubled.
@@ -432,8 +437,9 @@ calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
       },
       R"doc(Compute a Gaussian bandpower matrix from supplied field spectra.
 
-spectra[ell,field,field] contains observed signal on consecutive integer
-multipoles starting at ell_min>=0. noise[field] is independent white
+spectra[ell,field,field] contains signal (the core-convention C_ell of
+the measured bandpowers) on consecutive integer multipoles starting at
+ell_min>=0. noise[field] is independent white
 shot/shape power. pairs[observable,2] contains field IDs (A,B).
 operators[band,ell] supplies normalized band weights; the supplied bands
 may overlap. area_sr is the common survey area in steradians.

@@ -115,8 +115,9 @@ static std::vector<double*> output_rows_cov(cov_array& values)
   return rows;
 }
 
-// GSL tabulates the Gauss-Legendre nodes for these sizes; the C kernels
-// accept no other rule, so reject the rest before calling them.
+// The C kernels accept only these Gauss-Legendre sizes (GSL stores the
+// rules through 1024 nodes and generates 2048-8192 when the descriptor
+// is allocated), so reject the rest before calling them.
 static void quadrature_cov(const int nquad)
 {
   if (nquad != 64
@@ -152,7 +153,7 @@ static void angles_cov(const cov_array& edges)
   }
 }
 
-// Supply the same precomputed GSL rule to Python-prepared integrals as to
+// Supply the same GSL Gauss-Legendre rule to Python-prepared integrals as to
 // the C radial, mass and angular kernels. Row 0 contains nodes on [-1,1];
 // row 1 contains positive weights for integration over that interval.
 // Python maps these onto its physical panels without generating another
@@ -616,7 +617,7 @@ static py::tuple covariance_halo_moments(
     const cov_array& a,         // scale factors
     const cov_array& k,         // [na,nk], inverse c/H0
     const cov_array& lnm_edges, // logarithmic halo-mass panel boundaries
-    const int nquad,           // Gaussian mass nodes per panel
+    const int nquad,           // Gauss-Legendre mass nodes per panel
     const bool pair_moments    // also compute the five pair-moment roles
   )
 {
@@ -1036,8 +1037,8 @@ static cov_array covariance_halo_response(
   }
 
   // The fractional response divides by P_halo, and C stops the process
-  // when P_halo <= 0. Repeat its check at every point so Python receives
-  // an exception instead.
+  // when P_halo <= 0. Repeat its check at every point here, so the abort
+  // message names this binding before any output is allocated.
   for (py::ssize_t point=0; point<inputs.shape(1); point++) {
     const double i11 = *inputs.data(2, point);
     const double phalo = i11*i11*(*inputs.data(0, point))
@@ -1065,8 +1066,9 @@ void bind_production_components_cov(py::module_& module)
 {
 
   module.def("covariance_integration_rule", &covariance_integration_rule,
-      "Precomputed GSL nodes and weights [2,nquad] on [-1,1]. "
-      "Supported stored/generated rules only; see covariance_accuracy_profile.",
+      "GSL Gauss-Legendre nodes and weights [2,nquad] on [-1,1]. "
+      "Supported ladder sizes only (stored through 1024 nodes, generated "
+      "above); see covariance_accuracy_profile.",
       py::arg("nquad"));
 
   module.def("covariance_mask_pair_area", &covariance_mask_pair_area,

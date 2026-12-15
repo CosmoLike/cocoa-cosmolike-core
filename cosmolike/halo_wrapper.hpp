@@ -53,8 +53,11 @@ namespace cosmolike_interface
 //   m, M   = halo mass in M_sun/h
 //   rv     = halo radius in c/H0
 //   ngal   = comoving galaxy number density in (c/H0)^-3
-//   a      = scale factor; wherever the mass function (fnu) or the HOD
-//            enter, halo.c requires 0 < a < 1 (a = 1 aborts)
+//   a      = scale factor; the mass-function parameters (fnu_params_at
+//            in halo.c) abort outside 0 < a < 1, the HOD and spectrum
+//            readers (ngal, bgal, p_gm, p_gg) return 0 outside their
+//            tabulated a ranges, and the IA wrappers abort here
+//            (check_scale_factor) before their C readers run
 //   ni, nj = lens (clustering) tomographic bins, counted from 0
 //
 // Dimensionless: u_nfw_c, conc, hb1nu, fnu, dlognudlogm,

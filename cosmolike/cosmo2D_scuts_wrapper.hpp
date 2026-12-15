@@ -15,9 +15,9 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// Scale-cut diagnostics (2011.06469 eq 17), implemented in
-// cosmo2D_scuts_wrapper.cpp. Per observable X in {xi_pm, w_ks (real
-// space); C_ss, C_ks (fourier space)}:
+// Scale-cut tools, implemented in cosmo2D_scuts_wrapper.cpp. The
+// response-fraction diagnostics (2011.06469 eq 17), per observable X
+// in {xi_pm, w_ks (real space); C_ss, C_ks (fourier space)}:
 //
 //   dlnX/dlnk  = (dX/dlnk)/X, the log-response of X to the power at
 //                wavenumber k - where the signal comes from
@@ -30,6 +30,11 @@ namespace cosmolike_interface
 //
 // Scalar overloads = point diagnostics (full batch cost per call);
 // array overloads = the batch tools.
+//
+// The file also exports the UV-fraction scale-cut family
+// (arXiv:2603.13031): the k-window spectra and scale-cut dictionaries
+// of C_gg, C_ss, C_gs and w_gg, declared from C_gg_kwindow_tomo_cpp
+// on.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -174,8 +179,8 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
   );
 
 // the Fourier galaxy-galaxy lensing spectra at the data-vector band
-// centers with the k window (Limber or FKEM, as adopt_limber_gs
-// selects); (ggl_Npowerspectra, nell)
+// centers with the k window (Limber or FKEM, as
+// like.adopt_limber[LIMBER_GS] selects); (ggl_Npowerspectra, nell)
 arma::Mat<double> C_gs_kwindow_tomo_cpp(
     const double kmax,
     const int keep_ir

@@ -205,8 +205,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                       &data.displacement);
     }
   }
-  // One-loop moments evolve with D^4 and the BAO displacement with D².
-  // The release defines D² by P_cb(k=1,z) relative to the first tracer.
+  // One-loop moments evolve with D^4 and the BAO displacement with D^2.
+  // The release defines D^2 by P_cb(k=1,z) relative to the first tracer.
   data.growth_squared /= data.growth_squared[0];
   return data;
 }

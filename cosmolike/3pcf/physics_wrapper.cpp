@@ -100,11 +100,12 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   // source densities per unit z, [bin,source node]
   const arma::Mat<double>& sources,
   const double omega_m, // matter density parameter today
-  const double omega_de, // dark-energy density parameter today
-  const double w0, // dark-energy equation of state today
-  const double wa, // coefficient in w(a)=w0+wa*(1-a)
-  const double ns, // primordial scalar spectral index
-  const double sigma8, // linear rms amplitude at R=8 Mpc/h today
+  const double omega_de, // compatibility scalar; never read (the
+                         // supplied flat background owns the expansion)
+  const double w0, // compatibility scalar; never read
+  const double wa, // compatibility scalar; never read
+  const double ns, // compatibility scalar; never read
+  const double sigma8, // compatibility scalar; does not rescale power
   const arma::Col<double>& los_z, // line-of-sight integration redshifts
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
@@ -118,9 +119,9 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const physics_feedback_tables_cpp_3pcf* feedback,
   // optional W(ell) samples at integer multipoles
   const arma::Col<double>* pixel_window,
-  // optional absolute matter-bispectrum table
+  // absolute matter-bispectrum table; required (nullptr aborts in C)
   const physics_baseline_table_cpp_3pcf* baseline,
-  // matter fraction on z, required with an absolute baseline
+  // exact matter fraction on z; required (nullptr aborts in C)
   const arma::Col<double>* omega_m_z,
   const physics_variance_tables_cpp_3pcf* variance, // optional fit anchors
   const arma::Col<double>* omega_m_redshift // optional fraction axis
@@ -362,7 +363,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
 //
 // This route stays serial on purpose, while the production route
 // parallelizes over triangles: the notebook adapter serves interactive
-// exploration, where a simple loop is worth more than speed.
+// exploration, where a plain serial loop is worth more than speed.
 //
 // Parameters:
 //   owner      - the immutable model
@@ -389,7 +390,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
   const physics_ia_3pcf& parameters,
   // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int operation,
-  const int component, // matter-fit or projected split selected by operation
+  const int component, // matter term (0 supplied B, 1 tree) or
+                       // projected split, selected by operation
   // omit the linear-alignment baseline from IA outputs
   const bool remove_alignment
 )
@@ -498,20 +500,21 @@ arma::Mat<double> physics_points_cpp_3pcf(
 // ---------------------------------------------------------------------------
 // Paired power response at each (k, z) pair, scaled by the shared
 // amplitude; physics_feedback_power_3pcf in physics_3pcf.h holds the
-// physics, and an amplitude of zero returns the DMO (dark-matter-only)
-// value unchanged.
+// physics. The value is the dimensionless multiplicative ratio that
+// takes the DMO (dark-matter-only) power to the feedback power, so an
+// amplitude of zero returns 1, not the power spectrum itself.
 //
 // Parameters:
 //   k, z      - equal-length wavenumber and redshift arrays
 //   amplitude - shared log-response amplitude
 //
 // Returns:
-//   [n] positive power-response values
+//   [n] positive power-response ratios (multiply the DMO power by them)
 // ---------------------------------------------------------------------------
 arma::Col<double> physics_feedback_power_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
   const arma::Col<double>& k, // wavenumbers in h/Mpc
-  const arma::Col<double>& z, // redshift coordinates of the supplied values
+  const arma::Col<double>& z, // evaluation redshift of each entry of k
   const double amplitude // shared logarithmic feedback response; zero is DMO
 )
 {

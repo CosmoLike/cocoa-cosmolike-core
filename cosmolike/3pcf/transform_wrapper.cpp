@@ -356,10 +356,11 @@ arma::Col<double> aperture_grid_cpp_3pcf(
     std::exit(1);
   }
 
-  // Armadillo stores its first axis contiguously, and a notebook cube
-  // may arrive strided or read-only. Pack the weights explicitly into
-  // the row-major order the C engine reads - pack_cube_3pcf's rule in
-  // threepcf_wrapper.cpp - so the identical C kernel serves both routes.
+  // The cubes are dense owned Armadillo copies, stored with the first
+  // index fastest, while the C engine reads the last index fastest.
+  // Pack the weights explicitly into the row-major order the C engine
+  // reads - pack_cube_3pcf's rule in threepcf_wrapper.cpp - so the
+  // identical C kernel serves both routes.
   arma::Col<double> packed_real(real.n_elem);
   arma::Col<double> packed_imag(imag.n_elem);
   for (arma::uword filter=0; filter<real.n_rows; filter++) {

@@ -148,9 +148,11 @@ static void check_wavenumbers(const char* fname, const arma::Col<double>& k)
 // ---------------------------------------------------------------------------
 // Abort unless a is a scale factor strictly inside (0, 1).
 //
-// The IA readers index their tables at a and evaluate (1 + z) = 1/a, so
-// a <= 0 would divide by zero or read a negative redshift, and a >= 1
-// lies outside every source redshift range.
+// The halo.c IA readers range-check a themselves and return 0 outside
+// their table limits, so a mistaken input (a redshift instead of a
+// scale factor, or a = 0) would come back as a silent 0. This guard
+// refuses anything outside the open interval (0, 1) before the readers
+// run, so the mistake fails loudly instead.
 //
 // Parameters:
 //   fname - name of the calling wrapper, for the message
@@ -430,8 +432,10 @@ double u_nfw_c_cpp(
 //
 // Calls halo.c ngal: a cached table over (bin, a) on Ntable.N_a nodes in
 // a across the whole lens redshift range, rebuilt when the cosmology,
-// the HOD (nuisance.random_galaxy_bias) or the lens n(z) change; 0
-// outside that range.
+// the numerical settings (Ntable.random), the HOD
+// (nuisance.random_galaxy_bias), the lens n(z), the lens photo-z or the
+// source n(z) change (the source edge bounds the magnification a
+// range); 0 outside that range.
 //
 // Parameters:
 //   ni - lens bin
@@ -482,18 +486,18 @@ double bgal_cpp(
 // ---------------------------------------------------------------------------
 // HALO-MODEL POWER SPECTRA
 //
-// Every spectrum is a 1-halo term (both points in the same halo) plus a
-// 2-halo term (points in two different halos, correlated through the
-// linear bias):
+// Every wrapped spectrum is a 1-halo term (both points in the same
+// halo) plus a 2-halo term (points in two different halos, correlated
+// through the galaxy bias):
 //
-//   P_XY(k) = int dn u_X u_Y           (1-halo)
-//           + I_X(k) I_Y(k) P(k)       (2-halo)
+//   P_gm(k) = bgal P_delta(k) + (1-halo HOD integral)/ngal
+//   P_gg(k) = bgal^2 P_delta(k) + (1-halo HOD integral)/ngal^2
 //
-//   u_X = the profile of field X in one halo (matter, galaxies through
-//         the HOD)
-//   I_X = int dn b u_X, the bias-weighted mean profile, plus the HMx
-//         term that stands in for the halos below limits.halo_m[RANGE_MIN]
-//         (halo.c POWER SPECTRA banner)
+// with bgal the number-weighted mean galaxy bias and P_delta the full
+// nonlinear matter power: halo.c approximates the 2-halo term of these
+// galaxy spectra by bias times P_delta, not by the bias-weighted
+// profile integrals I_X(k) I_Y(k) P(k) it uses for its own matter
+// spectrum (halo.c POWER SPECTRA banner).
 //
 // halo.c tabulates ln P on a uniform (a, ln k) grid - per lens bin,
 // Ntable.halo_na_lens nodes over that bin's a-range times
@@ -511,8 +515,9 @@ double bgal_cpp(
 //   P_gm = bgal Pdelta + (1-halo HOD integral)/ngal
 //
 // Calls halo.c p_gm: one table per lens bin over that bin's a-range
-// [amin_lens(ni), amax_lens(ni)] (0 outside it), rebuilt when the
-// cosmology, the HOD or the lens n(z) change.
+// [amin_lens(ni), amax_lens(ni)] (0 outside it), rebuilt on ngal's
+// keys plus the OpenMP max thread count (it sizes the thread-private
+// scratch).
 //
 // Parameters:
 //   k  - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
@@ -736,8 +741,9 @@ double Pdelta_cpp(
 // tables that set_bias_PS installed. The tables are then read the way
 // the Limber gg integrand of cosmo2D.c reads them: linear interpolation
 // in ln k, zero outside the table's k range, and the factor D(a)^4,
-// because the tables hold the templates at a = 1. Nothing is changed:
-// this is a read-only view of the likelihood's own tables.
+// because the tables hold the templates at a = 1. Beyond that possible
+// refill of the global FPTbias.tab, nothing is changed: the returned
+// arrays are copies of the likelihood's own tables.
 //
 // The names follow pt_cfastpt.c: d1 is the density, d2 its square, s2
 // the squared tidal field and p3 the third-order operator of b3.

@@ -178,8 +178,9 @@ class covariance_arguments {
     }
 
     // --- 3. REQUIRED KEYS ---
-    // Every array key is required (only theta_edges is optional), and
-    // the survey area has no sensible default.
+    // Every key of real_vectors and real_matrices is required;
+    // theta_edges and the five halo-variance keys (section 5 below) are
+    // optional. The survey area has no sensible default.
     for (const auto& name : real_vectors) {
       if (!(0 != real.count(name))) {
         spdlog::critical("3pcf covariance interface: missing real input "
@@ -755,7 +756,8 @@ class covariance_arguments {
 //   (mean[nrow], terms[6,nrow,nrow]) as a tuple of NumPy arrays
 // ---------------------------------------------------------------------------
 static py::tuple physical_covariance_binding(
-  const py::handle owner, // owner of the immutable model or projected grid
+  const py::handle owner, // owner of the immutable physics model (a
+                          // projected grid is rejected: py::cast_error)
   const py::dict& values, // named input arrays and scalar settings
   // true copies notebook inputs; false borrows production arrays
   const bool notebook
@@ -841,7 +843,8 @@ static py::tuple physical_covariance_binding(
 //   shapes above
 // ---------------------------------------------------------------------------
 static py::tuple halos_binding(
-  const py::handle owner, // owner of the immutable model or projected grid
+  const py::handle owner, // owner of the immutable physics model (a
+                          // projected grid is rejected: py::cast_error)
   const py::dict& values, // named input arrays and scalar settings
   const py::handle redshifts, // redshift nodes for the halo tables
   const py::handle wavenumbers, // profile wavenumbers in h/Mpc
@@ -1264,7 +1267,7 @@ void bind_threepcf_covariance(
         py::handle model, // immutable physical model retained for this call
         // covariance grids, row definitions and physical settings
         const py::dict& inputs,
-        py::handle z, // redshift coordinates of the supplied values
+        py::handle z, // redshift nodes of the returned halo tables
         py::handle k_profile // profile wavenumbers in h/Mpc
       ) {
         return halos_binding(model, inputs, z, k_profile, copying);

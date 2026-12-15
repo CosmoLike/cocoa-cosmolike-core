@@ -208,8 +208,8 @@ static void check_binning_real_space(const char* fname)
 //
 // The flag is an argument because the interface's cc / cg Limber
 // switches (init_cluster_adopt_limber) are private to
-// generic_interface_cluster.cpp. It is passed through to the engine:
-// limber = 0 aborts there until the non-Limber w_cc / w_cg exist.
+// generic_interface_cluster.cpp. It is passed through to the engine,
+// whose w_cc / w_cg run non-Limber below LMAX_NOLIMBER when it is 0.
 //
 // Parameters:
 //   fname  - name of the calling wrapper, for the message
@@ -506,8 +506,8 @@ py::array_t<double,py::array::f_style> w_sigma_cluster_tomo_cpp()
 // (w_cc is symmetric in nl1 <-> nl2).
 //
 // Parameters:
-//   limber - 1 = Limber at every multipole; 0 = non-Limber, which the
-//            engine does not implement yet (it aborts); any other value
+//   limber - 1 = Limber at every multipole; 0 = non-Limber below
+//            LMAX_NOLIMBER (the engine's RSD rows); any other value
 //            aborts here (spdlog::critical + exit)
 //
 // Returns:
@@ -556,8 +556,8 @@ py::array_t<double,py::array::f_style> w_cc_tomo_cpp(
 // cluster.cg_lens_bin[ni] of init_cluster_pairs.
 //
 // Parameters:
-//   limber - 1 = Limber at every multipole; 0 = non-Limber, which the
-//            engine does not implement yet (it aborts); any other value
+//   limber - 1 = Limber at every multipole; 0 = non-Limber below
+//            LMAX_NOLIMBER (the engine's RSD rows); any other value
 //            aborts here (spdlog::critical + exit)
 //
 // Returns:

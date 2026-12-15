@@ -48,11 +48,13 @@ namespace cosmolike_interface {
 // and gr/gi for the natural-component grid.
 //
 // Two routes reach the same C kernels; C++ owns no numerical integral.
-// The production route borrows C-contiguous float64 arrays and
-// allocates its own NumPy results; noconvert() on every argument stops
-// pybind from copying a different dtype or layout silently. The
-// notebook route copies every input into Armadillo instead, so sliced
-// and Fortran-order arrays work unchanged. A borrowed array stays
+// The production route borrows C-contiguous float64 (and int32 index)
+// arrays and allocates its own NumPy results; noconvert() on most
+// arguments stops pybind from copying a different dtype or layout
+// silently (xi_from_power instead validates through the shared adapter
+// and copies its optional bins and calibration inputs on both routes).
+// The notebook route copies every input into Armadillo instead, so
+// sliced and Fortran-order arrays work unchanged. A borrowed array stays
 // owned by the caller - the binding only holds a Python reference that
 // keeps the buffer alive during the call - while a copied array is
 // owned by the binding and outlives the caller's buffer.
@@ -1037,8 +1039,8 @@ static py::dict bridge_variance_snapshot_3pcf(
   return result;
 }
 
-// Only fit fields belong to the model constructor. A full variance_snapshot
-// also contains halo rows; select these four named arrays explicitly.
+// Register the core submodule: the bridge between Cosmolike's global
+// structs and the three-point model (threepcf_core_bridge.h).
 static void bind_threepcf_core_bridge(
   py::module_& module // Python module receiving the bindings
 )
@@ -1405,7 +1407,7 @@ static void symmetric_covariance_3pcf(
 // [two-point rows, three-point rows] in the supplied order, and the
 // caller selects the rows that enter the likelihood by index.
 //
-// Row selection happens on BOTH covariance axes before any inversion.
+// Row selection happens on both covariance axes before any inversion.
 // The order matters: cutting rows and columns out of the covariance
 // and then inverting gives the likelihood of the kept measurements
 // alone, while cutting an already inverted matrix would condition on
@@ -1665,9 +1667,11 @@ private:
 // sampling or integration count above its baseline without touching
 // any physical range or model parameter. Two global factors
 // (accuracy_boost for sampling grids, integration_accuracy_boost for
-// quadratures) multiply with one individual factor per stage, so one
-// knob can refine everything while a single stage stays tunable on
-// its own. Every helper below derives its count from the original
+// quadratures) multiply with one individual factor per stage - the
+// line-of-sight stage alone applies both global factors together with
+// its chi multiplier - so one knob can refine everything while a
+// single stage stays tunable on its own. Every helper below derives
+// its count from the original
 // baseline, never from a previously refined count, so repeating
 // initialization cannot square a boost.
 
@@ -2325,9 +2329,10 @@ static py::tuple shear_power_rows_3pcf(
 // Returns:
 //   spectra [row, ell]
 //
-// Refuses: IA parameters beyond NLA (a2, bta, ct or fb nonzero),
-// which would require the CFASTPT machinery of the ordinary core,
-// and a pair table not shaped [row, 2].
+// Refuses: IA parameters beyond NLA (a2, bta or ct nonzero), which
+// would require the CFASTPT machinery of the ordinary core; a nonzero
+// baryon-feedback fraction fb, which this isolated NLA route does not
+// apply; and a pair table not shaped [row, 2].
 // ---------------------------------------------------------------------------
 static py::array_t<double> nla_power_rows_3pcf(
   const py::object& model, // immutable physical input owner

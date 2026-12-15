@@ -52,9 +52,12 @@ using cube = arma::Cube<double>;
 //   RF_X(kmax) - what fraction of it comes from below kmax
 //
 // (definitions restated at the family banners below; engines in
-// cosmo2D_scuts.c). Same batching and layout conventions as
-// cosmo2D_wrapper.cpp: array overloads are the batch tools, scalar
-// overloads are point diagnostics that pay the full batch cost.
+// cosmo2D_scuts.c), plus the UV-fraction scale-cut family
+// (arXiv:2603.13031): the k-window spectra and scale-cut dictionaries
+// of C_gg, C_ss, C_gs and w_gg, from C_gg_kwindow_tomo_cpp on. Same
+// batching and layout conventions as cosmo2D_wrapper.cpp: array
+// overloads are the batch tools, scalar overloads are point
+// diagnostics that pay the full batch cost.
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
@@ -85,7 +88,7 @@ static py::array_t<double,py::array::f_style> to_np3d(
   const int n2 = static_cast<int>(m0.n_cols);
   const int n3 = static_cast<int>(f.n_elem);
 
-  for (int k=1; k<n3; ++k) { // we need all matrices to have the same shape
+  for (int k=1; k<n3; ++k) { // all matrices must have the same shape
     const auto& mk = f(k);
     const int m1 = static_cast<int>(mk.n_rows);
     const int m2 = static_cast<int>(mk.n_cols);
@@ -1441,10 +1444,11 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 //   alpha - allowed UV fraction, in (0, 1)
 //
 // Returns:
-//   dict of numpy arrays:
-//     kmax        (nk,)                the cuts, as passed
+//   dict of numpy arrays; kmax and ell come out of CARMA as one-column
+//   arrays (np.ravel gives the 1d arrays):
+//     kmax        (nk, 1)              the cuts, as passed
 //     alpha       float
-//     ell         (nell,)              the band centers
+//     ell         (nell, 1)            the band centers
 //     nautos      int                  rows 0 .. nautos - 1 are autos
 //     lmax        (nspec, nk)          center of the last band kept
 //                                      (0 when no band survives)
@@ -1653,9 +1657,9 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
 // the IR part (keep_ir = 1) or the UV part (keep_ir = 0), or the full
 // spectra for kmax <= 0. Engine: C_gs_kwindow_tomo_ells
 // (cosmo2D_scuts.c), with the projection the likelihood selected
-// (adopt_limber_gs: Limber, or FKEM below LMAX_NOLIMBER). The values are
-// the spectra before the shear calibration and the mask of the data
-// vector.
+// (like.adopt_limber[LIMBER_GS]: Limber, or FKEM below LMAX_NOLIMBER).
+// The values are the spectra before the shear calibration and the mask
+// of the data vector.
 //
 // Parameters:
 //   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
@@ -1821,9 +1825,9 @@ py::dict ss_scale_cuts_tomo_cpp(
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier
 // galaxy-galaxy lensing spectra at the data-vector band centers
 // (like.ell), with the projection the likelihood selected
-// (adopt_limber_gs): ss_scale_cuts_tomo_cpp above, key for key, with
-// the ggl pairs as rows. The engine is gs_scale_cuts_tomo_ells_work
-// (cosmo2D_scuts.c).
+// (like.adopt_limber[LIMBER_GS]): ss_scale_cuts_tomo_cpp above, key
+// for key, with the ggl pairs as rows. The engine is
+// gs_scale_cuts_tomo_ells_work (cosmo2D_scuts.c).
 //
 // Spectrum rows s are the ggl pairs of the gs block of the data vector,
 // the ones the project keeps after init_ggl_exclude; row s, column i is
@@ -1943,9 +1947,10 @@ py::dict gs_scale_cuts_tomo_cpp(
 // cuts (arXiv:2603.13031): the IR part (keep_ir = 1, modes
 // k <= kmax/D(z)) or the UV part (keep_ir = 0), or the full w(theta)
 // for kmax <= 0. Engine: w_gg_kwindow_tomo (cosmo2D_scuts.c), with the
-// projection the likelihood selected; with adopt_limber_gg = 1 the
-// full w(theta) equals the data vector's w_gg_tomo bit for bit, on the
-// non-Limber engines it differs by the early-exit step of w_gg_tomo
+// projection the likelihood selected. With like.adopt_limber[LIMBER_GG]
+// = 1 the full w(theta) equals the data vector's w_gg_tomo bit for bit;
+// on the non-Limber engines it differs by the early-exit step of
+// w_gg_tomo
 // (see the engine's header). The IR and UV parts add up to the full
 // w(theta); the scale-cut tests verify that partition through this
 // function.

@@ -53,8 +53,11 @@ static int resolve_pk_loop_size(double global_boost, double local_boost)
 }
 
 // Eight full-range angular nodes reproduce the released REPT rule.
-// The global integration level doubles that order, capped at 8192, then
-// the local multiplier refines it. Even order permits hemisphere symmetry.
+// Each unit of the global integration level doubles the order, with the
+// level capped at 10 (base = 8 * 2^min(|level|, 10) <= 8192); the local
+// multiplier then scales it, rounded up to an even count. An order
+// outside [8, 8192] is rejected (std::invalid_argument), not capped.
+// Even order permits hemisphere symmetry.
 static int resolve_pk_mu_order(int level, double local_factor)
 {
   if (level < -126 || level > 126 ||
@@ -72,8 +75,12 @@ static int resolve_pk_mu_order(int level, double local_factor)
 
 // Preparation grids have separate local multipliers: a study can refine
 // the smooth envelope without also rebuilding larger loop transforms.
-// Global accuracy multiplies each local factor. Endpoint-inclusive grids
-// double intervals; the normalization FFT doubles its periodic sample count.
+// Global accuracy multiplies each local factor. A combined factor above
+// 1 is rounded up to a power of two: endpoint-inclusive grids multiply
+// their baseline - 1 intervals by it, while the periodic normalization
+// FFT rounds its whole sample count ceil(baseline * factor) up to a
+// power of two at any factor. A factor at or below 1 keeps
+// ceil(baseline * factor) nodes on endpoint-inclusive grids.
 static int resolve_pk_grid_size(int baseline, double local_boost,
                                 bool periodic)
 {

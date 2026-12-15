@@ -58,7 +58,7 @@ namespace cosmolike_interface {
 //
 // VALIDATION BEFORE C
 // Array ranks and sizes; finite ell >= 1; a_edges strictly increasing
-// inside (0,1); a tabulated nquad and nwindow >= 2; distance, growth and
+// inside (0,1); a supported nquad and nwindow >= 2; distance, growth and
 // linear-power tables set (nonlinear too unless linear); at least one
 // lens and one source bin; IA model NLA or TATT when include_ia; lmax 0
 // or >= 2, nchi=2^n+1 >= 65 and finite chi_min > 0. With lmax > 0 the
@@ -95,7 +95,7 @@ namespace cosmolike_interface {
 static py::dict covariance_limber_spectra(
     const py::array_t<double, py::array::c_style>& ell, // [nell] multipoles
     const py::array_t<double, py::array::c_style>& a_edges, // [npanel+1], a
-    const int nquad,        // Gaussian nodes per scale-factor panel
+    const int nquad,        // Gauss-Legendre nodes per scale-factor panel
     const int nwindow,      // uniform-a lensing-efficiency samples
     const bool include_ia,  // NLA window; with TATT also its E and B terms
     const bool include_rsd, // include the lens redshift-distortion window
@@ -107,8 +107,8 @@ static py::dict covariance_limber_spectra(
   )
 {
   // Check the inputs and initialized state before any allocation or C
-  // call. A C fatal check would stop the whole Python process; an
-  // exception here only reports the mistake to the caller.
+  // call. Both routes stop the process (critical + exit); checking here
+  // names the offending argument before any partial C computation.
   if (ell.ndim() != 1
       || ell.size() < 1
       || a_edges.ndim() != 1

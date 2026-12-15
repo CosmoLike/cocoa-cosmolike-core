@@ -48,8 +48,9 @@ using cluster_cov_array = py::array_t<double, py::array::c_style>;
 //
 // NumPy supplies selected abundances and their background-density
 // derivatives. C converts them to counts per radial distance, using the
-// shell volume. Shape and value checks precede C, so a malformed input
-// raises a Python exception instead of stopping the Python process.
+// shell volume. Shape and value checks precede C; a malformed input
+// stops the process (critical + exit) with a message naming it, before
+// any partial C computation.
 // Returned arrays own their data and remain valid after subsequent calls.
 // No likelihood, nuisance parameter or cosmology state is read or changed.
 //
@@ -798,9 +799,9 @@ Scope:
   module.def("covariance_cluster_moments", &covariance_cluster_moments,
       R"doc(Integrate selected halo moments with supplied mass quadrature.
 
-Arguments (float64; one consistent length unit L):
+Arguments (contiguous float64; one consistent length unit L):
     weight: [state,selection,mass], dlnM*(dn/dlnM)*S_i, in L^-3.
-        S_i is the membership probability, included ONCE, even for a
+        S_i is the membership probability, included once, even for a
         same-halo correlation with multiple cluster legs. Weight >= 0.
     bias: [state,mass], finite linear halo bias, dimensionless.
     profile: [state,k,mass], finite (M/rho)*u(k|M), in L^3.
@@ -886,7 +887,7 @@ Model:
   module.def("covariance_counts_shell", &covariance_counts_shell,
       R"doc(Convert selected abundances into count densities and responses.
 
-Arguments:
+Arguments (contiguous float64 arrays):
     distance: float64 [nnode], positive f_K in one chosen length unit L.
     density: float64 [ncount,nnode], selected abundance in L^-3,
         including richness probability, completeness and redshift selection.

@@ -117,10 +117,11 @@ py::dict covariance_limber_spectra_cpp(
     const bool include_oneloop // add the one-loop b2 and bs2 terms
   )
 {
-  // Check the inputs before any allocation or C call. A C fatal check
-  // would stop the whole Python process; an exception here only reports
-  // the mistake to the caller. Flat geometry is not tested here:
-  // radial_inputs_cov itself stops the process for a curved cosmology.
+  // Check the inputs before any allocation or C call. Both routes stop
+  // the process (critical + exit); checking here names the offending
+  // argument before any partial C computation. Flat geometry is not
+  // tested here: radial_inputs_cov itself stops the process for a
+  // curved cosmology.
   if (ell.n_elem < 1
       || a_edges.n_elem < 2) {
     critical("{}: covariance_limber_spectra needs 1D ell "
@@ -178,7 +179,9 @@ py::dict covariance_limber_spectra_cpp(
     }
   }
 
-  // Only GSL's precomputed Gauss-Legendre tables are accepted.
+  // Only the supported Gauss-Legendre sizes are accepted (GSL stores
+  // the rules through 1024 nodes and generates 2048-8192 when the
+  // descriptor is allocated).
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -1146,7 +1149,7 @@ arma::Col<double> covariance_power_vector_cpp(
 // every radial shell; only the scalar shift -log10(f_K) changes with the
 // shell. This wrapper reaches linear_power_logk_rows_cov, which skips the
 // per-sample log10 of the standard reader (spectra_cov.h documents the
-// mechanism). The result is NOT bitwise the standard reader at
+// mechanism). The result is not bitwise the standard reader at
 // k = 10^(log10k+shift): the shifted sum rounds differently in the last
 // bits. log10k is an arma::Mat of finite values of either sign; the
 // result has its shape, in (c/H0)^3.

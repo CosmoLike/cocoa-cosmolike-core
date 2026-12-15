@@ -46,7 +46,7 @@ inline py::array_t<double,py::array::f_style> to_np4d(
   const int n3 = static_cast<int>(c0.n_slices);
   const int n4 = static_cast<int>(f.n_elem);
 
-  for (int k=1; k<n4; ++k) { // we need all cubes to have the same shape
+  for (int k=1; k<n4; ++k) { // all cubes must have the same shape
     const auto& ck = f(k);
     const int m1 = static_cast<int>(ck.n_rows);
     const int m2 = static_cast<int>(ck.n_cols);

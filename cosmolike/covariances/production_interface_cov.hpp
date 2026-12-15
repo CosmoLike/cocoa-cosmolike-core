@@ -15,9 +15,11 @@ namespace cosmolike_interface {
 // - Outputs are new NumPy arrays that own their memory. A later call or a
 //   cosmology change cannot modify an earlier result.
 // - Each binding checks the shapes, values and initialized state listed
-//   in its comment before any C call, so those mistakes raise a Python
-//   exception. The C routines keep their own fatal checks, which stop the
-//   process (for example flat geometry, or a computed pair area <= 0).
+//   in its comment before any C call, so those mistakes stop the process
+//   at the binding (critical + exit, like every check in these files)
+//   with a message naming the input, before any partial C computation.
+//   The C routines keep their own fatal checks (for example flat
+//   geometry, or a computed pair area <= 0).
 //
 // Numerical work stays in the shared C routines, also called by the
 // Armadillo notebook wrappers. The conversions call no BLAS routine; the

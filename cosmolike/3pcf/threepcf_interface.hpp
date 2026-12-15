@@ -63,8 +63,10 @@ inline size_t input_count_3pcf(
 // ---------------------------------------------------------------------------
 // One validated input array, as a borrowed view or a private copy.
 //
-// The object must be a NumPy array of the exact dtype Number and the
-// requested rank. In production (notebook = false) the function
+// The object must be a NumPy array of the dtype Number and the
+// requested rank (in notebook mode an integer array of another width
+// is range-checked and converted; production requires the exact
+// dtype). In production (notebook = false) the function
 // returns a view, an array object that shares the caller's memory: it
 // checks that the buffer is contiguous C order (row-major, the last
 // index changing fastest) and aligned for the element type, and the
@@ -227,10 +229,12 @@ pybind11::tuple xi_bin_weights_3pcf(
   const pybind11::object& pair_weight // uniform_area or explicit weights
 );
 
-// bind_threepcf registers two Python submodules whose entry points run
-// the same C kernels: production borrows NumPy arrays without copying
-// them, while notebook copies every input through Armadillo first. The
-// project extension calls this function once, during module import.
+// bind_threepcf registers three Python submodules whose entry points
+// run the same C kernels - production borrows NumPy arrays without
+// copying them, notebook copies every input through Armadillo first,
+// and core bridges the global Cosmolike structs - plus top-level
+// helpers on the module itself. The project extension calls this
+// function once, during module import.
 void bind_threepcf(
     pybind11::module_& module // owning Python extension module
   );

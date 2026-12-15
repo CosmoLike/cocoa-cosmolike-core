@@ -241,12 +241,15 @@ class IPCluster
 // [SECTION] INIT AND SET FUNCTIONS
 // ============================================================================
 
-// reset_cluster_struct() plus fresh cache keys, the IPCluster state and the
-// interface-level Limber switches; call after initial_setup()
+// reset_cluster_struct() plus fresh draws of five cluster cache keys
+// (random_area excluded; the survey-area setter draws it), the IPCluster
+// state and the interface-level Limber switches; call after
+// initial_setup()
 void reset_cluster();
 
-// probe combination by name ("4x2pt_N", "6x2pt_N", ...): sets like.* for
-// ss/gs/gg (gk, ks, kk off) and cluster.probe_* for N/cs/cc/cg
+// probe combination by name ("4x2pt_N", "6x2pt_N", ...): sets
+// like.probe[] for ss/gs/gg (gk, ks, kk off) and cluster.probe[] for
+// N/cs/cc/cg
 void init_probes_cluster(std::string possible_probes);
 
 // the four cluster probe flags (0 or 1) one by one
@@ -261,7 +264,7 @@ void init_cluster_model(
     const int mor_model,         // CLUSTER_MOR_*
     const int kernel_mode,       // CLUSTER_KERNEL_*
     const int selection_model,   // CLUSTER_SELECTION_*
-    const int ytransform,        // 1: Sigma = Y gamma_t (eq 15)
+    const int ytransform,        // 1: Sigma = T gamma_t (eq 15)
     const int include_ia,        // 1: source IA in the 2-halo lensing term
     const double magnification   // cluster magnification C_c (eq 28: -2)
   );
@@ -272,9 +275,10 @@ void init_cluster_model(
 void init_cluster_hmf_alpha_mode(const int hmf_alpha_mode);
 
 // Limber (1) or non-Limber (0) w_cc and w_cg (default: Limber, the paper's
-// choice for w_cg; the paper runs w_cc non-Limber). The cosmo2D_cluster.c
-// engines implement Limber only: 0 aborts at the first w_cc / w_cg
-// evaluation.
+// choice for w_cg; the paper runs w_cc non-Limber). With 0 the
+// cosmo2D_cluster.c engines replace the multipoles below LMAX_NOLIMBER
+// by the non-Limber spectra with RSD (cc_nonlimber_rows /
+// cg_nonlimber_rows).
 void init_cluster_adopt_limber(
     const int adopt_limber_cc,
     const int adopt_limber_cg

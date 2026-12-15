@@ -11,7 +11,9 @@ using namespace std::literals; // enables "sv" literal
 // boost library
 #include <boost/algorithm/string.hpp>
 
-// std::isnan: no compile w/ -O3 or -fast-math stackoverflow.com/a/47703550/2472169
+// std::isnan: -ffast-math (through -ffinite-math-only) optimizes the
+// check away at run time, so the NaN guards below need builds without
+// it; see stackoverflow.com/a/47703550/2472169
 
 static constexpr std::string_view errbegins = "Begins Execution"sv;
 static constexpr std::string_view errends = "Ends Execution"sv;
@@ -78,12 +80,13 @@ static int any_cluster_probe()
 
 // ---------------------------------------------------------------------------
 // Build the pair maps of redshift_spline_cluster.c here, single-threaded,
-// and never inside an OpenMP region of a C function (the ZL/ZS race of
-// pitfalls #2b). The maps own the pair counts: their builder rebuilds on a
+// and never inside an OpenMP region of a C function: two threads that
+// trigger the lazy build together would race on the shared ZL/ZS maps.
+// The maps own the pair counts: their builder rebuilds on a
 // new cluster.random_pairs or on any bin-count change (cluster, source,
 // lens, richness) and writes cluster.cs/cg/cc_npowerspectra, so every
-// reader of those counts calls this first. Any accessor runs the builder;
-// the calls below respect each accessor's range checks.
+// reader of those counts calls this first. Any reader runs the builder;
+// the calls below respect each reader's range checks.
 // ---------------------------------------------------------------------------
 static void warmup_cluster_pair_maps()
 {
@@ -140,10 +143,13 @@ static void check_cluster_state(std::string_view fname)
 // ---------------------------------------------------------------------------
 // Reset the cluster state to the defaults of structs_cluster.c.
 //
-// reset_cluster_struct() leaves every cache key at 0; fresh draws follow
-// so that no table built by a previous model in the same process can
-// match them. The IPCluster measurement state and the interface Limber
-// switches are reset too. Call after initial_setup().
+// reset_cluster_struct() leaves every cache key at 0; fresh draws of
+// random_model, random_zdist, random_mor, random_selection and
+// random_pairs follow, so no table keyed on them and built by a previous
+// model in the same process can match. cluster.random_area stays at 0
+// until the survey-area setter draws it. The IPCluster measurement state
+// and the interface Limber switches are reset too. Call after
+// initial_setup().
 // ---------------------------------------------------------------------------
 void reset_cluster()
 {
@@ -1417,9 +1423,9 @@ static void compute_cs_block_masked(
 
 
 // ---------------------------------------------------------------------------
-// The on/off flag of each block of the joint vector: like.* for ss/gs/gg,
-// cluster.probe_* for cg/N/cc/cs (IPCluster::set_mask zeroes the blocks
-// that are off).
+// The on/off flag of each block of the joint vector: like.probe[] for
+// ss/gs/gg, cluster.probe[] for cg/N/cc/cs (IPCluster::set_mask zeroes
+// the blocks that are off).
 // ---------------------------------------------------------------------------
 static arma::Col<int>::fixed<cluster_block::count> cluster_enabled_blocks()
 {
@@ -1440,9 +1446,9 @@ static arma::Col<int>::fixed<cluster_block::count> cluster_enabled_blocks()
 // (zeros off-mask), to be compared with IPCluster's data by get_chi2.
 //
 //   sizes/starts -> dv = 0
-//     -> ss, gs, gg (like.* flags)
+//     -> ss, gs, gg (like.probe[] flags)
 //     -> pair maps + cluster_warmup(), single-threaded, then
-//        B(theta), T -> cg, N, cc, cs (cluster.probe_* flags)
+//        B(theta), T -> cg, N, cc, cs (cluster.probe[] flags)
 // ---------------------------------------------------------------------------
 vector compute_data_vector_cluster_masked()
 {
@@ -1592,8 +1598,8 @@ void IPCluster::check_binning() const
 // Stages:
 //   read column 1 of the mask file (one row per joint-vector entry)
 //     -> validate: every entry is 0 or 1
-//     -> zero the blocks whose probe is off (like.* for ss/gs/gg,
-//        cluster.probe_* for cg/N/cc/cs), and record the theta binning
+//     -> zero the blocks whose probe is off (like.probe[] for ss/gs/gg,
+//        cluster.probe[] for cg/N/cc/cs), and record the theta binning
 //        (Ntable.Ntheta, Ntable.vt) for check_binning
 //     -> with the Y transform, zero the last theta bin of every cs row:
 //        the last row of T vanishes, so model, data and covariance are

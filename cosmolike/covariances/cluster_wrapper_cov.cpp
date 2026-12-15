@@ -53,8 +53,9 @@ namespace cosmolike_interface {
 //
 // NumPy supplies selected abundances and their background-density
 // derivatives. C converts them to counts per radial distance, using the
-// shell volume. Shape and value checks precede C, so a malformed notebook
-// input raises a Python exception instead of stopping the Python process.
+// shell volume. Shape and value checks precede C; a malformed notebook
+// input stops the process (critical + exit) with a message naming it,
+// before any partial C computation.
 // Returned arrays own their data and remain valid after subsequent calls.
 // No likelihood, nuisance parameter or cosmology state is read or changed.
 //

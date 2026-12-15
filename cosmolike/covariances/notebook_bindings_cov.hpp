@@ -23,7 +23,8 @@ namespace cosmolike_interface {
 // conversion only: notebook calculations never see Python buffer details.
 //
 // 1. rank is the number of axes (NumPy ndim) that the wrapper expects;
-//    another rank raises ValueError. The argument must be a NumPy array:
+//    another rank stops the process (critical + exit). The argument
+//    must be a NumPy array:
 //    a Python list has neither ndim nor astype.
 // 2. astype(dtype, order="F", copy=True) makes a new, private NumPy array
 //    with the container's element type: float64 for double, int32 for int.

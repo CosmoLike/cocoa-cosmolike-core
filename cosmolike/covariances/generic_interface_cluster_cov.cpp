@@ -94,7 +94,7 @@ Scope:
 
 Arguments (float64; one consistent length unit L):
     weight: [state,selection,mass], dlnM*(dn/dlnM)*S_i, in L^-3.
-        S_i is the membership probability, included ONCE, even for a
+        S_i is the membership probability, included once, even for a
         same-halo correlation with multiple cluster legs. Weight >= 0.
     bias: [state,mass], finite linear halo bias, dimensionless.
     profile: [state,k,mass], finite (M/rho)*u(k|M), in L^3.
@@ -220,7 +220,7 @@ Model:
       },
       R"doc(Convert selected abundances into count densities and responses.
 
-Arguments:
+Arguments (float64 arrays):
     distance: float64 [nnode], positive f_K in one chosen length unit L.
     density: float64 [ncount,nnode], selected abundance in L^-3,
         including richness probability, completeness and redshift selection.

@@ -503,11 +503,12 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // source densities per unit z, [bin,source node]
   const physics_array& sources,
   const double omega_m, // matter density parameter today
-  const double omega_de, // dark-energy density parameter today
-  const double w0, // dark-energy equation of state today
-  const double wa, // coefficient in w(a)=w0+wa*(1-a)
-  const double ns, // primordial scalar spectral index
-  const double sigma8, // linear rms amplitude at R=8 Mpc/h today
+  const double omega_de, // compatibility scalar; never read (the
+                         // supplied flat background owns the expansion)
+  const double w0, // compatibility scalar; never read
+  const double wa, // compatibility scalar; never read
+  const double ns, // compatibility scalar; never read
+  const double sigma8, // compatibility scalar; does not rescale power
   const physics_array& los_z, // line-of-sight integration redshifts
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
@@ -858,11 +859,12 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
   const physics_array& growth, // D(z), one today
   const physics_array& sources, // density [nbin,nsource] per z
   const double omega_m, // matter fraction today
-  const double omega_de, // dark-energy fraction today
-  const double w0, // equation of state today
-  const double wa, // evolution in w(a)=w0+wa(1-a)
-  const double ns, // primordial spectral index
-  const double sigma8, // legacy scalar; does not rescale power
+  const double omega_de, // compatibility scalar; never read (the
+                         // supplied flat background owns the expansion)
+  const double w0, // compatibility scalar; never read
+  const double wa, // compatibility scalar; never read
+  const double ns, // compatibility scalar; never read
+  const double sigma8, // compatibility scalar; does not rescale power
   const physics_array& los_z, // line-of-sight nodes
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
@@ -872,7 +874,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
   const py::dict& variance, // legacy fit inputs; unused by the projection model
-  const py::object& omega_m_z, // optional exact matter fraction
+  const py::object& omega_m_z, // exact matter fraction (required)
   const py::object& omega_m_redshift, // optional fraction axis
   const py::dict& baseline // required theory-supplied matter bispectrum
 )
@@ -957,11 +959,12 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   // source densities per unit z, [bin,source node]
   const physics_notebook_array& sources,
   const double omega_m, // matter density parameter today
-  const double omega_de, // dark-energy density parameter today
-  const double w0, // dark-energy equation of state today
-  const double wa, // coefficient in w(a)=w0+wa*(1-a)
-  const double ns, // primordial scalar spectral index
-  const double sigma8, // linear rms amplitude at R=8 Mpc/h today
+  const double omega_de, // compatibility scalar; never read (the
+                         // supplied flat background owns the expansion)
+  const double w0, // compatibility scalar; never read
+  const double wa, // compatibility scalar; never read
+  const double ns, // compatibility scalar; never read
+  const double sigma8, // compatibility scalar; does not rescale power
   const physics_notebook_array& los_z, // line-of-sight integration redshifts
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
@@ -1137,11 +1140,12 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
   const physics_notebook_array& growth, // D(z), one today
   const physics_notebook_array& sources, // density [nbin,nsource] per z
   const double omega_m, // matter fraction today
-  const double omega_de, // dark-energy fraction today
-  const double w0, // equation of state today
-  const double wa, // evolution in w(a)=w0+wa(1-a)
-  const double ns, // primordial spectral index
-  const double sigma8, // legacy scalar; does not rescale power
+  const double omega_de, // compatibility scalar; never read (the
+                         // supplied flat background owns the expansion)
+  const double w0, // compatibility scalar; never read
+  const double wa, // compatibility scalar; never read
+  const double ns, // compatibility scalar; never read
+  const double sigma8, // compatibility scalar; does not rescale power
   const physics_notebook_array& los_z, // line-of-sight nodes
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
@@ -1151,7 +1155,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
   const py::dict& variance, // legacy fit inputs; unused by the projection model
-  const py::object& omega_m_z, // optional exact matter fraction
+  const py::object& omega_m_z, // exact matter fraction (required)
   const py::object& omega_m_redshift, // optional fraction axis
   const py::dict& baseline // required theory-supplied matter bispectrum
 )
@@ -1249,7 +1253,8 @@ static physics_array points_physics(
   const physics_ia_3pcf& parameters,
   // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int operation,
-  const int component, // matter-fit or projected split selected by operation
+  const int component, // matter term (0 supplied B, 1 tree) or
+                       // projected split, selected by operation
   // omit the linear-alignment baseline from IA outputs
   const bool remove_alignment
 )
@@ -1378,7 +1383,8 @@ static physics_array points_notebook_physics(
   const physics_ia_3pcf& parameters,
   // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int operation,
-  const int component, // matter-fit or projected split selected by operation
+  const int component, // matter term (0 supplied B, 1 tree) or
+                       // projected split, selected by operation
   // omit the linear-alignment baseline from IA outputs
   const bool remove_alignment
 )
@@ -1839,10 +1845,10 @@ const physics_grid_3pcf* borrow_physics_grid_3pcf(
 // Register the 3PCF physics classes on the Python module. pybind11
 // builds the Python classes from the functions and lambdas above; each
 // def(...) call below attaches one method together with its argument
-// names, defaults and docstring. The function proceeds in bannered
-// stages: projection-grid table bindings, model construction, point
-// and angular queries, projection-grid factories, notebook point
-// queries, power diagnostics, and the submodule aliases.
+// names and defaults (most also carry a docstring). The function
+// proceeds in bannered stages: projection-grid table bindings, model
+// construction, point and angular queries, projection-grid factories,
+// notebook point queries, power diagnostics, and the submodule aliases.
 //
 // Parameters:
 //   module - the extension module under construction
@@ -1967,8 +1973,9 @@ void bind_threepcf_physics(
     const physics_grid_owner_3pcf& owner
   ) {
     py::dict result;
-    // The eight axis codes and their names follow physics_grid_axis_3pcf
-    // in physics_grid_3pcf.h; the dictionary keys repeat those names.
+    // The eight axis codes follow physics_grid_axis_3pcf in
+    // physics_grid_3pcf.h; the dictionary keys are the lowercase names
+    // below (the header spells axes 5 and 6 log_ELL and log_small_PSI).
     const char* names[8] = {"log_r", "log_u", "v", "log_p", "pu",
       "log_ell", "log_psi", "mu"};
     for (int axis=0; 8 > axis; axis++) {
@@ -1984,13 +1991,14 @@ void bind_threepcf_physics(
     }
     return result;
   }, "Owned copies of the actual interpolation coordinates, keyed by "
-    "the axis names of physics_grid_3pcf.h; the mu axis includes its "
-    "endpoint nodes.");
+    "the lowercase axis names above, in the axis order of "
+    "physics_grid_3pcf.h; the mu axis includes its endpoint nodes.");
 
   // --- 2. MODEL CONSTRUCTION ---------------------------------------------
-  // PhysicsModel owns one immutable C model: the matter and IA
-  // bispectrum fits, radial kernels and power tables that every later
-  // query reads. The production constructor borrows NumPy arrays and
+  // PhysicsModel owns one immutable C model: the supplied matter
+  // bispectrum, the TATT intrinsic-alignment vertices, radial kernels
+  // and power tables that every later query reads. The production
+  // constructor borrows NumPy arrays and
   // the notebook factory copies them; both end in physics_create_3pcf,
   // which owns its data, so Python may discard the inputs afterwards.
   py::class_<physics_owner_3pcf, std::shared_ptr<physics_owner_3pcf>> model(
@@ -2122,7 +2130,7 @@ void bind_threepcf_physics(
     const physics_array& sides, // Fourier triangles [point,3], in h/Mpc
     // redshift at which each physical query is evaluated
     const physics_array& redshifts,
-    int component, // 0=full matter B, 1=tree, 2=one-halo, 3=three-halo fit
+    int component, // 0 = supplied full B, 1 = tree level; 2, 3 abort
     double fb // bispectrum-only feedback amplitude
   ) {
     physics_ia_3pcf parameters;
@@ -2132,9 +2140,9 @@ void bind_threepcf_physics(
       parameters, 0, component, false);
   }, py::arg("sides").noconvert(), py::arg("redshifts").noconvert(),
     py::arg("component") = 0, py::arg("fb") = 0.0,
-    "B_matter[point]: component 0=selected full B, 1=tree level, 2=one-halo "
-    "fit, 3=three-halo fit. Supplied full B rejects components 2 and 3. "
-    "These are fitted matter terms, not the "
+    "B_matter[point]: component 0 = the supplied full B, 1 = tree level. "
+    "The model carries no internal one- or three-halo fits: components 2 "
+    "and 3 abort. These are matter terms, not the "
     "halo integrals of the covariance module.");
 
   model.def("ia", [](
@@ -2347,7 +2355,7 @@ void bind_threepcf_physics(
     const physics_notebook_array& sides,
     // redshift at which each physical query is evaluated
     const physics_notebook_array& redshifts,
-    int component, // 0=full matter B, 1=tree, 2=one-halo, 3=three-halo fit
+    int component, // 0 = supplied full B, 1 = tree level; 2, 3 abort
     double fb // bispectrum-only feedback amplitude
   ) {
     physics_ia_3pcf parameters;
@@ -2396,7 +2404,7 @@ void bind_threepcf_physics(
   model.def("power", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const physics_array& k, // wavenumbers in h/Mpc
-    const physics_array& z, // redshift coordinates of the supplied values
+    const physics_array& z, // evaluation redshift of each entry of k
     int mode // 0=linear(0)*D^2, 1=nonlinear(0)*D^2, 2=nonlinear(z)
   ) {
     shape_physics(k, 1);
@@ -2424,7 +2432,7 @@ void bind_threepcf_physics(
   model.def("power_response", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const physics_array& k, // wavenumbers in h/Mpc
-    const physics_array& z, // redshift coordinates of the supplied values
+    const physics_array& z, // evaluation redshift of each entry of k
     double amplitude // shared logarithmic feedback response; zero is DMO
   ) {
     shape_physics(k, 1);
@@ -2451,7 +2459,7 @@ void bind_threepcf_physics(
   model.def("power_response_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const physics_notebook_array& k, // wavenumbers in h/Mpc
-    // redshift coordinates of the supplied values
+    // evaluation redshift of each entry of k
     const physics_notebook_array& z,
     double amplitude // shared logarithmic feedback response; zero is DMO
   ) {
@@ -2556,8 +2564,8 @@ void bind_threepcf_physics(
     }
     return output;
   }, py::arg("redshifts").noconvert(),
-    "Omega_m(z) used by halo covariance: supplied table when selected, "
-    "otherwise the pressureless fraction from H(z). Dimensionless.");
+    "Omega_m(z) used by halo covariance, read from the Omega_m(z) table "
+    "the model constructor requires. Dimensionless.");
 
   model.def("radial", [](
     const physics_owner_3pcf& owner // owner of the immutable physical model
@@ -2597,10 +2605,10 @@ void bind_threepcf_physics(
   // --- 7. SUBMODULE ALIASES ----------------------------------------------
   // threepcf_interface.cpp creates the production and notebook
   // submodules during its registration, which must run before this
-  // function. These two lines alias names it already defined:
-  // production.PhysicsModel is the same class as module.PhysicsModel,
-  // and notebook.PhysicsModel is the copying factory
-  // physics_model_notebook.
+  // function. The four lines below alias, onto those submodules, names
+  // this function just defined on the module: production.PhysicsModel
+  // is the same class as module.PhysicsModel, and notebook.PhysicsModel
+  // is the copying factory physics_model_notebook.
   module.attr("production").attr("PhysicsModelWithBispectrum")
     = module.attr("physics_model_production_with_bispectrum");
   module.attr("notebook").attr("PhysicsModelWithBispectrum")

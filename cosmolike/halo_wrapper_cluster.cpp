@@ -204,7 +204,9 @@ static void check_scale_factor(const char* fname, const double a)
 //
 //   <ln lambda|M, z> = mor[0] + mor[1] ln(M/M_piv)
 //                      + mor[3] ln((1 + z)/(1 + z_piv))
-//   sigma^2          = mor[2]^2 + (e^<ln lambda> - 1)/e^(2 <ln lambda>)
+//   sigma^2          = mor[2]^2 + (e^mu - 1)/e^(2 mu) for mu > 0,
+//                      with mu = <ln lambda|M, z>; for mu <= 0 the
+//                      variance is the intrinsic mor[2]^2 alone
 //
 // with cluster.mor = {ln lambda_0, A_lambda, sigma_int, B_lambda}
 // (set_nuisance_cluster_mor) and the pivots cluster.mor_pivot_mass,

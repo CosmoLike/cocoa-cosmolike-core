@@ -526,7 +526,7 @@ public:
 // real-space gs block before the shear calibration factor.
 // ---------------------------------------------------------------------------
 class PointMass
-{// Singleton Class that Evaluate Point Mass Marginalization
+{ // Singleton class that evaluates the point-mass marginalization
   public:
     static PointMass& get_instance() {
       static PointMass instance;
@@ -555,7 +555,7 @@ class PointMass
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 class BaryonScenario
-{ // Singleton Class that map Baryon Scenario (integer to name)
+{ // Singleton class that maps the baryon scenario (integer to name)
   public:
     static BaryonScenario& get_instance()
     {
@@ -786,7 +786,7 @@ void init_nonlinear_kaiser_gg(
 // accuracy_boost scales the shared table sizes. integration_accuracy
 // picks a Gauss-Legendre order (nodes per panel) from each probe's
 // fixed ladder; only its absolute value is read (the emulator passes
-// -1, which acts as 1). Each integration_accuracy_<probe> factor
+// -1, which is read as 1). Each integration_accuracy_<probe> factor
 // multiplies that order for one probe, as ceil(order * factor) and
 // never below one node. Probes: ss shear x shear, gs lens x shear, gg
 // lens x lens, gk lens x CMB lensing, ks CMB lensing x shear, kk CMB
@@ -812,9 +812,11 @@ void init_accuracy_boost(
     const double integration_accuracy_n = 1.0
   );
 
-void init_baryons_contamination(std::string sim, std::string all_sims_file); // NEW API
+// reads the scenario from the given simulation library file
+void init_baryons_contamination(std::string sim, std::string all_sims_file);
 
-void init_baryons_contamination(std::string sim); // OLD API
+// resolves the scenario name against the built-in simulation list
+void init_baryons_contamination(std::string sim);
 
 void init_bias(arma::Col<double> bias_z_evol_model);
 
@@ -1238,7 +1240,7 @@ arma::Col<int>::fixed<M> compute_data_vector_Mx2pt_N_starts(arma::Col<int>::fixe
 // two factors for ss and one for gs/ks. Masked entries are set to 0
 // either way, matching the zeroed rows of the masked covariance.
 //
-// A block whose like.* probe flag is off is skipped entirely.
+// A block whose like.probe[] flag is off is skipped entirely.
 // ---------------------------------------------------------------------------
 template <int N, int M, int P = 1> 
 void add_calib_and_set_mask_X_N(arma::Col<double>& dv, const int start)
@@ -1435,11 +1437,17 @@ arma::Col<double> compute_add_calib_and_set_mask_Mx2pt_N(
 //   M = 5  kk  C_kk_limber (C_kk_limber_nointerp at l <= LMIN_tab),
 //              plain or bandpower branch
 //
-// Only mask == 1 entries are computed; masked ones stay at the
-// caller's zeros. Fourier ss additionally skips ells at or above
-// like.lmax_shear: those entries keep theory 0 even where the mask is
-// 1, and the data and inverse covariance keep them, so the mask file
-// must also exclude them or chi2 compares the data there against 0.
+// Real-space engines evaluate only mask == 1 entries. The Fourier
+// engines (the ss/gs/gg batch calls and the kk bandpower sum over L)
+// compute every entry and copy only mask == 1 slots into dv, so the
+// mask does not shrink the Fourier runtime. Afterwards
+// add_calib_and_set_mask_X_N hard-zeros every masked slot, so masked
+// entries end at 0 whatever the caller passed.
+//
+// Fourier ss also skips ells at or above like.lmax_shear: those
+// entries keep theory 0 even where the mask is 1, and the data and
+// inverse covariance keep them, so the mask file must also exclude
+// them or chi2 compares the data there against 0.
 //
 // kk bandpower branch (IPCMB::is_kk_bandpower() == 1):
 //   zero the bands -> C_kk(L) at every integer L in [lminbp, lmaxbp]
@@ -1850,7 +1858,7 @@ arma::Mat<double> compute_baryon_pcas_Mx2pt_N(arma::Col<int>::fixed<M> ord)
 //     -> validate: every entry is 0 or 1 (after the +1e-13
 //        float-to-int rounding guard)
 //     -> zero the blocks of probes disabled by init_probes: the file
-//        mask and the like.* probe flags both gate an entry
+//        mask and the like.probe[] flags both gate an entry
 //     -> ndata_sqzd_ = number of surviving 1s (must be > 0)
 //     -> index_sqzd_(i) = running count of 1s before i, -1 if masked
 //   and record the theta or ell binning for check_binning

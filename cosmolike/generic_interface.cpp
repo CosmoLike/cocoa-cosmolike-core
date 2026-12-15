@@ -12,7 +12,9 @@ namespace py = pybind11;
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/lexical_cast.hpp>
 
-// std::isnan: no compile w/ -O3 or -fast-math stackoverflow.com/a/47703550/2472169
+// std::isnan: -ffast-math (through -ffinite-math-only) optimizes the
+// check away at run time, so the NaN guards below need builds without
+// it; see stackoverflow.com/a/47703550/2472169
 
 static constexpr std::string_view errbegins = "Begins Execution"sv;
 static constexpr std::string_view errends = "Ends Execution"sv;
@@ -227,7 +229,8 @@ arma::Mat<double> read_table(const std::string file_name)
   
   boost::split(lines, tmp,boost::is_any_of("\n"), boost::token_compress_on);
   
-  // Erase comment/blank lines
+  // Erase comment lines (the token-compressed split above already
+  // dropped blank lines)
   auto check = [](std::string mystr) -> bool
   {
     return boost::starts_with(mystr, "#");
@@ -322,8 +325,8 @@ std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
 {
   static constexpr std::string_view fname = "get_baryon_sim_name_and_tag"sv;
   // Desired Convention:
-  // (1) Python input: not be case sensitive
-  // (2) simulation names only have "_" as deliminator, e.g., owls_AGN.
+  // (1) Python input: not case sensitive
+  // (2) simulation names only have "_" as delimiter, e.g., owls_AGN.
   // (3) simulation IDs are indicated by "-", e.g., antilles-1.
  
   boost::trim_if(sim, boost::is_any_of("\t "));
@@ -1136,8 +1139,9 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 // The grid is endpoint-inclusive, so N_a - 1 counts its intervals. The
 // boost multiplies them by m, a power of two up to 16; the refinement r
 // multiplies them once more. Both keep the nodes of every coarser grid,
-// and r = 1 gives the sizes of the accuracy boost alone. A boost at or
-// below 1 keeps ceil(baseline * boost) intervals plus one before r.
+// and r = 1 gives the sizes of the accuracy boost alone. A boost at
+// or below 1 keeps ceil(baseline * boost) nodes, and so
+// ceil(baseline * boost) - 1 intervals, before r multiplies them.
 // ---------------------------------------------------------------------------
 static void set_n_a(void)
 {
@@ -1761,8 +1765,8 @@ void init_accuracy_boost(
     exit(1);
   }
   // Negative levels are accepted because the emulator path of the
-  // likelihoods passes -1; every quadrature reads abs(level), so -1 acts
-  // as level 1. Most ladders reach their 8192-node cap at level 7, but
+  // likelihoods passes -1; every quadrature reads abs(level), so -1 is
+  // read as level 1. Most ladders reach their 8192-node cap at level 7, but
   // the gg cross-bin pair rule (gg_pair_glrule, cosmo2D.c) grows by 64
   // nodes per level and reaches its 8192-node cap at 126. Both signs are
   // bounded here, before any reader takes abs().
@@ -2067,8 +2071,12 @@ void init_bias(vector bias_z_evol_model)
 // Writes like.Ncl, like.lrange[RANGE_MIN, RANGE_MAX], like.lmax_shear and
 // reallocates like.ell with the Ncl log-spaced bin centers
 //   ell_i = exp(ln(lmin) + (i + 0.5) dlnl),  dlnl = ln(lmax/lmin)/Ncl.
-// No cache key is bumped, and none is needed (unlike the real-space
-// binning below): no cached table holds values at the band powers. The
+// No cache key is bumped here, unlike init_binning_fourier_ells below,
+// even though the gg-cross stash of cosmo2D.c holds values at the band
+// centers and keys on Ntable.random. That stash is filled and consumed
+// within one evaluation, so the first evaluation after a binning change
+// rebuilds it at the new centers; a mid-run binning switch that must
+// reach the keyed caches goes through init_binning_fourier_ells. The
 // Fourier data vectors hand like.ell to the *_ells functions of
 // cosmo2D.c on every call.
 //
@@ -3265,18 +3273,16 @@ void set_bias_PS(
   // Row count of the bias table the python fastpt theory block sends:
   // (d1d2, d2d2, d1s2, d2s2, s2s2, d1p3, k, P_lin) - 8 rows, with the
   // k row at index 6 (the i != 6 branches below rescale it as a
-  // wavenumber). This constant was 12, copy-pasted from NIAPS in
-  // set_IA_PS: the two scan loops then read PS[i*N+j] for i = 8..11,
-  // 4*N doubles past the end of the input vector (arma operator[]
-  // does not bounds-check in release builds). Whenever the heap
-  // bytes there happened to encode a NaN, the isnan tripwire below
-  // killed the process ("NaN found on interpolation table"): a
-  // nondeterministic, machine-load-dependent abort, observed in the
-  // lsst_y1 CFASTPT-vs-FASTPT sweep at OMP_NUM_THREADS 1 and 4.
-  // The garbage rows also made the cache comparison
-  // below report a change on almost every call, so the table was
-  // freed and rebuilt every evaluation. Downstream code reads rows
-  // 0, 2, and 5 only (GS_BIAS_SRC in cosmo2D.c).
+  // wavenumber). NBIAS must match that layout exactly. A larger value
+  // (such as NIAPS = 12 of set_IA_PS) would make the two scan loops
+  // read PS[i*N+j] past the end of the input vector (arma operator[]
+  // does not bounds-check in release builds): whenever the heap bytes
+  // there happen to encode a NaN, the isnan tripwire below kills the
+  // process - a nondeterministic, machine-load-dependent abort - and
+  // the garbage rows defeat the cache comparison below, so the table
+  // is freed and rebuilt every evaluation. The galaxy-shear path reads
+  // rows 0, 2 and 5 (GS_BIAS_SRC in cosmo2D.c); the galaxy-clustering
+  // paths read all six spectrum rows.
   constexpr int NBIAS = 8;
   const double coverH0  = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
@@ -4068,7 +4074,7 @@ void set_nuisance_shear_calib(vector M)
     critical(errorsz1d, fname, erriiwz, M.n_elem, redshift.shear_nbin); exit(1);
   }
   for (int i=0; i<redshift.shear_nbin; i++) {
-    if (std::isnan(M(i))) [[unlikely]] { // can't compile w/ -O3 or -fast-math
+    if (std::isnan(M(i))) [[unlikely]] { // -ffast-math breaks isnan (header)
       critical(errnance2, fname, i, errnance); exit(1);
     }
     nuisance.shear_calibration_m[i] = M(i);
@@ -4279,6 +4285,8 @@ void set_nuisance_linear_bias(vector B1)
   //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i
   //            b[4][i]: amplitude of magnification bias in clustering bin i
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
+  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
+  //            b[7][i]: selection-bias amplitude A_sel in bin i
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B1(i))) [[unlikely]] {
@@ -4343,13 +4351,16 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
   //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i 
   //            b[4][i]: amplitude of magnification bias in clustering bin i 
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
+  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
+  //            b[7][i]: selection-bias amplitude A_sel in bin i
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B1(i)) || std::isnan(B2(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance); exit(1);
     }
-    // bs2 depends on both inputs: recompute the candidate first, so a
-    // B1-only change with B2 fixed still updates the derived tidal bias
+    // bs2 = -(4/7)(b_1 - 1) depends on B1 alone: recompute the
+    // candidate first, so a B1-only change with B2 fixed still updates
+    // the derived tidal bias.
     // Keep bs2 continuous when one bin's freely sampled b2 crosses zero.
     // With every b2 fixed to zero, has_b2_galaxies() still disables the
     // one-loop terms, preserving the ordinary linear-bias prediction.
@@ -4407,6 +4418,8 @@ void set_nuisance_magnification_bias(vector B_MAG)
   //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i 
   //            b[4][i]: amplitude of magnification bias in clustering bin i
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
+  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
+  //            b[7][i]: selection-bias amplitude A_sel in bin i
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B_MAG(i))) [[unlikely]] {
@@ -4470,6 +4483,8 @@ void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
   //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i 
   //            b[4][i]: amplitude of magnification bias in clustering bin i
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
+  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
+  //            b[7][i]: selection-bias amplitude A_sel in bin i
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B3nl(i))) [[unlikely]] {
@@ -4800,7 +4815,7 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
   if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
     critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin); exit(1);
   }
-  // INTRINSIC ALIGMENT ------------------------------------------  
+  // INTRINSIC ALIGNMENT -----------------------------------------  
   // ia[0][0] = A_ia          if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
   // ia[0][1] = eta_ia        if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
   // ia[0][2] = eta_ia_highz  if(IA_NLA_LF, Joachimi2012)
@@ -5221,7 +5236,7 @@ void set_source_sample(arma::Mat<double> input_table)
   } 
 
   // Equal input values still need reloading after a reconstruction or
-  // file-convention switch: bounds and fiducial means belong to the
+  // file-convention switch: the stored bin bounds belong to the
   // selected curve, not just the file. Changing 3x to 5x narrows its
   // edges even when Akima remains enabled, and the Z_LOW/Z_MID reading
   // moves every histogram edge by half a cell.
@@ -5637,7 +5652,8 @@ void IP::check_binning(const int space) const
 
 // ---------------------------------------------------------------------------
 // Load the measured data vector (column 1 of the file) into the
-// full-length masked view and the squeezed (masked-entries-only) view.
+// full-length masked view and the squeezed (kept-entries-only:
+// mask == 1) view.
 //
 // Writes data_masked_(i) = value * mask(i) over the full ndata_ range and
 // data_masked_sqzd_ at the compact index get_index_sqzd(i) for unmasked
@@ -5853,10 +5869,11 @@ void IP::set_inv_cov(std::string cov_filename)
   // Ask OpenBLAS for one thread (a pthreads build keeps it; an OpenMP
   // build follows omp_get_max_threads() at its next call, see
   // set_blas_single_threaded), then hold the dense algebra itself on one
-  // thread with the scope guard. The scope closes before the masking
-  // loops, which keep their own requested team size.
+  // thread with the scope guard. The scope closes before the
+  // symmetrization and expansion loops below, which keep their own
+  // requested team size.
   //
-  // Invert the CORRELATION matrix, never the raw covariance. A joint
+  // Invert the correlation matrix, never the raw covariance. A joint
   // data vector mixes probes whose variances span many orders of
   // magnitude (counts ~1e4 next to two-point entries ~1e-15 in the
   // cluster 6x2pt+N vector), so the raw matrix's condition number

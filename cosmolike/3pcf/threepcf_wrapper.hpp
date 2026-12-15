@@ -8,9 +8,11 @@ namespace cosmolike_interface {
 // Notebook adapters for the aperture and covariance kernels. Each
 // function receives Armadillo copies that the pybind layer makes from
 // the caller's NumPy arrays, so no caller buffer ever reaches C. The
-// wrappers validate those copies, repack them into the row-major order
-// the C kernels read, and call the kernels; they install no cosmology
-// and keep no state between calls. Every angle and aperture radius is
+// wrappers validate those copies - except covariance_xi_cpp_3pcf,
+// whose pybind caller xi_binding has already checked every shape and
+// domain - repack them into the row-major order the C kernels read,
+// and call the kernels; they install no cosmology and keep no state
+// between calls. Every angle and aperture radius is
 // in radians.
 //
 // The component axis of length four holds the natural components

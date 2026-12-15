@@ -109,21 +109,24 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const arma::Col<double>& growth, // linear growth factor D, one at z = 0
   const arma::Mat<double>& sources, // [nbin,nsource] densities per unit z
   double omega_m, // matter density parameter today
-  double omega_de, // dark energy density parameter today
-  double w0, // dark energy equation of state today
-  double wa, // its evolution in w(a) = w0 + wa (1 - a)
-  double ns, // scalar spectral index
-  double sigma8, // amplitude of matter fluctuations at z = 0
+  double omega_de, // compatibility scalar; never read (the supplied
+                   // flat background owns the expansion history)
+  double w0, // compatibility scalar; never read
+  double wa, // compatibility scalar; never read
+  double ns, // compatibility scalar; never read
+  double sigma8, // compatibility scalar; does not rescale power
   const arma::Col<double>& los_z, // line-of-sight nodes, increasing
   int kernel_nz, // radial-kernel resolution (physics_3pcf.h)
   bool source_readers, // keep cubic source reads for comparisons
   int table_boost, // dense-grid factor; zero selects the default
-  int fit_nz, // coefficient anchors; zero selects the default
+  int fit_nz, // compatibility field; fit sampling belongs to the provider
   const arma::Col<double>& source_z = arma::Col<double>(), // optional axis
   const physics_feedback_tables_cpp_3pcf* feedback = nullptr, // optional
   const arma::Col<double>* pixel_window = nullptr, // W(ell) at integer ell
-  const physics_baseline_table_cpp_3pcf* baseline = nullptr, // absolute B
-  const arma::Col<double>* omega_m_z = nullptr, // required with baseline
+  // absolute matter B; required at the C layer (nullptr aborts)
+  const physics_baseline_table_cpp_3pcf* baseline = nullptr,
+  // exact matter fraction; required at the C layer (nullptr aborts)
+  const arma::Col<double>* omega_m_z = nullptr,
   const physics_variance_tables_cpp_3pcf* variance = nullptr, // fit anchors
   const arma::Col<double>* omega_m_redshift = nullptr // optional fraction axis
 );
@@ -138,7 +141,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
   // operation 4 is the baryon-feedback bispectrum response; B names the
   // bispectrum there, not the B shape mode of the IA entries
   int operation, // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
-  int component, // matter-fit or projected split selected by operation
+  int component, // matter term (0 supplied B, 1 tree) or projected
+                 // split, selected by operation
   bool remove_alignment // omit the linear-alignment baseline from IA outputs
 );
 

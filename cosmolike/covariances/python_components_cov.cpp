@@ -51,8 +51,9 @@ void bind_covariance_components(py::module_& module)
         return covariance_integration_rule_cpp(
             nquad);
       },
-      "Precomputed GSL nodes and weights [2,nquad] on [-1,1]. "
-      "Supported stored/generated rules only; see covariance_accuracy_profile.",
+      "GSL Gauss-Legendre nodes and weights [2,nquad] on [-1,1]. "
+      "Supported ladder sizes only (stored through 1024 nodes, generated "
+      "above); see covariance_accuracy_profile.",
       py::arg("nquad"));
 
   // edges_rad [nbin+1] in radians, mask_cl [nmask] (raw C_L^W from L=0),
@@ -446,7 +447,8 @@ sum order. No input or cosmology/likelihood state is changed.
       R"doc(Compute a real-space Gaussian matrix from supplied field spectra.
 
 spectra[ell,field,field] contains signal in the observed-shear convention;
-noise[field] gives independent white shot/shape powers per steradian.
+noise[field] gives independent white shot/shape noise powers in steradians
+(1/n or sigma_e^2/n, with the number density n per steradian).
 Optional b_spectra has the same axes and units as spectra and contains
 source-source BB signals, with galaxy rows/columns zero. EB and gB vanish
 by parity. The xi+/xi- BB signs are applied in C; pure noise is not doubled.
