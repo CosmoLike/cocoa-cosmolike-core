@@ -328,6 +328,10 @@ def _plot_cluster_panels(
           of the per-panel layout, ylabelglued once for the rescaled grid.
       xlim         = x-axis range.
 
+      param, colorbarlabel, marker, linestyle, linewidth, ylim, cmap,
+      legend, legendloc, richnesslegend, datalabel, yaxislabelsize,
+      yaxisticklabelsize, xaxisticklabelsize, xaxislabelsize, bintextpos,
+      bintextsize, figsize, show, colorbar, colorbarshrink, markersize,
       rescale, alphatextpos, ydecades, legendfontsize = the options of the
           public functions (documented in plot_gammat_cluster_tomo), passed
           through unchanged.
@@ -830,14 +834,15 @@ def plot_N_cluster(
                              layout of one N entry, drawn as points with
                              error bars at the bin centers (errors may be
                              None); NaN entries are skipped.
-      datalabel            = legend label for the measured data.
+      datalabel            = the data's legend label, or None for no legend
+                             entry.
 
       marker               = list of matplotlib markers cycled across curves
                              (points at the bin centers instead of steps),
                              or None for steps.
       linestyle, linewidth = lists cycled across curves, or None.
       cmap                 = colormap for the parameter sweep.
-      markersize           = marker size for the plotted samples.
+      markersize           = marker size in points.
 
       richness_edges       = the n_richness + 1 edges of the richness bins:
                              the steps then span the bins on a log axis with
@@ -846,11 +851,11 @@ def plot_N_cluster(
       ylim                 = without N_ref, multipliers on the min/max of
                              the counts; with it, the band around 1 (drawn
                              as ylim - 1).
-      yaxislabelsize       = vertical-axis label size.
-      yaxisticklabelsize   = vertical-axis tick label size.
-      xaxisticklabelsize   = horizontal-axis tick label size.
+      yaxislabelsize       = font size in points of the y-axis label.
+      yaxisticklabelsize   = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize   = font size in points of the x-axis tick numbers.
       ylabel               = y-axis label without N_ref.
-      xaxislabelsize       = horizontal-axis label size.
+      xaxislabelsize       = font size in points of the x-axis label.
 
       colorbarlabel        = colorbar label (LaTeX string), or None.
       legend               = one label per curve, or None.
@@ -867,7 +872,7 @@ def plot_N_cluster(
       bintextpos           = position of the bin annotation in panel
                              coordinates.
       bintextsize          = text size of the bin annotations.
-      figsize              = matplotlib layout knobs.
+      figsize              = figure dimensions in inches.
       show                 = 1 draws the figure; None returns (fig, axes).
 
     Returns:
@@ -1316,7 +1321,8 @@ def plot_gammat_cluster_tomo(
                              errors are per-point standard deviations drawn
                              as symmetric bars; correlations between points
                              are not shown (module docstring).
-      datalabel            = legend label for the measured data.
+      datalabel            = the data's legend label, or None for no legend
+                             entry.
 
       marker               = list of matplotlib markers (points instead of
                              lines), or None for lines.
@@ -1328,14 +1334,14 @@ def plot_gammat_cluster_tomo(
                              the list entries instead, as in the galaxy
                              plots.
       cmap                 = colormap for the parameter sweep.
-      markersize           = marker size for the plotted samples.
+      markersize           = marker size in points.
 
       ylim                 = without gammat_ref, multipliers on each panel's
                              min/max; with it, the band around 1 (drawn as
                              ylim - 1).
-      yaxislabelsize       = vertical-axis label size.
-      yaxisticklabelsize   = vertical-axis tick label size.
-      xaxisticklabelsize   = horizontal-axis tick label size.
+      yaxislabelsize       = font size in points of the y-axis label.
+      yaxisticklabelsize   = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize   = font size in points of the x-axis tick numbers.
       thetashow            = x-axis range in arcmin; None spans the theta
                              array itself (default: None).
       rescale              = 1 multiplies each panel by its own power of
@@ -1355,7 +1361,7 @@ def plot_gammat_cluster_tomo(
                              (default: 4).
       ylabel               = with rescale, the single global y-axis label of
                              the glued grid (drawn once with fig.supylabel).
-      xaxislabelsize       = horizontal-axis label size.
+      xaxislabelsize       = font size in points of the x-axis label.
 
       colorbarlabel        = colorbar label (LaTeX string), or None.
       legend               = one label per list entry, or None.
@@ -1377,7 +1383,7 @@ def plot_gammat_cluster_tomo(
       bintextpos           = position of the bin annotation in panel
                              coordinates.
       bintextsize          = text size of the bin annotations.
-      figsize              = matplotlib layout knobs.
+      figsize              = figure dimensions in inches.
       show                 = 1 draws the figure; None returns (fig, axes).
 
     Returns:
@@ -1496,49 +1502,69 @@ def plot_sigma_cluster_tomo(
                            n_richness, n_cluster_z, n_source).
       sigma_ref          = None, or one (theta, sigma) pair used as the
                            ratio reference.
-      param              = parameter values indexing the plotted curves.
-      richness           = cluster richness bins selected for the plot.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
+      richness           = which richness bins are drawn, counted from 0:
+                           None draws every bin, an index draws one bin, a
+                           list draws those bins (default: None).
       data               = None, or (theta, values, errors): the cluster
                            lensing block of the data vector in the layout of
                            one sigma array, drawn as points with error bars
                            (errors may be None); NaN entries (the scale
                            cuts) are skipped.
-      datalabel          = legend label for the measured data.
+      datalabel          = the data's legend label, or None for no legend
+                           entry.
 
-      marker             = marker symbols for the plotted curves.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      marker             = list of matplotlib markers (points instead of
+                           lines), or None for lines.
+      linestyle          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
+      linewidth          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
-      thetashow          = angular coordinates included in the figure.
+      ylim               = without sigma_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as
+                           ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
+      thetashow          = x-axis range in arcmin; None spans the theta
+                           array itself (default: None).
       rescale            = 1 glues the absolute panels with a per-panel
                            power of ten alpha, the y-axis label reading
                            alpha |Sigma| (the ylabel argument).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
-      richnesslabel      = labels for the cluster richness bins.
-      richnesslegend     = show the legend identifying richness bins.
-      colorbar           = colorbar identifying the parameter values.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
+      richnesslabel      = one label per richness bin of the array for the
+                           legend of the line styles; None writes "lambda
+                           bin n", n counted from 1 (default: None).
+      richnesslegend     = None suppresses that legend, which appears only
+                           when more than one richness bin is drawn.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -1742,7 +1768,8 @@ def plot_wcc_tomo(
                            n_richness, n_cluster_z).
       theta_wcc_ref      = None, or one (theta, wcc) pair used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
       pairs              = which richness pairs are drawn, as (bin 1, bin 2)
                            index pairs counted from 0: None draws the auto
                            pair (n, n) of every richness bin
@@ -1752,18 +1779,21 @@ def plot_wcc_tomo(
                            of one wcc array, drawn as points with error bars
                            (errors may be None); NaN entries (the scale
                            cuts) are skipped.
-      datalabel          = legend label for the measured data.
+      datalabel          = the data's legend label, or None for no legend
+                           entry.
 
       linestyle, linewidth, marker = lists cycled across the richness pairs
           of a panel, or None; with a single pair drawn they are cycled
           across the list entries instead.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without theta_wcc_ref, multipliers on each
+                           panel's min/max; with it, the band around 1
+                           (drawn as ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       thetashow          = x-axis range in arcmin; None spans the theta
                            array itself (default: None).
       rescale            = 1 multiplies each panel by its own power of ten,
@@ -1773,29 +1803,36 @@ def plot_wcc_tomo(
                            and one global y label (the ylabel argument).
                            Ignored with theta_wcc_ref. None keeps per-panel
                            y-ranges (default: None).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
       richnesslabel      = one label per drawn pair for the legend of the
                            line styles; None writes "lambda bins (n, m)",
                            counted from 1 (default: None).
       richnesslegend     = None suppresses that legend, which appears only
                            when more than one pair is drawn.
-      colorbar           = colorbar identifying the parameter values.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2028,7 +2065,8 @@ def plot_wcg_tomo(
                            n_cluster_z, n_lens).
       theta_wcg_ref      = None, or one (theta, wcg) pair used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
       richness           = which richness bins are drawn, counted from 0:
                            None draws every bin, an index draws one bin, a
                            list draws those bins (default: None).
@@ -2042,18 +2080,24 @@ def plot_wcg_tomo(
                            one wcg array, drawn as points with error bars
                            (errors may be None); NaN entries (the scale
                            cuts) are skipped.
-      datalabel          = legend label for the measured data.
+      datalabel          = the data's legend label, or None for no legend
+                           entry.
 
-      marker             = marker symbols for the plotted curves.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      marker             = list of matplotlib markers (points instead of
+                           lines), or None for lines.
+      linestyle          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
+      linewidth          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without theta_wcg_ref, multipliers on each
+                           panel's min/max; with it, the band around 1
+                           (drawn as ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       thetashow          = x-axis range in arcmin; None spans the theta
                            array itself (default: None).
       rescale            = 1 multiplies each panel by its own power of ten,
@@ -2063,26 +2107,36 @@ def plot_wcg_tomo(
                            and one global y label (the ylabel argument).
                            Ignored with theta_wcg_ref. None keeps per-panel
                            y-ranges (default: None).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
-      richnesslabel      = labels for the cluster richness bins.
-      richnesslegend     = show the legend identifying richness bins.
-      colorbar           = colorbar identifying the parameter values.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
+      richnesslabel      = one label per richness bin of the array for the
+                           legend of the line styles; None writes "lambda
+                           bin n", n counted from 1 (default: None).
+      richnesslegend     = None suppresses that legend, which appears only
+                           when more than one richness bin is drawn.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2193,43 +2247,61 @@ def plot_C_cs_tomo_limber(
                            them.
       C_cs_ref           = None, or one such array used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
-      richness           = cluster richness bins selected for the plot.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
+      richness           = which richness bins are drawn, counted from 0:
+                           None draws every bin, an index draws one bin, a
+                           list draws those bins (default: None).
 
-      marker             = marker symbols for the plotted curves.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      marker             = list of matplotlib markers (points instead of
+                           lines), or None for lines.
+      linestyle          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
+      linewidth          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
       lmin, lmax         = x-axis range in ell.
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without C_cs_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as
+                           ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       rescale            = 1 glues the absolute panels with a per-panel
                            power of ten alpha, the y-axis label reading
                            alpha |C^cs| (the ylabel argument).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
-      richnesslabel      = labels for the cluster richness bins.
-      richnesslegend     = show the legend identifying richness bins.
-      colorbar           = colorbar identifying the parameter values.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
+      richnesslabel      = one label per richness bin of the array for the
+                           legend of the line styles; None writes "lambda
+                           bin n", n counted from 1 (default: None).
+      richnesslegend     = None suppresses that legend, which appears only
+                           when more than one richness bin is drawn.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2356,48 +2428,62 @@ def plot_C_cc_tomo_limber(
                            C_cc_tomo_limber wrapper returns them.
       C_cc_ref           = None, or one such array used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
       pairs              = which richness pairs are drawn, as (bin 1, bin 2)
                            index pairs counted from 0: None draws the auto
                            pair (n, n) of every richness bin
                            (default: None).
 
-      marker             = marker symbols for the plotted curves.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      marker             = list of matplotlib markers (points instead of
+                           lines), or None for lines.
+      linestyle          = list cycled across the richness pairs of a panel,
+                           or None, as in plot_wcc_tomo.
+      linewidth          = list cycled across the richness pairs of a panel,
+                           or None, as in plot_wcc_tomo.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
       lmin, lmax         = x-axis range in ell.
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without C_cc_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as
+                           ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       rescale            = 1 glues the absolute panels with a per-panel
                            power of ten alpha and one global y label (the
                            ylabel argument).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
       richnesslabel      = one label per drawn pair for the legend of the
                            line styles; None writes "lambda bins (n, m)",
                            counted from 1 (default: None).
-      richnesslegend     = show the legend identifying richness bins.
-      colorbar           = colorbar identifying the parameter values.
+      richnesslegend     = None suppresses that legend, which appears only
+                           when more than one pair is drawn.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -2503,7 +2589,8 @@ def plot_C_cg_tomo_limber(
                            notebook C_cg_tomo_limber wrapper returns them.
       C_cg_ref           = None, or one such array used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per list entry)
+                           coloring the curves and the colorbar, or None.
       richness           = which richness bins are drawn, counted from 0:
                            None draws every bin, an index draws one bin, a
                            list draws those bins (default: None).
@@ -2512,40 +2599,55 @@ def plot_C_cg_tomo_limber(
                            every pair that is not identically zero
                            (default: None).
 
-      marker             = marker symbols for the plotted curves.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      marker             = list of matplotlib markers (points instead of
+                           lines), or None for lines.
+      linestyle          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
+      linewidth          = list cycled across the richness curves of a
+                           panel, or None, as in plot_gammat_cluster_tomo.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points.
 
       lmin, lmax         = x-axis range in ell.
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without C_cg_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as
+                           ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       rescale            = 1 glues the absolute panels with a per-panel
                            power of ten alpha and one global y label (the
                            ylabel argument).
-      alphatextpos       = alpha rescale label position in panel
-                           coordinates.
-      ydecades           = number of decades shown on the vertical axis.
-      ylabel             = vertical-axis label.
-      xaxislabelsize     = horizontal-axis label size.
+      alphatextpos       = axes-fraction (x, y) anchoring the left edge of
+                           the alpha annotation.
+      ydecades           = with rescale, cap on how many decades the shared
+                           y-range extends below its ceiling. None keeps the
+                           full union of the panel ranges (default: 4).
+      ylabel             = with rescale, the single global y-axis label
+                           (drawn once with fig.supylabel).
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
-      legendloc          = position of the legend.
-      richnesslabel      = labels for the cluster richness bins.
-      richnesslegend     = show the legend identifying richness bins.
-      colorbar           = colorbar identifying the parameter values.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per list entry, or None.
+      legendloc          = None lays the legend right above the panels,
+                           centered on them; an (x, y) pair in figure
+                           fractions places its lower-left corner anywhere
+                           (default: None).
+      richnesslabel      = one label per richness bin of the array for the
+                           legend of the line styles; None writes "lambda
+                           bin n", n counted from 1 (default: None).
+      richnesslegend     = None suppresses that legend, which appears only
+                           when more than one richness bin is drawn.
+      colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
       bintextsize        = text size of the bin annotations.
       figsize            = figure dimensions in inches.
-      show               = display the finished figure.
+      show               = 1 draws the figure; None returns (fig, axes).
 
     Returns:
       0 on malformed input (a printed message names the problem),

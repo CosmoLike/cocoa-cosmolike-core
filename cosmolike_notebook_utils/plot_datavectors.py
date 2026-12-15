@@ -239,16 +239,17 @@ def plot_C_ss_tomo_limber(
 
       cmap                 = colormap for the parameter sweep.
       linestyle, linewidth = lists cycled across curves, or None.
-      marker               = marker symbols for the plotted curves.
-      markersize           = marker size for the plotted samples.
+      marker               = point markers drawn instead of lines: a list
+                             cycled across curves, at markersize points.
+      markersize           = marker size in points of the point markers.
 
       lmin, lmax           = x-axis range in ell.
       ylim                 = without C_ss_ref, multipliers on each panel's
                              min/max; with it, the band around 1 (drawn as
                              ylim - 1).
-      yaxislabelsize       = vertical-axis label size.
-      yaxisticklabelsize   = vertical-axis tick label size.
-      xaxisticklabelsize   = horizontal-axis tick label size.
+      yaxislabelsize       = font size in points of the y-axis label.
+      yaxisticklabelsize   = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize   = font size in points of the x-axis tick numbers.
       rescale              = 1 multiplies each panel by its own power of ten,
                              chosen so the rescaled maximum lands in [1, 10):
                              every panel then shares one y-range, interior y
@@ -265,7 +266,7 @@ def plot_C_ss_tomo_limber(
                              full union of the panel ranges (default: 4).
       ylabel               = with rescale, the single global y-axis label of
                              the glued grid (drawn once with fig.supylabel).
-      xaxislabelsize       = horizontal-axis label size.
+      xaxislabelsize       = font size in points of the x-axis label.
 
       colorbarlabel        = colorbar label (LaTeX string), or None.
       colorbarshrink       = scale factor for the colorbar length.
@@ -654,9 +655,9 @@ def plot_xi(
                              ylim - 1), or one such [lo, hi] band per row (a
                              list of n_bins pairs, ylim[j] for row j): each
                              row then keeps its own y-range.
-      yaxislabelsize       = vertical-axis label size.
-      yaxisticklabelsize   = vertical-axis tick label size.
-      xaxisticklabelsize   = axis-label and tick-number font sizes in points.
+      yaxislabelsize       = font size in points of the y-axis label.
+      yaxisticklabelsize   = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize   = font size in points of the x-axis tick numbers.
       thetashow            = x-axis range in arcmin.
       rescale              = 1 multiplies each panel by its own power of ten,
                              chosen so the rescaled maximum lands in [1, 10):
@@ -672,7 +673,7 @@ def plot_xi(
       ylabel               = with rescale, the single global y-axis label;
                              None picks the theta xi_pm 10^4 label with an
                              alpha prefix, following pm (default: None).
-      xaxislabelsize       = horizontal-axis label size.
+      xaxislabelsize       = font size in points of the x-axis label.
 
       colorbarlabel        = colorbar label (LaTeX string), or None.
       colorbarshrink       = scale factor for the colorbar length.
@@ -692,7 +693,7 @@ def plot_xi(
       figsize              = figure dimensions in inches.
       show                 = 1 draws the figure; None returns (fig, axes).
       wspace               = horizontal space between neighboring panels.
-      hspace               = matplotlib layout knobs.
+      hspace               = vertical space between neighboring panels.
 
     Returns:
       0 on malformed input (a printed message names the problem),
@@ -1178,20 +1179,24 @@ def plot_C_gs_tomo_limber(
       C_gs               = list of 3D arrays (n_ell, n_lens, n_source), one
                            per curve.
       C_gs_ref           = None, or one 3D array used as the ratio reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per curve) coloring
+                           the curves and the colorbar, or None.
 
       cmap               = colormap for the parameter sweep.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
-      marker             = marker symbols for the plotted curves.
-      markersize         = marker size for the plotted samples.
+      linestyle          = list of line styles cycled across curves, or None.
+      linewidth          = list of line widths cycled across curves, or None.
+      marker             = point markers drawn instead of lines: a list cycled
+                           across curves, at markersize points.
+      markersize         = marker size in points of the point markers.
 
       lmin               = minimum multipole shown.
       lmax               = maximum multipole shown.
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without C_gs_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as ylim
+                           - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       rescale            = 1 multiplies each panel by its own power of ten,
                            chosen so the rescaled maximum lands in [1, 10):
                            every panel then shares one y-range, interior y
@@ -1209,17 +1214,18 @@ def plot_C_gs_tomo_limber(
                            of the panel ranges (default: 4).
       ylabel             = with rescale, the single global y-axis label of the
                            glued grid (drawn once with fig.supylabel).
-      xaxislabelsize     = horizontal-axis label size.
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per curve, or None.
       legendloc          = None lays the legend right above the panels,
                            centered on them, with up to four entries per row;
                            an (x, y) pair in figure fractions places its
                            lower-left corner anywhere (default: None).
       colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
@@ -1610,20 +1616,24 @@ def plot_C_gg_tomo(
       C_gg               = list of 3D arrays (n_ell, n_lens, n_lens), one per
                            curve; the panels read the diagonal.
       C_gg_ref           = None, or one 3D array used as the ratio reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per curve) coloring
+                           the curves and the colorbar, or None.
 
       cmap               = colormap for the parameter sweep.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
-      marker             = marker symbols for the plotted curves.
-      markersize         = marker size for the plotted samples.
+      linestyle          = list of line styles cycled across curves, or None.
+      linewidth          = list of line widths cycled across curves, or None.
+      marker             = point markers drawn instead of lines: a list cycled
+                           across curves, at markersize points.
+      markersize         = marker size in points of the point markers.
 
       lmin               = minimum multipole shown.
       lmax               = maximum multipole shown.
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without C_gg_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as ylim
+                           - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       forcelinearyscale, forcelinearxscale = True switches that axis to linear
           even without a reference.
       overwriteylabel    = y-axis label replacing the default.
@@ -1641,17 +1651,18 @@ def plot_C_gg_tomo(
                            full union of the panel ranges (default: 4).
       ylabel             = with rescale, the single global y-axis label of the
                            glued row (drawn once with fig.supylabel).
-      xaxislabelsize     = horizontal-axis label size.
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per curve, or None.
       legendloc          = None lays the legend right above the panels,
                            centered on them, with up to four entries per row;
                            an (x, y) pair in figure fractions places its
                            lower-left corner anywhere (default: None).
       colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
@@ -2022,22 +2033,24 @@ def plot_gammat_tomo_limber(
                            n_source).
       gammat_ref         = None, or one (theta, gammat) pair used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per curve) coloring
+                           the curves and the colorbar, or None.
 
       marker             = list of matplotlib markers cycled across curves
                            (points instead of lines), or None for lines.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      linestyle          = list of line styles cycled across curves, or None.
+      linewidth          = list of line widths cycled across curves, or None.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points of the point markers.
 
-      ylim               = limits on the displayed vertical coordinate. With
-                           gammat_ref, ylim may also be one [lo, hi] band per
-                           row (a list of n_source pairs, ylim[j] for source
-                           row j): each row then keeps its own y-range.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without gammat_ref, multipliers on each panel's
+                           min/max; with it, the band around 1 (drawn as ylim
+                           - 1), or one [lo, hi] band per row (a list of
+                           n_source pairs, ylim[j] for source row j): each row
+                           then keeps its own y-range.
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       thetashow          = x-axis range in arcmin; None spans the theta arrays
                            themselves (default: None).
       rescale            = 1 multiplies each panel by its own power of ten,
@@ -2058,17 +2071,18 @@ def plot_gammat_tomo_limber(
                            full union of panel ranges (default: 4).
       ylabel             = with rescale, the single global y-axis label of the
                            glued grid (drawn once with fig.supylabel).
-      xaxislabelsize     = horizontal-axis label size.
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per curve, or None.
       legendloc          = None lays the legend right above the panels,
                            centered on them, with up to four entries per row;
                            an (x, y) pair in figure fractions places its
                            lower-left corner anywhere (default: None).
       colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
@@ -2481,19 +2495,22 @@ def plot_wtheta_tomo(
                            n_lens); the panels read the diagonal.
       theta_wtheta_ref   = None, or one (theta, wtheta) pair used as the ratio
                            reference.
-      param              = parameter values indexing the plotted curves.
+      param              = list of parameter values (one per curve) coloring
+                           the curves and the colorbar, or None.
 
       marker             = list of matplotlib markers cycled across curves
                            (points instead of lines), or None for lines.
-      linestyle          = line styles for the curves.
-      linewidth          = line widths for the curves.
+      linestyle          = list of line styles cycled across curves, or None.
+      linewidth          = list of line widths cycled across curves, or None.
       cmap               = colormap for the parameter sweep.
-      markersize         = marker size for the plotted samples.
+      markersize         = marker size in points of the point markers.
 
-      ylim               = limits on the displayed vertical coordinate.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
+      ylim               = without theta_wtheta_ref, multipliers on each
+                           panel's min/max; with it, the band around 1 (drawn
+                           as ylim - 1).
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
       thetashow          = x-axis range in arcmin; None spans the theta arrays
                            themselves (default: None).
       rescale            = 1 multiplies each panel by its own power of ten,
@@ -2510,17 +2527,18 @@ def plot_wtheta_tomo(
                            full union of the panel ranges (default: 4).
       ylabel             = with rescale, the single global y-axis label of the
                            glued row (drawn once with fig.supylabel).
-      xaxislabelsize     = horizontal-axis label size.
+      xaxislabelsize     = font size in points of the x-axis label.
 
-      colorbarlabel      = text labeling the parameter colorbar.
-      legend             = curve labels used in the legend.
+      colorbarlabel      = colorbar label (LaTeX string), or None.
+      legend             = one label per curve, or None.
       legendloc          = None lays the legend right above the panels,
                            centered on them, with up to four entries per row;
                            an (x, y) pair in figure fractions places its
                            lower-left corner anywhere (default: None).
       colorbar           = None suppresses the colorbar even with param set.
       colorbarshrink     = scale factor for the colorbar length.
-      legendfontsize     = legend text size.
+      legendfontsize     = entry font size in points; None follows
+                           matplotlib's legend.fontsize rcParam.
 
       bintextpos         = position of the bin annotation in panel
                            coordinates.
@@ -2883,10 +2901,10 @@ def plot_baryon_suppression(
       linewidth          = list cycled across curves, or None.
 
       ylim               = explicit (lo, hi), or None for matplotlib's choice.
-      yaxislabelsize     = vertical-axis label size.
-      yaxisticklabelsize = vertical-axis tick label size.
-      xaxisticklabelsize = horizontal-axis tick label size.
-      xaxislabelsize     = horizontal-axis label size.
+      yaxislabelsize     = font size in points of the y-axis label.
+      yaxisticklabelsize = font size in points of the y-axis tick numbers.
+      xaxisticklabelsize = font size in points of the x-axis tick numbers.
+      xaxislabelsize     = font size in points of the x-axis label.
 
       colorbarlabel      = colorbar label, or None.
       zlabels            = one label per redshift slice for the linestyle

@@ -211,6 +211,7 @@ def plot_response_function(
                     override it one by one.
       show        = a true value calls plt.show() at the end; 0 or None
                     leaves the figure open as the current pyplot figure.
+      yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
       xaxisticklabelsize, legendfontsize = the same size names every plotter
           of plot_datavectors takes; None falls back to fontsize
           (default: None).
