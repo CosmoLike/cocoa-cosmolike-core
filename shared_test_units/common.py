@@ -1547,6 +1547,40 @@ TEST {number}: {label}
     return delta
 
 
+def joint_draw_prior(
+    info,  # benchmark Cobaya input
+    point_names,  # all coordinates supplied to the prior
+):
+    """Build the same Cobaya prior for broad and focused Fisher draws.
+
+    An example can inherit lens biases and other sampled coordinates
+    from its likelihood. Resolve those defaults before Cobaya binds the
+    arguments of external cuts. A fully specified benchmark already
+    supplies its parameter order and distributions.
+
+    Arguments:
+      info        = benchmark parameters, likelihoods and external priors.
+      point_names = names in the complete point, including nuisance values.
+
+    Returns:
+      Cobaya Prior with the sampled parameters in Cobaya order.
+    """
+    from cobaya.input import update_info
+    from cobaya.parameterization import Parameterization
+    from cobaya.prior import Prior
+
+    draw_info = info
+    for name in point_names:
+        entry = info["params"].get(name)
+        if not isinstance(entry, dict) or "prior" not in entry:
+            draw_info = update_info(info)
+            break
+    return Prior(
+        parameterization=Parameterization(info_params=draw_info["params"]),
+        info_prior=draw_info.get("prior"),
+    )
+
+
 # Rejection sampling needs far fewer trials when the joint cuts retain
 # at least 0.1% of the prior volume. This limit identifies cuts that
 # keep almost none of the trial distribution.

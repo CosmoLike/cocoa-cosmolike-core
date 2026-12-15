@@ -1685,6 +1685,25 @@ class BiasStudy:
             except ValueError as error:
                 raise ValueError(f"{a} versus {b}: {error}") from error
 
+    def radial_baseline(self, u):
+        """Read the same radial boost that produced the FKEM and SVD vectors.
+
+        Arguments:
+          u = project harness resolving the evaluation YAML for this run.
+        Returns:
+          The positive multiplier, with integral values kept as integers
+          so existing comparison files retain their key names.
+        """
+        info, _, _ = self.configuration(u=u, mode="fkem")
+        block = info["likelihood"][self.likelihood]
+        value = block.get("nonlimber_accuracyboost", self.radial)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not np.isfinite(value) or value <= 0):
+            raise ValueError(f"Expected a positive finite radial boost, got {value!r}")
+        if value == int(value):
+            return int(value)
+        return value
+
     def radial_stage(
         self,
         u,  # project test configuration and model constructor
@@ -1695,7 +1714,7 @@ class BiasStudy:
         """Double radial resolution at the largest discrepancy in each group."""
         rank = 0 if comm is None else comm.rank
         size = 1 if comm is None else comm.size
-        base = self.radial
+        base = self.radial_baseline(u)
         high = 2 * base
         jobs = (
             (base, "fkem"),

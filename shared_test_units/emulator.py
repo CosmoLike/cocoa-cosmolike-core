@@ -23,6 +23,7 @@ from .common import (
     FOCUSED_INNER,
     FOCUSED_SHELL,
     check_reference_focused_table,
+    joint_draw_prior,
     sha256_of,
     _emulator_baryon_density_allowed,
     _emulator_baryon_sample_mask,
@@ -1778,10 +1779,7 @@ def _prior_check_configuration(
     draw_prior = None
     saved_reference = settings.fisher and settings.save_fisher_contours
     if settings.points_file is None or saved_reference:
-        draw_prior = _broad_draw_prior(
-            info=info,
-            base_point=base_point,
-        )
+        draw_prior = joint_draw_prior(info=info, point_names=base_point)
 
     return _PriorCheckRun(
         rank=rank,
@@ -1805,39 +1803,6 @@ def _prior_check_configuration(
         emul2_matched=emul2_matched,
         draw_cuts=draw_cuts,
         draw_prior=draw_prior,
-    )
-
-
-def _broad_draw_prior(
-    info,  # Cobaya input of the benchmark
-    base_point,  # the evaluate override: the fiducial sampled point
-):
-    """Build the Cobaya prior for joint broad draws.
-
-    Cobaya supplies sampled parameter order and distributions, including Gaussian
-    photo-z priors. update_info fills likelihood defaults for sampled coordinates
-    missing from the YAML, so nuisance values vary.
-
-    Arguments:
-      info       = benchmark Cobaya input.
-      base_point = evaluated sampled point.
-
-    Returns:
-      cobaya.prior.Prior over sampled coordinates.
-    """
-    from cobaya.input import update_info
-    from cobaya.parameterization import Parameterization
-    from cobaya.prior import Prior
-
-    draw_info = info
-    for name in base_point:
-        entry = info["params"].get(name)
-        if not isinstance(entry, dict) or "prior" not in entry:
-            draw_info = update_info(info)
-            break
-    return Prior(
-        parameterization=Parameterization(info_params=draw_info["params"]),
-        info_prior=draw_info.get("prior"),
     )
 
 
@@ -4872,11 +4837,7 @@ def draw_matter_emulator_focused_points(
     root = np.linalg.cholesky(np.asarray(summary["covariance"], dtype=np.float64))
     if base_point is not None and not set(names).issubset(base_point):
         raise ValueError("Fisher columns are missing from the benchmark point.")
-    # the analysis-box cuts that apply: those of the names a drawn point
-    # carries (the Fisher names and, when given, the benchmark names)
-    point_names = list(names)
-    if base_point is not None:
-        point_names = list(base_point)
+    point_names = names if base_point is None else list(base_point)
     box_cuts = []
     for name, cut in FOCUSED_ANALYSIS_BOX.items():
         if name in point_names:
@@ -4892,13 +4853,7 @@ def draw_matter_emulator_focused_points(
         )
     prior = None
     if prior_info is not None:
-        from cobaya.parameterization import Parameterization
-        from cobaya.prior import Prior
-
-        prior = Prior(
-            parameterization=Parameterization(info_params=prior_info["params"]),
-            info_prior=prior_info.get("prior"),
-        )
+        prior = joint_draw_prior(info=prior_info, point_names=point_names)
 
     def as_point(row):
         """Complete a drawn Fisher row into a full benchmark point."""

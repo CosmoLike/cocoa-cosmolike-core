@@ -163,6 +163,15 @@ NATIVE_NONLIMBER_KEYS = (
     "nonlimber_tolerance_gg",
     "nonlimber_tolerance_gs",
 )
+NATIVE_RUN_SELECTED_KEYS = (
+    *NATIVE_NONLIMBER_KEYS,
+    "nonlimber_accuracyboost",
+    "pk_z_refinement",
+    "pk_k_refinement",
+    "lensing_efficiency_refinement",
+    "fastpt_refinement",
+    "internal_accuracyboost",
+)
 NATIVE_SVD_KEYS = (
     "nonlimber_lowrank_gg",
     "nonlimber_lowrank_rank",
@@ -345,9 +354,10 @@ def _native_trial_info(
 ):
     """Return the Cobaya input of one native trial, before any model is built.
 
-    The input is the family's frozen configuration (or the supplied
-    inputs[0]) with the non-Limber cap and early exits of the class yaml
-    (or of the supplied block) and the requested native controls. The
+    A frozen trial inherits the cap and early exits from the class YAML.
+    In a test run, the working example supplies the selected non-Limber
+    and grid controls. An explicitly supplied model keeps its own inputs.
+    The requested trial setting takes precedence in both cases. The
     CAMB block must equal the ordinary example's and hold the scan's
     CAMB settings (u.NATIVE_SCAN_CAMB). _native_trial builds its model
     from this input; _native_reference_key identifies a stored reference
@@ -411,6 +421,22 @@ def _native_trial_info(
             for key, default in zip(NATIVE_NONLIMBER_KEYS, nonlimber, strict=True)
         )
     info["likelihood"][like_name].update(zip(NATIVE_NONLIMBER_KEYS, nonlimber))
+    if inputs is None and os.environ.get("COCOA_TEST_YAMLS"):
+        from pathlib import Path
+        from .freeze import _read_freeze_source
+
+        case = u.EXAMPLES[example]
+        source = _read_freeze_source(
+            project_dir=str(Path(u.TESTS_DIR).parent),
+            source=case["provenance"],
+        )
+        source_name = case.get("source_likelihood", like_name)
+        selected = source["likelihood"][source_name] or {}
+        block = info["likelihood"][like_name]
+        for key in NATIVE_RUN_SELECTED_KEYS:
+            if key in selected:
+                block[key] = selected[key]
+        nonlimber = tuple(block[key] for key in NATIVE_NONLIMBER_KEYS)
     # Cobaya times each component only when timing is on
     info["timing"] = True
     block = info["likelihood"][like_name]
@@ -3017,7 +3043,8 @@ def _native_mcmc_controls(
         project_dir=str(project),
         source=case["provenance"],
     )
-    live = defaults | (source["likelihood"][like] or {})
+    source_name = case.get("source_likelihood", like)
+    live = defaults | (source["likelihood"][source_name] or {})
     model = defaults | block
     controls = (
         "accuracyboost",
@@ -3071,10 +3098,9 @@ def _focused_native_table_inputs(
          the TATT rows of the table for a TATT family (tatt_names,
          tatt_values: drawn from the TATT Fisher, every TATT coefficient
          free), and refuses a table without them;
-      6. every non-native control of the trial model (the frozen
-         configuration with the class yaml's non-Limber cap and early
-         exits, _native_trial_info) equals the MCMC example's
-         (_native_mcmc_controls).
+      6. the trial's other numerical controls match the MCMC example,
+         including non-Limber and grid settings already selected in the
+         run (_native_trial_info and _native_mcmc_controls).
     The trials then build the frozen configuration (_native_trial with
     no inputs), whose warm-up is the frozen point.
 
@@ -3178,10 +3204,8 @@ def _focused_native_table_inputs(
             f"{table}: {name} = {value}, the frozen {example} fixes "
             f"{parameter['value']}")
 
-    # Step 6: the other controls of the trial model are the MCMC
-    # example's. The trial input is the frozen configuration with the
-    # class yaml's non-Limber cap and early exits (_native_trial_info),
-    # here at the MCMC native setting.
+    # Step 6: compare the assembled trial against the MCMC example after
+    # applying any earlier non-Limber and grid selections from this run.
     source = _read_freeze_source(
         project_dir=str(Path(u.TESTS_DIR).parent),
         source=case["provenance"],
@@ -3798,8 +3822,7 @@ def _choose_focused_native(
     for family in trials:
         inputs = trials[family][0].get("inputs")
         if inputs is None:
-            # the frozen trial input (class yaml cap and early exits) at
-            # the MCMC setting before the selection
+            # Preserve earlier selections in the run's trial input.
             family_info, _, _ = _native_trial_info(
                 u=u,
                 config=families[family],
