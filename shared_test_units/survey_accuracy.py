@@ -1438,6 +1438,9 @@ def publish(
 
     if not (run / "summary.txt").is_file() or not (run / "yamls").is_dir():
         raise ValueError(f"{run} is missing its summary or working inputs")
+    from .nonlimber_joint import require_current_record
+
+    require_current_record(project=project, run=run)
     tests = project / "tests"
     outputs = [(run / "tests", tests), (run / "yamls", tests / "baseline_yamls")]
     if (run / "survey_fisher").is_dir():

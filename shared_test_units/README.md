@@ -333,6 +333,8 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [projection_suites.py](projection_suites.py) | Projection, photo-z, non-Limber and scale-cut comparisons. |
 | [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
 | [nonlimber_bias.py](nonlimber_bias.py) | Compare FKEM and SVD clustering with freely varying quadratic galaxy bias. |
+| [nonlimber_joint.py](nonlimber_joint.py) | Compare the final N-models example with stricter non-Limber and integration controls. Each project declares its probes and boundary points in `tests/data_vector/nonlimber_joint_refinement.py`. |
+| [run_joint_refinement.sh](run_joint_refinement.sh) | Run the diagnostic after the last Stage 2 selection. Resume checks the effective model, CAMB settings, point bank and saved outputs before reusing a result. A missing or stale record triggers this step again. Publication verifies the same record before copying files. |
 | [redshift.py](redshift.py) | Histogram and Akima (a local cubic interpolation that limits overshoot) redshift reconstructions on matched survey inputs. |
 | [redshift_cache.py](redshift_cache.py) | Changing redshift tables and checking a restored native state. |
 | [redshift_study.py](redshift_study.py) | Producing and comparing saved redshift study results. |
@@ -443,6 +445,9 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_mpi_pytest.py](tests/test_mpi_pytest.py) | MPI job boundaries without constructing cosmological models. |
 | [test_native_mpi.py](tests/test_native_mpi.py) | Native integration trials assigned across MPI ranks. |
 | [test_native_output.py](tests/test_native_output.py) | The focused native selection summary from selected score arrays. |
+| [test_nonlimber_joint.py](tests/test_nonlimber_joint.py) | Joint settings, boundary points and split scores without a model. |
+| [test_joint_inputs.py](tests/test_joint_inputs.py) | Reject incomplete or mismatched joint records before publication. |
+| [test_joint_sequence.py](tests/test_joint_sequence.py) | Check that the final settings reach the joint step before Stage 4. |
 | [test_point_distribution.py](tests/test_point_distribution.py) | Order, completeness and setup ownership in the MPI accuracy checks. |
 | [test_projection_exports.py](tests/test_projection_exports.py) | The integration imports used by existing survey test scripts. |
 | [test_stage7_output.py](tests/test_stage7_output.py) | The terminal view that summarizes advisory EMUL2 versus CAMB comparisons. |
