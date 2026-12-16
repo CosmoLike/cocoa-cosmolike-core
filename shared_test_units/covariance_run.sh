@@ -90,6 +90,10 @@
       # Keep the whole OpenMP team on one socket for both Stage 2 launches.
       LAUNCHER+=( --bind-to core --report-bindings )
       LAUNCHER+=( --rank-by slot --map-by "ppr:1:package:pe=${2:?}" )
+    elif [ "${COVARIANCE_DERIVATIVE_PACKAGES:-}" = 2 ] && [ "${STAGE}" -lt 2 ]; then
+      # Match the derivative placement in the worker preflight.
+      LAUNCHER+=( --bind-to core --report-bindings )
+      LAUNCHER+=( --rank-by slot --map-by "ppr:$(($1 / 2)):package:pe=${2:?}" )
     elif [ "${STAGE}" = 2 ] && [ -n "${COVARIANCE_PROFILES:-}" ]; then
       LAUNCHER+=( --bind-to core --report-bindings )
       LAUNCHER+=( --rank-by slot --map-by "slot:pe=${2:?}" )
@@ -236,6 +240,10 @@
     if [ "${RANKS}" -lt 1 ] || [ "${THREADS}" -lt 1 ] || \
         [ "${STOP_STAGE}" -gt 3 ]; then
       covariance_error 'RANKS and THREADS must be positive; LAST_STAGE is 0..3'
+      return 1
+    fi
+    if [ "${COVARIANCE_DERIVATIVE_PACKAGES:-}" = 2 ] && [ "$((RANKS % 2))" != 0 ]; then
+      covariance_error 'Two derivative packages require an even number of ranks.'
       return 1
     fi
     while [ "$#" -gt 0 ]; do
