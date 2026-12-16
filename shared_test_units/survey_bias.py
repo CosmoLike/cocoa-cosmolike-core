@@ -426,15 +426,27 @@ def run_case(
         "scores": scores,
     }
     (folder / "results.json").write_text(json.dumps(record, indent=2) + "\n")
+    report_comparisons(label=label, scores=scores)
+
+
+def report_comparisons(
+    label,  # probe name in the log
+    scores,  # 25 focused and 25 broad distances for each comparison
+):
+    """Count focused checks before rounding the maxima for display."""
     failures = []
+    checked = 0
     for name, values in scores.items():
-        print(f"{label} {name}: focused max {max(values[:POINT_COUNT]):.4g}; "
-              f"broad max {max(values[POINT_COUNT:]):.4g}", flush=True)
+        print(f"{label} {name}: focused max {max(values[:POINT_COUNT])}; "
+              f"broad max {max(values[POINT_COUNT:])}", flush=True)
         if name == "svd2_production_caps_vs_svd2_matched":
             continue
+        checked += len(values[:POINT_COUNT])
         for index, value in enumerate(values[:POINT_COUNT]):
             if value >= FOCUSED_LIMIT or not np.isfinite(value):
                 failures.append((name, index, value))
+    print(f"Focused comparisons (Δχ² < {FOCUSED_LIMIT:g})    {checked} checked, "
+          f"{checked - len(failures)} passed, {len(failures)} failed", flush=True)
     if failures:
         details = ", ".join(
             f"{name} point {index}: {value:.4g}"

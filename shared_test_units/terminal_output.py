@@ -10,9 +10,13 @@ to what the commands printed, with no second computation.
 """
 
 import ast
+import json
+import math
 import os
 import re
 import sys
+
+from .readme_format import dchi2_text
 
 
 TITLES = {
@@ -30,6 +34,15 @@ TITLES = {
     "baseline_yamls": "Baseline YAMLs",
     "unit_tests": "Unit tests",
     "survey_inputs": "Check joint cosmology and survey priors",
+    "benchmark_prepare": "Prepare the selected numerical settings for the benchmarks",
+    "thread_checks_ordinary": "Check caches and OpenMP consistency",
+    "thread_checks_w0wa": "Check w₀wₐ caches and OpenMP consistency",
+    "block_checks_ordinary": "Check each observable’s integration control",
+    "block_checks_w0wa": "Check each w₀wₐ observable’s integration control",
+    "paired_times_ordinary": "Measure paired CAMB and CosmoLike times",
+    "paired_times_w0wa": "Measure paired w₀wₐ CAMB and CosmoLike times",
+    "w0wa_native_post": "Select CosmoLike settings for w₀wₐ postprocessing",
+    "nmodels_prepare": "Prepare the 75 model predictions",
     "survey_draws": "Draw points inside the Fisher region and across the prior",
     "survey_costs": "Compare numerical costs at the largest broad-prior error",
     "paired_summary": "Compare MCMC and postprocessing at the same broad points",
@@ -503,7 +516,7 @@ def _diagnostic(line):
         return display_paths(line)
     if re.search(r"abort|segmentation fault|signal \d+|killed|terminated", line, re.I):
         return display_paths(line)
-    if re.search(r"warning|error|failed|fatal|exception|unavailable|^FAIL\b", line, re.I):
+    if re.search(r"warning|error|failed|fatal|critical|exception|unavailable|^FAIL\b", line, re.I):
         return display_paths(line)
     return None
 
@@ -950,6 +963,7 @@ def _terminal_lines(lines):
     notice = False
     for line in lines:
         cleaned = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        cleaned = cleaned.replace("\x00", "")
         if cleaned != line and not cleaned.strip():
             continue
         line = cleaned
@@ -971,9 +985,301 @@ def _terminal_lines(lines):
             )):
                 continue
             notice = False
-        if re.match(r"^\[\d{4}-\d{2}-\d{2} [^]]+\] \[(?:\x1b\[[;\d]+m)?(?:info|debug)", line):
+        # Ranks sometimes splice two native timestamps together. Drop only
+        # an intact routine GGL notice when the prefix has been split.
+        if re.fullmatch(
+            r"[\d\[. :\-]+\] \[info\] init_ntomo_powerspectra: "
+            r"GGL pair L\d+-S\d+ is excluded", line.strip(),
+        ):
             continue
+        if re.match(r"^\[\d{4}-\d{2}-\d{2} [^]]+\] \[(?:info|debug)\]", line):
+            if not re.search(r"warning|error|critical|fatal|failed|exception|killed", line, re.I):
+                continue
         yield line
+
+
+def _survey_case(case):
+    """Use the survey's probe and intrinsic-alignment labels in headings."""
+    names = {
+        "shear": "Cosmic shear",
+        "2x2pt": "2×2pt",
+        "3x2pt": "3×2pt",
+        "6x2pt": "6×2pt",
+        "4x2pt_N": "4×2pt+N",
+        "6x2pt_N": "6×2pt+N",
+    }
+    model = ""
+    if case.startswith("w0wa_"):
+        model = "w₀wₐ "
+        case = case.removeprefix("w0wa_")
+    suffix = ""
+    for ending in ("_tatt", "_nla"):
+        if case.endswith(ending):
+            suffix = " with " + ending[1:].upper()
+            case = case.removesuffix(ending)
+    return model + names.get(case, case) + suffix
+
+
+def _step_title(name):
+    """Resolve fixed titles first, then the steps repeated for several probes."""
+    if name in TITLES:
+        return TITLES[name]
+    for prefix, action in (
+        ("fisher_prepare_", "Prepare the ΛCDM Fisher inputs"),
+        ("fisher_summary_lcdm_", "ΛCDM Fisher forecast"),
+        ("bias_check_", "Check the quadratic galaxy bias inputs"),
+        ("bias_compare_", "Compare FKEM and SVD with quadratic galaxy bias"),
+        ("projections_", "Check integration and projection accuracy"),
+        ("accuracy_", "Compare numerical settings with the finer reference"),
+        ("nmodels_prepare_", "Prepare the 75 model predictions"),
+        ("nmodels_", "Compare all 75 model predictions with their references"),
+        ("fom_", "Check Fisher convergence"),
+    ):
+        if name.startswith(prefix) and not name.startswith("nmodels_frozen"):
+            return _survey_case(name[len(prefix):]) + " — " + action
+    return name.replace("_", " ").capitalize()
+
+
+def _show_survey_inputs(lines):
+    """Display the actual point counts once for each survey configuration."""
+    samples = []
+    for raw in lines:
+        line = raw.strip()
+        sample = re.fullmatch(
+            r"(\w+)\s+(\d+) focused and (\d+) broad points\s+blocks (.+)", line,
+        )
+        if sample:
+            samples.append([_survey_case(sample[1]), sample[2], sample[3], sample[4], "—"])
+        elif samples and line.startswith("Proposal uses ") and line.endswith("with this example's priors."):
+            source = re.search(r"survey_fisher/(\w+)/reference", line)
+            if source:
+                samples[-1][-1] = _survey_case(source[1])
+            elif "fisher_reference/w0wa " in line:
+                samples[-1][-1] = "w₀wₐ"
+            else:
+                samples[-1][-1] = "shared"
+        elif line:
+            print("\t" + highlight_counts(display_paths(line)))
+    if samples:
+        print("\tDraws use each example’s priors.")
+        print(f"\t{'Probe':<26}{'Focused':>8}{'Broad':>8}   {'Observables':<28}   Fisher proposal")
+        for label, focused, broad, blocks, source in samples:
+            print(f"\t{label:<26}{focused:>8}{broad:>8}   {blocks:<28}   {source}")
+
+
+def _bias_inputs(lines):
+    """Keep the JSON in the step log and summarize only the checked controls."""
+    payload = []
+    complete = False
+    seen = set()
+    for raw in lines:
+        line = raw.strip()
+        if not complete and (payload or line.startswith("{")):
+            payload.append(raw.rstrip("\n"))
+            complete = raw.rstrip() == "}" or (len(payload) == 1 and line.endswith("}"))
+        if not line.startswith(('"', "Traceback ")):
+            _show_diagnostic(line=line, seen=seen)
+
+    try:
+        report = json.loads("\n".join(payload))
+        modes = report["modes"]
+        bins = len(report["quadratic_names"])
+        lo, hi = report["quadratic_prior"]
+        methods = []
+        for key in modes:
+            if key.endswith(("_radial", "_production_caps")):
+                continue
+            methods.append(key.removesuffix("_matched").upper())
+        gg = report["matched_gg_cap"]
+        gs = report["matched_gs_cap"]
+        start = report["radial_base"]
+        end = report["radial_refined"]
+        summary = [
+            f"\tEach point adds {bins} independent b₂ draws from a uniform prior on [{lo:g}, {hi:g}].",
+            "\tThe Fisher region applies to the original survey coordinates only.",
+            f"\t{len(modes)} configurations   {', '.join(methods)}",
+            f"\tMatched ℓ_max   gg {gg}   gs {gs}   Radial boost {start:g} → {end:g}",
+        ]
+        if "svd2_production_caps" in modes:
+            native = modes["svd2_production_caps"]["native"]
+            summary.append(f"\tSVD2 production ℓ_max   gg {native['nonlimber_lowrank_lmax']}"
+                           f"   gs {native['lmax_nonlimber']}")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        print(highlight("\tWARNING  Incomplete bias input report. See the step log.", "33"))
+        return
+    for line in summary:
+        print(line)
+
+
+def _distance_text(value):
+    """Use the README notation for maxima while retaining nonfinite diagnostics."""
+    try:
+        number = float(value)
+        if math.isfinite(number):
+            return dchi2_text(number)
+    except (ValueError, ArithmeticError):
+        pass
+    return value
+
+
+def _bias_pair(key):
+    """Spell out changes of engine, cap or radial sampling."""
+    if key == "svd2_production_caps_vs_svd2_matched":
+        return "SVD2 production vs matched caps"
+    left, _, right = key.partition("_vs_")
+    if right == left + "_radial":
+        return left.upper() + " radial refinement"
+    left = left.removesuffix("_matched")
+    return left.upper() + " vs " + right.upper()
+
+
+def _survey_messages(lines):
+    """Omit MPI shutdown boilerplate and retain each distinct cause."""
+    interrupted = False
+    traceback = False
+    cause = False
+    seen = set()
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("Traceback "):
+            traceback = True
+            interrupted = True
+            continue
+        if traceback and raw.startswith(("  ", "\t")):
+            if not _diagnostic(line) or line.startswith(("File ", "raise ")):
+                continue
+        if line.startswith(("MPI_ABORT was invoked", "[exception handler] --",
+                            "prterun has exited due to process rank")):
+            if not re.search(r"signal \d+|killed", line, re.I):
+                interrupted = True
+                continue
+        if line.startswith(("Errorcode:", "NOTE: invoking MPI_ABORT",
+                            "You may or may not see", '"abort". This may have caused',
+                            "terminated by signals sent by prterun", "exactly when Open MPI",
+                            "Proc: [[", "MPI work for ")):
+            continue
+        if not line or line.startswith("----"):
+            continue
+        if re.search(r"Error:|Exception:|\bFAIL\b|failed:|critical|fatal|\bkilled\b|signal \d+", line, re.I):
+            cause = True
+            if line in seen:
+                continue
+            seen.add(line)
+        if traceback and re.match(r"^[\w.]+(?::|$)", line):
+            if not _diagnostic(line):
+                yield "FAIL  " + line
+                cause = True
+                continue
+        yield raw
+    if interrupted and not cause:
+        yield "FAIL  Calculation interrupted. See the step log."
+
+
+def _projection_report(lines):
+    """Show which reference pair or candidate failed and keep the saved row IDs."""
+    from .survey_refinement import COUNT, LIMIT
+
+    seen = set()
+    failed = False
+    for raw in _survey_messages(lines):
+        line = raw.strip()
+        problem = re.fullmatch(r"FAIL\s+(\w+)\s+(\w+) at rows (\[[\d, ]+\])", line)
+        if problem:
+            key, reason, points = problem.groups()
+            if not failed:
+                print(f"\tRequired Δχ² < {LIMIT:g}. Rows 0–{COUNT - 1} are focused, "
+                      f"{COUNT}–{2 * COUNT - 1} are broad.")
+            pair = re.fullmatch(r"x(\d+)_to_x(\d+)_unstable", reason)
+            if pair:
+                reason = f"×{pair[1]} and ×{pair[2]} references disagree"
+            elif reason == "x2_fails_focused":
+                reason = "×2 fails the focused check"
+            print(highlight(f"\tFAIL  {key}   {reason} at rows {points}", "31"))
+            failed = True
+        elif failed and line.endswith("cannot certify the listed projection settings"):
+            print("\tProjection settings remain uncertified. See grid_selection.json for the scores.")
+        elif (line.startswith(("Block isolation ", "Largest Δχ² vs ordinary settings"))
+              or "max Δχ²" in line or re.search(r"\s+[-+.\de]+\s+[-+.\de]+$", line)):
+            print("\t" + line)
+        else:
+            _show_diagnostic(line=line, seen=seen)
+
+
+def _bias_comparison(lines):
+    """Report ranks and samples separately, using only the producer's verdicts.
+
+    The producer checks focused points at full precision. Broad maxima and
+    the production-cap comparison are diagnostic. The step log keeps each
+    failing point, the complete traceback and MPI's shutdown messages.
+    """
+    rows = {}
+    failures = {}
+    counts = None
+    seen = set()
+    for raw in _survey_messages(lines):
+        line = raw.strip()
+        row = re.fullmatch(
+            r"\w+ (\w+_vs_\w+): focused max (\S+); broad max (\S+)", line,
+        )
+        if row:
+            rows[row[1]] = (row[2], row[3])
+            continue
+        if line.startswith("Focused comparisons (Δχ² < "):
+            counts = line
+            continue
+        failure = re.match(r"ValueError: \w+ focused projection distances exceed (\S+): ", line)
+        if failure:
+            limit = failure[1]
+            details = line[failure.end():]
+            for item in details.split(", "):
+                point = re.fullmatch(r"(\w+_vs_\w+) point (\d+): (\S+)", item)
+                if not point:
+                    print(highlight("\tFAIL  Incomplete focused failure list. See the step log.", "31"))
+                    break
+                failures.setdefault(point[1], set()).add(int(point[2]))
+            continue
+        _show_diagnostic(line=line, seen=seen)
+
+    if counts:
+        print(highlight_counts("\t" + counts))
+    if rows:
+        print(f"\t{'Comparison':<34}{'Focused max Δχ²':>17}{'Broad max Δχ²':>17}")
+        for key, (focused, broad) in rows.items():
+            pair = _bias_pair(key)
+            print(f"\t{pair:<34}{_distance_text(focused):>17}{_distance_text(broad):>17}")
+        print("\tBroad points are diagnostic only.")
+        if "svd2_production_caps_vs_svd2_matched" in rows:
+            print("\tThe SVD2 production-cap comparison is also diagnostic.")
+    for key, indices in failures.items():
+        print(highlight(f"\tFAIL  {_bias_pair(key)}   {len(indices)} focused points "
+                        f"with Δχ² ≥ {limit} or nonfinite", "31"))
+    if failures:
+        print("\tSee the step log for the individual points.")
+
+
+def _fourier_scan(lines):
+    """Align measured maxima and retain the scan's own selection and warnings."""
+    seen = set()
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("candidate\t"):
+            print(f"\t{'ℓ_max':<16}{'Focused max Δχ²':>18}{'Broad max Δχ²':>18}")
+            continue
+        row = re.fullmatch(r"(production|cap_\d+)\t(\S+)\t(\S+)", line)
+        if row:
+            label = row[1].removeprefix("cap_").capitalize()
+            print(f"\t{label:<16}{_distance_text(row[2]):>18}{_distance_text(row[3]):>18}")
+            continue
+        check = re.fullmatch(
+            r"(\d+) vs (\d+) max full: focused (\S+), broad (\S+)", line,
+        )
+        if check:
+            print(f"\t{check[1]} vs {check[2]}   Largest Δχ²   "
+                  f"focused {_distance_text(check[3])}   broad {_distance_text(check[4])}")
+        elif line.startswith("First focused cap with all Δχ² < "):
+            print("\t" + line.replace("First focused cap", "First focused ℓ_max"))
+        elif not line.startswith(("Resolved CAMB:", "Source hashes:")):
+            _show_diagnostic(line=line, seen=seen)
 
 
 def show_step(
@@ -989,7 +1295,7 @@ def show_step(
         return
     emulator = name.startswith("emulator_") and str(stage) == "7"
     title_key = name.removesuffix("_focused") if emulator else name
-    title = TITLES.get(title_key, name.replace("_", " ").capitalize())
+    title = _step_title(title_key)
     title = title.replace("3x2pt", "3×2pt").replace("W0wa", "w0wa")
     title = title.replace("2x2pt", "2×2pt").replace("6x2pt", "6×2pt")
     title = title.replace("4x2pt n", "4×2pt+N").replace("6×2pt n", "6×2pt+N")
@@ -1006,13 +1312,20 @@ def show_step(
                                 "FAIL ", "RuntimeError:", "ImportError:", "ModuleNotFoundError:")):
                 print("\t" + line.strip(), flush=True)
         return
+    if name in ("survey_inputs", "survey_draws"):
+        _show_survey_inputs(lines)
+        return
+    if name.startswith("bias_check_"):
+        _bias_inputs(lines)
+        return
+    if name.startswith("bias_compare_"):
+        _bias_comparison(lines)
+        return
+    if name.startswith("projections_"):
+        _projection_report(lines)
+        return
     if name == "fourier_cap_scan":
-        for line in lines:
-            if line.startswith(("candidate\t", "production\t", "cap_", "4800 vs 5000",
-                                "First focused", "FAIL ", "ERROR ", "WARNING ")):
-                print("\t" + line.rstrip(), flush=True)
-            elif re.match(r"^\w*(Error|Exception):", line):
-                print(display_paths(line.rstrip()), flush=True)
+        _fourier_scan(lines)
         return
     if name in ("fiducial_pytest", "fastpt_default", "fastpt_high"):
         show_fiducial(
@@ -1028,6 +1341,8 @@ def show_step(
         show_ee2_benchmark(lines=lines)
         return
     fisher = name.startswith(("fisher_summary_", "fom_"))
+    if fisher or name.startswith("accuracy_"):
+        lines = _survey_messages(lines)
     nonlimber = name in ("nonlimber_focused", "nonlimber_scan")
     if nonlimber:
         print("      Non-Limber ℓ_max limits how far the exact calculation runs.")
@@ -1067,6 +1382,8 @@ def show_step(
         if re.fullmatch(r"\[[^]]+\] Rank \d+ bound to (package|socket)\[.+\]", line):
             continue
         if re.fullmatch(r"  rank \d+: point \d+/\d+ (?:\([\d.]+ s\)|done)", line):
+            continue
+        if line.startswith("Prepared ") and name.startswith(("fisher_prepare_", "benchmark_prepare")):
             continue
         if line.startswith(("# time: ", "baseline report: 0 setting", "MPI work for ")):
             continue

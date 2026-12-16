@@ -73,5 +73,6 @@ def test_cap_display_keeps_results_and_hides_per_rank_details(capsys):
     show_step(stage=2, name="fourier_cap_scan", ranks=6, lines=lines)
     text = capsys.readouterr().out
     assert "point 1/75" not in text and "Resolved CAMB" not in text
-    for line in lines[2:]:
-        assert line in text
+    assert "800" in text and "0.030" in text and "0.25" in text
+    assert "First focused ℓ_max with all Δχ² < 0.2\t800" in text
+    assert "RuntimeError: changed precision" in text
