@@ -462,6 +462,37 @@ neutrinos. The log-distance resolution, near boundary and multipole cutoff
 need survey-specific refinement tests; the example cutoff above is not a
 convergence certificate. SSC and cNG retain their separate approximations.
 
+<a name="svd_gg"></a>
+**Optional SVD projection for galaxy clustering.** The Gaussian covariance
+uses every galaxy auto and cross spectrum in its Wick contractions.
+`apply_svd_gg_cov` in [nonlimber_cov.c](nonlimber_cov.c) replaces these
+spectra through the inclusive covariance cutoff. Each lens bin keeps its
+own signed, linearly biased density window. For bin $`i`$ the transfer is
+
+$$
+T_i(\ell,k)=\int d\chi\,W_i(\chi)\sqrt{P_\mathrm{nl}(k,z(\chi))}\,j_\ell(k\chi),
+\qquad
+C_\ell^{ij}=\frac{2}{\pi}\int d\ln k\,k^3 T_i(\ell,k)T_j(\ell,k).
+$$
+
+This assumes perfect correlation of the matter modes at unequal times.
+The fit divides the square root of the nonlinear power by its value
+at the peak of the bin's redshift distribution. It weights 128 redshift
+samples by the square root of the normalized distribution with a small
+positive floor. The 1,024 log-spaced wavenumbers cover the FFTLog grid,
+including its guards. The fit removes the weights, projects the radial
+modes, and restores the reference amplitude. It sums the modes **before**
+forming each pair, so cross terms between different modes remain.
+
+`nonlimber_lowrank_rank` selects 1 through 16 modes. Zero keeps FKEM.
+The SVD requires a flat, massless forecast with linear galaxy bias, zero
+magnification and no RSD. The joint cluster forecast retains FKEM.
+Galaxy–shear uses FKEM even with SVD for gg. The resulting gg block is
+a Gram matrix, but this alone cannot guarantee positivity of the mixed
+field matrix. The Fourier test checks field eigenvalues with survey noise
+and the total covariance after cuts. A rank comparison measures truncation
+at fixed grids. It cannot validate the unequal-time assumption.
+
 The joint cluster forecast calls `covariance_cluster_nonlimber`
 (`nonlimber_cluster_cov.c`) instead. It inserts the selected cluster
 catalogs after the lenses as density fields with window $`q_c b_c`$ (the

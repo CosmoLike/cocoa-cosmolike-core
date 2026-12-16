@@ -86,6 +86,10 @@ def _dataset_hashes(dataset):
         "nz_source_file",
     ):
         hashes[key] = _hash(Path(ini.relativeFileName(key)))
+    if "nz_cluster_file" in ini.params:
+        # A joint mask can inherit its catalog and bin definitions through DEFAULT.
+        hashes["nz_cluster_file"] = _hash(Path(ini.relativeFileName("nz_cluster_file")))
+        hashes["resolved_dataset"] = _fingerprint(ini.params)
     return hashes
 
 
@@ -287,8 +291,10 @@ def validate_matrix(
             np.testing.assert_array_equal(matrices[name], layout[name])
         valid = np.asarray(layout["valid_indices"])
         nulls = np.setdiff1d(np.arange(n), valid)
-        if np.any(total[nulls] != 0):
-            raise ValueError("The last localized cluster-lensing rows must vanish")
+        for component in ("gaussian", "ssc", "cng", "total"):
+            if np.any(matrices[component][nulls] != 0):
+                raise ValueError(f"Nonzero {component} in a cluster-lensing null row")
+        np.testing.assert_array_equal(valid[layout["covariance_rows"]], layout["native_rows"])
         total = total[np.ix_(valid, valid)]
     if np.any(np.diag(total) <= 0):
         raise ValueError("Nonpositive total covariance variance")
@@ -724,9 +730,15 @@ def compare(
                     arrays[field] = saved[field]
         total = validate_matrix(matrices=arrays, layout=fixed["layout"])
         if profiles is not None:
-            components[name] = {}
-            for term in ("total", "gaussian", "ssc", "cng"):
-                components[name][term] = arrays[term]
+            # The joint likelihood indexes the compact matrix after removing
+            # structural Y nulls. Use those same axes for each component swap.
+            components[name] = {"total": total}
+            for term in ("gaussian", "ssc", "cng"):
+                values = arrays[term]
+                if "valid_indices" in fixed["layout"]:
+                    valid = fixed["layout"]["valid_indices"]
+                    values = values[np.ix_(valid, valid)]
+                components[name][term] = values
         metrics[name] = forecast_metrics(
             total=total,
             rows=np.array(fixed["layout"]["covariance_rows"]),
@@ -787,14 +799,16 @@ def main(
     numerical steps require a checked plan. The comparison reads saved
     arrays only. An unsupported invocation or invalid result fails the run."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("check", "derivatives", "matrices", "compare"))
+    parser.add_argument(
+        "step", choices=("check", "derivatives", "matrices", "fourier_caps", "compare"),
+    )
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--mpi", action="store_true")
     args = parser.parse_args()
     comm = None
     if args.mpi:
-        if args.step not in ("derivatives", "matrices"):
-            parser.error("--mpi is for derivatives and matrices")
+        if args.step not in ("derivatives", "matrices", "fourier_caps"):
+            parser.error("--mpi is for derivatives, matrices and fourier_caps")
         from mpi4py import MPI
 
         comm = MPI.COMM_WORLD
@@ -804,6 +818,13 @@ def main(
     if args.step == "compare":
         return compare(run=run, profiles=profiles)
     ci, survey, settings, options = _resolve(project)
+    fourier_profiles = profiles is not None and options["space"] == "fourier"
+    if fourier_profiles and not getattr(ci, "has_covariance_svd", False):
+        raise RuntimeError(
+            f"Rebuild {project.name} with the covariance SVD bindings before running the scan"
+        )
+    if args.step == "fourier_caps" and not fourier_profiles:
+        parser.error("fourier_caps needs a Fourier covariance profile suite")
     if args.step != "check" and not (run / "plan.json").is_file():
         raise ValueError("Run the settings check before the numerical steps")
     if comm is None or comm.Get_rank() == 0:
@@ -818,6 +839,13 @@ def main(
         return 0
     if comm is not None:
         comm.Barrier()
+    if args.step == "fourier_caps":
+        from .fourier_covariance_scan import run_scan
+
+        return run_scan(
+            ci=ci, survey=survey, settings=settings, profiles=profiles,
+            run=run, comm=comm, threads=options["threads"],
+        )
     if args.step == "derivatives":
         if profiles is not None and (run / "derivatives/inputs.json").is_file():
             _fixed_matrix(run)

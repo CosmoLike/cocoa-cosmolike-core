@@ -609,7 +609,10 @@ def _survey_covariance(
                     model resolved by forecast.gaussian_model; without it the
                     Gaussian spectra are zero-IA Limber; nonlimber_lmax,
                     nonlimber_nchi = non-Limber cutoff and log-distance samples,
-                    read only when gaussian nonlimber is true; bias2, bias_s2 =
+                    read only when gaussian nonlimber is true;
+                    gaussian.nonlimber_lowrank_rank=1..16 replaces gg with
+                    nonlinear SVD through that cutoff, while zero or absent
+                    keeps FKEM; bias2, bias_s2 =
                     optional per-lens-bin quadratic and tidal biases (default
                     zero); nonzero values add their one-loop terms to the
                     Gaussian spectra and the returned signal, never to SSC/cNG;
@@ -662,6 +665,18 @@ def _survey_covariance(
         raise ValueError("Fourier rows must omit xi-: retain E-E only once")
     if np.any(0 > rows) or np.any(3 < rows[:, 0]):
         raise ValueError("field IDs must be nonnegative and probe IDs in 0..3")
+
+    rank = settings.get("gaussian", {}).get("nonlimber_lowrank_rank", 0)
+    if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank <= 16:
+        raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
+    if 0 < rank:
+        model = settings["gaussian"]
+        if not model.get("nonlimber", False):
+            raise ValueError("gaussian.nonlimber_lowrank_rank requires gaussian.nonlimber=true")
+        if model.get("rsd", False) or has_oneloop_bias(settings):
+            raise ValueError("gaussian.nonlimber_lowrank_rank requires rsd=false and zero one-loop bias")
+        if 2 > settings["nonlimber_lmax"]:
+            raise ValueError("gaussian.nonlimber_lowrank_rank requires nonlimber_lmax>=2")
 
     # Stage timing. checkpoint is a closure: it reads started, stages and
     # progress from this function, stores one stage's own duration, and
@@ -803,6 +818,8 @@ def _survey_covariance(
         options = {}
         if oneloop:
             options["include_oneloop"] = True
+        if 0 < rank:
+            options["nonlimber_lowrank_rank"] = rank
         low = interface.covariance_spectra(
             ell=ell[selected],
             a_edges=np.ascontiguousarray(settings["a_edges"]),

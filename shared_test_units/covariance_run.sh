@@ -4,7 +4,7 @@
 # The staged covariance run of one project:
 #   Stage 0: worker preflight, settings check, covariance pytest.
 #   Stage 1: five-point derivatives at the Highest settings (MPI).
-#   Stage 2: the production covariance ladder (MPI).
+#   Stage 2: the production covariance ladder and optional Fourier scan (MPI).
 #   Stage 3: the Fisher and FoM comparison.
 #
 # Inputs the caller provides:
@@ -167,7 +167,8 @@
       if [ "${NAME}" = worker_preflight ] || [ "${NAME}" = matrix_preflight ]; then
         grep -E '^OpenMP checked |^skipped: no affinity API' "${LOG}" || true
       fi
-      if [ "${NAME}" = compare ] || [ "${NAME}" = settings ]; then
+      if [ "${NAME}" = compare ] || [ "${NAME}" = settings ] || \
+          [ "${NAME}" = fourier_caps ]; then
         grep -E '^  [^[:space:]]|^  +[0-9]' "${LOG}" || true
       fi
       printf '      Step completed in %s s\n' "${RESULT}"
@@ -259,7 +260,8 @@
     if [ "${MATRIX_RANKS}" -gt "${COVARIANCE_PROFILES:-4}" ]; then
       MATRIX_RANKS="${COVARIANCE_PROFILES:-4}"
     fi
-    if [ "${COVARIANCE_MATRIX_PACKAGES:-}" = 2 ] && [ "${MATRIX_RANKS}" -gt 2 ]; then
+    if { [ "${COVARIANCE_MATRIX_PACKAGES:-}" = 2 ] ||
+         [ "${COVARIANCE_FOURIER_CAPS:-}" = 1 ]; } && [ "${MATRIX_RANKS}" -gt 2 ]; then
       MATRIX_RANKS=2
     fi
     MATRIX_THREADS=$((THREADS * RANKS / MATRIX_RANKS))
@@ -340,6 +342,10 @@
     fi
     covariance_step matrices mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
       "${SCRIPT}" matrices --mpi --run "${RUN_DIR}" || FINAL_STATUS=1
+    if [ "${FINAL_STATUS}" = 0 ] && [ "${COVARIANCE_FOURIER_CAPS:-}" = 1 ]; then
+      covariance_step fourier_caps mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
+        "${SCRIPT}" fourier_caps --mpi --run "${RUN_DIR}" || FINAL_STATUS=1
+    fi
     if [ "${FINAL_STATUS}" != 0 ] || [ "${STOP_STAGE}" = 2 ]; then
       covariance_finish "${FINAL_STATUS}"
       return $?

@@ -50,7 +50,8 @@ pybind11::dict covariance_limber_spectra_cpp(
     const int nonlimber_lmax, // gg/gs correction through this ell; 0 disables
     const int nonlimber_nchi, // logarithmic radial samples, 2^n+1
     const double nonlimber_chi_min, // positive near distance in c/H0
-    const bool include_oneloop // add the one-loop b2 and bs2 terms
+    const bool include_oneloop, // add the one-loop b2 and bs2 terms
+    const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   );
 
 // GSL Gauss-Legendre rule on [-1,1]: arma::Mat [2,nquad], nodes in row 0

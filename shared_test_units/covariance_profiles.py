@@ -6,6 +6,7 @@ defaults and the likelihood's covariance file stay untouched.
 """
 
 import json
+import math
 
 import numpy as np
 
@@ -121,6 +122,136 @@ def assigned_trials(
     return schedule[rank::size]
 
 
+def _measured_endpoint(
+    native,  # resolved likelihood options after applying this case's overrides
+    camb,  # matching CAMB extra arguments
+    measured,  # data-vector diagnostic's recorded numerical controls
+    fourier,  # fixed covariance cutoffs and distance factor, or None in real space
+):
+    """Check the recorded calculation against its recipe and return the shared controls."""
+    if (camb["halofit_version"] != "mead2020" or camb["nnu"] != 3.046
+            or camb["standard_neutrino_neff"] != 3.046
+            or camb["lens_potential_accuracy"] != 1):
+        raise ValueError("Verify the CAMB nonlinear, neutrino and lensing settings")
+    if native["non_linear_emul"] != 2 or native["use_emulator"] != 0:
+        raise ValueError("The covariance comparison requires the CAMB route")
+
+    expected = dict(native)
+    expected.update(
+        AccuracyBoost=camb["AccuracyBoost"],
+        k_per_logint=camb["k_per_logint"],
+        requested_kmax=camb["kmax"],
+        effective_kmax=max(camb["kmax"], native["kmax_boltzmann"] * native["accuracyboost"]),
+    )
+    required = (
+        "accuracyboost", "integration_accuracy", "kmax_boltzmann",
+        "nonlimber_accuracyboost", "lmax_nonlimber", "AccuracyBoost",
+        "k_per_logint", "requested_kmax", "effective_kmax",
+    )
+    for key in required:
+        if key not in measured:
+            raise ValueError(f"Missing measured control {key}")
+    for key, value in measured.items():
+        if expected.get(key) != value:
+            raise ValueError(f"Measured {key}={value} differs from the input {expected.get(key)}")
+
+    return {
+        "accuracyboost": native["accuracyboost"],
+        "pk_z_refinement": native["pk_z_refinement"],
+        "lmax": native["lmax"] if fourier is None else fourier[0],
+        "lmax_nonlimber": native["lmax_nonlimber"],
+        "nonlimber_accuracyboost": native["nonlimber_accuracyboost"],
+        "kmax_boltzmann": native["kmax_boltzmann"],
+        "AccuracyBoost": camb["AccuracyBoost"],
+        "k_per_logint": camb["k_per_logint"],
+        "kmax": camb["kmax"],
+    }
+
+
+def measured_profiles(
+    project,  # survey root, with its own tests/ and covariance/ folders
+    example,  # index of the matching MCMC YAML
+    likelihood,  # expected likelihood class, without the survey prefix
+    dataset,  # measurement descriptor of that likelihood
+    post_case,  # tested native selection combined with raised controls
+    pk_z_refinement,  # additional refinement of the native power redshift grid
+    fourier,  # (ell_max, inclusive non-Limber cutoff, distance factor) or None
+):
+    """Read the survey's MCMC baseline and its combined accuracy measurement.
+
+    Verify the recorded inputs for each endpoint. Reuse the same transfer
+    range and table controls without importing the likelihood's individual
+    quadrature rules. One shared positive rule covers all Gaussian pairs.
+    Fourier band edges and the covariance's all-pairs correction range stay
+    fixed even when the likelihood uses separate projection methods.
+
+    Return the five controls in reporting order. A stale or mismatched
+    measurement stops the run before any derivatives are evaluated.
+    """
+    from cobaya.input import update_info
+    from cobaya.yaml import yaml_load_file
+    from .baseline_yamls import yaml_path
+
+    source = yaml_path(
+        tests_dir=project / "tests",
+        relative=f"mcmc/EXAMPLE_MCMC{example}.yaml",
+    )
+    info = update_info(yaml_load_file(source))
+    name, = info["likelihood"]
+    record = project / "tests/data_vector/figures/accuracy_diagnostic/diagnostic.json"
+    diagnostic = json.loads(record.read_text())
+    if name != f"{project.name}.{likelihood}" or diagnostic["likelihood"] != name:
+        raise ValueError(f"Check the likelihood in {source} and {record}")
+    if diagnostic["native_scan_choice"]["high_controls_case_name"] != post_case:
+        raise ValueError(f"The combined accuracy case changed in {record}")
+
+    native = info["likelihood"][name]
+    camb = info["theory"]["camb"]["extra_args"]
+    recorded = diagnostic["ordinary_configuration"]["likelihood"][name]
+    for config in (native, recorded):
+        if config["data_file"] != dataset or config["pk_z_refinement"] != pk_z_refinement:
+            raise ValueError(f"Check the dataset and power grid for {name}")
+
+    start = _measured_endpoint(
+        native=native, camb=camb, fourier=fourier,
+        measured=diagnostic["results"]["ordinary"]["actual_controls"],
+    )
+    changes = diagnostic["case_overrides"][post_case]
+    end = _measured_endpoint(
+        native=dict(native, **changes["likelihood"]),
+        camb=dict(camb, **changes["camb"]),
+        fourier=fourier,
+        measured=diagnostic["results"][post_case]["actual_controls"],
+    )
+
+    middle = {}
+    for key in start:
+        middle[key] = (start[key] + end[key]) / 2
+    # The core table multiplier and multipole cutoffs take whole numbers.
+    for key in ("accuracyboost", "lmax", "lmax_nonlimber", "k_per_logint"):
+        middle[key] = math.ceil(middle[key])
+    middle["pk_z_refinement"] = pk_z_refinement
+
+    result = {"mcmc": start, "midpoint": middle, "postprocessing": end}
+    for level, row in enumerate(result.values(), start=1):
+        row["integration_accuracy_limber"] = level
+        requested = row["kmax_boltzmann"] * row["accuracyboost"]
+        row["effective_kmax"] = max(row["kmax"], requested)
+        if fourier is None:
+            factor = row["accuracyboost"] * row["nonlimber_accuracyboost"]
+            radial = 1
+            while radial < factor:
+                radial *= 2
+            row["radial_boost"] = radial
+        else:
+            row["nonlimber_lmax"] = fourier[1]
+            row["radial_boost"] = fourier[2]
+
+    result["halo_128"] = dict(end, integration_accuracy_halo=1)
+    result["halo_256"] = dict(end, integration_accuracy_halo=2)
+    return result
+
+
 def _anchored_grid(
     original,  # production multipoles, including both ends
     cutoff,  # final signal cutoff in this profile
@@ -161,12 +292,17 @@ def resolve(
     parameters = dict(original["accuracy_parameters"])
     if "integration_accuracy_halo" in profile:
         parameters["integration_accuracy_halo"] = profile["integration_accuracy_halo"]
+    if "nonlimber_lmax" in profile:
+        if (profile["nonlimber_lmax"] != original["nonlimber_lmax"]
+                or profile["lmax"] != original["ell_max"]
+                or profile["radial_boost"] != parameters["nonlimber_accuracyboost"]):
+            raise ValueError("The Fourier covariance grid differs from the declared survey grid")
     parameters.update(
         integration_accuracy_limber=profile["integration_accuracy_limber"],
         core_accuracyboost=profile["accuracyboost"],
         nonlimber_accuracyboost=profile["radial_boost"],
         ell_max=profile["lmax"],
-        nonlimber_lmax=profile["lmax_nonlimber"] - 1,
+        nonlimber_lmax=profile.get("nonlimber_lmax", profile["lmax_nonlimber"] - 1),
     )
     trial = dict(original)
     trial.update(covariance_accuracy(accuracy_boost=1, **parameters))
@@ -184,6 +320,8 @@ def resolve(
         kmax=profile["effective_kmax"],
         lens_potential_accuracy=1.0,
     )
+    if "pk_z_refinement" in profile:
+        cosmology["pk_z_refinement"] = profile["pk_z_refinement"]
     trial["cosmology"] = cosmology
     return trial
 

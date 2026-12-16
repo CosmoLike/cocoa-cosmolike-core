@@ -79,6 +79,8 @@ namespace cosmolike_interface {
 // (oneloop_bias_spectra_cov). nonlimber_lmax > 0 adds the
 // exact-minus-matched separable linear spectra to every row containing a
 // lens field, at integer ell in [2,nonlimber_lmax] (apply_nonlimber_cov).
+// A positive nonlimber_lowrank_rank then replaces gg with the nonlinear
+// SVD projection while gs keeps FKEM.
 // The fields are the lens samples followed by the source samples.
 //
 // RETURNED DICT
@@ -114,7 +116,8 @@ py::dict covariance_limber_spectra_cpp(
     const int nonlimber_lmax, // gg/gs correction through this ell; 0 disables
     const int nonlimber_nchi, // logarithmic radial samples, 2^n+1
     const double nonlimber_chi_min, // positive near distance in c/H0
-    const bool include_oneloop // add the one-loop b2 and bs2 terms
+    const bool include_oneloop, // add the one-loop b2 and bs2 terms
+    const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   )
 {
   // Check the inputs before any allocation or C call. Both routes stop
@@ -254,6 +257,27 @@ py::dict covariance_limber_spectra_cpp(
     exit(1);
   }
 
+  if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
+    critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (nonlimber_lowrank_rank > 0) {
+    if (linear || nonlimber_lmax == 0 || include_oneloop || include_rsd) {
+      critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
+        "include_oneloop=false and include_rsd=false",
+        "covariance_limber_spectra_cpp");
+      exit(1);
+    }
+    for (int lens=0; lens<redshift.clustering_nbin; lens++) {
+      if (nuisance.gb[4][lens] != 0.0) {
+        critical("{}: SVD gg requires zero lens magnification bias",
+          "covariance_limber_spectra_cpp");
+        exit(1);
+      }
+    }
+  }
+
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
   const int nfield = redshift.clustering_nbin+redshift.shear_nbin;
@@ -308,6 +332,11 @@ py::dict covariance_limber_spectra_cpp(
         include_rsd ? 1 : 0,
         nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
         nell, ell.memptr(), triangular);
+    if (nonlimber_lowrank_rank > 0) {
+      apply_svd_gg_cov(radial.get(), a_edges(0), nwindow,
+          nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
+          nonlimber_lowrank_rank, nell, ell.memptr(), triangular);
+    }
   }
 
   // --- 3. EXPAND THE FIELD-PAIR TRIANGLE FOR PYTHON ---

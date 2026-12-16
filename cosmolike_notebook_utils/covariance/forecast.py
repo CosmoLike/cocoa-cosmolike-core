@@ -49,12 +49,17 @@ def gaussian_model(
                    bin: a scalar applies to all bins; an array needs one value
                    per bin. The core supplies the standard growth dependence. No
                    redshift power law is inferred from a two-element list.
+                   nonlimber_lowrank_rank=1..16 selects nonlinear SVD for
+                   galaxy-galaxy pairs through nonlimber_lmax; zero or an
+                   absent key keeps FKEM. This requires nonlimber=true,
+                   rsd=false, zero one-loop bias and zero magnification.
                    SSC/cNG retain zero IA and Limber.
         nsource  = number of source bins.
     Returns:
         A new mapping with nonlimber, rsd, ia and explicit per-bin
-        amplitude lists A1, A2 and B_TA. The supplied mapping is not
-        modified.
+        amplitude lists A1, A2 and B_TA. It includes
+        nonlimber_lowrank_rank only when supplied. The supplied mapping
+        is not modified.
     Raises:
         ValueError for an unknown key, a non-boolean nonlimber or rsd,
         another IA model, nonfinite amplitudes or a wrong amplitude
@@ -73,15 +78,16 @@ def gaussian_model(
     raises a KeyError whose message names the missing entry and the
     accepted values.
     """
-    # --- 1. THE SUPPLIED MAPPING: ONLY THE SIX KNOWN KEYS ---
+    # --- 1. THE SUPPLIED MAPPING: ONLY THE KNOWN KEYS ---
 
     # dict(gaussian) copies the caller's mapping, so nothing below writes
     # into it; gaussian=None selects every default. set(choices)-allowed is
-    # the set of supplied keys outside the six allowed ones, so a misspelled
+    # the set of supplied keys outside the allowed ones, so a misspelled
     # key such as nonLimber or a1 raises instead of being ignored.
     choices = {} if gaussian is None else dict(gaussian)
     allowed = {
         "nonlimber",
+        "nonlimber_lowrank_rank",
         "rsd",
         "ia",
         "A1",
@@ -112,6 +118,15 @@ def gaussian_model(
     ):
         raise ValueError("gaussian.ia must be none, NLA or TATT")
 
+    if "nonlimber_lowrank_rank" in choices:
+        rank = choices["nonlimber_lowrank_rank"]
+        if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank <= 16:
+            raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
+        if 0 < rank and not nonlimber:
+            raise ValueError("gaussian.nonlimber_lowrank_rank requires gaussian.nonlimber=true")
+        if 0 < rank and rsd:
+            raise ValueError("gaussian.nonlimber_lowrank_rank requires gaussian.rsd=false")
+
     # --- 3. IA AMPLITUDES: ONE FINITE CONSTANT PER SOURCE BIN ---
 
     # The loop adds A1, A2 and B_TA as plain lists of nsource floats, zeros
@@ -121,6 +136,8 @@ def gaussian_model(
         "rsd": rsd,
         "ia": model,
     }
+    if "nonlimber_lowrank_rank" in choices:
+        result["nonlimber_lowrank_rank"] = rank
     for name in (
         "A1",
         "A2",

@@ -18,6 +18,8 @@ import sys
 TITLES = {
     "worker_preflight": "Check OpenMP placement in MPI ranks and workers",
     "survey_preflight": "Check OpenMP placement for survey accuracy",
+    "fourier_cap_preflight": "Check OpenMP placement for the Fourier scan",
+    "fourier_cap_scan": "Compare Fourier predictions with the ℓ = 5000 reference",
     "emulator_shear": "Cosmic shear — EMUL2 vs CAMB",
     "emulator_3x2pt": "3×2pt — EMUL2 vs CAMB",
     "emulator_6x2pt": "6×2pt — EMUL2 vs CAMB",
@@ -996,13 +998,21 @@ def show_step(
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
-    if name in ("worker_preflight", "survey_preflight"):
+    if name in ("worker_preflight", "survey_preflight", "fourier_cap_preflight"):
         for line in lines:
-            if name == "survey_preflight" and line.startswith("OpenMP libraries"):
+            if name != "worker_preflight" and line.startswith("OpenMP libraries"):
                 continue
             if line.startswith(("OpenMP checked ", "OpenMP libraries", "skipped: no affinity API",
                                 "FAIL ", "RuntimeError:", "ImportError:", "ModuleNotFoundError:")):
                 print("\t" + line.strip(), flush=True)
+        return
+    if name == "fourier_cap_scan":
+        for line in lines:
+            if line.startswith(("candidate\t", "production\t", "cap_", "4800 vs 5000",
+                                "First focused", "FAIL ", "ERROR ", "WARNING ")):
+                print("\t" + line.rstrip(), flush=True)
+            elif re.match(r"^\w*(Error|Exception):", line):
+                print(display_paths(line.rstrip()), flush=True)
         return
     if name in ("fiducial_pytest", "fastpt_default", "fastpt_high"):
         show_fiducial(

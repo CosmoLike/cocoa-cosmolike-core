@@ -54,6 +54,23 @@ def test_profile_grids():
     assert "explicit_accuracy" not in base["cosmology"]
 
 
+def test_fixed_band_grid_and_redshift_refinement():
+    """A separate clustering cutoff cannot truncate the covariance bands."""
+    base, specifications = _inputs()
+    case = dict(
+        specifications["mcmc"],
+        lmax=base["ell_max"],
+        nonlimber_lmax=base["nonlimber_lmax"],
+        pk_z_refinement=2,
+    )
+    trial = profiles.resolve(original=base, profile=case)
+    assert trial["nonlimber_lmax"] == base["nonlimber_lmax"]
+    assert trial["cosmology"]["pk_z_refinement"] == 2
+    assert "pk_z_refinement" not in base["cosmology"]
+    with pytest.raises(ValueError, match="Fourier covariance grid"):
+        profiles.resolve(original=base, profile=dict(case, nonlimber_lmax=50))
+
+
 def test_same_path_changed_mask(tmp_path):
     """An in-place change to a scale cut invalidates the old derivative plan."""
     dataset = tmp_path / "survey.dataset"
@@ -200,6 +217,60 @@ def test_halo_report_and_placement(tmp_path):
             assert noise["swaps"][f"{term}_from_{name}"]["status"] == "valid"
     assert len((tmp_path / "convergence.tsv").read_text().splitlines()) == 6
     assert "halo_128 to halo_256" in (tmp_path / "convergence.md").read_text()
+
+
+def test_joint_null_bins_preserve_fisher_and_paired_noise(tmp_path):
+    """Insert a null bin before a count and verify every observable after it."""
+    specs = _archives(tmp_path, include_halo=True)
+    report = tmp_path / "convergence.json"
+    inputs = tmp_path / "derivatives/inputs.json"
+    record = json.loads(inputs.read_text())
+    layout = record["layout"]
+    layout["covariance_rows"] = list(range(4))
+    driver._save(inputs, record)
+    assert driver.compare(run=tmp_path, profiles=specs) == 0
+    expected = json.loads(report.read_text())
+
+    # Counts sit inside the full joint vector. The second row here
+    # represents the exact zero at the end of a localized lensing block.
+    valid = [0, 2, 3, 4]
+    layout.update(
+        size=5, valid_indices=valid, native_rows=valid,
+        two_point_positions=[0, 1, 3, 4], count_positions=[2],
+    )
+    archive = tmp_path / "derivatives/fisher.npz"
+    with np.load(archive, allow_pickle=False) as saved:
+        jacobian = dict(saved)
+    jacobian["rows"] = valid
+    np.savez(archive, **jacobian)
+    record["sha256"] = driver._hash(archive)
+    driver._save(inputs, record)
+    for name in specs:
+        path = tmp_path / "matrices" / (name + ".npz")
+        with np.load(path, allow_pickle=False) as saved:
+            data = dict(saved)
+        for key in ("total", "gaussian", "ssc", "cng"):
+            full = np.zeros((5, 5))
+            full[np.ix_(valid, valid)] = data[key]
+            data[key] = full
+        for key in ("valid_indices", "two_point_positions", "count_positions"):
+            data[key] = layout[key]
+        np.savez(path, **data)
+        receipt = path.with_suffix(".json")
+        metadata = json.loads(receipt.read_text())
+        metadata.update(sha256=driver._hash(path), derivatives=record["sha256"])
+        driver._save(receipt, metadata)
+
+    assert driver.compare(run=tmp_path, profiles=specs) == 0
+    actual = json.loads(report.read_text())
+    assert actual["metrics"] == expected["metrics"]
+    assert actual["diagnostics"] == expected["diagnostics"]
+
+    # A cancellation between components must not hide a nonzero null row.
+    data["ssc"][1, 1] = 1
+    data["cng"][1, 1] = -1
+    with pytest.raises(ValueError, match="null"):
+        driver.validate_matrix(matrices=data, layout=layout)
 
 
 def test_reject_changed_gaussian_with_consistent_receipt(tmp_path):

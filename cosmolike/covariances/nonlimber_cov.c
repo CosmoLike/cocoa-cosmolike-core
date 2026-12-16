@@ -1,5 +1,7 @@
 #include <math.h>
 #include <stdlib.h>
+#include <gsl/gsl_linalg.h>
+#include <gsl/gsl_errno.h>
 
 #include "nonlimber_cov.h"
 #include "fftlog_cov.h"
@@ -8,6 +10,7 @@
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/radial_weights.h"
 #include "cosmolike/structs.h"
+#include "cosmolike/redshift_spline.h"
 #include "log.c/src/log.h"
 #include "simde/x86/sse2.h"
 #include "simde/x86/fma.h"
@@ -596,4 +599,317 @@ void apply_nonlimber_cov(
     }
   }
   free(correction);
+}
+
+
+// ---------------------------------------------------------------------------
+// Nonlinear density projection for a Gaussian covariance
+// ---------------------------------------------------------------------------
+// The galaxy window already carries the signed linear bias b_i(z).
+// Approximate the unequal-time power by sqrt(P(k,z) P(k,z')). For each
+// lens bin, fit the square root of nonlinear matter power in the form
+//
+//   sqrt(P(k,z)) = sqrt(P(k,z_i)) sum_r K_ir(k) Z_ir(z).
+//
+// z_i is a fixed pivot inside the bin. Factoring out its spectrum keeps
+// the high-amplitude part of P from dominating the fit. The remaining
+// matrix has one column per redshift, weighted by sqrt(n_i/max n_i).
+// The weights divide back out of Z. They never replace the physical
+// density in the projection. With scale-independent growth this ratio
+// separates exactly at rank one.
+//
+// The baseline FKEM correction stays in every galaxy-shear spectrum.
+// All galaxy pairs, including unobserved cross-bin pairs, get the same
+// low-rank treatment. This is a model for unequal times. Increasing the
+// rank tests the numerical factorization, not the geometric-mean model.
+// ---------------------------------------------------------------------------
+enum { SVD_NZ_COV = 128, SVD_NK_COV = 1024 };
+
+// Linear interpolation on a unit-spaced grid, including the endpoints.
+// Tiny tails outside the fitted redshift interval use the endpoint ratio.
+static inline double svd_sample_cov(
+    const double* table, // n values in increasing grid order
+    const int n,         // number of samples
+    const double x       // coordinate in grid intervals
+  )
+{
+  if (x <= 0.0) {
+    return table[0];
+  }
+  if (x >= n-1) {
+    return table[n-1];
+  }
+  const int i = (int) x;
+  return table[i]+(x-i)*(table[i+1]-table[i]);
+}
+
+
+// Fit one bin. Each caller owns its GSL work arrays. The output rows
+// begin at this lens's first retained mode, indexed locally from zero.
+static int svd_lens_cov(
+    const struct radial_cov* grid, // log-distance snapshot
+    const int lens,                // galaxy field index
+    const int rank,                // retained singular modes
+    const double* k,               // [SVD_NK_COV] in H0/c
+    const double chi_min,          // first distance in c/H0
+    const double step,             // spacing in ln chi
+    double* pivot,                 // output scale factor at peak n(z)
+    double** factors,              // [rank][SVD_NK_COV] output K
+    double** inputs                // [rank][nchi] FFTLog inputs
+  )
+{
+  // Measure support on the exact integration grid. The floor avoids
+  // dividing by zero between disconnected pieces of the selection.
+  const int n = grid->nnode;
+  const double* a = grid->geometry[0];
+  const double* window = grid->window[0][lens];
+  double maximum = 0.0;
+  int peak = 0;
+  for (int i=0; i<n; i++) {
+    const double value = nz_lens_photoz(1.0/a[i]-1.0, lens);
+    if (value > maximum) {
+      maximum = value;
+      peak = i;
+    }
+  }
+  if (!(maximum > 0.0)) {
+    return GSL_EDOM;
+  }
+  const double floor_n = maximum*1.e-10;
+  int first = 0;
+  int last = n-1;
+  while (first < peak && nz_lens_photoz(1.0/a[first]-1.0, lens) < floor_n) {
+    first++;
+  }
+  while (last > peak && nz_lens_photoz(1.0/a[last]-1.0, lens) < floor_n) {
+    last--;
+  }
+  if (first >= last) {
+    return GSL_EDOM;
+  }
+
+  const double zmin = 1.0/a[first]-1.0;
+  const double dz = (1.0/a[last]-1.0/a[first])/(SVD_NZ_COV-1);
+  *pivot = a[peak];
+  double reference[SVD_NK_COV];
+  double weight[SVD_NZ_COV];
+  Pdelta_at_a(*pivot, k, SVD_NK_COV, reference);
+  for (int j=0; j<SVD_NK_COV; j++) {
+    if (!isfinite(reference[j]) || reference[j] <= 0.0) {
+      return GSL_EDOM;
+    }
+  }
+
+  gsl_matrix* u = gsl_matrix_alloc(SVD_NK_COV, SVD_NZ_COV);
+  gsl_matrix* v = gsl_matrix_alloc(SVD_NZ_COV, SVD_NZ_COV);
+  gsl_vector* sigma = gsl_vector_alloc(SVD_NZ_COV);
+  gsl_vector* scratch = gsl_vector_alloc(SVD_NZ_COV);
+  int status = GSL_ENOMEM;
+  if (!u || !v || !sigma || !scratch) {
+    goto release;
+  }
+
+  for (int i=0; i<SVD_NZ_COV; i++) {
+    const double z = zmin+i*dz;
+    const double density = nz_lens_photoz(z, lens);
+    weight[i] = sqrt(fmax(density, 0.0)/maximum+1.e-10);
+    double power[SVD_NK_COV];
+    Pdelta_at_a(1.0/(1.0+z), k, SVD_NK_COV, power);
+    for (int j=0; j<SVD_NK_COV; j++) {
+      if (!isfinite(power[j]) || power[j] < 0.0) {
+        status = GSL_EDOM;
+        goto release;
+      }
+      gsl_matrix_set(u, j, i, weight[i]*sqrt(power[j]/reference[j]));
+    }
+  }
+  status = gsl_linalg_SV_decomp(u, v, sigma, scratch);
+  if (status != GSL_SUCCESS) {
+    goto release;
+  }
+  for (int r=0; r<rank; r++) {
+    double zfactor[SVD_NZ_COV];
+    for (int i=0; i<SVD_NZ_COV; i++) {
+      zfactor[i] = gsl_matrix_get(v, i, r)/weight[i];
+    }
+    for (int j=0; j<SVD_NK_COV; j++) {
+      factors[r][j] = gsl_matrix_get(u, j, r)*gsl_vector_get(sigma, r);
+    }
+    // dchi = chi dlnchi. Do not multiply by linear growth again.
+    for (int i=0; i<n; i++) {
+      const double x = (1.0/a[i]-1.0-zmin)/dz;
+      const double distance = chi_min*exp(i*step);
+      inputs[r][i] = distance*window[i]*svd_sample_cov(zfactor, SVD_NZ_COV, x);
+    }
+  }
+
+release:
+  if (scratch) {
+    gsl_vector_free(scratch);
+  }
+  if (sigma) {
+    gsl_vector_free(sigma);
+  }
+  if (v) {
+    gsl_matrix_free(v);
+  }
+  if (u) {
+    gsl_matrix_free(u);
+  }
+  return status;
+}
+
+
+// FFTLog projects each retained Z with the physical lens window. Combine
+// modes at fixed k before multiplying two fields. An outer product then
+// includes all cross-mode terms even if the bins use different bases.
+//
+//   T_i(l,k) = sqrt(P(k,z_i)) sum_r K_ir(k) int dchi W_i Z_ir j_l(k chi)
+//   C_ij(l)  = (2/pi) int dlnk k^3 T_i(l,k) T_j(l,k)
+//
+// Absorb the square root of the positive trapezoidal measure into both
+// transfers. Each integer multipole is a Gram matrix of all lens fields.
+// The mixed shear and lens covariance still needs its own positivity test.
+void apply_svd_gg_cov(
+    const struct radial_cov* radial, // field order of spectra
+    const double amin,              // far boundary in scale factor
+    const int nwindow,              // window interpolation samples
+    const int lmax,                 // last corrected integer multipole
+    const int nchi,                 // number of log-distance samples
+    const double chi_min,           // lower integration distance
+    const int rank,                 // singular modes per lens
+    const int nell,                 // requested multipoles
+    const double* ell,              // [nell] in original order
+    double* const* spectra          // [triangular pair][nell] in/out
+  )
+{
+  const int nlens = radial->nlens;
+  const int nfield = nlens+radial->nsource;
+  const int intervals = nchi-1;
+  if (rank < 1 || rank > 16 || lmax < 2 || nlens < 1 ||
+      intervals < 64 || (intervals & (intervals-1)) != 0 ||
+      !isfinite(chi_min) || chi_min <= 0.0) {
+    log_fatal("Invalid density SVD rank, multipoles or distance grid");
+    exit(1);
+  }
+  const int extra = intervals/4;
+  const int nk = nchi+2*extra;
+  const int nmode = nlens*rank;
+  const double chi_max = chi(amin);
+  const double step = log(chi_max/chi_min)/intervals;
+  // Include the FFTLog guards at both ends of the union of k grids.
+  const double lo = log(3.0/chi_max)-extra*step;
+  const double hi = log((lmax+1.0)/chi_min)+extra*step;
+  const double dk = (hi-lo)/(SVD_NK_COV-1);
+  double k[SVD_NK_COV];
+  for (int j=0; j<SVD_NK_COV; j++) {
+    k[j] = exp(lo+j*dk);
+  }
+
+  struct radial_cov* grid = radial_logchi_cov(
+      amin, chi_min, nchi, nwindow, 0);
+  double** inputs = (double**) malloc2d(nmode, nchi);
+  double** factors = (double**) malloc2d(nmode, SVD_NK_COV);
+  double* pivot = (double*) malloc1d(nlens);
+  int* status = (int*) malloc1d_int(nlens);
+  // Initialize lazy core readers serially before assigning independent
+  // lens bins to threads. Restore the GSL handler after all workers exit.
+  (void) Pdelta(1.0, 0.9);
+  for (int i=0; i<nlens; i++) {
+    (void) nz_lens_photoz(0.5, i);
+  }
+  gsl_error_handler_t* previous = gsl_set_error_handler_off();
+  #pragma omp parallel for schedule(static)
+  for (int i=0; i<nlens; i++) {
+    status[i] = svd_lens_cov(grid, i, rank, k, chi_min, step, pivot+i,
+        factors+i*rank, inputs+i*rank);
+  }
+  gsl_set_error_handler(previous);
+  free_radial_cov(grid);
+  for (int i=0; i<nlens; i++) {
+    if (status[i] != GSL_SUCCESS) {
+      log_fatal("Density SVD failed for lens %d: %s", i,
+                gsl_strerror(status[i]));
+      exit(1);
+    }
+  }
+  free(status);
+
+  int* powers = (int*) malloc1d_int(nmode);
+  for (int i=0; i<nmode; i++) {
+    powers[i] = 0;
+  }
+  struct fftlog_workspace_cov* work = fftlog_create_cov(
+      nchi, intervals, 4*intervals, extra, chi_min, step,
+      nmode, powers, (const double* const*) inputs);
+  free(inputs);
+  free(powers);
+
+  // Sixteen multipoles bound the large radial workspaces independently
+  // of the cap. The small C_l table allows repeated or unordered requests.
+  double** wave = (double**) malloc2d(16, nk);
+  double*** transfer = (double***) malloc3d(16, nmode, nk);
+  double*** field = (double***) malloc3d(16, nlens, nk);
+  double** cells = (double**) malloc2d(nlens*(nlens+1)/2, lmax-1);
+  for (int first=2; first<=lmax; first+=16) {
+    const int count = lmax-first+1 < 16 ? lmax-first+1 : 16;
+    fftlog_execute_cov(work, first, count, wave, transfer);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int b=0; b<count; b++) {
+      for (int i=0; i<nlens; i++) {
+        double* restrict result = field[b][i];
+        Pdelta_at_a(pivot[i], wave[b], nk, result);
+        const double x0 = (log(wave[b][0])-lo)/dk;
+        for (int j=0; j<nk; j++) {
+          const double x = x0+j*(step/dk);
+          double sum = 0.0;
+          for (int r=0; r<rank; r++) {
+            const int row = i*rank+r;
+            const double factor = svd_sample_cov(factors[row], SVD_NK_COV, x);
+            sum += transfer[b][row][j]*factor;
+          }
+          const double w = wave[b][j];
+          const double endpoint = j == 0 || j == nk-1 ? 0.5 : 1.0;
+          result[j] = sum*sqrt(result[j]*endpoint*(2.0/M_PI)*step*w*w*w);
+        }
+      }
+    }
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int b=0; b<count; b++) {
+      for (int i=0; i<nlens; i++) {
+        const double* restrict left = field[b][i];
+        for (int j=i; j<nlens; j++) {
+          const double* restrict right = field[b][j];
+          // Two adjacent k samples per vector. The last sample is odd.
+          v2d pair = simde_mm_setzero_pd();
+          for (int q=0; q<nk-1; q+=2) {
+            pair = simde_mm_fmadd_pd(simde_mm_loadu_pd(left+q),
+                simde_mm_loadu_pd(right+q), pair);
+          }
+          double lanes[2];
+          simde_mm_storeu_pd(lanes, pair);
+          const int row = i*nlens-i*(i+1)/2+j;
+          cells[row][first+b-2] = lanes[0]+lanes[1]+left[nk-1]*right[nk-1];
+        }
+      }
+    }
+  }
+  for (int i=0; i<nlens; i++) {
+    for (int j=i; j<nlens; j++) {
+      const int from = i*nlens-i*(i+1)/2+j;
+      const int to = i*nfield-i*(i+1)/2+j;
+      for (int b=0; b<nell; b++) {
+        if (ell[b] >= 2.0 && ell[b] <= lmax) {
+          spectra[to][b] = cells[from][(int) ell[b]-2];
+        }
+      }
+    }
+  }
+  fftlog_free_cov(work);
+  free(cells);
+  free(field);
+  free(transfer);
+  free(wave);
+  free(factors);
+  free(pivot);
 }

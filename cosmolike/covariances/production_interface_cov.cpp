@@ -75,6 +75,8 @@ namespace cosmolike_interface {
 // all field pairs, oneloop_bias_spectra_cov adds the one-loop galaxy-bias
 // terms, tatt_spectra_cov adds the TATT terms beyond NLA, and
 // apply_nonlimber_cov replaces the linear Limber part of gg/gs spectra.
+// With nonlimber_lowrank_rank > 0, apply_svd_gg_cov then replaces gg with
+// the nonlinear SVD projection; gs keeps the FKEM result.
 // Each routine prepares its lazy core tables on the calling thread before
 // its own OpenMP loops: radial_inputs_cov the distance, window and NLA
 // readers, limber_spectra_cov the power and RSD tables,
@@ -103,7 +105,8 @@ static py::dict covariance_limber_spectra(
     const int nonlimber_lmax, // gg/gs correction through this ell; 0 disables
     const int nonlimber_nchi, // logarithmic radial samples, 2^n+1
     const double nonlimber_chi_min, // positive near distance in c/H0
-    const bool include_oneloop // add the one-loop b2 and bs2 terms
+    const bool include_oneloop, // add the one-loop b2 and bs2 terms
+    const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   )
 {
   // Check the inputs and initialized state before any allocation or C
@@ -235,6 +238,27 @@ static py::dict covariance_limber_spectra(
     exit(1);
   }
 
+  if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
+    critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
+      "covariance_limber_spectra");
+    exit(1);
+  }
+  if (nonlimber_lowrank_rank > 0) {
+    if (linear || nonlimber_lmax == 0 || include_oneloop || include_rsd) {
+      critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
+        "include_oneloop=false and include_rsd=false",
+        "covariance_limber_spectra");
+      exit(1);
+    }
+    for (int lens=0; lens<redshift.clustering_nbin; lens++) {
+      if (nuisance.gb[4][lens] != 0.0) {
+        critical("{}: SVD gg requires zero lens magnification bias",
+          "covariance_limber_spectra");
+        exit(1);
+      }
+    }
+  }
+
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
   const int nfield = redshift.clustering_nbin+redshift.shear_nbin;
@@ -293,6 +317,11 @@ static py::dict covariance_limber_spectra(
         include_rsd ? 1 : 0,
         nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
         nell, ell.data(), rows.data());
+    if (nonlimber_lowrank_rank > 0) {
+      apply_svd_gg_cov(radial.get(), a_edges.data()[0], nwindow,
+          nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
+          nonlimber_lowrank_rank, nell, ell.data(), rows.data());
+    }
   }
 
   // --- 3. EXPAND THE FIELD-PAIR TRIANGLE FOR PYTHON ---
@@ -412,6 +441,11 @@ Arguments:
     include_oneloop: add the Limber one-loop galaxy-bias terms (b2, bs2;
         b3 and bK must be zero) to every pair with a lens field. Requires
         linear=False. The non-Limber correction stays linear.
+    nonlimber_lowrank_rank: 0 keeps FKEM for gg; 1..16 uses a rank-limited
+        nonlinear SVD projection for every lens-lens pair at integer ell
+        from 2 through nonlimber_lmax. Requires nonlinear power, positive
+        nonlimber_lmax, and zero one-loop bias, RSD and lens magnification.
+        Galaxy-shear and source-source spectra retain their existing models.
 
 Returns a dict of owned arrays:
     spectra [nell,nfield,nfield], dimensionless E, core C_ell convention;
@@ -440,7 +474,8 @@ is retained for existing callers. This function does not compute SSC/cNG.
       py::arg("nonlimber_lmax") = 0,
       py::arg("nonlimber_nchi") = 4097,
       py::arg("nonlimber_chi_min") = 1.e-6,
-      py::arg("include_oneloop") = false);
+      py::arg("include_oneloop") = false,
+      py::arg("nonlimber_lowrank_rank") = 0);
   module.attr("covariance_spectra") = module.attr("covariance_limber_spectra");
 }
 }

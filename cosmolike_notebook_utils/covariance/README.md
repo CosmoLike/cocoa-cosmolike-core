@@ -409,7 +409,7 @@ By default the same choice controls radial, halo-mass and relative-angle integra
 angular-bin averages, and selected-cluster profile responses. Wide angular
 bins are split into panels to resolve their high-multipole oscillations.
 
-For galaxy and shear covariance, two optional keys inherit the global
+For galaxy, shear and joint cluster covariance, two optional keys inherit the global
 level when omitted. Both take an integer from 0 through 7.
 
 - `integration_accuracy_limber` sets the [shared radial rule](../../cosmolike/covariances/README.md#shared_quadrature)
@@ -419,8 +419,11 @@ level when omitted. Both take an integer from 0 through 7.
   uses the halo snapshot, so Gaussian refinement cannot change it.
 
 Neither key changes measured angular bins, angular-bin quadrature,
-the FFTLog distance grid or shared core tables. Joint cluster forecasts
-require the global rule and reject these two overrides.
+the FFTLog distance grid or shared core tables. Joint forecasts use the
+Gaussian rule for cluster shot noise and mean counts. Count responses,
+count cross-covariances and the selected halo response follow the halo
+rule. When the orders differ, the calculation rebuilds the selected
+windows and the SSC normalization on the halo grid.
 
 Low-level tests may also use the stored 64-node rule, and the smooth
 low-mass Wynn tail has its own 32-4096 ladder; sizes outside these
@@ -539,7 +542,30 @@ The global boost refines the cutoff and grid together, preserving old
 radial nodes. `integration_accuracy` independently selects GSL rules.
 The low-level `covariance_spectra` exposes the same model for diagnostics.
 
-The joint selected-cluster forecast accepts the same mapping with
+**Nonlinear galaxy clustering with SVD.** For linearly biased galaxies
+with zero magnification and no RSD, set the following entries in the
+covariance YAML to project galaxy clustering (gg) using two singular
+modes per lens bin.
+
+```yaml
+covariance:
+  gaussian:
+    nonlimber: true
+    rsd: false
+    ia: none
+    nonlimber_lowrank_rank: 2
+```
+
+Omit `nonlimber_lowrank_rank` or use zero for FKEM. Integers 1 through
+16 opt into the [nonlinear density projection](../../cosmolike/covariances/README.md#svd_gg).
+The same keyword works on `covariance_spectra` in the notebook and
+production bindings. Recompile the survey with covariance support before
+using the new keyword. Galaxy–shear remains FKEM, shear–shear remains
+Limber, and both non-Gaussian terms retain their original inputs. These
+are covariance settings. The likelihood has its own projection choices.
+
+The joint selected-cluster forecast requires FKEM for non-Limber gg.
+It accepts the same mapping with
 `ia: none` only, and its `rsd: true` requires `nonlimber: true`, because
 its Kaiser term enters only through the exact projection; other requests
 raise a ValueError. Unlike the galaxy/shear assembly, it reads a missing

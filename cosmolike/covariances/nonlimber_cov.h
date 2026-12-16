@@ -80,6 +80,24 @@ void apply_nonlimber_cov(
     double* const* spectra           // [triangular pair][nell], in/out
   );
 
+// Replace just the galaxy-density pairs through lmax (inclusive) by the
+// nonlinear geometric-mean projection. The caller has already checked
+// flat geometry, massless neutrinos, linear galaxy bias, no magnification
+// or RSD and integer multipoles inside the cap. The other pairs retain
+// the FKEM or Limber values already stored in spectra.
+void apply_svd_gg_cov(
+    const struct radial_cov* radial, // shared quadrature and field order
+    const double amin,              // far boundary in scale factor
+    const int nwindow,              // radial interpolation samples
+    const int lmax,                 // final corrected integer multipole
+    const int nchi,                 // logarithmic distance samples
+    const double chi_min,           // near boundary in c/H0
+    const int rank,                 // retained singular modes per lens
+    const int nell,                 // number of requested multipoles
+    const double* ell,              // [nell], caller's ordering
+    double* const* spectra          // [triangular pair][nell], in/out
+  );
+
 #ifdef __cplusplus
 }
 #endif

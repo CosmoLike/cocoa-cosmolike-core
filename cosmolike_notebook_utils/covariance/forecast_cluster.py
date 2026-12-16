@@ -309,6 +309,79 @@ def _count_variance(
     return result
 
 
+def _count_quadrature(
+    interface,  # initialized project bindings
+    resolved,  # survey configuration with footprint in steradians
+    geometry,  # radial nodes and weights for this component
+    catalogs,  # selected density and abundance response at those nodes
+    variance,  # long-mode variance, zero for a Poisson-only projection
+):
+    """Integrate the selected counts and return the area of each shell."""
+    # Count footprint Omega(z) on every shell: the two-point area unless
+    # cluster_area_table is set. count_statistics multiplies by one area,
+    # so the density and its response carry Omega(z)/area_sr instead:
+    # area_sr*f_K^2*(Omega/area_sr)*n = Omega*f_K^2*n on each shell.
+    distance = geometry[2]
+    dchi = geometry[3]
+    count_area = np.full(len(distance), resolved['area_sr'])
+    if resolved.get('cluster_area_table') is not None:
+        count_area = _count_area(
+            table=resolved['cluster_area_table'],
+            geometry=geometry,
+            density=catalogs['density'],
+            area_sr=resolved['area_sr'],
+        )
+    scale = count_area/resolved['area_sr']
+    counts = count_statistics(
+        interface=interface,
+        distance=distance,
+        dchi=dchi,
+        density=catalogs['density']*scale,
+        derivative=catalogs['derivative']*scale,
+        area_sr=resolved['area_sr'],
+        background_variance=variance,
+    )
+
+    return counts, count_area
+
+
+def _joint_limber(
+    interface,  # initialized project bindings
+    ell,  # all signal multipoles
+    settings,  # radial panels and window resolution
+    nquad,  # one common rule for all galaxy, cluster and source fields
+):
+    """Return geometry, windows, selected catalogs and all observed spectra."""
+    snapshot = limber_spectra(
+        interface=interface,
+        ell=ell,
+        a_edges=settings['a_edges'],
+        nquad=nquad,
+        nwindow=settings['nwindow'],
+        include_ia=False,
+        include_rsd=False,
+        linear=False,
+    )
+    geometry = snapshot['geometry']
+    base = snapshot['windows']
+    nlens = snapshot['nlens']
+    if np.any(0.0 != base[1, :nlens]):
+        raise ValueError("cluster forecast requires zero galaxy magnification")
+    catalogs = selected_windows(interface=interface, geometry=geometry)
+    spectra = all_pairs_spectra(
+        interface=interface,
+        ell=ell,
+        snapshot=snapshot,
+        catalogs=catalogs,
+    )
+    signal = observed_spectra(
+        spectra=spectra,
+        ell=ell,
+        nlens=nlens+len(catalogs['number_per_sr']),
+    )
+    return geometry, base, nlens, catalogs, signal
+
+
 def compute_forecast(
     interface,  # caller's initialized galaxy/source/cluster interface
     settings,  # resolved survey and numerical covariance settings
@@ -332,7 +405,10 @@ def compute_forecast(
                     a galaxy or cluster leg (covariance_cluster_nonlimber), and rsd
                     its Kaiser term; ia must be none. Without the mapping the spectra
                     are Limber. SSC and cNG always use the Limber model. Numerical
-                    controls come from the common covariance accuracy boost. The
+                    controls include optional independent Gaussian and halo
+                    quadratures. Gaussian spectra, the low-multipole correction
+                    and Poisson counts share limber_nquad. SSC and cNG use
+                    radial_nquad, including the SSC normalization. The
                     optional cluster_area_table [n,2] (z, deg^2) is the survey area of
                     the cluster counts as a function of redshift, the table the
                     likelihood passes to set_cluster_area. With it the mean counts,
@@ -378,9 +454,13 @@ def compute_forecast(
     """
     # --- 0. Resolved settings, model limits and input checks ---
 
-    for name in ("integration_accuracy_limber", "integration_accuracy_halo"):
-        if name in settings:
-            raise ValueError(f"cluster forecast does not support {name}")
+    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
+        if key in settings and ("limber_nquad" not in settings or "radial_nquad" not in settings):
+            raise ValueError(f"Resolve {key} with covariance_accuracy before initializing the survey")
+    if settings.get("gaussian", {}).get("nonlimber_lowrank_rank", 0) != 0:
+        raise ValueError("Joint cluster covariance requires FKEM for galaxy clustering")
+    gaussian_order = settings.get("limber_nquad", settings["radial_nquad"])
+    separate_rules = gaussian_order != settings["radial_nquad"]
 
     # resolved is a shallow copy of settings plus derived values in the
     # units the C code reads (sr, rad); it is returned and saved with the
@@ -508,33 +588,10 @@ def compute_forecast(
         settings['ell_max']+1,
         dtype=float,
     )
-    snapshot = limber_spectra(
-        interface=interface,
-        ell=ell,
-        a_edges=settings['a_edges'],
-        nquad=settings['radial_nquad'],
-        nwindow=settings['nwindow'],
-        include_ia=False,
-        include_rsd=False,
-        linear=False,
+    geometry, base, nlens, catalogs, signal = _joint_limber(
+        interface=interface, ell=ell, settings=settings, nquad=gaussian_order,
     )
-
-    # snapshot holds geometry [4,nstate] (a, chi, f_K and dchi, lengths in
-    # c/H0) and base windows [3,nfield,nstate] whose rows are density,
-    # lensing and NLA; the galaxy fields come first, then the sources.
-    geometry = snapshot['geometry']
-    base = snapshot['windows']
-    nlens = snapshot['nlens']
     nsource = base.shape[1]-nlens
-    # For galaxy fields, base row 1 holds the magnification window. The SSC
-    # and cNG windows below use only the density row of a galaxy field, so a
-    # nonzero magnification would be dropped there without notice.
-    if np.any(0.0 != base[1, :nlens]):
-        raise ValueError("cluster forecast requires zero galaxy magnification")
-
-    # Selected cluster catalogs on the same radial states. Their ncount
-    # fields sit between the galaxies and the sources in the joint order.
-    catalogs = selected_windows(interface=interface, geometry=geometry)
     ncount = len(catalogs['number_per_sr'])
     layout = observable_layout(
         nlens=nlens,
@@ -547,20 +604,6 @@ def compute_forecast(
     )
     rows = layout['rows']
 
-    # Spectra of every field pair, clusters included. observed_spectra treats
-    # the first nlens+ncount fields as scalars and applies the spin-2 shear
-    # factor to the source legs only.
-    spectra = all_pairs_spectra(
-        interface=interface,
-        ell=ell,
-        snapshot=snapshot,
-        catalogs=catalogs,
-    )
-    signal = observed_spectra(
-        spectra=spectra,
-        ell=ell,
-        nlens=nlens+ncount,
-    )
     ordinary_noise = noise_powers(
         lens_density=settings['lens_density_arcmin2'],
         source_density=settings['source_density_arcmin2'],
@@ -591,7 +634,7 @@ def compute_forecast(
         cutoff = min(int(settings['nonlimber_lmax']), int(settings['ell_max']))
         low = interface.covariance_cluster_nonlimber(
             a_edges=np.ascontiguousarray(settings['a_edges'], dtype=float),
-            nquad=settings['radial_nquad'],
+            nquad=gaussian_order,
             nwindow=settings['nwindow'],
             include_rsd=rsd,
             nonlimber_lmax=cutoff,
@@ -686,11 +729,14 @@ def compute_forecast(
     # SSC. The Gaussian blocks and the returned means use the hybrid
     # spectra when the non-Limber correction is on (added in place to the
     # first rows, ell = 2..cutoff).
-    ssc_means = project_means(signal)
-    means = ssc_means
+    if not separate_rules:
+        ssc_means = project_means(signal)
     if correction is not None:
         signal[:len(correction)] += correction
+    if separate_rules or correction is not None:
         means = project_means(signal)
+    else:
+        means = ssc_means
 
     # Gaussian blocks of all two-point rows in one C call; the pair areas
     # supply the pure-noise term on each bin, as in gaussian.realspace_block.
@@ -705,13 +751,29 @@ def compute_forecast(
     )
     # Release the large all-pairs spectra before the halo-table stage; no
     # later stage reads them.
-    del spectra, signal, snapshot, correction
+    del signal, correction
     checkpoint('gaussian_and_mean', tick)
 
     # --- 3. Shared matter cNG and SSC, plus the selected own-profile response ---
     # The expensive matter calculation is independent of catalog labels.
     # Reuse the exact galaxy/shear pipeline, then attach cluster windows.
     tick = time.perf_counter()
+    if separate_rules:
+        # Count shot noise belongs to the Gaussian block. Its selection and
+        # mean use the same radial rule as the cluster angular shot noise.
+        gaussian_counts, _ = _count_quadrature(
+            interface=interface, resolved=resolved, geometry=geometry,
+            catalogs=catalogs, variance=np.zeros_like(geometry[2]),
+        )
+        # SSC needs the Limber mean on its own shells for the catalog
+        # normalization. Rebuild every selected window on those shells.
+        geometry, base, _, catalogs, halo_signal = _joint_limber(
+            interface=interface, ell=ell, settings=settings,
+            nquad=settings["radial_nquad"],
+        )
+        ssc_means = project_means(halo_signal)
+        del halo_signal
+
     compressed = compress_operators(
         operators=kernels,
         ell=ell,
@@ -823,28 +885,12 @@ def compute_forecast(
         distance=np.ascontiguousarray(distance),
         power=matter['long_power'],
     )
-    # Count footprint Omega(z) on every shell: the two-point area unless
-    # cluster_area_table is set. count_statistics multiplies by one area,
-    # so the density and its response carry Omega(z)/area_sr instead:
-    # area_sr*f_K^2*(Omega/area_sr)*n = Omega*f_K^2*n on each shell.
-    count_area = np.full(nstate, resolved['area_sr'])
-    if settings.get('cluster_area_table') is not None:
-        count_area = _count_area(
-            table=settings['cluster_area_table'],
-            geometry=geometry,
-            density=catalogs['density'],
-            area_sr=resolved['area_sr'],
-        )
-    scale = count_area/resolved['area_sr']
-    counts = count_statistics(
-        interface=interface,
-        distance=distance,
-        dchi=dchi,
-        density=catalogs['density']*scale,
-        derivative=catalogs['derivative']*scale,
-        area_sr=resolved['area_sr'],
-        background_variance=variance,
+    counts, count_area = _count_quadrature(
+        interface=interface, resolved=resolved, geometry=geometry,
+        catalogs=catalogs, variance=variance,
     )
+    if not separate_rules:
+        gaussian_counts = counts
 
     # Two-point and count responses stacked into one [ndata,nstate] table in
     # data-vector order. SSC is then one projection: entry (i,j) is the sum
@@ -906,7 +952,7 @@ def compute_forecast(
     # those entries stay zero.
     joint_gaussian = np.zeros((ndata, ndata))
     joint_gaussian[np.ix_(two_point, two_point)] = gaussian
-    joint_gaussian[np.ix_(count_positions, count_positions)] = counts['poisson']
+    joint_gaussian[np.ix_(count_positions, count_positions)] = gaussian_counts['poisson']
     joint_cng = np.zeros((ndata, ndata))
     joint_cng[np.ix_(two_point, two_point)] = connected
     components = {
@@ -919,7 +965,7 @@ def compute_forecast(
     # within each row, matching two_point_positions.
     joint_signal = np.empty(ndata)
     joint_signal[two_point] = means.ravel()
-    joint_signal[count_positions] = counts['mean']
+    joint_signal[count_positions] = gaussian_counts['mean']
     checkpoint('joint_ssc_and_connected', tick)
 
     # --- 5. Apply the same localization as the mean before scale selection ---
@@ -971,7 +1017,7 @@ def compute_forecast(
     components.update(
         {
             'signal': means,
-            'mean_counts': counts['mean'],
+            'mean_counts': gaussian_counts['mean'],
             'joint_signal': joint_signal,
             'valid_indices': valid,
             'geometry': geometry,

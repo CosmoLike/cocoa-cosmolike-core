@@ -36,6 +36,7 @@ namespace cosmolike_interface {
 void bind_covariance(py::module_& module)
 {
   bind_covariance_production(module);
+  module.attr("has_covariance_svd") = true;
 
   bind_covariance_components(module);
   bind_covariance_wrappers(module);
@@ -55,7 +56,8 @@ void bind_covariance(py::module_& module)
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min,
-          const bool include_oneloop) {
+          const bool include_oneloop,
+          const int nonlimber_lowrank_rank) {
         const arma::Col<double> ell_input =
             notebook_input_cov<arma::Col<double>>(ell, 1);
         const arma::Col<double> a_edges_input =
@@ -64,7 +66,7 @@ void bind_covariance(py::module_& module)
             ell_input,
             a_edges_input, nquad, nwindow, include_ia, include_rsd, linear,
             nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
-            include_oneloop);
+            include_oneloop, nonlimber_lowrank_rank);
       },
       R"doc(Build all lens/source spectra, optionally correcting Gaussian gg/gs.
 
@@ -90,6 +92,11 @@ Arguments:
     include_oneloop: add the Limber one-loop galaxy-bias terms (b2, bs2;
         b3 and bK must be zero) to every pair with a lens field. Requires
         linear=False. The non-Limber correction stays linear.
+    nonlimber_lowrank_rank: 0 keeps FKEM for gg; 1..16 uses a rank-limited
+        nonlinear SVD projection for every lens-lens pair at integer ell
+        from 2 through nonlimber_lmax. Requires nonlinear power, positive
+        nonlimber_lmax, and zero one-loop bias, RSD and lens magnification.
+        Galaxy-shear and source-source spectra retain their existing models.
 
 Returns a dict of owned arrays:
     spectra [nell,nfield,nfield], dimensionless E, core C_ell convention;
@@ -118,7 +125,8 @@ is retained for existing callers. This function does not compute SSC/cNG.
       py::arg("nonlimber_lmax") = 0,
       py::arg("nonlimber_nchi") = 4097,
       py::arg("nonlimber_chi_min") = 1.e-6,
-      py::arg("include_oneloop") = false);
+      py::arg("include_oneloop") = false,
+      py::arg("nonlimber_lowrank_rank") = 0);
   module.attr("covariance_spectra") = module.attr("covariance_limber_spectra");
 }
 }
