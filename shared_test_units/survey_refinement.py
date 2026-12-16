@@ -458,6 +458,17 @@ def run_native_post(
                 "reference_to_finer": stability,
                 "broad_failures": broad_failures,
             }
+            first = next(iter(trials))
+            if "block_layout" in rows[first][0]:
+                from .survey_block_scores import breakdown
+
+                record["blocks"] = breakdown(
+                    rows=rows,
+                    target="native_finer",
+                    precision=precision,
+                    totals=scores,
+                    focused_count=COUNT,
+                )
             save(folder / "native_postprocessing.json", record)
             print(f"      {label} native postprocessing {chosen}; "
                   f"{len(broad_failures)} broad points remain above {LIMIT:g}")
@@ -512,9 +523,13 @@ def confirm_post(
         if native["survey"] != result["survey"]:
             raise ValueError(f"{label} has incompatible survey and grid selections")
         scores = None
+        diagnostics = {}
         for name, setting in result["settings"].items():
             if combined == setting and name in result["scores"]:
                 scores = result["scores"][name]
+                if "blocks" in native:
+                    # Its signed terms already live in the complete accuracy record.
+                    diagnostics["block_setting_in_distances"] = name
                 break
         if scores is None:
             info = accuracy.configuration(project=project, case=case)
@@ -533,16 +548,29 @@ def confirm_post(
                             or str(saved["inputs"]) != result["inputs"]):
                         raise ValueError(f"{label} needs a new complete reference")
                     scores = []
-                    for row, target in zip(rows["combined"], saved["finer"], strict=True):
+                    finer = saved["finer"]
+                    for row, target in zip(rows["combined"], finer, strict=True):
                         scores.append(accuracy.distance(
                             left=row["vector"], right=target, precision=precision,
                         ))
+                    if "block_layout" in rows["combined"][0]:
+                        from .survey_block_scores import breakdown
+
+                        rows["finer"] = [{"vector": vector} for vector in finer]
+                        diagnostics["blocks"] = breakdown(
+                            rows=rows,
+                            target="finer",
+                            precision=precision,
+                            totals={"combined": scores},
+                            focused_count=COUNT,
+                        )
         if rank:
             continue
         if max(scores[:COUNT]) >= LIMIT:
             raise ValueError(f"{label} combined postprocessing fails the focused check")
         accuracy.save(folder / "combined_postprocessing.json", {
             "inputs": result["inputs"], "settings": combined, "scores": scores,
+            **diagnostics,
         })
         print(f"      {label} combined postprocessing    largest focused Δχ² "
               f"{max(scores[:COUNT]):.3g}    broad {max(scores[COUNT:]):.3g}")

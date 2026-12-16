@@ -60,6 +60,160 @@ def _read_masked_vector(
     return vector
 
 
+def layout_getters(
+    ci,  # compiled interface of the current likelihood
+    names,  # names of the raw observable blocks
+):
+    """Return the size, optional start and mask getters for one vector."""
+    starts = None
+    if CLUSTER_BLOCKS == names:
+        sizes = ci.compute_data_vector_cluster_sizes
+        starts = ci.compute_data_vector_cluster_starts
+        mask = ci.get_mask_cluster
+    else:
+        sizes = ci.compute_data_vector_3x2pt_real_sizes
+        mask = ci.get_mask
+    return sizes, starts, mask
+
+
+def block_layout(
+    names,  # all raw blocks in native order
+    active,  # blocks expected to have retained rows
+    read_sizes,  # native size getter
+    read_starts,  # native start getter or None
+    mask,  # one binary flag per raw row
+):
+    """Validate the raw vector and return active [start, stop) slices and counts."""
+    if not names or len(set(names)) != len(names):
+        raise ValueError(f"block names {names} must be nonempty and unique")
+    if len(set(active)) != len(active) or not set(active).issubset(names):
+        raise ValueError(f"active blocks {active} must be unique names in {names}")
+    sizes = np.asarray(read_sizes())
+    if 1 != sizes.ndim or len(names) != len(sizes):
+        raise AssertionError(
+            f"native block sizes {sizes.shape} must have {len(names)} entries"
+        )
+    if not np.issubdtype(sizes.dtype, np.integer) or np.any(sizes <= 0):
+        raise AssertionError(f"native block sizes {sizes} must be positive integers")
+    starts = np.zeros(len(names), dtype=int)
+    if len(names) > 1:
+        starts[1:] = np.cumsum(sizes[:-1])
+    if read_starts is not None:
+        native_starts = np.asarray(read_starts())
+        if not np.array_equal(native_starts, starts):
+            raise AssertionError(
+                f"native starts {native_starts} must equal cumulative sizes {starts}"
+            )
+
+    mask = np.asarray(mask)
+    if 1 != mask.ndim or int(np.sum(sizes)) != len(mask):
+        raise AssertionError(
+            f"raw block total {int(np.sum(sizes))} must equal mask length "
+            f"{len(mask)}"
+        )
+    if not np.all((0 == mask) | (1 == mask)):
+        raise AssertionError("native mask must contain only 0 and 1 flags")
+
+    layout = {}
+    for index, name in enumerate(names):
+        start = int(starts[index])
+        end = start + int(sizes[index])
+        retained = int(np.count_nonzero(mask[start:end]))
+        if name in active and 0 == retained:
+            raise AssertionError(f"active block {name} has no retained rows")
+        if name not in active and 0 != retained:
+            raise AssertionError(
+                f"inactive block {name} has {retained} retained rows"
+            )
+
+        if retained:
+            layout[name] = (start, end, retained)
+    return layout
+
+
+def changed_rows(
+    baseline,  # starting prediction or the matched comparison arm
+    trial,  # prediction after changing one control
+    bounds,  # raw start, stop and retained count for this control
+    label,  # name of this comparison
+):
+    """Count the affected rows and reject a change in any other block."""
+    start, end, _ = bounds
+    if not np.array_equal(trial[:start], baseline[:start]):
+        raise AssertionError(f"{label} changed an earlier block")
+    if not np.array_equal(trial[end:], baseline[end:]):
+        raise AssertionError(f"{label} changed a later block")
+    return int(np.count_nonzero(trial[start:end] != baseline[start:end]))
+
+
+def projection_responses(
+    vectors,  # ordinary and refined predictions already computed by variants()
+    layout,  # active native slices of this survey
+    mask,  # one flag per raw row
+    compare_svd=True,  # the density-only comparison is unavailable with HOD
+):
+    """Check isolation on every existing quadrature trial and matched engine pair.
+
+    A fully converged control can change zero rows. The count for each setting
+    is kept for every point, including zeros. A change outside its observable
+    or on a removed row always fails.
+    """
+    from .survey_projections import LIMBER_PROBES
+
+    mask = np.asarray(mask)
+    if mask.ndim != 1 or not np.all((mask == 0) | (mask == 1)):
+        raise ValueError("projection mask must be a one-dimensional array of 0/1 flags")
+    if "ordinary" not in vectors:
+        raise ValueError("projection vectors need an ordinary baseline")
+    controls = {}
+    for name in layout:
+        controls["grid:integration_accuracy_" + name.lower()] = name
+    counts = {}
+    for label, trial in vectors.items():
+        if (trial.shape != mask.shape or not np.isfinite(trial).all()
+                or np.any(trial[mask == 0] != 0)):
+            raise AssertionError(f"{label}: invalid masked prediction")
+        key = label.split("=", 1)[0]
+        if key in controls:
+            name = controls[key]
+            counts[label] = changed_rows(
+                baseline=vectors["ordinary"],
+                trial=trial,
+                bounds=layout[name],
+                label=label,
+            )
+    for key, name in controls.items():
+        tested = [label for label in counts if label.startswith(key + "=")]
+        valid_counts = (3, 5) if name == "ss" else (3,)
+        if len(tested) not in valid_counts:
+            raise ValueError(
+                f"{key}: found {len(tested)} refinements; expected {valid_counts}"
+            )
+
+    pairs = []
+    for name in LIMBER_PROBES:
+        if name in layout:
+            pairs.append((name, "Limber", "non-Limber"))
+    if compare_svd and "gg" in layout:
+        pairs.append(("gg", "SVD", "FKEM"))
+    for name, engine, reference in pairs:
+        prefix = f"{name}:{engine};"
+        labels = [key for key in vectors if key.startswith(prefix)]
+        if 1 != len(labels):
+            raise ValueError(f"Expected one {prefix} trial, found {len(labels)}")
+        label = labels[0]
+        other = label.replace(prefix, f"{name}:{reference};", 1)
+        if other not in vectors:
+            raise ValueError(f"{label}: missing matched {other} prediction")
+        counts[label] = changed_rows(
+            baseline=vectors[other],
+            trial=vectors[label],
+            bounds=layout[name],
+            label=label,
+        )
+    return counts
+
+
 def check_block_sensitivity(
     *,
     block_names,  # raw block names, in native data-vector order
@@ -115,10 +269,6 @@ def check_block_sensitivity(
     """
     names = tuple(block_names)
     active = tuple(expected_active)
-    if not names or len(set(names)) != len(names):
-        raise ValueError(f"block names {names} must be nonempty and unique")
-    if len(set(active)) != len(active) or not set(active).issubset(names):
-        raise ValueError(f"active blocks {active} must be unique names in {names}")
     if not np.isfinite(factor) or factor <= 1.0:
         raise ValueError(f"trial factor {factor} must be finite and greater than one")
 
@@ -133,63 +283,29 @@ def check_block_sensitivity(
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError(f"base factor {name}={value} must be finite and positive")
 
-    sizes = np.asarray(read_sizes())
-    if 1 != sizes.ndim or len(names) != len(sizes):
-        raise AssertionError(
-            f"native block sizes {sizes.shape} must have {len(names)} entries"
-        )
-    if not np.issubdtype(sizes.dtype, np.integer) or np.any(sizes <= 0):
-        raise AssertionError(f"native block sizes {sizes} must be positive integers")
-    starts = np.zeros(len(names), dtype=int)
-    if len(names) > 1:
-        starts[1:] = np.cumsum(sizes[:-1])
-    if read_starts is not None:
-        native_starts = np.asarray(read_starts())
-        if not np.array_equal(native_starts, starts):
-            raise AssertionError(
-                f"native starts {native_starts} must equal cumulative sizes {starts}"
-            )
-
     mask = np.asarray(read_mask())
-    if 1 != mask.ndim or int(np.sum(sizes)) != len(mask):
-        raise AssertionError(
-            f"raw block total {int(np.sum(sizes))} must equal mask length "
-            f"{len(mask)}"
-        )
-    if not np.all((0 == mask) | (1 == mask)):
-        raise AssertionError("native mask must contain only 0 and 1 flags")
-
-    retained = {}
-    for index, name in enumerate(names):
-        start = int(starts[index])
-        end = start + int(sizes[index])
-        retained[name] = int(np.count_nonzero(mask[start:end]))
-        if name in active and 0 == retained[name]:
-            raise AssertionError(f"active block {name} has no retained rows")
-        if name not in active and 0 != retained[name]:
-            raise AssertionError(
-                f"inactive block {name} has {retained[name]} retained rows"
-            )
-
+    layout = block_layout(
+        names=names,
+        active=active,
+        read_sizes=read_sizes,
+        read_starts=read_starts,
+        mask=mask,
+    )
     counts = {}
     try:
         configure_factors(dict(base))
         baseline = _read_masked_vector(read_vector=read_vector, mask=mask)
-        for index, name in enumerate(names):
-            if name not in active:
-                continue
+        for name in layout:
             trial = dict(base)
             trial[name] *= factor
             configure_factors(trial)
             changed = _read_masked_vector(read_vector=read_vector, mask=mask)
-            start = int(starts[index])
-            end = start + int(sizes[index])
-            if not np.array_equal(changed[:start], baseline[:start]):
-                raise AssertionError(f"{name} multiplier changed an earlier block")
-            if not np.array_equal(changed[end:], baseline[end:]):
-                raise AssertionError(f"{name} multiplier changed a later block")
-            changed_rows = changed[start:end] != baseline[start:end]
-            counts[name] = int(np.count_nonzero(changed_rows))
+            counts[name] = changed_rows(
+                baseline=baseline,
+                trial=changed,
+                bounds=layout[name],
+                label=f"{name} multiplier",
+            )
             configure_factors(dict(base))
             restored = _read_masked_vector(read_vector=read_vector, mask=mask)
             if not np.array_equal(restored, baseline):
@@ -258,14 +374,7 @@ def check_blocks(
             **native_factors,
         )
 
-    starts = None
-    if CLUSTER_BLOCKS == names:
-        sizes = ci.compute_data_vector_cluster_sizes
-        starts = ci.compute_data_vector_cluster_starts
-        mask = ci.get_mask_cluster
-    else:
-        sizes = ci.compute_data_vector_3x2pt_real_sizes
-        mask = ci.get_mask
+    sizes, starts, mask = layout_getters(ci=ci, names=names)
 
     original = np.asarray(read_vector(), dtype=float).copy()
     try:

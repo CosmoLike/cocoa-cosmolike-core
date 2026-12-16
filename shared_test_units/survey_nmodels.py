@@ -244,6 +244,16 @@ def measure(
         "distances": distances.tolist(),
         "fisher_proposal_only": record["source"]["proposal_only"],
     }
+    if declarations.get("block_diagnostics"):
+        from shared_test_units.survey_block_scores import breakdown
+
+        report["blocks"] = breakdown(
+            rows=rows,
+            target="finer",
+            precision=precision,
+            totals={"ordinary": distances},
+            focused_count=len(selected["focused"]),
+        )
     survey_accuracy.save(output / "scores.json", report)
     draw_figure(
         project=project, label=label, selected=selected,

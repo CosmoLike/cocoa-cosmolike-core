@@ -522,6 +522,22 @@ def evaluate(
             if path:
                 identity_hash.update(Path(path).read_bytes())
         identity = identity_hash.hexdigest()
+        layout = None
+        if declarations.get("block_diagnostics") and mode in ("scores", "projections"):
+            from .survey_blocks import block_layout, layout_getters
+
+            probe = declarations["block_probe_overrides"].get(case.probe, case.probe)
+            names, active = declarations["block_cases"][probe]
+            if tuple(active) != tuple(case.active):
+                raise ValueError(f"{probe}: active blocks {active} differ from {case.active}")
+            sizes, starts, _ = layout_getters(ci=ci, names=tuple(names))
+            layout = block_layout(
+                names=names,
+                active=active,
+                read_sizes=sizes,
+                read_starts=starts,
+                mask=mask,
+            )
         for index, point in enumerate(points):
             ci.set_omp_threads(n=threads)
             team = threads
@@ -560,6 +576,10 @@ def evaluate(
                     atol=1.e-8,
                 )
                 row = {"vector": vector, "time": times}
+                if layout is not None:
+                    if np.any(vector[mask == 0] != 0):
+                        raise AssertionError(f"{name}: nonzero predictions on removed rows")
+                    row["block_layout"] = layout
                 if mode == "blocks":
                     from .survey_blocks import check_blocks
 
@@ -589,6 +609,15 @@ def evaluate(
                         gg_cap_source=declarations["projection_gg_cap"],
                         extend_shear_quadrature=case.extend_shear_quadrature,
                     )
+                    if layout is not None:
+                        from .survey_blocks import projection_responses
+
+                        row["responses"] = projection_responses(
+                            vectors=vectors,
+                            layout=layout,
+                            mask=mask,
+                            compare_svd=0 == int(getattr(like, "include_HOD_GX", 0)),
+                        )
                     row["grid_scores"] = grid_scores(vectors=vectors, precision=precision)
                     row["distances"] = projection_distances(
                         vectors=vectors,
@@ -841,7 +870,19 @@ def report_projection(
     values = {}
     for key in rows[0]["distances"]:
         values[key] = [item["distances"][key] for item in rows]
-    save(folder / "projection_checks.json", {"survey": identity, "scores": values})
+    report = {"survey": identity, "scores": values}
+    if "block_layout" in rows[0]:
+        layout = rows[0]["block_layout"]
+        for row in rows:
+            if row["block_layout"] != layout:
+                raise ValueError(f"{folder.name}: projection rows have different layouts")
+            if row["responses"].keys() != rows[0]["responses"].keys():
+                raise ValueError(f"{folder.name}: projection rows tested different controls")
+        report["block_layout"] = layout
+        report["changed_rows"] = [row["responses"] for row in rows]
+        report["group_sizes"] = {"focused": COUNT, "broad": COUNT}
+        print(f"      Block isolation    {len(layout)} blocks × {len(rows)} points")
+    save(folder / "projection_checks.json", report)
     for key, pair in grid["reference_pairs"].items():
         if pair == ["x16", "x32"]:
             earlier = max(grid["scores"][key]["x4_to_x8"])
@@ -1345,8 +1386,20 @@ def run_case(
             scores[name].append(distance(
                 left=left["vector"], right=right["vector"], precision=precision,
             ))
+    distances = {}
+    if "block_layout" in rows["ordinary"][0]:
+        from .survey_block_scores import breakdown
+
+        distances["blocks"] = breakdown(
+            rows=rows,
+            target="finer",
+            precision=precision,
+            totals=scores,
+            focused_count=COUNT,
+        )
     stability = scores.pop("reference")
-    save(folder / "distances.json", {"scores": scores, "reference_to_finer": stability})
+    distances.update(scores=scores, reference_to_finer=stability)
+    save(folder / "distances.json", distances)
     if max(stability) >= LIMIT:
         raise ValueError(f"{label} reference changes by Δχ² = {max(stability):.3g} "
                          "on refinement. No setting can be certified.")
