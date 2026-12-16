@@ -25,6 +25,20 @@ def test_slurm_budget():
     assert memory_budget(requested=None, environment=env)[0] == 450 * GIB
 
 
+def test_exclusive_node_budget():
+    """An explicit zero requests the full node even with an inherited CPU default."""
+    env = {
+        "SLURM_JOB_ID": "1",
+        "SLURM_MEM_PER_NODE": "0",
+        "SLURM_CPUS_ON_NODE": "90",
+        "SLURM_MEM_PER_CPU": "5120",
+    }
+    available, source = memory_budget(requested=None, environment=env)
+    assert available > 0
+    assert "--mem=0" in source and "limit unknown" in source
+    assert memory_budget(requested=450, environment=env)[0] == 450 * GIB
+
+
 @pytest.mark.parametrize("budget", [0, -1, float("inf"), float("nan")])
 def test_invalid_budget(budget):
     """A nonfinite or nonpositive value must never produce advice."""

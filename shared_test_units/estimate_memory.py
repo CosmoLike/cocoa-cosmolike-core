@@ -35,22 +35,28 @@ def memory_budget(
             raise ValueError("--memory-gib must be finite and positive")
         return int(requested * GIB), "supplied budget"
 
-    per_node = int(environment.get("SLURM_MEM_PER_NODE", 0))
-    if per_node > 0:
-        return per_node * 1024 ** 2, "Slurm memory per node"
-    per_cpu = int(environment.get("SLURM_MEM_PER_CPU", 0))
-    cpus = int(environment.get("SLURM_CPUS_ON_NODE", 0))
-    if per_cpu > 0 and cpus > 0:
-        return per_cpu * cpus * 1024 ** 2, "Slurm memory per CPU × CPUs on node"
-
-    if environment.get("SLURM_JOB_ID"):
-        raise ValueError("No per-node Slurm memory limit found. Supply --memory-gib.")
+    source = "available on this host at startup"
+    if "SLURM_MEM_PER_NODE" in environment:
+        per_node = int(environment["SLURM_MEM_PER_NODE"])
+        if per_node > 0:
+            return per_node * 1024 ** 2, "Slurm memory per node"
+        if per_node < 0:
+            raise ValueError(f"Invalid SLURM_MEM_PER_NODE={per_node}. Supply --memory-gib.")
+        # --mem=0 requests all allocatable RAM. Zero gives no numeric limit.
+        source = "available on this host at startup (Slurm --mem=0, limit unknown)"
+    else:
+        per_cpu = int(environment.get("SLURM_MEM_PER_CPU", 0))
+        cpus = int(environment.get("SLURM_CPUS_ON_NODE", 0))
+        if per_cpu > 0 and cpus > 0:
+            return per_cpu * cpus * 1024 ** 2, "Slurm memory per CPU × CPUs on node"
+        if environment.get("SLURM_JOB_ID"):
+            raise ValueError("No per-node Slurm memory limit found. Supply --memory-gib.")
     try:
         import psutil
     except ImportError:
         raise ValueError("Cannot read available RAM without psutil. Supply --memory-gib.")
 
-    return psutil.virtual_memory().available, "available on this host at startup"
+    return psutil.virtual_memory().available, source
 
 
 def survey_trials(
