@@ -17,6 +17,7 @@ import sys
 
 TITLES = {
     "worker_preflight": "Check OpenMP placement in MPI ranks and workers",
+    "survey_preflight": "Check OpenMP placement for survey accuracy",
     "emulator_shear": "Cosmic shear — EMUL2 vs CAMB",
     "emulator_3x2pt": "3×2pt — EMUL2 vs CAMB",
     "emulator_6x2pt": "6×2pt — EMUL2 vs CAMB",
@@ -995,8 +996,10 @@ def show_step(
         unit = "rank" if 1 == ranks else "ranks"
         title += f"  ·  {ranks} MPI {unit}"
     print(highlight(f"  [{stage}] {title}"))
-    if name == "worker_preflight":
+    if name in ("worker_preflight", "survey_preflight"):
         for line in lines:
+            if name == "survey_preflight" and line.startswith("OpenMP libraries"):
+                continue
             if line.startswith(("OpenMP checked ", "OpenMP libraries", "skipped: no affinity API",
                                 "FAIL ", "RuntimeError:", "ImportError:", "ModuleNotFoundError:")):
                 print("\t" + line.strip(), flush=True)

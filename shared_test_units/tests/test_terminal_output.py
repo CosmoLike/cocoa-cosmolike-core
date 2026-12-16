@@ -9,6 +9,35 @@ from shared_test_units import fisher
 from shared_test_units.terminal_output import _terminal_lines, scan_lines, show_step
 
 
+def test_openmp_preflight_reports(capsys):
+    """Show each placement verdict and keep the raw worker diagnostics in the log."""
+    libraries = "OpenMP libraries\tCosmoLike libgomp.so.1\tCAMB libgomp.so.1"
+    details = [
+        "ldd CosmoLike /project/interface.so\n",
+        "\tlibgomp.so.1 => /lib/libgomp.so.1 (0x1234)\n",
+        libraries + "\n",
+        'OpenMP rank 0\t{"child": {"cpus": [1, 2]}}\n',
+    ]
+    for name, ranks, threads in (("worker_preflight", 18, 5), ("survey_preflight", 10, 9)):
+        checked = f"OpenMP checked {ranks} ranks × {threads} cores."
+        lines = details + [checked + "\n"]
+        original = lines.copy()
+        show_step(stage=0, name=name, ranks=ranks, lines=lines)
+        output = capsys.readouterr().out.splitlines()
+        assert "Check OpenMP placement" in output[0]
+        assert f"{ranks} MPI ranks" in output[0]
+        expected = ["\t" + checked]
+        if name == "worker_preflight":
+            expected.insert(0, "\t" + libraries)
+        assert output[1:] == expected
+        assert lines == original
+
+        for message in ("skipped: no affinity API", "FAIL  rank 0 overlaps rank 1",
+                        "RuntimeError: wrong number of ranks"):
+            show_step(stage=0, name=name, ranks=ranks, lines=[message + "\n"])
+            assert capsys.readouterr().out.splitlines()[1:] == ["\t" + message]
+
+
 def test_mpi_reset_runs_before_stage_six_summary(capsys):
     """Hide stray rank resets without losing the verdict or failure text."""
     resets = "\033[0m" * 18
