@@ -12,6 +12,7 @@
    2. [FAQ: When should a reference be refreshed?](#refresh)
    3. [FAQ: How can a new project use these checks?](#new_project)
    4. [FAQ: Where should users look when a check fails?](#debug)
+   5. [FAQ: How much RAM should I allow for a data-vector run?](#memory)
 
 # Running a frozen data-vector check <a name="run"></a>
 
@@ -332,6 +333,9 @@ and handle their saved outputs. [Package entry point](__init__.py)
 | [suites.py](suites.py) | Factories for example, race, accuracy, matter-power and cache checks. |
 | [projection_suites.py](projection_suites.py) | Projection, photo-z, non-Limber and scale-cut comparisons. |
 | [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
+| [estimate_memory.py](estimate_memory.py) | [Compare per-node RAM estimates](#memory) for several MPI rank counts before launching a job. |
+| [ladder_memory.py](ladder_memory.py) | Read the native integration and w0wa trials from the project's own test drivers. |
+| [projection_memory.py](projection_memory.py) | Count retained and temporary arrays for real-space and Fourier projections. |
 | [nonlimber_bias.py](nonlimber_bias.py) | Compare FKEM and SVD clustering with freely varying quadratic galaxy bias. |
 | [nonlimber_joint.py](nonlimber_joint.py) | Compare the final N-models example with stricter non-Limber and integration controls. Each project declares its probes and boundary points in `tests/data_vector/nonlimber_joint_refinement.py`. |
 | [run_joint_refinement.sh](run_joint_refinement.sh) | Run the diagnostic after the last Stage 2 selection. Resume checks the effective model, CAMB settings, point bank and saved outputs before reusing a result. A missing or stale record triggers this step again. Publication verifies the same record before copying files. |
@@ -450,6 +454,8 @@ python -m pytest shared_test_units/tests/test_*.py
 | [test_joint_sequence.py](tests/test_joint_sequence.py) | Check that the final settings reach the joint step before Stage 4. |
 | [test_point_distribution.py](tests/test_point_distribution.py) | Order, completeness and setup ownership in the MPI accuracy checks. |
 | [test_projection_exports.py](tests/test_projection_exports.py) | The integration imports used by existing survey test scripts. |
+| [test_estimate_memory.py](tests/test_estimate_memory.py) | Per-node budgets, lens parameters, band centers and simultaneous allocations. |
+| [test_projection_memory.py](tests/test_projection_memory.py) | Allocation sizes for the Limber, FKEM and SVD paths. |
 | [test_stage7_output.py](tests/test_stage7_output.py) | The terminal view that summarizes advisory EMUL2 versus CAMB comparisons. |
 | [test_survey_accuracy.py](tests/test_survey_accuracy.py) | Survey accuracy decisions with fixed synthetic records and no model runs. |
 | [test_survey_blocks.py](tests/test_survey_blocks.py) | Native block checks with small deterministic masked vectors. |
@@ -599,3 +605,40 @@ reporting code where the predictions have the same meaning.
 | A prediction distance is unexpectedly large | Compare the ordered means with the same scale cuts and precision, then identify the affected probe or bins. |
 | E5 reports invalid points | Inspect the installed theory providers and the per-point CAMB and emulator status in the run directory. |
 | The final FoM rung changes appreciably | Inspect `fom_accuracy.tsv`, the measured stencil names and the saved numerical settings for the two rungs. |
+
+## FAQ: How much RAM should I allow for a data-vector run? <a name="memory"></a>
+
+From the activated `Cocoa/` folder, compare the numbers of MPI ranks that
+would run **at the same time on one machine**. Run the estimator once,
+outside MPI. It reads the test settings and dataset without building a
+model or starting a test.
+
+```bash
+tool=external_modules/code/cosmolike_core/shared_test_units/estimate_memory.py
+python "$tool" projects/lsst_y1 --ranks 1 2
+python "$tool" projects/desy1xplanck --ranks 1 4 10 --memory-gib 450
+```
+
+The first command uses available RAM on the laptop or the memory assigned
+by Slurm. The second lets you plan for another machine. Use the rank count
+of the heavy step, which can differ from the Slurm task count. Add
+`--run RUN_FOLDER` to read working YAMLs and available survey selections.
+Use `--details` to list the estimates for individual settings.
+
+The estimate adds the retained projection tables to the largest temporary
+allocation group in each trial. MPI ranks have separate copies. OpenMP
+threads share them. A lens bin can need a second integration interval for
+magnification. The largest bin sets the size of the whole table. The two
+columns show the effect of this split where the lens parameters allow it.
+
+An overrun means that the modeled allocations alone exceed the budget if
+all ranks peak together. Try fewer ranks. If one rank still exceeds the
+budget, plan for a larger machine. A positive balance must cover CAMB,
+Python, FFTs, additional probes, other stages and the operating system.
+Use `--extra-gib-per-rank` to include an allowance for those costs per
+process. Reserved arrays can also occupy less physical memory when a
+Fourier calculation touches only a subset of their rows.
+
+The estimator covers two-point survey accuracy ladders, including the
+Fourier cap test, and projects with the native integration and w0wa
+drivers. It reports unsupported test families explicitly.
