@@ -34,6 +34,7 @@ from .fisher import (
     _noise_screen_selection,
     _save_fisher_points,
     compute_matter_emulator_fisher,
+    prepare_amplitude_bias_cuts,
     _fom_screen_stages,
     _top_accuracy_controls,
     _read_fom_target_shifts,
@@ -1273,6 +1274,7 @@ class _PriorCheckRun:
     likelihood_name: str  # key of the survey likelihood in info
     camb_args: dict  # the matched CAMB extra_args
     fisher_settings: dict  # copy of info that the Fisher stages start from
+    fisher_cuts: object  # matching hard cuts used by all Fisher stages
     emul2_path: object  # the project's matched EMUL2 example yaml, or None
     emul2_example: dict  # that example's Cobaya input
     emul2_matched: bool  # True when its H(z) network fits this dark energy
@@ -1710,16 +1712,12 @@ def _prior_check_configuration(
     source = project / settings.configuration
     emulator_code_dir = settings.emulator_code_dir
     if emulator_code_dir is None:
-        emulator_code_dir = os.environ.get(
-            "EMULATOR_CODE_DIR",
-            root / "external_modules/code/emulators/emultrf",
-        )
+        default_code = root / "external_modules/code/emulators/emultrf"
+        emulator_code_dir = os.environ.get("EMULATOR_CODE_DIR", default_code)
     emulator_data_dir = settings.emulator_data_dir
     if emulator_data_dir is None:
-        emulator_data_dir = os.environ.get(
-            "EMULATOR_DATA_DIR",
-            root / "external_modules/data/emultrf",
-        )
+        default_data = root / "external_modules/data/emultrf"
+        emulator_data_dir = os.environ.get("EMULATOR_DATA_DIR", default_data)
     code_dir = Path(emulator_code_dir)
     data_dir = Path(emulator_data_dir)
     (
@@ -1728,8 +1726,7 @@ def _prior_check_configuration(
         test_bounds,
         fixed_baryon_coordinates,
         _,
-    ) = (
-        _matter_emulator_configuration(source))
+    ) = _matter_emulator_configuration(source)
     likelihood_name = next(iter(info["likelihood"]))
     check_benchmark_physics(
         info=info,
@@ -1758,6 +1755,9 @@ def _prior_check_configuration(
         settings.use_emulator_switch,
     )
     fisher_settings = copy.deepcopy(info)
+    fisher_cuts = settings.amplitude_bias_cuts
+    if settings.fisher:
+        fisher_cuts = prepare_amplitude_bias_cuts(info=fisher_settings, declared=fisher_cuts)
     (
         emul2_path,
         emul2_example,
@@ -1798,6 +1798,7 @@ def _prior_check_configuration(
         likelihood_name=likelihood_name,
         camb_args=camb_args,
         fisher_settings=fisher_settings,
+        fisher_cuts=fisher_cuts,
         emul2_path=emul2_path,
         emul2_example=emul2_example,
         emul2_matched=emul2_matched,
@@ -2900,7 +2901,7 @@ def _run_fisher_stage(
                 select_vector=settings.select_vector,
                 derivative_provider=settings.derivative_provider,
                 stencil_rows_provider=settings.stencil_rows_provider,
-                amplitude_bias_cuts=settings.amplitude_bias_cuts,
+                amplitude_bias_cuts=run.fisher_cuts,
                 fom_pairs=settings.fisher_fom_pairs,
                 mpi_comm=mpi_comm,
                 sample=not single_step and stage == stages[-1],

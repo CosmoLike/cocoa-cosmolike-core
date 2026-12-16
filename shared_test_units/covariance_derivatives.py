@@ -14,80 +14,11 @@ bounded prior without assigning it false Gaussian curvature.
 import ast
 from copy import deepcopy
 from hashlib import sha256
-import math
 import os
 from pathlib import Path
-import re
 
 import numpy as np
 from .survey_test_settings import load as load_survey_settings
-
-
-def _separate_amplitude_cuts(
-    expression,  # one max-over-bins external prior from an Evaluate YAML
-):
-    """Express a galaxy-amplitude maximum as equivalent per-bin cuts.
-
-    The source expression is parsed and rebuilt before any replacement.
-    With As_1e9 positive throughout the analysis prior, ``a*max(q_i)<=L``
-    and every ``a*q_i<=L`` select the same points. Separate declarations
-    let the Fisher helper read the cut boundary without adding curvature.
-
-    Arguments:
-      expression = lambda text from the amplitude_cut prior of one survey.
-
-    Returns:
-      dictionary {amplitude_cut_<bias>: equivalent lambda text}.
-
-    Raises:
-      ValueError when the expression is not the expected positive-amplitude
-      maximum with distinct galaxy-bias names and positive constants.
-    """
-    pattern = (
-        r"lambda As_1e9, (?P<names>[A-Za-z_][A-Za-z_0-9]*"
-        r"(?:, [A-Za-z_][A-Za-z_0-9]*)*): 0\.0 if "
-        r"\(As_1e9/(?P<amplitude>[0-9.eE+-]+)\)\*max\("
-        r"(?P<terms>.+)\) <= (?P<limit>[0-9.eE+-]+) else -np\.inf"
-    )
-    match = re.fullmatch(pattern, expression)
-    if match is None:
-        raise ValueError("The amplitude_cut prior has an unsupported expression.")
-    bias_names = match["names"].split(", ")
-    terms = re.findall(
-        r"\(([A-Za-z_][A-Za-z_0-9]*)/([0-9.eE+-]+)\)\*\*2",
-        match["terms"],
-    )
-    rebuilt_terms = []
-    for name, reference in terms:
-        rebuilt_terms.append(f"({name}/{reference})**2")
-    if (len(bias_names) != len(set(bias_names)) or len(terms) != len(bias_names)
-            or bias_names != [name for name, _ in terms]
-            or match["terms"] != ", ".join(rebuilt_terms)):
-        raise ValueError("The amplitude_cut prior must name each sampled bias once.")
-    amplitude = float(match["amplitude"])
-    limit = float(match["limit"])
-    if (not math.isfinite(amplitude) or not math.isfinite(limit)
-            or amplitude <= 0.0 or limit <= 0.0):
-        raise ValueError("The amplitude_cut reference and limit must be positive.")
-    for _, reference in terms:
-        if not math.isfinite(float(reference)) or float(reference) <= 0.0:
-            raise ValueError("Each amplitude_cut bias reference must be positive.")
-    rebuilt = (
-        f"lambda As_1e9, {', '.join(bias_names)}: 0.0 if "
-        f"(As_1e9/{match['amplitude']})*max({', '.join(rebuilt_terms)}) "
-        f"<= {match['limit']} else -np.inf"
-    )
-    if ast.dump(ast.parse(expression)) != ast.dump(ast.parse(rebuilt)):
-        raise ValueError("The amplitude_cut prior changed during interpretation.")
-    cuts = {}
-    for bias_name, reference in terms:
-        cut_name = f"amplitude_cut_{bias_name}"
-        cuts[cut_name] = (
-            f"lambda As_1e9, {bias_name}: 0.0 if "
-            f"(As_1e9/{match['amplitude']})*({bias_name}/{reference})**2 "
-            f"<= {match['limit']} else -np.inf"
-        )
-    return cuts
 
 
 def _highest_controls(
@@ -155,7 +86,7 @@ def inputs(
     """
     from cobaya.parameterization import Parameterization
 
-    from .fisher import declared_amplitude_bias_cuts
+    from .fisher import declared_amplitude_bias_cuts, separate_amplitude_cuts
     from .survey_accuracy import Case, configuration
 
     project = Path(project)
@@ -194,7 +125,7 @@ def inputs(
         raise ValueError(f"Unexpected external prior names: {sorted(priors)}.")
     if model_input["params"]["As_1e9"]["prior"]["min"] <= 0.0:
         raise ValueError("Separate amplitude cuts require As_1e9 > 0 throughout its prior.")
-    cuts = _separate_amplitude_cuts(expression=priors["amplitude_cut"])
+    cuts = separate_amplitude_cuts(expression=priors["amplitude_cut"])
     del priors["emulator_omegabh2_cap"]
     del priors["amplitude_cut"]
     priors.update(cuts)
