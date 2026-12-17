@@ -422,7 +422,7 @@ also follow this repository's existing
 [data-vector](../plot_datavectors.py) and
 [covariance](../plot_covariances.py) functions. The new helpers implement no
 upstream scientific kernel; the original-code comparison belongs to the
-[DES three-point project](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf), with its
+DES three-point project (des_3pcf), with its
 pinned source and input records.
 
 <a name="fisher-accuracy"></a>
@@ -469,7 +469,7 @@ Interpolation kinks and coherent derivative changes need different checks.
 A small omitted-column share at the baseline does not bound that column's
 error at a new setting, and replacing selected columns does not calculate
 a full finer-grid Fisher matrix. The
-[project accuracy notebook](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/EXAMPLE_FISHER_ACCURACY.ipynb)
+project accuracy notebook (`EXAMPLE_FISHER_ACCURACY.ipynb` in the des_3pcf project)
 reads those distinctions from saved results; the
 [accuracy guide](../../cosmolike/3pcf/README.md#accuracy-controls)
 explains the estimator and its assumptions. None of these plotters imports
@@ -514,11 +514,11 @@ above residuals, shares a linear vertical range within each row and uses
 logarithmic angular axes. `show=None` returns the figure and axes. The
 project wrapper selects source bins; it does not refit coefficients on the
 displayed subset. The
-[IA notebook](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/notes/intrinsic_alignments/EXAMPLE_FISHER_IA.ipynb)
+IA notebook (`notes/intrinsic_alignments/EXAMPLE_FISHER_IA.ipynb` in the des_3pcf project)
 illustrates NLA (nonlinear linear alignment) versus fluctuation amplitude
 and TATT alignment
 versus torquing, following the scaled-response construction in the
-[fingers-of-God note](https://github.com/SBU-COSMOLIKE/cocoa_lssty1xdesi/tree/main/notes/fog_parameter_degeneracy_study).
+fingers-of-God note (`notes/fog_parameter_degeneracy_study/` in the lssty1xdesi project).
 
 The signed overlap of the two derivatives measures their relative shape
 in the covariance metric. Its magnitude can increase even when added

@@ -42,7 +42,7 @@ not from a full-B native projection model.
 
 The required table introduces a separate interpolation error and preparation
 cost. The
-[recorded comparisons](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/bihalofit_validation.md)
+recorded comparisons (`tests/studies/bihalofit_validation.md` in the des_3pcf project)
 keep their input choices and numerical results; they do not certify current
 full-forecast accuracy or timing. The regression tests compare the Python
 equation with stored C outputs pinned by SHA-256, and test C
@@ -145,7 +145,7 @@ avoid a second recurrence cancellation. These are evaluations of the same
 integral, with explicit iteration limits; the physical Simpson grids and
 root tolerance are unchanged.
 
-The [special-function tests](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/data_vector/test_bihalofit_python.py)
+The special-function tests (`tests/data_vector/test_bihalofit_python.py` in the des_3pcf project)
 compare with 80-digit mpmath values at 13 shapes on both sides of zero,
 including the 0.001 branch boundary and a negative-integer recurrence
 crossing, with 12 lower bounds from $`10^{-300}`$ to 1000. The test requires
@@ -351,14 +351,14 @@ calibration of high-$`k`$ power.
 The direct project pipeline uses the reusable producer without Cobaya's
 component manager. The focused unit test instantiates Cobaya's real base
 class with an explicit array provider. The separate
-[actual provider-graph check](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/bihalofit_cobaya_check.py) creates
+actual provider-graph check (`tests/studies/bihalofit_cobaya_check.py` in the des_3pcf project) creates
 a real Cobaya Model, loads the installed CAMB 1.6.7, and uses a validating
 likelihood consumer to request both baseline and background products.
 Its A, unchanged A, B, restored A sequence passed: unchanged inputs retain
 the same owner, a changed primordial amplitude replaces it, and restoring
 the amplitude restores identical table values.
 
-The [saved provider result](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/results/bihalofit_cobaya_provider.json)
+The saved provider result (`tests/studies/results/bihalofit_cobaya_provider.json` in the des_3pcf project)
 records all component settings, requirements and input hashes, and pins the
 exact component revisions it checked by SHA-256. CAMB was
 asked for a physical wavenumber limit of 5 per Mpc; its internally extended
@@ -371,7 +371,7 @@ It does not test a survey likelihood or replace a full inference run.
 ## Validation and physical limits <a name="validation"></a>
 
 Component regression, supplied-table projection and refinement are
-different checks. The [recorded comparisons](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/bihalofit_validation.md)
+different checks. The recorded comparisons (`tests/studies/bihalofit_validation.md` in the des_3pcf project)
 retain their input choices and numerical results. They do not establish
 convergence of every survey Fisher derivative. The fit's use of
 $`P(k,0)D(z)^2`$ assumes scale-independent growth; agreement with its

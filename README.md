@@ -12,14 +12,15 @@
    2. [FAQ: How do halos use massive neutrinos?](#neutrinos)
    3. [FAQ: What does the cluster code calculate?](#clusters)
    4. [FAQ: Which units do the interfaces use?](#units)
-   5. [FAQ: How are accuracy and parallelism controlled?](#numerics)
-   6. [FAQ: Why does the cNG read the power spectrum in log k?](#logk)
-   7. [FAQ: What establishes a usable covariance?](#positivity)
+   5. [FAQ: Which accuracy settings are available?](#accuracy_settings)
+   6. [FAQ: How are accuracy and parallelism controlled?](#numerics)
+   7. [FAQ: Why does the cNG read the power spectrum in log k?](#logk)
+   8. [FAQ: What establishes a usable covariance?](#positivity)
 
 # Overview <a name="overview"></a>
 
 This repository contains the C calculations, C++ interfaces and shared
-Python tools used by [Cocoa](https://github.com/CosmoLike/cocoa)'s
+Python tools used by Cocoa's
 CosmoLike projects. A project supplies its survey data, redshift bins,
 likelihood configuration and compiled Python interface. This repository
 supplies the calculations that those projects share.
@@ -82,7 +83,7 @@ are reference material for particular calculations.
 # Running a likelihood example <a name="likelihood"></a>
 
 We assume users have installed Cocoa and its LSST Y1 project using the
-[Cocoa installation guide](https://github.com/CosmoLike/cocoa#required_packages_conda),
+Cocoa installation guide (Cocoa's main README, section "Installation of core packages"),
 activated the Conda environment with `conda activate cocoa`, and opened
 Bash in `cocoa/Cocoa`. The core is compiled through each project; it is
 not a standalone likelihood executable.
@@ -131,11 +132,11 @@ A completed run with a finite score establishes that the configured
 calculation ran; it does not establish that the evaluated model fits the
 data well. Other surveys have their own examples
 and compilation scripts; see the
-[Cocoa project guide](https://github.com/CosmoLike/cocoa/tree/main/Cocoa/projects).
+Cocoa project guide (`Cocoa/projects/README.md` in Cocoa).
 
 > [!TIP]
 > For the other LSST Y1 observables and sampler examples, see the
-> [LSST Y1 project guide](https://github.com/CosmoLike/cocoa_lsst_y1).
+> LSST Y1 project guide (the lsst_y1 project's README).
 
 # Running the notebooks <a name="notebooks"></a>
 
@@ -283,7 +284,7 @@ Jupyter notebook    -> Armadillo _wrapper    -> shared covariance C
 >
 > Use project CLI entry points as the production performance baseline.
 > The measured wrapper/CLI runtime ratio and its conditions are in
-> [Cocoa's main README](https://github.com/CosmoLike/cocoa#overview).
+> Cocoa's main README, section "Overview".
 
 ### Production interface
 
@@ -450,7 +451,7 @@ localization used by its mean model.
 Its cluster cNG treats clusters as
 linearly biased matter tracers; count cross covariance contains SSC only.
 Selected-cluster one-halo cNG and non-SSC count–spectrum terms are omitted
-and recorded in each output. The [DES cluster running guide](https://github.com/SBU-COSMOLIKE/cocoa_des_cluster/tree/main/covariance#joint)
+and recorded in each output. The DES cluster running guide (`covariance/README.md` in the des_cluster project, section "Cluster 6x2pt + counts")
 explains those limits, the known Y null rows, and the saved row positions.
 
 > [!NOTE]
@@ -470,7 +471,7 @@ hybrid evaluate YAML; `--check` evaluates its fiducial without sampling.
 The annealed Emcee minimization and profiles include priors. Nautilus uses
 Cobaya's independent prior distributions and includes external prior factors
 once. MPI ranks own their models locally and exchange parameter arrays and
-scalar scores. See the [LSST Y1 hybrid examples](https://github.com/CosmoLike/cocoa_lsst_y1#cobaya_base_code_examples_emul2)
+scalar scores. See the LSST Y1 hybrid examples (the lsst_y1 project's README, section "Running Hybrid Cosmolike-ML emulators")
 for CPU setup, output formats, convergence limits and multi-node launch steps.
 The [validation record](dev_scripts/hybrid_sampling_validation_20261007.json)
 covers 16 project configurations (eight projects, two evaluate examples
@@ -820,6 +821,19 @@ changes one setting at a time. The all-settings checks, A1–A6 in LSST Y1,
 use the project's pushed values together for each probe and
 intrinsic-alignment model. An ordinary vector is reused only for the
 same probe and model.
+
+> [!Warning]
+> The pushed and reference integration settings need far more memory
+> than the MCMC settings. At integration level 7 each radial panel holds
+> 8,192 Gauss–Legendre nodes, times the observable's multiplier
+> (`integration_accuracy_ss`, `_gs`, `_gg`, ...), and a lens bin can use
+> two panels. `C_gs_tomo_limber_work` in `cosmolike/cosmo2D.c` then
+> allocates in every MPI process a galaxy–galaxy lensing table of
+> 10 × (lens bins) × (multipoles) × (nodes) double-precision numbers.
+> With multiplier 4 that is 5.2 MB per lens bin and multipole: five lens
+> bins and a thousand multipoles need 26 GB per process for this table
+> alone. Run these settings with few MPI processes per node and more
+> OpenMP threads per process, and give the job the node's whole memory.
 
 Each evaluation runs in a fresh process. The worker captures the
 full-precision theory vector and verifies that it reproduces the
@@ -1345,6 +1359,94 @@ Covariance component bindings accept contiguous `float64` arrays;
 field and band indices use `int32`. Returned arrays own their data.
 [The Python covariance guide](cosmolike_notebook_utils/covariance/README.md)
 defines field ordering, shapes, mask normalization and noise conventions.
+
+## FAQ: Which accuracy settings are available? <a name="accuracy_settings"></a>
+
+Each project's likelihood YAMLs (`likelihood/<name>.yaml`) hold the
+data-vector accuracy settings, with a comment for each key. The
+`likelihood` block of an example YAML can override any of them. Each
+setting refines one numerical approximation of a fixed physical model.
+None of them changes the physics.
+
+The settings fall into four groups (Table 18):
+
+- **Tables.** CosmoLike computes slowly varying functions once per
+  cosmology and stores them in lookup tables, then interpolates. Examples
+  are the matter power spectrum, the lensing efficiencies and the one-loop
+  spectra. These settings set how densely the tables are sampled.
+- **Quadrature.** A line-of-sight integral is a weighted sum of its
+  integrand at fixed Gauss–Legendre nodes in comoving distance. These
+  settings set the number of nodes.
+- **Non-Limber projection.** At low multipoles, galaxy clustering and
+  galaxy–galaxy lensing use the exact (non-Limber) projection. These
+  settings set its multipole range, its distance grid and its early exit
+  to Limber.
+- **Cutoffs.** The highest multipole of the real-space transforms and the
+  highest wavenumber of the input power spectrum.
+
+**Table 18.** The data-vector accuracy settings of the likelihood YAMLs.
+
+| Setting | Group | What it refines |
+| --- | --- | --- |
+| `accuracyboost` | Tables | The density of every CosmoLike table: the redshift, wavenumber, scale-factor, multipole and non-Limber distance grids. It also multiplies `kmax_boltzmann`. Above 1, it divides both early-exit tolerances by 1 + 2 (`accuracyboost` − 1). It does not change the quadrature nodes. |
+| `pk_z_refinement` | Tables | An integer multiplier of the redshift nodes of the P(k, z) table. The Boltzmann code's redshifts stay the same; CosmoLike samples the spline through them more densely. |
+| `pk_k_refinement` | Tables | An integer multiplier of the wavenumber intervals of the P(k, z) table. |
+| `lensing_efficiency_refinement` | Tables | An integer multiplier of the scale-factor grid of the lensing efficiencies. It also sizes the halo-model scale-factor tables. |
+| `internal_accuracyboost` | Tables | The density of the C-FAST-PT convolution grid relative to its output table. C-FAST-PT computes the one-loop spectra of the TATT alignment model and of the nonlinear galaxy bias. |
+| `fastpt_refinement` | Tables | An integer multiplier of the C-FAST-PT output wavenumber grid. |
+| `integration_accuracy` | Quadrature | The quadrature level. Each integral family takes its base number of nodes from a ladder of levels; [Accuracy checks](#dv_accuracy) gives the ladders. |
+| `integration_accuracy_ss`, `_gs`, `_gg`, … | Quadrature | A multiplier of the nodes of one probe's radial integral, rounded up. Table 15 lists the probes. |
+| `lmax_nonlimber` | Non-Limber | The multipole below which galaxy clustering and galaxy–galaxy lensing use the non-Limber projection. Limber applies from it upward. |
+| `nonlimber_tolerance_gg`, `nonlimber_tolerance_gs` | Non-Limber | The early exit. A lens bin (gg) or a lens–source pair (gs) switches to Limber below `lmax_nonlimber` once its non-Limber $`C_\ell`$ agrees with Limber within the tolerance. Zero turns the exit off. Fourier-space data vectors never take it. |
+| `nonlimber_accuracyboost` | Non-Limber | The density of the comoving-distance grid on which the non-Limber $`C_\ell`$ sample the galaxy kernels before the FFTLog transform, times `accuracyboost`. Thin lens bins need a finer grid. |
+| `nonlimber_zmax` | Non-Limber | The upper redshift of that grid. Every kernel must end below it, or its non-Limber $`C_\ell`$ is truncated. |
+| `nonlimber_lowrank_rank` | Non-Limber | The number of terms that the low-rank clustering method keeps per lens bin. It applies only with `nonlimber_lowrank_gg: 1`. |
+| `nonlimber_lowrank_lmax` | Non-Limber | The multipole below which the low-rank method is exact. Limber applies from it upward. |
+| `lmax` | Cutoffs | The highest multipole of the Legendre sums that turn $`C_\ell`$ into real-space correlation functions. Smaller angles need a larger value. |
+| `kmax_boltzmann` | Cutoffs | The highest wavenumber of the P(k, z) that the likelihood requests from the Boltzmann code or the emulator, times `accuracyboost`. CosmoLike extrapolates above it. |
+
+The Boltzmann code has its own settings, in the theory block of the
+example YAML. For CAMB, `AccuracyBoost`, `k_per_logint` and `kmax`
+refine the Boltzmann solution itself (Table 14). Because the likelihood
+requests the power spectrum up to `kmax_boltzmann` × `accuracyboost`,
+Cobaya runs CAMB at least to that wavenumber.
+
+Some keys look like accuracy settings but choose a model or an input
+convention:
+
+- `adopt_limber_gg` and `adopt_limber_gs` choose the projection;
+- `nonlimber_lowrank_gg` chooses the non-Limber clustering method;
+- `photoz_interpolation_type`, `photoz_histogram_akima` and
+  `photoz_histogram_akima_factor` choose how CosmoLike reconstructs the
+  n(z) from its histogram, and `photoz_zmid_convention` says what the
+  redshift column of the n(z) file means;
+- `growth_k` chooses the wavenumber at which the growth factor is read.
+
+No accuracy boost changes these keys. A change of one of them changes the
+prediction itself, so it needs a comparison of its own.
+
+Projects with CMB lensing, cluster or three-point observables add
+settings of their own, for example the cluster and CMB-lensing
+multipliers of Table 15. The comments of their likelihood YAMLs explain
+them. On the data-vector emulator route (`use_emulator: 1`), CosmoLike
+computes only the terms the emulator does not, at fixed low settings
+that replace `accuracyboost` and `integration_accuracy`.
+
+The covariance has separate settings, in the `covariance` block of the
+evaluate YAML. A data-vector setting does not refine the covariance, and
+a covariance setting does not refine the data vector. Each project's
+`covariance/README.md` lists them, and [Covariance
+calculations](#covariance) explains the method.
+
+To check a setting, change it alone at a fixed cosmology, nuisance point
+and mask, and measure the change of the prediction with the $`\Delta\chi^2`$
+of [Accuracy checks](#dv_accuracy). Refine the quadrature separately from
+the tables: a larger `accuracyboost` adds no quadrature nodes. A larger
+setting does not prove convergence: it shows how much the prediction
+moves between two settings. High quadrature levels need much more memory
+(the warning in [Accuracy checks](#dv_accuracy)). Each project's
+`tests/data_vector/README.md` gives the settings its tests select for
+sampling, postprocessing and Fisher derivatives.
 
 ## FAQ: How are accuracy and parallelism controlled? <a name="numerics"></a>
 

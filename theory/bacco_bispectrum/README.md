@@ -25,7 +25,7 @@ The emulators describe cold dark matter and baryons together. Lensing
 also responds to massive neutrinos. This note defines the approximation
 used to connect those matter fields, the continuation outside emulator
 training ranges, and the checks needed before interpreting a forecast.
-The separate [executed validation record](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/tests/studies/bacco_validation.md)
+The separate executed validation record (`tests/studies/bacco_validation.md` in the des_3pcf project)
 reports interpolation checks and a five-parameter Fisher comparison.
 Numerical agreement between implementations cannot establish the missing
 physical calibration described below.

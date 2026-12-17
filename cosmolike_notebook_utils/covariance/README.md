@@ -228,7 +228,7 @@ by one linear bias per density leg; count cross terms contain SSC only.
 Selected-cluster one-halo cNG corrections and non-SSC count–spectrum
 terms remain outside this forecast. Every output records those omissions.
 For an executable example and its physical choices, use the
-[DES cluster guide](https://github.com/SBU-COSMOLIKE/cocoa_des_cluster/tree/main/covariance#joint).
+DES cluster guide (`covariance/README.md` in the des_cluster project, section "Cluster 6x2pt + counts").
 The result includes count means and positions, all six two-point families,
 separate components, and the optional Y transformation on every cross block.
 `valid_indices` excludes only its defined last-bin null modes. Numerical

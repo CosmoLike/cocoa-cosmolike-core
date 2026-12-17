@@ -995,7 +995,7 @@ sources are compiled through the project, not as a standalone program.
 
 The project's YAML and dataset choose the model, numerical settings,
 binning, data, covariance and scale cuts. Other projects supply their own
-examples and tests; see the [Cocoa project guide](https://github.com/CosmoLike/cocoa/tree/main/Cocoa/projects).
+examples and tests; see the Cocoa project guide (`Cocoa/projects/README.md` in Cocoa).
 The [notebook instructions](../README.md#notebooks) show how to inspect
 intermediate predictions interactively.
 
