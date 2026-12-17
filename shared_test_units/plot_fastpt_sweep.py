@@ -12,33 +12,15 @@ import argparse
 import json
 from pathlib import Path
 
-import matplotlib
+# Both the direct script and the package import use the same style.
+if __package__:
+    from .plot_style import configure_plotting
+else:
+    from plot_style import configure_plotting
 
-matplotlib.use("Agg")
+configure_plotting()
 import matplotlib.pyplot as plt
 import numpy as np
-
-
-# Figure style of the whole notebook: the shared plotting functions never change
-# rcParams, so these lines set every font, tick and grid default.
-matplotlib.rcParams['mathtext.fontset'] = 'stix'
-matplotlib.rcParams['font.family'] = 'STIXGeneral'
-matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-matplotlib.rcParams['xtick.bottom'] = True
-matplotlib.rcParams['xtick.top'] = False
-matplotlib.rcParams['ytick.right'] = False
-matplotlib.rcParams['axes.edgecolor'] = 'black'
-matplotlib.rcParams['axes.linewidth'] = '1.0'
-matplotlib.rcParams['axes.labelsize'] = 'medium'
-matplotlib.rcParams['axes.grid'] = True
-matplotlib.rcParams['grid.linewidth'] = '0.0'
-matplotlib.rcParams['grid.alpha'] = '0.18'
-matplotlib.rcParams['grid.color'] = 'lightgray'
-matplotlib.rcParams['legend.labelspacing'] = 0.77
-matplotlib.rcParams['savefig.bbox'] = 'tight'
-matplotlib.rcParams['savefig.format'] = 'pdf'
 
 
 PRINT_FLOOR = 5e-7

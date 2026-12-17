@@ -42,6 +42,7 @@ from cobaya.yaml import yaml_dump
 
 from shared_test_units.common import (
     check_focused_groups, draw_focused_rows, require_timing_threads)
+from shared_test_units.plot_style import set_figure_style
 from shared_test_units.fisher import compute_matter_emulator_fisher
 from shared_test_units.freeze import configure_nmodels_threads
 from shared_test_units.projection_suites import _check_native_threads
@@ -432,30 +433,6 @@ def paired_bias_distances(
     if not np.all(remainder <= 1.e-12 * scale + 1.e-15):
         raise ValueError("The paired covariance decomposition did not close.")
     return np.array([free, zero, increment, cross])
-
-
-def set_figure_style():
-    """Use the shared typeface and line conventions inside an rc_context."""
-    import matplotlib
-
-    matplotlib.rcParams['mathtext.fontset'] = 'stix'
-    matplotlib.rcParams['font.family'] = 'STIXGeneral'
-    matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-    matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-    matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-    matplotlib.rcParams['xtick.bottom'] = True
-    matplotlib.rcParams['xtick.top'] = False
-    matplotlib.rcParams['ytick.right'] = False
-    matplotlib.rcParams['axes.edgecolor'] = 'black'
-    matplotlib.rcParams['axes.linewidth'] = '1.0'
-    matplotlib.rcParams['axes.labelsize'] = 'medium'
-    matplotlib.rcParams['axes.grid'] = True
-    matplotlib.rcParams['grid.linewidth'] = '0.0'
-    matplotlib.rcParams['grid.alpha'] = '0.18'
-    matplotlib.rcParams['grid.color'] = 'lightgray'
-    matplotlib.rcParams['legend.labelspacing'] = 0.77
-    matplotlib.rcParams['savefig.bbox'] = 'tight'
-    matplotlib.rcParams['savefig.format'] = 'pdf'
 
 
 def plot_ranks(output):

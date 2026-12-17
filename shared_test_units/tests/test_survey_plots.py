@@ -137,3 +137,18 @@ def test_plot_accuracy_refuses_truncated_scores(tmp_path):
         plot_accuracy(tmp_path)
     assert not (tmp_path / "accuracy.png").exists()
     assert not (tmp_path / "accuracy.pdf").exists()
+
+
+def test_figure_style_restores_callers_defaults():
+    """Test figures may use house fonts without changing another figure."""
+    import matplotlib
+    from shared_test_units.plot_style import set_figure_style
+
+    with matplotlib.rc_context({"font.family": "sans-serif", "axes.grid": False}):
+        before = matplotlib.rcParams.copy()
+        with matplotlib.rc_context():
+            set_figure_style()
+            assert matplotlib.rcParams["font.family"] == ["STIXGeneral"]
+            assert matplotlib.rcParams["axes.grid"]
+            assert matplotlib.rcParams["savefig.format"] == "pdf"
+        assert matplotlib.rcParams.copy() == before

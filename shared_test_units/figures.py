@@ -56,7 +56,9 @@ from .baseline_yamls import tests_path
 # files without opening a window, so the scripts also run on a machine
 # without a display. It must be chosen before pyplot is imported.
 import matplotlib
-matplotlib.use("Agg")
+from .plot_style import set_figure_style, use_agg
+
+use_agg()
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -1557,7 +1559,6 @@ def plot_native_integration(
     import numpy as np
     import matplotlib
 
-    matplotlib.use("Agg")
     from matplotlib import pyplot as plt
     from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 
@@ -1626,24 +1627,7 @@ def plot_native_integration(
     # rc_context restores matplotlib's global settings on exit, so the
     # house style below stays local to this figure
     with matplotlib.rc_context():
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
+        set_figure_style()
 
         # one color, marker and size per probe; NLA filled, TATT open
         colors = {
@@ -1868,30 +1852,10 @@ def plot_shear_responses(path):
     grid. The cumulative curves use the fractions stored in the NPZ.
     """
     import matplotlib
-    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     with plt.rc_context():
-        # Figure style of the whole notebook: the shared plotting functions never change
-        # rcParams, so these lines set every font, tick and grid default.
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
+        set_figure_style()
 
         with np.load(path.with_suffix(".npz"), allow_pickle=False) as saved:
             k = saved["k"]
@@ -2039,24 +2003,7 @@ def redraw_nonlinear_comparison(directory, *, survey_label=None, joint_probe="3Ã
         tables.append(table)
 
     with matplotlib.rc_context():
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
+        set_figure_style()
         figure, axes = plt.subplots(
             nrows=2,
             ncols=len(parameters),
@@ -2217,24 +2164,7 @@ def plot_fourier_scale_cuts(directory):
         grids.append(largest)
 
     with matplotlib.rc_context():
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
+        set_figure_style()
         fig, axes = plt.subplots(
             nrows=1,
             ncols=3,

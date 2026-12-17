@@ -6,8 +6,9 @@ No new spline fit or cosmology calculation is performed here.
 from pathlib import Path
 import json
 
-import matplotlib
-matplotlib.use("Agg")
+from .plot_style import use_agg
+
+use_agg()
 import matplotlib.pyplot as plt
 import numpy as np
 

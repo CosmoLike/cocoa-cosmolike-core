@@ -85,6 +85,7 @@ from .projection_suites import (
     _pair_block_scores,
     pair_quadrature_suite,
 )
+from .plot_style import set_figure_style
 
 
 def _chi2_method(
@@ -2166,24 +2167,7 @@ def _nmodels_figure(
     with matplotlib.rc_context():
         if current:
             # Match the other current survey figures without changing the legacy style.
-            matplotlib.rcParams['mathtext.fontset'] = 'stix'
-            matplotlib.rcParams['font.family'] = 'STIXGeneral'
-            matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-            matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-            matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-            matplotlib.rcParams['xtick.bottom'] = True
-            matplotlib.rcParams['xtick.top'] = False
-            matplotlib.rcParams['ytick.right'] = False
-            matplotlib.rcParams['axes.edgecolor'] = 'black'
-            matplotlib.rcParams['axes.linewidth'] = '1.0'
-            matplotlib.rcParams['axes.labelsize'] = 'medium'
-            matplotlib.rcParams['axes.grid'] = True
-            matplotlib.rcParams['grid.linewidth'] = '0.0'
-            matplotlib.rcParams['grid.alpha'] = '0.18'
-            matplotlib.rcParams['grid.color'] = 'lightgray'
-            matplotlib.rcParams['legend.labelspacing'] = 0.77
-            matplotlib.rcParams['savefig.bbox'] = 'tight'
-            matplotlib.rcParams['savefig.format'] = 'pdf'
+            set_figure_style()
         figures.random_models_triangle(
             points=points,
             deltas=deltas,

@@ -2,8 +2,9 @@
 
 import json
 
-import matplotlib
-matplotlib.use("Agg")
+from .plot_style import use_agg
+
+use_agg()
 from matplotlib import pyplot as plt
 from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
