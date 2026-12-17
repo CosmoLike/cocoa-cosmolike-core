@@ -1,7 +1,7 @@
 """Array-only figures for three-point shear and aperture statistics.
 
-Python identifiers cannot begin with a digit. Import this requested
-directory with importlib.import_module("cosmolike_notebook_utils.3pcf").
+Python identifiers cannot begin with a digit. Import this package with
+importlib.import_module("cosmolike_notebook_utils.3pcf").
 The functions calculate no cosmology and import no compiled interface.
 See README.md for array axes, estimator labels and paper comparisons.
 """

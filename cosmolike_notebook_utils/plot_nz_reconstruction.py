@@ -8,9 +8,10 @@ A distribution is one source or lens tomographic bin. A histogram cell is
 one redshift interval inside that distribution. Keeping those two meanings
 of "bin" separate is essential when choosing the close-up and labelling bars.
 
-Run this file with the directory containing probability.json and probability.npz
-to redraw reconstructions.png. Each project's tests/studies/README.md describes
-the measurements and the command for computing them.
+Run this file with the directory containing probability.json and probability.npz.
+For saved project test records, the default PNG goes below that project's
+chains/; for other inputs it goes beside the records. Each project's
+tests/studies/README.md describes the measurements and computation command.
 """
 from pathlib import Path
 import json
@@ -218,9 +219,11 @@ def plot_nz_four_reconstructions(
             color=colour,
             label=label,
         )
+    # Keep every bar, thinning only the labels on surveys with many lens bins.
+    stride = max(1, int(np.ceil(len(bin_labels) / 20)))
     axes[1].set_xticks(
-        ticks=positions,
-        labels=bin_labels,
+        ticks=positions[::stride],
+        labels=bin_labels[::stride],
         rotation=60,
         fontsize=8,
     )
@@ -245,6 +248,25 @@ def plot_nz_four_reconstructions(
 
 if "__main__" == __name__:
     import argparse
+    if __package__:
+        from .caches import checked_chains_path
+    else:
+        from caches import checked_chains_path
+
+    def default_redraw_output(directory):
+        """Keep a redraw from project test records outside tracked tests/."""
+        input_directory = directory.resolve()
+        for ancestor in input_directory.parents:
+            if ancestor.name == "tests" and ancestor.parent.parent.name == "projects":
+                project = ancestor.parent
+                return checked_chains_path(
+                    project=project,
+                    output=project / "chains/nz_reconstruction_redraw/reconstructions.png",
+                )
+        output = directory / "reconstructions.png"
+        if not output.resolve().is_relative_to(input_directory):
+            raise ValueError(f"Redraw output leaves input directory: {output}")
+        return output
 
     parser = argparse.ArgumentParser(
         description="Redraw the n(z) reconstruction figure from saved measurements.",
@@ -254,9 +276,23 @@ if "__main__" == __name__:
         type=Path,
         help="directory containing probability.json and probability.npz",
     )
-    directory = parser.parse_args().directory
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="destination PNG (default: project chains/ for test records)",
+    )
+    args = parser.parse_args()
+    directory = args.directory
+    output = args.output
+    if output is None:
+        output = default_redraw_output(directory)
+    report = directory / "probability.json"
+    arrays = directory / "probability.npz"
+    if output.resolve() in (report.resolve(), arrays.resolve()):
+        raise ValueError("PNG output cannot replace a probability input")
+    output.parent.mkdir(parents=True, exist_ok=True)
     plot_nz_four_reconstructions(
-        report_file=directory / "probability.json",
-        arrays_file=directory / "probability.npz",
-        output_file=directory / "reconstructions.png",
+        report_file=report,
+        arrays_file=arrays,
+        output_file=output,
     )

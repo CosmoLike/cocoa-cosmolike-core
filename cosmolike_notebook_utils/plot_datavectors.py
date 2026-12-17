@@ -483,7 +483,6 @@ def plot_C_ss_tomo_limber(
                     horizontalalignment = 'center',
                     verticalalignment = 'center',
                     fontsize = bintextsize,
-                    usetex = True,
                     transform = axes[j,i].transAxes,
                 )
                 
@@ -496,7 +495,6 @@ def plot_C_ss_tomo_limber(
                         horizontalalignment = 'left',
                         verticalalignment = 'center',
                         fontsize = bintextsize,
-                        usetex = True,
                         transform = axes[j,i].transAxes,
                     )
 
@@ -918,7 +916,6 @@ def plot_xi(
                         horizontalalignment='center',
                         verticalalignment='center',
                         fontsize=bintextsize,
-                        usetex=True,
                         transform=axes[j,i].transAxes,
                     )
                 else:
@@ -929,7 +926,6 @@ def plot_xi(
                         horizontalalignment='center',
                         verticalalignment='center',
                         fontsize=bintextsize,
-                        usetex=True,
                         transform=axes[j,i].transAxes,
                     )
 
@@ -942,7 +938,6 @@ def plot_xi(
                         horizontalalignment = 'left',
                         verticalalignment = 'center',
                         fontsize = bintextsize,
-                        usetex = True,
                         transform = axes[j,i].transAxes,
                     )
 
@@ -1433,7 +1428,6 @@ def plot_C_gs_tomo_limber(
                 horizontalalignment = 'center',
                 verticalalignment = 'center',
                 fontsize = bintextsize,
-                usetex = True,
                 transform = axes[j,i].transAxes,
             )
             
@@ -1458,7 +1452,6 @@ def plot_C_gs_tomo_limber(
                     horizontalalignment = 'left',
                     verticalalignment = 'center',
                     fontsize = bintextsize,
-                    usetex = True,
                     transform = axes[j,i].transAxes,
                 )
 
@@ -1861,7 +1854,6 @@ def plot_C_gg_tomo(
             horizontalalignment = 'center',
             verticalalignment = 'center',
             fontsize = bintextsize,
-            usetex = True,
             transform = axes[i].transAxes,
         )
         
@@ -1874,7 +1866,6 @@ def plot_C_gg_tomo(
                 horizontalalignment = 'left',
                 verticalalignment = 'center',
                 fontsize = bintextsize,
-                usetex = True,
                 transform = axes[i].transAxes,
             )
 
@@ -2306,7 +2297,6 @@ def plot_gammat_tomo_limber(
                 horizontalalignment = 'center',
                 verticalalignment = 'center',
                 fontsize = bintextsize,
-                usetex = True,
                 transform = axes[j,i].transAxes,
             )
 
@@ -2331,7 +2321,6 @@ def plot_gammat_tomo_limber(
                     horizontalalignment = 'left',
                     verticalalignment = 'center',
                     fontsize = bintextsize,
-                    usetex = True,
                     transform = axes[j,i].transAxes,
                 )
 
@@ -2736,7 +2725,6 @@ def plot_wtheta_tomo(
             horizontalalignment = 'center',
             verticalalignment = 'center',
             fontsize = bintextsize,
-            usetex = True,
             transform = axes[i].transAxes,
         )
 
@@ -2749,7 +2737,6 @@ def plot_wtheta_tomo(
                 horizontalalignment = 'left',
                 verticalalignment = 'center',
                 fontsize = bintextsize,
-                usetex = True,
                 transform = axes[i].transAxes,
             )
 

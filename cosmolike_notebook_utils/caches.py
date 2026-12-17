@@ -43,8 +43,27 @@ import datetime
 import json
 import os
 import re
+from pathlib import Path
 
 import numpy as np
+
+
+def checked_chains_path(project, output):
+    """Resolve a default output below the project's chains directory.
+
+    A project may link chains to scratch storage. Reject links back into
+    project inputs and paths that escape the output directory. Return the
+    resolved Path so mkdir never creates intermediate folders before '..'.
+    """
+    project = Path(project).resolve()
+    chains = (project / "chains").resolve()
+    if (project.is_relative_to(chains)
+            or chains != project / "chains" and chains.is_relative_to(project)):
+        raise ValueError(f"Unsafe chains directory for {project}: {chains}")
+    path = Path(output).resolve()
+    if chains not in path.parents:
+        raise ValueError(f"Output {output} must be below the project's chains/ directory ({chains})")
+    return path
 
 
 # A cache name is lower-case letters, digits and underscores, e.g.

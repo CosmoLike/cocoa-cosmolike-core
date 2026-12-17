@@ -38,6 +38,7 @@ from astropy.io import fits
 CORE = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CORE))
 plots = importlib.import_module("cosmolike_notebook_utils.3pcf")
+from cosmolike_notebook_utils.caches import checked_chains_path
 
 
 def checked_file(
@@ -54,7 +55,7 @@ def checked_file(
 
 
 def main():
-    """Write labeled visual checks and their provenance to an explicit folder."""
+    """Write labeled visual checks and their provenance to the selected folder."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--project-dir",
@@ -64,11 +65,14 @@ def main():
     parser.add_argument(
         "--output-dir",
         type=Path,
-        required=True,
+        help="Figure folder (default: PROJECT_DIR/chains/3pcf_plot_examples)",
     )
     arguments = parser.parse_args()
     project = arguments.project_dir.resolve()
-    output = arguments.output_dir.resolve()
+    output = arguments.output_dir
+    if output is None:
+        output = checked_chains_path(project=project, output=project/"chains/3pcf_plot_examples")
+    output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update(
         {
@@ -298,7 +302,7 @@ def main():
         ia_source,
     )
 
-    analytic_path = project / "tests/data_vector/test_transform_physics.py"
+    analytic_path = project / "tests/data_vector/test_transform.py"
     specification = importlib.util.spec_from_file_location(
         "threepcf_plot_analytic_reference",
         analytic_path,

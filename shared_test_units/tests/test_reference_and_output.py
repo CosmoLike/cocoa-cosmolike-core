@@ -2246,6 +2246,31 @@ def test_linked_chains_cannot_include_the_project_or_its_inputs(tmp_path):
         chains.unlink()
 
 
+def test_study_paths_keep_separate_runs_and_allow_scratch(tmp_path):
+    """A study keeps its measurements even when pytest clears temporary files."""
+    from cosmolike_notebook_utils.caches import checked_chains_path
+    from shared_test_units.redshift_checks import default_nz_study_output, new_nz_study_output
+
+    project = tmp_path / "projects/survey"
+    inputs = project / "tests/studies/results"
+    inputs.mkdir(parents=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    chains = project / "chains"
+    chains.symlink_to(scratch, target_is_directory=True)
+
+    # The script reopens the same directory for --part. Pytest starts fresh.
+    folder = default_nz_study_output(project_path=project)
+    first = new_nz_study_output(project_path=project)
+    second = new_nz_study_output(project_path=project)
+    assert first != second and first.is_dir() and second.is_dir()
+    assert first.parent == second.parent == folder == scratch / "nz_reconstruction"
+    (scratch / "covariance").symlink_to(inputs, target_is_directory=True)
+    for path in (chains / "covariance/forecast.npz", project / "tests/plot.png"):
+        with pytest.raises(ValueError, match="chains"):
+            checked_chains_path(project=project, output=path)
+
+
 def test_readme_redraw_preserves_existing_figure_outside_chains(tmp_path):
     """Identify the plot by its script before the redraw removes any file."""
     from shared_test_units.readme_results import Figure, main

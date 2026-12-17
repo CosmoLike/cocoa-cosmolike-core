@@ -240,6 +240,65 @@ def test_parameter_error_ratios_and_reference_line():
     plt.close(figure)
 
 
+def test_parameter_error_layout_failure_raises_value_error():
+    """A legend outside a small figure must fail after closing that figure."""
+    before = plt.get_fignums()
+    with pytest.raises(ValueError, match="(?i)outside legend"):
+        plots.plot_parameter_errors(
+            names=["a", "b", "c"],
+            errors=[[0.5, 0.8, 1.2]],
+            legend=["sample"],
+            figsize=(1, 1),
+            show=None,
+        )
+    assert plt.get_fignums() == before
+
+
+def test_invalid_ia_operator_placement_stops_before_drawing(capsys):
+    """A malformed operator array reports its shape before any figure exists."""
+    before = plt.get_fignums()
+    result = plots.plot_ia_operator_placement(
+        radius=[1.0, 2.0],
+        values=np.zeros((4, 8, 2)),
+        show=None,
+    )
+    assert result == 0
+    assert "Bad Input (IA operator placement)" in capsys.readouterr().out
+    assert plt.get_fignums() == before
+
+
+def test_ia_operator_overflow_stops_before_drawing(capsys):
+    """Finite moments can produce infinite ratios when gravity is tiny."""
+    moments = np.zeros((5, 8, 2))
+    moments[0, 0] = 1.e-300
+    moments[1, 1] = 1.e300
+    before = plt.get_fignums()
+    result = plots.plot_ia_operator_placement(
+        radius=[1.0, 2.0],
+        values=moments,
+        show=None,
+    )
+    assert result == 0
+    assert "normalized terms must be finite" in capsys.readouterr().out
+    assert plt.get_fignums() == before
+
+
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_ia_operator_placement_display_default():
+    """The display default follows the other shared three-point plotters."""
+    moments = np.zeros((5, 8, 2))
+    moments[0, 0] = 1.0
+    before = set(plt.get_fignums())
+    result = plots.plot_ia_operator_placement(
+        radius=[1.0, 2.0],
+        values=moments,
+    )
+    assert result is None
+    created = set(plt.get_fignums()) - before
+    assert len(created) == 1
+    plt.close(next(iter(created)))
+
+
 def test_rescaled_error_bars_and_shared_tick_labels():
     """Shared bands include observed errors, even above the model's amplitude."""
     radius = np.array([7.0, 14.0])

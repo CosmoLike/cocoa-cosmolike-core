@@ -26,7 +26,7 @@ import numpy as np
 
 from .gaussian import observed_spectra, limber_spectra
 from .geometry import angular_rule, correlation_pair_area, footprint_mask
-from .accuracy import non_gaussian_multipoles
+from .accuracy import log_multipole_grid, non_gaussian_multipoles
 
 
 def has_oneloop_bias(settings):
@@ -147,16 +147,8 @@ def compress_operators(
     """
     # Work in x=ln(ell+1/2) for both grids. coarse_ell is uniform there, so
     # one division by step locates any integer multipole among its nodes.
-    grid = np.log(np.asarray(coarse_ell)+0.5)
+    grid, step = log_multipole_grid(samples=coarse_ell)
     query = np.log(np.asarray(ell)+0.5)
-    step = (grid[-1]-grid[0])/(len(grid)-1)
-    if not np.allclose(
-        np.diff(grid),
-        step,
-        rtol=1.e-12,
-        atol=0,
-    ):
-        raise ValueError("coarse_ell must be uniform in ln(ell+1/2)")
     if query[0] < grid[0] or query[-1] > grid[-1]:
         raise ValueError("the coarse grid must cover every integer multipole")
     # left is each multipole's coarse interval and fraction its position

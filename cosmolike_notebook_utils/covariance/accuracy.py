@@ -88,7 +88,7 @@ def covariance_accuracy(
         and accuracy_parameters the unboosted inputs, for reproducibility.
         Boosted entries: ell_max, mask_ell_max and nonlimber_lmax (multipole
         cutoffs); ng_ell (float array of table multipoles, from 2 through
-        the first node at or above ell_max*boost); nwindow and
+        complete base cells covering ell_max*boost); nwindow and
         nonlimber_nchi (sample counts); response_step (half-width in ln k);
         core_accuracyboost and power_refinement (table factors). The halo
         projection uses radial_nquad. With either override, limber_nquad
@@ -223,7 +223,9 @@ def covariance_accuracy(
     # so exp/log rounding cannot move them.
     span = np.log(ell_max+0.5)-np.log(2.5)
     required_span = np.log(ell_max*boost+0.5)-np.log(2.5)
-    base_intervals = int(np.ceil(intervals*required_span/span))
+    # Divide first. At boost one the ratio is exactly one, whereas
+    # (intervals * span) / span can round up and add a spurious cell.
+    base_intervals = int(np.ceil(intervals*(required_span/span)))
     position = np.arange(base_intervals*boost+1)/(intervals*boost)
     ng_ell = np.exp(np.log(2.5)+span*position)-0.5
     ng_ell[0] = 2.0
@@ -326,6 +328,29 @@ def load_covariance_accuracy(
     return covariance_accuracy(**settings)
 
 
+def log_multipole_grid(samples):
+    """Return the log coordinates and step of a uniform multipole table.
+
+    samples contains two or more increasing positive multipoles. Both
+    the table reader and the angular projection require uniform steps in
+    log(ell + 1/2). Reject a distorted grid before computing any weights.
+    """
+    ell = np.asarray(samples, dtype=float)
+    if (ell.ndim != 1 or ell.size < 2 or not np.isfinite(ell).all()
+            or ell[0] <= 0 or np.any(np.diff(ell) <= 0)):
+        raise ValueError("Multipoles must be finite, positive and increasing")
+    grid = np.log(ell + 0.5)
+    step = (grid[-1] - grid[0]) / (len(grid) - 1)
+
+    # Subtracting adjacent coordinates loses precision on dense grids.
+    # Allow a few rounding units of the coordinates, not of their small difference.
+    steps = np.diff(grid)
+    rounding = 4 * np.maximum(np.abs(np.spacing(grid[:-1])), np.abs(np.spacing(grid[1:])))
+    if np.any(steps <= 0) or not np.allclose(steps, step, rtol=1.e-12, atol=rounding):
+        raise ValueError("Multipoles must be uniform in ln(ell+1/2)")
+    return grid, step
+
+
 def non_gaussian_multipoles(
     samples,  # finite 1D array
     ell_max,  # last measured/integrated signal multipole, at least two
@@ -348,29 +373,16 @@ def non_gaussian_multipoles(
     # --- 1. THE SUPPLIED GRID: FINITE, INCREASING, ANCHORED AT ELL=2 ---
 
     grid = np.asarray(samples, dtype=float)
-    if (1 != grid.ndim or 2 > len(grid) or not np.all(np.isfinite(grid))
-            or 2.0 != grid[0] or np.any(0.0 >= np.diff(grid))):
-        raise ValueError("ng_ell needs increasing finite samples starting at ell=2")
+    log_multipole_grid(samples=grid)
+    if 2.0 != grid[0]:
+        raise ValueError("ng_ell must start at ell=2")
 
     # The grid must reach the signal cutoff, or the bracketing node below
     # could not exist.
     if not np.isfinite(ell_max) or 2 > ell_max or grid[-1] < ell_max:
         raise ValueError("ng_ell must cover the signal range 2 <= ell <= ell_max")
 
-    # --- 2. UNIFORMITY IN ln(ell+1/2), THE GRID'S DEFINING PROPERTY ---
-
-    # covariance_accuracy builds nested grids only in this coordinate; a
-    # grid from any other recipe would break the nesting guarantee.
-    steps = np.diff(np.log(grid+0.5))
-    if not np.allclose(
-        steps,
-        steps[0],
-        rtol=1.e-12,
-        atol=0.0,
-    ):
-        raise ValueError("ng_ell samples must be uniform in ln(ell+1/2)")
-
-    # --- 3. KEEP THE NODES THROUGH THE FIRST ONE AT OR ABOVE ell_max ---
+    # --- 2. KEEP THE NODES THROUGH THE FIRST ONE AT OR ABOVE ell_max ---
 
     # count_nonzero counts the nodes strictly below ell_max; one more node
     # brackets the cutoff from above. At least two nodes always remain.

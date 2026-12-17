@@ -182,6 +182,20 @@ def make_command_line_tests(
                 survey=survey,
             )
 
+        # A copied YAML must still target the project of the loaded survey.
+        info = input_info()
+        project = Path(survey.__file__).resolve().parents[1]
+        info["output"] = str(project / "chains" / ".." / "covariance" / "matrix.npz")
+        filename = write_input(tmp_path=tmp_path, info=info)
+        with pytest.raises(ValueError, match="chains"):
+            read_configuration(filename=filename, survey=survey)
+        destination = tmp_path / "explicit.npz"
+        _, run = load_run_configuration(
+            filename=filename, survey=survey, joint=joint, output_override=destination,
+        )
+        assert destination == run["output"]
+        assert not destination.exists()
+
     def test_gaussian_choices_and_environment_threads(tmp_path):
         """Keep Gaussian physics and shell resource choices explicit in the YAML."""
         info = input_info()
@@ -858,6 +872,40 @@ def build_notebook_tools(ci):
                     rtol=1.e-9,
                     atol=0,
                 )
+
+        def test_unboosted_grid_stops_at_the_requested_multipole(self):
+            """An integer number of intervals can round just above that integer."""
+            for cutoff, intervals in ((10000, 127), (100000, 63), (200000, 127)):
+                grid = cov.covariance_accuracy(
+                    ell_max=cutoff, ng_ell_intervals=intervals,
+                )["ng_ell"]
+                self.assertEqual(len(grid), intervals + 1)
+                self.assertEqual(grid[-1], cutoff)
+
+        def test_dense_non_gaussian_interpolation(self):
+            """Check log-linear interpolation at both ends of a tightly spaced grid."""
+            ell = np.array([2., 101., 100000., 800000.])
+            kernels = np.ones((4, 1, len(ell)))
+            for factor in (4, 8):
+                samples = cov.covariance_accuracy(
+                    accuracy_boost=8, non_gaussian_accuracyboost=factor,
+                )["ng_ell"]
+                grid = non_gaussian_multipoles(samples=samples, ell_max=ell[-1])
+                weights = compress_operators(
+                    operators=kernels, ell=ell, coarse_ell=grid, source_factor=np.ones_like(ell),
+                )
+                # Linear interpolation is exact for a constant and for log(ell + 1/2).
+                np.testing.assert_allclose(weights.sum(axis=-1), len(ell), rtol=1.e-13)
+                np.testing.assert_allclose(
+                    weights @ np.log(grid + 0.5), np.log(ell + 0.5).sum(), rtol=1.e-13,
+                )
+
+                # A displaced interior node must still fail at both entry points.
+                grid[len(grid) // 2] *= 1. + 1.e-10
+                with self.assertRaisesRegex(ValueError, "uniform"):
+                    non_gaussian_multipoles(samples=grid, ell_max=ell[-1])
+                with self.assertRaisesRegex(ValueError, "uniform"):
+                    compress_operators(operators=kernels, ell=ell, coarse_ell=grid)
 
         def test_non_gaussian_grid_does_not_move_band_endpoints(self):
             """A fixed measured cutoff trims the table without stretching cells."""

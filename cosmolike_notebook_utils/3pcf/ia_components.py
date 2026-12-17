@@ -8,12 +8,14 @@ curves dimensionless; it does not remove any covariance or parameter.
 
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.ticker import StrMethodFormatter
+
 
 def plot_ia_operator_placement(
     radius,  # increasing equal-aperture radii [nrow], in arcminutes
     values,  # signed moments [5,8,nrow]
     title="",  # optional source-triple/assumption label above both panels
-    show=None,  # plotting convention: None returns figure/axes without displaying
+    show=1,  # display by default; None returns figure/axes
 ):
     """Compare operator and galaxy-placement contributions at one source triple.
 
@@ -23,33 +25,53 @@ def plot_ia_operator_placement(
                alignment, density weighting, tidal torque, velocity shear.
                Placement order is GGG, GGI, GIG, IGG, GII, IIG, IGI, III.
       title  = optional source-triple/assumption label above both panels.
-      show   = plotting convention: None returns figure/axes without displaying.
+      show   = display by default; None returns figure/axes without displaying.
     Returns:
-      (figure, axes[2]) or prints one input error and returns 0.
+      (figure, axes[2]) when show is None, None after display, or 0 after
+      printing one input error.
     Side effects:
       Creates a Matplotlib figure; no rcParams or physical state is changed.
     """
-    angles = np.asarray(radius, dtype=float)
-    components = np.asarray(values, dtype=float)
-    if (1 != angles.ndim or 2 > angles.size or np.any(0.0 >= angles)
-            or np.any(0.0 >= np.diff(angles)) or not np.all(np.isfinite(angles))
-            or components.shape != (
-                5,
-                8,
-                angles.size,
+    try:
+        angles = np.asarray(radius, dtype=float)
+        components = np.asarray(values, dtype=float)
+        if (1 != angles.ndim or 2 > angles.size or np.any(0.0 >= angles)
+                or np.any(0.0 >= np.diff(angles)) or not np.all(np.isfinite(angles))
+                or components.shape != (
+                    5,
+                    8,
+                    angles.size,
+                )
+                or not np.all(np.isfinite(components))
+                or np.any(0.0 == components[0, 0])):
+            raise ValueError(
+                "Supply increasing radii and finite [5,8,nrow] terms with nonzero GGG."
             )
-            or not np.all(np.isfinite(components))
-            or np.any(0.0 == components[0, 0])):
-        print("Supply increasing radii and finite [5,8,nrow] terms with nonzero GGG.")
+    except (ValueError, TypeError) as error:
+        print(f"Bad Input (IA operator placement): {error}")
         return 0
+
     # operator 0 (gravity) with placement 0 (GGG): the normalizing moment
     gravity = components[0, 0]
     # sum over the eight galaxy placements for each operator, in units
     # of the gravity-only GGG moment
-    operator_curves = np.sum(components, axis=1) / gravity[None, :]
-    # operators 2 and 3 (density weighting and tidal torque): the
-    # higher-order TATT terms, kept per placement for the second panel
-    residual = np.sum(components[2:4], axis=0) / gravity[None, :]
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        operator_curves = np.sum(components, axis=1) / gravity[None, :]
+        # Keep the density-weighting and tidal-torque terms per placement.
+        residual = np.sum(components[2:4], axis=0) / gravity[None, :]
+        operator_total = np.sum(operator_curves[1:], axis=0)
+        placement_curves = (
+            np.sum(residual[1:4], axis=0),
+            np.sum(residual[4:7], axis=0),
+            residual[7],
+        )
+    if (not np.all(np.isfinite(operator_curves))
+            or not np.all(np.isfinite(residual))
+            or not np.all(np.isfinite(operator_total))
+            or not np.all(np.isfinite(placement_curves))):
+        print("Bad Input (IA operator placement): normalized terms must be finite.")
+        return 0
+
     figure, axes = plt.subplots(
         nrows=1,
         ncols=2,
@@ -97,33 +119,19 @@ def plot_ia_operator_placement(
         )
     axes[0].plot(
         angles,
-        np.sum(operator_curves[1:], axis=0),
+        operator_total,
         color="black",
         linewidth=2.2,
         label="Total IA",
     )
-    # placement indices grouped by how many intrinsic (I) galaxies
-    # appear: one (GGI, GIG, IGG), two (GII, IIG, IGI), three (III)
-    groups = (
-        (
-            1,
-            2,
-            3,
-        ),
-        (
-            4,
-            5,
-            6,
-        ),
-        (7,),
-    )
+    # Placement curves group one, two and three intrinsic galaxies in
+    # GGI/GIG/IGG, GII/IIG/IGI and III, respectively.
     labels = (
         "GGI + GIG + IGG",
         "GII + IIG + IGI",
         "III",
     )
-    for index, group in enumerate(groups):
-        curve = np.sum(residual[list(group)], axis=0)
+    for index, curve in enumerate(placement_curves):
         axes[1].plot(
             angles,
             curve,
@@ -135,6 +143,9 @@ def plot_ia_operator_placement(
         )
     for axis in axes:
         axis.set_xscale("log")
+        # Label the radii directly, leaving room for adjacent ticks at 30 and 40.
+        axis.xaxis.set_major_formatter(StrMethodFormatter("{x:g}"))
+        axis.xaxis.set_minor_formatter(StrMethodFormatter("{x:g}"))
         axis.axhline(
             y=0.0,
             color="gray",

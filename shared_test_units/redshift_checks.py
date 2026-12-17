@@ -16,6 +16,7 @@ For a result that depends on the order of calls, start at build_nz_cache_tests.
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 import argparse
 import time
@@ -26,6 +27,22 @@ from cobaya.yaml import yaml_load_file
 import pytest
 
 from .survey_reporting import load as load_survey_settings
+
+
+def default_nz_study_output(project_path):
+    """Place n(z) study records below the project's checked chains folder."""
+    from cosmolike_notebook_utils.caches import checked_chains_path
+
+    return checked_chains_path(
+        project=project_path, output=Path(project_path) / "chains/nz_reconstruction",
+    )
+
+
+def new_nz_study_output(project_path):
+    """Create a unique persistent output folder for one pytest study run."""
+    output = default_nz_study_output(project_path)
+    output.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="pytest-", dir=output))
 
 
 
@@ -1043,23 +1060,27 @@ def main(harness, native, project, example="example2"):
     """Parse the explicitly requested study; ordinary pytest never calls this."""
     # Comparison and plotting read the saved default and refined calculations.
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--part", choices=("all", "defaults", "refined", "compare", "plot"),
                         default="all")
     parser.add_argument("--boost", type=float, default=5.0)
     parser.add_argument("--integration-accuracy", type=int, default=7)
     args = parser.parse_args()
+    output = args.output
+    if output is None:
+        project_path = Path(harness.__file__).resolve().parents[1]
+        output = default_nz_study_output(project_path)
     parts = ("defaults", "refined") if args.part == "all" else (args.part,)
     for part in parts:
         if part in ("defaults", "refined"):
             calculate(harness=harness, native=native, project=project,
                       example=example,
-                      output=args.output, part=part, boost=args.boost,
+                      output=output, part=part, boost=args.boost,
                       level=args.integration_accuracy)
     if args.part in ("all", "compare"):
-        compare_saved(output=args.output)
+        compare_saved(output=output)
     if args.part in ("all", "plot"):
-        audit_and_plot(harness=harness, native=native, project=project, output=args.output)
+        audit_and_plot(harness=harness, native=native, project=project, output=output)
 
 
 # Shared n(z) cache and sample-node checks for survey interfaces.

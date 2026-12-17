@@ -1382,6 +1382,8 @@ def plot_parameter_errors(
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axis) when show=None. No Fisher inversion is performed.
+    Raises:
+      ValueError when the finished legend overlaps the axes or leaves the figure.
 
     Without a reference, one axis mixes parameter units and is useful only
     when the supplied errors have an agreed common unit or normalization.
@@ -1393,6 +1395,7 @@ def plot_parameter_errors(
     against the whole axes rectangle after layout, which also excludes all
     clipped data and reference lines from its bounding rectangle.
     """
+    figure = None
     try:
         if (not isinstance(names, (list, tuple)) or not names
                 or len(set(names)) != len(names)):
@@ -1411,7 +1414,10 @@ def plot_parameter_errors(
             if (baseline.shape != (len(names),) or np.any(0 >= baseline)
                     or not np.all(np.isfinite(baseline))):
                 raise ValueError("errors_ref must be positive finite [parameter]")
-            values = values / baseline[None, :]
+            with np.errstate(over="ignore"):
+                values = values / baseline[None, :]
+            if not np.all(np.isfinite(values)):
+                raise ValueError("parameter error ratios must be finite")
             ylabel = r"$\sigma(p)/\sigma_{\rm ref}(p)$"
         if legend is None:
             legend = [f"Calculation {index+1}" for index in range(len(values))]
@@ -1484,18 +1490,21 @@ def plot_parameter_errors(
         renderer = figure.canvas.get_renderer()
         key_box = key.get_window_extent(renderer=renderer).padded(2.0)
         axes_box = axis.get_tightbbox(renderer=renderer)
-        if key_box.overlaps(axes_box):
-            plt.close(fig=figure)
-            raise ValueError("Outside legend overlaps the parameter axes.")
-        if (key_box.x0 < figure.bbox.x0 or key_box.x1 > figure.bbox.x1
-                or key_box.y0 < figure.bbox.y0
-                or key_box.y1 > figure.bbox.y1):
-            plt.close(fig=figure)
-            raise ValueError("Increase figsize to contain the outside legend.")
-        if show is not None:
-            plt.show()
-            return None
-        return figure, axis
     except (ValueError, TypeError) as error:
+        if figure is not None:
+            plt.close(fig=figure)
         print(f"Bad Input (parameter errors): {error}")
         return 0
+
+    if key_box.overlaps(axes_box):
+        plt.close(fig=figure)
+        raise ValueError("Outside legend overlaps the parameter axes.")
+    if (key_box.x0 < figure.bbox.x0 or key_box.x1 > figure.bbox.x1
+            or key_box.y0 < figure.bbox.y0
+            or key_box.y1 > figure.bbox.y1):
+        plt.close(fig=figure)
+        raise ValueError("Increase figsize to contain the outside legend.")
+    if show is not None:
+        plt.show()
+        return None
+    return figure, axis

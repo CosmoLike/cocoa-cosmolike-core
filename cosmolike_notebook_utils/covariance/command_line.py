@@ -22,8 +22,39 @@ from cobaya.log import logger_setup
 from cobaya.parameterization import Parameterization
 from cobaya.yaml import yaml_load_file
 
+from ..caches import checked_chains_path
 from .forecast import save_forecast
 from .forecast_cluster import save_forecast as save_cluster_forecast
+
+
+class _OutputError(ValueError):
+    """The CLI reports a rejected archive destination as a usage error."""
+
+
+def _archive_path(output, survey, override, overwrite):
+    """Validate the destination before the survey prepares derived input files.
+
+    The survey module lives in projects/<project>/covariance/. A copied
+    YAML still belongs to that project. With overwrite=None the caller
+    is only reading settings and can inspect an existing archive.
+    """
+    if not isinstance(output, str) or not output:
+        raise _OutputError("output must name the .npz archive to write")
+    if override is None:
+        project = Path(survey.__file__).resolve().parents[1]
+        try:
+            path = checked_chains_path(project=project, output=output)
+        except ValueError as error:
+            raise _OutputError(f"{error}. Use --output for another destination.") from error
+    else:
+        path = Path(override)
+        if not path.parent.is_dir():
+            raise _OutputError(f"output directory does not exist: {path.parent}")
+    if path.suffix != ".npz" or path.is_dir():
+        raise _OutputError("output must name a .npz archive")
+    if overwrite is False and path.exists():
+        raise _OutputError(f"{path} exists; use a new path or --overwrite")
+    return path
 
 
 def load_run_configuration(
@@ -31,6 +62,8 @@ def load_run_configuration(
     survey,  # project adapter exposing configuration()
     default_space="real",  # native "real" or "fourier" measurement space
     joint=False,  # True restricts the selected-cluster forecast to real space
+    output_override=None,  # explicit --output destination, relative to the working directory
+    overwrite=None,  # None reads settings only, True allows the CLI to replace an archive
 ):
     """Read one explicitly specified cosmology with Cobaya's YAML machinery.
 
@@ -42,6 +75,9 @@ def load_run_configuration(
         default_space = native "real" or "fourier" measurement space.
         joint         = True restricts the selected-cluster forecast to real
                         space.
+        output_override = optional command-line path. Otherwise the YAML
+                          output must be inside the survey project's chains/.
+        overwrite     = CLI replacement policy, or None to inspect settings only.
     Returns:
         (settings, run): resolved survey/cosmology settings, with the parsed
         YAML in settings["run_yaml"], and run options containing space,
@@ -238,23 +274,19 @@ def load_run_configuration(
 
     # --- 8. RESOLVED SETTINGS AND RUN OPTIONS ---
 
-    # Unknown accuracy keys fail in the shared resolver. Fine controls
-    # refine the project's baseline, under the same global boost as Jupyter.
+    output = _archive_path(
+        output=info.get("output"), survey=survey, override=output_override, overwrite=overwrite,
+    )
+
     # **controls passes each remaining YAML key as a keyword argument.
     settings = survey.configuration(**controls)
     settings.update(geometry)
     settings["cosmology"].update(cosmology)
     settings["run_yaml"] = info
-
-    # run_covariance may replace this path with --output, then checks the
-    # .npz suffix, an existing file and the parent directory.
-    output = info.get("output")
-    if not isinstance(output, str) or not output:
-        raise ValueError("output must name the .npz archive to write")
     run = {
         "space": space,
         "threads": threads,
-        "output": Path(output),
+        "output": output,
         "timing": info.get("timing", True),
         "camb_path": camb_path,
     }
@@ -340,22 +372,19 @@ def run_covariance(
         )
     if 1 > threads:
         parser.error("OMP_NUM_THREADS must be a positive integer")
-    settings, run = load_run_configuration(
-        filename=args.input,
-        survey=survey,
-        default_space=default_space,
-        joint=joint,
-    )
+    try:
+        settings, run = load_run_configuration(
+            filename=args.input,
+            survey=survey,
+            default_space=default_space,
+            joint=joint,
+            output_override=args.output,
+            overwrite=args.overwrite,
+        )
+    except _OutputError as error:
+        parser.error(str(error))
 
-    # --output replaces the YAML output name; the checks apply to the path
-    # actually written.
-    if args.output is not None:
-        run["output"] = args.output
     output = run["output"]
-    if ".npz" != output.suffix:
-        parser.error("output must name a .npz archive")
-    if output.exists() and not args.overwrite:
-        parser.error(f"{output} exists; use a new path or --overwrite")
     # The shipped YAMLs write below ignored chains/, which may not exist in
     # a fresh checkout. An explicit override keeps the existing directory
     # requirement so a mistyped destination does not create folders.

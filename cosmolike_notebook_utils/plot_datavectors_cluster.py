@@ -563,7 +563,6 @@ def _plot_cluster_panels(
                 horizontalalignment = 'center',
                 verticalalignment = 'center',
                 fontsize = bintextsize,
-                usetex = True,
                 transform = ax.transAxes,
             )
 
@@ -588,7 +587,6 @@ def _plot_cluster_panels(
                     horizontalalignment = 'left',
                     verticalalignment = 'center',
                     fontsize = bintextsize,
-                    usetex = True,
                     transform = ax.transAxes,
                 )
 
@@ -1007,7 +1005,6 @@ def plot_N_cluster(
             horizontalalignment = 'center',
             verticalalignment = 'center',
             fontsize = bintextsize,
-            usetex = True,
             transform = ax.transAxes,
         )
 
