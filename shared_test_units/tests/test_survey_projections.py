@@ -1,8 +1,33 @@
-"""Check live projection trials with a deterministic in-memory survey.
+"""Tests for the projection trials of shared_test_units/survey_projections.py.
 
-The fake interface records native setter values while the fake likelihood
-holds the P(k,z) grids. Its vector encodes both, so a missed restoration or
-an unmatched engine pair changes the test result. Run with
+What the tested code does in the pipeline
+-----------------------------------------
+variants(like, ci, read_vector, probes) runs the one-at-a-time grid
+checks of the accuracy suite: starting from a likelihood's current
+numerical settings, it raises one control at a time (per-block
+integration factors, P(k, z) grid refinements, lensing efficiency,
+FAST-PT, the non-Limber controls), evaluates the data vector for each
+trial, and restores the starting state after every one. It also builds
+matched engine pairs for galaxy clustering (Limber versus non-Limber,
+FKEM versus the low-rank SVD engine) and for the cluster blocks.
+grid_scores then turns the trial vectors into per-control Delta chi^2
+scores against the ordinary vector.
+
+Why these tests exist, and how they work
+----------------------------------------
+Two silent failures matter here. A control that variants() fails to
+restore would leak a raised setting into every later trial and into the
+run itself. And an engine pair built with mismatched companion settings
+would compare more than the engine. The tests therefore replace the
+survey with two deterministic stand-ins (classes below): a fake
+likelihood holding the P(k, z) grid attributes, and a fake compiled
+interface that records every native setter value in a dictionary. The
+"data vector" is simply that dictionary flattened into numbers, so any
+control left un-restored, and any unmatched pair, changes an array the
+test compares exactly. No CAMB and no compiled code run.
+
+A failure points at variants() or grid_scores() in
+survey_projections.py / survey_refinement.py. Run this file with
 ``python -m unittest shared_test_units.tests.test_survey_projections``.
 """
 
@@ -15,15 +40,18 @@ from shared_test_units.survey_refinement import grid_scores
 
 
 class FakeLike:
-    """A CAMB-backed likelihood holds simple two-segment sample grids."""
+    """A stand-in for a CAMB-backed survey likelihood object.
+
+    It carries exactly the attributes variants() reads and writes: the
+    numerical controls a real likelihood holds, the P(k, z) sample grids
+    (z_interp_2D, log10k_interp_2D) whose lengths the grid refinements
+    change, use_emulator = 0 with a provider (so the CAMB guard passes),
+    and a refills counter in place of the expensive table refill that
+    set_cosmo_related performs in a real run. It computes nothing.
+    """
 
     def __init__(self):
-        """Initialize the small grids and pinned numerical settings.
-
-        Arguments: none.
-        Returns: None.
-        Side effects: sets local likelihood attributes only.
-        """
+        """Set the small grids and every pinned numerical control."""
         self.use_emulator = 0
         self.provider = object()
         self.accuracyboost = 1.0
@@ -51,26 +79,32 @@ class FakeLike:
         self.refills = 0
 
     def set_cosmo_related(self):
-        """Record a refill from the already loaded provider.
+        """Count a table refill instead of performing one.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: increments a local count of table refills.
+        In a real likelihood this call rebuilds the P(k, z) tables from
+        the provider; the count lets a test assert how many refills a
+        sequence of trials caused.
         """
         self.refills += 1
 
 
 class FakeInterface:
-    """A native-like interface records every numerical setter call."""
+    """A stand-in for the compiled CosmoLike interface module.
+
+    The real interface exposes init_* setters that push numerical
+    controls into the C code. This stand-in stores each setter's values
+    in a plain dictionary and, through read_vector, exposes the whole
+    dictionary (plus the likelihood's grid lengths) as the "data
+    vector". Any control that variants() changes and fails to restore
+    therefore changes the vector, which the tests compare exactly. No
+    physics is imitated.
+    """
 
     def __init__(self, like):
         """Start every native control at the fake likelihood's values.
 
         Arguments:
-          like = FakeLike instance whose grids the vector encodes.
-
-        Returns: None.
-        Side effects: stores local native state and a likelihood reference.
+          like = FakeLike instance whose grid lengths enter the vector.
         """
         self.like = like
         self.state = {
@@ -94,121 +128,67 @@ class FakeInterface:
             self.state[f"integration_accuracy_{probe}"] = 1.0
 
     def init_accuracy_boost(self, accuracy_boost, integration_accuracy, **factors):
-        """Store the global and complete local integration controls.
+        """Store the global boost, the quadrature level and every local factor.
 
-        Arguments:
-          accuracy_boost = factor for native table sizes.
-          integration_accuracy = global quadrature level.
-          factors = named local integration multipliers.
-
-        Returns: None.
-        Side effects: changes local native state.
+        The real setter scales the native table sizes by accuracy_boost,
+        sets the global quadrature level, and applies one integration
+        multiplier per data vector block; here all of them land in the
+        state dictionary.
         """
         self.state["accuracy_boost"] = accuracy_boost
         self.state["integration_accuracy"] = integration_accuracy
         self.state.update(factors)
 
     def init_lensing_efficiency_refinement(self, refinement):
-        """Store the lensing-efficiency grid factor.
-
-        Arguments: refinement = positive integer interval factor.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the lensing-efficiency grid factor (a positive integer)."""
         self.state["lensing_refinement"] = refinement
 
     def init_fastpt_refinement(self, refinement):
-        """Store the FAST-PT output-grid factor.
-
-        Arguments: refinement = positive integer interval factor.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the FAST-PT output-grid factor (a positive integer)."""
         self.state["fastpt_refinement"] = refinement
 
     def init_nonlimber_accuracy_boost(self, nonlimber_boost):
-        """Store the non-Limber radial interval factor.
-
-        Arguments: nonlimber_boost = positive radial factor.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the non-Limber radial interval factor."""
         self.state["nonlimber_boost"] = nonlimber_boost
 
     def init_nonlimber_tolerance(self, gg_tol, gs_tol):
-        """Store both early-exit thresholds.
-
-        Arguments:
-          gg_tol = clustering threshold.
-          gs_tol = galaxy-shear threshold.
-
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store both non-Limber early-exit thresholds (clustering, galaxy-shear)."""
         self.state["gg_tol"] = gg_tol
         self.state["gs_tol"] = gs_tol
 
     def init_lmax_nonlimber(self, lmax):
-        """Store the exact-projection multipole cap.
-
-        Arguments: lmax = positive integer cap.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the non-Limber multipole cap (a positive integer)."""
         self.state["lmax_nonlimber"] = lmax
 
     def init_adopt_limber_gg(self, adopt_limber_gg):
-        """Store the clustering Limber flag.
-
-        Arguments: adopt_limber_gg = zero or one.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the clustering Limber flag (zero or one)."""
         self.state["adopt_gg"] = adopt_limber_gg
 
     def init_adopt_limber_gs(self, adopt_limber_gs):
-        """Store the galaxy-shear Limber flag.
-
-        Arguments: adopt_limber_gs = zero or one.
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the galaxy-shear Limber flag (zero or one)."""
         self.state["adopt_gs"] = adopt_limber_gs
 
     def init_lowrank_nonlimber_gg(self, flag, nrank, lmax):
-        """Store the gg engine, SVD rank and its multipole cap.
-
-        Arguments:
-          flag = zero for FKEM or one for SVD.
-          nrank = positive SVD rank.
-          lmax = positive SVD multipole cap.
-
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store the gg engine choice (0 FKEM, 1 SVD), the SVD rank and its cap."""
         self.state["lowrank_flag"] = flag
         self.state["lowrank_rank"] = nrank
         self.state["lowrank_lmax"] = lmax
 
     def init_cluster_adopt_limber(self, adopt_limber_cc, adopt_limber_cg):
-        """Store both cluster correlation Limber flags.
-
-        Arguments:
-          adopt_limber_cc = zero or one for cluster clustering.
-          adopt_limber_cg = zero or one for cluster-galaxy correlations.
-
-        Returns: None.
-        Side effects: changes local native state.
-        """
+        """Store both cluster Limber flags (clustering cc, cluster-galaxy cg)."""
         self.state["adopt_cc"] = adopt_limber_cc
         self.state["adopt_cg"] = adopt_limber_cg
 
     def read_vector(self):
-        """Encode native controls and P(k,z) dimensions in one vector.
+        """Flatten every native control and both grid lengths into one vector.
 
-        Arguments: none.
-        Returns: a full float vector whose entries expose restored settings.
-        Side effects: none.
+        The entries are the state dictionary's values in sorted key order
+        plus the likelihood's grid lengths, so the "data vector" changes
+        whenever any control or grid changes. This is what lets the tests
+        prove restoration by comparing two vectors exactly.
+
+        Returns:
+          One float64 vector, one entry per control plus two grid lengths.
         """
         values = []
         for key in sorted(self.state):
@@ -219,14 +199,19 @@ class FakeInterface:
 
 
 class TestSurveyProjections(unittest.TestCase):
-    """A complete fake state exposes trial labels and restoration errors."""
+    """Drive variants() on the fake survey and check labels and restoration."""
 
     def test_variants_and_restoration(self):
-        """Independent controls and engine pairs restore all starting state.
+        """Check the trial list, the engine pairs and the full restoration.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: changes only fake native and likelihood objects.
+        For a shear plus clustering probe set, variants() must produce
+        the ordinary vector, one trial per raised control (with its
+        labeled key), the x4 and x8 grid trials, and labeled Limber/
+        non-Limber and FKEM/SVD pairs for gg. Afterwards the interface
+        vector must equal the starting vector exactly — nothing leaked —
+        and the refill count must match the number of evaluations that
+        rebuilt tables. grid_scores must then report one score per grid
+        control.
         """
         like = FakeLike()
         ci = FakeInterface(like)
@@ -257,11 +242,13 @@ class TestSurveyProjections(unittest.TestCase):
             self.assertIn(control, scores)
 
     def test_cluster_pairs(self):
-        """Cluster cc and cg each receive a matched Limber pair.
+        """Check that the cluster blocks get their own pairs and controls.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: changes only fake native and likelihood objects.
+        With cluster probes active, variants() must build Limber pairs
+        for cluster clustering (cc) and cluster-galaxy (cg), raise the
+        cluster-count control (integration_accuracy_n), and include every
+        cluster block in the x8 grid trials. A cluster block skipped here
+        would never have its accuracy floor measured.
         """
         like = FakeLike()
         ci = FakeInterface(like)
@@ -273,11 +260,12 @@ class TestSurveyProjections(unittest.TestCase):
             self.assertIn(f"grid:integration_accuracy_{probe}=8", results)
 
     def test_emulator_is_refused(self):
-        """A non-CAMB model cannot masquerade as a loaded CAMB diagnostic.
+        """Check that an emulator-backed likelihood cannot run these trials.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: none.
+        The grid checks are defined against a CAMB provider; a likelihood
+        with use_emulator = 2 must be refused with an error naming the
+        CAMB provider, because its grid controls mean different things and
+        the resulting scores would be read as CAMB accuracy floors.
         """
         like = FakeLike()
         like.use_emulator = 2
@@ -286,11 +274,13 @@ class TestSurveyProjections(unittest.TestCase):
             variants(like, ci, ci.read_vector, ("gg",))
 
     def test_native_grid_limit_precedes_any_trial(self):
-        """An x8 trial outside the C limit leaves all native state untouched.
+        """Check that an impossible trial is refused before any state changes.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: changes only local fake objects.
+        Starting from fastpt_refinement = 4, the x8 grid trial would
+        exceed the native 1-16 limit of the C code. variants() must raise
+        before running or changing anything: the vector is untouched and
+        no refill happened. Failing mid-sequence would leave the
+        interface in a half-raised state for the rest of the run.
         """
         like = FakeLike()
         like.fastpt_refinement = 4

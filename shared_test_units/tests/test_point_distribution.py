@@ -1,9 +1,40 @@
-"""Order, completeness and group ownership in the MPI accuracy checks.
+"""Tests for the row-level MPI distribution of the accuracy checks.
 
-The accuracy run distributes work across MPI ranks in groups: all tests
-sharing one class setup stay on one rank, and the per-point native rows
-are split and reassembled. These unit tests check the assignment
-arithmetic with plain lists and arrays; no cosmological model is built.
+What the tested code does in the pipeline
+-----------------------------------------
+Several accuracy steps evaluate "banks" of rows — one bank is the full
+set of parameter points one job evaluates, usually 25 — under MPI, the
+mode where several copies of the program (ranks) share the work. The
+helpers under test split each bank's rows over ranks and put the pieces
+back together:
+
+- _plan_row_jobs decides how many worker ranks each bank gets, from its
+  relative cost (an expensive reference bank gets many workers, a cheap
+  one few);
+- evaluate_row_jobs runs the caller's job runner on the split work,
+  optionally with explicit per-row owners so two paired settings time
+  the same row on the same rank;
+- _join_row_jobs reassembles the measured pieces into complete banks in
+  original row order;
+- _collect_focused_native_rows restores the focused native rows that
+  ranks computed in strides;
+- class_owners (mpi_pytest) keeps every test sharing one expensive class
+  setup on a single rank, so the setup is built once.
+
+Why these tests exist, and how they work
+----------------------------------------
+Reassembly is where silent corruption can enter: a swapped or dropped
+row attaches a Delta chi^2 score or a timing to the wrong point, and the
+selection built on those scores goes wrong without any error message.
+The tests therefore use synthetic vectors whose values encode their own
+row identity, drive the helpers with a stand-in communicator, and check
+both the happy path (complete banks in order, at several rank counts)
+and every refusal (invalid owner lists, malformed result shapes, failed
+workers, repeated or missing row positions, mismatched precision or
+readback). No cosmological model is built.
+
+A failure points at row_evaluations.py, projection_suites.py or
+mpi_pytest.py; the self-identifying values show which row moved.
 """
 
 import numpy as np
@@ -22,7 +53,13 @@ from shared_test_units.row_evaluations import (
 
 
 class FakeComm:
-    """Supply rank-zero collectives for a local row-placement check."""
+    """A stand-in for an mpi4py communicator, answering as rank zero.
+
+    It reports a chosen size, says it is rank zero, and returns an
+    allgather where only rank zero contributed. The tests simulate the
+    other ranks' evaluations themselves, so the row placement logic can
+    run in one process without launching MPI.
+    """
 
     def __init__(self, size):
         self.size = size
@@ -39,7 +76,17 @@ class FakeComm:
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_paired_row_owners_keep_sparse_ids_and_timing_pairs(size, tmp_path):
-    """Every sparse row keeps its owner and original order in both settings."""
+    """Check that explicit row owners pair two settings row by row.
+
+    Two jobs (a postprocessing and an MCMC setting) evaluate the same
+    sparse row ids with the same owner list, so each row's cost pair is
+    measured on one rank. The toy runner records who visited what and
+    returns vectors that encode the row id; the test checks that both
+    settings visited identical (row, rank) pairs, that every rank
+    worked, and that the joined vectors and costs sit in the original
+    sparse order. A broken pairing would compare timings taken on
+    different machines.
+    """
     sparse_ids = [100 + 19 * index for index in range(25)]
     row_ids = sparse_ids[::2] + sparse_ids[1::2]
     owners = [row_id % size for row_id in row_ids]
@@ -105,7 +152,15 @@ def test_paired_row_owners_keep_sparse_ids_and_timing_pairs(size, tmp_path):
     ],
 )
 def test_paired_row_owners_reject_invalid_input(row_owners, costs, match, tmp_path):
-    """Invalid owner counts and rank types fail before the runner starts."""
+    """Check that a broken owner list is refused before any evaluation.
+
+    Each parametrized case breaks the owner input differently: the wrong
+    number of lists, missing cost weights, too few owners for the rows,
+    and ranks that are negative, out of range, or not plain integers
+    (True and 1.0 both look like valid indices but hide type mistakes).
+    The toy runner fails the test if it is ever called: validation must
+    come first, because a half-started evaluation leaves partial files.
+    """
     def run_jobs(jobs, mpi_comm, root_only=False):
         pytest.fail("Invalid owner lists must not start an evaluation")
 
@@ -122,7 +177,13 @@ def test_paired_row_owners_reject_invalid_input(row_owners, costs, match, tmp_pa
 
 @pytest.mark.parametrize("bad_field", ["vectors", "costs"])
 def test_paired_row_owners_reject_wrong_result_shape(bad_field, tmp_path):
-    """A malformed split result cannot be joined into a complete bank."""
+    """Check that a wrong-shaped partial result stops the join.
+
+    One of the two split results returns vectors (or costs) with the
+    wrong width. The join must raise an error naming the bad field
+    instead of broadcasting or truncating it into a bank that looks
+    complete but holds misaligned numbers.
+    """
     def run_jobs(jobs, mpi_comm, root_only=False, owners=None):
         assert root_only
         assert owners == [0, 1]
@@ -153,7 +214,14 @@ def test_paired_row_owners_reject_wrong_result_shape(bad_field, tmp_path):
 
 @pytest.mark.parametrize("size", [1, 2, 18, 30])
 def test_focused_native_order(size):
-    """No 25-point row may be dropped or swapped on uneven rank counts."""
+    """Check the strided reassembly of the focused native rows.
+
+    Each rank computed rows rank, rank + size, rank + 2 size, ...; with
+    more ranks than rows, some ranks contributed nothing. The restore
+    must give back the 25 rows bitwise in original order, the one timing,
+    and the precision whose digest every part carried. The sizes 1, 2,
+    18 and 30 cover serial, split, uneven and idle-rank cases.
+    """
     precision = np.eye(3)
     vectors = np.arange(75.).reshape(25, 3)
     parts = []
@@ -171,7 +239,14 @@ def test_focused_native_order(size):
 
 
 def test_focused_native_failures():
-    """A worker failure, missing row or different precision invalidates the trial."""
+    """Check that the focused-row restore refuses damaged contributions.
+
+    Three broken second parts in turn: a rank that reported a failure, a
+    rank that contributed nothing although rows are missing, and a rank
+    whose precision digest differs from the others. Each must raise;
+    patching around any of them would score focused points against rows
+    computed under different conditions or not at all.
+    """
     precision = np.eye(2)
     good = (None, (np.ones((1, 2)), 1., _native_array_digest(precision)))
     for bad, error in (
@@ -186,7 +261,14 @@ def test_focused_native_failures():
 
 
 def test_row_jobs():
-    """Join the same numerical controls and the original timing pairs per row."""
+    """Check the join of one bank computed in strides by 18 ranks.
+
+    Every part carries the same mask, precision and readback (the
+    numerical controls the worker actually used); the join must restore
+    vectors and cost pairs in original row order, and must refuse a part
+    whose readback differs — such a part ran under other controls and its
+    rows cannot be mixed into the bank.
+    """
     rows = list(range(25))
     vectors = np.arange(75.).reshape(25, 3)
     costs = np.arange(50.).reshape(25, 2)
@@ -209,10 +291,14 @@ def test_row_jobs():
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_row_job_plan(size):
-    """The weighted plan covers each 25-point bank on valid worker ranks.
+    """Check the structure of the weighted bank plan at several rank counts.
 
-    The six unequal costs exercise worker reuse at one and two ranks and
-    weighted splitting when all 18 ranks can work at once.
+    Six banks with costs from 1 to 45 are planned. Each bank must get
+    between one and min(size, rows) distinct, valid worker ranks whose
+    strides cover every row exactly once; every rank must be used; the
+    plan must be deterministic; and at 18 ranks the most expensive bank
+    must get more workers than a cheap one — cost, not position, decides
+    the split.
 
     Arguments:
       size = available MPI rank count.
@@ -239,10 +325,12 @@ def test_row_job_plan(size):
 
 
 def test_row_job_plan_splits_heavy_job_among_many_banks():
-    """A costly reference bank gets several workers when jobs outnumber ranks.
+    """Check that a dominant bank is split even when jobs outnumber ranks.
 
-    The final bank dominates the 20 cheap banks, so assigning one rank per
-    job would leave the reference needlessly serial.
+    Twenty-one banks share 18 ranks, and the last bank costs a thousand
+    times the others. A planner that simply assigned one rank per job
+    would leave that reference bank serial while cheap banks finish and
+    idle; the plan must give it several distinct workers.
     """
     counts = [25] * 21
     costs = [1] * 20 + [1000]
@@ -255,7 +343,13 @@ def test_row_job_plan_splits_heavy_job_among_many_banks():
 
 
 def test_row_job_plan_caps_short_banks():
-    """A bank never gets more worker parts than it has point rows."""
+    """Check that a bank never gets more workers than it has rows.
+
+    A one-row bank can only be computed by one rank; handing it more
+    workers would create empty parts that the join would then have to
+    treat as missing contributions. The cap is per bank, so the 25-row
+    bank may still use many ranks.
+    """
     counts = [1, 2, 25]
     costs = [1, 1, 1]
     plan = _plan_row_jobs(counts=counts, costs=costs, size=18)
@@ -264,9 +358,13 @@ def test_row_job_plan_caps_short_banks():
 
 
 def test_row_jobs_restore_interleaved_parts():
-    """The join returns complete banks in job order when parts arrive mixed.
+    """Check the join when two banks' parts arrive interleaved.
 
-    Distinct vectors, costs and readback labels make a cross-bank swap visible.
+    The measured list mixes parts of the two banks in gather order, not
+    job order. The join must sort every part back to its own bank and
+    row positions; the two banks use distinct value ranges and readback
+    labels, so a cross-bank swap or a misplaced row would change the
+    compared arrays.
     """
     first_vectors = np.arange(15.).reshape(5, 3)
     second_vectors = np.arange(100., 109.).reshape(3, 3)
@@ -300,7 +398,12 @@ def test_row_jobs_restore_interleaved_parts():
 
 @pytest.mark.parametrize("indices", [[1, 2], [1], [1, -1]])
 def test_row_jobs_reject_corrupt_placement(indices):
-    """Repeated, missing or negative positions cannot produce a complete bank.
+    """Check that corrupt claimed row positions stop the join.
+
+    The second part claims positions that duplicate an existing row,
+    leave a row missing, or are negative. Each must raise: a bank with a
+    silently repeated or absent row would carry one point's prediction
+    under another point's name.
 
     Arguments:
       indices = claimed positions for the second result part.
@@ -324,7 +427,14 @@ def test_row_jobs_reject_corrupt_placement(indices):
 
 
 def test_fixture_ownership():
-    """Each shared-setup group has one owner, even for nonadjacent methods."""
+    """Check that tests sharing one class setup land on one rank.
+
+    Expensive pytest class fixtures (a loaded model) must be built once:
+    every test whose parent group is the same, even when the group's
+    members are not adjacent in the list, must get the same owner rank,
+    and all 18 ranks must still receive work. Splitting a group would
+    rebuild the fixture on every rank that holds a member.
+    """
     parents = list(range(23)) + [0, 4, 0, 12]
     owners = class_owners(parents=parents, size=18)
     assert set(owners) == set(range(18))

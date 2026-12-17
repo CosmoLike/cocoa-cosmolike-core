@@ -1,4 +1,42 @@
-"""Work distribution and numerical order of the MPI Fisher refinements."""
+"""Tests for the MPI distribution of the Fisher stencil evaluations.
+
+What the tested code does in the pipeline
+-----------------------------------------
+The Fisher convergence ladder recomputes selected derivative columns at
+increasingly strict settings (its stages, or rungs). Each column is a
+five-point stencil: the model at the center plus shifts of -2, -1, +1
+and +2 steps in one parameter. shared_test_units/fisher.py spreads those
+(parameter, shift) evaluations over MPI ranks (the cooperating copies of
+the program) and reassembles the derivatives:
+
+- _fisher_point_assignments gives each rank its points per stage,
+  balancing fixed per-point costs (rounded LSST Y1 times; later rungs
+  scale the last cost by 3). Two ordering rules are numerical, not
+  cosmetic. The center (None, 0) is evaluated once per stage and comes
+  first on its rank. And shifts of the spectrum parameters (A_s, n_s and
+  their aliases), which change only the primordial power spectrum, must
+  run before any background-changing shift on their rank: the growth
+  table is cached from the first model a rank builds, and starting from
+  the fiducial keeps growth-ratio roundoff out of those stencils.
+- _assemble_fisher_points turns the gathered predictions, which can
+  arrive in any order, into derivative columns.
+- _save_fisher_points validates the gathered results before anything is
+  written.
+
+Why these tests exist, and how they work
+----------------------------------------
+The expected peak loads are frozen numbers: a changed balancing rule
+shows up as a changed makespan even when the assignment still covers
+every point. The derivative test compares the out-of-order assembly
+against the whole-column evaluation path on an analytic model, so both
+routes must produce bitwise identical columns. The refusal tests pin
+that a failed or duplicated rank result, or exact-template columns that
+no longer match the baseline's calibration providers, stop the save and
+leave no partial files. No cosmological model runs.
+
+A failure points at the named helper in fisher.py; the frozen loads and
+bitwise comparisons say exactly what changed.
+"""
 
 from collections import Counter
 
@@ -9,7 +47,14 @@ from shared_test_units import fisher
 
 
 def _projected_assignment_loads(assignments, stages):
-    """Count fixed ordinary, cached spectrum and fiducial costs per rank."""
+    """Recompute each rank's projected load under the planner's cost model.
+
+    An ordinary (background-changing) shift pays the full per-level cost
+    and a spectrum shift the cheaper cached cost; a rank that holds
+    spectrum shifts or the center also pays one full-cost fiducial
+    build. Later rungs scale the last level's costs by powers of 3. The
+    tests freeze the resulting peak loads.
+    """
     ordinary_costs = (9, 24, 98)
     spectrum_costs = (3, 6, 11)
     loads = []
@@ -41,7 +86,15 @@ def _projected_assignment_loads(assignments, stages):
 
 @pytest.mark.parametrize("size", [1, 2, 3, 9, 18, 80])
 def test_fisher_point_assignments(size):
-    """Cover each offset and initialize growth before local spectrum shifts."""
+    """Check completeness, ordering rules and frozen peak loads per rank count.
+
+    At every stage, the union of all ranks' points must be exactly the
+    center plus the four stencil shifts of each parameter — nothing
+    missing, nothing doubled. On each rank the center comes first and no
+    spectrum shift follows an ordinary shift (the cached growth table
+    must still be the fiducial one). The frozen peak loads per rank
+    count pin the balancing itself.
+    """
     stages = ["higher", "highest", "top"]
     names = ["w0pwa", "H0", "omegam", "w", "As_1e9"]
     assignments = fisher._fisher_point_assignments(
@@ -90,7 +143,14 @@ def test_fisher_point_assignments(size):
     ],
 )
 def test_fisher_point_assignments_spectrum_and_center(names, maximum_load):
-    """Balance mixed spectrum columns and keep one center at each level."""
+    """Check mixed spectrum and background columns at 18 ranks.
+
+    Each stage must hold exactly one center evaluation across all ranks,
+    and a rank holding spectrum shifts must start with one (so the
+    growth table it caches is built from the fiducial background). The
+    frozen maximum loads cover different column mixtures, including the
+    empty selection, whose cost is one center build per stage.
+    """
     stages = ["higher", "highest", "top"]
     assignments = fisher._fisher_point_assignments(
         stages=stages,
@@ -116,7 +176,13 @@ def test_fisher_point_assignments_spectrum_and_center(names, maximum_load):
 
 
 def test_fisher_point_assignments_longer_ladder():
-    """A fourth rung retains complete stencils with a scaled fixed cost."""
+    """Check that a ladder longer than the fixed cost table still works.
+
+    The cost model knows three levels; a fourth rung must scale the last
+    level's cost by 3 rather than fail or assume a cost of zero. Both
+    ranks must still receive complete stencils at every stage, with
+    equal projected loads for this symmetric selection.
+    """
     stages = ["higher", "highest", "top", "extra"]
     assignments = fisher._fisher_point_assignments(
         stages=stages,
@@ -136,7 +202,12 @@ def test_fisher_point_assignments_longer_ladder():
 
 
 def test_fisher_point_assignments_requires_rank():
-    """Reject an empty communicator before constructing assignments."""
+    """Check that zero ranks is refused with a message naming the repair.
+
+    An assignment over zero ranks has no meaning; failing here, with a
+    message telling the user to start at least one rank, is clearer than
+    a division error deep inside the balancing loop.
+    """
     with pytest.raises(ValueError, match="rank count is 0"):
         fisher._fisher_point_assignments(
             stages=["higher"],
@@ -146,7 +217,15 @@ def test_fisher_point_assignments_requires_rank():
 
 
 def test_fisher_point_derivatives():
-    """Compare out-of-order vector arrivals with the whole-column path."""
+    """Check that MPI assembly equals the serial whole-column evaluation.
+
+    An analytic prediction supplies the stencil vectors in scrambled
+    arrival order; _assemble_fisher_points must build each derivative
+    column. The same columns are then computed through the serial
+    single-column path, and both the derivatives and the stored stencil
+    vectors must match bitwise: the two routes evaluate the same points,
+    so any difference is an assembly or ordering bug, not numerics.
+    """
     from cosmolike_notebook_utils import fisher as cf
 
     center = {"x": 0.3, "y": -1.}
@@ -186,7 +265,13 @@ def test_fisher_point_derivatives():
 
 
 def test_fisher_points_refuse_incomplete_or_duplicate_results(tmp_path):
-    """A failed rank cannot leave a partial noise estimate."""
+    """Check that incomplete or duplicated rank results block the save.
+
+    One missing rank result and one delivered twice must each raise, and
+    the output folder must stay empty: a noise estimate saved from a
+    partial gather would look complete to every later reader and bias
+    the ladder's convergence verdict.
+    """
     center = ({(None, 0): np.ones(2)}, (0., [], {}), 1, 0.)
     for results, reason in (([center, None], "Incomplete"), ([center]*2, "Duplicate")):
         with pytest.raises(ValueError, match=reason):
@@ -201,7 +286,14 @@ def test_fisher_points_refuse_incomplete_or_duplicate_results(tmp_path):
 
 
 def test_fisher_points_check_exact_columns(tmp_path):
-    """A changed calibration provider invalidates the Default job list."""
+    """Check that a changed exact-column set blocks the save.
+
+    Parameters with exact analytic templates (here the shear calibration
+    LSST_M1) are never stencil columns. When the baseline's analytic
+    providers no longer match the stencil results being saved, the job
+    list the results were computed for is out of date, and the save must
+    raise and write nothing.
+    """
     vectors = {(None, 0): np.ones(2)}
     for multiple in (-2, -1, 1, 2):
         vectors["x", multiple] = np.full(2, multiple)

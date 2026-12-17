@@ -1,31 +1,49 @@
-"""Check the shared sampler's theory selection and Nautilus outputs.
+"""Tests for cocoa_hybrid_sampling.py, the shared EMUL2 sampler launcher.
 
-The shared sampler is cocoa_hybrid_sampling.py, which every project's
-EXAMPLE_EMUL2_*.py scripts wrap. EMUL2 is the hybrid mode of a survey
+What the tested code does in the pipeline
+-----------------------------------------
+cocoa_hybrid_sampling.py is the launcher that every project's
+EXAMPLE_EMUL2_*.py script wraps. EMUL2 is the hybrid mode of a survey
 likelihood (use_emulator: 2): trained emulators supply the matter power
-spectra and the background, and cosmolike computes the survey projections,
-so CAMB must not appear anywhere in the theory block. Nautilus is the
-nested sampler of the launcher: it draws points from the prior, keeps a
-set of "live" points, and assigns each evaluated point a posterior weight;
-its checkpoint is the HDF5 file it saves while it runs, so a run can be
-resumed.
+spectra and the background, and CosmoLike computes the survey
+projections, so CAMB must not appear anywhere in the theory block — not
+even for the background. Nautilus is the launcher's nested sampler: it
+draws points from the prior, keeps a set of "live" points, and assigns
+each evaluated point a posterior weight; its checkpoint is the HDF5 file
+it saves while it runs, so a run can be resumed.
 
-The tests:
-  - test_emul2_rejects_camb_before_building_model: an EMUL2 input that
-    names CAMB directly, as the class of another theory, or as a source
-    of the matter emulator is refused before any model is built;
+Why these tests exist, and how they work
+----------------------------------------
+A hidden CAMB call in an EMUL2 run would invalidate the run (the
+emulator route is the thing being used and certified) while looking
+exactly like a working chain, so the CAMB guards must fire early and in
+every disguise. The sampler bookkeeping (option defaults, checkpoints,
+leftover outputs) protects long runs: a wrong resume or a silently
+overwritten result costs days of computation.
+
+  - test_resolved_emul2_providers_refuse_hidden_backends: the resolved
+    Cobaya model is inspected provider by provider; emulator theories
+    must supply every requirement, and a CAMB power source or a nested
+    CAMB model inside emulmps is refused;
+  - test_emul2_rejects_camb_before_building_model: an input that names
+    CAMB directly, as the class of another theory, or as a source of the
+    matter emulator is refused before any model is built;
   - test_emul2_comparison_candidate_has_no_camb: the emulator-only
-    candidate that the shared comparison builds from a CAMB reference
-    input has no CAMB entry and no CAMB-only parameter;
+    candidate that the shared emulator-versus-CAMB comparison builds
+    from a CAMB reference input has no CAMB entry and no CAMB-only
+    parameter, and the reference input stays unchanged;
   - test_emul2_comparison_candidate_rejects_camb_sources: the same
-    candidate refuses an emulmps lin_source or boost_source of camb, both
-    for the full EMUL2 route and for the matter-power-only diagnostic;
-  - test_profile_sampled_name: the parser selects a sampled parameter by name
-    and can load an explicit fiducial without evaluating the model;
-  - test_nautilus_effective_sample_target: the default target of effective
-    samples (--neff) and the cap on likelihood calls (--maxfeval);
-  - test_nautilus_posterior_output: Nautilus can save evaluated points to
-    its checkpoint even when it cannot assign posterior weights. Two
+    candidate refuses an emulmps lin_source or boost_source of camb,
+    both for the full EMUL2 route and for the matter-power-only
+    diagnostic;
+  - test_profile_sampled_name: the profile option selects a sampled
+    parameter by name, loads an explicit fiducial without evaluating
+    the model, and refuses names that are not sampled;
+  - test_nautilus_effective_sample_target: the default target of
+    effective samples (--neff) and the cap on likelihood calls
+    (--maxfeval), which the bounded tests below rely on;
+  - test_nautilus_posterior_output: Nautilus saves evaluated points to
+    its checkpoint even when it cannot assign posterior weights; two
     analytic likelihoods (a flat one, and one finite at a single point)
     show that the checkpoint and the posterior chain then report
     different quantities;
@@ -35,10 +53,14 @@ The tests:
     result table chains/<outroot>.txt already exists stops before it
     samples and leaves the table's bytes unchanged.
 
-Except for the comparison-candidate test, which calls shared_test_units
-directly, each test runs the launcher in a separate Python process
-(subprocess), as a user would, and reads its output and the files it
-writes. Run this file with pytest from the activated Cocoa environment.
+Except for the provider and comparison-candidate tests, which call the
+shared code directly, each test runs the launcher in a separate Python
+process (subprocess), as a user would, and reads its output and the
+files it writes; analytic toy likelihoods replace the survey, so no
+emulator weights or survey data are needed. A failure points at
+cocoa_hybrid_sampling.py (or shared_test_units/emulator.py for the
+provider checks). Run this file with pytest from the activated Cocoa
+environment.
 """
 
 from pathlib import Path
@@ -75,7 +97,19 @@ EMUL2_THEORY = {
 
 
 def test_resolved_emul2_providers_refuse_hidden_backends():
-    """Check the active delegates and lazy CAMB fields without loading weights."""
+    """Check the resolved-model guard that finds CAMB hidden behind emulators.
+
+    A resolved Cobaya model records which theory supplies each requirement
+    (its providers). check_emul2_providers must map every requirement to
+    the expected emulator theory and report input parameters as such. It
+    must also look inside emulmps, whose fields can quietly reroute the
+    power spectrum to CAMB after the input was accepted: lin_source or
+    boost_source set to camb, the _use_camb flag, or a nested CAMB model
+    object each must raise, and a distance requirement served by the
+    wrong theory must raise too. The theories are built with
+    initialize=False, so no trained weights are loaded and the test stays
+    cheap; the per-project cases exercise the real weights.
+    """
     from types import SimpleNamespace
 
     from cobaya.component import get_component_class

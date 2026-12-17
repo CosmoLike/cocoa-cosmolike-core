@@ -1,4 +1,32 @@
-"""Check the baseline YAML summary and file-level failures with temporary files."""
+"""Tests for the baseline-YAML check of shared_test_units/baseline_yamls.py.
+
+What the tested code does in the pipeline
+-----------------------------------------
+Each project keeps baseline copies of its example yamls under
+tests/baseline_yamls/: the configurations its frozen references and
+benchmarks were computed with. check_baseline_yamls reads every copy
+through the ordinary yaml path and verifies the pinning rules — every
+likelihood setting the class yaml declares must appear explicitly, and
+the CAMB block must carry the required standards (halofit_version
+mead2020, nnu and standard_neutrino_neff 3.046) and every pinned CAMB
+control. baseline_main renders the result in the shared terminal format
+("N checked, P passed, F failed" plus one FAIL line per file) and
+returns the process status.
+
+Why these tests exist, and how they work
+----------------------------------------
+An unpinned setting in a baseline silently drifts with the code default
+(golden rule 11), and a miscounted summary hides a failure in a long
+run. The tests write small real files — one good copy, one copy with
+three separate problems, one missing, one unparseable — and check that
+each file counts once however many settings fail, that every problem is
+named with its observed and expected values, that a complete copy
+passes without a per-file success line, and that a difference between
+the baseline and the project's live example is a report, not a failure
+(the live example may legitimately move ahead of the baseline).
+
+A failure points at check_baseline_yamls or baseline_main.
+"""
 
 from types import SimpleNamespace
 
@@ -6,10 +34,15 @@ from shared_test_units.baseline_yamls import baseline_main, check_baseline_yamls
 
 
 def test_baseline_check_counts_files_and_lists_reasons(tmp_path, capsys):
-    """Each copy contributes one result even when several settings are wrong.
+    """Check the per-file counting and the named reasons.
 
-    The class and baseline YAMLs are ordinary files, so the check follows
-    the same read path as a project run.
+    The bad copy carries three independent problems (a missing explicit
+    likelihood setting, nnu at CAMB's own default 3.044 instead of
+    3.046, and a missing CAMB kmax pin); it must still count as one
+    failed file, with all three reasons in its message. A missing file
+    and an unparseable one fail with their own reasons, the unparseable
+    one also noted as skipped in the report. The summary line must read
+    4 checked, 1 passed, 3 failed, and the exit status must be nonzero.
 
     Arguments:
       tmp_path = temporary project folder.
@@ -72,7 +105,12 @@ theory:
 
 
 def test_baseline_check_passes_complete_copy(tmp_path, capsys):
-    """A complete baseline receives one pass and no individual success line.
+    """Check the passing path: zero status and no per-file success line.
+
+    A complete copy passes with the summary counting it once; individual
+    success lines are deliberately omitted (the terminal rules print
+    failures, not successes), so the test asserts no FAIL line and a
+    zero exit status.
 
     Arguments:
       tmp_path = temporary project folder.
@@ -95,7 +133,13 @@ def test_baseline_check_passes_complete_copy(tmp_path, capsys):
 
 
 def test_example_difference_remains_report_only(tmp_path, capsys):
-    """A changed example is reported but does not fail its baseline copy.
+    """Check that example drift is a report, never a failure.
+
+    The project's live example differs from the baseline copy in one
+    params value. The baseline itself is still valid, so the check must
+    pass with status zero while the report names the differing block and
+    counts the differing settings — the reader decides whether the
+    baseline needs refreshing, the check does not decide for them.
 
     Arguments:
       tmp_path = temporary project folder.

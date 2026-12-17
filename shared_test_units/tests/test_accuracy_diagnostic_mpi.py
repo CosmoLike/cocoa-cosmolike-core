@@ -1,4 +1,54 @@
-"""Check complete timing records and collective root failures without model builds."""
+"""Tests for the accuracy diagnostic's case and timing bookkeeping.
+
+What the tested code does in the pipeline
+-----------------------------------------
+shared_test_units/accuracy_diagnostic.py measures, for one example, the
+prediction distance and cost of a fixed configuration list: the ordinary
+MCMC setting, the native setting the native integration scan selected,
+that native setting with each remaining control raised alone and with
+all of them raised together, and the high-accuracy reference.
+_measure_cases spreads those configurations over MPI ranks (the
+cooperating copies of the program) and gathers the results on rank zero;
+shared_test_units/refined_cost.py caches finished measurements so a
+rerun does not repeat them.
+
+How these tests work
+--------------------
+The first three tests run their checks inside a separate Python process
+started by run_worker — the suite's worker-subprocess pattern, used
+instead of monkey patches: the child process builds toy communicators
+and toy measurement functions before anything under test is imported.
+Each child program is a string literal in this file; its own comments
+and docstrings explain its steps, and the outer test only asserts that
+the child exited cleanly, printing the child's output on failure. The
+last test calls refined_cost directly in this process. No cosmological
+model is built anywhere.
+
+What each test checks, and why
+------------------------------
+- test_complete_configuration_measurements: a root-rank setup failure
+  reaches every worker (so no rank hangs at the next collective call),
+  configuration order is preserved, the input configuration is not
+  mutated, and a case that returns fewer changing-point timings than
+  requested is refused — an incomplete timing row would poison the cost
+  comparison.
+- test_settings_candidates: the configuration list is built from the
+  native selection table exactly as documented, one raised control per
+  candidate, nothing mutated, controls already at their reference value
+  skipped, and the fallback row choice (smallest largest distance) used
+  when the table has no accepted row.
+- test_paired_rank_assignment_and_target_only_measurement: the selected
+  native case stays on the same rank as the ordinary case (paired
+  costs), target-only cases are evaluated without timings, and the
+  serial path (no communicator) gives the same case list.
+- test_refinement_cache_identity_and_timed_promotion: a cached
+  target-only measurement is never mistaken for a timed one when a
+  finer grid is promoted to reference; the timed record must exist
+  separately before a cost result can be formed.
+
+A failure points at accuracy_diagnostic.py (or refined_cost.py for the
+last test); the child's assertion message names the broken rule.
+"""
 
 import os
 from pathlib import Path
@@ -7,7 +57,18 @@ import sys
 
 
 def test_complete_configuration_measurements(tmp_path):
-    """Keep configuration order and reject incomplete timings or root setup failures."""
+    """Check root-failure delivery, case order, and the incomplete-timing refusal.
+
+    The child process first checks _check_root_error with a stand-in
+    communicator whose broadcast carries a root setup failure: the worker
+    must raise it (and pass quietly with no communicator and no error).
+    It then runs _measure_cases with a toy measurement function and
+    checks that results keep the case order, that the input
+    configuration dictionary is unchanged afterwards, and that a case
+    returning fewer changing-point timings than requested is refused
+    with a clear error. See the child program below for the step-by-step
+    detail; this test only requires its clean exit.
+    """
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment['ROOTDIR'] = str(tmp_path)
@@ -67,12 +128,20 @@ else:
 
 
 def test_settings_candidates(tmp_path):
-    """Build the fixed configuration list from a synthetic model and native table.
+    """Check the configuration list built from a synthetic native table.
 
-    No model is built. The native table selects (0, 4, 1, 1); the
-    configurations must be the MCMC settings, that baseline, the baseline
-    with each non-integration control raised alone, the baseline with all
-    of them raised, and the reference, in that order.
+    The child writes a native selection table whose accepted row is
+    (0, 4, 1, 1) and checks the resulting case list: the ordinary MCMC
+    setting, that native baseline, the baseline with each remaining
+    control raised alone (likelihood boosts, lmax, kmax, and the three
+    CAMB controls), the baseline with all of them raised, and the
+    reference — in that fixed order, so the diagnostic's rows are
+    comparable across runs. It also checks that a control whose MCMC
+    value already equals its reference value produces no candidate, that
+    the input model is not mutated, and that a table without an accepted
+    row falls back to the row with the smallest largest distance,
+    labeled as such. The child program's comments walk through each
+    assertion.
     """
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
@@ -196,7 +265,17 @@ assert kind == "project_scan_best_accuracy_without_native_acceptance_retested_at
 
 
 def test_paired_rank_assignment_and_target_only_measurement(tmp_path):
-    """Keep the selected native case with ordinary and time only requested cases."""
+    """Check rank pairing and target-only measurement in the case distribution.
+
+    The child distributes five cases over three toy ranks. With a paired
+    case named, the selected native case must land on the same rank as
+    the ordinary case, so their cost difference is measured on one
+    machine under the same load; a target-only case (the finer grid) must
+    be evaluated for its vector but return empty timing lists. Without
+    pairing, the cases spread by cost alone, and the serial path with no
+    communicator must produce the same case list. The gathered owners
+    prove exactly who computed what.
+    """
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment['ROOTDIR'] = str(tmp_path)
@@ -302,7 +381,17 @@ assert serial['finer'][2:] == ([], [])
 
 
 def test_refinement_cache_identity_and_timed_promotion():
-    """Require a separate full timing record when a finer grid becomes the reference."""
+    """Check that a cached target-only record never passes as a timed one.
+
+    A measurement cached for its vector alone (target-only) carries no
+    wall times. When a finer grid is promoted to reference, the cost
+    machinery must look for a separate timed record under its own cache
+    key, recognize that the target-only record has no reference timings,
+    and refuse to form a cost result from it; with the timed record
+    present, the mean wall and likelihood seconds come out of it.
+    Accepting the target-only record would report a cost of nothing for
+    the most expensive configuration.
+    """
     import numpy as np
     import pytest
 

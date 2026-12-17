@@ -1,4 +1,38 @@
-"""Check pooled w0wa row placement and provisional prior-run references."""
+"""Tests for shared_test_units/w0wa_jobs.py, the w0wa job scheduler.
+
+What the tested code does in the pipeline
+-----------------------------------------
+The w0wa accuracy steps evaluate several settings at 25 points each,
+with very different per-point costs (a high CAMB reference costs far
+more than an ordinary setting). w0wa_jobs plans that work for MPI (the
+cooperating copies of the program, called ranks):
+
+- pooled_owners assigns every (setting, row) evaluation to a rank,
+  counting the one warm-up evaluation a rank pays per setting it
+  touches, so the plan minimizes the real finishing time (the makespan:
+  the load of the busiest rank), not just the row counts;
+- evaluate_pool hands each rank its split jobs, runs the caller's
+  evaluator, and returns the measured records in original job order;
+- previous_references and previous_matches reuse a reference stored by
+  an earlier successful run provisionally: the payload is loaded, but it
+  only counts once a freshly computed anchor (vectors, precision, mask)
+  matches it exactly — otherwise it is dropped and recomputed;
+- prediction defers a broad-point failure: the error is raised only when
+  that point's result is actually requested, so one failed broad model
+  does not kill the focused results.
+
+Why these tests exist, and how they work
+----------------------------------------
+A scheduling mistake wastes a cluster allocation or, worse, attaches a
+result to the wrong setting; a reference reused without the anchor check
+would score candidates against numbers from a different computation.
+The tests drive the scheduler with toy evaluators whose vectors identify
+their job and row (value, row index), a stand-in root communicator, and
+a real reference-store fixture — no cosmological model is built.
+
+A failure points at w0wa_jobs.py (or reference_store.py for the fixture
+itself); the self-identifying toy vectors show any misplaced row.
+"""
 
 from pathlib import Path
 
@@ -11,7 +45,15 @@ from shared_test_units import w0wa_jobs
 
 
 class RootComm:
-    """Supply the rank-zero MPI calls needed by the row scheduler."""
+    """A stand-in for an mpi4py communicator, seen from rank zero only.
+
+    The scheduler's root rank asks a communicator for its size and rank,
+    gathers error states and broadcasts results. This class answers those
+    calls for a single-process test: it reports a chosen size, always
+    says it is rank zero, and returns the root's own values from
+    allgather and bcast. No other rank exists, so the tests simulate the
+    other ranks' work themselves where they need it.
+    """
 
     def __init__(self, size):
         """Set the number of ranks represented by this root process."""
@@ -35,7 +77,14 @@ class RootComm:
 
 
 def _makespan(counts, weights, owners, size):
-    """Count one warm-up plus each assigned row for each rank and setting."""
+    """Compute the makespan of a plan: the load of the busiest rank.
+
+    A rank's load counts, for every setting it touches, its assigned
+    rows plus one warm-up evaluation, each at that setting's weight —
+    the same cost model the scheduler optimizes. The makespan is the
+    time the whole batch takes, because the batch ends when the busiest
+    rank ends.
+    """
     loads = [0.0] * size
     for count, weight, row_owners in zip(counts, weights, owners, strict=True):
         assert len(row_owners) == count
@@ -46,7 +95,15 @@ def _makespan(counts, weights, owners, size):
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_pooled_owners_cover_rows_and_ranks(size):
-    """Every row has an owner and the realistic work keeps all ranks busy."""
+    """Check that the pooled plan is complete, valid and deterministic.
+
+    Four settings of 25 rows with realistic weights (a heavy CAMB
+    reference down to an ordinary setting) are planned at 1, 2 and 18
+    ranks. Every row must get exactly one valid owner, every rank must
+    receive some work, and planning twice must give the same assignment,
+    so the run is reproducible. An idle rank would waste allocation time
+    for the whole batch.
+    """
     counts = [25, 25, 25, 25]
     # High CAMB and native references for 3x2pt plus shear.
     weights = [45.0, 14.0, 8.0, 7.0]
@@ -67,7 +124,14 @@ def test_pooled_owners_cover_rows_and_ranks(size):
 
 @pytest.mark.parametrize("size", [2, 18])
 def test_pooled_makespan_vs_prior_planner(size):
-    """Warm-up-aware pooled placement shortens the mixed-reference batch."""
+    """Check that the pooled planner beats the earlier per-job planner.
+
+    The earlier planner split each setting over ranks without counting
+    the per-setting warm-up a rank pays, so spreading a heavy setting
+    thinly multiplied warm-ups. On the realistic mixed-reference batch,
+    the pooled plan's makespan must be strictly smaller; this is the
+    measured reason the pooled planner exists.
+    """
     counts = [25, 25, 25, 25]
     weights = [45.0, 14.0, 8.0, 7.0]
     prior_parts = row_evaluations._plan_row_jobs(
@@ -114,7 +178,14 @@ def _toy_cost(job):
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_evaluate_pool_restores_jobs_and_rows(tmp_path, size):
-    """A toy evaluator receives split work and returns original job order."""
+    """Check the evaluate_pool round trip at several rank counts.
+
+    Three jobs with distinct costs are split, evaluated by a toy
+    evaluator whose vectors carry (job value, row index), and
+    reassembled. The results must come back in the original job order
+    with every row in place, and each job's target file must exist. A
+    reordered result would attach a measurement to the wrong setting.
+    """
     jobs = [
         {"target": tmp_path / "shear.npz", "rows": list(range(25)), "value": 7},
         {"target": tmp_path / "joint.npz", "rows": list(range(25)), "value": 45},
@@ -136,7 +207,15 @@ def test_evaluate_pool_restores_jobs_and_rows(tmp_path, size):
 
 
 def _reference_fixture(tmp_path):
-    """Save a genuine reference in a successful sibling w0wa run."""
+    """Save a real reference-store entry inside a finished sibling w0wa run.
+
+    The fixture builds two run folders: an old run whose w0wa step is
+    marked successful (summary and progress files) and which holds one
+    genuine store entry (vectors, a precision with one masked row, the
+    mask), and a current run whose store is empty but points at the same
+    committed location. The reuse tests then ask the current run to find
+    the old entry.
+    """
     cocoa = tmp_path / "Cocoa"
     runs = cocoa / "projects" / "lsst_y1" / "chains" / "data_vector_tests"
     old = runs / "01-old"
@@ -181,7 +260,17 @@ def _reference_fixture(tmp_path):
 
 
 def test_previous_references_and_anchor(tmp_path):
-    """A real stored payload is provisional until the fresh anchor matches."""
+    """Check that a prior-run reference stays provisional until anchored.
+
+    previous_references loads the sibling run's stored payload but must
+    not list it as used yet. previous_matches then compares it with a
+    freshly computed anchor (vectors, precision, mask): an exact match
+    confirms the reuse, while a changed precision must drop the entry
+    (entry None, previous False, a reason naming the difference) so the
+    reference is recomputed. Without the anchor step, a reference from a
+    run with different survey inputs could silently become the score
+    target.
+    """
     context, key, vectors, precision, mask = _reference_fixture(tmp_path)
     references = {"high": {"entry": None, "key": key}}
     resolved = w0wa_jobs.previous_references(
@@ -207,7 +296,14 @@ def test_previous_references_and_anchor(tmp_path):
 
 
 def test_previous_references_preserves_existing_and_misses(tmp_path):
-    """Current hits stay in place and a source mismatch remains a miss."""
+    """Check that prior-run lookup never disturbs what the current run has.
+
+    An entry the current run already resolved must pass through
+    untouched (the very same object), and an entry whose computation
+    sources differ from the stored one must stay a miss instead of being
+    filled from the sibling. A miss with no entry also trivially passes
+    previous_matches, because there is nothing to anchor.
+    """
     context, key, _, _, _ = _reference_fixture(tmp_path)
     current_entry = {"current": True}
     context["sources_sha256"] = "c" * 64
@@ -231,7 +327,14 @@ def test_previous_references_preserves_existing_and_misses(tmp_path):
 
 
 def test_prediction_defers_only_selected_failure():
-    """An unused broad error is inert until its result is requested."""
+    """Check that a deferred broad-point failure fires only when read.
+
+    A broad model that failed is stored as a deferred error. prediction
+    must return a good record unchanged and raise the stored error only
+    when the failed record is actually requested, so one broken broad
+    point does not abort the focused analysis that never reads it — but
+    can never be used silently either.
+    """
     good = {"vectors": np.ones((2, 3))}
     deferred = {"deferred_error": "broad model failed"}
     assert w0wa_jobs.prediction(good) is good
@@ -323,7 +426,14 @@ def test_postprocessing_shares_only_matching_quadratures(
 
 
 def test_postprocessing_splits_the_costly_tail():
-    """An extra high-order rule must not leave one rank with all 25 rows."""
+    """Check that the heavy tail settings are split over several ranks.
+
+    Fifty cheap settings plus seven increasingly heavy ones at 18 ranks:
+    with split_heavy, each of the seven heavy settings must spread its
+    25 rows over at least two ranks, and the heaviest at least as widely
+    as the next one. Keeping a 38x-cost setting on one rank would make
+    that rank the whole batch's finishing time.
+    """
     costs = [1.0] * 50 + [3.9, 9.7, 11.3, 13.1, 14.9, 19.5, 38.0]
     owners = w0wa_jobs.pooled_owners(
         counts=[25] * len(costs),

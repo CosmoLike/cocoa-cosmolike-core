@@ -1,4 +1,35 @@
-"""Run with pytest, or with mpirun -n 4 python -m mpi4py -m pytest."""
+"""Test for the MPI sigma8-window checks of the Fisher contour draws.
+
+What the tested code does in the pipeline
+-----------------------------------------
+When the Fisher contour draws filter broad points through the sigma8
+window (the range of the matter fluctuation amplitude the emulators
+were trained on), each candidate point needs one CAMB-mode evaluation.
+_fisher_window_checks (shared_test_units/emulator.py) is a context
+manager that spreads those evaluations over the MPI ranks (the
+cooperating copies of the program): every rank builds one CAMB-mode
+model (the likelihood's use_emulator switched to 0 inside, and restored
+afterwards), rank zero hands in batches of points and receives one
+in-window decision per point, a point whose evaluation fails is kept
+(so the scoring run records the failure), and on exit every model is
+closed and rank zero writes a per-rank timing table
+(sigma8_times.tsv).
+
+Why this test exists, and how it works
+--------------------------------------
+The collective structure is the hard part: if one rank fails during
+setup, drawing, closing, or the final write while the others wait for
+the next batch, the run deadlocks. The test injects a failure at each
+of those four places (and runs the clean path) and checks that every
+rank ends with the same error text — or, cleanly, that each rank
+evaluated exactly its strided share, closed its model, and that the
+timing table counts all six evaluations. The toy model records every
+call, so the per-rank event list is exact. It runs serially under
+pytest and, for the real collective behavior, under
+mpirun -n 4 python -m mpi4py -m pytest.
+
+A failure points at _fisher_window_checks in emulator.py.
+"""
 
 import csv
 import os
@@ -19,7 +50,20 @@ def _communicator():
 
 @pytest.mark.parametrize("fault", [None, "setup", "close", "draw", "write"])
 def test_fisher_window_workers(tmp_path, fault):
-    """Short batches and broken workers must leave every rank able to finish."""
+    """Check the clean run and four injected failure points.
+
+    The clean case checks the decisions for five draws (0.5 and 1.1
+    outside the window, 0.6 and 1.0 inside, -1 a retained evaluation
+    failure), a second short batch, the restored use_emulator value, the
+    strided per-rank event lists and the timing table. Each fault case
+    breaks one rank at one phase — model setup, model close, between
+    batches on rank zero, or the final write — and every rank must end
+    with the same error message instead of waiting forever.
+
+    Arguments:
+      tmp_path = output folder for the timing table.
+      fault = None for the clean run, or the phase to break.
+    """
     comm = _communicator()
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()

@@ -1,7 +1,30 @@
-"""Check independent grid decisions and fixed-CAMB native post trials.
+"""Tests for shared_test_units/survey_refinement.py, the grid decisions.
 
-The tests use small deterministic vectors and settings. Run with
-``python -m unittest shared_test_units.tests.test_survey_refinement``.
+What the tested code does in the pipeline
+-----------------------------------------
+The one-at-a-time grid checks raise each grid control to x2, x4 and x8
+and record the data vectors. grid_scores turns them into prediction
+distances Delta chi^2 = delta_d^T C^-1 delta_d between pairs of levels
+(ordinary against x4 and x8, x2 against x4 and x8, x4 against x8), with
+the full covariance. choose_grids then decides each control
+independently over the 50 points: a level is certified when its
+distances to both refined targets stay below the limit at every focused
+point; broad failures are listed separately (they guide postprocessing,
+not the MCMC choice); and a control whose x4-to-x8 comparison itself
+fails has an unstable reference, so no level can be certified at all.
+native_post_trials builds the fixed-CAMB trial set of the native
+postprocessing step, starting from the LCDM floor.
+
+Why these tests exist, and how they work
+----------------------------------------
+Each decision boundary is pinned with hand-sized vectors and scores: the
+distance algebra against two independent targets, a focused pass with
+one listed broad failure, the unstable-reference refusal, and that the
+native trials keep the example's own CAMB block (the step varies native
+controls only) while applying the LCDM floor. Deterministic numbers
+make every threshold crossing explicit. No model runs.
+
+Run with ``python -m unittest shared_test_units.tests.test_survey_refinement``.
 """
 
 import unittest
@@ -17,11 +40,14 @@ class TestSurveyRefinement(unittest.TestCase):
     """Synthetic covariance distances expose grid selection boundaries."""
 
     def test_grid_scores_use_full_covariance(self):
-        """A control's x4 and x8 vectors provide two independent targets.
+        """Check the pairwise distances and the stored control values.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: none.
+        Two controls move the vector along different axes, so a mixed-up
+        key would change an exact number: the ordinary-to-x8 distance of
+        pk_z_refinement is 2 * 3^2 = 18 with this precision, and the
+        x4-to-x8 distance of the gk control is 3. The values entry
+        stores each trial's control value (ordinary = 1), which the
+        reports print next to the distances.
         """
         vectors = {
             "ordinary": np.array([0.0, 0.0]),
@@ -39,11 +65,14 @@ class TestSurveyRefinement(unittest.TestCase):
         self.assertEqual(scores["pk_z_refinement"]["values"]["ordinary"], 1.0)
 
     def test_choose_grids_keeps_broad_failures_separate(self):
-        """Focused x2 passes while a broad point remains explicitly listed.
+        """Check that a broad exceedance is reported, not a veto.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: none.
+        The x2 level passes at every focused point, so it is selected;
+        one broad point (index 25, in the broad half of the 50 rows)
+        exceeds the limit and must appear in broad_failures instead of
+        blocking the selection. Broad failures inform the postprocessing
+        decision, which the user makes; hiding them, or letting them veto
+        the MCMC choice, would both misuse them.
         """
         score = {
             "values": {"ordinary": 1, "x2": 2, "x4": 4, "x8": 8},
@@ -61,11 +90,13 @@ class TestSurveyRefinement(unittest.TestCase):
         self.assertFalse(choice["unresolved"])
 
     def test_choose_grids_reports_unstable_reference(self):
-        """A failed x4-to-x8 check prevents any MCMC certification.
+        """Check that an unstable reference certifies nothing.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: none.
+        When x4 and x8 disagree at a point, the refined target itself has
+        not converged, so a small distance to it proves nothing. The
+        control must come back unselected, with the offending point
+        listed under unresolved, and the caller (grid_choice) will refuse
+        to run with an unresolved control.
         """
         score = {
             "values": {"ordinary": 1, "x2": 2, "x4": 4, "x8": 8},
@@ -82,11 +113,14 @@ class TestSurveyRefinement(unittest.TestCase):
         self.assertEqual(choice["unresolved"]["pk_k_refinement"]["points"], [3])
 
     def test_native_trials_keep_camb_extra_args(self):
-        """The LCDM floor applies while requested CAMB kmax may rise.
+        """Check that the native post trials vary native controls only.
 
-        Arguments: none.
-        Returns: None.
-        Side effects: none.
+        The trial set must keep the example's own CAMB block in every
+        trial — the step isolates the native (CosmoLike) controls, so a
+        drifting CAMB setting would mix two causes. The selected MCMC
+        setting stays as it is, the mcmc_floor trial applies the LCDM
+        floor (gk raised to 2), and the native reference may raise
+        native controls such as kmax_boltzmann from the ladder.
         """
         native = {
             "accuracyboost": 1.0,

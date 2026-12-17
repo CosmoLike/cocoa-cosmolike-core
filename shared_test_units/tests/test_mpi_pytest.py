@@ -1,4 +1,32 @@
-"""Check Stage 3 job boundaries without constructing cosmological models."""
+"""Tests for the MPI job boundaries of the stage-3 pytest suites.
+
+What the tested code does in the pipeline
+-----------------------------------------
+Stage 3 runs the accuracy and baryon unittest suites under MPI (several
+cooperating copies of the program, the ranks). mpi_pytest._job assigns
+each collected test method a grouping key and a cost weight, and
+class_owners places the groups on ranks: methods that share one
+expensive class setup (a loaded model) stay together unless the split
+mode deliberately partitions individual refinements, and heavier groups
+are placed first so cheap tests cannot crowd them out. The suites under
+test come from shared_test_units/suites.py (accuracy_suite,
+baryon_accuracy_suite).
+
+Why these tests exist, and how they work
+----------------------------------------
+The invariant is: whatever the rank count and split mode, every
+refinement runs exactly once, each on a rank that built its own
+class-level setup. The _Predictions stand-in replaces the project
+harness: it writes a marker file in place of the ordinary prediction
+and asserts that every later refinement on that rank reads exactly that
+marker, which catches a refinement running on a rank whose setup
+belongs to another example. The test then simulates every rank in one
+process and compares the multiset of executed calls with the serial
+run. No cosmological model is constructed.
+
+A failure points at _job or class_owners in mpi_pytest.py, or at the
+suite factories in suites.py.
+"""
 
 import os
 from collections import Counter
@@ -13,7 +41,16 @@ from shared_test_units.suites import accuracy_suite, baryon_accuracy_suite
 
 
 class _Predictions:
-    """Record each refinement and check that it uses the right ordinary vector."""
+    """A stand-in for the project harness that verifies setup ownership.
+
+    The real harness computes an ordinary prediction per (example,
+    alignment) pair and then refines it control by control. This
+    stand-in writes the pair's name into the reference file instead of a
+    vector, and every refinement asserts it reads back exactly that
+    name: a refinement scheduled onto a rank that prepared a different
+    example's setup fails immediately. It records every call so the
+    tests can compare serial and distributed execution call by call.
+    """
 
     ACCURACY_KNOBS = [(f"control {n}", {}, {}) for n in range(8)]
 
@@ -130,7 +167,15 @@ def _evaluate(
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_all_refinements_once(size):
-    """Two probes and Akino get eight controls each, plus two and seven full checks."""
+    """Check that every refinement runs exactly once at any rank count.
+
+    The serial roster is the truth: 33 distinct calls, each once (the
+    two accuracy checks and the baryon suite with eight controls each,
+    plus their full-accuracy comparisons). The distributed run at 1, 2
+    and 18 ranks with the split selectors must execute exactly the same
+    multiset of calls — a dropped refinement would silently skip a
+    control's accuracy check, and a doubled one wastes a model build.
+    """
     serial = _evaluate(size=1, split=False)
     assert 33 == len(serial)
     assert set(serial.values()) == {1}
@@ -138,7 +183,14 @@ def test_all_refinements_once(size):
 
 
 def test_heavy_fixture_starts_first_and_stays_whole():
-    """Many cheap tests must not displace an expensive shared-setup group."""
+    """Check the placement of one expensive shared-setup group.
+
+    Ten cheap tests compete with two heavy groups. The heavy "model"
+    group must be placed first, stay whole on one rank, and the cheap
+    tests fill the other rank: splitting the heavy group would rebuild
+    its expensive setup, and placing cheap tests first would leave the
+    heavy group to serialize the whole stage at the end.
+    """
     groups = ["cheap"] * 10 + ["model", "single", "model"]
     weights = [1] * 10 + [9, 8, 9]
     owners = class_owners(

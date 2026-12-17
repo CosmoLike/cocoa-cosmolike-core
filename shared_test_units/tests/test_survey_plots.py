@@ -1,7 +1,50 @@
-"""Render the saved survey accuracy figure from synthetic point records.
+"""Tests for plot_accuracy in shared_test_units/survey_plots.py.
 
-The test checks the file interface, three score stages, and explicit
-approximate-proposal labeling without running a cosmological model.
+What the tested code does in the pipeline
+-----------------------------------------
+Every Cocoa likelihood configuration must show that its fast numerical
+settings are accurate enough for MCMC sampling (the chain of parameter
+draws a sampler produces). The accuracy runner scores each of 50 test
+cosmologies with Delta chi^2 = delta_d^T C^-1 delta_d, where delta_d is
+the difference between the fast prediction and a stable high-accuracy
+reference prediction at the same parameters, and C is the data
+covariance. A score below 0.2 means the numerical error is small next
+to the survey's statistical error.
+
+The runner saves its results as two JSON files in one folder:
+
+- points.json holds the 50 test cosmologies. The first 25 are "focused"
+  points, drawn close to the fiducial model from a Fisher matrix (the
+  local Gaussian approximation to the posterior); they set the minimum
+  MCMC accuracy. The last 25 are "broad" points, drawn across the whole
+  prior range; they probe the settings far from the best fit. The file
+  also stores the Fisher center and covariance, and a proposal_only
+  flag that says whether that Fisher matrix is only an approximate
+  proposal (a rough stand-in) rather than a converged forecast.
+- results.json holds, for three accuracy stages, one Delta chi^2 score
+  per point: the initial (ordinary) setting, the setting selected for
+  MCMC, and the stricter postprocessing setting.
+
+plot_accuracy(folder) reads those two files, validates them, and writes
+the three-row accuracy figure (accuracy.png and accuracy.pdf). Each row
+shows one stage: the scores against Omega_m (the matter density), the
+points in the (Omega_m, 10^9 A_s) plane (A_s is the primordial power
+amplitude), and a zoom on the Fisher contours. The plotter never calls
+CAMB or CosmoLike; it only reads the saved record. Synthetic records
+written with a fixed random seed therefore exercise exactly the same
+code path as a real run, at no computational cost.
+
+Why these tests exist, and what a failure means
+-----------------------------------------------
+- test_plot_accuracy_renders_png_and_pdf catches a renderer that stops
+  producing both figure files, or that writes an empty or corrupt file.
+  On failure, look at plot_accuracy and the figure-layout code in
+  survey_plots.py.
+- test_plot_accuracy_refuses_truncated_scores catches silent acceptance
+  of an incomplete record. A figure drawn from 49 scores would hide a
+  missing evaluation, and the reader of the figure would trust a check
+  that never ran. On failure, look at the validation in _read of
+  survey_plots.py: it must raise before any figure file is written.
 """
 
 import json
@@ -13,14 +56,22 @@ from shared_test_units.survey_plots import plot_accuracy
 
 
 def _saved_example(folder, *, proposal_only=True):
-    """Write 25 focused and 25 broad rows with three score settings.
+    """Write a complete synthetic accuracy record for the plotter to read.
+
+    The record imitates what the accuracy runner saves after a real run,
+    with none of its cost. A fixed random seed makes the draws the same
+    on every test run: 25 focused points from a narrow Gaussian around
+    the center (0.3, 2.1) in (Omega_m, 10^9 A_s), 25 broad points from a
+    uniform box over the prior range, and three score lists of 50 values
+    each, one list per accuracy stage. The score values are arbitrary
+    positive numbers; the plotter only needs them finite, nonnegative
+    and complete.
 
     Arguments:
-      folder = temporary output directory.
-      proposal_only = mark the source as an approximate proposal.
+      folder = temporary output directory (a pathlib.Path).
+      proposal_only = mark the Fisher source as an approximate proposal,
+                      which the plotter must name in the figure title.
 
-    Returns:
-      None.
     Side effects: writes points.json and results.json in folder.
     """
     rng = np.random.default_rng(8)
@@ -52,7 +103,14 @@ def _saved_example(folder, *, proposal_only=True):
 
 
 def test_plot_accuracy_renders_png_and_pdf(tmp_path):
-    """A saved probe draws three stages and both parameter-plane scales."""
+    """Check that a complete saved record produces both figure files.
+
+    The test writes a synthetic record, calls plot_accuracy, and checks
+    the two returned paths. The PNG must be larger than 20 kB, which an
+    empty or blank canvas is not, and the PDF must start with the %PDF
+    marker that every valid PDF file carries. These are cheap proofs
+    that real figures were rendered, without comparing pixels.
+    """
     _saved_example(tmp_path)
     png, pdf = plot_accuracy(tmp_path)
     assert png.name == "accuracy.png"
@@ -62,7 +120,14 @@ def test_plot_accuracy_renders_png_and_pdf(tmp_path):
 
 
 def test_plot_accuracy_refuses_truncated_scores(tmp_path):
-    """A missing broad score fails before either figure is written."""
+    """Check that an incomplete record is rejected before any file write.
+
+    The test removes the last score of the ordinary stage, so 49 values
+    remain where 50 points were evaluated. plot_accuracy must raise a
+    ValueError that names the requirement (50 finite nonnegative values)
+    and must not leave a figure file behind: a figure from a truncated
+    record would silently hide a missing evaluation.
+    """
     _saved_example(tmp_path)
     path = tmp_path / "results.json"
     results = json.loads(path.read_text())

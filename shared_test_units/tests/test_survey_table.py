@@ -1,4 +1,29 @@
-"""Check paired survey table arithmetic and score reconciliation without models."""
+"""Tests for shared_test_units/survey_table.py, the paired broad-point table.
+
+What the tested code does in the pipeline
+-----------------------------------------
+After the accuracy run selects an MCMC setting and a postprocessing
+setting, the table step re-evaluates the 25 broad points under both
+settings on the same machine and builds the committed comparison table:
+per-point Delta chi^2 against the saved finer reference, paired
+CosmoLike and CAMB seconds, summary gains and a Markdown rendering. The
+recomputed scores must reconcile with the scores the selection saved —
+if they differ, the predictions changed since the selection and the
+table would describe a different code.
+
+Why these tests exist, and how they work
+----------------------------------------
+The table is a committed record read by people, so three silent
+failures matter: a recomputed prediction inheriting a saved score it no
+longer matches, double model evaluations when the two settings are the
+same (hours wasted), and MPI packets reassembled out of order. The
+tests inject toy evaluate functions whose vectors and times are
+deterministic, so the Delta chi^2 arithmetic against the saved finer
+vectors (here zeros) is checkable by hand; no model runs.
+
+Each test's docstring names the rule it pins; a failure points at the
+matching helper in survey_table.py.
+"""
 
 from pathlib import Path
 
@@ -16,10 +41,17 @@ from shared_test_units.survey_table import (
 
 
 def _fixture():
-    """Build two chosen settings with known full-covariance distances.
+    """Build a saved accuracy result with two chosen settings.
+
+    The saved record holds 25 focused and 25 broad points, the selected
+    and postprocessing setting names with their scores (1.0 and 0.25 at
+    every point), and a zero finer reference vector. With the identity
+    precision the toy evaluators use, a prediction of amplitude a gives
+    Delta chi^2 = a^2 against that reference, so the expected scores are
+    exact.
 
     Returns:
-      (saved, settings, recorded), with 25 focused and 25 broad rows.
+      (saved record, settings by role, recorded broad scores by role).
     """
     selected = {"native": {"level": 1}, "camb": {"AccuracyBoost": 1}}
     post = {"native": {"level": 2}, "camb": {"AccuracyBoost": 2}}
@@ -50,7 +82,16 @@ def _fixture():
 
 
 def test_paired_rows_use_separate_warmup_and_saved_finer_vectors():
-    """The two settings evaluate each broad row and recover saved Δχ²."""
+    """Check the paired evaluation, the summaries and the Markdown table.
+
+    Both settings must evaluate exactly the broad points, with the same
+    focused warm-up point and in table mode; the recomputed Delta chi^2
+    must reproduce the saved scores (1.0 and 0.25, from amplitudes 1 and
+    0.5 against the zero reference). The summaries must report the
+    median broad gain (0.75), every improved point, the focused maximum
+    and the mean total seconds, and the Markdown rendering must name the
+    case and both timed codes.
+    """
     saved, settings, recorded = _fixture()
     calls = []
 
@@ -98,7 +139,13 @@ def test_paired_rows_use_separate_warmup_and_saved_finer_vectors():
 
 
 def test_recomputed_score_mismatch_blocks_table():
-    """A changed prediction cannot silently inherit the prior score."""
+    """Check that a score mismatch at any row blocks the table.
+
+    The recorded selected score of broad row 7 is changed to 0.9 while
+    the toy evaluator still predicts the score 1.0. The pair evaluation
+    must raise, naming the row: publishing the table anyway would pair
+    today's timings with scores computed by a different code state.
+    """
     saved, settings, recorded = _fixture()
     recorded["selected"][7] = 0.9
 
@@ -125,7 +172,13 @@ def test_recomputed_score_mismatch_blocks_table():
 
 
 def test_equal_settings_share_one_model_evaluation():
-    """A selected setting that is already the post setting costs one model."""
+    """Check that identical settings are evaluated once, not twice.
+
+    When the selected setting is also the postprocessing setting, their
+    predictions are the same by construction, so the pair evaluation
+    must run one model pass and reuse the rows for both roles. A second
+    pass would double the cost of the table step for nothing.
+    """
     saved, settings, recorded = _fixture()
     settings["postprocessing"] = settings["selected"]
     recorded["postprocessing"] = recorded["selected"]
@@ -155,7 +208,15 @@ def test_equal_settings_share_one_model_evaluation():
 
 
 def test_lcdm_overhead_uses_its_own_paired_rows():
-    """The overhead ratio is a per-point LCDM ratio, not a w0wa-point cost."""
+    """Check the LCDM overhead summary of a w0wa-adopted setting.
+
+    The overhead question is: how much slower would the LCDM example run
+    if it adopted the w0wa selection? The summary must therefore form
+    per-point ratios between the paired LCDM rows (CosmoLike 2x, CAMB
+    3x in this fixture) and report their medians, keeping the baseline
+    rows for the record — never a cost read off the w0wa points, whose
+    workload differs.
+    """
     baseline = []
     adopted = []
     for index in range(COUNT):
@@ -186,7 +247,13 @@ def test_lcdm_overhead_uses_its_own_paired_rows():
 
 
 def test_mpi_packets_restore_original_order():
-    """Per-rank packets cannot duplicate or reorder the report's broad points."""
+    """Check the reassembly of per-rank table packets.
+
+    Two packets hold the even and odd broad rows; the assembly must
+    return them in original index order under the caller's alias, and
+    must raise on a duplicated row index instead of overwriting the row
+    it already has. The committed table depends on row i meaning point i.
+    """
     saved, settings, recorded = _fixture()
     first = []
     second = []

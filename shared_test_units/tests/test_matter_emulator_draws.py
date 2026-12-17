@@ -1,28 +1,84 @@
-"""Check how the emulator comparison and the N-models check choose points.
+"""Tests for how the emulator comparison and the N-models check choose points.
 
-The tests use toy models and toy configurations (no CAMB, no compiled
-interface), so they run in seconds:
-  - test_window_draws_keep_failures: the sigma8 window keeps the first
-    n_models candidates inside it, counts the others as discarded, and
-    keeps a point whose evaluation failed (nonfinite likelihood or
-    sigma8, an exception), so the scoring run records the failure;
-  - test_window_draws_cap: a window no candidate enters stops after
-    20 n_models candidates;
-  - test_nmodels_box_override_skips_unsampled: a box override for a
-    parameter the example fixes, or gives a Gaussian prior, is skipped,
-    and the overridden box is the one drawn from;
+What the tested code does in the pipeline
+-----------------------------------------
+Two shared checks evaluate a likelihood at many test cosmologies. The
+emulator-versus-CAMB comparison scores the full emulator route against a
+separate CAMB-only evaluation at fixed points. The N-models check
+evaluates an example at many random broad-prior models, to probe the
+numerical settings far from the fiducial model. Both depend on how their
+points are drawn and recorded, and that machinery (in
+shared_test_units/emulator.py, suites.py and common.py) is what this
+file tests, with toy models and toy configurations — no CAMB and no
+compiled interface, so the tests run in seconds.
+
+Terms used below. The "sigma8 window" keeps a broad draw only when the
+CAMB sigma8 (the amplitude of matter fluctuations in 8 Mpc/h spheres)
+falls inside the range the emulators were trained on. The "focused
+draw" takes 25 points from a saved Fisher summary (center, covariance
+and bounds of the local Gaussian approximation to the posterior): 13
+inside the joint 68% region and 12 in the 68-95% shell. A point table
+is an npz record of drawn points whose coordinates can be regenerated
+from the stored per-row seeds; "held" rows keep the parameters named by
+the reader's hold argument at their fiducial values, which isolates the
+mechanism under study.
+
+Why these tests exist, and how each works
+-----------------------------------------
+Silent point-selection errors do not crash: they quietly test the wrong
+region, drop failures, or break reproducibility. Each test pins one
+rule:
+
+  - test_excluded_finite_row_cannot_inflate_e5_pass_count: the score
+    counters of the emulator comparison count only rows that were
+    actually scored, and a row with a nonfinite reference or a sigma8
+    outside the window leaves the reference incomplete instead of
+    raising the pass rate;
+  - test_unknown_dark_energy_model_has_no_implicit_emul2_match: a CAMB
+    dark energy model with no declared EMUL2 support adapter is refused
+    instead of silently mapped to the CPL (w0, wa) networks;
+  - test_focused_draw_filters_matched_support_before_selection: the
+    focused draw rejects proposals outside the EMUL2 support caps and
+    the sigma8 window before selecting the 13 + 12 split, applies the
+    window identically through the scalar and the batched interface,
+    writes byte-identical outputs for equal seeds, and carries fixed
+    parameters through unchanged;
+  - test_window_draws_keep_failures: the window filter keeps the first
+    n_models candidates inside the window and also keeps every point
+    whose evaluation failed (nonfinite likelihood or sigma8, an
+    exception, missing derived values), so the scoring run records the
+    failure instead of hiding it; finite points outside the window are
+    counted as discarded;
+  - test_window_draws_cap: a window no candidate ever enters stops with
+    an error after 20 times n_models draws instead of looping forever;
+  - test_nmodels_box_override_skips_unsampled: a box override applies
+    only to parameters with uniform priors; fixed and Gaussian-prior
+    parameters are skipped, and an override outside the frozen box is
+    refused;
   - test_nmodels_current_info_keeps_example_settings: the ordinary side
-    of the current-prior N-models check is the example as its samplers
-    run it (its CAMB settings and its IA model); only the pushed side
-    adds the high-accuracy settings, never lowering a CAMB control;
-  - test_gaussian_prior_draws: the parameters with Gaussian priors are
-    drawn from those priors (truncnorm bounds and hard cuts kept), the
-    same seed gives the same values and the other values stay;
-  - test_stress_point_table_gaussian_record: the reader of the broad
-    N-models table redraws a table's Gaussian-prior columns from the row
-    seeds and refuses a changed one.
+    of the N-models check is the example exactly as its samplers run it
+    (its CAMB controls and its intrinsic-alignment model); only the
+    pushed side raises to the high-accuracy settings, and never lowers
+    a CAMB control the example set higher;
+  - test_analysis_prior_and_focused_draw_boundaries: the shared
+    analysis-prior cuts (Omega_m < 0.475, 0.89 <= n_s <= 1.04) tighten
+    the example's own bounds before any draw, and the focused draw
+    keeps nuisance columns so cosmology and nuisance parameters stay
+    jointly drawn;
+  - test_independent_stress_point_table and
+    test_stress_point_table_sigma8_record: the point-table reader
+    regenerates coordinates from the stored seeds and refuses a changed
+    coordinate, a changed held row, a boundary violation, a broken
+    source record or an unexplained seed replacement;
+  - test_gaussian_prior_draws and test_stress_point_table_gaussian_record:
+    Gaussian-prior parameters are drawn from their declared priors
+    (truncation bounds and hard external cuts respected), the same seed
+    reproduces the same values, and the table reader redraws those
+    columns from the row seeds and refuses any altered value.
 
-Run this file with pytest from the activated Cocoa environment.
+A failure means the point-selection logic changed, not the physics: the
+fixtures are synthetic and seeded. Run this file with pytest from the
+activated Cocoa environment.
 """
 
 from pathlib import Path
@@ -49,7 +105,15 @@ WINDOW = (0.6, 1.0)
 
 
 def test_excluded_finite_row_cannot_inflate_e5_pass_count():
-    """An unsupported row stays excluded and leaves the reference incomplete."""
+    """Check that unscored rows cannot inflate the comparison's pass counts.
+
+    The score counters receive the per-point distances and a mask of rows
+    that were actually scored. A masked row must not count as scored or
+    passed, and the completeness check must mark a row with a nonfinite
+    reference or a sigma8 outside the training window as incomplete.
+    Otherwise an unsupported cosmology would silently raise the reported
+    pass rate of the emulator-versus-CAMB comparison.
+    """
     distances = np.array([0.1, 0.01, 2.0, np.nan])
     scored = np.array([True, False, True, True])
     counts = _matter_emulator_score_counts(distances, scored, limit=1.0)
@@ -68,7 +132,14 @@ def test_excluded_finite_row_cannot_inflate_e5_pass_count():
 
 
 def test_unknown_dark_energy_model_has_no_implicit_emul2_match(tmp_path):
-    """A non-CPL expansion needs a declared support adapter."""
+    """Check that an unknown dark energy model is refused, never guessed.
+
+    The EMUL2 background networks are trained for the CPL expansion
+    (w(a) = w0 + wa(1 - a)). An input whose CAMB block names another
+    dark_energy_model must raise and ask for an explicit support adapter:
+    mapping it silently onto the CPL networks would compare the emulator
+    against a background it was never trained for.
+    """
     info = {
         "params": {},
         "theory": {"camb": {"extra_args": {"dark_energy_model": "oscillatory"}}},
@@ -99,7 +170,18 @@ def _toy_summary(
 
 
 def test_focused_draw_filters_matched_support_before_selection(tmp_path):
-    """The focused draw keeps 13 inner and 12 shell rows inside the EMUL2 caps."""
+    """Check that support filtering happens before the 13 + 12 selection.
+
+    The toy Fisher summary is centered where many proposals violate the
+    EMUL2 caps on w and w0 + wa and a toy sigma8 window rejects large
+    nuisance values. The draw must reject those proposals first and only
+    then select 13 points inside the joint 68% radius and 12 in the
+    68-95% shell, so the committed counts refer to supported points. The
+    test also proves three interface properties: equal seeds give
+    byte-identical files, the batched window callback selects exactly the
+    same points as the scalar one (and is actually called in batches),
+    and a parameter the example fixes passes through unchanged.
+    """
     names = ["omegam", "ns", "As_1e9", "w", "w0pwa", "nuisance"]
     summary = _toy_summary(
         names=names,
@@ -213,7 +295,17 @@ class ToyModel:
 
 
 def test_window_draws_keep_failures():
-    """Kept: inside points and failures; discarded: finite points outside."""
+    """Check which draws the sigma8 window keeps and which it discards.
+
+    The filter walks the candidates and extra draws until it has n_models
+    kept points. It must keep points inside the window and every point
+    whose evaluation failed (nonfinite sigma8, minus-infinite likelihood,
+    an exception, or missing derived values), because the scoring run has
+    to record those failures; a dropped failure would make a broken
+    region look clean. Finite points outside the window are the only ones
+    discarded, and they are counted. The batched window interface must
+    keep exactly the same points as the scalar one.
+    """
     model = ToyModel()
     candidates = [
         {"s8": 0.5},
@@ -264,7 +356,14 @@ def test_window_draws_keep_failures():
 
 
 def test_window_draws_cap():
-    """No candidate inside the window: ValueError after 20 n_models draws."""
+    """Check that a window no draw can satisfy stops instead of looping.
+
+    Every draw lands outside the window, so no point is ever kept. The
+    filter must give up after 20 times n_models draws (here 40) with a
+    ValueError naming the window, in both the scalar and the batched
+    interface. Without the cap, a wrong window or a broken emulator
+    support region would spin forever inside an unattended run.
+    """
     calls = []
 
     def draw(index):
@@ -311,7 +410,15 @@ def test_window_draws_cap():
 
 
 class ToyHarness(CocoaTestHarness):
-    """A harness whose frozen configuration is a small dictionary."""
+    """A stand-in for a project's test harness with an in-memory configuration.
+
+    CocoaTestHarness normally loads a project's frozen example
+    configuration and fiducial point from committed files. This subclass
+    returns a small dictionary and point supplied by the test instead, so
+    nmodels_points can be exercised without a project checkout. Only the
+    two loaders are replaced; the drawing logic under test is inherited
+    unchanged.
+    """
 
     def __init__(
         self,
@@ -334,7 +441,16 @@ class ToyHarness(CocoaTestHarness):
 
 
 def test_nmodels_box_override_skips_unsampled():
-    """Overrides for a fixed or Gaussian-prior parameter are skipped."""
+    """Check which parameters an N-models box override may touch.
+
+    A box override narrows the uniform prior range a broad draw uses. It
+    must apply only to parameters the example samples with a uniform
+    prior: a fixed parameter stays out of the drawn points, and a
+    Gaussian-prior parameter keeps its fiducial value here (its scatter
+    is handled by the Gaussian draw, not by a box). An override whose
+    range falls outside the frozen box must be refused, because it would
+    silently test a region the example cannot reach.
+    """
     info = {"params": {
         "x": {"prior": {"min": 0.0, "max": 1.0}},
         "z": {"prior": {
@@ -463,7 +579,18 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
 
 
 def test_analysis_prior_and_focused_draw_boundaries(tmp_path):
-    """Apply the new matter and tilt bounds before drawing or taking stencils."""
+    """Check that the shared analysis-prior cuts tighten every draw boundary.
+
+    All projects intersect their own priors with the emulator-friendly
+    cuts Omega_m < 0.475 and 0.89 <= n_s <= 1.04. The configuration
+    reader must apply them even when the example's prior is wider, and
+    the focused draw must reject proposals beyond them even when the
+    Fisher region leans against the edge. The test also pins two
+    reproducibility properties: the same seed rewrites a byte-identical
+    point file, and nuisance columns survive into the output (dropping
+    one would break the joint cosmology-nuisance draw), with extra
+    base-point parameters carried through at their fixed values.
+    """
     from shared_test_units.emulator import (
         _matter_emulator_configuration,
         draw_matter_emulator_focused_points,
@@ -548,7 +675,18 @@ def test_analysis_prior_and_focused_draw_boundaries(tmp_path):
     ],
 )
 def test_independent_stress_point_table(tmp_path, change, message):
-    """Refuse corrupted coordinates, source records and changed held rows."""
+    """Check every refusal of the saved broad point table.
+
+    The table reader rebuilds trust in a committed point table before an
+    expensive run reads it. The "none" baseline accepts a valid record of
+    50 rows with 25 held rows. Each other parameter breaks one guarantee:
+    a changed file digest, a coordinate at or beyond the Omega_m and n_s
+    analysis cuts, a point outside an external prior cut, a held row
+    whose held parameter moved off the fiducial, an unfinished source
+    record, and a seed replaced without its recorded reason. Each must
+    raise with the matching message; accepting any of them would let an
+    expensive run score points that no longer match their provenance.
+    """
     from shared_test_units.common import sha256_of
     from shared_test_units.suites import _nmodels_table_points
 
@@ -610,7 +748,17 @@ def test_independent_stress_point_table(tmp_path, change, message):
 
 @pytest.mark.parametrize("change", ["none", "window", "gap", "previous"])
 def test_stress_point_table_sigma8_record(tmp_path, change):
-    """Accept a sigma8 record whose seeds continue the run; refuse a broken one."""
+    """Check the sigma8 bookkeeping of replaced rows in the point table.
+
+    When a drawn row fails the sigma8 window, its seed is replaced and
+    the rejection is recorded (previous seed, rejected seeds with their
+    sigma8, the window itself). The "none" case accepts a record whose
+    replacement story is complete. The broken cases must be refused: a
+    stored sigma8 outside the window, a replaced seed with no recorded
+    rejection filling the gap, and a previous-seed chain that does not
+    lead back to the original seed. The record must tell, for every row,
+    why this seed and not the original one.
+    """
     import json
 
     from shared_test_units.common import sha256_of
@@ -670,7 +818,16 @@ def test_stress_point_table_sigma8_record(tmp_path, change):
 
 
 def test_gaussian_prior_draws():
-    """Draw only the Gaussian-prior parameters, reproducibly, inside every bound."""
+    """Check the Gaussian-prior draw used for nuisance scatter.
+
+    Broad points scatter Gaussian-prior parameters from their declared
+    priors while uniform-prior parameters are drawn elsewhere. Over 400
+    seeds the draw must leave the uniform parameter untouched, reproduce
+    itself at equal seeds, match the declared mean and width (checked
+    statistically), respect truncnorm bounds and an external hard cut,
+    and never mutate the input point. All values distinct across seeds
+    proves the seed actually enters the draw.
+    """
     from shared_test_units.common import draw_gaussian_prior_values
 
     info = {"params": {
@@ -698,7 +855,16 @@ def test_gaussian_prior_draws():
 
 @pytest.mark.parametrize("change", ["none", "value", "seed"])
 def test_stress_point_table_gaussian_record(tmp_path, change):
-    """Accept Gaussian-prior columns drawn from the row seeds; refuse others."""
+    """Check that Gaussian-prior columns are regenerated, not trusted.
+
+    The table reader redraws every Gaussian-prior column from each row's
+    seed and compares it with the stored value. The "none" case accepts a
+    table whose columns were drawn that way (and shows that all 50 values
+    differ, so the comparison has power). A stored value moved by 1e-6
+    and a replaced seed whose column was not redrawn must both be
+    refused: a Gaussian column that cannot be regenerated from its seed
+    has lost its provenance.
+    """
     from shared_test_units.common import draw_gaussian_prior_values, sha256_of
     from shared_test_units.suites import _nmodels_table_points
 

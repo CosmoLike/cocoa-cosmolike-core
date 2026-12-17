@@ -1,4 +1,33 @@
-"""Exercise the shared reference writer without a Boltzmann calculation."""
+"""Tests for the frozen-reference writer and the prediction distance.
+
+What the tested code does in the pipeline
+-----------------------------------------
+Each project freezes its examples: shared_test_units/freeze.py archives
+an example's fully resolved configuration as a Python module in
+tests/frozen/, so later regression runs compare against exactly the
+settings the reference was computed with. Golden rule 11 applies at
+freeze time: a CAMB example must pin every CAMB extra_arg explicitly,
+because a missing pin would silently freeze today's CAMB default.
+shared_test_units/harness.py scores a candidate against the frozen
+ordinary prediction with the prediction distance
+Delta chi^2 = delta_d^T C^-1 delta_d, and suites.py applies the strict
+focused limit (every point below 0.2).
+
+Why these tests exist, and how they work
+----------------------------------------
+The freeze step rewrites committed references, so its failure mode is
+destructive: an incomplete example must never replace or erase the last
+complete reference. The tests drive the writer with toy projects and
+configurations (no Boltzmann code runs); the overwrite test runs
+freeze_main in a separate Python process, as the generator script does.
+The two distance tests pin the algebra on two-entry vectors small
+enough to verify by hand: the distance is between predictions, not
+between fits to the observed point, and the full covariance (not its
+diagonal) decides whether a correlated error crosses the 0.2 limit.
+
+A failure points at freeze.py (archiving and pin checks) or harness.py
+and suites.py (the distance and the focused check).
+"""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +46,16 @@ def test_freeze_preserves_ia_and_theory_settings(
     tmp_path,  # directory for the test project
     theory,  # CAMB or the emulated background provider
 ):
-    """The archived example retains its declared TATT model and theory options."""
+    """Check the archive round trip for a CAMB and an emulated example.
+
+    The frozen module's yaml snapshot must carry the example's
+    intrinsic-alignment choice (IA_model 1, the TATT model) and its full
+    theory block unchanged, for both a fully pinned CAMB example and an
+    emulated background provider. For CAMB, removing one pin
+    (DoLateRadTruncation) must make a refreeze fail with an error naming
+    the file and the key, and the existing archive must keep its bytes:
+    a reference must never be replaced by one with fewer pins.
+    """
     tests = tmp_path / "tests"
     frozen = tests / "frozen"
     frozen.mkdir(parents=True)
@@ -98,7 +136,15 @@ def test_freeze_preserves_ia_and_theory_settings(
 
 
 def test_overwrite_rejects_missing_camb_pins_before_removing_data(tmp_path):
-    """An incomplete CAMB example cannot erase the last complete reference."""
+    """Check that --overwrite validates pins before deleting anything.
+
+    The generator's overwrite mode replaces the frozen data wholesale,
+    so the pin check must run first. A CAMB example with empty
+    extra_args must make the child process exit with an error naming the
+    missing pins, and the existing reference_chi2.json must keep its
+    exact content. The test runs freeze_main in a separate Python
+    process, as the real generator script does.
+    """
     tests = tmp_path / "tests"
     frozen = tests / "frozen"
     frozen.mkdir(parents=True)
@@ -148,7 +194,15 @@ freeze_main(
 
 
 def test_fiducial_prediction_distance_off_the_observed_minimum(tmp_path):
-    """Two predictions can fit the observed point equally well and still differ."""
+    """Check that the distance compares predictions, not observed fits.
+
+    Two predictions displaced symmetrically about the measured vector
+    give identical observed chi^2, yet they differ from each other by
+    (2 offset)^T C^-1 (2 offset) = four times that chi^2. The first call
+    stores the ordinary prediction; the second must return exactly that
+    factor of four. A distance computed against the observed point
+    instead of the stored prediction would report zero here.
+    """
     import numpy as np
     from shared_test_units.harness import _fiducial_prediction_distance
 
@@ -175,7 +229,15 @@ def test_fiducial_prediction_distance_off_the_observed_minimum(tmp_path):
 
 
 def test_focused_threshold_detects_correlated_prediction_error(tmp_path):
-    """A shift below the diagonal-only limit can exceed it with full covariance."""
+    """Check that the focused limit uses the full covariance, strictly.
+
+    With correlation 0.75, the shift [0.25, 0.25] scores 0.125 from the
+    diagonal terms alone but 0.21875 with the off-diagonal terms — above
+    the 0.2 limit a diagonal-only check would miss. The focused check
+    must accept scores strictly below 0.2, and must fail listing every
+    offending point (here indices 2 and 3, counted from 1), with a score
+    exactly at 0.2 counted as a failure.
+    """
     import numpy as np
     from shared_test_units.harness import _fiducial_prediction_distance
     from shared_test_units.suites import _check_focused_distances

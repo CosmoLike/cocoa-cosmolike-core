@@ -1,12 +1,50 @@
-"""Assignment and reassembly of native integration trials across MPI ranks.
+"""Tests for the MPI bookkeeping of the native integration scan.
 
-The native integration comparisons evaluate many (family, setting)
-trials and split their points over MPI ranks. These unit tests feed the
-assignment, merge and postprocessing-choice helpers small synthetic
-records: they check that every trial keeps one owner, that split rows
-reassemble in the requested order, that a duplicate, missing or
-corrupted part is refused, and that the postprocessing choice picks the
-documented candidate. No cosmological model is built.
+What the tested code does in the pipeline
+-----------------------------------------
+The native integration scan (shared_test_units/projection_suites.py)
+compares CosmoLike's own numerical settings on full data vectors. One
+"trial" is a (family, setting) pair: a family is a probe plus its
+intrinsic-alignment model (shear_nla, 3x2pt_tatt, ...), and a setting is
+one tuple of numerical controls from the reference/candidates/finer
+ladder. Each trial evaluates the same ordered points (changing
+cosmologies).
+
+The work runs under MPI: several copies of the program (ranks) evaluate
+slices of the trials and send their records to rank zero (a "gather").
+The helpers under test organize this:
+
+- _native_trial_jobs decides which rank evaluates which point slice of
+  which trial. The first ten points of a trial are its timed prefix and
+  stay whole on one rank, so the recorded seconds mean one machine's
+  uninterrupted work; the remaining tail of each family is split over
+  ranks once, and every active setting of that family reuses the same
+  split ("shared rows"), so each changing cosmology needs one CAMB
+  calculation per family. A finer setting already found in the
+  reference store ("cached") is read, not computed, and keeps one owner.
+- _merge_native_parts reassembles the gathered slices into one complete
+  record per trial.
+- _collect_native_mpi_trials orders those records per family and
+  setting, carrying the times and the one stored precision matrix.
+- _native_postprocessing_choice picks the postprocessing candidate when
+  no candidate passes the tolerance: the one with the smallest largest
+  Delta chi^2, warning the user.
+- _native_array_digest fingerprints a vector array for the consistency
+  checks between ranks.
+
+Why these tests exist, and how they work
+----------------------------------------
+A reassembly mistake would attach vectors to the wrong trial or point
+and silently corrupt the setting selection; a split timed prefix would
+make the committed timings meaningless; an unbalanced plan wastes a
+cluster allocation. The tests build synthetic rank records whose vector
+rows carry their own identity (column 0 = the trial's task number,
+column 1 = the point index), so any misplacement is visible in the
+merged arrays. No cosmological model is built, and the plans are checked
+to be deterministic (two calls give identical jobs).
+
+A failure points at the named helper in projection_suites.py; the
+synthetic inputs rule out numerical causes.
 """
 
 import copy
@@ -18,6 +56,17 @@ from shared_test_units import projection_suites
 
 
 def test_native_mpi_collection():
+    """Check that gathered trial records collect into ordered family results.
+
+    Six synthetic records (two families, three settings) arrive split
+    over two gather groups in interleaved order. The collection must
+    return, per family, the vectors and seconds in setting order and the
+    one precision matrix that was stored with the first setting. It must
+    refuse an incomplete or duplicated record set, and any record whose
+    precision digest, CAMB grid digests or controls differ from the
+    others, because such records were not computed under the same
+    conditions.
+    """
     families = {"shear": {}, "joint": {}}
     settings = [(7, 1, 1, 1), (0, 1, 1, 1), (0, 2, 2, 2)]
     records = []
@@ -71,6 +120,14 @@ def test_native_mpi_collection():
 
 
 def test_native_mpi_array_digest():
+    """Check what the cross-rank array fingerprint sees and ignores.
+
+    Ranks compare array digests to prove they hold the same numbers. The
+    digest must ignore the memory layout (C order versus Fortran order,
+    which hold equal numbers), but must change with the shape, the dtype
+    and a single value moved by one representable step — the smallest
+    change a computation can produce.
+    """
     array = np.arange(12, dtype=np.float64).reshape(3, 4)
     digest = projection_suites._native_array_digest(array)
     assert digest == projection_suites._native_array_digest(np.asfortranarray(array))
@@ -82,7 +139,16 @@ def test_native_mpi_array_digest():
 
 
 def test_native_postprocessing_choice_largest():
-    """No candidate passes: the smallest largest Δχ², not the smallest median."""
+    """Check the fallback choice when no postprocessing candidate passes.
+
+    With every candidate above the tolerance somewhere, the choice must
+    minimize the largest Delta chi^2 over all families and points — the
+    worst case is what postprocessing has to survive — not the median,
+    which the hand-built rows separate: row 0 has the best median but a
+    5.0 outlier. A tie on the largest value falls to the smaller median,
+    and a full tie to the earlier row of the fixed cost order, so the
+    choice is deterministic. The warning must say which rule was used.
+    """
     candidates = [(0, 1.0, 1.0, 1.0), (0, 2.0, 1.0, 1.0), (0, 4.0, 1.0, 1.0)]
     small = np.full((3, 3), 0.01)
     # row 0 has the smallest median but the largest value 5; rows 1 and 2
@@ -126,7 +192,15 @@ def _synthetic_native_part(
     points,  # ordered seed and coordinate pairs
     cached,  # whether the finer setting was read from the store
 ):
-    """Build one rank's trial record with identifiable vector rows."""
+    """Build one rank's slice record with self-identifying vector rows.
+
+    Each vector row is (task number, point index), so a merged array
+    shows at a glance which trial and point every row came from. The
+    record imitates what a real rank sends back: grid digests only for
+    computed (not cached) points, a timing only on the timed prefix
+    (start 0), NaN seconds for a cached read, and the precision matrix
+    only once per family.
+    """
     point_indices = np.arange(start, stop)
     vectors = np.column_stack((np.full(stop - start, task), point_indices))
     grid_digests = {}
@@ -160,7 +234,23 @@ def _synthetic_native_part(
 @pytest.mark.parametrize("size", [1, 2, 18, 150])
 @pytest.mark.parametrize("reuse", [0, 2, 6])
 def test_weighted_trial_ownership(size, reuse):
-    """Reassemble ordered point rows after balancing whole and split trials."""
+    """Check the whole-scan round trip: plan, evaluate, merge, collect.
+
+    Six families times the full extended ladder (the reference, every
+    candidate, the finer setting) are planned at several rank counts and
+    with 0, 2 or 6 families holding a cached finer reference. The
+    plan must be deterministic, give a cached trial exactly one owner,
+    split trials only where ranks demand it (at 18 ranks with no cache,
+    splits of 12 + 13 points appear), and cover every point of every
+    trial exactly once. The synthetic parts built from the plan must then
+    merge and collect into vectors whose self-identifying rows sit in
+    original point order, with the prefix timings kept and NaN seconds
+    marking the cached reads.
+
+    Arguments:
+      size = number of simulated MPI ranks (1, 2, 18, 150).
+      reuse = number of families whose finer reference is cached.
+    """
     families = [
         "shear_nla", "shear_tatt",
         "2x2pt_nla", "2x2pt_tatt",
@@ -253,7 +343,13 @@ def test_weighted_trial_ownership(size, reuse):
 
 @pytest.mark.parametrize("npoints", [1, 10])
 def test_short_native_trials_remain_whole(npoints):
-    """At most ten points have one owner for every trial."""
+    """Check that a trial of at most ten points is never split.
+
+    Ten points are the timed prefix, and a timing is meaningful only when
+    one rank runs it uninterrupted. Even with 18 ranks available, each
+    short trial must keep exactly one owner covering all its points;
+    parallel speed never outranks a valid timing.
+    """
     families = ["shear_nla", "3x2pt_tatt"]
     settings = [
         projection_suites.NATIVE_EXTENDED_REFERENCE,
@@ -275,17 +371,21 @@ def test_short_native_trials_remain_whole(npoints):
 @pytest.mark.parametrize("cached_count", [0, 3, 6])
 @pytest.mark.parametrize("npoints", [1, 10, 25])
 def test_shared_native_row_ownership(size, cached_count, npoints):
-    """Keep timed prefixes whole and assign each family tail point once.
+    """Check the shared tail split that saves repeated CAMB calculations.
 
-    The same family range is used by every active setting, so each changing
-    cosmology in the tail needs one CAMB calculation for that family.
+    Beyond the ten timed prefix points, every active setting of a family
+    evaluates the same tail points, so the plan assigns each family one
+    tail split that all its settings share: a rank then computes CAMB
+    once per changing cosmology and reuses it across settings. The test
+    checks that the shared split covers points 10..npoints exactly once,
+    that short runs (npoints <= 10) have no tail at all, that a cached
+    finer trial keeps the full range on one rank, and that repeated
+    planning reproduces the same jobs and shared rows.
 
     Arguments:
       size = number of simulated MPI ranks.
       cached_count = number of families with a stored finer reference.
       npoints = number of changing cosmologies in each setting.
-    Returns:
-      None; asserts complete, deterministic point ownership.
     """
     families = [
         "shear_nla", "shear_tatt", "2x2pt_nla",
@@ -348,13 +448,15 @@ def test_shared_native_row_ownership(size, cached_count, npoints):
 
 
 def test_shared_native_fixed_cost_plan():
-    """Use the fixed timing and tail weights for one two-rank plan.
+    """Pin one two-rank plan exactly, so the cost weights cannot drift.
 
-    A cached finer reference has a small planning cost and no tail work.
-    The expected ownership pins the longest-processing-time assignment.
-
-    Returns:
-      None; asserts exact prefix owners and contiguous family tail ranges.
+    The planner balances ranks with fixed relative cost weights (a
+    cached finer reference costs almost nothing and has no tail work).
+    This test freezes the complete expected output for one small case:
+    which rank owns each timed prefix and the exact contiguous tail
+    ranges per family. A change in the weights or the assignment rule
+    shows up here as a changed plan, even if the other tests' coverage
+    properties still hold.
     """
     families = ["shear_nla", "3x2pt_tatt"]
     settings = [
@@ -385,16 +487,19 @@ def test_shared_native_fixed_cost_plan():
 @pytest.mark.parametrize("size", [1, 2, 18])
 @pytest.mark.parametrize("cached_count", [0, 3, 6])
 def test_shared_native_parts_reassemble(size, cached_count):
-    """Merge prefix and shared tail records even when one rank owns both.
+    """Check the merge of prefix and shared-tail records into whole trials.
 
-    Every active setting receives one tail record per rank with an assigned
-    family range. A cached finer reference receives its complete stored array.
+    Each active setting sends one prefix record plus one tail record per
+    rank of its family's shared split, while a cached finer trial sends
+    its complete stored array; at one rank, the same rank owns prefix and
+    tail. The merge and collection must produce, for every trial, vectors
+    in original point order (checked through the self-identifying rows),
+    the prefix timing or NaN for cached reads, and the family's one
+    precision matrix.
 
     Arguments:
       size = number of simulated MPI ranks.
       cached_count = number of families with a stored finer reference.
-    Returns:
-      None; asserts ordered vectors, timing and precision after merging.
     """
     families = [
         "shear_nla", "shear_tatt", "2x2pt_nla",
@@ -486,7 +591,17 @@ def test_shared_native_parts_reassemble(size, cached_count):
     "width", "precision", "seconds",
 ])
 def test_native_part_merge_rejects_corruption(corruption):
-    """Reject incomplete or inconsistent slices before trial collection."""
+    """Check that every way a slice can be wrong is caught at the merge.
+
+    Two ranks each hold one slice of one trial; each parameter value
+    breaks one field of the second slice: a missing or duplicated
+    record, a wrong trial identity (task, family, setting index),
+    mismatched precision or controls, shifted slice bounds, a missing
+    CAMB grid digest, a wrong vector width, a precision matrix from a
+    slice that must not carry one, and a timing from outside the timed
+    prefix. Each must raise before collection: a merge that patched over
+    any of these would hand the scan silently inconsistent vectors.
+    """
     families = ["shear_nla"]
     settings = [projection_suites.NATIVE_EXTENDED_REFERENCE]
     points = [(seed, {"seed": seed}) for seed in range(1, 26)]

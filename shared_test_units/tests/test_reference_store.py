@@ -1,49 +1,66 @@
-"""Check when the reference store reuses an entry and when it computes again.
+"""Tests for shared_test_units/reference_store.py, the reference cache.
 
-The tests use toy vectors in a temporary folder (no CAMB, no compiled
-interface), so they run in a second:
-  - test_hit_after_save: an entry written by save() is reused with the
-    same key, and the step's list of used entries says so;
-  - test_miss_on_each_key_part: another name, setting, point list or
-    physics is a miss, never a reuse;
-  - test_recompute_option_misses: --recompute-references turns a stored
-    entry into a miss;
-  - test_lfs_pointer_misses: a file that is only a Git LFS pointer (a
-    clone without "git lfs pull") is a miss, and verify_store reports it;
-  - test_changed_numbers_miss: a file whose numbers differ from the
-    manifest digest, or a truncated file, is a miss, and verify_store
-    reports it;
-  - test_atomic_write_keeps_other_entries: save() leaves no temporary
-    file, replaces the entry of the same key and keeps the others;
-  - test_check_entry_refuses_other_data: a reused entry is refused when
-    the precision, the mask or the number of points of the run differ;
-  - test_paths_do_not_enter_the_key: the Cocoa folder inside a setting is
-    written as $ROOTDIR, so two checkouts get the same key;
-  - test_same_sources_reuse_without_evaluation: an entry computed with
-    today's sources is reused and its row evaluator is never called;
-  - test_other_sources_check_one_row: other sources give the same key
-    and exactly one row evaluation (the row with the largest signal);
-    the pass is recorded, and the next lookup reuses the entry with no
-    evaluation;
-  - test_failing_row_recomputes: a row that differs by CHECK_LIMIT or
-    more is a miss; the entry saved again is preferred afterwards;
-  - test_pending_entry_without_check_misses: a caller with no row
-    evaluator (check=False) never reuses an entry of other sources;
-  - test_other_precision_misses: a pending entry scored with another
-    precision (changed survey data) is a miss, not an error;
-  - test_old_manifest_entry: an entry written while the sources digest
-    was part of the key digest is found by its four key parts;
-  - test_run_folder_writes_only_its_copy: in a test run the check record
-    goes into the run's store, never the committed one, and
-    publish_store copies it;
-  - test_check_row_index_ties: the check row is the largest signal, the
-    lowest index on a tie;
-  - test_pass_belongs_to_its_numbers: a pass under sources S1, then a
-    failed check and a new save under S2, then S1 again: the new numbers
-    are checked again (the old pass does not cover them); a record with
-    no payload digest is no pass;
-  - test_damaged_checks_file_rechecks: an unreadable checks.json makes
-    the entry pending again, never a traceback.
+What the tested code does in the pipeline
+-----------------------------------------
+An accuracy test scores a candidate numerical setting against a much
+stricter reference setting at the same parameter points, with
+Delta chi^2 = (d - d_ref)^T C^-1 (d - d_ref), where d and d_ref are the
+two data vectors and C^-1 is the masked precision matrix (the inverse
+data covariance, with zero rows at masked data points). Computing d_ref
+takes hours per project, and it does not change when only the candidate
+settings change. reference_store.py therefore keeps the reference
+vectors in a store: a Git LFS folder with one .npz entry per reference,
+a manifest.json that records each entry's key and digests, and a
+checks.json that records row-check passes. The module docstring of
+reference_store.py explains the full design; the terms used below come
+from there.
+
+An entry is found by a four-part key (name, resolved setting, point
+list, physics digest). The digest of the computation sources (every
+CosmoLike, CAMB, likelihood and data file) is deliberately not part of
+the key: instead, an entry computed with other sources than today's is
+"pending" and must pass a row check first — one stored row (the one
+with the largest signal v^T C^-1 v) is computed again and compared with
+the stored numbers at the CHECK_LIMIT threshold.
+
+Why these tests exist
+---------------------
+The store sits between an expensive computation and a scientific score,
+so both failure directions matter. A wrong hit silently scores every
+candidate against numbers that belong to other settings, points or
+physics; a wrong miss recomputes hours of reference work for nothing.
+Every test here pins one hit or miss rule using toy vectors in a
+temporary folder, with no CAMB and no compiled interface, so the whole
+file runs in about a second.
+
+The tests cover four groups of rules:
+
+- The key: a saved entry is reused with the same key, and any changed
+  key part (name, setting, points, their order, physics) is a miss;
+  machine paths are written as $ROOTDIR so two checkouts share keys;
+  --recompute-references forces a miss.
+- The files: a Git LFS pointer left by a clone without "git lfs pull",
+  a payload whose numbers differ from the manifest digest, and a
+  truncated file are misses and are reported by verify_store; save()
+  writes atomically and never disturbs other entries; a reused entry
+  must match the run's precision, mask and point count.
+- The row check: same sources reuse without any evaluation; other
+  sources compute exactly one row and record the pass with the digest
+  of the numbers it checked; a failing or impossible check (no
+  evaluator, another precision) is a miss; a pass never covers numbers
+  saved later under the same key; a damaged checks.json only makes
+  entries pending again.
+- Run folders: a test run writes its new entries and check records into
+  its own store, never into the committed one, and publish_store copies
+  them over afterwards; reuse_rows carries the still-valid rows of a
+  replaced sample into the new point order.
+
+What a failure means
+--------------------
+The fixtures are synthetic and deterministic, so a failure is a logic
+change in reference_store.py, not a numerical effect. The assertion
+messages name the rule; start at the matching function (lookup, save,
+check_stored_row, reuse_rows, verify_store, publish_store).
 
 Run this file with pytest from the activated Cocoa environment.
 """
@@ -68,7 +85,19 @@ def _context(
     sources=SOURCES,  # stand-in computation sources digest
     recompute=False,  # --recompute-references
 ):
-    """Return a store context in tmp_path/store with a fake Cocoa folder."""
+    """Return a store context rooted in tmp_path, standing in for a checkout.
+
+    A context bundles what one step of a real run passes to the store:
+    the store folder, the Cocoa root used to make paths portable, the
+    digest of the computation sources, the producing script and the
+    recompute flag. Pointing it at a temporary folder gives each test a
+    private, empty store.
+
+    Arguments:
+      tmp_path = pytest's temporary folder.
+      sources = stand-in computation sources digest.
+      recompute = imitate the --recompute-references option.
+    """
     return store.make_context(
         path=tmp_path / "Cocoa" / "store",
         cocoa_root=tmp_path / "Cocoa",
@@ -81,10 +110,14 @@ def _context(
 def _toy(
     tmp_path,  # pytest's temporary folder
 ):
-    """Return a setting, three points, vectors, a precision and its mask.
+    """Return a toy setting, three points, vectors, a precision and its mask.
 
-    The precision is diagonal with one masked data point (index 2), as
-    CosmoLike's masked inverse covariance has zero rows there.
+    The pieces have the shapes a real reference has, at toy size: a
+    resolved setting with one likelihood and one CAMB control, three
+    parameter points, a (3 points, 4 data entries) vector array, and a
+    diagonal precision with one masked data point (index 2, a zero row,
+    as in CosmoLike's masked inverse covariance). The stored vectors are
+    zero at the masked entry, as a masked data vector is.
     """
     setting = {
         "likelihood": {
@@ -112,7 +145,12 @@ def _key(
     name="toy/lsst.combo/reference",  # entry name
     physics="2" * 64,  # stand-in physics digest
 ):
-    """Return the key of the toy reference."""
+    """Return the four-part store key of the toy reference.
+
+    The defaults give the same key on every call, so a test changes one
+    named part (name, setting, points or physics digest) to probe one
+    miss condition at a time.
+    """
     return store.reference_key(
         context=context,
         name=name,
@@ -123,7 +161,16 @@ def _key(
 
 
 def test_hit_after_save(tmp_path):
-    """A saved entry comes back with the same numbers and is listed as reused."""
+    """Check the plain hit path: save, then reuse with the same key.
+
+    A fresh store misses and says so in the key's reason. After save(),
+    a second context (a later run) must get back the exact vectors and
+    mask, pass check_entry against the same precision, and record the
+    entry as "reused" in its usage list, which the terminal report
+    prints. The manifest must hold the full setting in plain JSON and
+    name the producing script, so a reader can audit an entry without
+    opening the binary payload.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -150,7 +197,15 @@ def test_hit_after_save(tmp_path):
 
 
 def test_miss_on_each_key_part(tmp_path):
-    """Another name, setting, point list or identity never reuses the entry."""
+    """Check that each key part alone separates entries.
+
+    Five variations change exactly one part: the entry name, one control
+    of the setting, one coordinate of one point (by 1e-10, far below any
+    physical difference), the order of the points, and the physics
+    digest. Each must produce a different key digest and a miss. If any
+    of them still hit, a run would score candidates against a reference
+    computed for other inputs.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -174,7 +229,13 @@ def test_miss_on_each_key_part(tmp_path):
 
 
 def test_recompute_option_misses(tmp_path):
-    """--recompute-references computes a stored reference again."""
+    """Check that --recompute-references turns a stored entry into a miss.
+
+    The user-facing option exists to force a fresh reference after a
+    suspected problem. A context created with recompute=True must miss
+    on a key that would otherwise hit, and the miss reason must name the
+    option, so the terminal report explains why hours are recomputed.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -186,7 +247,14 @@ def test_recompute_option_misses(tmp_path):
 
 
 def test_lfs_pointer_misses(tmp_path):
-    """A Git LFS pointer in place of the file is a miss and a reported problem."""
+    """Check that a Git LFS pointer file is a miss, not a crash or a hit.
+
+    A clone without "git lfs pull" holds a small text pointer where the
+    .npz payload should be. The test overwrites a saved entry with such
+    a pointer: lookup must miss with a reason naming Git LFS (telling
+    the user the repair), and verify_store must count zero valid entries
+    and report the pointer as a problem.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -205,7 +273,15 @@ def test_lfs_pointer_misses(tmp_path):
 
 
 def test_changed_numbers_miss(tmp_path):
-    """A file whose numbers differ from the manifest digest is computed again."""
+    """Check that a payload that no longer matches its manifest is a miss.
+
+    The manifest stores a digest of the entry's numbers. The test
+    rewrites the payload with one vector entry moved by 1e-12 — a change
+    far too small to notice in a plot but enough to change the digest —
+    and then with the file cut in half. Both must be misses with a clear
+    reason and must be reported by verify_store, never a traceback: the
+    store must not serve numbers that differ from what was certified.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -238,7 +314,15 @@ def test_changed_numbers_miss(tmp_path):
 
 
 def test_atomic_write_keeps_other_entries(tmp_path):
-    """save() leaves no temporary file, replaces its own entry, keeps the others."""
+    """Check that save() is atomic and local to its own key.
+
+    Entries are written through temporary files that are renamed into
+    place, so an interrupted save never leaves a half-written payload
+    that a later run could read. The test saves two entries, overwrites
+    the first with new numbers, and checks: no *.tmp leftovers, exactly
+    two payload files and two manifest lines, the overwritten key serves
+    the new numbers, and verify_store finds the whole store healthy.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     first = _key(context, setting, points)
@@ -260,7 +344,15 @@ def test_atomic_write_keeps_other_entries(tmp_path):
 
 
 def test_check_entry_refuses_other_data(tmp_path):
-    """A reused entry needs the run's precision, mask and number of points."""
+    """Check that check_entry ties a reused entry to the run's own survey data.
+
+    A stored Delta chi^2 target only makes sense with the precision it
+    was scored with. The test changes one precision element, one mask
+    entry, and the expected point count in turn; each must raise a
+    ValueError naming the mismatch. Without this, a run whose survey
+    data changed (a new covariance or mask) would quietly reuse vectors
+    scored for the old data.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -279,7 +371,14 @@ def test_check_entry_refuses_other_data(tmp_path):
 
 
 def test_paths_do_not_enter_the_key(tmp_path):
-    """The same setting in two checkouts gives the same key."""
+    """Check that machine paths never enter the key.
+
+    A resolved setting carries absolute paths (here the likelihood's
+    data path). The store rewrites the Cocoa root as the $ROOTDIR
+    placeholder before hashing, so the same physics in two different
+    checkouts produces the same key. Otherwise every user and every
+    cluster would rebuild every committed reference.
+    """
     setting, points, _, _, _ = _toy(tmp_path)
     here = _context(tmp_path)
     there = store.make_context(
@@ -298,10 +397,16 @@ def test_paths_do_not_enter_the_key(tmp_path):
 
 
 class _RowEvaluator:
-    """A stand-in row evaluator that records every row it is asked for.
+    """A stand-in for the expensive per-row model evaluation.
 
-    Calling it returns the stored row plus a constant offset; offset 0
-    reproduces the stored row exactly.
+    In a real run the row evaluator calls CosmoLike to compute one data
+    vector row again for the row check. This stand-in returns the stored
+    row plus a constant offset and records every row index it is asked
+    for, so a test can prove both which row was checked and that no row
+    was computed when none should be. Offset 0 reproduces the stored
+    numbers exactly (a passing check); a nonzero offset imitates changed
+    computation sources (a failing check when the offset is large).
+    Masked entries stay zero, as in a CosmoLike masked vector.
     """
 
     def __init__(
@@ -327,7 +432,14 @@ class _RowEvaluator:
 def _old_key(
     key,  # reference_key() result
 ):
-    """Return a copy of a key filed under the digest that held the sources."""
+    """Return the key digest an older store layout would have filed this under.
+
+    The key digest once combined the name, setting and points digests
+    with the sources digest ("identity"). This helper rebuilds that older
+    digest, so tests can write an entry the way an existing store on disk
+    holds it and prove that today's lookup still finds it by comparing
+    the key parts themselves.
+    """
     old = dict(key)
     old["key_sha256"] = store.canonical_digest(value={
         "name": key["name"],
@@ -339,7 +451,14 @@ def _old_key(
 
 
 def test_same_sources_reuse_without_evaluation(tmp_path):
-    """An entry of today's sources is reused; no row is computed."""
+    """Check that matching sources skip the row check completely.
+
+    An entry computed with today's computation sources is trusted as is:
+    lookup returns it with check_pending False, check_stored_row asks
+    the evaluator for no row at all, and no checks.json appears. This is
+    the common fast path of an unchanged checkout; an unnecessary row
+    evaluation here would cost one model call per reference per run.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -356,7 +475,18 @@ def test_same_sources_reuse_without_evaluation(tmp_path):
 
 
 def test_other_sources_check_one_row(tmp_path):
-    """Other sources: the same key, one row computed, the pass recorded."""
+    """Check the pending-entry path: one row computed, the pass recorded.
+
+    Changed computation sources keep the same key (sources are not a key
+    part) but make the entry pending. The test checks the whole
+    sequence: lookup says one row will be checked and lists nothing as
+    reused yet; check_stored_row evaluates exactly row 2, the toy row
+    with the largest signal v^T C^-1 v; a tiny offset (1e-9) passes
+    below CHECK_LIMIT; the pass lands in checks.json with the sources
+    digest, the checked row, its Delta chi^2 and the payload digest; and
+    the next run with the same sources reuses the entry with no
+    evaluation at all.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -396,7 +526,16 @@ def test_other_sources_check_one_row(tmp_path):
 
 
 def test_failing_row_recomputes(tmp_path):
-    """A row that differs is a miss; the entry saved again wins afterwards."""
+    """Check the failing row check and what later lookups prefer.
+
+    An offset of 0.01 pushes the recomputed row past CHECK_LIMIT, so the
+    check fails: a miss with a "computed again" reason, no pass record,
+    and the caller recomputes and saves the reference under the same
+    key. Afterwards two entries share the key parts; a lookup with the
+    new sources must serve the entry of those sources directly, and a
+    lookup with a third, unseen sources digest must pick the newest
+    write and mark it pending for its own row check.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -430,7 +569,14 @@ def test_failing_row_recomputes(tmp_path):
 
 
 def test_pending_entry_without_check_misses(tmp_path):
-    """A step with no row evaluator computes an entry of other sources again."""
+    """Check that a caller without a row evaluator never reuses a pending entry.
+
+    Some steps call lookup with check=False because they cannot compute
+    a row (no model is loaded). For them an entry of other sources must
+    be a plain miss with a reason saying the step runs no row check:
+    reusing unverified numbers would be a silent gamble, and pretending
+    the check passed would be worse.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -442,7 +588,15 @@ def test_pending_entry_without_check_misses(tmp_path):
 
 
 def test_other_precision_misses(tmp_path):
-    """A pending entry scored with another precision is computed again."""
+    """Check that a pending entry is never row-checked with another precision.
+
+    The row check compares Delta chi^2 computed with the precision the
+    entry was stored with. If the run's precision differs (changed
+    survey data), the comparison would mix two different metrics, so
+    check_stored_row must decline without evaluating any row and report
+    a miss whose reason names the other precision. This is a normal
+    recompute condition, not an error.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -460,7 +614,15 @@ def test_other_precision_misses(tmp_path):
 
 
 def test_old_manifest_entry(tmp_path):
-    """An entry filed under the digest that held the sources is still found."""
+    """Check that entries of the older store layout are still served.
+
+    Committed stores on disk hold entries filed under the older key
+    digest (the one that included the sources digest). Lookup must find
+    them by comparing the key parts: with the same sources they are
+    reused at once, with other sources they go through the ordinary row
+    check, and verify_store counts them as healthy. Breaking this would
+    discard every committed reference at once.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -484,7 +646,18 @@ def test_old_manifest_entry(tmp_path):
 
 
 def test_run_folder_writes_only_its_copy(tmp_path):
-    """In a test run the check record goes into the run's store only."""
+    """Check that a test run never writes into the committed store.
+
+    A test run (COCOA_TEST_RUN) gets its own store beside the committed
+    one; lookup searches the run's store first and the committed one
+    second. The test proves three things: a row-check pass lands in the
+    run's checks.json while every committed byte stays identical; a rank
+    other than zero (write=False) decides the same check without
+    creating any store at all, because only rank zero may write; and
+    publish_store copies the run's check record into the committed store
+    at the end. Without this separation, parallel ranks and unpublished
+    runs would race on the committed files.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     key = _key(context, setting, points)
@@ -539,7 +712,15 @@ def test_run_folder_writes_only_its_copy(tmp_path):
 
 
 def test_check_row_index_ties():
-    """The check row has the largest signal; a tie takes the lowest index."""
+    """Check the choice of the row the row check recomputes.
+
+    The checked row is the stored row with the largest signal
+    v^T C^-1 v, because the row that carries the most statistical weight
+    is the most sensitive to a changed computation. Masked entries (zero
+    precision rows) must not count, and an exact tie must take the
+    lowest index, so the choice is deterministic across runs. The toy
+    signals are 1, 2, 1.5 and 2: rows 1 and 3 tie and row 1 wins.
+    """
     precision = np.diag([1.0, 2.0, 0.0])
     vectors = np.array([
         [1.0, 0.0, 5.0],
@@ -552,7 +733,17 @@ def test_check_row_index_ties():
 
 
 def test_pass_belongs_to_its_numbers(tmp_path):
-    """A pass covers the numbers it checked, not a later save under the key."""
+    """Check that a recorded pass is bound to the exact numbers it checked.
+
+    The sequence imitates two checkouts taking turns: sources S1 pass
+    the row check against the original numbers; sources S2 fail it and
+    save new numbers under the same key. When S1 returns, its old pass
+    must not cover the new numbers — the entry is pending again and one
+    row is evaluated against the new payload. Finally, a check record
+    whose payload digest is removed must count as no pass at all. The
+    binding through payload_sha256 is what prevents a pass from leaking
+    onto numbers it never saw.
+    """
     setting, points, vectors, precision, mask = _toy(tmp_path)
     first_sources = "5" * 64
     second_sources = "6" * 64
@@ -599,7 +790,15 @@ def test_pass_belongs_to_its_numbers(tmp_path):
 
 
 def test_damaged_checks_file_rechecks(tmp_path):
-    """An unreadable checks.json repeats the row check instead of stopping."""
+    """Check that a damaged checks.json degrades to a recheck, never a crash.
+
+    checks.json is an optimization: it only remembers passed row checks.
+    The test truncates it mid-file and then replaces it with valid JSON
+    of the wrong shape; in both cases the store must treat the records
+    as absent (the entry becomes pending and is rechecked) instead of
+    raising. Losing the optimization costs one row evaluation; crashing
+    would stop a whole run over a cache file.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     store.save(context=context, key=_key(context, setting, points), vectors=vectors,
@@ -621,7 +820,16 @@ def test_damaged_checks_file_rechecks(tmp_path):
 
 
 def test_reuse_rows_of_replaced_sample(tmp_path):
-    """The kept rows of an old sample come back; a pending entry needs its row check."""
+    """Check that reuse_rows recovers the still-valid rows of a changed sample.
+
+    When one point of a sample is replaced, the other points' expensive
+    rows are still correct. reuse_rows must map them from the old order
+    to the new one (here old rows 0 and 2 land at new positions 2 and 0)
+    and leave the new point to be computed. For an entry of other
+    sources the same pending rule applies as everywhere else: without a
+    row evaluator the reuse is refused, and with one it happens after a
+    passing check.
+    """
     context = _context(tmp_path)
     setting, points, vectors, precision, mask = _toy(tmp_path)
     store.save(context=context, key=_key(context, setting, points), vectors=vectors,

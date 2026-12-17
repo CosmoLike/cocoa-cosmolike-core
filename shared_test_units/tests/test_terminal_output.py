@@ -1,4 +1,36 @@
-"""Regression checks for human-readable test output and the full step log."""
+"""Tests for shared_test_units/terminal_output.py, the run-step display.
+
+What the tested code does in the pipeline
+-----------------------------------------
+A project's test run writes thousands of raw log lines per step: output
+from every MPI rank (the cooperating copies of the program, whose lines
+interleave and repeat), pytest summaries, library notices, model setup
+text. show_step(stage, name, ranks, lines) turns one step's lines into
+the short report the runner prints on the terminal: a stage heading,
+aligned group counts ("N checked, P passed, F failed"), the selected
+settings, and every failure and warning — while routine noise (file
+paths, per-rank repeats, setup notices) stays only in the log files.
+scan_lines applies the same reading while a step still runs and prints
+its progress. Helper report printers (fisher, nonlimber_bias,
+ee2_benchmark) produce lines this display then condenses.
+
+Why these tests exist, and how they work
+----------------------------------------
+The display is the maintainer's only routine view of a many-hour run,
+so it must never hide a failure and never invent a pass — and it must
+not drown the one important line in eighteen ranks of repetition. Each
+test feeds synthetic log lines (often copied from real runs) into
+show_step and asserts three things: the measured results, warnings and
+failures survive; the noise is gone; and the input list is unchanged,
+because the unfiltered lines still belong in the step's log file.
+
+What a failure means
+--------------------
+Either a filtering rule in terminal_output.py changed, or a producer
+(survey accuracy, the Fisher ladder, the EE2 benchmark, the non-Limber
+bias comparison) changed its line format so the display no longer
+recognizes it. The asserts name the text that leaked or went missing.
+"""
 
 import io
 import time
@@ -39,7 +71,14 @@ def test_openmp_preflight_reports(capsys):
 
 
 def test_mpi_reset_runs_before_stage_six_summary(capsys):
-    """Hide stray rank resets without losing the verdict or failure text."""
+    """Check that ANSI reset codes from MPI ranks never hide a line.
+
+    Every rank may print the color-reset escape code, so a line can
+    arrive with eighteen of them glued to its front. The line reader must
+    strip them and keep the text (here a selected setting and a FAIL
+    line), drop the line that is empty after stripping, and leave the
+    caller's list unchanged for the log file.
+    """
     resets = "\033[0m" * 18
     lines = [
         resets + "      Selected postprocessing setting: high\n",
@@ -59,7 +98,14 @@ def test_mpi_reset_runs_before_stage_six_summary(capsys):
 
 
 def test_ee2_terminal_report(capsys):
-    """The shared display keeps measured results but hides the long EE2 setup."""
+    """Check the condensed display of a passing EuclidEmulator2 benchmark.
+
+    The raw step mixes the measured EE2_REPORT lines with setup noise
+    (JSON configuration, classy notices, file paths). The display must
+    build the accuracy count, the Delta chi^2 verdict against its limit
+    and the speed table from the report lines, must hide every setup
+    line, and must leave the input list unchanged for the log.
+    """
     lines = [
         "{\n",
         '  "ordinary_likelihood": "lsst_y1.cosmic_shear",\n',
@@ -98,7 +144,13 @@ def test_ee2_terminal_report(capsys):
 
 
 def test_ee2_failure_keeps_cause(capsys):
-    """A failed accuracy verdict and its traceback remain visible."""
+    """Check that an EE2 failure keeps its count, verdict and traceback.
+
+    A failing benchmark must show the failed count (9 of 10), the
+    Delta chi^2 that broke the limit, and the Python traceback that says
+    where — the display may condense a passing run, but a failure needs
+    its cause on the terminal.
+    """
     lines = [
         "EE2_REPORT accuracy\t10\t9\t0.25\t0.2\n",
         "EE2_REPORT elapsed\t91.2\n",
@@ -117,7 +169,15 @@ def test_ee2_failure_keeps_cause(capsys):
 
 
 def test_broad_progress(capsys):
-    """MPI output may arrive out of order. Repeated events count only once."""
+    """Check the live progress counter against disordered, repeated events.
+
+    MPI ranks emit NATIVE_START/NATIVE_FINISH markers in whatever order
+    they finish, and a marker can appear twice. The streaming reader must
+    count each trial once, report the plan (25 broad points, 2 trials),
+    pass a real warning through as a line, and hide the per-point chatter.
+    A double-counted finish would report a run complete while a rank
+    still works.
+    """
     def events():
         yield "NATIVE_START 0 2\n"
         yield "NATIVE_PLAN 25 2 shear_nla shear_tatt\n"
@@ -137,6 +197,13 @@ def test_broad_progress(capsys):
 
 
 def test_summary_keeps_failures(capsys):
+    """Check that routine install lines hide while errors and totals show.
+
+    "Installed" and "Wrote" lines are bookkeeping and belong in the log;
+    the WARNING, the ERROR with its file, and the total elapsed seconds
+    must reach the terminal. The elapsed time stays in seconds (no
+    minutes conversion), and the source stream keeps its full text.
+    """
     lines = io.StringIO(
         "Installed /path/one.yaml\nWrote /path/file.npz\n"
         "WARNING: atypical inputs\nERROR: could not read /path/other.yaml\n"
@@ -151,6 +218,13 @@ def test_summary_keeps_failures(capsys):
 
 
 def test_nonlimber_summary(capsys):
+    """Check the display of the non-Limber selection and stability lines.
+
+    The producer writes "cap" for the non-Limber multipole limit; the
+    display must say ℓ_max in prose (the skill's naming rule), show the
+    stability comparison as "600 vs 800", round the Delta chi^2 values
+    for reading, and list the selected settings one per line.
+    """
     show_step(
         stage=2,
         name="nonlimber_focused",
@@ -172,7 +246,16 @@ def test_nonlimber_summary(capsys):
 
 
 def test_fisher_forecast_and_stability(capsys):
-    """The selected-row comparison and the previous-row comparison differ."""
+    """Check the Fisher FoM targets, ladder table and stability display.
+
+    _fom_targets must add the conditional LCDM figure of merit only when
+    the center sits at w0 = -1, wa = 0, and otherwise explain why it is
+    skipped, stating the actual w0 and wa. The ladder table shows, for
+    each refinement row, the FoM change from the preceding row, and the
+    selection is explained against the stricter settings; the display
+    must show those percentage changes, count the skipped target
+    separately, and name the selected setting.
+    """
     names = ["w", "w0pwa", "As_1e9", "omegam"]
     targets, note = fisher._fom_targets(names=names, center=[-0.9, -0.9, 2.1, 0.3])
     assert len(targets) == 2 and "w₀ = -0.9, wₐ = 0" in note
@@ -202,7 +285,15 @@ def test_fisher_forecast_and_stability(capsys):
 
 
 def test_native_parts_count_once(capsys):
-    """An MPI helper can finish first. Mark the trial complete after both halves."""
+    """Check that a trial counts as complete only when both halves finished.
+
+    A trial's work is split over ranks, so two NATIVE_START/FINISH pairs
+    with different row counts belong to one trial, and the helper rank
+    can finish before the main one. The display must not report the
+    trial complete after the first pair (nor after a repeated finish),
+    and must count it exactly once after the second; rank timings and
+    unittest chatter stay in the log.
+    """
     events = [
         "NATIVE_PLAN 25 1 3x2pt_tatt",
         "NATIVE_START 0 1 13 2",
@@ -223,7 +314,15 @@ def test_native_parts_count_once(capsys):
 
 
 def test_grid_verbosity(capsys):
-    """Keep the settings and any real diagnostics through repeated rank output."""
+    """Check the grid-scan display against eighteen ranks of repetition.
+
+    Every rank prints the same plan and configuration lines; the display
+    must state the sample ("25 broad points") once, hide the plan,
+    configuration and table rows, and still keep the selected
+    postprocessing setting and every [warn]/[fatal]/[critical] line.
+    Pure bookkeeping steps (installs, figure writes) must print no file
+    names at all.
+    """
     lines = [
         "plan: fastpt on shear_tatt, broad sample, 25 points (file), settings [1,2]",
         "CAMB: halofit_version mead2020",
@@ -249,7 +348,15 @@ def test_grid_verbosity(capsys):
 
 
 def test_bias_terminal(capsys):
-    """Hide the individual model calls while retaining the four comparisons."""
+    """Check the display of the non-Limber bias comparisons.
+
+    The radial and engine comparisons print one summary per pair of
+    methods; the display must keep those four comparisons, labeled by
+    point category (Broad 3, Focused 29), and hide the per-point BEGIN/
+    END chatter and the native cap settings. The bias comparison must
+    count the 25 points, print one FAIL that names the failing focused
+    point, and report the broad maximum separately.
+    """
     from shared_test_units.nonlimber_bias import _print_bias_comparison, _print_radial_comparison
 
     _print_radial_comparison(
@@ -282,7 +389,14 @@ def test_bias_terminal(capsys):
 
 
 def test_mpi_pytest_summary(capsys):
-    """Count each test once and use the last rank's duration."""
+    """Check that a pytest summary repeated by every rank counts once.
+
+    All 18 ranks run the same tests and print the same pytest summary
+    line, so the display must report the counts once, take the duration
+    of the last (slowest) rank, and drop the "deselected" noise. A
+    failure on any rank must surface as a WARNING with the failed count,
+    never as "0 failed".
+    """
     lines = ["...  [100%]2 passed, 16 deselected in 20.37s\n"] * 17
     lines.append("2 passed, 16 deselected in 22.16s\n")
     show_step(4, "nmodels", 18, lines)
@@ -296,7 +410,15 @@ def test_mpi_pytest_summary(capsys):
 
 
 def test_stage_five_costs(capsys):
-    """MPI reset codes must not hide cost measurements or diagnostics."""
+    """Check the cost-measurement display under leading ANSI reset codes.
+
+    The paired cost lines (Delta chi^2 plus CAMB + CosmoLike and
+    CosmoLike-only seconds) arrive with rank reset codes glued to their
+    front and must still be recognized, labeled by stage (MCMC,
+    Postprocessing) and shown with their timings; warnings and [error]
+    lines pass through, the parameter dump stays in the log, and the
+    input list is unchanged.
+    """
     lines = [
         "Target: {many parameters}",
         "\033[0m" * 3 + "ordinary: delta chi2 = 1.01547; "
@@ -320,7 +442,14 @@ def test_stage_five_costs(capsys):
 
 
 def test_stage_five_reference_stability(capsys):
-    """A leading MPI reset must not hide the refined reference comparison."""
+    """Check that the reference-stability line survives a leading reset code.
+
+    The refined-reference stability check prints one line comparing the
+    x4 and x8 boosts; the display must show the comparison and its
+    rounded Delta chi^2 even when a rank's reset code precedes the text.
+    Losing this line would hide the only evidence that the reference
+    itself is stable.
+    """
     line = ("\033[0mReference local×4 stability Δχ²=3.50794e-08; "
             "finer local×8 timed at 5 OMP")
     show_step(5, "cost_refined", 18, [line])
@@ -330,6 +459,14 @@ def test_stage_five_reference_stability(capsys):
 
 
 def test_w0wa_worker_errors(capsys):
+    """Check that identical tracebacks from many ranks print once.
+
+    All 18 ranks fail the same preflight check and print the same
+    traceback; the display must show that cause once, without the long
+    file paths, while a warning and a traceback with a different cause
+    still appear. Eighteen copies of one traceback would bury the second,
+    different failure.
+    """
     lines = [
         "Traceback (most recent call last):",
         '  File "/long/path/test.py", line 221, in dependencies',
@@ -344,7 +481,14 @@ def test_w0wa_worker_errors(capsys):
 
 
 def test_w0wa_baseline_display(capsys):
-    """A broad exceedance is a diagnostic, including equality at the limit."""
+    """Check the broad-baseline display for both probes.
+
+    Broad points above 0.2 are diagnostics that guide postprocessing,
+    not hard failures of the run, and the display must say so while
+    still counting them (3 of 21, equality at the limit included) and
+    showing the maximum against the requirement. Real warnings and FAIL
+    lines pass through; the long reference file name stays in the log.
+    """
     for probe, label in (("shear", "Cosmic shear"), ("3x2pt", "3×2pt")):
         show_step(
             stage=6,
@@ -368,7 +512,16 @@ def test_w0wa_baseline_display(capsys):
 
 
 def test_w0wa_table1_display(capsys):
-    """Table 1 reports source counts, timing methods, and reuse caveats."""
+    """Check the postprocessing-table display: counts, timing wording, reuse.
+
+    The table step prints broad and focused counts, cost ratios measured
+    only as a report (never Table 1 timings), and which rows were reused
+    from an earlier record. The display must keep those statements and
+    caveats, mark reused timings as coming from an earlier run, pass
+    unfamiliar diagnostics, warnings and errors through, and hide the
+    raw setting dictionaries. Dropping a caveat would present report-only
+    ratios as committed timings.
+    """
     for probe in ("shear", "3x2pt"):
         show_step(
             stage=6,
@@ -412,7 +565,13 @@ def test_w0wa_table1_display(capsys):
 
 
 def test_w0wa_retime_titles_show_actual_ranks(capsys):
-    """Every retiming variant uses the rank count supplied by its caller."""
+    """Check that the retiming headings state the caller's actual rank count.
+
+    The retiming step runs its timing on one rank across settings, and
+    the heading must say so with the rank count the caller supplied (9,
+    or the singular "1 MPI rank"), for each retiming variant. A
+    hard-coded count would misdescribe how a timing was taken.
+    """
     names = ("w0wa_retime_both", "w0wa_retime_shear", "w0wa_retime_3x2pt")
     for name in names:
         show_step(stage=6, name=name, ranks=9, lines=["WARNING timing changed"])
@@ -424,7 +583,14 @@ def test_w0wa_retime_titles_show_actual_ranks(capsys):
 
 
 def test_ee2_report_names_each_failing_cosmology(capsys):
-    """A failed printed or full-precision comparison identifies the input row."""
+    """Check that every failing EE2 cosmology is named, whichever check failed.
+
+    The benchmark compares both the full-precision and the printed
+    vectors; here cosmology 2 fails the first and cosmology 9 the
+    second. The report and its display must count both failures and
+    print one FAIL line per failing cosmology, numbered as the input
+    rows are, so the user knows which cosmology to rerun.
+    """
     import numpy as np
     from shared_test_units.ee2_benchmark import report_measurements
 
@@ -456,7 +622,14 @@ def test_ee2_report_names_each_failing_cosmology(capsys):
 
 
 def test_fiducial_ranks_and_warnings(capsys):
-    """Report disjoint rank totals, with one warning per model version."""
+    """Check the fiducial-pytest totals across ranks with disjoint work.
+
+    The ranks run disjoint test subsets (12, 9 and 0 tests), so the
+    display must add the pytest summaries (19 checked) instead of taking
+    one rank's line. A repeated scikit-learn version warning must be
+    condensed to one readable sentence, and routine emulator notices,
+    progress bars and documentation links stay in the log.
+    """
     warning = (
         "  InconsistentVersionWarning: Trying to unpickle estimator PCA "
         "from version 1.9.0 when using version 1.6.1. This might lead to problems."
@@ -491,7 +664,13 @@ def test_fiducial_ranks_and_warnings(capsys):
 
 
 def test_emulator_notices_stay_in_log_and_failures_show(capsys):
-    """Terminal filtering leaves its source data and failure lines intact."""
+    """Check that emulator notices hide, while an emulator FAIL shows.
+
+    The emulmps load notices are routine and stay in the log, but a line
+    that starts with FAIL must reach the terminal even when its text
+    looks like one of the hidden notices. The input list stays unchanged
+    so the log keeps the notices.
+    """
     lines = [
         "EmulatorWarning: [emulmps] Boost model covers k <= 48.64 1/Mpc, "
         "linear model k <= 100: using both on the common range.\n",
@@ -507,7 +686,14 @@ def test_emulator_notices_stay_in_log_and_failures_show(capsys):
 
 
 def test_fiducial_failure_and_incomplete_results(capsys):
-    """Never infer a passing step from summaries of only the fast ranks."""
+    """Check that missing rank summaries never read as a passing step.
+
+    With two ranks announced but only one pytest summary present (and a
+    progress bar showing an F), the display must report the step as
+    incomplete with a visible failure, never "0 failed". Once the second
+    rank's summary and the failed test's lines arrive, it must show the
+    combined counts, the failing test name and its assertion message.
+    """
     lines = [
         "Fiducial tests per rank: [2, 1]",
         "1 passed, 2 deselected in 0.80s",
@@ -542,7 +728,14 @@ def test_fiducial_failure_and_incomplete_results(capsys):
 
 
 def test_fastpt_counts_only_root_checks(capsys):
-    """Each worker returns the same sweeps. Only rank zero checks the references."""
+    """Check the FAST-PT counts when only rank zero checks the references.
+
+    Both ranks compute the same sweeps but only rank zero compares them
+    with the references, so its larger pytest summary (5 passed) is the
+    step's count and the helper rank's lines are noise. A failure must
+    turn into a WARNING, and a run where rank zero's summary never
+    arrived must read as incomplete, not as passing.
+    """
     lines = [
         "MPI test rank 1  test_error_budget  setup 2 s  call 0 s  teardown 0 s",
         "MPI FAST-PT rank 1  45 comparisons  98.000 s before gather",

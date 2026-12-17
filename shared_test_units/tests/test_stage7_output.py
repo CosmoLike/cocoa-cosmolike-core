@@ -1,8 +1,31 @@
-"""The stage-7 terminal view summarizes advisory EMUL2 versus CAMB comparisons.
+"""Tests for the stage-7 terminal view of the EMUL2 versus CAMB comparison.
 
-The producer saves every message in the step log before ``show_step`` receives
-the lines. These tests feed its broad and focused summaries without running a
-cosmology calculation, then check the counts and measurements a reader sees.
+What the tested code does in the pipeline
+-----------------------------------------
+Stage 7 compares the full emulator route (EMUL2) against a separate
+CAMB-only evaluation at broad and focused points and prints advisory
+Delta chi^2 summaries: pass fractions at several thresholds, medians and
+maxima, the matched CAMB settings both routes used, and which points
+were not scored (outside the emulator support or the sigma8 window).
+show_step (shared_test_units/terminal_output.py) condenses the step's
+raw log lines into the table a reader sees; the producer has already
+saved every raw line in the step log.
+
+Why these tests exist, and how they work
+----------------------------------------
+This table is how the maintainer judges emulator accuracy, so the
+display must keep every count honest: broad and focused rows must not
+mix, unscored points must stay out of denominators but remain visible,
+a changed matched CAMB setting must never vanish among repeated rank
+output, and early failures must surface with their cause. Each test
+feeds synthetic log lines copied from the producer's formats into
+show_step and checks the rendered counts, the labeled table rows, and
+that the input lines stay unchanged for the log file. No cosmology
+calculation runs.
+
+A failure means the stage-7 filtering rules in terminal_output.py and
+the producer's line formats no longer agree; the asserts name the text
+that leaked, vanished or was miscounted.
 """
 
 import io
@@ -132,7 +155,14 @@ def test_focused_only_step_with_one_rank(capsys):
 
 
 def test_distinct_matched_camb_settings_are_each_shown(capsys):
-    """A changed CAMB setting must not disappear with repeated rank output."""
+    """Check that distinct matched CAMB settings each stay visible.
+
+    Repeated identical settings lines from many ranks collapse to one,
+    but a line with a different value (AccuracyBoost 2.0) is a different
+    measurement condition and must print as its own block. Collapsing it
+    with the others would hide that two comparisons ran under different
+    CAMB settings.
+    """
     lines = [
         "Effective matched CAMB settings: {'AccuracyBoost': 1.05}\n",
         "Effective matched CAMB settings: {'AccuracyBoost': 1.05}\n",
@@ -147,7 +177,14 @@ def test_distinct_matched_camb_settings_are_each_shown(capsys):
 
 
 def test_reported_sigma8_zero_rows_and_accuracy_counts(capsys):
-    """Repeated zero discard rows leave the labeled accuracy table intact."""
+    """Check the table when nothing was discarded and both samples scored.
+
+    Rows reporting zero points outside the sigma8 window are pure noise
+    and must disappear, while the labeled Broad prior and Focused rows
+    keep their rounded medians, maxima and threshold fractions, and the
+    checked count sums both samples. A display that printed the zero
+    rows would suggest discards that never happened.
+    """
     lines = [
         "Effective matched CAMB settings: {'halofit_version': 'mead2020'}",
         "e5_3x2pt camb: 2.8 s; 25 new points; 0 reused.",
@@ -215,7 +252,14 @@ def test_early_failure_keeps_cause_and_warning(capsys):
 
 
 def test_negative_distance_and_mpi_abort(capsys):
-    """A finite negative distance is invalid. Keep the MPI abort cause."""
+    """Check that a negative distance counts as a failure, not a pass.
+
+    Delta chi^2 is a covariance-weighted square and can never be
+    negative, so a finite negative median means the comparison itself is
+    broken; the display must count the point as failed and keep both the
+    "no eligible distances" line and the MPI abort message, which name
+    the cause and how the run died.
+    """
     show_step(
         stage=7,
         name="emulator_shear",

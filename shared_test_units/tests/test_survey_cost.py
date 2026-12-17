@@ -1,4 +1,34 @@
-"""Check diagnostic control coverage and fixed-point scoring without model runs."""
+"""Tests for shared_test_units/survey_cost.py, the cost diagnostic step.
+
+What the tested code does in the pipeline
+-----------------------------------------
+The cost step asks, at one fixed broad point: which control still
+matters above the postprocessing setting, and what does raising it
+cost? build_trials turns a saved accuracy ladder into the trial list:
+the ordinary and postprocessing settings, the postprocessing setting
+with one control raised alone per active data vector block, the same
+with every control raised (all_raised), and the reference and finer
+targets. _record scores each trial's prediction against both targets
+with Delta chi^2 = delta_d^T C^-1 delta_d and stores the paired
+timings. These costs are descriptive diagnostics: the record carries
+costs_select = False, because rule 1's committed candidate times, not
+this step, decide selections.
+
+Why these tests exist, and how they work
+----------------------------------------
+Two silent mistakes would mislead the diagnostic. Raising a control of
+a block the probe never computes (or missing one it does) would show
+expensive trials that teach nothing, so the one-key trials must cover
+exactly the active blocks, each differing from the base in exactly its
+own key. And trials that coincide (ordinary equal to the base, or
+all_raised equal to the reference) must collapse into one model case,
+or the step would pay twice for the same evaluation. The scoring test
+pins the Delta chi^2 algebra on two-entry vectors against both targets
+with one shared precision, and that a changed survey identity blocks
+the record. No model runs.
+
+A failure points at build_trials or _record in survey_cost.py.
+"""
 
 from copy import deepcopy
 
@@ -10,7 +40,15 @@ from shared_test_units.survey_cost import _record, build_trials
 
 
 def _saved():
-    """Supply a compact saved ladder with optical, CMB and cluster controls."""
+    """Build a compact saved ladder covering every per-block control.
+
+    The base setting holds one integration control per data vector
+    block (galaxy, CMB-cross and cluster blocks) plus the global boost
+    and one CAMB control; the reference raises all of them to 2, and the
+    ordinary setting differs from the base only in the global boost.
+    This is the smallest record on which trial construction can show
+    both coverage and de-duplication.
+    """
     base = {
         "native": {
             "integration_accuracy_ss": 1.0,
@@ -52,7 +90,16 @@ def _saved():
     ],
 )
 def test_one_key_trials_cover_active_probe_controls(probe, expected, excluded):
-    """Each required local block changes alone; inactive local blocks stay fixed."""
+    """Check that one-key trials exist exactly for the active blocks.
+
+    For each active block of the probe there must be a trial that
+    differs from the postprocessing base in that block's integration
+    control and nothing else; for each inactive block there must be no
+    trial, and even all_raised must leave its control at the base value.
+    The two 6x2pt variants swap which blocks are active, so a coverage
+    rule keyed to the wrong probe fails one of them. The CAMB control
+    gets its own trial, and the ordinary setting stays a distinct case.
+    """
     saved = _saved()
     case = Case(example=1, probe=probe, reference=".")
     trials = build_trials(saved=saved, case=case)
@@ -76,7 +123,14 @@ def test_one_key_trials_cover_active_probe_controls(probe, expected, excluded):
 
 
 def test_identical_baseline_and_reference_are_not_double_counted():
-    """A coincident ordinary/base or all-raised/reference is one model case."""
+    """Check that coinciding settings collapse into one model case.
+
+    When the ordinary setting equals the postprocessing base, the
+    ordinary trial disappears; when raising every remaining control
+    reproduces the reference, the all_raised trial disappears. Each
+    duplicate kept would cost one full model evaluation to measure a
+    difference known to be zero.
+    """
     saved = _saved()
     saved["settings"]["ordinary"] = deepcopy(saved["settings"]["post"])
     case = Case(example=1, probe="cosmic_shear", reference=".")
@@ -95,7 +149,17 @@ def test_identical_baseline_and_reference_are_not_double_counted():
 
 
 def test_record_uses_same_precision_for_reference_and_finer():
-    """A control trial is scored against both targets; costs remain descriptive."""
+    """Check the double scoring and the survey-identity guard of the record.
+
+    With prediction [1, 0], reference [0, 0], finer [0, 1] and the
+    shared precision, the ordinary trial must score 2.0 against the
+    reference and 4.0 against the finer target, and the reference itself
+    3.0 against finer — all three follow from delta_d^T C^-1 delta_d by
+    hand. The paired base seconds pass through, costs_select stays
+    False (these timings never select settings), and a measurement taken
+    under another survey identity must be refused: its scores would not
+    be comparable.
+    """
     saved = _saved()
     case = Case(example=1, probe="cosmic_shear", reference=".")
     trials = build_trials(saved=saved, case=case)

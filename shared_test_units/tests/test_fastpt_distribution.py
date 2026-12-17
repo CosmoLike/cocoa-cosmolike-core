@@ -1,4 +1,31 @@
-"""Check FAST-PT MPI assembly and record ownership with synthetic sweeps."""
+"""Tests for the MPI assembly of the FAST-PT comparison sweeps.
+
+What the tested code does in the pipeline
+-----------------------------------------
+The FAST-PT comparison scores the C implementation of the one-loop
+perturbation-theory integrals (cfastpt) against the Python FAST-PT
+package: for each probe case it evaluates five Delta chi^2 columns at 30
+parameter points, once at the default settings and once at raised
+("high") CAMB and CosmoLike settings, and writes both sections into one
+committed record (fastpt_grid_comparison.json). The helpers in
+shared_test_units/suites.py split the 30 points of the three probes over
+MPI ranks (the cooperating copies of the program), reassemble the
+columns on every rank through an allgather, and build the unittest suite
+that runs the sweeps and writes the record on rank zero only.
+
+Why these tests exist, and how they work
+----------------------------------------
+A reassembly error would attach a Delta chi^2 to the wrong point or
+column, and a record written by several ranks at once would corrupt the
+committed file. The tests replace the model with a harness whose values
+encode their own identity (one exact integer per setting, probe, column
+and point), and a stand-in communicator that returns prepared peer
+payloads, so every reconstruction can be compared number by number. No
+FAST-PT, CAMB or compiled code runs.
+
+A failure points at _fastpt_sweeps_by_rank or fastpt_sweep_suite in
+suites.py; the encoded values show exactly which number moved.
+"""
 
 import json
 import os
@@ -44,7 +71,14 @@ def _parts(size, high):
 
 
 class _Comm:
-    """Supply one rank's payload and all synthetic MPI peers."""
+    """A stand-in for an mpi4py communicator with prepared peer payloads.
+
+    It plays one chosen rank among len(parts) simulated peers: allgather
+    returns the prepared payloads with the calling rank's actual local
+    result substituted in, which is exactly what a real allgather
+    delivers. This lets one process check what every rank would
+    reconstruct, without launching MPI.
+    """
 
     def __init__(self, rank, parts):
         """Keep the rank and prepared allgather values."""
@@ -67,7 +101,17 @@ class _Comm:
 
 
 class _Harness:
-    """Provide the FAST-PT factory with deterministic, model-free data."""
+    """A stand-in for a project's test harness, with model-free sweep data.
+
+    The sweep factory asks the harness for the comparison points, the
+    per-point chi^2 columns (cfastpt_vs_fastpt_chi2s), the reporting
+    call and the frozen CAMB header. This stand-in answers all of them
+    deterministically: the columns encode setting, probe, column and
+    point in one exact integer, an optional injected failure imitates a
+    broken worker, and the environment and frozen-snapshot checks are
+    empty because no native code is initialized. It records every call,
+    so tests can assert who computed and who reported.
+    """
 
     FASTPT_COMPARISON_POINTS = POINTS
     FASTPT_COMPARISON_TOLERANCE = 1.0
@@ -149,7 +193,15 @@ def _setting(high, run_dir):
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_sweep_split_preserves_all_points_and_column_order(size, tmp_path):
-    """Every rank reconstructs the same three ordered 30-point sweeps."""
+    """Check that every rank reconstructs identical, complete sweeps.
+
+    The points are dealt probe-major over the ranks; after the
+    allgather, each rank must hold the same three sweeps of five columns
+    with all 30 points in order, whatever slice it computed itself. The
+    encoded values prove every number sits at its own (probe, column,
+    point) position, and the per-rank point counts add up to the 90
+    evaluations the three probes need.
+    """
     parts = _parts(size=size, high=False)
     total_points = 0
     with _setting(high=False, run_dir=tmp_path):
@@ -173,7 +225,15 @@ def test_sweep_split_preserves_all_points_and_column_order(size, tmp_path):
 
 
 def test_sweep_split_reports_worker_and_assembly_failures(tmp_path):
-    """Worker errors, duplicate points and missing points fail distinctly."""
+    """Check that every assembly failure carries its own clear error.
+
+    Four broken runs in turn: the local rank's worker raises (the error
+    must name rank 0 and the cause), a remote rank reports a failure
+    through the gather (named with its rank), one point arrives twice,
+    and one rank's contribution is missing. Each must raise distinctly;
+    an assembly that papered over any of them would publish a sweep with
+    silently wrong or missing points.
+    """
     parts = _parts(size=18, high=False)
     with _setting(high=False, run_dir=tmp_path):
         harness = _Harness(
@@ -219,7 +279,16 @@ def _run_factory(rank, high, run_dir):
 
 
 def test_factory_writes_only_on_rank_zero_and_keeps_both_settings(tmp_path):
-    """Default and high sweeps fill separate record sections on rank zero."""
+    """Check record ownership and the two settings' separate sections.
+
+    Only rank zero may report and write the committed record: a nonroot
+    rank must leave no file and no reports. The default-setting run must
+    fill its section and leave the raised-setting section empty; the
+    high run must fill the other section without touching the first; and
+    repeating the default run must leave the completed record unchanged.
+    The stored per-point values are checked against the encoding, so the
+    sections cannot be swapped.
+    """
     record_path = tmp_path / "tests" / "data_vector" / "figures"
     record_path = record_path / "fastpt_grid_comparison.json"
 

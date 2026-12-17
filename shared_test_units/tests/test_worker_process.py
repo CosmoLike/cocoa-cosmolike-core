@@ -1,4 +1,33 @@
-"""Check worker launches preserve rank affinity and subprocess behavior."""
+"""Tests for shared_test_units/worker_process.py, the worker launcher.
+
+What the tested code does in the pipeline
+-----------------------------------------
+run_worker is the suite's one way to start a child process (a worker):
+test drivers use it instead of subprocess.run so that, under MPI on
+Linux, every child starts with its rank's CPU set. A rank is pinned to
+its CPUs through the scheduler affinity mask (the set of CPUs the
+kernel may run a process on); RANK_CPUS captures that mask at import.
+Code inside a worker may narrow its own mask (OpenBLAS pinning, a
+one-CPU phase), and a child launched afterwards must still get the full
+rank mask — then the caller's narrowed mask must be restored, or the
+rest of the rank's work would run on one CPU.
+
+Why these tests exist, and how they work
+----------------------------------------
+run_worker must behave exactly like subprocess.run for everything else
+(environment, captured output, check=True failures, missing
+executables, timeouts, nesting), so the first test checks those
+semantics on every platform. The Linux-only test runs a fresh
+interpreter (a string-literal program, so no package import can capture
+the test runner's wider mask first), narrows the mask to one CPU, and
+checks after every launch outcome — success, nonzero exit, missing
+executable, timeout, a nested worker, and a fork without exec — that
+the child saw the rank mask and the caller got its narrow mask back.
+The program's own comments walk through those stages.
+
+A failure points at run_worker's mask save and restore logic (or, for
+the first test, at its pass-through of subprocess options).
+"""
 
 import json
 import os
@@ -15,7 +44,15 @@ CORE = Path(__file__).resolve().parents[2]
 
 
 def test_subprocess_semantics(tmp_path):
-    """Pass options through and propagate normal child failures on every OS."""
+    """Check that run_worker keeps subprocess.run semantics on every OS.
+
+    The environment reaches the child, captured text output comes back,
+    check=True raises CalledProcessError with the child's exit code, a
+    missing executable raises FileNotFoundError, a timeout raises
+    TimeoutExpired, and a worker can itself launch a worker. Test
+    drivers rely on these exact behaviors when they assert on a child's
+    output and return code.
+    """
     environment = dict(os.environ)
     environment["COCOA_WORKER_TEST"] = "passed"
     result = run_worker(
@@ -73,7 +110,18 @@ print(result.stdout.strip())
     reason="Linux CPU affinity is unavailable",
 )
 def test_rank_mask_restored_across_linux_launches(tmp_path):
-    """Capture two rank CPUs before imports and restore a narrowed caller mask."""
+    """Check the Linux affinity round trip through every launch outcome.
+
+    A fresh interpreter pins itself to two CPUs before importing the
+    worker module (so RANK_CPUS captures exactly those two), then
+    narrows to one CPU. Every run_worker call after that — successful,
+    failing, missing, timed out, and nested — must hand the child the
+    two-CPU rank mask and give the caller back its one-CPU mask. A fork
+    without exec is different: it has not started a new rank, so its
+    children get the narrow mask it inherited. The string-literal child
+    program carries the step-by-step comments; this test only requires
+    its clean exit.
+    """
     if 2 > len(RANK_CPUS):
         pytest.skip("At least two allowed CPUs are needed for the affinity check")
 

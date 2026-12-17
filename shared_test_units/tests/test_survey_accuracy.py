@@ -1,9 +1,76 @@
-"""Check survey accuracy decisions with fixed synthetic records and no model runs.
+"""Tests for the bookkeeping of shared_test_units/survey_accuracy.py.
 
-The accuracy runner assigns complete predictions to MPI ranks, restores the
-original point order, chooses numerical controls from covariance distances and
-paired costs, and publishes the resulting records. These tests use small
-in-memory inputs and temporary files so they need no survey interface.
+What the tested code does in the pipeline
+-----------------------------------------
+survey_accuracy.py is the driver behind each project's accuracy run. For
+one likelihood configuration it evaluates the full data vector (every
+two-point measurement the likelihood uses, stacked into one array) at 50
+fixed test cosmologies, under a ladder of candidate numerical settings
+and under a refined reference setting. Each candidate is scored at each
+point with Delta chi^2 = delta_d^T C^-1 delta_d, the difference
+delta_d between the candidate's prediction and the reference prediction,
+weighted by the inverse data covariance C. The first 25 points are
+"focused" (drawn near the fiducial model from a Fisher matrix, the local
+Gaussian approximation to the posterior); the last 25 are "broad" (drawn
+across the full prior range). The driver then selects the settings for
+MCMC and for postprocessing, and saves every step as a record (a JSON or
+npz file) so later runs resume instead of recomputing.
+
+The evaluations run under MPI: several copies of the program, each
+called a rank, split the work and exchange results. A "gather" sends
+every rank's values to one root rank; a "broadcast" sends one value from
+the root to every rank.
+
+Why these tests exist
+---------------------
+The model evaluations themselves are exercised by each project's
+expensive data-vector tests. What can still fail silently is the
+bookkeeping around them, and a silent bookkeeping error corrupts a
+scientific decision: scores attached to the wrong points, a selection
+that ignores the cost budget, or a reused reference that was computed
+for different inputs. Every test here isolates one such rule with small
+synthetic inputs and temporary files, so no CosmoLike or CAMB run is
+needed and the suite stays fast.
+
+The tests fall into six groups:
+
+- Work distribution: plan_rows assigns each (setting, point) evaluation
+  to a rank, expensive settings first; ordered rebuilds the original
+  point order from the gathered per-rank results and refuses gaps and
+  duplicates.
+- Collective error paths: when the root rank finds a problem, every
+  rank must learn it before the next collective call, or the program
+  deadlocks (one rank raises while the others wait forever).
+  _BroadcastComm stands in for the MPI communicator.
+- The setting ladder: settings() builds the cumulative candidate trials
+  and the two reference targets, raising only the controls of the data
+  vector blocks the probe actually uses.
+- Selection: select() applies the committed rule. The base is the first
+  candidate whose 25 focused scores are all below 0.2; a stricter
+  candidate replaces it only with a median score gain of at least 0.1
+  at an added cost under 10% of the base (or under 0.01 s), in
+  CosmoLike time and in CAMB time separately; the postprocessing
+  setting is the cheapest eligible one with every broad score below
+  0.2, else the one with the smallest broad median.
+- Run records: the w0wa ladder starts from the matching fixed-dark-
+  energy (LCDM) selection, a 2x2pt case borrows its grid scan from the
+  containing 3x2pt record, and the score run refuses to start unless
+  the saved cache-and-thread preflight receipt covers exactly the
+  current candidates, points, survey and thread count.
+- Reference reuse and publication: the refined reference vectors are
+  the most expensive product of a run, so a later run may reuse them,
+  but only when every piece of provenance matches (sample, settings,
+  input fingerprint, survey identity, file checksum, successful step).
+  Any mismatch means the reference is out of date and must be
+  recomputed. publish() copies the science records into the project
+  and leaves machine-specific timings and large payloads local.
+
+What a failure means
+--------------------
+A failure points at the named function in survey_accuracy.py (or
+survey_refinement.py for the native-postprocessing source). Because the
+inputs are synthetic and fixed, a failure is a logic change in the
+driver, not a numerical regression of the physics code.
 """
 
 from copy import deepcopy
@@ -35,14 +102,21 @@ from shared_test_units.survey_refinement import native_reference_source
 
 
 def _info():
-    """Supply all optical, CMB and cluster controls at their ordinary values.
+    """Build a synthetic resolved input with every control at its ordinary value.
 
-    The active block list, rather than the presence of a key, must determine
-    which local integration controls each trial raises.
+    A "resolved input" is the dictionary Cobaya assembles from a run yaml:
+    a likelihood block with the CosmoLike controls and a theory block with
+    the CAMB extra arguments. This one carries the per-block integration
+    accuracy key of every data vector block (ss = shear-shear, gs =
+    galaxy-shear, gg = galaxy clustering, gk/ks/kk = CMB lensing crosses,
+    cg/cc/cs/n = cluster blocks), all at 1.0.
 
-    Arguments: none.
-    Returns: A synthetic resolved input mapping.
-    Side effects: none.
+    Supplying every key on purpose forces settings() to decide which
+    controls to raise from the case's active block list, never from which
+    keys happen to be present.
+
+    Returns:
+      The synthetic resolved input mapping.
     """
     native = {
         "accuracyboost": 1.0,
@@ -79,12 +153,25 @@ def _info():
 
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_plan_rows_balances_weighted_work_at_supported_rank_counts(size):
-    """Expensive predictions are spread across ranks before cheap ones.
+    """Check that plan_rows spreads weighted work evenly over the ranks.
+
+    Four jobs of 50 rows each get relative costs 1, 3, 7 and 14 (a row is
+    one model evaluation at one point; the weight imitates how much slower
+    a refined setting runs). The plan must give every row a valid owner
+    rank, keep the heaviest and lightest rank within one maximal weight of
+    each other, and put the first rows of the most expensive job on
+    distinct ranks, so the costly evaluations start everywhere at once.
+
+    The test then replays the full round trip: it collects each rank's
+    (index, result) pairs in a scrambled per-rank order, as a real MPI
+    gather may deliver them, and checks that ordered() still restores the
+    exact original row order. An uneven plan wastes wall time; a wrong
+    restore attaches scores to the wrong points.
 
     Arguments:
-      size = Number of MPI ranks in the synthetic allocation.
-    Returns: None.
-    Side effects: none.
+      size = number of MPI ranks in the synthetic allocation; 1, 2 and 18
+             cover serial, minimal-parallel and a rank count that does
+             not divide the 50 rows evenly.
     """
     counts = [50, 50, 50, 50]
     weights = [1, 3, 7, 14]
@@ -110,12 +197,18 @@ def test_plan_rows_balances_weighted_work_at_supported_rank_counts(size):
 
 
 def test_ordered_restores_original_rows_and_rejects_gaps_or_duplicates():
-    """Gather order cannot change point order or conceal missing evaluations.
+    """Check that ordered() restores point order and refuses broken gathers.
 
-    Arguments: none.
-    Returns: None.
-    Raises: The invalid gather examples must raise ValueError.
-    Side effects: none.
+    After an MPI gather, the root rank holds one list of (original index,
+    result) pairs per rank, in whatever order each rank produced them.
+    ordered() must rebuild the single list in original point order, so
+    that score number i always belongs to point number i.
+
+    The test checks the restore on scrambled groups with an empty rank,
+    then the three ways a gather can be broken: a missing row, the same
+    row delivered twice, and a row index outside the expected range. Each
+    must raise a ValueError instead of returning a quietly shifted or
+    padded list, which would attach scores to the wrong cosmologies.
     """
     groups = [[(3, "d"), (0, "a")], [], [(2, "c"), (1, "b")]]
     assert ordered(groups=groups, count=4) == ["a", "b", "c", "d"]
@@ -128,7 +221,17 @@ def test_ordered_restores_original_rows_and_rejects_gaps_or_duplicates():
 
 
 class _BroadcastComm:
-    """Carry one root result through a small collective error-path test."""
+    """A stand-in for an mpi4py communicator in a two-rank error-path test.
+
+    A real communicator connects separate processes; the tests run in one
+    process, so this class imitates only what the checked phase calls:
+    Get_rank and Get_size describe a fixed two-rank world, gather returns
+    the root's own value as a one-element list, and bcast hands the
+    root's value to the root itself and the prepared root_problem to the
+    other rank. No message is actually sent. The tests need it to execute
+    both ranks' code paths of check_root_phase and
+    checked_score_distribution without launching MPI.
+    """
 
     def __init__(self, rank, root_problem=None):
         self.rank = rank
@@ -153,13 +256,18 @@ class _BroadcastComm:
 
 @pytest.mark.parametrize("rank", [0, 1])
 def test_root_failure_reaches_each_rank_before_next_phase(rank):
-    """Both ranks leave a failed root phase instead of entering later work.
+    """Check that a root-rank failure stops every rank, not only the root.
+
+    check_root_phase runs after a phase whose validation happens on rank
+    zero only. If rank zero raised alone, the other ranks would move on
+    and wait at the next collective call forever (a deadlock). The
+    function therefore broadcasts the problem, and every rank must raise
+    the same ValueError. The test runs the root's view (it found the
+    problem itself) and the other rank's view (it learns the problem from
+    the broadcast).
 
     Arguments:
-      rank = Rank represented by the lightweight communicator.
-    Returns: None.
-    Raises: ValueError carrying the root's failure to either rank.
-    Side effects: none.
+      rank = the rank whose code path the stand-in communicator plays.
     """
     comm = _BroadcastComm(rank=rank, root_problem="survey identity changed")
     problem = "survey identity changed" if rank == 0 else None
@@ -169,14 +277,21 @@ def test_root_failure_reaches_each_rank_before_next_phase(rank):
 
 @pytest.mark.parametrize("rank", [0, 1])
 def test_distribution_error_reaches_each_rank(rank, tmp_path):
-    """A rank-zero gather failure is broadcast before cache staging.
+    """Check the same stop-every-rank rule inside the score distribution.
+
+    The distribution gathers each rank's survey identity (a digest of the
+    covariance, mask and data it loaded) on rank zero and requires them to
+    agree: ranks that silently loaded different survey inputs would give
+    scores that cannot be compared. With an empty trial list no rank
+    establishes an identity, so rank zero's distribution fails; on the
+    other rank the stand-in communicator delivers the same message through
+    the broadcast. Both ranks must raise the ValueError instead of moving
+    on to later collective work.
 
     Arguments:
-      rank = Rank represented by the lightweight communicator.
-      tmp_path = Unused survey root for this evaluation-free trial.
-    Returns: None.
-    Raises: ValueError on both ranks when no trial establishes a survey.
-    Side effects: none.
+      rank = the rank whose code path the stand-in communicator plays.
+      tmp_path = a survey root path; never read, because the failure
+                 arrives before any evaluation.
     """
     comm = _BroadcastComm(
         rank=rank,
@@ -205,15 +320,24 @@ def test_distribution_error_reaches_each_rank(rank, tmp_path):
 def test_settings_raise_only_active_integration_controls(
     probe, active, inactive, reference_floor,
 ):
-    """The local and reference floors cover each survey's actual vector blocks.
+    """Check that settings() raises only the controls of active blocks.
+
+    Each data vector block has its own integration accuracy control
+    (integration_accuracy_ss, _gs, ...). The candidate ladder must raise
+    the controls of the blocks the probe actually computes: to at least 2
+    in the denser_integrals trial, to the reference floor in the reference
+    target, and to at least 4 in the finer target. A block the probe never
+    computes must stay at 1.0 in the reference: raising it would only slow
+    the most expensive evaluations without changing the data vector. The
+    grid refinement control pk_z_refinement follows the same 2/4/8 ladder.
 
     Arguments:
-      probe = Probe combination whose blocks are active.
-      active = Local control suffixes required by that combination.
-      inactive = Local control suffixes absent from that combination.
-      reference_floor = Minimum reference integration factor.
-    Returns: None.
-    Side effects: none.
+      probe = probe combination whose blocks are active.
+      active = block suffixes that combination computes.
+      inactive = block suffixes it never computes.
+      reference_floor = minimum per-block integration factor of the
+                        reference target (3 when cluster counts are
+                        active, else 2).
     """
     case = Case(example=1, probe=probe, reference="reference")
     trials = settings(info=_info(), case=case)
@@ -231,11 +355,15 @@ def test_settings_raise_only_active_integration_controls(
 
 
 def test_settings_apply_saved_grid_floor_without_mutating_input():
-    """A measured grid minimum enters the ladder before further refinements.
+    """Check that measured grid minima enter the ladder without side effects.
 
-    Arguments: none.
-    Returns: None.
-    Side effects: none.
+    The one-at-a-time focused grid checks can find that a control needs a
+    floor above its ordinary value (here integration_accuracy_gk = 2.5 and
+    pk_z_refinement = 3). settings() must put those floors into a separate
+    local_grids trial, keep the ordinary trial at the unmodified values,
+    and leave the caller's resolved input dictionary untouched: a mutated
+    input would leak raised controls into every later use of the same
+    configuration.
     """
     info = _info()
     original = deepcopy(info)
@@ -252,11 +380,17 @@ def test_settings_apply_saved_grid_floor_without_mutating_input():
 
 
 def test_select_uses_first_focused_pass_and_last_affordable_gain():
-    """The base and final choice follow focused scores and both cost budgets.
+    """Check the three outputs of select() on one hand-built example.
 
-    Arguments: none.
-    Returns: None.
-    Side effects: none.
+    select() returns (base, selected, postprocessing). Here "ordinary"
+    fails because one focused score equals 0.20 and the limit is strict
+    (Delta chi^2 < 0.2), so "local" is the first focused pass and becomes
+    the base. "denser" gains at least 0.1 in median score for about 5%
+    added cost, within the 10% budget, so it becomes the selected MCMC
+    setting. "reference" would gain more but adds about 20% CAMB time, so
+    it cannot be selected; it still becomes the postprocessing setting,
+    because it is the first eligible candidate with every broad score
+    below 0.2 ("denser" sits exactly at 0.2 on the broad points).
     """
     scores = {
         "ordinary": [0.20] * 25 + [0.4] * 25,
@@ -274,12 +408,14 @@ def test_select_uses_first_focused_pass_and_last_affordable_gain():
 
 
 def test_select_rejects_exact_focused_limit_and_all_failing_candidates():
-    """The survey's 0.2 focused limit is strict at every saved point.
+    """Check that the focused limit is strict and failure is loud.
 
-    Arguments: none.
-    Returns: None.
-    Raises: ValueError when no candidate meets the focused requirement.
-    Side effects: none.
+    A single focused point scoring exactly 0.2 disqualifies a candidate:
+    the requirement is Delta chi^2 < 0.2 at every one of the 25 focused
+    points, not at most of them and not "up to 0.2". With no candidate
+    passing, select() must raise instead of returning the least bad
+    setting, because an MCMC run at a failing setting would be quietly
+    inaccurate where the posterior lives.
     """
     scores = {"ordinary": [0.01] * 24 + [0.2] + [0.01] * 25}
     with pytest.raises(ValueError, match="No setting passes all 25 focused points"):
@@ -287,14 +423,15 @@ def test_select_rejects_exact_focused_limit_and_all_failing_candidates():
 
 
 def test_select_compares_paired_native_and_camb_costs_to_same_base():
-    """A fast native result cannot compensate for an expensive CAMB result.
+    """Check that the cost budget holds in CosmoLike and CAMB time separately.
 
-    Each of the ten rows represents the same changing point for the base and
-    the candidate, with separate native and CAMB durations in seconds.
-
-    Arguments: none.
-    Returns: None.
-    Side effects: none.
+    Each timing row holds the native (CosmoLike) and CAMB seconds of the
+    same changing evaluation point, for ten points, so base and candidate
+    are compared on paired work. The candidate camb_slow stays cheap on the
+    native side but adds about 16% CAMB time; averaging the two would hide
+    that, so it must be rejected. The candidate both_fast adds a few
+    percent on both sides and wins. Both budgets must pass: a saving in one
+    code never pays for an overrun in the other.
     """
     base_times = [[0.08 + 0.01 * index, 0.2 + 0.01 * index]
                   for index in range(10)]
@@ -316,13 +453,20 @@ def test_select_compares_paired_native_and_camb_costs_to_same_base():
 
 
 def test_baseline_and_grid_choice_read_matching_run_records(tmp_path):
-    """The w0wa floor and 2x2pt grid choices come from their run records.
+    """Check that the ladder floors are read from the matching run records.
+
+    Two rules are exercised with synthetic JSON records. First, a w0wa
+    case starts its ladder from the setting its fixed-dark-energy (LCDM)
+    twin already selected: baseline_for_case must read that selection from
+    the LCDM results.json named by the case, and return None when the case
+    names no LCDM run. Second, a 2x2pt case reuses the grid scan of the
+    3x2pt combination that contains it: grid_choice must return the
+    controls that record resolved, and must raise when the record still
+    lists an unresolved control, because silently keeping a default would
+    skip a refinement the scan asked for.
 
     Arguments:
-      tmp_path = Pytest temporary directory for synthetic JSON records.
-    Returns: None.
-    Raises: ValueError for a saved unresolved grid.
-    Side effects: Writes temporary JSON records.
+      tmp_path = temporary directory for the synthetic run records.
     """
     baseline = tmp_path / "lcdm" / "results.json"
     baseline.parent.mkdir()
@@ -351,13 +495,26 @@ def test_baseline_and_grid_choice_read_matching_run_records(tmp_path):
 
 
 def test_thread_receipt_rejects_missing_or_changed_candidates(tmp_path):
-    """The saved preflight receipt binds candidate order, points and survey.
+    """Check that the score run only starts on a matching preflight receipt.
+
+    Before the expensive score run, a separate preflight checks each
+    candidate setting for cache and thread problems and writes a receipt:
+    one JSON entry per candidate with the setting name, the survey
+    identity digest, the OMP_NUM_THREADS value and a digest of the trial
+    plus the first points. verify_thread_checks must accept the receipt
+    only when it covers exactly the current candidates in their order, the
+    same points, the same survey and the same thread count.
+
+    The test invalidates one binding at a time: a shortened receipt, a
+    reordered one, a changed point, a different survey identity, a changed
+    candidate setting and a changed thread count. Each must raise, because
+    a receipt from different inputs proves nothing about this run.
 
     Arguments:
-      tmp_path = Pytest temporary directory for the receipt.
-    Returns: None.
-    Raises: ValueError for incomplete or stale receipts.
-    Side effects: Writes a temporary JSON receipt and restores OMP_NUM_THREADS.
+      tmp_path = temporary directory for the receipt file.
+
+    Side effects: sets OMP_NUM_THREADS for the duration of the test and
+    restores the previous value afterwards.
     """
     previous = os.environ.get("OMP_NUM_THREADS")
     os.environ["OMP_NUM_THREADS"] = "2"
@@ -407,12 +564,21 @@ def test_thread_receipt_rejects_missing_or_changed_candidates(tmp_path):
 
 
 def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
-    """Publication copies checked records while leaving timing artifacts local.
+    """Check which files publish() copies into the project and which stay.
+
+    A run folder under chains/ holds both the science records and the
+    machine-local working files. publish() must copy the science records
+    (points.json, grid_selection.json, distances.json, results.json) into
+    the project's tests/data_vector tree, and must leave behind the
+    timing files, the paired-time tables and the large reference.npz
+    payloads: timings are specific to one machine and never justify a
+    selection elsewhere, and the payloads are rebuilt or reused through
+    their own checked path. The test builds a complete synthetic run,
+    publishes it, and checks both lists file by file.
 
     Arguments:
-      tmp_path = Pytest temporary directory for the run and project.
-    Returns: None.
-    Side effects: Writes and copies temporary files.
+      tmp_path = temporary directory holding the synthetic run and the
+                 target project.
     """
     project = tmp_path / "project"
     run = tmp_path / "run"
@@ -445,27 +611,48 @@ def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
 
 
 def test_publish_requires_complete_run_inputs(tmp_path):
-    """An incomplete run cannot publish an apparently certified result.
+    """Check that an incomplete run cannot be published.
+
+    A run without its summary file and working yaml folder never finished,
+    so its records must not appear in the project as if the full check had
+    passed. publish() must raise a ValueError naming the missing inputs
+    instead of copying whatever files exist.
 
     Arguments:
-      tmp_path = Pytest temporary directory for an incomplete run.
-    Returns: None.
-    Raises: ValueError for the absent summary or working YAML directory.
-    Side effects: none.
+      tmp_path = temporary directory with no run contents.
     """
     with pytest.raises(ValueError, match="missing its summary or working inputs"):
         publish(project=tmp_path / "project", run=tmp_path / "run")
 
 
 def _reference_fixture(root, label, legacy=False):
-    """Make one complete synthetic survey run and its later sibling.
+    """Write the on-disk remains of one finished accuracy run plus an empty sibling.
+
+    The fixture imitates two run folders under chains/data_vector_tests:
+    "first", a prior run whose accuracy step finished, and "second", the
+    empty current run that would like to reuse the prior's reference. The
+    prior holds everything the reuse checks read: points.json with the
+    draws and their source, reference.npz with the reference and finer
+    prediction vectors plus the provenance metadata (input fingerprint,
+    survey digest, source, settings and points digests, precision
+    checksum), results.json binding the settings ladder to the archive's
+    SHA-256 checksum, and the summary and progress files that mark the
+    step successful.
+
+    With legacy=True the archive keeps only the two oldest metadata
+    fields, imitating an archive written before the full provenance was
+    recorded; the reuse checks must treat it as unverifiable.
 
     Arguments:
-      root = Temporary project root.
-      label = The probe's accuracy step and output folder name.
-      legacy = Whether to use the older two-field reference metadata.
-    Returns: Current run, prior run, draws, ladder, input digest and survey digest.
-    Side effects: Writes temporary run records.
+      root = temporary project root.
+      label = the probe's accuracy step and output folder name.
+      legacy = write the reduced, older metadata instead of the full set.
+
+    Returns:
+      (current run, prior run, draws, ladder, input fingerprint,
+      survey digest).
+
+    Side effects: writes the synthetic run records under root.
     """
     runs = root / "chains/data_vector_tests"
     prior = runs / "first"
@@ -532,15 +719,24 @@ def _reference_fixture(root, label, legacy=False):
 def test_previous_reference_uses_only_signed_off_client_step(
     tmp_path, client, label, legacy,
 ):
-    """Each client reuses only its own successful, exact sample and setting.
+    """Check that a prior reference is reused only with complete provenance.
+
+    The refined reference vectors are the score target and the most
+    expensive product of a run, so previous_reference looks for them in a
+    sibling run. It may hand them over only when the sibling's step
+    finished successfully and the sample, settings ladder, input
+    fingerprint, survey identity and archive checksum all match the
+    current run. With full metadata the fixture's prior run passes and the
+    loaded pair has the stored shape; the legacy archive, which cannot
+    prove its provenance, must yield None so the reference is recomputed
+    rather than guessed.
 
     Arguments:
-      tmp_path = Temporary project roots.
-      client = The owning project.
-      label = The project's actual probe label.
-      legacy = An older archive without complete metadata or sign-off.
-    Returns: None.
-    Side effects: Writes temporary run records.
+      tmp_path = temporary project roots.
+      client = the owning project; the five clients cover the probe
+               labels that use this reuse path.
+      label = that project's probe label.
+      legacy = whether the prior archive carries the reduced metadata.
     """
     current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
         root=tmp_path / client,
@@ -565,12 +761,20 @@ def test_previous_reference_uses_only_signed_off_client_step(
 
 
 def test_reference_choice_resumes_locally_and_honors_forced_recompute(tmp_path):
-    """The current checked file wins, while recompute bypasses every cache.
+    """Check the order of the reference sources and the recompute override.
+
+    choose_reference tries the current run's own checked archive first
+    (so an interrupted run resumes locally), then a verified sibling run.
+    The test copies the prior archive into the current run and checks that
+    the current copy wins; it then forces recompute=True and checks that
+    every cache is bypassed; finally it damages the current copy and
+    checks the fall-back to the verified prior. A wrong order would either
+    recompute finished work or ignore a forced recomputation.
 
     Arguments:
-      tmp_path = Temporary run roots.
-    Returns: None.
-    Side effects: Copies and damages one temporary reference file.
+      tmp_path = temporary run roots.
+
+    Side effects: copies and then damages one temporary reference file.
     """
     label = "w0wa_shear"
     current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
@@ -620,12 +824,21 @@ def test_reference_choice_resumes_locally_and_honors_forced_recompute(tmp_path):
 
 
 def test_reused_pair_becomes_self_contained_current_reference(tmp_path):
-    """A prior hit is stored with current metadata for a later local resume.
+    """Check that a reused prior pair becomes a self-contained current archive.
+
+    When a current run adopts a prior run's reference pair, store_reference
+    must rewrite it under the current run with full metadata and return the
+    archive's SHA-256 checksum, so that a later resume needs only the
+    current run. The test proves self-containment by deleting the prior
+    payload after the store: choose_reference must still resume from the
+    current archive, return the identical vectors, and report the stored
+    precision digest.
 
     Arguments:
-      tmp_path = Temporary run roots.
-    Returns: None.
-    Side effects: Writes a current reference and removes the prior payload.
+      tmp_path = temporary run roots.
+
+    Side effects: writes a current reference archive and removes the prior
+    payload.
     """
     label = "4x2pt_N"
     current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
@@ -689,13 +902,25 @@ def test_reused_pair_becomes_self_contained_current_reference(tmp_path):
      "missing_precision"],
 )
 def test_previous_reference_recomputes_for_invalid_prior(tmp_path, changed):
-    """A stale or damaged prior run cannot supply the score target.
+    """Check every condition that must force the reference to be recomputed.
+
+    A prior reference that is out of date or damaged in any way must not
+    supply the score target: scoring against vectors computed for other
+    points, settings or survey inputs would certify the wrong accuracy.
+    Each parameter value changes exactly one thing in the otherwise valid
+    prior run: an unfinished or renamed step, a different draw seed, a
+    changed setting, a mismatched fingerprint or survey digest, a wrong or
+    missing checksum, a corrupt or truncated archive, a nonfinite value,
+    a wrong shape or dtype, one altered metadata payload field, and a
+    malformed or incomplete results.json. In every case previous_reference
+    must return (None, None), which makes the driver recompute the
+    expensive reference instead of trusting the record.
 
     Arguments:
-      tmp_path = Temporary project root.
-      changed = One independent invalidation condition.
-    Returns: None.
-    Side effects: Alters one temporary run record.
+      tmp_path = temporary project root.
+      changed = the one condition invalidated in this run of the test.
+
+    Side effects: alters one temporary run record.
     """
     label = "w0wa_3x2pt"
     current, prior, draws, ladder, fingerprint, survey = _reference_fixture(
@@ -768,13 +993,26 @@ def test_previous_reference_recomputes_for_invalid_prior(tmp_path, changed):
 
 
 def _native_reference_fixture(root, label):
-    """Build a complete native post archive under one successful sibling run.
+    """Extend _reference_fixture with a native postprocessing archive.
+
+    The native postprocessing step compares the MCMC floor setting against
+    its own refined pair (native_reference and native_finer); its archive
+    and result record live beside the accuracy ones under different file
+    names (native_post_reference.npz, native_postprocessing.json) and a
+    different step name in the run summary. The fixture stores a complete,
+    checksummed archive under the prior run and marks the
+    w0wa_native_post step successful, so the reuse tests can exercise the
+    same provenance rules on this second archive family.
 
     Arguments:
-      root = Temporary owning project root.
-      label = Active w0wa probe label.
-    Returns: Current run, prior run, draws, trials, fingerprint, survey and source.
-    Side effects: Writes temporary native post records.
+      root = temporary owning project root.
+      label = active w0wa probe label.
+
+    Returns:
+      (current run, prior run, draws, trials, fingerprint, survey digest,
+      reference source digest).
+
+    Side effects: writes the synthetic native postprocessing records.
     """
     current, prior, draws, ladder, _, survey = _reference_fixture(
         root=root,
@@ -833,14 +1071,23 @@ def _native_reference_fixture(root, label):
     ],
 )
 def test_native_post_reuses_only_its_checked_archive(tmp_path, client, label):
-    """The four active clients find their exact native pair and source.
+    """Check the full reuse cycle for the native postprocessing archive.
+
+    choose_reference is called with the native family's archive, result
+    and step names and the reference source digest. The test walks the
+    whole cycle: the verified prior archive is found with its precision
+    digest; recompute=True bypasses it; store_reference then writes the
+    adopted pair under the current run, the prior payload is deleted, and
+    the resume must come from the current archive with identical vectors.
+    This proves the non-default file and step names are threaded through
+    every reuse check.
 
     Arguments:
-      tmp_path = Temporary project roots.
-      client = Owning survey project.
-      label = Its active w0wa probe.
-    Returns: None.
-    Side effects: Writes temporary run records.
+      tmp_path = temporary project roots.
+      client = owning survey project.
+      label = its active w0wa probe label.
+
+    Side effects: writes temporary run records.
     """
     current, prior, draws, trials, fingerprint, survey, source = (
         _native_reference_fixture(root=tmp_path / client, label=label)
@@ -922,13 +1169,21 @@ def test_native_post_reuses_only_its_checked_archive(tmp_path, client, label):
      "corrupt", "legacy_archive", "sample"],
 )
 def test_native_post_rejects_unverified_or_stale_sibling(tmp_path, changed):
-    """Every missing native provenance check causes a fresh computation.
+    """Check the recompute conditions of the native postprocessing archive.
+
+    The same rule as for the accuracy reference: a prior archive that is
+    out of date, incomplete or damaged must not be reused. Each parameter
+    value breaks one check of the native family: an unfinished step, a
+    changed reference source, a wrong or missing checksum, a changed
+    setting, a corrupt archive, an archive without its source field (the
+    older layout), and a changed draw. previous_reference must return
+    (None, None) in every case, so the pair is recomputed.
 
     Arguments:
-      tmp_path = Temporary project root.
-      changed = One invalidated native record field.
-    Returns: None.
-    Side effects: Modifies synthetic prior records.
+      tmp_path = temporary project root.
+      changed = the one record field invalidated in this run of the test.
+
+    Side effects: modifies synthetic prior records.
     """
     label = "w0wa_3x2pt"
     current, prior, draws, trials, fingerprint, survey, source = (
