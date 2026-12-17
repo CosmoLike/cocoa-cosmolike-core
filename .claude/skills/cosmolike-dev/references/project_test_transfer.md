@@ -86,8 +86,9 @@ The suite is a thin project layer over four shared core modules:
    donor choices, not defaults); scale-cut masks that exist for this
    survey; accuracy knobs kept unless the survey needs others. Every
    entry is a decision to flag to the human, not a rename.
-3. **Support files.** Copy `conftest.py`, `pytest.ini` and
-   `generate_frozen_reference.py`; in the generator adjust only the
+3. **Support files.** Copy `conftest.py`, `pytest.ini`,
+   `generate_frozen_reference.py` and, when the donor has it,
+   `check_frozen_inputs.py`; in the generator adjust only the
    vector roster, the mask-variant table and any extra step (the
    machinery is `u.freeze_main`).
 4. **Test modules.** Copy the donor's `data_vector/` and `covariance/`
