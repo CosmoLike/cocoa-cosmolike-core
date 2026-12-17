@@ -247,9 +247,9 @@ description: >-
     in prose at `chains/` (`chains/native_integration/`); commands keep
     the full path. It never explains those options or scripts, nor lists
     them in its file tables or rule 14's order: they stay for the
-    maintainer's agent. Whoever adds, changes or removes such an option
+    maintainer's agent. **Whoever adds, changes or removes such an option
     or script updates its documentation in the `MAINTAINERS.md` of that
-    part of Cocoa (for the test tools, `shared_test_units/MAINTAINERS.md`
+    part of Cocoa** (for the test tools, `shared_test_units/MAINTAINERS.md`
     of Cosmolike Core), which no README links. A reader copies a result
     from `chains/` into the repository.
 
