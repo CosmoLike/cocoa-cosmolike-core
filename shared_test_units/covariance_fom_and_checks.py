@@ -1182,6 +1182,31 @@ def measured_profiles(
         measured=diagnostic["results"][post_case]["actual_controls"],
     )
 
+    return endpoint_profiles(
+        start=start,
+        end=end,
+        pk_z_refinement=pk_z_refinement,
+        fourier=fourier,
+    )
+
+
+def endpoint_profiles(
+    start,  # ordinary numerical controls
+    end,  # postprocessing controls from the same physical model
+    pk_z_refinement,  # integer power grid multiplier at the midpoint
+    fourier=None,  # fixed Fourier integration limits, if applicable
+):
+    """Construct the common three numerical trials and two halo refinements.
+
+    Arguments:
+      start, end = numerical inputs for the two endpoint calculations.
+      pk_z_refinement = midpoint redshift grid multiplier.
+      fourier = optional fixed projection limits for a Fourier survey.
+    Returns: five trial dictionaries in display order.
+    Raises: ValueError for different controls at the two endpoints.
+    """
+    if set(start) != set(end):
+        raise ValueError("Provide the same numerical controls at both endpoints.")
     middle = {}
     for key in start:
         middle[key] = (start[key] + end[key]) / 2
@@ -1281,6 +1306,8 @@ def resolve(
     )
     if "pk_z_refinement" in profile:
         cosmology["pk_z_refinement"] = profile["pk_z_refinement"]
+    if "lAccuracyBoost" in profile:
+        cosmology["lAccuracyBoost"] = profile["lAccuracyBoost"]
     trial["cosmology"] = cosmology
     return trial
 
@@ -1353,8 +1380,10 @@ def check_camb(settings):
         "k_per_logint": cosmology["k_per_logint"],
         "kmax": cosmology["kmax"],
         "max_eta_k": 18000.0,
-        "halofit_version": "mead2020",
+        "halofit_version": cosmology["halofit_version"],
     }
+    if "lAccuracyBoost" in cosmology:
+        expected["lAccuracyBoost"] = cosmology["lAccuracyBoost"]
     for key, value in expected.items():
         if actual.get(key) != value:
             raise ValueError(f"CAMB {key} is {actual.get(key)}, expected {value}")
@@ -1920,6 +1949,9 @@ def _dataset_hashes(dataset):
         "nz_source_file",
     ):
         hashes[key] = _hash(Path(ini.relativeFileName(key)))
+    for key in ("nz_lens_modes_file", "nz_source_modes_file", "cluster_area_file"):
+        if ini.params.get(key):
+            hashes[key] = _hash(Path(ini.relativeFileName(key)))
     if "nz_cluster_file" in ini.params:
         # A joint mask can inherit its catalog and bin definitions through DEFAULT.
         hashes["nz_cluster_file"] = _hash(Path(ini.relativeFileName("nz_cluster_file")))
@@ -1992,7 +2024,12 @@ def _layout(
     measured = _rows(lenses=n_l, sources=n_s, ggl=included, space=space)
     if space == "real":
         count = int(like.ntheta)
-        sizes = ci.compute_data_vector_3x2pt_real_sizes()
+        if getattr(like, "has_clusters", False):
+            # A simulated optical subset can use the joint data vector
+            # and its precision. Reject any active cluster row below.
+            sizes = ci.compute_data_vector_cluster_sizes()
+        else:
+            sizes = ci.compute_data_vector_3x2pt_real_sizes()
         native_edges = np.geomspace(like.theta_min_arcmin, like.theta_max_arcmin, count + 1)
         edges = np.array(settings["theta_edges_arcmin"])
         np.testing.assert_allclose(native_edges[:len(edges)], edges, rtol=1.e-10, atol=0)
@@ -2018,7 +2055,10 @@ def _layout(
         lengths.append(int(np.isin(native[:, 0], signals).sum()) * count)
     if list(sizes[:3]) != lengths:
         raise ValueError(f"Likelihood block sizes {sizes} disagree with layout {lengths}")
-    mask = np.asarray(ci.get_mask())
+    if getattr(like, "has_clusters", False):
+        mask = np.asarray(ci.get_mask_cluster())
+    else:
+        mask = np.asarray(ci.get_mask())
     if (mask.ndim != 1 or len(mask) != sum(sizes) or not np.isin(mask, [0, 1]).all()
             or np.any(mask[sum(lengths):])):
         raise ValueError("The covariance lacks an active data-vector block")
@@ -2047,6 +2087,56 @@ def _layout(
         "size": int(len(measured) * bins),
         "space": space,
     }
+
+
+def _check_cluster_order(
+    table,  # covariance probe and field indices, before angular bin expansion
+    bins,  # angular bins per correlation
+    nlens,  # lens samples
+    nsource,  # source samples
+    ncluster,  # cluster redshift samples
+    nrichness,  # richness bins per cluster redshift
+    pairs,  # native ordered GS, CG and CS redshift pairs
+    sizes,  # lengths of the seven native blocks
+    starts,  # full-vector position of the first entry of each block
+):
+    """Check bin identities before interpreting the cluster mask by position.
+
+    Arguments: table and dimensions describe the covariance. Pairs, sizes
+      and starts come independently from the likelihood.
+    Returns: None when each retained index has the same meaning on both sides.
+    Raises: AssertionError for a mismatched order or block boundary.
+    """
+    ncount = ncluster * nrichness
+    source_start = nlens + ncount
+    rows = table["rows"]
+    # A galaxy and a cluster can both be the first leg of tangential shear.
+    # The second leg distinguishes cluster-galaxy from cluster-cluster rows.
+    gs = rows[(2 == rows[:, 0]) & (rows[:, 1] < nlens), 1:].copy()
+    gs[:, 1] -= source_start
+    cg = rows[(3 == rows[:, 0]) & (rows[:, 1] >= nlens) & (rows[:, 2] < nlens), 1:]
+    cs = rows[(2 == rows[:, 0]) & (rows[:, 1] >= nlens), 1:]
+    np.testing.assert_array_equal(pairs["gs"], gs, err_msg="Galaxy-source pair order")
+    for block, entries in (("cg", cg), ("cs", cs)):
+        # The native redshift order expands into consecutive richness bins.
+        expanded = np.repeat(pairs[block], nrichness, axis=0)
+        expanded[:, 0] = nlens + expanded[:, 0] * nrichness
+        expanded[:, 0] += np.tile(np.arange(nrichness), len(pairs[block]))
+        if "cs" == block:
+            expanded[:, 1] += source_start
+        np.testing.assert_array_equal(entries, expanded, err_msg=f"{block} pair order")
+
+    expected = np.array([
+        nsource * (nsource + 1) * bins,
+        len(gs) * bins,
+        nlens * bins,
+        len(cg) * bins,
+        ncount,
+        ncluster * nrichness * (nrichness + 1) // 2 * bins,
+        len(cs) * bins,
+    ])
+    np.testing.assert_array_equal(sizes, expected)
+    np.testing.assert_array_equal(starts, np.cumsum(np.r_[0, expected[:-1]]))
 
 
 def _cluster_layout(
@@ -2079,7 +2169,21 @@ def _cluster_layout(
     sizes = np.asarray(ci.compute_data_vector_cluster_sizes(), dtype=int)
     starts = np.asarray(ci.compute_data_vector_cluster_starts(), dtype=int)
     mask = np.asarray(ci.get_mask_cluster())
-    np.testing.assert_array_equal(starts, np.cumsum(np.r_[0, sizes[:-1]]))
+    _check_cluster_order(
+        table=table,
+        bins=bins,
+        nlens=len(settings["lens_density_arcmin2"]),
+        nsource=len(settings["source_density_arcmin2"]),
+        ncluster=len(settings["cluster_redshift_edges"]) - 1,
+        nrichness=len(settings["cluster_richness_edges"]) - 1,
+        pairs={
+            "gs": ci.get_gs_redshift_bins(),
+            "cg": ci.get_cg_redshift_bins(),
+            "cs": ci.get_cs_redshift_bins(),
+        },
+        sizes=sizes,
+        starts=starts,
+    )
     if not np.isin(mask, [0, 1]).all() or mask.size != sum(sizes):
         raise ValueError("Cluster mask and native blocks disagree")
     counts = np.arange(starts[4], starts[4] + sizes[4])
@@ -2207,8 +2311,14 @@ def _resolve(project):
         raise RuntimeError("Rebuild the project with covariance support before running these tests")
     source = project / source_name
     settings, options = load_run_configuration(filename=source, survey=module, joint=joint)
-    if settings["cosmology"]["mnu"] != 0 or settings["cosmology"]["halofit_version"] != "mead2020":
-        raise ValueError("Full covariance needs massless neutrinos and HMCode2020")
+    prescription = covariance.get("halofit_version", "mead2020")
+    cosmology = settings["cosmology"]
+    if 0 != cosmology["mnu"] or prescription != cosmology["halofit_version"]:
+        raise ValueError(
+            f"{source} has mnu={cosmology['mnu']} and "
+            f"halofit_version={cosmology['halofit_version']}. "
+            f"Use mnu=0 and {prescription} for this covariance."
+        )
     if (settings["accuracy_boost"], settings["integration_accuracy"]) != TRIALS["default"]:
         raise ValueError("The first trial must reproduce the production covariance defaults")
     if options["camb_path"] is not None:
@@ -2218,17 +2328,73 @@ def _resolve(project):
     return ci, module, settings, options
 
 
+def _survey_derivatives(
+    project,  # survey folder
+    recipe,  # experiment declared by the project
+):
+    """Use the complete sampling model of a named fixed-ΛCDM survey case.
+
+    Arguments:
+      project = project root containing the data-vector driver.
+      recipe = covariance declaration naming the survey and angular accuracy.
+    Returns: model inputs, sampled center and derivative step overrides.
+    Raises: ValueError for a change in the model, prior or sampled coordinates.
+    """
+    from .survey_driver import cases, configuration
+    from .survey_points_and_blocks import fisher_inputs
+
+    case = cases(project=project)[recipe["survey_case"]]
+    info = configuration(project=project, case=case)
+    model, center, cuts = fisher_inputs(info=info)
+    name, = model["likelihood"]
+    native = model["likelihood"][name]
+    params = model["params"]
+    if (cuts or len(center) != recipe["parameters"]
+            or -1.0 != params["w"].get("value") or 0.0 != params["wa"].get("value")
+            or 0.06 != params["mnu"].get("value")):
+        raise ValueError(
+            f"Check the {name} simulation. Expected {recipe['parameters']} "
+            "sampled parameters, fixed ΛCDM and mnu=0.06 eV without external cuts."
+        )
+    for key, value in recipe["mean_options"].items():
+        if value != native.get(key):
+            raise ValueError(
+                f"{name} uses {key}={native.get(key)!r}. "
+                f"Restore the simulation setting {value!r}."
+            )
+    # Resolve the descriptor's default before comparing native options with
+    # the requested ones. A null override tells the likelihood to do the same.
+    if "data_vector_file" in native and native["data_vector_file"] is None:
+        from getdist import IniFile
+
+        dataset = Path(native["path"]) / native["data_file"]
+        native["data_vector_file"] = IniFile(str(dataset)).relativeFileName("data_file")
+    # The likelihood can already use a stricter integration level than the
+    # Fisher ladder. Never lower any of the simulation's numerical controls.
+    native_high, camb_high = _highest_controls(project=project)
+    for key, value in native_high.items():
+        native[key] = max(value, abs(native[key]))
+    camb = model["theory"]["camb"]["extra_args"]
+    camb_high["lAccuracyBoost"] = recipe["angular_boost"]
+    for key, value in camb_high.items():
+        camb[key] = max(value, camb[key])
+    return model, center, {}
+
+
 def _derivative_inputs(project):
     """Return the Highest model, its sampled center and stencil steps.
 
-    Use the survey's data-vector test ladder. Keep both dark-energy
-    parameters free at the ΛCDM center. Abort on a changed physics
-    prescription or an active non-Limber early exit."""
+    Use the survey's data-vector test ladder at the ΛCDM center. A
+    declared fixed-ΛCDM simulation retains its fixed dark energy. The
+    other forecasts vary both dark-energy coordinates. Abort on a
+    changed physics prescription or an active non-Limber early exit."""
     # Matched derivatives must use the Fisher stencil and disable non-Limber early exits.
     declarations = load_survey_settings(project=project, required=("covariance",))
-    matched_derivatives = declarations["covariance"]["matched_derivatives"]
+    covariance = declarations["covariance"]
+    if "survey_case" in covariance:
+        return _survey_derivatives(project=project, recipe=covariance)
+    matched_derivatives = covariance["matched_derivatives"]
     if not matched_derivatives:
-
         return inputs(project)
     import mcmc_w0wa_fisher as matched
     from check_fom_convergence import JOINT_LADDER
@@ -2299,11 +2465,22 @@ def _derivatives(
         _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
         requested = model_input["theory"]["camb"]["extra_args"]
         actual = transfer.Params
-        if (actual.Accuracy.AccuracyBoost != requested["AccuracyBoost"]
-                or actual.Transfer.k_per_logint != requested["k_per_logint"]
-                or actual.Transfer.kmax < requested["kmax"]
-                or abs(actual.N_eff - 3.046) > 1.e-12
-                or actual.NonLinearModel.halofit_version != "mead2020"):
+        if "survey_case" in covariance:
+            from .survey_driver import _check_camb, cases
+
+            case = cases(project=project)[covariance["survey_case"]]
+            _check_camb(
+                params=actual,
+                like=like,
+                camb=requested,
+                name=covariance["survey_case"],
+                physics=case.camb_physics,
+            )
+        elif (actual.Accuracy.AccuracyBoost != requested["AccuracyBoost"]
+              or actual.Transfer.k_per_logint != requested["k_per_logint"]
+              or actual.Transfer.kmax < requested["kmax"]
+              or abs(actual.N_eff - 3.046) > 1.e-12
+              or actual.NonLinearModel.halofit_version != "mead2020"):
             raise ValueError("The derivative model did not apply its CAMB controls")
 
         # The active rows in the mask must coincide with the nonzero diagonal of the
@@ -2323,6 +2500,7 @@ def _derivatives(
             center=center,
             precision=precision,
             params=model.info()["params"],
+            parameters=list(center) if "survey_case" in covariance else None,
             output=directory,
             steps=steps,
             amplitude_bias_cuts=declared_amplitude_bias_cuts(model_input.get("prior")),
@@ -2418,6 +2596,11 @@ def _check_inputs(
         plan["profiles"] = profiles
         dataset = project.parents[1] / native["path"] / native["data_file"]
         plan["data_vector_inputs"] = _dataset_hashes(dataset)
+        # A simulated vector can select a different mask from the same
+        # descriptor. Hash the actual override, too, before saving the plan.
+        if native.get("mask_file"):
+            mask = project.parents[1] / native["mask_file"]
+            plan["data_vector_inputs"]["mask_override"] = _hash(mask)
     plan["model_sha256"] = _fingerprint(model)
     plan["covariance_sha256"] = _fingerprint(settings)
     plan["nz"] = {}
@@ -2436,14 +2619,18 @@ def _check_inputs(
     print(f"  {project.name}    {len(center)} derivatives at Highest {plan['highest']}")
     print(f"  Covariance inputs    {len(predictions)} checked, {len(predictions)} passed, 0 failed")
     if profiles is not None:
+        angular = "lAccuracyBoost" in predictions["mcmc"]["cosmology"]
+        column = "\tlAccuracyBoost" if angular else ""
         print("  Profile\tLimber\tHalo\tCore\tell_max\tNL last ell\tNL samples"
-              "\tCAMB boost\tk_per_logint\tkmax")
+              f"\tCAMB boost{column}\tk_per_logint\tkmax")
         for label, values in predictions.items():
             cosmology = values["cosmology"]
+            level = f"\t{cosmology['lAccuracyBoost']}" if angular else ""
             print(f"  {label}\t{values['limber_nquad']}\t{values['halo_mass_nquad']}"
                   f"\t{values['core_accuracyboost']}\t{values['ell_max']}"
                   f"\t{values['nonlimber_lmax']}\t{values['nonlimber_nchi']}"
-                  f"\t{cosmology['CAMBAccuracyBoost']}\t{cosmology['k_per_logint']}"
+                  f"\t{cosmology['CAMBAccuracyBoost']}{level}"
+                  f"\t{cosmology['k_per_logint']}"
                   f"\t{cosmology['kmax']}")
 
 
