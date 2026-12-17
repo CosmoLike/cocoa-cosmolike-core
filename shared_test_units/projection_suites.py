@@ -2372,8 +2372,8 @@ def nonlimber_tolerance_suite(
 
 # The cut grid of the w(theta) scale-cut checks, in h/Mpc at z = 0: the
 # grid of the example notebooks, (first, last, count) of log-spaced
-# values, then one cut far above every scale the angular bins resolve,
-# where the UV fraction must be small in every bin.
+# values, then a high cut. A survey resolving still smaller angles can
+# specify the bins this cut excludes and check a second, higher endpoint.
 W_GG_SCALE_CUT_KMAX_RANGE = (
     0.05,
     1.0,
@@ -2526,6 +2526,7 @@ def w_gg_scale_cut_suite(
     u,  # the project's cocoa_test_utils module
     name,  # the class name to build
     example="example2",  # the key of u.EXAMPLES the checks evaluate
+    excluded_at_high_k=(),  # zero-based (lens, angle) pairs at 20 h/Mpc
 ):
     """Build the class that checks the UV-fraction scale cut of w(theta).
 
@@ -2546,8 +2547,9 @@ def w_gg_scale_cut_suite(
          W_GG_SCALE_CUT_NONLIMBER_RTOL on the non-Limber engines;
       2. w_IR (keep_ir = 1) plus an independently computed w_UV
          (keep_ir = 0) equals w to W_GG_SCALE_CUT_PARTITION_RTOL;
-      4. at the largest cut, W_GG_SCALE_CUT_KMAX_HIGH (20 h/Mpc), the
-         UV fraction is below alpha in every bin;
+      4. at 20 h/Mpc the UV fractions and cut mask match the survey's
+         expected bins. If any are excluded, also check that all bins
+         pass at 1000 h/Mpc;
       5. theta_min does not increase as k_max increases, per lens bin,
          and every row of the mask is the enforced suffix: the kept
          bins of one cut are the largest angles, and each cut keeps
@@ -2569,6 +2571,8 @@ def w_gg_scale_cut_suite(
                 module-level name).
       example = the key of u.EXAMPLES the checks evaluate; its likelihood must compute
                 galaxy clustering in real space.
+      excluded_at_high_k = bins expected to reach or exceed alpha at
+                           W_GG_SCALE_CUT_KMAX_HIGH. By default all bins pass.
 
     Returns:
       a unittest.TestCase subclass named `name`.
@@ -2708,6 +2712,9 @@ def w_gg_scale_cut_suite(
 
             # 4. and 5., on the cut grid
             kmax = _w_gg_scale_cut_kmax()
+            high = len(kmax) - 1
+            if excluded_at_high_k:
+                kmax = np.append(kmax, 1000.0)
             start = time.perf_counter()
             cuts = ci.w_gg_scale_cuts_tomo(kmax=kmax,
                                            alpha=W_GG_SCALE_CUT_ALPHA)
@@ -2717,21 +2724,26 @@ def w_gg_scale_cut_suite(
                 f"{elapsed:.2f} s",
                 flush=True,
             )
-            uv = np.array(cuts["uv_fraction"])[:, :, -1]
-            print(
-                f"    {engine}, k_max = {W_GG_SCALE_CUT_KMAX_HIGH}: max UV "
-                f"fraction = {float(np.max(uv)):.3e}",
-                flush=True,
-            )
-            self.assertTrue(
-                np.all(uv < W_GG_SCALE_CUT_ALPHA),
-                f"{engine}, k_max = {W_GG_SCALE_CUT_KMAX_HIGH} h/Mpc: UV "
-                f"fraction up to {float(np.max(uv)):.3e}, not below "
-                f"alpha = {W_GG_SCALE_CUT_ALPHA}",
-            )
-
+            uv = np.array(cuts["uv_fraction"])
             theta_min = np.array(cuts["theta_min"])   # (nbin, nk)
             mask = np.array(cuts["mask"])             # (nbin, ntheta, nk)
+            self.assertTrue(np.all((0 <= uv) & (uv <= 1)), f"{engine}: invalid UV fraction")
+            # Check the fractions and mask independently. A broken mask
+            # that drops extra bins must not hide an incorrect UV fraction.
+            for index in range(high, len(kmax)):
+                fraction = uv[:, :, index]
+                expected = np.ones(fraction.shape, dtype=bool)
+                if index == high:
+                    for lens, angle in excluded_at_high_k:
+                        expected[lens, angle] = False
+                label = f"{engine}, k_max = {kmax[index]} h/Mpc"
+                np.testing.assert_array_equal(
+                    fraction < W_GG_SCALE_CUT_ALPHA, expected,
+                    err_msg=f"{label}: UV fraction crosses alpha in unexpected bins",
+                )
+                np.testing.assert_array_equal(mask[:, :, index], expected, err_msg=label)
+                print(f"    {label}: max UV fraction = {np.max(fraction):.3e}", flush=True)
+
             for s in range(theta_min.shape[0]):
                 print(
                     f"    {engine}, lens bin {s}: theta_min [arcmin] = "
