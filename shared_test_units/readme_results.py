@@ -687,6 +687,18 @@ def main(
     name = os.path.basename(os.path.normpath(run))
     output = args.output or os.path.join(project_dir, "chains", "readme_results", name)
     output = os.path.abspath(output)
+
+    # draw_figures removes an old image before calling its producer.
+    # Check the N-models destination before touching any previous results.
+    if not args.tables_only:
+        from .freeze import checked_chains_file
+
+        for figure in figures:
+            if "--plot-nmodels" in figure.command:
+                checked_chains_file(
+                    project=project_dir,
+                    filename=Path(output) / figure.path,
+                )
     os.makedirs(output, exist_ok=True)
 
     # Step 2: the figures, then the tables.

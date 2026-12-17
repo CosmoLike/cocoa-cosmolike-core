@@ -1499,10 +1499,11 @@ def plot_saved_nmodels(
     target = Path(output).absolute()
     if ".png" != target.suffix.lower():
         raise ValueError("Choose a PNG output path.")
-    tests = Path(u.TESTS_DIR)
-    broad_scores = Path(tests_path(u, u.EXAMPLES[example]["nmodels_broad_scores"]))
+    # Resolve the combined score file itself. A run can contain the
+    # 75-point result even if it has no separate broad-only score file.
+    broad_scores = Path(u.EXAMPLES[example]["nmodels_broad_scores"])
     stem = f"accuracy_nmodels75_{example}_seed{RANDOM_MODEL_SEED}"
-    scores_path = broad_scores.with_name(stem + ".txt")
+    scores_path = Path(tests_path(u, broad_scores.with_name(stem + ".txt")))
     scores = np.loadtxt(scores_path, ndmin=2)
 
     points = []
@@ -1512,10 +1513,10 @@ def plot_saved_nmodels(
         u.NMODELS_FOCUSED_POINT_TABLES[example],
     )
     for index, (filename, expected_hash) in enumerate(tables):
-        source = tests / filename
-        # Compare the full file for broad points. For focused points only
-        # the parameter names, values and seed define the sample.
-        if 0 == index:
+        source = Path(tests_path(u, filename))
+        # Broad tables and the original joint 95% samples pin every byte.
+        # Stratified samples pin the names, coordinates and seed.
+        if 0 == index or getattr(u, "NMODELS_ARCHIVED_FOCUSED", False):
             observed = u.sha256_of(source)
         else:
             observed = focused_table_digest(source)

@@ -2086,6 +2086,71 @@ def test_freeze_preserves_ia_and_theory_settings(
         assert target.read_bytes() == before
 
 
+def test_frozen_input_commands_keep_outputs_inside_chains(tmp_path):
+    """An input check may write a report, but never into a saved input."""
+    from shared_test_units.freeze import check_frozen_inputs_main, plot_nmodels_accuracy_main
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    saved = tests / "frozen.txt"
+    saved.write_text("original")
+    project = SimpleNamespace(
+        TESTS_DIR=str(tests), BASELINE_YAMLS=(), NMODELS_FOCUSED_POINT_TABLES={"sample": ()},
+    )
+    chains = tmp_path / "chains"
+    report = chains / "checks" / "report.tsv"
+    args = ["--check-baseline-yamls", "--report-output"]
+    assert 0 == check_frozen_inputs_main(u=project, argv=args + [str(report)])
+    assert report.read_text().startswith("example\tblock\tkey")
+
+    # A link inside chains can still point back to a protected file.
+    (chains / "outside").symlink_to(tests, target_is_directory=True)
+    linked = chains / "linked.tsv"
+    linked.hardlink_to(saved)
+    for path in (saved, chains / ".." / "tests" / saved.name,
+                 chains / "outside" / saved.name, linked):
+        with pytest.raises(SystemExit) as refused:
+            check_frozen_inputs_main(u=project, argv=args + [str(path)])
+        assert 2 == refused.value.code
+        assert "original" == saved.read_text()
+
+    # The plot command must reject the path before reading any scores.
+    with pytest.raises(SystemExit) as refused:
+        plot_nmodels_accuracy_main(
+            u=project,
+            argv=["--plot-nmodels", "sample", "--output", str(tests / "figure.png")],
+        )
+    assert 2 == refused.value.code
+    assert not (tests / "figure.png").exists()
+
+
+def test_generator_refuses_moved_options_before_any_write(tmp_path):
+    """Even a mixed command must stop before entering a maintainer mode."""
+    program = """
+from shared_test_units.freeze import freeze_main
+from types import SimpleNamespace
+project = SimpleNamespace(TESTS_DIR="tests", BASELINE_YAMLS=(), NMODELS_FOCUSED_POINT_TABLES={})
+raise SystemExit(freeze_main(u=project, script_file="generator.py", usage="", vectors={}))
+"""
+    # Use a disposable survey so a regression cannot reach real references.
+    core = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(core)
+    for option, script in (
+        ("--plot-nmodels=sample", "plot_nmodels_accuracy.py"),
+        ("--replay-focused-draws", "check_frozen_inputs.py"),
+        ("--check-baseline-yamls", "check_frozen_inputs.py"),
+        ("--report-baseline-yamls", "check_frozen_inputs.py"),
+    ):
+        result = run_worker(
+            args=[sys.executable, "-c", program, "--overwrite", option],
+            cwd=tmp_path, env=env, text=True, capture_output=True,
+        )
+        assert 2 == result.returncode
+        assert script in result.stderr and 1 == len(result.stderr.splitlines())
+    assert not (tmp_path / "tests").exists()
+
+
 def test_overwrite_rejects_missing_camb_pins_before_removing_data(tmp_path):
     """Check that --overwrite validates pins before deleting anything.
 

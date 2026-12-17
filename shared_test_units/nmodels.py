@@ -1286,6 +1286,10 @@ def nmodels_focused_points(
 ):
     """Read the complete Fisher-region draws for this example.
 
+    The original Fourier samples use one joint 95% region. Replay those
+    with their own selection rule and whole-file checksum. A failed check
+    never changes which sampling rule the project requests.
+
     The table (written by write_nmodels_focused_table) pins the
     draw metric, raw conditional Fisher precision, the original broad reference and the
     50 published scores. The reader checks the actual resolved prior,
@@ -1313,6 +1317,20 @@ def nmodels_focused_points(
         draw_focused_rows,
         focused_table_digest,
     )
+
+    if getattr(u, "NMODELS_ARCHIVED_FOCUSED", False):
+        from .fourier_scans import archived_focused_points
+
+        info, center = nmodels_current_info(u=u, example=example)
+        points, _ = archived_focused_points(
+            u=u,
+            example=example,
+            info=info,
+            center=center,
+            replay=True,
+        )
+        # Every coordinate varies in a focused sample.
+        return points, [False] * len(points)
 
     filename, digest = u.NMODELS_FOCUSED_POINT_TABLES[example]
     table = tests_path(u, filename)

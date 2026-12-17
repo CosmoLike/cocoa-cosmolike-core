@@ -1483,6 +1483,41 @@ def test_correlated_columns_produce_a_symmetric_marginal_plane():
 
 
 
+def test_joint_95_replay_checks_seed_coordinates_and_indices():
+    """A saved row must match the proposal that produced it, even inside the prior."""
+    from cobaya.parameterization import Parameterization
+    from cobaya.prior import Prior
+    from shared_test_units.fourier_scans import _replay_focused_archive
+
+    # Unit precision in one dimension makes each offset equal to the normal
+    # variate itself. This checks the draw independently of a matrix solver.
+    parameters = Parameterization(info_params={"x": {"prior": {"min": -5, "max": 5}}})
+    prior = Prior(parameterization=parameters)
+    samples = np.random.default_rng(137).standard_normal((3, 1))
+    bank = {
+        "names": np.array(["x"]),
+        "values": samples,
+        "seed": 137,
+        "center": np.zeros(1),
+        "fisher_precision": np.eye(1),
+        "proposal_indices": np.arange(3),
+        "probability": 0.95,
+    }
+
+    def replay():
+        """Read the same saved inputs after each single-field change."""
+        _replay_focused_archive(bank=bank, prior=prior, center={"x": 0.}, amplitude_limit=None)
+
+    replay()
+    bank["values"] = samples + 0.001
+    with pytest.raises(AssertionError):
+        replay()
+    bank["values"] = samples
+    bank["proposal_indices"] = np.array([0, 2, 3])
+    with pytest.raises(ValueError, match="proposal"):
+        replay()
+
+
 def test_cap_ladder_and_engine_settings():
     # The final 5000 cap is a reference beyond the scanned 800..4800 ladder.
     assert CAPS == (800, 1200, 1600, 2000, 2400, 2800,

@@ -1,8 +1,11 @@
-"""The shared freeze generator behind each project's maintainer tool.
+"""Check frozen inputs, redraw the accuracy figure or regenerate test references.
 
 How to read this module
 -----------------------
-Start at freeze_main for the permitted update modes. Then follow
+Use check_frozen_inputs_main for a baseline comparison or a replay of
+saved draws. plot_nmodels_accuracy_main draws the stored scores. Both
+commands restrict their output to the survey's chains folder.
+For a deliberate reference update, start at freeze_main. Then follow
 freeze_example to see how a resolved model and one sampled point become a
 frozen configuration, and compute_references for the stored chi2 values.
 Read generate_datavector and descriptor rewriting when changing survey
@@ -18,7 +21,7 @@ same in every project, so it lives here; the project's thin script
 keeps only its data (which vectors to generate, which mask variants
 to retype, any extra steps) and calls freeze_main with them.
 
-freeze_main keeps the command-line surface the projects always had
+freeze_main handles the maintainer operations
 (--overwrite for the full freeze, --tatt-masks / --baryons and any
 project extra flags for the incremental modes, and the internal
 worker flags the tool spawns for itself), and it refuses to run
@@ -39,6 +42,7 @@ import os
 import shutil
 import sys
 import time
+from pathlib import Path
 
 from .worker_process import run_worker
 from .baseline_yamls import tests_path
@@ -745,8 +749,6 @@ def configure_nmodels_threads(
     """
     # BLAS must load with one thread before restoring the requested native OpenMP team.
     from importlib import import_module
-    from pathlib import Path
-
     interface_dir = Path(u.TESTS_DIR).parent / "interface"
     module = u._H.interface_module
     if allow_missing and not (interface_dir / f"{module}.so").is_file():
@@ -1114,6 +1116,173 @@ def _run_worker(
         raise RuntimeError(f"{what} failed")
 
 
+def checked_chains_file(
+    project,  # project root directory
+    filename,  # output path as supplied on the command line
+):
+    """Return an absolute destination inside this survey's chains folder.
+
+    Resolve links and .. before creating a directory. A report writer opens
+    the file for writing, so an existing link to a frozen input could otherwise
+    change that input even if the name starts with chains/.
+
+    Raises:
+      ValueError if the destination escapes the project, names a directory
+      or shares its contents with another filename.
+    """
+    chains = Path(project).resolve() / "chains"
+    target = Path(filename).resolve()
+    if chains not in target.parents:
+        raise ValueError(f"Choose an output file inside {chains}. Got {filename}.")
+    if target.exists() and (not target.is_file() or 1 != target.stat().st_nlink):
+        raise ValueError(f"Choose a regular file with no other hard links. Got {target}.")
+    return target
+
+
+def check_frozen_inputs_main(
+    u,  # the survey's cocoa_test_utils module
+    argv=None,  # command-line options, or None to read sys.argv
+):
+    """Check the baseline settings or reproduce the saved focused points.
+
+    A baseline check prints any differences between the working examples
+    and the fixed test inputs. The optional report is the only file written.
+    A replay compares the saved coordinates with the original random draw
+    without running a likelihood. Return the check's exit status.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Verify survey inputs without regenerating the reference data.",
+        allow_abbrev=False,
+    )
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument(
+        "--replay-focused-draws",
+        choices=tuple(u.NMODELS_FOCUSED_POINT_TABLES),
+        help="reproduce the focused points from their Fisher matrix and seed",
+    )
+    if hasattr(u, "BASELINE_YAMLS"):
+        modes.add_argument(
+            "--check-baseline-yamls",
+            action="store_true",
+            help="check required settings and report differences",
+        )
+        modes.add_argument(
+            "--report-baseline-yamls",
+            action="store_true",
+            help="report differences without checking required settings",
+        )
+        parser.add_argument(
+            "--report-output",
+            metavar="FILE",
+            help="also write the baseline report under this project's chains/",
+        )
+    args = parser.parse_args(argv)
+
+    if args.replay_focused_draws is not None:
+        if getattr(args, "report_output", None) is not None:
+            parser.error("--report-output is only for a baseline report")
+        from .nmodels import nmodels_focused_points
+
+        example = args.replay_focused_draws
+        points, _ = nmodels_focused_points(u=u, example=example)
+        print(f"Reproduced {len(points)} complete {example} Fisher-region draws.")
+        return 0
+
+    # Pass only the two read-only options to the existing baseline checker.
+    # Its separate writing mode is never reachable from this command.
+    from .baseline_yamls import baseline_main
+
+    options = ["--check-baseline-yamls"]
+    if args.report_baseline_yamls:
+        options = ["--report-baseline-yamls"]
+    if args.report_output is not None:
+        try:
+            target = checked_chains_file(
+                project=Path(u.TESTS_DIR).parent,
+                filename=args.report_output,
+            )
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except (ValueError, OSError, RuntimeError) as error:
+            parser.error(str(error))
+        options.extend(["--report-output", str(target)])
+    return baseline_main(u=u, argv=options)
+
+
+def plot_nmodels_accuracy_main(
+    u,  # the survey's cocoa_test_utils module
+    argv=None,  # command-line options, or None to read sys.argv
+):
+    """Redraw the comparison of 50 broad and 25 focused predictions.
+
+    Read saved points and scores, check their alignment and write one
+    PNG under the project's chains directory. Return zero on success.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Redraw the N-random-models accuracy figure from saved scores.",
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--plot-nmodels",
+        required=True,
+        choices=tuple(u.NMODELS_FOCUSED_POINT_TABLES),
+        help="example with saved broad and Fisher-region points",
+    )
+    parser.add_argument(
+        "--output",
+        required=True,
+        metavar="FILE.png",
+        help="destination PNG under this project's chains/",
+    )
+    args = parser.parse_args(argv)
+    if ".png" != Path(args.output).suffix.lower():
+        parser.error("--output needs a PNG filename")
+    try:
+        output = checked_chains_file(
+            project=Path(u.TESTS_DIR).parent,
+            filename=args.output,
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+    except (ValueError, OSError, RuntimeError) as error:
+        parser.error(str(error))
+
+    # Load Matplotlib only for an actual redraw. Neither checking inputs
+    # nor printing command help needs a plotting backend.
+    from .figures import plot_saved_nmodels
+
+    plot_saved_nmodels(u=u, example=args.plot_nmodels, output=output)
+    return 0
+
+
+def _moved_option(
+    u,  # survey declarations determine which reader is available
+    argv,  # command-line words after the script name
+):
+    """Return a single migration message before any writing mode can run."""
+    for argument in argv:
+        # Accept both spellings of a value, e.g. --plot-nmodels=example2
+        # and --plot-nmodels example2, when identifying the old command.
+        flag = argument.partition("=")[0]
+        if flag in ("--check-baseline-yamls", "--report-baseline-yamls", "--report-output"):
+            supported = hasattr(u, "BASELINE_YAMLS")
+            script = "tests/check_frozen_inputs.py"
+        elif flag in ("--replay-focused-draws", "--plot-nmodels"):
+            supported = hasattr(u, "NMODELS_FOCUSED_POINT_TABLES")
+            script = "tests/check_frozen_inputs.py"
+            if "--plot-nmodels" == flag:
+                script = "tests/data_vector/plot_nmodels_accuracy.py"
+        else:
+            continue
+        project = Path(u.TESTS_DIR).resolve().parent.name
+        if not supported:
+            return f"{project} has no {flag} mode. See the project's data-vector guide."
+        return f"{flag} moved to projects/{project}/{script}. Use the same option there."
+    return None
+
+
 def freeze_main(
     u,  # the project's cocoa_test_utils module
     script_file,  # the thin script's own path (__file__ there)
@@ -1124,11 +1293,14 @@ def freeze_main(
     baryons=True,  # baryonic-feedback choices for the checks
     extra_steps=(),  # additional parameter steps included in the saved reference
     chi2_format=".6f",  # the reference chi2 print format (see compute_references)
+    draw_nmodels_points=None,  # optional project generator for the broad table
 ):
     """Run the mode the command-line flags select; return the exit code.
 
-    Standalone --plot-nmodels EXAMPLE --output FILE.png redraws the saved
-    broad and focused predictions. The remaining flags are checked in order:
+    The maintainer command handles these modes in order:
+      --write-baseline-yamls, --draw-nmodels-points EXAMPLE
+          create the baseline copies or draw the broad table when the
+          survey supplies the corresponding writer.
       --freeze-one X --stamp T, --vector-one D, --baryon-one L, and
       any extra step's worker flag
           worker modes: one model-building step each, then exit;
@@ -1160,9 +1332,6 @@ def freeze_main(
           Fisher summary (NMODELS_FOCUSED_FISHER) and pin its digest for
           NMODELS_FOCUSED_POINT_TABLES (in the project's pin file when it
           has one, else printed); no model runs;
-      --replay-focused-draws example
-          reproduce the saved coordinates from the conditional precision and seed,
-          and check the 13 inner and 12 shell rows.
       --replace-nmodels-rows example
           replace the rows of the broad N-models input table
           (NMODELS_POINT_TABLES) whose CAMB sigma8 lies outside
@@ -1202,7 +1371,8 @@ def freeze_main(
       u             = the project's cocoa_test_utils module.
       script_file   = the thin script's own path (__file__ there); the workers
                       re-run it.
-      usage         = the thin script's docstring, printed on refusal.
+      usage         = the thin script's docstring, printed for --help or on refusal.
+      draw_nmodels_points = optional function that writes one named sample.
 
       vectors       = {dataset: (example, tatt)}: the data vectors --overwrite
                       regenerates.
@@ -1221,32 +1391,24 @@ def freeze_main(
     Returns:
       0 on success, 1 on refusal.
     """
-    if "--plot-nmodels" in sys.argv:
-        import argparse
-
-        from .figures import plot_saved_nmodels
-
-        parser = argparse.ArgumentParser(
-            description="Redraw the combined N-models figure from saved results.",
-        )
-        parser.add_argument(
-            "--plot-nmodels",
-            required=True,
-            choices=getattr(u, "NMODELS_FOCUSED_POINT_TABLES", {}),
-            metavar="EXAMPLE",
-            help="example with saved broad and Fisher-region points",
-        )
-        parser.add_argument(
-            "--output",
-            required=True,
-            help="destination PNG",
-        )
-        if "-h" in sys.argv or "--help" in sys.argv:
-            parser.print_help()
-            return 0
-        args = parser.parse_args()
-        plot_saved_nmodels(u=u, example=args.plot_nmodels, output=args.output)
+    # Catch moved options before any writer, even if the command also
+    # contains --overwrite or a project-specific generation flag.
+    argv = sys.argv[1:]
+    moved = _moved_option(u=u, argv=argv)
+    if moved:
+        print(moved, file=sys.stderr)
+        return 2
+    if "--help" in argv or "-h" in argv:
+        print(usage)
         return 0
+    if "--write-baseline-yamls" in argv and hasattr(u, "BASELINE_YAMLS"):
+        from .baseline_yamls import baseline_main
+
+        return baseline_main(u=u, argv=argv)
+    if draw_nmodels_points is not None and "--draw-nmodels-points" in argv:
+        if 2 != len(argv) or "--draw-nmodels-points" != argv[0]:
+            raise ValueError("Usage: --draw-nmodels-points EXAMPLE")
+        return draw_nmodels_points(argv[1])
 
     script_file = os.path.abspath(script_file)
 
@@ -1386,16 +1548,6 @@ def freeze_main(
                 raise ValueError("--output requires a file path")
             output = sys.argv[output_position + 1]
         write_nmodels_gaussian_rows(u=u, example=example, output=output)
-        return 0
-    if "--replay-focused-draws" in sys.argv:
-        from .suites import nmodels_focused_points
-
-        position = sys.argv.index("--replay-focused-draws")
-        if position + 1 == len(sys.argv):
-            raise ValueError("--replay-focused-draws requires an example name")
-        example = sys.argv[position + 1]
-        points, _ = nmodels_focused_points(u=u, example=example)
-        print(f"Reproduced {len(points)} complete {example} Fisher-region draws.")
         return 0
     if "--nmodels-focused" in sys.argv:
         u.require_cocoa_environment()

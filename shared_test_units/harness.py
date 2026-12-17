@@ -1148,19 +1148,13 @@ class CocoaTestHarness:
         # directory pytest is launched from.
         self.worker_file = os.path.abspath(worker_file)
         self.tests_dir = os.path.dirname(self.worker_file)
-        # the frozen state of a test run is its copy in RUN/tests/ (it
-        # writes the N-models vectors there, never into tests/); otherwise
-        # the committed one (baseline_yamls.test_output)
-        from .baseline_yamls import test_output
+        # Reading the test settings must not create a run directory.
+        # Writers create their own output folders when they save a result.
+        from .baseline_yamls import run_tests_dir
 
-        self.frozen_dir = test_output(
-            tests_dir=self.tests_dir,
-            relative="frozen",
-        )
-        self.manifest_file = test_output(
-            tests_dir=self.tests_dir,
-            relative="manifest_sha256.json",
-        )
+        inputs = run_tests_dir() or self.tests_dir
+        self.frozen_dir = os.path.join(inputs, "frozen")
+        self.manifest_file = os.path.join(inputs, "manifest_sha256.json")
         self.reference_file = os.path.join(self.frozen_dir,
                                            "reference_chi2.json")
         self.interface_module = interface_module

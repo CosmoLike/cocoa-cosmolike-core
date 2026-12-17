@@ -73,11 +73,63 @@ SCORE_NAMES = ("full", "gg", "gs", "cross")
 DISTANCE_LIMIT = 0.2
 
 
+def _replay_focused_archive(
+    bank,  # saved joint 95% draws and proposal indices
+    prior,  # resolved Cobaya prior, including joint cuts
+    center,  # parameter name to fiducial value
+    amplitude_limit,  # optional upper bound on relative clustering amplitude
+):
+    """Reproduce the accepted proposals of a single-region Fisher draw.
+
+    Each stored index counts all attempts, including rejected ones. Verify
+    both the accepted indices and the coordinates. Different BLAS builds
+    can round the triangular solve differently, so the caller always uses
+    the published coordinates to evaluate the model.
+    """
+    from scipy.linalg import solve_triangular
+    from .common import largest_amplitude_ratio
+
+    names = bank["names"].tolist()
+    order = [names.index(name) for name in prior.params]
+    values = bank["values"]
+    accepted = bank["proposal_indices"]
+    rng = np.random.default_rng(int(bank["seed"]))
+    origin = bank["center"]
+    precision = bank["fisher_precision"]
+    cutoff = chi2.ppf(float(bank["probability"]), len(names))
+
+    # If F = L Lᵀ, the offsets solving Lᵀ dx = z for standard Gaussian z
+    # have covariance F⁻¹. Draw all cosmology and nuisance parameters jointly.
+    lower = np.linalg.cholesky(precision)
+    count = 0
+    for index in range(int(accepted[-1]) + 1):
+        normal = rng.standard_normal(len(names))
+        offset = solve_triangular(lower.T, normal, lower=False)
+        row = origin + offset
+        if offset @ precision @ offset > cutoff:
+            continue
+        if not np.isfinite(prior.logps(x=row[order])).all():
+            continue
+        if amplitude_limit is not None:
+            point = dict(zip(names, row, strict=True))
+            if largest_amplitude_ratio(point, center) > amplitude_limit:
+                continue
+
+        # Missing an earlier acceptance would shift all subsequent rows.
+        if count >= len(accepted) or index != accepted[count]:
+            raise ValueError(f"Unexpected accepted Fisher proposal {index} at row {count}.")
+        np.testing.assert_allclose(row, values[count], rtol=1.e-13, atol=1.e-14)
+        count += 1
+    if count != len(values):
+        raise ValueError(f"Reproduced {count} of {len(values)} saved Fisher draws.")
+
+
 def archived_focused_points(
     u,  # project test harness and archived table pin
     example,  # matched 3x2pt example key
     info,  # resolved Cobaya input
     center,  # sampled fiducial coordinates
+    replay=False,  # also reproduce accepted proposals from the saved seed
 ):
     """Read the archived focused bank with its original byte-level pin.
 
@@ -118,7 +170,8 @@ def archived_focused_points(
         np.testing.assert_array_equal(fiducial, [center[name] for name in names])
         if not np.isfinite(values).all() or not np.all(np.ptp(values, axis=0) > 0.):
             raise ValueError(f"{table} has invalid or fixed focused coordinates.")
-        if not np.all(np.diff(row_ids) > 0.) or int(bank["seed"]) != 137:
+        if (row_ids.shape != (len(values),) or row_ids[0] < 0
+                or not np.all(np.diff(row_ids) > 0.) or int(bank["seed"]) != 137):
             raise ValueError(f"{table} has invalid proposal order or seed.")
         if float(bank["probability"]) != 0.95:
             raise ValueError(f"{table} must describe the saved joint 95% region.")
@@ -133,6 +186,14 @@ def archived_focused_points(
         np.testing.assert_allclose(radii, bank["mahalanobis2"], rtol=1.e-10)
         if not np.all((radii >= 0.) & (radii <= chi2.ppf(.95, len(names)))):
             raise ValueError(f"{table} has a row outside its joint 95% region.")
+
+        if replay:
+            _replay_focused_archive(
+                bank=bank,
+                prior=prior,
+                center=center,
+                amplitude_limit=getattr(u, "NMODELS_AMPLITUDE_CUT", None),
+            )
 
     # Keep row order unchanged when rebuilding sampled parameter dictionaries.
     points = []
