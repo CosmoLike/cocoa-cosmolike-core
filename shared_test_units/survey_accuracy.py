@@ -139,6 +139,8 @@ def configuration(
         for key, value in origin["TATT_POINT"].items():
             parameter = resolved["params"][key]
             if isinstance(parameter, dict) and "prior" in parameter:
+                # Move the Fisher and draw center without fixing a sampled parameter.
+                resolved["sampler"]["evaluate"]["override"][key] = float(value)
                 continue
             resolved["params"][key] = {"value": float(value)}
     if case.probe == "combo_2x2pt":
