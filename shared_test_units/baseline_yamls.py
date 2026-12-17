@@ -1,5 +1,14 @@
 """Write once, check and compare the baseline yamls of a project's tests.
 
+How to read this module
+-----------------------
+Start with build_baseline to see which explicit settings a test pins.
+Then read check_baseline_yamls and identity_problems for the refusal when
+an example or likelihood default drifts. write_baseline_yamls is a
+maintainer-only creation path; skip path formatting and report printers
+on a first reading. A resolved setting is the example after Cobaya has
+filled its class defaults; a digest fingerprints the resulting bytes.
+
 What a baseline yaml is. The example yamls at a project's root and in its
 sampler folders (EXAMPLE_EVALUATE1.yaml, mcmc/EXAMPLE_MCMC3.yaml, ...)
 belong to the user, who may edit them. The tests must not change when a
@@ -458,6 +467,9 @@ def build_baseline(
     example = yaml_load_file(path)
     if not isinstance(example.get("likelihood"), dict):
         raise ValueError(f"{path} has no likelihood block")
+
+    # deepcopy gives the baseline its own nested settings. Pinning a likelihood must
+    # leave the example available for the comparison below.
     baseline = {}
     for key in example:
         if "likelihood" != key:
@@ -473,6 +485,9 @@ def build_baseline(
             if pinned is None:
                 block[name] = copy.deepcopy(options)
                 continue
+
+            # update replaces matching defaults with the values explicitly given in
+            # the example.
             pinned.update(copy.deepcopy(options))
             block[name] = pinned
         baseline[key] = block
@@ -500,6 +515,9 @@ def _ordered_equal(
     """
     if type(first) is not type(second):
         return False
+
+    # list(mapping) gives the keys in insertion order. Plain dictionary equality would
+    # miss a reordered parameter list.
     if isinstance(first, dict):
         if list(first) != list(second):
             return False
@@ -646,6 +664,9 @@ def write_baseline_yamls(
             print(f"REFUSED {target} exists: the baseline yamls change only by "
                   "reviewed developer edits", flush=True)
         return 1
+
+    # Stage the files together. If even one copy changes the resolved model, none of
+    # the copies should become the new baseline.
     planned = []
     problems = []
     for relative in u.BASELINE_YAMLS:
@@ -663,6 +684,9 @@ def write_baseline_yamls(
         with open(temporary, "w") as handle:
             handle.write(text)
         planned.append((temporary, target))
+
+        # Read the YAML back to catch changes in type or ordering introduced by
+        # serialization.
         loaded = yaml_load_file(temporary)
         found = identity_problems(
             project_dir=project_dir,
@@ -677,6 +701,8 @@ def write_baseline_yamls(
         for line in problems:
             print("NOT IDENTICAL " + line, flush=True)
         return 1
+
+    # Each pair in planned names the temporary file first and the final path second.
     for temporary, target in planned:
         os.replace(temporary, target)
         print(f"written {target}", flush=True)
@@ -726,6 +752,9 @@ def check_baseline_yamls(
             problems.append(f"{relative}: baseline YAML contains {kind}, expected a "
                             "mapping; correct its contents")
             continue
+
+        # A likelihood may still load if a key is missing. Its value would then follow
+        # future changes to the class defaults.
         for name in loaded.get("likelihood") or {}:
             declared = _class_options(
                 project_dir=project_dir,
@@ -738,6 +767,8 @@ def check_baseline_yamls(
                 if key not in block:
                     reasons.append(f"Missing explicit likelihood setting: {key} "
                                    f"({name}); add it to the baseline YAML")
+
+        # CAMB has its own defaults, outside the likelihood block.
         theory = loaded.get("theory") or {}
         if "camb" in theory:
             arguments = (theory["camb"] or {}).get("extra_args") or {}
@@ -785,6 +816,9 @@ def _setting_differences(
             (example.get("likelihood") or {}).get(name) or {},
             (baseline.get("likelihood") or {}).get(name) or {},
         ))
+
+    # Check theory settings separately. A change to CAMB can shift the prediction even
+    # with identical likelihood options.
     theories = list(example.get("theory") or {})
     for name in baseline.get("theory") or {}:
         if name not in theories:
@@ -796,6 +830,9 @@ def _setting_differences(
                       first.pop("extra_args", None) or {},
                       second.pop("extra_args", None) or {}))
         pairs.append((f"theory {name}", first, second))
+
+    # The missing marker distinguishes an unset key from an explicit value such as
+    # zero.
     differences = []
     for label, first, second in pairs:
         keys = list(first)
@@ -852,6 +889,8 @@ def report_differences(
             print(f"baseline report: {relative} skipped (invalid YAML: {detail})",
                   flush=True)
             continue
+
+        # Resolve defaults on both sides before comparing the numerical choices.
         example = _resolved(info=example_info)
         baseline = _resolved(info=baseline_info)
         differences = _setting_differences(
@@ -868,6 +907,8 @@ def report_differences(
             print(f"baseline report: {relative}: {label}: {key}: "
                   f"example {one!r}, baseline {two!r}", flush=True)
             rows.append(f"{relative}\t{label}\t{key}\t{one!r}\t{two!r}")
+
+    # The tab-separated file is optional. The terminal still reports the count.
     if output is not None:
         with open(output, "w") as handle:
             handle.write("example\tblock\tkey\texample value\tbaseline value\n")
@@ -955,6 +996,9 @@ def baseline_main(
     parser.add_argument("--report-output", default=None,
                         help="tab-separated table of the differences")
     args = parser.parse_args(argv)
+
+    # Writing is a separate mode because it creates the files the other two modes
+    # inspect.
     if args.write_baseline_yamls:
         if args.report_output is not None:
             parser.error("--report-output belongs to the check and the report")
@@ -970,6 +1014,8 @@ def baseline_main(
             print("FAIL  " + line, flush=True)
         if problems:
             status = 1
+
+    # Keep the differences visible even when a failed check sets the exit status.
     report_differences(
         u=u,
         output=args.report_output,

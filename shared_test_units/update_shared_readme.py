@@ -2,7 +2,7 @@
 
 The shared test units README (README.md in this folder) gives the
 settings of the quadratic-bias study and of the endpoint test in tables
-that readme_tables_check_grids.py writes from the constants of the
+that readme_tables_dv.py writes from the constants of the
 shared code, so they need no test run and no model. This driver writes
 every such table into OUTPUT/README_results.md under its marker key.
 With --install it also replaces, in README.md, the table that follows
@@ -11,6 +11,12 @@ each marker line
     <!-- results: KEY -->
 
 with install_tables of readme_results.py, as the project drivers do.
+
+How to read this file
+---------------------
+Start with main for the table list and output path, then follow
+readme_tables_dv for the study constants and readme_results for
+marker replacement. The table values need no model run.
 
 Run from the Cocoa/ folder with start_cocoa.sh sourced:
 
@@ -27,7 +33,7 @@ import sys
 if "__main__" == __name__:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from shared_test_units import readme_tables_check_grids as check_grids
+from shared_test_units import readme_tables_dv as nonlimber
 from shared_test_units.readme_results import install_tables
 
 README = os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md")
@@ -35,11 +41,11 @@ README = os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md")
 # Every generated table of README.md, in README order: (marker key,
 # function that returns the table text).
 TABLES = (
-    ("bias_study_fisher", check_grids.table_study_fisher),
-    ("bias_study_comparison", check_grids.table_study_comparison),
-    ("bias_study_radial", check_grids.table_study_radial),
-    ("endpoint_fixed", check_grids.table_endpoint_fixed),
-    ("endpoint_sequence", check_grids.table_endpoint_sequence),
+    ("bias_study_fisher", nonlimber.table_study_fisher),
+    ("bias_study_comparison", nonlimber.table_study_comparison),
+    ("bias_study_radial", nonlimber.table_study_radial),
+    ("endpoint_fixed", nonlimber.table_endpoint_fixed),
+    ("endpoint_sequence", nonlimber.table_endpoint_sequence),
 )
 
 

@@ -1,5 +1,14 @@
 """The shared figures of the data-vector checks.
 
+How to read this module
+-----------------------
+Start with photoz_convention_figures for the four n(z) conventions on one
+survey vector. Then read plot_saved_nmodels and plot_native_integration
+for the saved accuracy points and numerical-setting choices. The remaining
+plot_* entry points draw other independent checks from saved records;
+skip pair-label parsing unless a panel is mislabeled. A plotted fractional
+change is (changed - default)/default, not a covariance-weighted score.
+
 The figures cover photo-z conventions, numerical accuracy, native integration
 and cosmic-shear responses to different matter-power scales. The nonlinear
 comparison plots the distances of two HMCode2020 variants from EE2.
@@ -45,22 +54,23 @@ OMP_NUM_THREADS line, and the N-random-models check imports it inside
 its test method, after the models are evaluated.
 """
 
+from .plot_style import close_created_figures, use_agg, configure_plotting, set_figure_style
+
+use_agg()
+import matplotlib.pyplot as plt
 import os
 import shutil
 import tempfile
 from hashlib import sha256
-
 from .baseline_yamls import tests_path
-
-# "Agg" is matplotlib's file-only backend: figures are written to PNG
-# files without opening a window, so the scripts also run on a machine
-# without a display. It must be chosen before pyplot is imported.
 import matplotlib
-from .plot_style import set_figure_style, use_agg
-
-use_agg()
-import matplotlib.pyplot as plt
 import numpy as np
+from pathlib import Path
+import json
+from matplotlib.colors import LogNorm
+from matplotlib.lines import Line2D
+from scipy.stats import chi2
+
 
 # (report tag, photoz_interpolation_type, photoz_zmid_convention); the
 # first entry is the default every other setting is compared with
@@ -359,6 +369,9 @@ def _datavectors(
             interp,
             zmid,
         ) in SETTINGS:
+
+            # Each convention starts from the same frozen cosmology. Only the
+            # interpretation of the redshift table changes.
             print(f"building model ({example}, NLA, {tag}) ...",
                   flush=True)
             info = u.load_frozen_info(example, tatt=False)
@@ -378,6 +391,9 @@ def _datavectors(
                 u.evaluate_chi2(model, point)
                 out[tag] = u._load_datavector(path)
                 current_precision = np.asarray(ci.get_inv_cov_masked(), dtype=float)
+
+            # Keep a copy of the first masked precision matrix. Later model
+            # initializations can replace the native array.
             if precision is None:
                 precision = current_precision.copy()
             elif not np.array_equal(precision, current_precision):
@@ -459,7 +475,10 @@ def _draw_photoz_grid(curves, path, title, grid, x, x_label, y_label,
     npair = (first[0] if real else first).shape[0]
     while ntomo * (ntomo + 1) // 2 < npair:
         ntomo += 1
-    pairs = [(i, j) for i in range(ntomo) for j in range(i, ntomo)]
+    pairs = []
+    for first_bin in range(ntomo):
+        for second_bin in range(first_bin, ntomo):
+            pairs.append((first_bin, second_bin))
     fig, axes = plt.subplots(
         nrows=nrows, ncols=ncols, figsize=(20, height),
         sharex=True, sharey=True,
@@ -629,8 +648,10 @@ def photoz_convention_figures(
         # the area-weighted centers of the log-spaced bins,
         # (2/3)(t_max^3 - t_min^3)/(t_max^2 - t_min^2) per bin, the
         # convention of cosmolike's angular bins
-        x = (2.0 / 3.0) * (edges[1:]**3 - edges[:-1]**3) \
-                        / (edges[1:]**2 - edges[:-1]**2)
+        x = (
+            (2.0 / 3.0) * (edges[1:]**3 - edges[:-1]**3)
+            / (edges[1:]**2 - edges[:-1]**2)
+        )
     else:
         # geometric band centers
         x = np.sqrt(edges[1:] * edges[:-1])
@@ -701,6 +722,12 @@ def photoz_convention_figures(
         mask_sha256=mask_digest,
     )
 
+    if interp_ylim is None:
+        interpolation_limits = None
+    elif isinstance(interp_ylim, (tuple, list)):
+        interpolation_limits = tuple(value / 100.0 for value in interp_ylim)
+    else:
+        interpolation_limits = interp_ylim / 100.0
     _plot(
         {"sample-point redshifts": frac("Z_MID")},
         os.path.join(out_dir, f"photoz_zmid_{suffix}.png"),
@@ -726,9 +753,7 @@ def photoz_convention_figures(
         real,
         panel_fontsize,
         scale=100.0,
-        ylim=(None if interp_ylim is None else
-              tuple(value / 100.0 for value in interp_ylim)
-              if isinstance(interp_ylim, (tuple, list)) else interp_ylim / 100.0),
+        ylim=interpolation_limits,
         label_y=0.04 if isinstance(interp_ylim, (tuple, list)) else 0.12,
     )
 
@@ -865,11 +890,16 @@ def summary_ellipses(
             full_covariance = np.asarray(summary["bounded_covariance"])
         else:
             full_covariance = np.linalg.inv(np.asarray(summary["precision"]))
+
+    # Index by parameter name because the order can differ between surveys.
     if any(name not in names for name in pair):
         return None
     indices = [names.index(name) for name in pair]
     covariance = full_covariance[np.ix_(indices, indices)]
     center = full_center[indices]
+
+    # The Cholesky factor maps the unit circle onto the covariance ellipse. The radius
+    # for each contour uses two degrees of freedom.
     root = np.linalg.cholesky(covariance)
     angle = np.linspace(0.0, 2.0*np.pi, 257)
     circle = np.vstack([np.cos(angle), np.sin(angle)])
@@ -1147,6 +1177,9 @@ def random_models_triangle(
             edge,
             kind_label,
         ) in kinds:
+
+            # Use the same indices for position and colour. The marker identifies the
+            # kind of draw, while colour gives its error.
             mappable = ax.scatter(
                 x_values[indices],
                 y_values[indices],
@@ -1172,6 +1205,9 @@ def random_models_triangle(
         )
         ax.set_yscale("log")
         ax.set_ylim(delta_low, delta_high)
+
+        # The horizontal line is the same acceptance threshold used to classify the
+        # points.
         ax.axhline(
             limit,
             color="0.5",
@@ -1750,8 +1786,13 @@ def plot_native_integration(
             setting_label,
             fontsize=20 if n_settings > 4 else 24,
         )
-        axes[1].tick_params(axis="x", labelsize=12 if n_settings > 4 else
-                            (15 if n_candidates > 9 else 22))
+        if n_settings > 4:
+            tick_size = 12
+        elif n_candidates > 9:
+            tick_size = 15
+        else:
+            tick_size = 22
+        axes[1].tick_params(axis="x", labelsize=tick_size)
         for ax in axes:
             ax.tick_params(axis="y", labelsize=19)
             ax.set_xlim(-0.6, n_candidates - 0.4)
@@ -1803,6 +1844,9 @@ def save_shear_responses(
     from .projection_suites import _interface
 
     ci = _interface(u)
+
+    # Insert the marked k values into the sample itself so plot markers use measured
+    # responses.
     source_pair = (0, 1)
     first, second = source_pair
     test_k = np.array([0.05, 0.2, 1.0])
@@ -1825,6 +1869,9 @@ def save_shear_responses(
         )
         if threads != int(os.environ["OMP_NUM_THREADS"]) or blas != {1}:
             raise RuntimeError("Unexpected thread allocation for the response calculation.")
+
+        # Evaluate both projections in this model state. The last two array indices
+        # select the same tomographic pair in each projection.
         c_ee, _ = ci.dlnC_ss_dlnk_tomo_limber(k=k, l=ell)
         r_ee, _ = ci.rf_C_ss_tomo_limber(k=k, l=ell)
         xi = ci.dlnxi_dlnk_pm_tomo_limber(k=k)
@@ -1861,6 +1908,9 @@ def plot_shear_responses(path):
             k = saved["k"]
             ell = saved["ell"]
             theta = saved["theta_arcmin"]
+
+            # Transpose the saved arrays so each row is a curve in k. For real space,
+            # keep the angular bins for each sign together.
             c_ee = saved["c_ee"].T
             r_ee = saved["r_ee"].T
             xi = saved["xi"].transpose(0, 2, 1).reshape(-1, len(k))
@@ -1875,9 +1925,13 @@ def plot_shear_responses(path):
         markers = ("o", "s", "^", "D")
         titles = (r"Angular power spectrum $C_\ell^{EE}$", r"Shear correlations $\xi_\pm$")
         harmonic_labels = [rf"$\ell={v:.0f}$" for v in ell]
-        real_labels = [
-            rf"$\xi_{{{sign}}}$, {v:.1f}′" for sign in ("+", "-") for v in theta
-        ]
+        real_labels = []
+        for sign in ("+", "-"):
+            for angle in theta:
+                real_labels.append(rf"$\xi_{{{sign}}}$, {angle:.1f}′")
+
+        # The two columns have different numbers of curves. Normalize only the local
+        # response by its own peak.
         for column, local, cumulative, labels in (
             (0, c_ee, r_ee, harmonic_labels),
             (1, xi, r_xi, real_labels),
@@ -1904,6 +1958,9 @@ def plot_shear_responses(path):
                         label=label,
                     )
             axes[1, column].set_xscale("log")
+
+            # The upper and lower panels use the same curve labels, so one legend
+            # serves each column.
             axes[0, column].legend(
                 title=titles[column],
                 loc="lower center",
@@ -1948,6 +2005,8 @@ def shear_response_main(
     if args.samples < 3:
         parser.error("--samples must be at least 3.")
     destination.parent.mkdir(parents=True, exist_ok=True)
+
+    # Redrawing reads the adjacent .npz file and needs no new model evaluation.
     if args.plot:
         save_shear_responses(
             u=u,
@@ -2235,3 +2294,493 @@ def plot_fourier_scale_cuts(directory):
         fig.savefig(prefix.with_suffix(".png"), dpi=180)
         plt.close(fig)
     return prefix.with_suffix(".png")
+
+
+# Plot the two compiled n(z) reconstructions and their bin-probability changes.
+#
+# One two-panel figure uses saved reader samples and integrated bin areas.
+# No new spline fit or cosmology calculation is performed here.
+
+@close_created_figures
+def plot_nz_reconstruction(report_file, arrays_file, output_directory):
+    """Save one two-panel figure as nz_reconstruction.png.
+
+    Arguments:
+      report_file: JSON measurement record from the project's comparison.
+      arrays_file: NPZ probability audit, including dense compiled-reader
+        samples around the illustrated interior histogram transition.
+      output_directory: folder receiving the PNG.
+
+    The left panel overlays both curves on the same input histogram. The
+    right panel compares probability redistribution for every source/lens
+    distribution. Total-area errors are tabulated in the project README.
+    """
+    report = json.loads(Path(report_file).read_text())
+    output = Path(output_directory)
+    originals = []
+    akimas = {}
+    for row in report["probability_audit"]["rows"]:
+        identity = (row["sample"], row["tomographic_bin"])
+        if row["arm"] == "original":
+            originals.append(row)
+        else:
+            akimas[identity] = row
+
+    # Illustrate the distribution with the largest original redistribution;
+    # within it, show the largest interior density jump, not an outer cutoff.
+    if not originals:
+        raise ValueError(
+            f"{report_file}: probability audit has no original rows; "
+            "expected at least one. Regenerate the comparison record."
+        )
+    selected = originals[0]
+    for row in originals[1:]:
+        if row["bin_redistribution_pct"] > selected["bin_redistribution_pct"]:
+            selected = row
+    for row in originals:
+        identity = (row["sample"], row["tomographic_bin"])
+        if identity not in akimas:
+            raise ValueError(
+                f"{report_file}: no Akima audit row for {identity}; expected "
+                "one for every original row. Regenerate the comparison."
+            )
+    sample = selected["sample"]
+    tomo = selected["tomographic_bin"] - 1
+    colours = ("#bd5124", "#168568")
+    names = ("Original midpoint cubic", "Fixed 3× histogram + Akima")
+    fig, axes = plt.subplots(nrows=1, ncols=2, figsize=(13, 4.8))
+    with np.load(file=arrays_file) as data:
+        edges = data[sample + "_original_edges"]
+        targets = data[sample + "_original_target"]
+        if targets.ndim != 2 or tomo < 0 or tomo >= targets.shape[0]:
+            raise ValueError(
+                f"{arrays_file}: {sample} requested bin {tomo + 1} from "
+                f"target shape {targets.shape}; expected a 2D array with "
+                "that bin. Regenerate the probability audit."
+            )
+        probabilities = targets[tomo]
+        if probabilities.size < 2 or edges.size != probabilities.size + 1:
+            raise ValueError(
+                f"{arrays_file}: {sample} bin {tomo + 1} has "
+                f"{probabilities.size} probabilities and {edges.size} edges; "
+                "expected at least two cells and one more edge than cells. "
+                "Regenerate the probability audit."
+            )
+        if not np.isfinite(probabilities).all() or np.any(probabilities < 0):
+            raise ValueError(
+                f"{arrays_file}: {sample} bin {tomo + 1} has invalid cell "
+                "probabilities; expected finite nonnegative masses. "
+                "Regenerate the probability audit."
+            )
+        if not np.isfinite(edges).all() or not np.all(np.diff(edges) > 0):
+            raise ValueError(
+                f"{arrays_file}: {sample} bin {tomo + 1} has invalid edges; "
+                "expected finite, increasing edges. Regenerate the audit."
+            )
+        heights = probabilities / np.diff(edges)
+        centres = .5 * (edges[:-1] + edges[1:])
+        cell = int(np.argmax(np.abs(np.diff(heights)))) + 1
+        left = max(0, cell - 2)
+        right = min(probabilities.size, cell + 3)
+        ax = axes[0]
+        ax.stairs(values=heights, edges=edges, fill=True, color="0.6", alpha=.25,
+                  label="Normalized input histogram")
+        ax.stairs(values=heights, edges=edges, color="0.45", linewidth=.8)
+        zoom_values = [heights[left:right]]
+        for column, arm in enumerate(("original", "akima")):
+            prefix = sample + "_" + arm
+            z = data[prefix + "_zoom_z"]
+            density = data[prefix + "_zoom_density"]
+            ax.plot(z, density, color=colours[column], linewidth=2, label=names[column])
+            zoom_values.append(density)
+        ax.scatter(centres[left:right], heights[left:right], s=32,
+                   facecolor="none", edgecolor="black", zorder=4)
+        values = np.concatenate(zoom_values)
+        lower = np.min(values)
+        upper = np.max(values)
+        margin = .08 * max(upper - lower, .01 * np.max(heights))
+        ax.set_ylim(lower - margin, upper + margin)
+        ax.set_xlim(edges[left], edges[right])
+        ax.set_xlabel("Redshift z")
+        ax.set_ylabel("Density n(z)")
+        ax.set_title(f"Same histogram · {sample} bin {tomo + 1}")
+        ax.legend(fontsize=9)
+        ax.grid(alpha=.15)
+
+    labels = []
+    original_values = []
+    akima_values = []
+    for row in originals:
+        identity = (row["sample"], row["tomographic_bin"])
+        labels.append(row["sample"][0].upper() + str(row["tomographic_bin"]))
+        original_values.append(row["bin_redistribution_pct"])
+        akima_values.append(akimas[identity]["bin_redistribution_pct"])
+    x = np.arange(len(labels))
+    axes[1].bar(x - .19, original_values, width=.38, color=colours[0], label=names[0])
+    axes[1].bar(x + .19, akima_values, width=.38, color=colours[1], label=names[1])
+    axes[1].set_title("Probability redistributed among original cells")
+    axes[1].set_ylabel("% of total probability")
+    axes[1].set_xticks(x, labels, rotation=60, fontsize=8)
+    axes[1].set_xlabel("Tomographic distribution: S = source, L = lens")
+    axes[1].legend(fontsize=9)
+    axes[1].grid(axis="y", alpha=.15)
+    fig.suptitle(report["project"] + " · two interpretations of n(z)", fontsize=15)
+    fig.text(.5, .025, "Compiled readers; zero shift, unit stretch. Hollow circles: original centres.\n"
+             "Redistribution = 50 Σ|q/Σq − p|; p: input masses, q: reconstructed cell areas.",
+             ha="center", fontsize=9)
+    fig.tight_layout(rect=(0, .09, 1, .93))
+    output.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output / "nz_reconstruction.png", dpi=180)
+    plt.close(fig)
+
+
+# Plot one survey's saved accuracy scores and joint parameter points.
+#
+# The prediction distance is the covariance-weighted squared difference
+# between an ordinary or refined prediction and a stable reference, denoted
+# Delta chi-squared. A Fisher contour is the local Gaussian approximation to
+# the joint parameter region near a fiducial point. Each row shows one
+# accuracy setting against matter density, the full parameter plane, and a
+# zoom around the saved Fisher contours. The file is rerunnable from a probe's
+# points.json and results.json alone, without a likelihood or model call.
+
+def _ellipse(
+    center,  # two fiducial parameter values
+    covariance,  # two by two marginal Fisher covariance
+    probability,  # enclosed Gaussian probability
+):
+    """Build a two-coordinate Fisher probability contour.
+
+    A circle with chi-squared radius for two dimensions becomes an ellipse
+    after multiplication by the covariance's Cholesky factor.
+
+    Arguments:
+      center      = two fiducial coordinates (Omega_m, 10^9 A_s).
+      covariance  = positive definite 2 by 2 marginal covariance.
+      probability = enclosed Gaussian probability between zero and one.
+
+    Returns:
+      257 by 2 float64 array in the plotted parameter units.
+
+    Raises:
+      LinAlgError for a nonpositive covariance.
+    Side effects: none.
+    """
+    root = np.linalg.cholesky(covariance)
+    angle = np.linspace(0.0, 2.0 * np.pi, 257)
+    unit_circle = np.array([np.cos(angle), np.sin(angle)])
+    radius = np.sqrt(chi2.ppf(probability, df=2))
+    return (center[:, None] + radius * root @ unit_circle).T
+
+
+def _read(folder):
+    """Validate the saved points and scores before creating any figure.
+
+    The first 25 scores belong to focused Fisher points and the next 25
+    to broad prior points. No score is silently omitted or rearranged.
+
+    Arguments:
+      folder = pathlib.Path to one probe's saved output directory.
+
+    Returns:
+      (points, results, coordinates, scores, ellipse_center,
+      ellipse_covariance, stages), with coordinates 50 by 2, three
+      nonnegative score arrays of length 50, and a 2 by 2 covariance.
+
+    Raises:
+      ValueError for a missing field, wrong shape or nonfinite number.
+    Side effects: reads two JSON files; writes nothing.
+    """
+    points = json.loads((folder / "points.json").read_text())
+    results = json.loads((folder / "results.json").read_text())
+    from .survey_points_and_blocks import include_post
+
+    include_post(folder=folder, result=results)
+    focused = points.get("focused")
+    broad = points.get("broad")
+    if not isinstance(focused, list) or not isinstance(broad, list):
+        raise ValueError(f"{folder}: points need focused and broad lists.")
+    if len(focused) != 25 or len(broad) != 25:
+        raise ValueError(
+            f"{folder}: points have {len(focused)} focused and {len(broad)} "
+            "broad rows; each set needs 25."
+        )
+
+    # The score arrays follow the saved point order. Joining the two lists preserves
+    # the focused rows first.
+    coordinates = []
+    for point in focused + broad:
+        if "omegam" not in point or "As_1e9" not in point:
+            raise ValueError(
+                f"{folder}: each point needs omegam and As_1e9 for the "
+                "accuracy plane."
+            )
+        coordinates.append([point["omegam"], point["As_1e9"]])
+    coordinates = np.asarray(coordinates, dtype=np.float64)
+    if coordinates.shape != (50, 2) or not np.isfinite(coordinates).all():
+        raise ValueError(f"{folder}: plotted point coordinates must be finite 50 by 2.")
+
+    # The Fisher matrix includes nuisance parameters. Find the two plotted coordinates
+    # by name in that larger space.
+    names = points.get("names", [])
+    if "omegam" not in names or "As_1e9" not in names:
+        raise ValueError(
+            f"{folder}: the Fisher proposal needs omegam and As_1e9 "
+            "for this plot."
+        )
+    center = np.asarray(points.get("center"), dtype=np.float64)
+    covariance = np.asarray(points.get("covariance"), dtype=np.float64)
+    dimension = len(names)
+    if center.shape != (dimension,) or covariance.shape != (dimension, dimension):
+        raise ValueError(
+            f"{folder}: Fisher center/covariance shapes {center.shape}, "
+            f"{covariance.shape} need ({dimension},), ({dimension}, {dimension})."
+        )
+    if not np.isfinite(center).all() or not np.isfinite(covariance).all():
+        raise ValueError(f"{folder}: Fisher center and covariance must be finite.")
+
+    # np.ix_ selects every row-column combination. Paired indexing alone would drop
+    # the cross-covariance.
+    columns = [names.index("omegam"), names.index("As_1e9")]
+    ellipse_center = center[columns]
+    ellipse_covariance = covariance[np.ix_(columns, columns)]
+    if not np.allclose(ellipse_covariance, ellipse_covariance.T):
+        raise ValueError(f"{folder}: Fisher plane covariance must be symmetric.")
+    try:
+        np.linalg.cholesky(ellipse_covariance)
+    except np.linalg.LinAlgError as error:
+        raise ValueError(
+            f"{folder}: Fisher plane covariance must be positive definite."
+        ) from error
+
+    # A stage name such as MCMC identifies a selected setting. Use the saved key to
+    # retrieve the actual distances.
+    table = results.get("scores")
+    if not isinstance(table, dict):
+        raise ValueError(f"{folder}: results.scores must map settings to 50 scores.")
+    selected = results.get("selected")
+    postprocessing = results.get("postprocessing")
+    stages = (
+        ("Initial", "ordinary"),
+        ("Selected", selected),
+        ("Postprocessing", postprocessing),
+    )
+    scores = []
+    for stage, key in stages:
+        if key not in table:
+            raise ValueError(
+                f"{folder}: {stage.lower()} score key {key!r} is absent from "
+                "results.scores."
+            )
+        values = np.asarray(table[key], dtype=np.float64)
+        if values.shape != (50,) or not np.isfinite(values).all() or np.any(values < 0):
+            raise ValueError(
+                f"{folder}: {stage.lower()} scores need 50 finite nonnegative "
+                "values, focused first."
+            )
+        scores.append(values)
+    if not isinstance(results.get("label"), str):
+        raise ValueError(f"{folder}: results.label must name the configuration.")
+
+    # The caption distinguishes a proposal used for drawing points from a forecast of
+    # this likelihood.
+    source = points.get("source")
+    if not isinstance(source, dict) or not isinstance(source.get("proposal_only"), bool):
+        raise ValueError(f"{folder}: points.source needs its proposal_only flag.")
+    return (
+        points, results, coordinates, scores,
+        ellipse_center, ellipse_covariance, stages,
+    )
+
+
+def _legend_clear(
+    figure,  # rendered Matplotlib figure
+    legend,  # shared legend above the grid
+    axes,  # three by three array of data axes
+):
+    """Refuse a shared legend that overlaps any data panel.
+
+    The figure legend is placed above the grid; checking its rendered box
+    against each axis catches a layout change that would put it on data.
+
+    Arguments:
+      figure = rendered Matplotlib figure.
+      legend = figure's shared legend.
+      axes   = 3 by 3 array of plot axes.
+
+    Returns:
+      None.
+
+    Raises:
+      ValueError if the legend overlaps a data axis.
+    Side effects: renders figure geometry only.
+    """
+    figure.canvas.draw()
+    renderer = figure.canvas.get_renderer()
+    legend_box = legend.get_window_extent(renderer)
+    for axis in axes.flat:
+        if legend_box.overlaps(axis.get_window_extent(renderer)):
+            raise ValueError("Shared accuracy legend overlaps a data panel.")
+
+
+def plot_accuracy(folder):
+    """Write a survey's three-stage numerical accuracy figure.
+
+    Each stage shows 25 focused and 25 broad scores against Omega_m,
+    then both sets in the full (Omega_m, 10^9 A_s) plane and in a Fisher
+    zoom. Color encodes Delta chi-squared on the shared LSST scale, while
+    marker shape identifies the sample. Gray ellipses show the local
+    Fisher 68% and 95% regions. An approximate source is named as a
+    proposal in the title, never as a model-specific forecast.
+
+    Arguments:
+      folder = pathlib.Path to one probe's output folder, containing
+               points.json from survey_accuracy.sample and results.json.
+
+    Returns:
+      (PNG path, PDF path), both inside folder.
+
+    Raises:
+      ValueError when saved inputs or figure placement are invalid.
+    Side effects: writes accuracy.png and accuracy.pdf inside folder.
+    """
+    configure_plotting()
+    folder = Path(folder)
+    (
+        points,
+        results,
+        coordinates,
+        scores,
+        ellipse_center,
+        ellipse_covariance,
+        stages,
+    ) = _read(folder)
+    contours = (
+        _ellipse(ellipse_center, ellipse_covariance, 0.68),
+        _ellipse(ellipse_center, ellipse_covariance, 0.95),
+    )
+
+    # The logarithmic axis needs a positive floor for exact matches. Leave the saved
+    # scores unchanged.
+    norm = LogNorm(*DELTA_CHI2_COLOR_RANGE)
+    all_scores = np.concatenate(scores)
+    positive = all_scores[all_scores > 0]
+    if positive.size:
+        floor = max(float(positive.min()) / 3.0, 1.e-12)
+    else:
+        floor = 1.e-12
+    ceiling = 3.0 * max(0.2, float(all_scores.max()))
+    focused = coordinates[:25]
+    broad = coordinates[25:]
+
+    figure, axes = plt.subplots(
+        nrows=3,
+        ncols=3,
+        figsize=(15.5, 10.5),
+        squeeze=False,
+    )
+    figure.subplots_adjust(
+        left=0.08, right=0.91, bottom=0.09, top=0.84,
+        hspace=0.32, wspace=0.28,
+    )
+
+    # A row of panels follows one setting. Reuse the point order in the distance plot
+    # and both parameter planes.
+    for row, (stage, key) in enumerate(stages):
+        values = scores[row]
+        focused_scores = values[:25]
+        broad_scores = values[25:]
+        score_axis, full_axis, zoom_axis = axes[row]
+        for point_values, point_scores, marker in (
+            (broad, broad_scores, "o"),
+            (focused, focused_scores, "^"),
+        ):
+            plotted_scores = np.maximum(point_scores, floor)
+            score_axis.scatter(
+                point_values[:, 0], plotted_scores,
+                c=point_scores, cmap="viridis", norm=norm,
+                marker=marker, s=43, edgecolors="0.2", linewidths=0.45,
+            )
+            for axis in (full_axis, zoom_axis):
+                colored = axis.scatter(
+                    point_values[:, 0], point_values[:, 1],
+                    c=point_scores, cmap="viridis", norm=norm,
+                    marker=marker, s=43, edgecolors="0.2", linewidths=0.45,
+                )
+        score_axis.axhline(0.2, color="0.3", linestyle="--", linewidth=1.3)
+
+        # Give all settings the same distance range so tightening the settings cannot
+        # rescale away an outlier.
+        score_axis.set_yscale("log")
+        score_axis.set_ylim(floor, ceiling)
+        score_axis.set_ylabel(r"$\Delta\chi^2$", fontsize=18)
+        display = key.replace("_", " ")
+        score_axis.set_title(f"{stage} · {display}", fontsize=17, loc="left")
+        for axis in (full_axis, zoom_axis):
+            for contour, style in zip(contours, ("-", "--"), strict=True):
+                axis.plot(
+                    contour[:, 0], contour[:, 1],
+                    color="0.25", linewidth=1.8, linestyle=style,
+                )
+            axis.set_ylabel(r"$10^9 A_s$", fontsize=18)
+
+        # The zoom must contain both the three-sigma range and every focused point.
+        x_spread = max(
+            3.0 * np.sqrt(ellipse_covariance[0, 0]),
+            1.1 * np.max(abs(focused[:, 0] - ellipse_center[0])),
+        )
+        y_spread = max(
+            3.0 * np.sqrt(ellipse_covariance[1, 1]),
+            1.1 * np.max(abs(focused[:, 1] - ellipse_center[1])),
+        )
+        zoom_axis.set_xlim(ellipse_center[0] - x_spread,
+                           ellipse_center[0] + x_spread)
+        zoom_axis.set_ylim(ellipse_center[1] - y_spread,
+                           ellipse_center[1] + y_spread)
+        full_axis.margins(0.07)
+        if row == 0:
+            full_axis.set_title("Full prior region", fontsize=17)
+            zoom_axis.set_title("Fisher region (zoom)", fontsize=17)
+        for axis in axes[row]:
+            axis.tick_params(axis="both", labelsize=13)
+            axis.grid(alpha=0.18)
+        if row == 2:
+            for axis in axes[row]:
+                axis.set_xlabel(r"$\Omega_m$", fontsize=18)
+
+    # All panels use one colour normalization, so the same colour represents the same
+    # error at every setting.
+    colorbar = figure.colorbar(
+        colored, ax=axes[:, 1:].ravel().tolist(),
+        location="right", fraction=0.025, pad=0.02, extend="both",
+    )
+    colorbar.set_label(r"$\Delta\chi^2$", fontsize=16)
+    colorbar.ax.tick_params(labelsize=12)
+
+    handles = [
+        Line2D([], [], color="0.35", marker="^", linestyle="none",
+               markersize=9, label="Focused draws"),
+        Line2D([], [], color="0.35", marker="o", linestyle="none",
+               markersize=9, label="Broad draws"),
+        Line2D([], [], color="0.25", linewidth=1.8, linestyle="-",
+               label="Fisher 68%"),
+        Line2D([], [], color="0.25", linewidth=1.8, linestyle="--",
+               label="Fisher 95%"),
+    ]
+    legend = figure.legend(
+        handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.92),
+        ncol=4, frameon=False, fontsize=14,
+    )
+    title = results["label"]
+    if points["source"]["proposal_only"]:
+        title += " — approximate Fisher proposal"
+    figure.suptitle(title, fontsize=19, y=0.99)
+    try:
+        _legend_clear(figure, legend, axes)
+        png = folder / "accuracy.png"
+        pdf = folder / "accuracy.pdf"
+        figure.savefig(png, dpi=180)
+        figure.savefig(pdf)
+    finally:
+        plt.close(figure)
+    return png, pdf

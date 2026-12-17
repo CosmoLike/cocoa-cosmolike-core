@@ -68,7 +68,7 @@ published analysis or justify changing the physical approximations.
 ## Shared variance is a separate decision
 
 Optional copied fit and halo-variance inputs are described in
-[the variance validation record](../../shared_test_units/tests/threepcf_variance_check/VALIDATION.md).
+[the variance validation record](../../shared_test_units/tests/native_checks/threepcf_variance_check/VALIDATION.md).
 They allow a consumer to reuse shared core work while retaining immutable
 ownership and explicit stale-state refusals. They have not replaced the
 local variance or its scalar normalization in the project provider.
@@ -76,7 +76,7 @@ local variance or its scalar normalization in the project provider.
 A fixed NLA mean with factorized input power and the shared fit snapshot
 gave a squared displacement of 2.39e-4 from the original mean. That single
 point is not a derivative or Fisher acceptance test. The separate
-[FFTLog endpoint correction](../../shared_test_units/tests/threepcf_variance_check/FFTLOG_TAILS.md)
+[FFTLog endpoint correction](../../shared_test_units/tests/native_checks/threepcf_variance_check/FFTLOG_TAILS.md)
 addresses the earlier unbroken-power-law error with analytic and derivative
 checks. Those component checks do not replace the forecast comparison.
 

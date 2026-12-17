@@ -1,5 +1,10 @@
 """Compare FKEM and SVD using independently varying quadratic galaxy biases.
 
+FKEM integrates the low-multipole radial projection directly. SVD represents
+that projection using a finite-rank approximation. The comparison changes
+the projection method at the same cosmology and galaxy-bias values, then
+measures each theory-vector difference with one survey precision matrix.
+
 A project binds its resolved likelihood, sampled bias coordinates and
 native vector layout. The steps, fisher, points and contours stages validate
 local derivatives, form the full Fisher matrix and prepare 25 broad and 25
@@ -26,6 +31,17 @@ refreshes the 25 + 25 points and the comparison without a copy step:
       published receipt equals today's, else "bias receipt: repeat" with
       the parts that differ (a test driver reruns the study only then).
 """
+
+# How to read this module
+# -----------------------
+# Start at BiasStudy.main to choose a study stage. For the numerical question,
+# read prediction and compare_stage: FKEM and its lower-rank SVD substitute
+# must receive the same cosmology and galaxy bias before their vector
+# difference is scored with the same inverse covariance. Then read
+# point_stage and fisher_stage for the focused and broad point construction.
+# Skip receipt and plot helpers on a first pass; they check reproducibility
+# and display the already computed comparison.
+
 import argparse
 import ast
 from dataclasses import dataclass, replace
@@ -136,7 +152,14 @@ def quadratic_bias_center(linear):
 
 
 def _bounded_bias_source_sha256():
-    """Hash the point-draw and bounded-integration implementations."""
+    """Hash the complete source files used to construct bounded point banks.
+
+    The digest includes comments and docstrings as well as executable code.
+    A saved bounded bank with another digest must be drawn again before use.
+
+    Returns:
+      hexadecimal SHA-256 digest of this file, fisher.py and common.py.
+    """
     digest = hashlib.sha256()
     for path in (
         Path(__file__),
@@ -153,6 +176,8 @@ def _check_bounded_points(table, output, names, center):
     Legacy banks have no method field and retain their original Fisher checks.
     A partially marked bank is invalid rather than treated as a legacy bank.
     """
+
+    # The marker fields distinguish bounded draws from older point banks.
     fields = {
         "bounded_method", "bounded_covariance", "bounded_covariance_sha256",
         "bounded_source_sha256",
@@ -164,6 +189,8 @@ def _check_bounded_points(table, output, names, center):
         raise ValueError(
             f"Incomplete bounded-bias provenance: {sorted(present)}; redraw points.",
         )
+
+    # Match the draw method and Fisher archive before trusting stored points.
     if table["bounded_method"].item() != BOUNDED_BIAS_METHOD:
         raise ValueError("The bounded-bias method changed; redraw points.")
     fisher_digest = hashlib.sha256((output / "fisher.npz").read_bytes()).hexdigest()
@@ -171,8 +198,12 @@ def _check_bounded_points(table, output, names, center):
         raise ValueError(
             "The Fisher archive differs from the bounded point bank; redraw points.",
         )
+
+    # The source digest detects changed draw logic with unchanged file names.
     if table["bounded_source_sha256"].item() != _bounded_bias_source_sha256():
         raise ValueError("The bounded point-draw source changed; redraw points.")
+
+    # Validate the covariance bytes and geometry before measuring point distances.
     covariance = table["bounded_covariance"]
     if (covariance.shape != (len(names), len(names))
             or covariance.dtype != np.float64 or not np.isfinite(covariance).all()):
@@ -182,8 +213,12 @@ def _check_bounded_points(table, output, names, center):
         raise ValueError("The bounded covariance hash differs; redraw points.")
     np.testing.assert_allclose(covariance, covariance.T, rtol=1.e-10, atol=1.e-12)
     np.linalg.cholesky(covariance)
+
+    # Point names fix the coordinate order used by the covariance matrix.
     if table["names"].tolist() != names:
         raise ValueError("The point bank names differ from the Fisher names; redraw points.")
+
+    # Recompute Mahalanobis distances from stored points to verify their provenance.
     difference = table["values"] - center
     solved = np.linalg.solve(covariance, difference.T).T
     distances = np.einsum("ij,ij->i", solved, difference)
@@ -193,6 +228,8 @@ def _check_bounded_points(table, output, names, center):
 
 def _bounded_sample_covariance(record, names, lower, upper):
     """Reconstruct the weighted covariance only when contours use the cloud."""
+    # Bounds and convergence flags are checked before weights define the covariance used
+    # for contour sampling.
     if record["names"].tolist() != names:
         raise ValueError("Bounded sample names differ from the Fisher names; resample.")
     np.testing.assert_array_equal(record["lower"], lower)
@@ -328,6 +365,8 @@ def _print_bias_comparison(
     limit,  # only the focused draws decide whether the check passes
 ):
     """Summarize the measured distances without printing the JSON record."""
+    # Focused points carry the pass limit; broad points expose outliers without
+    # selecting the projection method.
     values = np.asarray(scores)
     focused = values[:, 25:]
     failures = np.argwhere(focused >= limit)
@@ -437,13 +476,19 @@ def paired_bias_distances(
 
 def plot_ranks(output):
     """Draw maximum differences at fixed cap from the saved fifty-point scan."""
+
+    # The style context below restores figure settings after this plot is drawn.
     import matplotlib
     import matplotlib.pyplot as plt
+
+    # Load rank arrays before opening the plotting context.
     with np.load(output / "bias_ranks.npz") as saved:
         ranks = saved["ranks"]
         groups = saved["groups"]
         cap = int(saved["cap"])
         scores = [saved["against_rank16"], saved["against_fkem"]]
+
+    # Figure settings belong only to this rank plot.
     with matplotlib.rc_context():
         set_figure_style()
         fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.6), layout="constrained")
@@ -457,6 +502,8 @@ def plot_ranks(output):
             ax.set_xlabel("SVD rank")
             ax.set_ylabel(r"Maximum $\Delta\chi^2$ among 25 points")
             ax.set_title(f"Relative to {reference}")
+
+        # Save both raster and vector formats from the same completed figure.
         axes[0].legend()
         fig.suptitle(rf"Clustering projection at $\ell_{{\max}}={cap}$")
         fig.savefig(output / "bias_ranks.png", dpi=180)
@@ -591,7 +638,13 @@ def plot_windows(output):
 
 @dataclass(frozen=True)
 class BiasStudy:
-    """Project inputs for one matched-cap, free-bias projection study."""
+    """Hold the survey choices for a matched-cap, free-bias comparison.
+
+    ``cap`` is the maximum multipole treated by the non-Limber projection;
+    FKEM and SVD use the same cap. ``bias_names`` lists the quadratic galaxy
+    biases varied independently in each saved point, and ``dimension`` counts
+    every sampled coordinate, including cosmology and other nuisances.
+    """
 
     likelihood: str
     linear_names: tuple
@@ -644,6 +697,8 @@ class BiasStudy:
         Raises:
           FileNotFoundError when a file of RECEIPT_RECORDS is missing.
         """
+        # The receipt fingerprints physics inputs, published records, and the point
+        # metric together.
         from dataclasses import asdict
         from shared_test_units import reference_store
         from shared_test_units.common import computation_sources_digest
@@ -661,6 +716,8 @@ class BiasStudy:
         records = {}
         for name in RECEIPT_RECORDS:
             records[name] = hashlib.sha256((Path(published) / name).read_bytes()).hexdigest()
+        # The installed Fisher and point archives contribute their actual saved metadata
+        # to the receipt.
         with np.load(Path(published) / "fisher.npz") as fisher_record:
             fisher_names = fisher_record["names"].tolist()
             fisher_center = fisher_record["center"]
@@ -1048,6 +1105,8 @@ class BiasStudy:
 
         Return the open model, native mean and masked survey precision.
         """
+
+        # Construct one uncached model so the native vector reflects current controls.
         model = u.make_model(info)
         model.likelihood[self.likelihood].set_cache_size(0)
         vector = self.prediction(
@@ -1055,8 +1114,12 @@ class BiasStudy:
             ci=ci,
             point=center,
         )
+
+        # Verify thread count and disabled exits before accepting the center prediction.
         _check_native_threads(ci=ci, expected=int(os.environ["OMP_NUM_THREADS"]))
         np.testing.assert_array_equal(ci.get_nonlimber_tolerance(), [0., 0.])
+
+        # Compare native FKEM and SVD controls with the resolved likelihood settings.
         controls = native_projection_controls(ci)
         like = info["likelihood"][self.likelihood]
         expected = (
@@ -1067,6 +1130,8 @@ class BiasStudy:
         )
         if controls != expected:
             raise ValueError(f"Compiled FKEM/SVD controls {controls} differ from {expected}.")
+
+        # Print the verified controls alongside the vector and precision returned below.
         print(
             f"Native FKEM/SVD caps, SVD switch and rank: {controls}; "
             f"OpenMP maximum {os.environ['OMP_NUM_THREADS']}; BLAS 1",
@@ -1090,19 +1155,28 @@ class BiasStudy:
         The step record must match the resolved high-accuracy configuration.
         The shared five-point derivative code adds the stated Gaussian prior precision.
         """
+
+        # The Fisher model must use the resolved high-accuracy configuration.
         (
             info,
             center,
             cuts,
         ) = self.configuration(u, "fisher")
+
+        # The saved stencil check must describe that exact configuration.
         checks = json.loads((output / "quadratic_stencils.json").read_text())
         model_hash = hashlib.sha256(describe(info, center).encode()).hexdigest()
         if checks.get("config_sha256") != model_hash:
             raise ValueError("The quadratic-bias step check used a different configuration.")
+
+        # Reject unstable quadratic-bias derivatives before computing the full Fisher
+        # matrix.
         if not all(.01 > checks[n]["relative_derivative_difference"] for n in self.bias_names):
             raise ValueError(
                 "A quadratic-bias derivative changed by at least 1% from h to 2h.",
             )
+
+        # The center prediction supplies the precision matrix for all derivatives.
         (
             model,
             _,
@@ -1113,6 +1187,8 @@ class BiasStudy:
             info=info,
             center=center,
         )
+
+        # Keep the model open while the shared derivative routine evaluates its points.
         with model:
             compute_matter_emulator_fisher(
                 model=model,
@@ -1142,12 +1218,21 @@ class BiasStudy:
         """
         rank = 0 if comm is None else comm.rank
         size = 1 if comm is None else comm.size
+
+        # An extra None job assigns one rank the b2 = 0 continuity check; all named jobs
+        # measure derivatives.
         jobs = (*self.bias_names, None)
+
+        # Offsets at h and 2h share six predictions, while the zero test samples both
+        # sides and the center.
         multipliers = (-4, -2, -1, 1, 2, 4)
         zero_multipliers = (-2, -1, 0, 1, 2)
         local = {}
         error = None
         local_exception = None
+
+        # Each worker builds the same Fisher configuration and reference vector before
+        # taking its assigned jobs.
         if rank < len(jobs):
             try:
                 info, center, _ = self.configuration(u, "fisher")
@@ -1165,6 +1250,8 @@ class BiasStudy:
                     for job_index in range(rank, len(jobs), size):
                         name = jobs[job_index]
                         if name is None:
+                            # The zero-crossing samples use a fixed small absolute
+                            # offset because the continuity stencil is centered at zero.
                             zero = []
                             epsilon = 1.e-5
                             for sign in zero_multipliers:
@@ -1177,6 +1264,8 @@ class BiasStudy:
                                 ))
                             local["zero"] = zero
                         else:
+                            # The 2.5% relative step follows the nonzero fiducial bias
+                            # scale in each lens bin.
                             h = .025 * abs(center[name])
                             shifted = {}
                             for j in multipliers:
@@ -1195,6 +1284,9 @@ class BiasStudy:
             except Exception as exc:
                 local_exception = exc
                 error = f"rank {rank}: {type(exc).__name__}: {exc}"
+
+        # In a serial run, retain the original exception; under MPI the root reports
+        # worker failures to every rank.
         if comm is None and local_exception is not None:
             raise local_exception
         gathered = [(error, local)] if comm is None else comm.gather((error, local), root=0)
@@ -1205,6 +1297,9 @@ class BiasStudy:
                 for worker_error, _ in gathered:
                     if worker_error is not None:
                         raise ValueError(f"Bias step worker failed: {worker_error}")
+
+                # Root checks matching fiducial vectors, precision matrices and
+                # configuration fingerprints across workers.
                 fiducials = [part["fiducial"] for _, part in gathered if part]
                 precisions = [part["precision"] for _, part in gathered if part]
                 hashes = [part["config_sha256"] for _, part in gathered if part]
@@ -1225,11 +1320,17 @@ class BiasStudy:
                         part[name] for _, part in gathered if name in part
                     )
                     derivatives = []
+
+                    # The five-point centered formula is evaluated at h and 2h from the
+                    # same six offsets.
                     for j in (1, 2):
                         slope = (shifted[-2*j] - 8*shifted[-j] + 8*shifted[j] - shifted[2*j])
                         derivatives.append(slope/(12*j*h))
                     base, double = derivatives
                     change = double-base
+
+                    # Normalize the derivative change in the common survey precision
+                    # metric, so weak and strong responses compare fairly.
                     norm = base @ metric @ base
                     if not np.isfinite(norm) or 0. >= norm:
                         raise ValueError(f"The local {name} response is unresolved.")
@@ -1242,12 +1343,18 @@ class BiasStudy:
                     raw[name] = np.array([shifted[j] for j in multipliers])
                 zero = next(part["zero"] for _, part in gathered if "zero" in part)
                 epsilon = 1.e-5
+
+                # The even residual isolates a discontinuity at b2 = 0 from the ordinary
+                # odd response.
                 jump = .5*(zero[1]+zero[3]) - zero[2]
                 checked["zero_switch"] = {
                     "name": self.bias_names[0],
                     "epsilon": epsilon,
                     "even_jump_delta_chi2_at_zero": float(jump @ metric @ jump),
                 }
+
+                # Store raw vectors and their offsets alongside summary scores so the
+                # stencil can be inspected later.
                 np.savez_compressed(
                     output / "quadratic_stencils.npz",
                     shifted_multipliers=multipliers,
@@ -1260,6 +1367,9 @@ class BiasStudy:
                 (output / "quadratic_stencils.json").write_text(
                     json.dumps(checked, indent=2)+"\n",
                 )
+
+                # Report the largest relative derivative change and the squared
+                # precision-weighted zero-crossing residual.
                 largest = max(checked[name]["relative_derivative_difference"]
                               for name in self.bias_names)
                 zero = checked["zero_switch"]
@@ -1270,6 +1380,9 @@ class BiasStudy:
             except Exception as exc:
                 root_exception = exc
                 root_error = f"rank 0: {type(exc).__name__}: {exc}"
+
+        # Broadcast the root failure before returning so no MPI rank proceeds with an
+        # uncertified stencil.
         if comm is not None:
             root_error = comm.bcast(root_error, root=0)
             if root_error is not None:
@@ -1334,6 +1447,15 @@ class BiasStudy:
         bias_names = self.bias_names
 
         def check_row(row):
+            """Return the first reason a proposed parameter row fails.
+
+            Arguments:
+              row = sampled values in ``names`` order, one per name.
+
+            Returns:
+              "prior" for a failed Cobaya prior, "bias_range" for a bias
+              outside (-3, 3), or an empty string for an accepted row.
+            """
             # the Cobaya prior (amplitude-bias cuts included), then the
             # quadratic-bias range of the study
             values = dict(zip(names, row, strict=True))
@@ -1506,6 +1628,8 @@ class BiasStudy:
 
     def contour_stage(self, output):
         """Marginalize the prior-bounded Fisher over each bias–matter-density plane."""
+        # Existing bounded points are validated before contours are derived from their
+        # weighted covariance.
         from shared_test_units.fisher import (
             _matter_emulator_contours,
             sample_matter_emulator_fisher,
@@ -1527,6 +1651,8 @@ class BiasStudy:
                     center=fisher_center,
                 ):
                     bounded_covariance = points["bounded_covariance"]
+        # Without valid bounded points, contour sampling must rebuild its covariance
+        # first.
         if bounded_covariance is None or not (output / "bounded_samples.npz").is_file():
             sample_matter_emulator_fisher(output=output)
         panels = {}
@@ -1572,6 +1698,18 @@ class BiasStudy:
         The paired-zero control retains each row’s other sampled parameters. All
         raw b₂ values zero also disable the derived tidal and nonlinear-bias terms;
         the residual change includes that model switch.
+
+        Arguments:
+          u            = project test harness and model constructor.
+          ci           = loaded project native interface.
+          output       = folder holding saved points and output records.
+          comm         = MPI communicator, or None for one process.
+          compare_caps = additional matched caps at the same saved points.
+          task         = comparison mode: compare, paired-zero, ranks or mixed.
+          gs_cap       = separate galaxy-shear cap of the mixed SVD mode.
+
+        Returns:
+          nothing; rank 0 writes vectors, scores and figures into ``output``.
         """
         paired_zero = task == "paired-zero"
         rank_scan = task == "ranks"
@@ -1605,6 +1743,8 @@ class BiasStudy:
             fisher_hash = hashlib.sha256((output / "fisher.npz").read_bytes()).hexdigest()
             if table["fisher_sha256"].item() != fisher_hash:
                 raise ValueError("The saved points and Fisher calculation do not match.")
+        # With size MPI ranks, rank r evaluates rows r, r + size, ...;
+        # the gathered point indices restore the archive order below.
         indices = list(range(
             rank,
             len(values),
@@ -1634,10 +1774,16 @@ class BiasStudy:
         runs = [(self, mode, mode) for mode in modes]
         for compare_cap in compare_caps:
             second = replace(self, cap=compare_cap)
-            runs.extend((second, mode, f"{mode}_cap{compare_cap}") for mode in modes)
+            for mode in modes:
+                runs.append((second, mode, f"{mode}_cap{compare_cap}"))
         if len(runs) > 1:
             runs.append((self, modes[0], "restore"))
-        prefix = "paired_zero_" if paired_zero else "mixed_" if mixed_caps else ""
+        if paired_zero:
+            prefix = "paired_zero_"
+        elif mixed_caps:
+            prefix = "mixed_"
+        else:
+            prefix = ""
         for study, mode, label in runs:
             (
                 info,
@@ -1704,6 +1850,8 @@ class BiasStudy:
         if comm is None:
             gathered = [batch]
         else:
+            # gather returns the complete list only on rank 0; other ranks
+            # return before reading it or writing the shared output files.
             gathered = comm.gather(batch, root=0)
         if rank:
             return
@@ -2086,14 +2234,21 @@ class BiasStudy:
         import matplotlib.pyplot as plt
         from matplotlib.colors import LogNorm
 
+        # The saved point bank fixes the x coordinate, bias coordinates and focused
+        # versus broad grouping.
         with np.load(output / "bias_points.npz") as table:
             labels = table["names"].tolist()
             x = table["values"][:, labels.index("omegam")]
             biases = table["values"][:, [labels.index(name) for name in self.bias_names]]
             groups = table["group"]
+
+        # Contours must appear as outer 95% then inner 68% levels; their order controls
+        # line styles.
         curves = json.loads((output / "bias_contours.json").read_text())
         if curves["levels"] != [.95, .68]:
             raise ValueError("Expected the 95% and 68% bounded Fisher contours in order.")
+
+        # A local style context prevents figure settings from leaking into later plots.
         with matplotlib.rc_context():
             set_figure_style()
             columns = 3 if len(self.bias_names) <= 5 else 4
@@ -2106,6 +2261,9 @@ class BiasStudy:
             )
             survey = self.survey_name or self.likelihood.split(".")[0]
             heading = f"{survey}: FKEM versus SVD ({svd_rank} basis functions)"
+
+            # The title lists only controls supplied for this comparison, including a
+            # separate galaxy-shear cap.
             settings = []
             if radial is not None:
                 settings.append(f"Both at non-Limber radial boost {radial:g}")
@@ -2114,11 +2272,17 @@ class BiasStudy:
             if gs_cap is not None and gs_cap != cap:
                 settings.append(rf"galaxy–shear limit $\ell_{{\max}}={gs_cap}$")
             fig.suptitle(heading + "\n" + ", ".join(settings))
+
+            # Use one logarithmic color scale for every panel so equal colors mean equal
+            # distance.
             norm = LogNorm(
                 vmin=lower,
                 vmax=1.,
                 clip=True,
             )
+
+            # Each panel uses the same bounded Fisher contour and measured point colors
+            # for one bias coordinate.
             for index, bias in enumerate(self.bias_names):
                 ax = axes.flat[index]
                 for level, segments in zip(
@@ -2137,6 +2301,9 @@ class BiasStudy:
                             zorder=1,
                             label=f"{level:.0%} Fisher contour" if 0 == number else None,
                         )
+
+                # Broad and Fisher-focused draws have different markers but share the
+                # color normalization.
                 for (
                     kind,
                     marker,
@@ -2170,6 +2337,9 @@ class BiasStudy:
                 ax.set_ylabel(rf"$b_2^{{({index+1})}}$", fontsize=18)
                 ax.set_ylim(-3.15, 3.15)
                 ax.tick_params(labelsize=14)
+
+            # Use a spare panel to magnify the first focused bias plane when the grid
+            # has room.
             spare = list(axes.flat)[len(self.bias_names):-1]
             if spare:
                 zoom = spare[0]
@@ -2204,6 +2374,9 @@ class BiasStudy:
                 zoom.tick_params(labelsize=13)
                 for empty in spare[1:]:
                     empty.set_axis_off()
+
+            # Reserve the final panel for a shared legend and colorbar instead of
+            # repeating them on every axis.
             legend_ax = axes.flat[-1]
             legend_ax.set_axis_off()
             handles, names = ax.get_legend_handles_labels()
@@ -2229,6 +2402,9 @@ class BiasStudy:
                 extend="max" if 1. < score.max() else "neither",
             )
             bar.set_label(rf"FKEM–SVD rank {svd_rank} $\Delta\chi^2$", fontsize=16)
+
+            # Write both raster and vector versions of the same figure, then close its
+            # resources.
             fig.savefig(output / f"{stem}.png", dpi=180)
             fig.savefig(output / f"{stem}.pdf")
             plt.close(fig)
@@ -2302,7 +2478,7 @@ class BiasStudy:
         same ten following points. Relative times use the matching rank-16 mean
         separately for the CAMB + CosmoLike and CosmoLike columns.
         """
-        from shared_test_units.accuracy_diagnostic import _measure
+        from shared_test_units.accuracy_and_grid import _measure
         from threadpoolctl import threadpool_info
 
         # a timing run: the timing thread count (common.TIMING_OMP_THREADS)
@@ -2392,28 +2568,48 @@ class BiasStudy:
         plot_windows=None,  # matching saved-window redraw
         published=None,  # folder of the published study, for --seed-published and --install
     ):
-        """Inspect, calibrate, draw or compare the free-quadratic-bias projection study."""
+        """Run one stage of the free-quadratic-bias projection study.
+
+        A fresh run checks the resolved FKEM and SVD configurations before
+        building a model. The points stage writes the full 50-row bank;
+        comparison stages read that bank and distribute rows by MPI rank.
+        Only rank 0 writes combined records and figures.
+
+        Arguments:
+          u             = project test harness and model constructor.
+          ci            = loaded project native interface.
+          argv          = command-line words after the wrapper name.
+          windows_stage = optional real-space window calculation.
+          plot_windows  = matching window redraw function.
+          published     = published study folder used by seeding and install.
+
+        Returns:
+          nothing; the selected stage may write records under ``--output``.
+        """
         parser = argparse.ArgumentParser(description=__doc__)
+        stages = [
+            "preflight",
+            "steps",
+            "fisher",
+            "points",
+            "contours",
+            "compare",
+            "paired-zero",
+            "redraw-paired-zero",
+            "ranks",
+            "mixed",
+            "timing",
+            "redraw-ranks",
+            "radial",
+        ]
+        if windows_stage:
+            stages.append("windows")
+            stages.append("redraw-windows")
+        stages.append("redraw-comparison")
+        stages.append("check-receipt")
         parser.add_argument(
             "--bias-study",
-            choices=(
-                "preflight",
-                "steps",
-                "fisher",
-                "points",
-                "contours",
-                "compare",
-                "paired-zero",
-                "redraw-paired-zero",
-                "ranks",
-                "mixed",
-                "timing",
-                "redraw-ranks",
-                "radial",
-                *(("windows", "redraw-windows") if windows_stage else ()),
-                "redraw-comparison",
-                "check-receipt",
-            ),
+            choices=stages,
             required=True,
         )
         parser.add_argument(

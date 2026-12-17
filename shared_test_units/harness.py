@@ -1,5 +1,16 @@
 """Shared harness machinery for the Cocoa project unit tests.
 
+How to read this module
+-----------------------
+Start at CocoaTestHarness.__init__ for the project inputs, then follow
+load_reference and the prediction and chi2 methods used by its tests.
+Read the sequence-operation helpers only when tracing a compiled-interface
+state change; the FAST-PT and nonlinear worker methods concern separate
+comparison suites. A harness is this shared test controller bound to one
+survey's cocoa_test_utils settings. A descriptor is the .dataset text file
+that names survey vectors, covariance and mask files. The manifest is the
+index of frozen files and their SHA-256 byte fingerprints.
+
 Each project checks its pinned configurations, reference chi2, repeated
 evaluations on one model, numerical accuracy, baryonic feedback,
 CFASTPT against FAST-PT, and Halofit against EuclidEmulator2.
@@ -431,6 +442,9 @@ def _fiducial_prediction_distance(
         raise ValueError("Prediction and masked precision have incompatible shapes.")
     if not np.isfinite(vector).all() or not np.isfinite(precision).all():
         raise ValueError("Nonfinite fiducial prediction or masked precision.")
+
+    # The first evaluation fixes both the prediction and its metric. A later change in
+    # precision would invalidate the comparison.
     if ordinary:
         np.savez(
             reference_path,
@@ -496,6 +510,9 @@ def _sequence_nz_table(
     loaded = table.shape[1] - 1
     if nbin <= loaded:
         return np.ascontiguousarray(table[:, :nbin + 1])
+
+    # The first column holds redshift. The slice -1: keeps the last bin
+    # two-dimensional so it can stand in for extra bins in this cache test.
     columns = [table]
     for _ in range(nbin - loaded):
         columns.append(table[:, -1:])
@@ -646,6 +663,9 @@ def _sequence_op_init_data(
             table,
             fmt=["%d", "%.1f"],
         )
+
+    # After the mask change, select the initializer that matches the native data
+    # layout. Cluster counts need a different layout from optical pairs.
     ci = ctx["ci"]
     extended = (hasattr(ci, "compute_data_vector_fourier_with_gg_cross_sizes")
                 and 0 < int(ci.compute_data_vector_fourier_with_gg_cross_sizes()[3]))
@@ -789,6 +809,9 @@ def _sequence_op_cluster_ytransform(ctx):
         "cluster_ytransform",
         1,
     ))
+
+    # Keep the cluster selection fixed and switch the binary transform with 1 -
+    # current. This isolates the transform in the cache transition.
     ctx["ci"].init_cluster_model(
         mor_model=0,
         kernel_mode=int(getattr(
@@ -953,6 +976,9 @@ def _sequence_spectra(name):
             result = function(np.array(SEQUENCE_ELLS))
         else:
             result = function()
+
+        # A single spectrum needs a one-element tuple. This lets the same loop
+        # preserve the order of all returned blocks.
         parts = result if isinstance(result, tuple) else (result,)
         flat = []
         for part in parts:
@@ -2501,7 +2527,7 @@ class CocoaTestHarness:
         capture = ""
         if save_boost_inputs:
             capture = (
-                "    from shared_test_units.ee2_benchmark import capture_point\n"
+                "    from shared_test_units.emulator_inputs_and_ee2 import capture_point\n"
                 f"    capture_point(model, u, {example!r}, {label!r}, {vectors_dir!r}, i)\n"
             )
         child_code = (
@@ -2610,6 +2636,9 @@ class CocoaTestHarness:
                 flush=True,
             )
             original_site = build_original_ee2(prefix_dir)
+
+            # The modified and original builds share a directory of vectors so the
+            # second worker can score the same cosmologies against the first.
             self._ee2_comparison_block(
                 example,
                 "cocoa",
@@ -3623,9 +3652,10 @@ class CocoaTestHarness:
           the block's result dictionary.
 
         Raises:
-          subprocess.CalledProcessError when the worker fails (its
-          traceback already streamed to the terminal); RuntimeError
-          when the worker returns the wrong number of chi2 values.
+          subprocess.CalledProcessError if the child exits with a nonzero
+          status; its error call stack was printed live in the terminal.
+          RuntimeError if the child returns the wrong number of chi2 values;
+          incomplete values cannot be matched to comparison points.
         """
         import sys
 
@@ -3718,9 +3748,10 @@ class CocoaTestHarness:
           comparison points.
 
         Raises:
-          subprocess.CalledProcessError when a block's worker fails;
-          RuntimeError when a worker returns the wrong number of
-          chi2 values (_run_fastpt_comparison_worker).
+          subprocess.CalledProcessError if any child exits with a nonzero
+          status; its error call stack appears in the terminal.
+          RuntimeError if a child returns fewer or more chi2 values than
+          comparison points, since those values cannot be matched to rows.
         """
         vectors_dir = tempfile.mkdtemp(prefix="cocoa_fastpt_vectors_")
         try:
@@ -3991,13 +4022,17 @@ class CocoaTestHarness:
           the block's result dictionary.
 
         Raises:
-          subprocess.CalledProcessError when the worker fails (its
-          traceback already streamed to the terminal).
+          subprocess.CalledProcessError if the child exits with a nonzero
+          status. Its error call stack was printed live in the terminal;
+          stopping prevents a missing prediction from being scored.
         """
         import sys
 
         workdir = tempfile.mkdtemp(prefix="cocoa_nonlinear_compare_")
         out_path = os.path.join(workdir, "result.json")
+
+        # The child imports the chosen model in isolation. Changing a theory in the
+        # parent could leave native tables from another prescription.
         child_code = (
             "import os\n"
             f"os.environ['OMP_NUM_THREADS'] = "
@@ -4014,6 +4049,9 @@ class CocoaTestHarness:
             f"with open({out_path!r}, 'w') as f:\n"
             "    json.dump(result, f)\n"
         )
+
+        # Read the result before deleting the temporary directory, even when several
+        # comparisons run at once.
         try:
             run_worker(
                 args=[sys.executable, "-c", child_code],
@@ -4062,8 +4100,9 @@ class CocoaTestHarness:
           with NONLINEAR_COMPARISON_POINTS.
 
         Raises:
-          subprocess.CalledProcessError when a block's worker fails
-          (_run_nonlinear_comparison_worker).
+          subprocess.CalledProcessError if a comparison child exits with
+          a nonzero status. Its terminal error explains the failed block;
+          stop rather than score a missing model prediction.
         """
         results = self.nonlinear_model_distances(
             example=example,
@@ -4101,6 +4140,8 @@ class CocoaTestHarness:
                 mask=mask,
                 prescription=reference,
             )
+
+            # Use the same EE2 vector as the reference for every prescription.
             for method in prescriptions:
                 result = self._run_nonlinear_comparison_worker(
                     example=example,
@@ -4112,6 +4153,9 @@ class CocoaTestHarness:
                     prescription=method,
                 )
                 results[method] = result["dchi2_vs_reference"]
+
+            # The else belongs to the for loop. It runs only if no differing vector
+            # triggered break, indicating an ineffective feedback switch.
             if "mead2020" in results and "mead2020_feedback" in results:
                 import numpy as np
 
@@ -4279,7 +4323,7 @@ def conftest_configure(config):
     os.environ["COCOA_MPI_CLASSES"] = "1" if split else "0"
     if config.getoption("--mpi-fastpt", default=False):
         from mpi4py import MPI
-        from .mpi_pytest import RankTimes
+        from .worker_process import RankTimes
 
         config.pluginmanager.register(RankTimes(rank=MPI.COMM_WORLD.Get_rank()))
     # "1" with --install-records: the checks that save a record write the

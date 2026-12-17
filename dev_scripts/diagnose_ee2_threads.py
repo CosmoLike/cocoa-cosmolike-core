@@ -84,7 +84,7 @@ def worker(
     """
     inherited = cpu_list()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from shared_test_units.ee2_benchmark import PARAMETERS
+    from shared_test_units.emulator_inputs_and_ee2 import PARAMETERS
 
     # The optional CLASS import prints a notice even for a pure EE2 boost.
     with redirect_stdout(io.StringIO()):

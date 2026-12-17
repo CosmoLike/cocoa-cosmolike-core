@@ -8,7 +8,7 @@ STEP_THREADS="${THREADS:?}"
 if step_done nonlimber_joint; then
   if ! (
     step_environment
-    "${PYTHON:?}" "${CORE_DIR:?}/shared_test_units/rank_entry.py" \
+    "${PYTHON:?}" "${CORE_DIR:?}/shared_test_units/worker_process.py" \
       "${DATA_VECTOR_DIR:?}/nonlimber_joint_refinement.py" \
       --check-record --output-dir "${RUN_FIGURES_DIR:?}"
   ) > "${RUN_DIR:?}/logs/nonlimber_joint_check.log" 2>&1; then

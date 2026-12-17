@@ -1,5 +1,14 @@
 """Fisher derivatives, parameter covariances and emulator accuracy forecasts.
 
+How to read this module
+-----------------------
+Start at compute_matter_emulator_fisher for five-point derivatives and
+F = J^T P J. Then read matter_emulator_fisher_noise to see how numerical
+jitter in a derivative can imitate information. compare_matter_emulator_fisher_accuracy
+checks a refined setting; sample_matter_emulator_fisher and
+plot_matter_emulator_fisher use the accepted covariance. Skip archive and
+MPI helpers until tracing reproducibility or distributed columns.
+
 A Fisher matrix approximates the information a survey carries about its
 parameters: with J the matrix whose column i is the derivative of the
 predicted data vector with respect to parameter i, and P the survey
@@ -140,6 +149,8 @@ def separate_amplitude_cuts(
       ValueError when the expression is not the expected positive-amplitude
       maximum with distinct galaxy-bias names and positive constants.
     """
+    # Accept only the known hard-cut expression form; evaluating arbitrary prior text
+    # would make the Fisher domain ambiguous.
     import ast
     import math
     import re
@@ -181,6 +192,8 @@ def separate_amplitude_cuts(
         f"(As_1e9/{match['amplitude']})*max({', '.join(rebuilt_terms)}) "
         f"<= {match['limit']} else -np.inf"
     )
+    # Matching syntax trees rule out reordered or extra terms hidden in valid Python
+    # text.
     if ast.dump(ast.parse(expression)) != ast.dump(ast.parse(rebuilt)):
         raise ValueError("The amplitude_cut prior changed during interpretation.")
     cuts = {}
@@ -208,6 +221,8 @@ def prepare_amplitude_bias_cuts(
     Returns the per-bin declarations. An explicit declaration or an input
     without the combined cut retains the original Fisher validation path.
     """
+    # A declared cut and a YAML prior must describe the same parameter domain before
+    # either is used for derivatives.
     import math
     import re
 
@@ -919,6 +934,8 @@ def _fisher_amplitude_cut_arrays(
     Raises:
       ValueError naming the cut that fails a condition above.
     """
+    # Each cut must name parameters present in the Fisher columns and carry all three
+    # scales used by the bounded sampler.
     import numpy as np
 
     cut_parameters, cut_scales = [], []
@@ -1206,6 +1223,8 @@ def _stencil_row_support(
       ValueError for a mask of a name without a finite-difference column,
       of another length, or not boolean.
     """
+    # Stencil masks are reduced to the selected data metric; a mismatched row mask would
+    # alter derivative support.
     import numpy as np
 
     row_support = {}
@@ -1254,6 +1273,8 @@ def _save_fisher_points(
     Return the effective model settings and longest time a rank spent on
     this level. Levels overlap, so these times do not add to the run time.
     """
+    # Duplicate point keys across workers are rejected before the gathered derivative
+    # archive is written.
     predictions = {}
     center = None
     counts = []
@@ -1272,6 +1293,8 @@ def _save_fisher_points(
         counts.append(count)
         times.append(f"{output.name}\t{rank}\t{count}\t{seconds:.6f}\n")
 
+    # A complete center and four offsets per parameter are needed for five-point
+    # differences.
     if center is None or len(predictions) != 1 + 4 * len(selected_names):
         raise ValueError(f"Incomplete Fisher stencil in {output.name}.")
     loglike, supplied_names, record = center
@@ -1403,6 +1426,8 @@ def _assemble_fisher_points(
     absolute_steps,  # {name: h}
 ):
     """Return each derivative and its centered stencil in parameter order."""
+    # The center vector is shared by every five-point stencil so column differences use
+    # one baseline.
     import numpy as np
 
     reference = predictions[None, 0]
@@ -2032,6 +2057,8 @@ def _write_fisher_noise_records(
     Returns:
       nothing.
     """
+    # Noise records compare step sizes against the same reference, exposing derivative
+    # error hidden by one step choice.
     from pathlib import Path
     import numpy as np
 
@@ -2054,6 +2081,8 @@ def _write_fisher_noise_records(
         print("\n    2. Check FoM stability as numerical accuracy increases")
         print("       Estimate changes by refining the most sensitive derivatives.",
               flush=True)
+    # Keep step-size reports separate so a stable derivative is not inferred from one
+    # spacing.
     for suffix in suffixes:
         score = screen[suffix]
         np.savetxt(
@@ -2156,6 +2185,8 @@ def _fom_targets(
       ValueError when neither the dark-energy pair nor (As_1e9, omegam)
       is a Fisher parameter, or a declared pair does not resolve.
     """
+    # Target planes must resolve to valid parameter pairs before a figure of merit can
+    # be computed.
     names = list(names)
     every = list(range(len(names)))
     if pairs is not None:
@@ -2194,6 +2225,7 @@ def _fom_targets(
     amplitude_pair = (
         ("As_1e9", "omegam") if "As_1e9" in names and "omegam" in names else None
     )
+    # A model with neither target plane has no meaningful default figure of merit.
     if dark_pair is None and amplitude_pair is None:
         raise ValueError(
             "FoM screen needs sampled dark-energy coordinates or As_1e9 and omegam.",
@@ -2267,6 +2299,8 @@ def _fom_screen_stages(
     Returns:
       (stage folder names in run order, {stage: printed name}).
     """
+    # The selected stage order differs for a ladder and a single-step confirmation;
+    # preserve that order in reports.
     labels = {
         "default_accuracy": "Default",
         "refined_accuracy": "Higher",
@@ -2332,6 +2366,8 @@ def _fom_full_ratios(
     Raises:
       ValueError when the parameter names or fiducials differ.
     """
+    # Full Fisher ratios use identical parameter names and saved controls before
+    # comparing target planes.
     from pathlib import Path
     import numpy as np
     from cosmolike_notebook_utils import fisher as cf
@@ -2346,6 +2382,7 @@ def _fom_full_ratios(
         bottom["center"],
     ):
         raise ValueError("Exact FoM ratios need the same parameters and fiducial.")
+    # Each ratio uses the same parameter ordering after the archive compatibility check.
     ratios = {}
     for (
         label,
@@ -2415,6 +2452,8 @@ def _read_fom_target_shifts(directory):
       {"targets": {label: (pair text, estimated fractional FoM shift)},
        "note": why a target is missing, or ""}.
     """
+    # The target file retains a separate note from numerical shifts so skipped planes
+    # are not read as zero error.
     from pathlib import Path
 
     targets, note = {}, ""
@@ -2445,6 +2484,8 @@ def _print_fom_ladder(
     note,  # reason for a missing target, or a description of declared pairs
 ):
     """Show the two comparisons used to test convergence and select a setting."""
+    # The report counts checked, failed, and skipped targets separately before naming
+    # the selected stage.
     import numpy as np
 
     checked = len(changes[-1])
@@ -2998,6 +3039,8 @@ def _bounded_native_covariance(
       Bounded covariance, shape [n, n], in squared parameter units.
     Side effects: writes convergence diagnostics to a temporary directory.
     """
+    # The bounded covariance uses the same hard prior cuts as the inference points and
+    # must be positive definite.
     import tempfile
     from pathlib import Path
 
@@ -3029,6 +3072,8 @@ def _bounded_native_covariance(
         parameter = info["params"].get(name)
         if isinstance(parameter, dict) and "value" in parameter:
             fixed_baryon[f"fixed_{name}"] = float(parameter["value"])
+    # The bounded draw archive is temporary; only its validated covariance enters the
+    # forecast.
     with tempfile.TemporaryDirectory(prefix="bounded-native-") as temporary:
         np.savez(
             Path(temporary) / "fisher.npz",

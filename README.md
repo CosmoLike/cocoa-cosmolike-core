@@ -203,8 +203,8 @@ comments define their inputs, units and equations.
 | [shared_test_units/suites.py](shared_test_units/suites.py) | Factories that build the shared test classes for one project; their docstrings are the test reports' documentation. |
 | [shared_test_units/freeze.py](shared_test_units/freeze.py) | The freeze generator behind each project's `tests/generate_frozen_reference.py`: it writes the frozen references the tests compare against. |
 | [shared_test_units/figures.py](shared_test_units/figures.py) | The shared diagnostic figures of the data-vector checks (photo-z conventions, N-random-models). |
-| [shared_test_units/covariance.py](shared_test_units/covariance.py) | The shared per-project covariance forecast check. |
-| [shared_test_units/redshift.py](shared_test_units/redshift.py), [shared_test_units/redshift_study.py](shared_test_units/redshift_study.py), [shared_test_units/redshift_figures.py](shared_test_units/redshift_figures.py), [shared_test_units/redshift_cache.py](shared_test_units/redshift_cache.py) | The n(z) reconstruction comparison, its opt-in study driver and figures, and the n(z) selection cache round-trip checks. |
+| [shared_test_units/covariance_fom_and_checks.py](shared_test_units/covariance_fom_and_checks.py) | The shared per-project covariance forecast check. |
+| [shared_test_units/redshift_checks.py](shared_test_units/redshift_checks.py), [shared_test_units/figures.py](shared_test_units/figures.py) | The n(z) reconstruction comparison, its opt-in study driver and figures, and the n(z) selection cache round-trip checks. |
 | [log.c/](log.c/README.md) | C logging library. |
 | [dev_scripts/](dev_scripts/README.md) | Source maintenance tools, redshift reconstruction studies and saved validation records. |
 
@@ -473,7 +473,7 @@ Cobaya's independent prior distributions and includes external prior factors
 once. MPI ranks own their models locally and exchange parameter arrays and
 scalar scores. See the LSST Y1 hybrid examples (the lsst_y1 project's README, section "Running Hybrid Cosmolike-ML emulators")
 for CPU setup, output formats, convergence limits and multi-node launch steps.
-The [sampler regression](shared_test_units/tests/test_hybrid_sampling.py)
+The [sampler regression](shared_test_units/tests/test_emulator_and_native.py)
 tests the shared launcher on temporary inputs. Each project's
 `tests/README.md` guide runs `--check` on its own hybrid examples.
 Neither check establishes full-chain convergence or multi-node scaling.
@@ -595,7 +595,7 @@ or external study directory is required.
 ### The project forecast check <a name="cov_forecast_check"></a>
 
 Every other project's covariance sector runs one shared check,
-[shared_test_units/covariance.py](shared_test_units/covariance.py),
+[shared_test_units/covariance_fom_and_checks.py](shared_test_units/covariance_fom_and_checks.py),
 against its own galaxy/shear forecast adapter
 and compiled bindings, using the project's redshift files and catalog
 inputs with small numerical grids and a few measured rows:
@@ -671,7 +671,7 @@ following filenames are from LSST Y1.
 | `test_nonlimber.py` | [Non-Limber projections](#dv_nonlimber), the [low-rank clustering calculation](#dv_thin_bins) and scale cuts. |
 | `test_projection_quadrature.py` | The native radial integration settings for each probe. |
 | `test_photoz_conventions.py` | [Photometric-redshift conventions](#dv_photoz). |
-| `test_nz_cache_roundtrip.py` | Changes to the [selected redshift distribution](shared_test_units/redshift_cache.py) and recovery of the original prediction. |
+| `test_nz_cache_roundtrip.py` | Changes to the [selected redshift distribution](shared_test_units/redshift_checks.py) and recovery of the original prediction. |
 | `test_cache_consistency.py` | [Cache updates](#dv_cache_ladder) and [sequences of settings](#dv_sequences) checked against a fresh process. |
 | `test_emul2.py` | Frozen hybrid-emulator scores, repeatability, actual theory suppliers and the comparison with CAMB. |
 
@@ -1063,7 +1063,7 @@ frozen-reference check on the default, and a bit-identical round trip
 back to the default. The n(z) reconstruction switch has its own
 [shared study](cosmolike_notebook_utils/README.md#nz_study) and a
 routine cache round-trip test
-([shared_test_units/redshift_cache.py](shared_test_units/redshift_cache.py)).
+([shared_test_units/redshift_checks.py](shared_test_units/redshift_checks.py)).
 
 ### Non-Limber checks <a name="dv_nonlimber"></a>
 

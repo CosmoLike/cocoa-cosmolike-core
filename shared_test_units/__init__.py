@@ -1,4 +1,34 @@
-"""Shared Cocoa data-vector checks, comparison settings and Fisher calculations."""
+"""Shared numerical checks for the Cocoa surveys.
+
+How to read this package
+------------------------
+Start with a project's test driver. It supplies the likelihood, data files,
+survey geometry and priors to one of these groups.
+
+* common, harness, freeze and baseline_yamls load the survey and its
+  frozen reference. worker_process records the rank's CPU set before
+  native imports. worker_process.py launches scripts or runs --preflight.
+* suites and small_suites build the classes and functions that pytest
+  collects under the project. nmodels draws their parameter samples.
+* accuracy_and_grid tests integration rules, individual grids and cost.
+  w0wa_accuracy evaluates the models. w0wa_scoring ranks settings and
+  reports the broad-prior checks for time-varying dark energy.
+* survey_driver runs the joint survey scans. survey_points_and_blocks
+  handles the draws and data-vector components. survey_reporting writes
+  the settings and comparison tables.
+* nonlimber_scans varies projection controls. nonlimber_checks checks
+  their joint effect. nonlimber_bias isolates quadratic galaxy bias.
+  fourier_scans tests multipole coverage for the mean and covariance.
+* covariance_fom_and_checks compares forecasts at fixed derivatives.
+  covariance_suites binds the native covariance checks to a survey.
+* fisher calibrates derivatives. emulator_inputs_and_ee2 validates the model
+  and emulator compares its predictions with CAMB.
+* figures and plot_accuracy_and_points draw saved measurements.
+  plot_style supplies the shared defaults. readme_results collects
+  the records used by the table functions.
+* tests checks the shared machinery itself. Survey-specific tests and
+  published measurements belong to the individual projects.
+"""
 
 from .common import (
     REQUIRED_OMP_THREADS,
@@ -146,5 +176,7 @@ from .harness import (
     conftest_configure,
 )
 
-# Keep the public help page with the class and worker documentation.
-from .harness import __doc__ as __doc__
+# Keep the detailed harness help after the navigation guide above.
+from .harness import __doc__ as _harness_help
+if __doc__ and _harness_help:
+    __doc__ += "\n" + _harness_help

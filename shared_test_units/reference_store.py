@@ -1,5 +1,16 @@
 """Keep refined reference data vectors so that a later run can reuse them.
 
+How to read this module
+-----------------------
+Start with make_context, open_store and reference_key to see which settings
+and sampled points identify one saved vector. Follow lookup and check_entry
+for the read path, then save for the write path. Read previous_run_entry
+and publish_store only when tracing reuse or publication across runs.
+A digest is a SHA-256 fingerprint of exact bytes; the payload is the .npz
+file holding numerical arrays; the manifest is its JSON index. An atomic
+rename replaces a complete file in one operating-system step, so an
+interrupted write cannot leave a half-written reference.
+
 What a reference is. An accuracy test compares the data vector d of a
 candidate setting with the data vector d_ref of a much stricter setting
 (the reference) at the same parameter points:
@@ -257,6 +268,9 @@ def points_digest(
     """
     if 0 == len(points):
         raise ValueError("A reference needs at least one point; the list is empty.")
+
+    # Sort parameter names once for a consistent column order. Keep point order
+    # because each saved vector belongs to a specific row.
     names = sorted(points[0])
     rows = []
     for index, point in enumerate(points):
@@ -268,6 +282,9 @@ def points_digest(
         for name in names:
             row.append(float(point[name]))
         rows.append(row)
+
+    # The digest includes both column names and numerical bytes. Relabeling an
+    # unchanged array must change the key.
     values = np.ascontiguousarray(rows, dtype="<f8")
     hasher = hashlib.sha256()
     hasher.update(json.dumps({"names": names}, sort_keys=True).encode())
@@ -476,6 +493,9 @@ def reference_key(
         "identity_sha256": canonical_digest(value=identity),
         "reason": "",
     }
+
+    # The lookup key identifies the physical comparison. A source change is checked
+    # separately by replaying a stored prediction.
     key["key_sha256"] = canonical_digest(value={
         "name": key["name"],
         "setting_sha256": key["setting_sha256"],
@@ -497,8 +517,9 @@ def read_manifest(
       dict {"entries": {key_sha256: entry dict}}.
 
     Raises:
-      ValueError when the file exists but is not a manifest (an LFS
-      pointer of the manifest, or another JSON text).
+      ValueError if the expected JSON index is instead a Git LFS pointer
+      or unrelated text. Stop rather than treating an unreadable index as
+      an empty store; the error names the file to restore or inspect.
     """
     manifest_path = Path(path) / MANIFEST_NAME
     if not manifest_path.is_file():
@@ -879,6 +900,9 @@ def previous_run_folders(
             or any(character.isspace() for character in step)):
         return []
     successful = []
+
+    # Only real sibling directories qualify. A symbolic link could lead back into the
+    # current run or outside its project.
     for candidate in sorted(runs.iterdir()):
         if candidate == current or not candidate.is_dir() or candidate.is_symlink():
             continue
@@ -888,6 +912,9 @@ def previous_run_folders(
                 or not summary.is_file() or not progress.is_file()):
             continue
         try:
+
+            # A resumed run can list a step several times. The final entry in each
+            # file is the one that determines eligibility.
             summary_status = None
             for line in summary.read_text().splitlines():
                 fields = line.split("\t")
@@ -934,6 +961,9 @@ def previous_run_entry(
     run = store.parents[2]
     if context.get("committed") is None:
         return None
+
+    # Search only runs that completed this step. An interrupted calculation can leave
+    # a plausible file with no final score.
     for candidate in previous_run_folders(run=run, step=step):
         previous_store = candidate / "tests" / STORE_SUBFOLDER
         if not previous_store.is_dir():
@@ -951,6 +981,9 @@ def previous_run_entry(
                 checks = json.loads(checks_path.read_text())
                 if not isinstance(checks, dict):
                     continue
+
+            # Match the setting, ordered points and computation sources before opening
+            # a potentially large prediction file.
             manifest = read_manifest(path=previous_store)
             listed = manifest["entries"].get(key["key_sha256"])
             if not isinstance(listed, dict):
@@ -967,6 +1000,9 @@ def previous_run_entry(
                     or identity.get("computation_sources_sha256")
                        != context["sources_sha256"]):
                 continue
+
+            # Derive the expected filename from the key. A manifest cannot redirect
+            # the read to another file.
             file_name = listed.get("file")
             if file_name != _entry_file_name(key=key):
                 continue
@@ -982,6 +1018,9 @@ def previous_run_entry(
             entry = lookup(context=previous, key=dict(key))
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
+
+        # A pending one-row check is insufficient here. Reuse requires verified arrays
+        # with the precision and shape recorded by this producer.
         if (entry is None or entry["check_pending"]
                 or entry["manifest_key"] != key["key_sha256"]
                 or entry["store"] != previous_store):
@@ -1111,6 +1150,9 @@ def reuse_rows(
     if entry["vectors"].shape[0] != len(old_points):
         raise ValueError(f"{entry['file']} holds {entry['vectors'].shape[0]} rows; "
                          f"{len(old_points)} old points were given.")
+
+    # Index the result by its position in the new bank. Matching by old row number
+    # would break after a point is inserted.
     rows = {}
     for index, point in enumerate(new_points):
         for old_index, old in enumerate(old_points):
@@ -1280,6 +1322,9 @@ def check_entry(
             f"{entry['precision_sha256']} differs from the model's {actual}. "
             "The store and the computation disagree; rerun with "
             "--recompute-references.")
+
+    # Equal row counts do not guarantee the same observables. Compare the actual mask
+    # before scoring a stored vector.
     retained = np.asarray(mask).astype("int8")
     if not np.array_equal(retained, entry["mask"]):
         raise ValueError(
@@ -1317,9 +1362,12 @@ def save(
       the file name of the entry inside the store.
 
     Raises:
-      ValueError when a vector is not finite, or the shapes of the
-      vectors, the mask and the precision disagree.
+      ValueError if a vector contains a nonfinite number or its columns do
+      not match the mask and precision matrix. Stop before writing, because
+      such arrays cannot be scored against this survey covariance.
     """
+    # Validate the full vector/precision geometry before creating a store
+    # directory; an invalid reference must leave no publishable file behind.
     rows = np.array(vectors, dtype="float64")
     retained = np.asarray(mask).astype("int8")
     if 2 != rows.ndim or rows.shape[1] != retained.size:
@@ -1337,6 +1385,8 @@ def save(
     store.mkdir(parents=True, exist_ok=True)
     file_name = _entry_file_name(key=key)
     digest_of_precision = precision_digest(precision=precision)
+    # Embed the key and precision fingerprints with the numbers so a later
+    # read can detect a file moved under another manifest entry.
     save_npz_deterministic(
         path=store / file_name,
         arrays={
@@ -1346,6 +1396,8 @@ def save(
             "key_sha256": np.array(key["key_sha256"]),
         },
     )
+    # Re-read the index after writing the array file so entries produced by
+    # other stages of this run remain listed when this entry is added.
     manifest = read_manifest(path=store)
     manifest["entries"][key["key_sha256"]] = {
         "name": key["name"],
@@ -1427,6 +1479,8 @@ def publish_store(
     committed = Path(committed)
     committed.mkdir(parents=True, exist_ok=True)
     written = []
+
+    # Copy each vector file before adding its name to the destination manifest.
     if run_manifest["entries"]:
         for key_sha256 in sorted(run_manifest["entries"]):
             name = run_manifest["entries"][key_sha256]["file"]
@@ -1437,6 +1491,9 @@ def publish_store(
             manifest["entries"][key_sha256] = run_manifest["entries"][key_sha256]
         _write_json(path=committed / MANIFEST_NAME, value=manifest)
         written.append(str(committed / MANIFEST_NAME))
+
+    # Keep existing checks for unrelated settings when merging the new validation
+    # records.
     if run_checks:
         checks = read_checks(path=committed)
         for key_sha256 in sorted(run_checks):

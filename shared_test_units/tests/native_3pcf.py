@@ -1,4 +1,11 @@
-"""Load an explicitly selected three-point binding and project test inputs."""
+"""Load an explicitly selected three-point binding and project test inputs.
+
+How to read this module
+-----------------------
+Read selected_module for the compiled extension selection, then
+selected_helper for its project input file. Both require an explicit path
+so a test cannot silently bind another build.
+"""
 
 import importlib
 import importlib.util
@@ -22,6 +29,7 @@ def selected_module():
 
 def selected_helper():
     """Load the project input module from its explicit path once per process."""
+    # Resolve a single explicit helper path so tests cannot import a stale project fixture.
     name = os.environ.get("COCOA_3PCF_TEST_HELPER")
     if not name:
         raise ValueError(

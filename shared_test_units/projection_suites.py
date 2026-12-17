@@ -1,5 +1,15 @@
 """Projection checks for photo-z, non-Limber spectra, scale cuts and pair quadrature.
 
+How to read this module
+-----------------------
+Start with the test-class factories that accept a project's
+cocoa_test_utils module; each returns checks bound to that survey's data
+vector. Read the photo-z, non-Limber, scale-cut and pair-quadrature groups
+as separate physical questions. For the numerical integration selection,
+follow native_integration_suite in native_integration.py; this module also
+re-exports its names for project scripts. Skip the re-export list and
+worker-launch helpers on a first reading. Native means compiled CosmoLike.
+
 A projection turns the three-dimensional matter and galaxy power into
 the observed angular statistics: each tomographic bin's redshift
 distribution weights the line-of-sight integral that produces the
@@ -110,6 +120,7 @@ def _make_evaluate_model(
       The Cobaya model, its likelihood name and a sampled-parameter dictionary
       in the order resolved by Cobaya. The caller closes the model.
     """
+    # Keep only sampled coordinates when evaluating a model with fixed parameters.
     from .common import make_model
 
     info, point = evaluate_inputs(example=example, tatt=tatt)
@@ -201,11 +212,11 @@ def _ggl_excluded(like):
         None,
     )
     if isinstance(raw, str):
-        return {
-            (zl, zs)
-            for zl in range(int(like.lens_ntomo))
-            for zs in range(int(like.source_ntomo))
-        }
+        excluded = set()
+        for lens_bin in range(int(like.lens_ntomo)):
+            for source_bin in range(int(like.source_ntomo)):
+                excluded.add((lens_bin, source_bin))
+        return excluded
     return {(int(a), int(b)) for a, b in (raw or [])}
 
 
@@ -378,8 +389,9 @@ def photoz_conventions_suite(
                 print(f"  building model ({example}, NLA, {tag}) ...",
                       flush=True)
                 info = u.load_frozen_info(example, tatt=False)
-                likelihood_block = \
-                    info["likelihood"][u.EXAMPLES[example]["likelihood"]]
+                likelihood_block = info["likelihood"][
+                    u.EXAMPLES[example]["likelihood"]
+                ]
                 likelihood_block["photoz_interpolation_type"] = interp
                 likelihood_block["photoz_zmid_convention"] = zmid
                 vector_path = os.path.join(
@@ -607,8 +619,7 @@ def nonlimber_suite(
                         sizes = ci.compute_data_vector_3x2pt_real_sizes()
                         nlen = int(like.ntheta)
                     else:
-                        sizes = \
-                            ci.compute_data_vector_3x2pt_fourier_sizes()
+                        sizes = ci.compute_data_vector_3x2pt_fourier_sizes()
                         nlen = _fourier_nlen(like)
                     # clustering physics may extend past the three
                     # probe blocks (an appended gg-cross block)
@@ -617,12 +628,12 @@ def nonlimber_suite(
                         # the kept (lens, source) pairs, lens bin
                         # outer, for the per-pair report labels
                         excluded = _ggl_excluded(like)
-                        pairs = [
-                            (zl, zs)
-                            for zl in range(int(like.lens_ntomo))
-                            for zs in range(int(like.source_ntomo))
-                            if (zl, zs) not in excluded
-                        ]
+                        pairs = []
+                        for lens_bin in range(int(like.lens_ntomo)):
+                            for source_bin in range(int(like.source_ntomo)):
+                                pair = (lens_bin, source_bin)
+                                if pair not in excluded:
+                                    pairs.append(pair)
 
             # tags = {flag value: report tag} of the first two
             # settings, so tags[0] names the non-Limber run and
@@ -692,8 +703,10 @@ def nonlimber_suite(
             for contribution, b in sorted(rows, reverse=True):
                 if contribution < 1.0e-3*max(dchi2, floor):
                     break
-                if "ggl" == kind and pairs is not None \
-                        and len(pairs) == nblocks:
+                if (
+                    "ggl" == kind and pairs is not None
+                    and len(pairs) == nblocks
+                ):
                     label = f"(lens {pairs[b][0]}, source {pairs[b][1]})"
                     print(f"      {label:24s} {contribution:.8g}")
                 else:
@@ -1025,6 +1038,7 @@ def _cube_diagonal_at_one_ell(cube):
       ValueError when the array is not three-dimensional with a
       multipole axis of length 1.
     """
+    # Find the singleton multipole axis before taking the tomographic diagonal.
     import numpy as np
 
     array = np.asarray(cube, dtype=np.float64)
@@ -1448,6 +1462,7 @@ def nonlimber_tolerance_suite(
             baselines the likelihood's own call captured, so the production
             boost gives back the production sizes exactly.
             """
+            # Restore every production control after a tolerance probe to avoid state leakage.
             production = cls.production
             cls.ci.init_accuracy_boost(
                 accuracy_boost=production["accuracy_boost"],
@@ -1719,6 +1734,7 @@ def nonlimber_tolerance_suite(
             reproduces the native masked quadratic against the survey data.
             The default setter restores the core-default vector bit for bit.
             """
+            # Check both the binding defaults and the compiled core defaults against the same vector.
             import numpy as np
 
             print(
@@ -1752,6 +1768,7 @@ def nonlimber_tolerance_suite(
                     f"chi2 = {self.chi2:.6f} vs frozen reference {reference:.6f}",
                 )
             else:
+                # The Evaluate route has no frozen score, so recompute its masked quadratic.
                 data = np.asarray(self.ci.get_dv_masked())
                 residual = self.vector - data
                 quadratic = float(residual @ self.icov @ residual)
@@ -1765,6 +1782,7 @@ def nonlimber_tolerance_suite(
                 divisor = max(1.0, 1.0 + 2.0 * (boost - 1.0))
                 expected = np.asarray(expected_defaults) / divisor
                 np.testing.assert_array_equal(self.ci.get_nonlimber_tolerance(), expected)
+            # Restore production even if a default-tolerance call raises midway.
             core = NONLIMBER_TOL_CORE_DEFAULTS
             try:
                 self._fiducial_vector()
@@ -1803,6 +1821,7 @@ def nonlimber_tolerance_suite(
               production tolerances, at the core defaults, at 0, and at
               the production values again; computed once per class.
             """
+            # Cache the zero-tolerance result only after restoring the production settings.
             import numpy as np
 
             if cls.zero_vector is not None:
@@ -1833,6 +1852,7 @@ def nonlimber_tolerance_suite(
 
         def test_2_tolerance_round_trip_is_bitwise(self):
             """A detour through other tolerances gives the vector back bitwise."""
+            # Returning to production must reproduce the original vector bit for bit.
             import numpy as np
 
             (
@@ -1947,11 +1967,15 @@ def nonlimber_tolerance_suite(
 
         def test_4_stencil_noise_without_early_exit(self):
             """Real space: the stencil noise at the core defaults and at 0."""
+
+            # Stencil noise is relevant only for the real-space projection.
             if "real" != self.space:
                 self.skipTest(
                     "the Fourier data vectors never take the "
                     "early exit (test 3: identical vectors)",
                 )
+
+            # Compare the default exits with both exits disabled at the production cap.
             lmax = self.production["lmax_nonlimber"]
             core = NONLIMBER_TOL_CORE_DEFAULTS
             default = self._measure(
@@ -1964,6 +1988,8 @@ def nonlimber_tolerance_suite(
                 lmax,
                 (0.0, 0.0),
             )
+
+            # Print the measured difference before applying any noise threshold.
             print(
                 f"\n  stencil noise sigma (h = {NONLIMBER_TOL_STEP}, FKEM "
                 f"cap {lmax}), bound at tolerance 0: {noise_bound}",
@@ -1974,6 +2000,8 @@ def nonlimber_tolerance_suite(
                     ("tolerance 0", zero),
                 ],
             )
+
+            # Only a finite noise bound can certify the stencil comparison.
             if noise_bound is not None:
                 for column in columns:
                     self.assertLess(
@@ -2045,6 +2073,8 @@ def nonlimber_tolerance_suite(
 
         def test_6_svd_noise(self):
             """The low-rank engine's noise at caps 150 and 200, next to FKEM."""
+
+            # Measure FKEM and SVD at each cap before comparing their noise estimates.
             fkem = {}
             svd = {}
             for lmax in NONLIMBER_TOL_SVD_LMAX:
@@ -2058,16 +2088,22 @@ def nonlimber_tolerance_suite(
                     lmax,
                     (0.0, 0.0),
                 )
+
+            # Keep the printed cap comparison aligned with the computed rows.
             print(
                 f"\n  SVD (rank {NONLIMBER_TOL_SVD_RANK}) against FKEM, "
                 f"tolerance 0 (rule {svd_rule}, margin {svd_margin}, "
                 f"bound {noise_bound}):",
             )
+
+            # The noise table summarizes both methods at every cap.
             rows = []
             for lmax in NONLIMBER_TOL_SVD_LMAX:
                 rows.append((f"FKEM cap {lmax}", fkem[lmax]))
                 rows.append((f"SVD cap {lmax}", svd[lmax]))
             self._noise_table(rows)
+
+            # Compare each cap's noise with the allowed SVD floor.
             for lmax in NONLIMBER_TOL_SVD_LMAX:
                 for column in columns:
                     value = svd[lmax]["sigma"][column]
@@ -2081,6 +2117,9 @@ def nonlimber_tolerance_suite(
                             f"{value:.3e} > (1 + {svd_margin}) sigma_FKEM "
                             f"= {other:.3e}",
                         )
+
+                    # The absolute bound applies separately from the relative FKEM
+                    # comparison.
                     if "bound" == svd_rule:
                         self.assertLess(
                             value,
@@ -2097,6 +2136,7 @@ def nonlimber_tolerance_suite(
             each case runs in a fresh python process that imports the
             interface and calls the setter.
             """
+            # A fatal native refusal runs in a child so it cannot end the remaining tests.
             import sys
 
             code = (
@@ -2169,9 +2209,13 @@ def nonlimber_tolerance_suite(
             fifth at AB = 3, and 0 at every boost when the setting is 0.
             The nonzero setting is the core defaults.
             """
+
+            # Use the resolved production settings as the reference for this check.
             production = self.production
             settings = NONLIMBER_TOL_CORE_DEFAULTS
             rows = []
+
+            # Restore native settings even if an intermediate assertion fails.
             try:
                 for boost in (
                     1.0,
@@ -2184,6 +2228,9 @@ def nonlimber_tolerance_suite(
                             "integration_accuracy"],
                         **production["probe_integration_factors"],
                     )
+
+                    # Read the effective tolerance after setting the boost, then repeat at
+                    # zero tolerance.
                     self.ci.init_nonlimber_tolerance(
                         gg_tol=settings[0],
                         gs_tol=settings[1],
@@ -2198,6 +2245,8 @@ def nonlimber_tolerance_suite(
                     ))
             finally:
                 self._restore_production()
+
+            # Print the read-back tolerances to expose boost-dependent scaling.
             print("\n  tolerances in use (gg, gs) against the accuracy boost:")
             for (
                 boost,
@@ -2209,6 +2258,8 @@ def nonlimber_tolerance_suite(
                     f"({effective[0]:.6g}, {effective[1]:.6g}); setting "
                     f"0 -> {tuple(zero)}",
                 )
+
+                # The native divisor changes only above boost one.
                 divisor = 1.0
                 if 1.0 < boost:
                     divisor = 1.0 + 2.0*(boost - 1.0)
@@ -2221,6 +2272,8 @@ def nonlimber_tolerance_suite(
                             f"{effective[index]} != {settings[index]}/"
                             f"{divisor}",
                     )
+
+                    # A requested zero tolerance must stay exactly zero after boosting.
                     self.assertEqual(
                         zero[index],
                         0.0,
@@ -2554,15 +2607,21 @@ def w_gg_scale_cut_suite(
               the likelihood object of the model (its lmax and angular
               binning are the interface's).
             """
+
+            # Reuse a model only when its engine matches the requested one.
             import numpy as np
             if cls._engine == engine:
                 return cls._like
+
+            # Load the frozen example and set the requested clustering engine.
             lk_name = u.EXAMPLES[example]["likelihood"]
             print(f"  building model ({example}, NLA, {engine}) ...",
                   flush=True)
             info = u.load_frozen_info(example, tatt=False)
             for key, value in W_GG_SCALE_CUT_ENGINES[engine].items():
                 info["likelihood"][lk_name][key] = value
+
+            # Evaluate once before reading the masked vector from the native interface.
             model = u.make_model(info)
             point = u.build_point(
                 model,
@@ -2571,6 +2630,8 @@ def w_gg_scale_cut_suite(
             )
             u.evaluate_chi2(model, point)
             ci = _interface(u)
+
+            # Cache the model and vector together so later calls use matching controls.
             cls._engine = engine
             cls._model = model
             cls._point = point
@@ -3156,20 +3217,28 @@ def fourier_ss_gs_scale_cut_suite(
             Returns:
               the likelihood object of the model.
             """
+
+            # A default-engine request may reuse only the cached default model.
             import numpy as np
             if engine is None and cls._model is not None:
                 return cls._like
             if engine is not None and cls._engine == engine:
                 return cls._like
+
+            # Resolve the requested engine before constructing its model.
             lk_name = u.EXAMPLES[example]["likelihood"]
             label = "default gs engine" if engine is None else engine
             print(f"  building model ({example}, NLA, {label}) ...",
                   flush=True)
             info = u.load_frozen_info(example, tatt=False)
+
+            # Change the galaxy-shear engine only when the caller specified one.
             if engine is not None:
                 overrides = SS_GS_SCALE_CUT_GS_ENGINES[engine]
                 for key, value in overrides.items():
                     info["likelihood"][lk_name][key] = value
+
+            # Evaluate once before keeping the model and masked vector together.
             model = u.make_model(info)
             point = u.build_point(
                 model,
@@ -3634,6 +3703,7 @@ def _pair_block_scores(
       largest |delta|/sigma over the kept pair entries, the dchi2 of
       every entry outside the pair block).
     """
+    # Separate pair-block error from leakage outside the block under the full inverse covariance.
     import numpy as np
     in_pairs = np.where(
         pair,
@@ -3838,8 +3908,12 @@ def pair_quadrature_suite(
               dict level -> (dchi2 whole, dchi2 pair block, max band
               |delta|/sigma, dchi2 outside the pair block).
             """
+
+            # All levels are scored against the same reference vector.
             ref = vectors[reference_level]
             scores = {}
+
+            # Print the reference metadata before showing each level's errors.
             print(
                 f"\n  pair-quadrature report ({example}, reference "
                 f"level {reference_level} = "
@@ -3849,6 +3923,8 @@ def pair_quadrature_suite(
                 "    level  nodes  dchi2 whole   dchi2 pairs   "
                 "max |dd|/sigma  dchi2 outside",
             )
+
+            # Return scores in the same order as the tested levels.
             for level in levels:
                 if level == reference_level:
                     continue
@@ -3859,6 +3935,8 @@ def pair_quadrature_suite(
                     pair,
                     used,
                 )
+
+                # Print the computed score on the same row as its level and grid size.
                 scores[level] = score
                 print(
                     f"    {level:5d}  {128 + 64*abs(level):5d}  "
@@ -3873,6 +3951,7 @@ def pair_quadrature_suite(
             level,  # integration accuracy level being tested
         ):
             """Assert the Fisher tolerances at one level."""
+            # Both pair-block error and off-band leakage must meet the Fisher bound.
             self.assertLess(
                 scores[level][1],
                 PAIR_QUADRATURE_FISHER_DCHI2,
@@ -3891,6 +3970,7 @@ def pair_quadrature_suite(
 
         def test_pair_quadrature(self):
             """Default, next and Fisher levels against the reference (checks 1-5)."""
+            # Compare each integration rung against a finer reference on identical data rows.
             import numpy as np
             levels = sorted({
                 0,
@@ -3951,6 +4031,7 @@ def pair_quadrature_suite(
         )
         def test_pair_quadrature_ladder(self):
             """The full ladder sweep (checks 6-8)."""
+            # Keep the deeper ladder and its saved scores tied to one reference calculation.
             import json
             levels = (sorted({
                 0,

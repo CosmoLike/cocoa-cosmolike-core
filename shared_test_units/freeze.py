@@ -1,5 +1,15 @@
 """The shared freeze generator behind each project's maintainer tool.
 
+How to read this module
+-----------------------
+Start at freeze_main for the permitted update modes. Then follow
+freeze_example to see how a resolved model and one sampled point become a
+frozen configuration, and compute_references for the stored chi2 values.
+Read generate_datavector and descriptor rewriting when changing survey
+files; skip worker launch details on a first reading. A descriptor is a
+.dataset text file naming a vector, covariance and mask. The manifest is
+the index of frozen files and their SHA-256 byte fingerprints.
+
 Every project's tests/generate_frozen_reference.py (re)creates the
 frozen state its unit tests run on: the frozen configuration modules,
 the generated data vectors with their dataset descriptors, the
@@ -213,8 +223,8 @@ def freeze_example(
     live = _read_freeze_source(project_dir=project_dir, source=cfg["provenance"])
     # The evaluate sampler's override block is the example's fiducial
     # point; keep it before stripping the sampler from the info.
-    # dict(...) makes an independent copy, so the pop below cannot
-    # take the block with it.
+    # Keep the sampled point before removing the evaluate sampler: the
+    # frozen example must still know which point its reference chi2 scores.
     override = dict(live["sampler"]["evaluate"]["override"])
     live.pop("sampler", None)
     live.pop("output", None)
@@ -367,8 +377,8 @@ def _retype_descriptor_line(
             f"{source}: expected exactly one {key} line, "
             f"found {replaced}",
         )
-    # "".join glues the kept lines back into one text; nothing is
-    # inserted between them (each line kept its newline)
+    # Keep the untouched lines and their original endings so the generated
+    # descriptor differs only at the requested key.
     return "".join(out_lines)
 
 
@@ -694,6 +704,8 @@ def refresh_references(
       nothing; frozen/reference_chi2.json is rewritten and every
       changed value is printed as old -> new.
     """
+    # Only the named example is refreshed; other frozen references retain their original
+    # provenance.
     with open(u.REFERENCE_FILE) as f:
         reference = json.load(f)
     cfg = u.EXAMPLES[example]
@@ -731,6 +743,7 @@ def configure_nmodels_threads(
     Returns:
       None. Sets the BLAS environment and the native OpenMP team.
     """
+    # BLAS must load with one thread before restoring the requested native OpenMP team.
     from importlib import import_module
     from pathlib import Path
 
@@ -788,6 +801,8 @@ def distributed_nmodels_vectors(
       RuntimeError on every rank when a worker fails, its precision differs,
       or the gathered vectors have an unexpected shape.
     """
+    # Ranks evaluate disjoint rows, then rank zero checks precision identity and
+    # restores the input row order.
     from . import suites
 
     if mpi_comm is None:
@@ -837,6 +852,7 @@ def distributed_nmodels_vectors(
             fingerprint = None
             failure = f"rank {rank}: {type(error).__name__}: {error}"
 
+    # Gather is checked against rank ownership before rows are interleaved again.
     parts = mpi_comm.gather((vectors, fingerprint, failure), root=0)
     problem = None
     if 0 == rank:

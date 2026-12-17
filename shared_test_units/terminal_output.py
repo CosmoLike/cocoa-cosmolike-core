@@ -1,5 +1,14 @@
 """Print short step reports after tee has saved the full command output.
 
+How to read this module
+-----------------------
+Start at show_step: it chooses the short terminal report for one completed
+command. Then read the relevant show_* function, such as
+show_ee2_benchmark or show_w0wa_accuracy_line, for its parsed quantities.
+Skip line-token helpers until a printed value is wrong. The full output
+was already saved by tee; this module selects lines for a human summary
+and does not recompute any cosmological prediction.
+
 The covariance and accuracy drivers pipe every command through tee, so
 the complete output is already on disk. The show_* functions in this
 module read those captured lines and print one short block per step:
@@ -16,7 +25,7 @@ import os
 import re
 import sys
 
-from .readme_format import dchi2_text
+from .readme_results import dchi2_text
 
 
 TITLES = {
@@ -24,12 +33,12 @@ TITLES = {
     "survey_preflight": "Check OpenMP placement for survey accuracy",
     "fourier_cap_preflight": "Check OpenMP placement for the Fourier scan",
     "fourier_cap_scan": "Compare Fourier predictions with the ℓ = 5000 reference",
-    "emulator_shear": "Cosmic shear — EMUL2 vs CAMB",
-    "emulator_3x2pt": "3×2pt — EMUL2 vs CAMB",
-    "emulator_6x2pt": "6×2pt — EMUL2 vs CAMB",
-    "emulator_4x2ptN": "4×2pt+N — EMUL2 vs CAMB",
-    "emulator_4x2pt_N": "4×2pt+N — EMUL2 vs CAMB",
-    "emulator_6x2pt_N": "6×2pt+N — EMUL2 vs CAMB",
+    "emulator_shear": "Cosmic shear · EMUL2 vs CAMB",
+    "emulator_3x2pt": "3×2pt · EMUL2 vs CAMB",
+    "emulator_6x2pt": "6×2pt · EMUL2 vs CAMB",
+    "emulator_4x2ptN": "4×2pt+N · EMUL2 vs CAMB",
+    "emulator_4x2pt_N": "4×2pt+N · EMUL2 vs CAMB",
+    "emulator_6x2pt_N": "6×2pt+N · EMUL2 vs CAMB",
     "ee2_benchmark": "EuclidEmulator2 comparison",
     "baseline_yamls": "Baseline YAMLs",
     "unit_tests": "Unit tests",
@@ -52,8 +61,8 @@ TITLES = {
     "fisher_summary_tatt_shear": "Cosmic shear Fisher forecast with TATT",
     "fisher_summary_tatt_3x2pt": "3×2pt Fisher forecast with TATT",
     "fisher_summary_nmodels": "3×2pt Fisher forecast for the N-models check",
-    "fisher_summary_emulator_shear": "Cosmic shear — CAMB forecast for selecting emulator test points",
-    "fisher_summary_emulator_3x2pt": "3×2pt — CAMB forecast for selecting emulator test points",
+    "fisher_summary_emulator_shear": "Cosmic shear · CAMB forecast for selecting emulator test points",
+    "fisher_summary_emulator_3x2pt": "3×2pt · CAMB forecast for selecting emulator test points",
     "focused_draws": "Draw focused points for the emulator and N-models checks",
     "nmodels_replay": "Verify the saved N-models draws",
     "integration_draws": "Draw focused points for the native integration checks",
@@ -95,10 +104,10 @@ TITLES = {
     "integration_focused_3x2pt": "Select 3×2pt integration settings",
     "fom_shear": "Check Fisher convergence for cosmic shear",
     "fom_3x2pt": "Check Fisher convergence for 3×2pt",
-    "w0wa_lcdm_baseline_shear": "Cosmic shear — ΛCDM MCMC settings on broad w0wa points",
-    "w0wa_lcdm_baseline_3x2pt": "3×2pt — ΛCDM MCMC settings on broad w0wa points",
-    "w0wa_table1_shear": "Cosmic shear — w0wa postprocessing",
-    "w0wa_table1_3x2pt": "3×2pt — w0wa postprocessing",
+    "w0wa_lcdm_baseline_shear": "Cosmic shear · ΛCDM MCMC settings on broad w0wa points",
+    "w0wa_lcdm_baseline_3x2pt": "3×2pt · ΛCDM MCMC settings on broad w0wa points",
+    "w0wa_table1_shear": "Cosmic shear · w0wa postprocessing",
+    "w0wa_table1_3x2pt": "3×2pt · w0wa postprocessing",
     "w0wa_retime_both": "Time w0wa and ΛCDM settings for both probes",
     "w0wa_retime_shear": "Time w0wa and ΛCDM settings for cosmic shear",
     "w0wa_retime_3x2pt": "Time w0wa and ΛCDM settings for 3×2pt",
@@ -131,8 +140,16 @@ def display_paths(text):
 
 def highlight_counts(text):
     """Color successful and failed counts without changing the numbers."""
-    text = re.sub(r"\b\d+ passed", lambda m: highlight(m[0], "32"), text)
-    return re.sub(r"\b[1-9]\d* failed", lambda m: highlight(m[0], "31"), text)
+    def green_count(match):
+        """Color the complete matched pass count green."""
+        return highlight(match[0], "32")
+
+    def red_count(match):
+        """Color the complete nonzero failure count red."""
+        return highlight(match[0], "31")
+
+    text = re.sub(r"\b\d+ passed", green_count, text)
+    return re.sub(r"\b[1-9]\d* failed", red_count, text)
 
 
 def show_initial_checks(
@@ -148,6 +165,9 @@ def show_initial_checks(
     details = []
     purpose = []
     duration = None
+
+    # Keep diagnostic lines in input order. The summary may arrive last when several
+    # ranks write to the same log.
     for raw in lines:
         line = raw.rstrip("\n").replace("\033[0m", "")
         if not line or re.fullmatch(r"\[[^]]+\] Rank \d+ bound to (package|socket)\[.+\]", line):
@@ -165,6 +185,9 @@ def show_initial_checks(
             if line.startswith("baseline report: "):
                 if line.endswith((" runs the baseline settings", " 0 setting(s) differ")):
                     continue
+
+        # The progress dots carry no counts. Parse the final pytest line even when one
+        # category, such as errors, is absent.
         elif "unit_tests" == name:
             if re.fullmatch(r"[.sFE]+ +\[\s*\d+%\]", line):
                 continue
@@ -172,6 +195,9 @@ def show_initial_checks(
             if summary:
                 results = re.findall(r"(\d+) (passed|failed|errors?|skipped)\b", summary[1])
                 if results:
+
+                    # findall yields (count, status) pairs as text. Index counts by
+                    # status so their order in the summary does not matter.
                     totals = {status: int(n) for n, status in results}
                     passed = totals.get("passed", 0)
                     failed = totals.get("failed", 0) + totals.get("errors", totals.get("error", 0))
@@ -202,6 +228,9 @@ def show_initial_checks(
                 ]
                 continue
         details.append(display_paths(line))
+
+    # Use the measured duration when available. The formatter clock is a fallback for
+    # reports without one.
     if duration is None:
         duration = f"{time.monotonic() - start:.2f}"
     if counts is None:
@@ -249,6 +278,9 @@ def nonlimber_result(
         name = f"ΛCDM example vs ℓ_max = {example[4]}"
         print(f"        {name:<40} {float(example[1]):>10.2g} {'—':>12}")
         return
+
+    # A choice of approximation and the stability of its reference are separate
+    # results.
     stability = re.fullmatch(
         r"# reference stability: cap (\d+) against the reference cap (\d+) "
         r"\(both exits off\): maximum delta chi2 (\S+) over the (\d+) points, "
@@ -353,7 +385,10 @@ def scan_lines(
                       flush=True)
             continue
         if line.startswith("NATIVE_PLAN "):
-            _, points, count, *families = line.split()
+            fields = line.split()
+            points = fields[1]
+            count = fields[2]
+            families = fields[3:]
             total = int(count)
             sample = f"{points} broad points"
             if held:
@@ -405,6 +440,9 @@ def nmodels_lines(lines, ranks):
     if not summaries:
         yield "WARNING  No pytest summary received. See the step log.\n"
         return
+
+    # The set collapses identical per-rank summaries. Conflicting outcomes must stay
+    # visible instead of becoming one misleading total.
     outcomes = {tuple(sorted(counts.items())) for counts, _, _ in summaries}
     allowed = {"passed", "failed", "error", "errors", "deselected", "warning", "warnings"}
     if (len(outcomes) != 1 or not set(summaries[0][0]) <= allowed
@@ -432,6 +470,9 @@ def cost_lines(name, lines):
                      line, re.I):
             yield raw
             continue
+
+        # The dry run identifies the point to time. Only the later measurement
+        # contains both wall and native costs.
         if name == "cost_dry_run":
             point = re.search(r"--cost-point \w+ is seed (\d+) \(([^,]+), MCMC delta chi2 (\S+)", line)
             if point:
@@ -452,6 +493,9 @@ def cost_lines(name, lines):
                        f"{measured[3]:>13}{measured[4]:>15}")
             elif line.startswith("Fastest qualifying model:"):
                 yield "      " + line
+
+        # A refinement checks the reference itself. Any row whose classification
+        # changed must remain visible.
         elif name == "cost_refined":
             match = re.match(r"Reference local×(\S+) stability Δχ²=([^;]+); finer local×(\S+)", line)
             if match:
@@ -474,6 +518,9 @@ def worker_errors(lines):
         if line.endswith("Traceback (most recent call last):"):
             traceback = True
             continue
+
+        # Skip repeated stack frames but keep the first occurrence of each distinct
+        # exception across ranks.
         if traceback:
             if (raw.startswith(("  ", "\t"))
                     and not re.search(r"\b(warn(?:ing)?|error|fatal|critical)\b", line, re.I)):
@@ -504,6 +551,9 @@ def _diagnostic(line):
         return "WARNING  External priors may be unnormalized. See the log for names."
     if line.startswith("[parameterization] *WARNING* There are repeated parameter labels:"):
         return "WARNING  Some parameters share a plot label. See the log for names."
+
+    # The three captured fields identify the estimator and its training and runtime
+    # versions.
     version = re.search(
         r"InconsistentVersionWarning: Trying to unpickle estimator (\S+) "
         r"from version (\S+) when using version ([0-9.]*[0-9])",
@@ -512,6 +562,9 @@ def _diagnostic(line):
     if version:
         return (f"WARNING  {version[1]} saved with scikit-learn {version[2]}, "
                 f"loaded with {version[3]}")
+
+    # Some native failures kill a rank without raising a Python exception. Preserve
+    # the MPI signal or abort message too.
     if line.startswith(("E  ", "Traceback ")):
         return display_paths(line)
     if re.search(r"abort|segmentation fault|signal \d+|killed|terminated", line, re.I):
@@ -793,6 +846,9 @@ def show_ee2_benchmark(lines):
         if traceback:
             print(display_paths(raw.rstrip("\n")))
             continue
+
+        # The JSON settings span several lines in the log. Tracebacks take priority
+        # even if a partial settings block was printed.
         if raw.startswith("{"):
             settings = True
         if settings:
@@ -801,6 +857,9 @@ def show_ee2_benchmark(lines):
             continue
         if re.match(r"^Stage \d+ steps\s", line):
             continue
+
+        # split on tabs to keep fields such as implementation names intact. Accuracy
+        # and speed use different record layouts.
         if line.startswith("EE2_REPORT "):
             fields = line.split("\t")
             if 5 == len(fields) and fields[0] == "EE2_REPORT accuracy":
@@ -892,6 +951,9 @@ def show_w0wa_accuracy_line(
         ):
             return True
         return False
+
+    # The LCDM-only baseline and the paired table both report broad scores. Use the
+    # step name to choose the format.
     if not name.startswith("w0wa_table1_"):
         return False
     if re.match(r"^\w+ LCDM postprocessing floor: \{", line):
@@ -918,6 +980,9 @@ def show_w0wa_accuracy_line(
             median=float(score[3]),
         )
         return True
+
+    # The two component times use the same point. Print them together so a slow CAMB
+    # call is distinguishable from a slow likelihood.
     timing = re.fullmatch(
         r"# time over the MCMC setting at the broad points \(report only, "
         r"(\d+) OpenMP threads\): CosmoLike (\S+) \(ratio of the means\), "
@@ -932,6 +997,8 @@ def show_w0wa_accuracy_line(
     if line.startswith("# not the timing count "):
         print("      " + line[2:])
         return True
+
+    # A row reused from a saved bank has no fresh measurement to report.
     if line.startswith("# rows kept from the previous record "):
         print("      Some rows retain timings from an earlier run.")
         return True
@@ -1008,6 +1075,9 @@ def _survey_case(case):
         "4x2pt_N": "4×2pt+N",
         "6x2pt_N": "6×2pt+N",
     }
+
+    # Remove the cosmology prefix and alignment suffix before looking up the probe. An
+    # unfamiliar probe keeps its original name.
     model = ""
     if case.startswith("w0wa_"):
         model = "w₀wₐ "
@@ -1024,6 +1094,9 @@ def _step_title(name):
     """Resolve fixed titles first, then the steps repeated for several probes."""
     if name in TITLES:
         return TITLES[name]
+
+    # Each prefix identifies the action. The rest of the step name specifies the probe
+    # and alignment model.
     for prefix, action in (
         ("fisher_prepare_", "Prepare the ΛCDM Fisher inputs"),
         ("fisher_summary_lcdm_", "ΛCDM Fisher forecast"),
@@ -1037,7 +1110,7 @@ def _step_title(name):
         ("fom_", "Check Fisher convergence"),
     ):
         if name.startswith(prefix) and not name.startswith("nmodels_frozen"):
-            return _survey_case(name[len(prefix):]) + " — " + action
+            return _survey_case(name[len(prefix):]) + " · " + action
     return name.replace("_", " ").capitalize()
 
 
@@ -1046,6 +1119,8 @@ def _show_survey_inputs(lines):
     samples = []
     for raw in lines:
         line = raw.strip()
+        # Joint draws carry a Fisher forecast; legacy draws can identify the
+        # forecast in a later proposal line, so keep their row until then.
         joint = re.fullmatch(
             r"(\w+)\s+(\d+) joint Fisher focused and (\d+) broad points\s+blocks (.+)",
             line,
@@ -1095,9 +1170,16 @@ def _show_survey_inputs(lines):
         elif line:
             print("\t" + highlight_counts(display_paths(line)))
     if samples:
-        if any(sample[1] == "—" for sample in samples):
+        has_pending = False
+        has_draws = False
+        for sample in samples:
+            if sample[1] == "—":
+                has_pending = True
+            else:
+                has_draws = True
+        if has_pending:
             print("\tJoint Fisher forecasts and point draws are pending where marked.")
-        if any(sample[1] != "—" for sample in samples):
+        if has_draws:
             print("\tDraws use each example’s priors.")
         print(f"\t{'Probe':<26}{'Focused':>8}{'Broad':>8}   {'Observables':<28}   Fisher proposal")
         for label, focused, broad, blocks, source in samples:
@@ -1118,6 +1200,8 @@ def _bias_inputs(lines):
             _show_diagnostic(line=line, seen=seen)
 
     try:
+        # The producer writes JSON across several log lines. Interpret it
+        # only after the closing brace, then print a shorter physical summary.
         report = json.loads("\n".join(payload))
         modes = report["modes"]
         quadratic_names = report["quadratic_names"]
@@ -1204,6 +1288,8 @@ def _survey_messages(lines):
     seen = set()
     for raw in lines:
         line = raw.strip()
+        # A traceback's indented source lines are useful in the full log;
+        # the terminal summary keeps its exception and diagnostic messages.
         if line.startswith("Traceback "):
             traceback = True
             interrupted = True
@@ -1240,12 +1326,14 @@ def _survey_messages(lines):
 
 def _projection_report(lines):
     """Show which reference pair or candidate failed and keep the saved row IDs."""
-    from .survey_refinement import COUNT, LIMIT
+    from .survey_points_and_blocks import COUNT, LIMIT
 
     seen = set()
     failed = False
     for raw in _survey_messages(lines):
         line = raw.strip()
+        # The producer prints one failure per candidate with explicit row IDs.
+        # Rephrase only its reason; do not recompute the producer's verdict.
         problem = re.fullmatch(r"FAIL\s+(\w+)\s+(\w+) at rows (\[[\d, ]+\])", line)
         if problem:
             key, reason, points = problem.groups()
@@ -1281,6 +1369,8 @@ def _bias_comparison(lines):
     seen = set()
     for raw in _survey_messages(lines):
         line = raw.strip()
+        # Focused maxima decide certification; broad maxima are displayed as
+        # diagnostics and never promoted to a pass/fail decision here.
         row = re.fullmatch(
             r"\w+ (\w+_vs_\w+): focused max (\S+); broad max (\S+)", line,
         )
@@ -1325,6 +1415,8 @@ def _fourier_scan(lines):
     seen = set()
     for raw in lines:
         line = raw.strip()
+        # Preserve the producer's cap selection; this parser only aligns its
+        # focused and broad maxima into a compact terminal table.
         if line.startswith("candidate\t"):
             print(f"\t{'ℓ_max':<16}{'Focused max Δχ²':>18}{'Broad max Δχ²':>18}")
             continue

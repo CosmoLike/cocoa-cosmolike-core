@@ -1,5 +1,14 @@
 """Shared numerical checks, thread settings and comparison reports.
 
+How to read this module
+-----------------------
+Start with make_model and evaluate_chi2 to see one model and one score.
+Then read the fixed-point tables and report_* printers that make survey
+comparisons repeatable. Read the thread checks and child-process helpers
+when tracing a launch failure; they are separate from the chi2 algebra.
+Here a project helper is the survey's cocoa_test_utils module, which supplies
+paths, example names and model settings. A worker is a fresh Python process.
+
 This module holds the pieces every survey's data-vector tests use in
 common:
 
@@ -249,8 +258,6 @@ def _baryon_dataset(label):
       the frozen/data descriptor file name, e.g.
       baryon_spk_akino.dataset for "spk akino".
 
-    Raises:
-      nothing.
     """
     return "baryon_" + label.replace(" ", "_") + ".dataset"
 
@@ -499,8 +506,6 @@ def fastpt_comparison_points(prefix):
       a list of 30 {parameter name: value} dictionaries, one per
       comparison point, index-aligned with _FASTPT_COMPARISON_VALUES.
 
-    Raises:
-      nothing.
     """
     names = [
         f"{prefix}_A1_1",
@@ -711,6 +716,8 @@ def timing_record_problem(
       None when the record may be published; else the reason (text) with
       the fix.
     """
+    # A timing record with absent or mixed thread counts cannot support a comparable
+    # cost claim.
     import re
 
     with open(path) as stream:
@@ -829,8 +836,9 @@ def own_process(test_file):
       the decorator to apply to the test method.
 
     Raises:
-      nothing at decoration time; the decorated method fails with an
-      AssertionError naming the test when its process exits nonzero.
+      The wrapped test raises AssertionError if its child exits with a
+      nonzero status. The child's error is printed in the terminal, and
+      stopping prevents a failed race check from being counted as passed.
     """
     # functools.wraps copies the method's name and docstring onto the
     # wrapper, so unittest and pytest still collect and report the
@@ -883,7 +891,7 @@ def own_process(test_file):
             environment["OMP_NUM_THREADS"] = REQUIRED_OMP_THREADS
             print(f"  running {test_id} in its own process ...",
                   flush=True)
-            # subprocess.run starts the child (sys.executable = this
+            # run_worker starts the child (sys.executable = this
             # same python) and BLOCKS until it exits
             import sys
             completed = run_worker(
@@ -947,9 +955,9 @@ def make_model(info):
       a few seconds; the callers print a progress line first.
 
     Raises:
-      whatever cobaya's get_model raises on an invalid configuration
-      (the frozen strings were valid at freeze time, so a failure
-      here signals an environment or code change, not a data change).
+      Cobaya's model-building error when a frozen input no longer builds.
+      Stop before scoring chi2; the preceding progress line identifies the
+      example, and Cobaya's error identifies the missing or changed setting.
     """
     from cobaya.model import get_model
 
@@ -1167,8 +1175,6 @@ def report_chi2_test(
     Returns:
       |chi2 - ref|, the printed difference.
 
-    Raises:
-      nothing.
     """
     delta = abs(chi2 - ref)
     # one multi-line f-string: '-' * 66 repeats the dash 66 times (a
@@ -1207,8 +1213,6 @@ def report_race_test(
     Returns:
       |tenth - fresh|, the printed difference.
 
-    Raises:
-      nothing.
     """
     delta = abs(tenth - fresh)
     # the same construct as report_chi2_test's block, at :.8f (a
@@ -1256,8 +1260,6 @@ def report_accuracy(
     Returns:
       chi2_high - default_ref, the printed difference.
 
-    Raises:
-      nothing.
     """
     delta = chi2_high - default_ref
     # ljust(28) pads each name to the same column so the = signs line
@@ -1295,8 +1297,6 @@ def report_knob(
     Returns:
       chi2 - default_ref, the printed difference.
 
-    Raises:
-      nothing.
     """
     delta = chi2 - default_ref
     # :30s pads the label to 30 characters so the columns line up;
@@ -1346,8 +1346,6 @@ def report_fastpt_comparison(
       max of dchi2_low over the points, the quantity the calling
       test asserts on.
 
-    Raises:
-      nothing.
     """
     import numpy as np
 
@@ -1612,6 +1610,8 @@ def draw_nmodels_prior_rows(
       ValueError if a seed exhausts the draw budget or a finite external
       prior contributes a nonzero weight instead of a hard cut.
     """
+    # Only draws satisfying every prior factor enter the fixed model table; rejection
+    # preserves each row seed.
     import numpy as np
     from cobaya.parameterization import Parameterization
     from cobaya.prior import Prior
@@ -2023,6 +2023,8 @@ def check_focused_groups(
       a row lies outside the joint 95% region, or a saved flag
       disagrees with its r2.
     """
+    # The inner and shell counts are checked separately so a valid total cannot hide a
+    # misplaced focused point.
     import numpy as np
 
     radius2 = np.asarray(radius2, dtype=np.float64)
@@ -2042,6 +2044,8 @@ def check_focused_groups(
         if flags.dtype != bool or flags.shape != radius2.shape:
             raise ValueError(f"{label}: save one bool group flag per row.")
     problems = []
+    # Pointwise radii enforce the intended inner region and shell, beyond the aggregate
+    # counts.
     for row in range(count):
         if radius2[row] > outer_limit * high:
             problems.append(f"row {row}: r2 = {radius2[row]:.6g} outside 95%")
@@ -2150,6 +2154,8 @@ def check_reference_focused_table(
       ValueError when a Fisher name is missing from the table, or the
       rows are not 13 inside 68% and 12 between 68% and 95%.
     """
+    # The reference summary fixes parameter order before the table is checked for the
+    # expected focused geometry.
     from pathlib import Path
 
     import numpy as np
@@ -2203,6 +2209,8 @@ def focused_table_digest(
     Returns:
       the hexadecimal SHA-256 digest (str).
     """
+    # Hash names and little-endian values together; equal bytes with different parameter
+    # labels are different samples.
     import json
 
     import numpy as np
@@ -2518,6 +2526,8 @@ def sigma8_window_model(
     Raises:
       ValueError when the yaml does not derive sigma8.
     """
+    # Nuisance parameters are fixed while the cosmology varies, isolating the sigma8
+    # window from survey nuisance draws.
     from copy import deepcopy
 
     from cobaya.yaml import yaml_load_file
@@ -2641,6 +2651,8 @@ def report_random_model_summary(deltas):
     Returns:
       (minimum, median, maximum) of the deltas as floats.
     """
+    # The median describes typical broad-point error, while the maximum keeps the worst
+    # model visible.
     import numpy as np
 
     lowest = float(np.min(deltas))
@@ -2734,6 +2746,8 @@ def report_nonlinear_comparison(
     Returns:
       nothing; the report goes to stdout.
     """
+    # Nonlinear-model distances are advisory; no acceptance limit is inferred from this
+    # report.
     import numpy as np
 
     print(f"\n==== {label} ====", flush=True)

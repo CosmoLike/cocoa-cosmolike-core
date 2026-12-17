@@ -1,5 +1,15 @@
 """Measure the accuracy of CosmoLike line-of-sight integration.
 
+How to read this module
+-----------------------
+Start at native_integration_suite and _native_trial: a trial holds the
+cosmology fixed while changing one numerical integration setting. Then
+read check_focused_native_accuracy and select_focused_native_setting for
+the focused-sample pass rule. Follow _native_postprocessing_choice for the
+broad-prior rule. Skip _native_trial_jobs and _merge_native_parts on a
+first reading unless investigating MPI row ownership. Native here means
+the compiled CosmoLike projection code, rather than the CAMB background.
+
 A trial keeps the physical point and the survey covariance fixed and changes
 the quadrature rule. The focused draws test the numerical settings used for
 sampling. The broader prior draws test settings for reweighting a chain.
@@ -299,6 +309,8 @@ def _check_native_threads(
     expected=int(NATIVE_TIMING_THREADS),  # OpenMP threads requested for this run
 ):
     """Check the loaded project library and every loaded BLAS pool."""
+    # The native OpenMP team and every BLAS pool are checked together so measured costs
+    # use the declared thread policy.
     from ctypes import CDLL
     from threadpoolctl import threadpool_info
 
@@ -479,6 +491,8 @@ def _native_reference_key(
     Returns:
       the key dict of reference_store.reference_key.
     """
+    # The reference key includes resolved physics and point rows; a numeric match from
+    # other inputs is not reusable.
     from copy import deepcopy
     from cobaya.input import update_info
     from . import reference_store
@@ -544,6 +558,8 @@ def _checked_native_entry(
       the entry (no check pending), or None when the reference must be
       computed again (no entry, or the row check failed).
     """
+    # A pending reference is verified against the current source before it contributes a
+    # saved comparison.
     from . import reference_store
 
     if entry is None or not entry["check_pending"]:
@@ -576,6 +592,7 @@ def _checked_native_entry(
         )
         return vectors[0]
 
+    # Recompute one row before trusting an entry inherited from a previous run.
     passed = reference_store.check_stored_row(
         context=store,
         key=key,
@@ -601,13 +618,19 @@ def _focused_native_rows(
     rank zero and compare the digests from the other ranks. Include
     failures in the gather so every worker can receive the stop message.
     """
+
+    # Partition points by MPI rank before constructing the local request.
     rank = mpi_comm.Get_rank()
     size = mpi_comm.Get_size()
     local = dict(request)
     local["points"] = request["points"][rank::size]
+
+    # Empty ranks still participate in gather with a result placeholder.
     precision = None
     result = None
     error = None
+
+    # Capture a local failure so the root rank can report all workers coherently.
     if local["points"]:
         try:
             vectors, seconds, precision = _native_trial(
@@ -620,6 +643,8 @@ def _focused_native_rows(
             result = (vectors, seconds, _native_array_digest(precision))
         except Exception as caught:
             error = f"rank {rank}: {type(caught).__name__}: {caught}"
+
+    # Only rank zero combines the gathered point results.
     gathered = mpi_comm.gather((error, result), root=0)
     if 0 == rank:
         return _collect_focused_native_rows(
@@ -635,6 +660,8 @@ def _collect_focused_native_rows(
     precision,  # masked inverse covariance from rank zero
 ):
     """Restore input order before either scoring or storing a trial."""
+    # Every rank must return the same masked precision before vectors can be reassembled
+    # by point index.
     import numpy as np
 
     for error, _ in gathered:
@@ -729,6 +756,8 @@ def _stored_native_trial(
       (vectors, seconds, precision) as _native_trial; seconds is NaN for
       a reused entry.
     """
+    # An available stored reference is checked before reuse; otherwise the focused trial
+    # computes it afresh.
     from . import reference_store
 
     if store is None:
@@ -762,6 +791,7 @@ def _stored_native_trial(
         setting=setting,
         common=common,
     )
+    # A valid stored vector avoids repeated expensive native evaluation.
     if entry is not None:
         return _native_trial(
             setting=setting,
@@ -1514,6 +1544,7 @@ def _class_yaml_values(
       {key: float} for the keys the yaml states with a finite number; an
       empty dict when the file does not exist.
     """
+    # Only finite declared class YAML controls can enter the native setting table.
     import math
 
     from cobaya.yaml import yaml_load_file
@@ -2200,6 +2231,8 @@ def _native_scan_finer_store(
       key of each family's finer reference and its stored entry (None
       when it is evaluated in this run).
     """
+    # Finer references are keyed per family because probe combinations use different
+    # masks and point banks.
     from . import reference_store
     from .freeze import _read_freeze_source
 
@@ -2210,6 +2243,7 @@ def _native_scan_finer_store(
     )
     keys_by_family = {}
     entries_by_family = {}
+    # Each family gets its own resolved key and source check before reuse.
     for family in families:
         config = families[family]
         source = _read_freeze_source(
@@ -2269,10 +2303,14 @@ def _print_native_candidates(
     tolerance,  # strict prediction-distance limit
 ):
     """Show the broad-point comparison in the same order as the saved table."""
+
+    # Column headings reflect the candidate controls selected for this run.
     headings = ["Level"]
     for key in keys[1:]:
         headings.append(key.removeprefix("integration_accuracy_"))
     controls = " ".join(f"{name:>3}" for name in headings)
+
+    # Group columns by probe and model before printing candidate rows.
     probes = ""
     models = ""
     for family in families:
@@ -2280,11 +2318,15 @@ def _print_native_candidates(
         probe = probe.replace("x", "×")
         probes += f" {probe:>8}"
         models += f" {model.upper():>8}"
+
+    # State the broad-point limit and eligibility rule above the table.
     print(f"  Largest Δχ² over eligible broad points per model (limit {tolerance:g})")
     print("  ss = shear, gs = galaxy–shear, gg = clustering. Time sums the model means.")
     print("  Eligible settings meet the MCMC minimum and pass the finer-grid check.")
     print(f"  {'':{len(controls)}}{probes}   Total")
     print(f"  {controls}{models}     [s] Eligible  Pass")
+
+    # Each row reports its score and timing alongside whether it may be chosen.
     for row, setting in enumerate(candidates):
         fields = f"{setting[0]:>5g}"
         for multiplier in setting[1:]:
@@ -2318,6 +2360,8 @@ def _print_native_broad_summary(
     Side effects:
       Prints the selected setting and its per-model broad-point results.
     """
+    # The broad summary reports the largest point error for each family so the selected
+    # postprocessing setting is auditable.
     import numpy as np
 
     key_width = 0
@@ -3480,6 +3524,8 @@ def _print_focused_native_summary(
     Side effects:
       Prints one summary of the selected setting to standard output.
     """
+    # Focused and finer scores are shown beside selected controls to expose the cost of
+    # the chosen native accuracy.
     import numpy as np
 
     keys = NATIVE_KEYS[:2] if "shear" == label else NATIVE_KEYS
@@ -3755,7 +3801,11 @@ def _choose_focused_native(
         first failing family, so a failing candidate costs one family
         when the NLA model already fails.
         """
+
+        # One candidate holds separate scores for every trial family.
         scored[row] = {}
+
+        # Every family must pass before the candidate is accepted.
         for family in trials:
             common, reference, finer, precision, _ = trials[family]
             vectors, _, _ = _focused_native_trial(
@@ -3764,6 +3814,8 @@ def _choose_focused_native(
                 common=common,
                 mpi_comm=mpi_comm,
             )
+
+            # Use the same precision matrix to score both strict references.
             to_reference = vectors - reference
             to_finer = vectors - finer
             reference_scores = np.sum((to_reference @ precision) * to_reference, axis=1)
@@ -3774,6 +3826,8 @@ def _choose_focused_native(
                         f"{family}: candidate {candidates[row]} gives a delta "
                         "chi2 that is not a finite non-negative number.")
             scored[row][family] = (reference_scores, finer_scores)
+
+            # Report both errors so a rejection identifies the limiting reference.
             print(
                 f"{family}: {_native_setting_text(setting=candidates[row])} largest "
                 f"focused delta chi2 {np.max(reference_scores):.6g} (reference), "

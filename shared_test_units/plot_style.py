@@ -1,14 +1,47 @@
 """Matplotlib defaults for test figures.
 
+How to read this module
+-----------------------
+Call configure_plotting for a standalone renderer, or set_figure_style
+inside an existing matplotlib context. close_created_figures contains figure
+lifetime to one drawing call.
+
+
 Importing this module leaves notebooks and non-plotting test workers alone.
 A standalone plotting command calls configure_plotting before importing
 pyplot. A test drawing inside an existing rc_context calls set_figure_style
 so matplotlib restores the caller's settings when it finishes.
 """
 
+from functools import wraps
+
+
+def close_created_figures(function):
+    """Close only figures opened by one plot call, even when drawing fails.
+
+    Matplotlib assigns each open figure a number. The wrapper remembers the
+    numbers already owned by the caller and closes only newly opened ones
+    after the plot returns or raises. ``wraps`` preserves the public name,
+    signature and docstring of the plotting function.
+    """
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        """Call the plot and release the figures it opened."""
+        from matplotlib import pyplot as plt
+
+        already_open = set(plt.get_fignums())
+        try:
+            return function(*args, **kwargs)
+        finally:
+            for number in plt.get_fignums():
+                if number not in already_open:
+                    plt.close(number)
+    return wrapped
+
 
 def set_figure_style():
     """Set the common typeface, axes, ticks, legend and output defaults."""
+    # Set the shared figure conventions at draw time so imports do not alter notebooks.
     import matplotlib
 
     matplotlib.rcParams['mathtext.fontset'] = 'stix'

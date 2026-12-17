@@ -1,4 +1,4 @@
-"""Keep each numerical subprocess on the CPUs assigned to its MPI rank.
+r"""Keep each numerical subprocess on the CPUs assigned to its MPI rank.
 
 Several tests launch an extra Python process (a "worker") for each heavy
 evaluation, so that every evaluation starts from a fresh interpreter. On
@@ -25,6 +25,14 @@ rank_cpus detects the loaded runtime and stops with an error.
 
 On macOS nothing pins threads and the affinity calls below do not
 exist, so the module records nothing and run_worker launches plainly.
+
+How to read this module
+-----------------------
+Follow rank_cpus and run_worker for the CPU masks at startup and launch.
+run_rank_command forwards scripts and modules to that interpreter. For a
+placement failure, follow preflight through check and run_rank to measure,
+which probes the parent and child OpenMP teams. The pytest helpers group
+tests by fixture so the same rank can reuse a model.
 """
 
 import os
@@ -32,6 +40,25 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from collections import Counter
+import ctypes
+import runpy
+import argparse
+import importlib
+import importlib.util
+import json
+import math
+import shlex
+import socket
+import tempfile
+
+# A direct command has no package context. Import its entry point with
+# the same package name used by the survey tests, before loading any model.
+if "__main__" == __name__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from shared_test_units.worker_process import main
+
+    raise SystemExit(main())
 
 
 # --- CPU affinity, the mechanism everything below relies on ---
@@ -150,6 +177,45 @@ if sys.platform == "linux":
 _RANK_PID = os.getpid()
 
 
+def required_omp_threads(environment=None):
+    """Read the single OpenMP team size used by a rank of a numerical test.
+
+    Arguments:
+      environment = mapping of environment variables, or None for this process.
+
+    Returns:
+      The requested number of threads as a positive integer. The race
+      checks separately require a team large enough to run in parallel.
+    """
+    if environment is None:
+        environment = os.environ
+    value = environment.get("OMP_NUM_THREADS")
+    if not value or not value.isascii() or not value.isdecimal() or 1 > int(value):
+        raise ValueError(
+            f"OMP_NUM_THREADS={value!r}. Set it to one positive integer "
+            "within the rank's CPU allocation before starting Python."
+        )
+    return int(value)
+
+
+def omp_max_threads(library):
+    """Read the OpenMP team limit from the library used for this calculation.
+
+    Arguments:
+      library = ctypes.CDLL handle to the loaded native interface.
+
+    Returns:
+      The C int returned by omp_get_max_threads(void). This is the upper
+      limit for the next parallel region, not a count of busy cores.
+    """
+    import ctypes
+
+    maximum = library.omp_get_max_threads
+    maximum.argtypes = []
+    maximum.restype = ctypes.c_int
+    return maximum()
+
+
 def _set_cpus(cpus):
     """Set and verify the calling thread's mask, including after a failed launch.
 
@@ -246,3 +312,542 @@ def run_worker(
         return subprocess.run(args, **options)
     finally:
         _set_cpus(current)
+
+
+# Schedule the fiducial checks and log the work done by each MPI rank.
+#
+# Under mpirun, every rank runs its own pytest process over the same
+# collected tests. distribute_classes gives each test one owner rank and
+# deselects the rest, so the ranks share the fiducial checks without
+# evaluating any model twice.
+#
+# Tests move in groups. All methods of one test class share the model
+# their class setup builds once (pytest calls that shared setup a
+# fixture; the printed group label "MPI fixture rank" keeps pytest's
+# word). A method whose factory sets mpi_independent_cost carries its
+# own work and is assigned alone. _FIXTURE_COST gives each known class a
+# fixed relative weight; the heaviest groups are placed first on the
+# least loaded rank. The weights never depend on the run's timings, so
+# every rank computes the same assignment and a consistency check can
+# compare the plans across ranks.
+#
+# RankTimes prints per-test and per-group elapsed seconds at the end of
+# each rank's run; terminal_output.py recognizes those labeled lines
+# when it summarizes the step.
+
+# Relative work per test. A class's shared setup can build a full
+# model, evaluate a stencil or run several whole predictions. Cheap
+# input checks count as one. These weights never depend on the run's
+# timings.
+_FIXTURE_COST = {
+    "TestNonLimberTolerance": 5,
+    "TestNonLimberEndpoint": 4,
+    "TestNonLimberGG": 12,
+    "TestNonLimberGGL": 12,
+    "TestNonLimberLowrankGG": 12,
+    "TestCacheConsistency": 12,
+    "TestEmul2Advisory": 10,
+    "TestEE2Modifications": 8,
+    "TestHalofitVsEE2": 12,
+    "TestWggScaleCut": 6,
+    "TestFastptTatt": 6,
+    "TestPhotozConventions": 8,
+}
+
+
+def class_owners(
+    parents,  # shared-setup group or independent job for each selected pytest item
+    size,  # MPI rank count
+    weights=None,  # fixed cost per item, in collection order
+):
+    """Assign heavy groups first and return one owner per test in input order."""
+    if weights is None:
+        weights = [1] * len(parents)
+    costs = Counter()
+    for group, weight in zip(parents, weights, strict=True):
+        costs[group] += weight
+
+    load = [0] * size
+    owners = {}
+    for group, cost in costs.most_common():
+        rank = min(range(size), key=load.__getitem__)
+        owners[group] = rank
+        load[rank] += cost
+
+    return [owners[group] for group in parents]
+
+
+def _job(item):
+    """Split only methods whose factory explicitly gives them independent work."""
+    cost = getattr(item.obj, "mpi_independent_cost", None)
+    if cost is None:
+        cost = getattr(item.cls, "mpi_independent_cost", None)
+    if cost is not None:
+        return item.nodeid, cost
+
+    # Keep module functions and all methods using a shared model or
+    # output file together, including their setup and restoration.
+    group = item.parent.nodeid
+    return group, _FIXTURE_COST.get(item.parent.name, 1)
+
+
+class RankTimes:
+    """Collect elapsed seconds for this rank while pytest runs its own tests."""
+
+    def __init__(self, rank):
+        """Start a fresh report for one pytest invocation."""
+        self.rank = rank
+        self.times = {}
+        self.parents = {}
+
+    def pytest_collection_finish(self, session):
+        """Record each test's group before a setup can fail or skip a test."""
+        for item in session.items:
+            self.parents[item.nodeid] = item.parent
+
+    def pytest_runtest_logreport(self, report):
+        """Include setup and teardown in the work, even when a setup fails."""
+        phases = self.times.setdefault(report.nodeid, Counter())
+        phases[report.when] += report.duration
+
+    def pytest_terminal_summary(self, terminalreporter):
+        """Write the local totals before MPI finalization, with no barrier."""
+        if not self.times:
+            return
+        groups = Counter()
+        for nodeid, phases in self.times.items():
+            groups[self.parents[nodeid]] += sum(phases.values())
+            terminalreporter.write_line(
+                f"MPI test rank {self.rank}  {nodeid}  "
+                f"setup {phases['setup']:.3f} s  call {phases['call']:.3f} s  "
+                f"teardown {phases['teardown']:.3f} s"
+            )
+
+        # Counter accumulates the test phases by parent fixture. The FAST-PT sweep
+        # also reports its local work before ranks wait for one another.
+        for parent, seconds in groups.items():
+            terminalreporter.write_line(
+                f"MPI fixture rank {self.rank}  {parent.nodeid}  {seconds:.3f} s"
+            )
+            sweep = getattr(parent.obj, "mpi_sweep_work", None)
+            if sweep is not None:
+                points, work = sweep
+                terminalreporter.write_line(
+                    f"MPI FAST-PT rank {self.rank}  {points} comparisons  "
+                    f"{work:.3f} s before gather"
+                )
+        terminalreporter.write_line(
+            f"MPI pytest rank {self.rank}  {len(self.times)} tests  "
+            f"{sum(groups.values()):.3f} s"
+        )
+
+
+def distribute_classes(
+    config,  # pytest configuration
+    items,  # selected pytest items, modified in place
+    comm,  # MPI communicator
+):
+    """Assign whole shared-setup groups and isolated jobs after pytest applies the selection."""
+    import pytest
+
+    groups = []
+    weights = []
+    for item in items:
+        group, weight = _job(item)
+        groups.append(group)
+        weights.append(weight)
+
+    owners = class_owners(
+        parents=groups,
+        size=comm.Get_size(),
+        weights=weights,
+    )
+    # An inconsistent selection or assignment could omit a test or
+    # let two ranks write the same record.
+    plan = [(item.nodeid, rank) for item, rank in zip(items, owners, strict=True)]
+    if any(other != plan for other in comm.allgather(plan)):
+        raise pytest.UsageError("MPI ranks collected or assigned different fiducial tests.")
+
+    rank = comm.Get_rank()
+    if 0 == rank:
+        counts = [owners.count(worker) for worker in range(comm.Get_size())]
+        print(f"Fiducial tests per rank: {counts}", flush=True)
+
+    local = []
+    others = []
+    for item, owner in zip(items, owners, strict=True):
+        if rank == owner:
+            local.append(item)
+        else:
+            others.append(item)
+    if items and not local:
+        # Pytest treats an empty collection as a failure. This rank has
+        # no work only because other ranks own every selected group.
+        pytest.exit("No additional fiducial classes for this rank", returncode=0)
+    config.hook.pytest_deselected(items=others)
+    items[:] = local
+    config.pluginmanager.register(RankTimes(rank=rank))
+
+
+# Assert that a compiled interface's log setters control C diagnostics.
+
+def assert_compiled_log_level_setters(
+    ci,  # compiled interface exposing the C logger and Python setters
+    capfd,  # pytest capture of the C diagnostic stream
+):
+    """Info, debug, then info must filter the same C logger."""
+    library = ctypes.CDLL(ci.__file__)
+    emit = library.log_log
+    emit.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p)
+    emit.restype = None
+
+    # Each setter changes the native threshold. A Python-only log filter could hide a
+    # failure to update the compiled library.
+    for setter, threshold in (
+        (ci.set_log_level_info, 2),
+        (ci.set_log_level_debug, 1),
+        (ci.set_log_level_info, 2),
+    ):
+        setter()
+        capfd.readouterr()
+        for level in range(6):
+            marker = f"cocoa-log-probe-{level}".encode()
+            emit(level, b"probe.c", 1, marker)
+        output = capfd.readouterr().err
+        for level in range(6):
+            marker = f"cocoa-log-probe-{level}"
+            assert (marker in output) == (level >= threshold), output
+
+
+# Capture the rank's CPU mask before a test script or a pytest plug-in loads OpenMP.
+#
+# The MPI launcher has already assigned this rank its cores. Run the original
+# script or module in this interpreter so it keeps that exact startup mask.
+
+
+def run_rank_command():
+    """Forward the original arguments, import search path and exit status."""
+    sys.path[0] = str(Path(__file__).resolve().parents[1])
+
+    # Remove the wrapper name so the target sees the same argument list as a direct
+    # Python launch.
+    sys.argv.pop(0)
+    if "-m" == sys.argv[0]:
+        sys.argv.pop(0)
+        sys.path.insert(0, str(Path.cwd()))
+        runpy.run_module(
+            mod_name=sys.argv[0],
+            run_name="__main__",
+            alter_sys=True,
+        )
+    else:
+        script = Path(sys.argv[0]).resolve()
+        sys.path.insert(0, str(script.parent))
+        runpy.run_path(str(script), run_name="__main__")
+
+
+# Check each MPI rank's cores and the OpenMP teams of a fresh numerical worker.
+#
+# Run through the survey launcher before the first calculation. Linux only.
+# Rank zero builds a short integer loop without linking an OpenMP library.
+# The probe resolves each parallel region through the already loaded CosmoLike
+# or CAMB binary. CPU/wall is the sum of CPU seconds spent inside that loop
+# by its members, divided by elapsed seconds for the parallel region.
+
+
+HERE = Path(__file__).resolve().parent
+
+
+def build_loop(directory):
+    """Compile one probe per launch and return its path for all local ranks.
+
+    Keep the library in the run directory (or the system temporary directory
+    if none was supplied). The MPI ranks can still have it mapped after the
+    measurements. A shared filesystem may defer deletion until they exit.
+    """
+    compiler = os.environ.get("C_COMPILER") or os.environ.get("CC") or "cc"
+    command = shlex.split(compiler)
+    # A resume must never overwrite another launch's mapped library.
+    descriptor, output = tempfile.mkstemp(
+        prefix="worker_loop-",
+        suffix=".so",
+        dir=directory,
+    )
+    os.close(descriptor)
+    command.extend([
+        "-std=gnu11",
+        "-O2",
+        "-shared",
+        "-fPIC",
+        str(HERE / "worker_loop.c"),
+        "-o",
+        output,
+        "-ldl",
+    ])
+    try:
+        run_worker(args=command, check=True)
+    except Exception:
+        # No rank has received this path yet.
+        Path(output).unlink(missing_ok=True)
+        raise
+    return output
+
+
+def libraries(project):
+    """Import both tested libraries and check the live BLAS thread count.
+
+    Return the native library paths, including the project interface
+    under project/interface, for runtime lookup and the rank-zero log.
+    """
+    sys.path.insert(0, str(project / "interface"))
+    interface = importlib.import_module(f"cosmolike_{project.name}_interface")
+    from camb.baseconfig import CAMBL
+    from threadpoolctl import threadpool_info
+
+    for pool in threadpool_info():
+        if "blas" == pool["user_api"] and 1 != pool["num_threads"]:
+            raise RuntimeError(
+                f"{pool['filepath']} uses {pool['num_threads']} BLAS threads. "
+                "Set OPENBLAS_NUM_THREADS=1 and MKL_NUM_THREADS=1 before launch."
+            )
+    return {"CosmoLike": interface.__file__, "CAMB": CAMBL}
+
+
+def log_dependencies(paths):
+    """Log the actual Linux linker resolution for the survey, CAMB and installed EE2."""
+    binaries = dict(paths)
+    ee2 = importlib.util.find_spec("euclidemu2")
+    if ee2 is not None:
+        binaries["EE2"] = ee2.origin
+    else:
+        print("EE2 is not installed. No EE2 dependencies to inspect.")
+
+    # The full linker output stays in the log. Only the names of the resolved OpenMP
+    # libraries enter the short summary.
+    linked = []
+    for name, path in binaries.items():
+        result = run_worker(
+            args=["ldd", path],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        print(f"ldd {name} {path}\n{result.stdout}", flush=True)
+        runtimes = []
+        for line in result.stdout.splitlines():
+            if line.strip().startswith(("libgomp", "libomp.", "libiomp5")):
+                runtimes.append(line.split()[0])
+        linked.append(f"{name} {', '.join(runtimes) or 'no OpenMP dependency found'}")
+    print("OpenMP libraries\t" + "\t".join(linked), flush=True)
+
+
+def measure(
+    helper,  # path of the private compiled probe
+    paths,  # name to already loaded shared library
+    threads,  # number of physical cores assigned to this MPI rank
+):
+    """Return the runtime path and CPU/wall ratio for each loaded binary.
+
+    The C function refuses a wrong team size, masks outside this rank,
+    shared places or incomplete coverage, even at a high CPU/wall ratio.
+    """
+    probe = ctypes.CDLL(helper).probe
+    probe.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    probe.restype = ctypes.c_int
+
+    # A CPU mask is a set. Sort the IDs before passing them to C so parent and worker
+    # results have a common order.
+    ids = sorted(RANK_CPUS)
+    array = (ctypes.c_int * len(ids))(*ids)
+    results = {}
+    for name, path in paths.items():
+        ratio = ctypes.c_double()
+        runtime = ctypes.create_string_buffer(4096)
+        status = probe(
+            os.fsencode(path),
+            threads,
+            array,
+            len(ids),
+            ctypes.byref(ratio),
+            runtime,
+            len(runtime),
+        )
+        detail = os.fsdecode(runtime.value)
+        if status:
+            raise RuntimeError(f"{name} OpenMP probe failed. {detail}")
+        results[name] = dict(ratio=ratio.value, runtime=detail)
+    return results
+
+
+def physical_cores(cpus):
+    """Use sibling lists to detect two ranks on different threads of one core."""
+    topology = Path("/sys/devices/system/cpu")
+    cores = set()
+    for cpu in cpus:
+        path = topology / f"cpu{cpu}" / "topology/thread_siblings_list"
+        cores.add(path.read_text().strip())
+    return sorted(cores)
+
+
+def validate(
+    rows,  # ordered rank reports
+    threads,  # number of requested cores per rank
+):
+    """List placement and throughput failures without rounding the comparison."""
+    problems = []
+    occupied = set()
+    # Puma requires at least four CPUs' worth of simultaneous work for
+    # five threads. Keep the same 80% threshold on smaller allocations.
+    minimum = 0.8 * threads
+    for rank, row in enumerate(rows):
+        if "error" in row:
+            problems.append(f"rank {rank}  {row['error']}")
+            continue
+        cores = set(row["cores"])
+        if len(cores) != threads or occupied.intersection(cores):
+            problems.append(f"rank {rank}  expected {threads} exclusive cores, got {sorted(cores)}")
+        occupied.update(cores)
+        if row["child"]["cpus"] != row["cpus"]:
+            problems.append(
+                f"rank {rank}  child CPUs {row['child']['cpus']} differ from rank {row['cpus']}"
+            )
+        for name in ("CosmoLike", "CAMB"):
+            value = row["child"]["results"][name]["ratio"]
+            if not math.isfinite(value) or value < minimum:
+                problems.append(
+                    f"rank {rank}  {name} worker CPU/wall {value:.6g}, required ≥ {minimum:g}"
+                )
+    return problems
+
+
+def run_rank(
+    args,  # parsed survey and rank layout
+    helper,  # path returned by build_loop
+    rank,  # local rank for the dependency log
+):
+    """Load both libraries in the parent before starting the measured child."""
+    paths = libraries(project=args.project)
+    if 0 == rank:
+        log_dependencies(paths=paths)
+    parent = measure(helper=helper, paths=paths, threads=args.threads)
+    before = os.sched_getaffinity(0)
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--preflight",
+        str(args.project),
+        "--threads",
+        str(args.threads),
+        "--worker",
+        helper,
+    ]
+
+    # Launch after the numerical imports, when OpenMP may have reduced the calling
+    # thread to one core.
+    child = run_worker(
+        args=command,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+
+    # The child needs the full rank, but the original calling thread must recover its
+    # own mask even after a failed launch.
+    if os.sched_getaffinity(0) != before:
+        raise RuntimeError("The launching thread did not recover its OpenMP binding.")
+    if child.returncode:
+        raise RuntimeError(f"worker exited {child.returncode}\n{child.stdout}\n{child.stderr}")
+    return dict(
+        cpus=sorted(RANK_CPUS),
+        cores=physical_cores(cpus=RANK_CPUS),
+        parent=parent,
+        child=json.loads(child.stdout.splitlines()[-1]),
+    )
+
+
+def check(args):
+    """Run the check collectively so a failed child cannot strand its peers."""
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    hosts = comm.allgather(socket.gethostname())
+    if comm.size != args.ranks or 1 != len(set(hosts)):
+        raise RuntimeError(f"Expected {args.ranks} ranks on one node. Got {hosts}.")
+
+    # Build the helper once. Broadcasting its path also lets every rank take the same
+    # exit if compilation fails.
+    helper = None
+    if 0 == comm.rank:
+        try:
+            helper = build_loop(directory=args.directory)
+        except Exception as error:
+            print(f"FAIL  Could not compile the OpenMP probe. {error}", flush=True)
+    helper = comm.bcast(helper, root=0)
+    if helper is None:
+        return 1
+    try:
+        row = run_rank(args=args, helper=helper, rank=comm.rank)
+    except (Exception, SystemExit) as error:
+        row = dict(error=f"{type(error).__name__} {error}")
+
+    # Gather error descriptions as well as successes. Rank zero needs every result to
+    # detect overlapping CPU assignments.
+    rows = comm.gather(row, root=0)
+
+    problems = None
+    if 0 == comm.rank:
+        for rank, row in enumerate(rows):
+            print(f"OpenMP rank {rank}\t{json.dumps(row, sort_keys=True)}", flush=True)
+        problems = validate(rows=rows, threads=args.threads)
+        for reason in problems:
+            print(f"FAIL  {reason}", flush=True)
+        if not problems:
+            print(f"OpenMP checked {comm.size} ranks × {args.threads} cores. "
+                  f"CosmoLike and CAMB worker CPU/wall ≥ {0.8 * args.threads:g}.", flush=True)
+    return int(bool(comm.bcast(problems, root=0)))
+
+
+def preflight():
+    """Check a rank group or measure its single isolated worker."""
+    parser = argparse.ArgumentParser(
+        prog="worker_process.py --preflight",
+        description="Check the CPU allocation of each rank and numerical worker.",
+    )
+    parser.add_argument("project", type=Path, help="Survey folder under Cocoa/projects")
+    parser.add_argument("--threads", type=int, default=5)
+    parser.add_argument("--ranks", type=int, default=18)
+    parser.add_argument("--directory", type=Path, help="Scratch directory for this run")
+    parser.add_argument("--worker", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    # On systems without Linux affinity masks, report a skip before calling the
+    # platform-specific probes.
+    if RANK_CPUS is None:
+        if "0" == os.environ.get("OMPI_COMM_WORLD_RANK", "0"):
+            print("skipped: no affinity API", flush=True)
+        return 0
+    if args.worker:
+        paths = libraries(project=args.project)
+        results = measure(helper=args.worker, paths=paths, threads=args.threads)
+        print(json.dumps(dict(cpus=sorted(RANK_CPUS), results=results)), flush=True)
+        return 0
+    return check(args=args)
+
+
+def main():
+    """Capture the CPU allocation once, then launch a rank or its placement test."""
+    if sys.argv[1:2] == ["--preflight"]:
+        sys.argv.pop(1)
+        return preflight()
+    if 2 > len(sys.argv) or sys.argv[1] in ("--help", "-h"):
+        print("worker_process.py SCRIPT [ARGS] | -m MODULE [ARGS] | --preflight PROJECT")
+        return 0 if 2 <= len(sys.argv) else 2
+    return run_rank_command()
