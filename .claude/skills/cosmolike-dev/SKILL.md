@@ -247,9 +247,11 @@ description: >-
     in prose at `chains/` (`chains/native_integration/`); commands keep
     the full path. It never explains those options or scripts, nor lists
     them in its file tables or rule 14's order: they stay for the
-    maintainer's agent (`shared_test_units/MAINTAINERS.md` of Cosmolike
-    Core, which no README links). A reader copies a result from `chains/`
-    into the repository.
+    maintainer's agent. Whoever adds, changes or removes such an option
+    or script updates its documentation in the `MAINTAINERS.md` of that
+    part of Cocoa (for the test tools, `shared_test_units/MAINTAINERS.md`
+    of Cosmolike Core), which no README links. A reader copies a result
+    from `chains/` into the repository.
 
 The detailed sections behind these rules: rule 1 — "Core principles", "Designing a
 data-vector check" and the validation protocol below; rule 2 — "Fisher derivatives for publication";
@@ -598,6 +600,8 @@ level is not automatically a converged result.
 **Skill documentation.** Keep explanations needed to apply this skill inside
 the skill files. Link to skill references for those explanations, rather
 than to module READMEs, project studies or temporary validation notes.
+The exception is the `MAINTAINERS.md` of a part of Cocoa (golden rule 18):
+this skill may point to it for the options and scripts listed there.
 Port the necessary equations, assumptions, acceptance criteria and measured
 limits into the relevant reference. Source and test paths identify code
 and executable checks; they do not replace the explanation in the skill.
