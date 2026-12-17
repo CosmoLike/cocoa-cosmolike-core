@@ -21,10 +21,11 @@ from shared_test_units.terminal_output import show_step
     "case, cap, quadratic_count",
     [("roman_fourier", 225, 8), ("roman_kl", 4000, 10)],
 )
+@pytest.mark.parametrize("joint", [False, True])
 def test_bias_check_summarizes_roman_preflight(
-    capsys, case, cap, quadratic_count,
+    capsys, case, cap, quadratic_count, joint,
 ):
-    """Keep the study's modes, matched caps, bias prior, and radial controls.
+    """Distinguish joint Fisher draws from legacy flat-prior bias additions.
 
     The settings record can contain large CAMB dictionaries, paths, and
     hashes. The terminal needs only enough facts to identify the checked
@@ -60,6 +61,14 @@ def test_bias_check_summarizes_roman_preflight(
         "radial_base": 4.0,
         "radial_refined": 16.0,
     }
+    if joint:
+        report["focused_scope"] = "Joint Fisher including all active quadratic biases"
+        report["fisher_names"] = (
+            [f"cosmology_{index}" for index in range(37)]
+            + report["quadratic_names"]
+        )
+        report["focused_count"] = 25
+        report["broad_count"] = 25
     lines = json.dumps(report, indent=2).splitlines(keepends=True)
     original = lines.copy()
 
@@ -75,7 +84,53 @@ def test_bias_check_summarizes_roman_preflight(
     assert "points.json" not in output
     assert "point_sha256" not in output and "a" * 64 not in output
     assert "physical_camb" not in output and "halofit_version" not in output
+    if joint:
+        assert "joint Fisher over" in output and "25 separate broad-prior" in output
+        assert "independent b₂ draws" not in output
+    else:
+        assert "independent b₂ draws" in output
+        assert "original survey coordinates only" in output
     assert lines == original
+
+
+def test_bias_fisher_keeps_summary_and_distinct_errors(capsys):
+    """Show the producer's counts and errors while leaving raw details in the log."""
+    lines = [
+        "MPI rank 0: derivative 1/45 in 2.5 s\n",
+        "Raw Fisher matrix: [[1.0, 0.0], [0.0, 2.0]]\n",
+        '  "error_estimates": [0.1, 0.2],\n',
+        "WARNING: Fisher derivative step was reduced\n",
+        "Traceback (most recent call last):\n",
+        '  File "/long/path/survey_bias.py", line 100, in run_case\n',
+        "RuntimeError: masked Fisher covariance is singular\n",
+        "Joint Fisher    45 parameters    25 focused points "
+        "(13 inner, 12 shell)    25 broad-prior points\n",
+    ]
+    original = lines.copy()
+    show_step(stage=2, name="bias_fisher_3x2pt", ranks=6, lines=lines)
+    output = capsys.readouterr().out
+    assert "3×2pt" in output and "Draw joint Fisher points" in output
+    assert "Joint Fisher    45 parameters    25 focused points" in output
+    assert "(13 inner, 12 shell)    25 broad-prior points" in output
+    assert "WARNING: Fisher derivative step was reduced" in output
+    assert "RuntimeError: masked Fisher covariance is singular" in output
+    assert "MPI rank 0: derivative" not in output and "Raw Fisher matrix" not in output
+    assert "error_estimates" not in output
+    assert "Traceback" not in output and "/long/path" not in output
+    assert lines == original
+
+
+def test_bias_fisher_missing_summary_warns_and_keeps_error(capsys):
+    """An interrupted Fisher calculation cannot look complete."""
+    show_step(
+        stage=2,
+        name="bias_fisher_2x2pt",
+        ranks=6,
+        lines=["ValueError: Fisher matrix is not positive definite\n"],
+    )
+    output = capsys.readouterr().out
+    assert "Missing joint Fisher summary" in output
+    assert "ValueError: Fisher matrix is not positive definite" in output
 
 
 def test_bad_bias_check_json_warns_and_keeps_real_error(capsys):
@@ -262,6 +317,39 @@ def test_survey_points_keep_the_source_probe(capsys):
     assert "2×2pt with TATT" in output and "3×2pt with TATT" in output
     assert "25" in output and "gs, gg" in output and "1 checked, 1 passed" in output
     assert "survey_fisher/" not in output
+
+
+def test_joint_survey_draws_show_counts_without_fisher_timings(capsys):
+    """Show completed joint banks while keeping MPI derivative times in the log."""
+    lines = [
+        "1/45 omegam: 12.0 s\n",
+        "2/45 ('lens_B1_1', 'lens_B2_1'): 7.3 s\n",
+        "WARNING: one Fisher step was reduced\n",
+        "  3x2pt_nla   25 joint Fisher focused and 25 broad points   blocks ss, gs, gg\n",
+        "  Survey inputs    1 checked, 1 passed, 0 failed\n",
+    ]
+    show_step(stage=1, name="survey_draws", ranks=6, lines=lines)
+    output = capsys.readouterr().out
+    assert "3×2pt with NLA" in output
+    assert "25" in output and "ss, gs, gg" in output
+    assert "joint Fisher" in output and "1 checked, 1 passed" in output
+    assert "WARNING: one Fisher step was reduced" in output
+    assert "omegam: 12.0 s" not in output and "lens_B2_1" not in output
+
+
+def test_joint_survey_preflight_marks_pending_without_counts(capsys):
+    """A no-model preflight does not imply that its Fisher bank exists."""
+    lines = [
+        "  2x2pt_tatt   joint Fisher and points pending   blocks gs, gg\n",
+        "  Survey inputs    1 checked, 1 passed, 0 failed\n",
+        "ValueError: a separate case has an invalid Fisher mask\n",
+    ]
+    show_step(stage=1, name="survey_inputs", ranks=1, lines=lines)
+    output = capsys.readouterr().out
+    assert "2×2pt with TATT" in output and "gs, gg" in output
+    assert "pending" in output and "1 checked, 1 passed" in output
+    assert "ValueError: a separate case has an invalid Fisher mask" in output
+    assert "25" not in output
 
 
 def test_native_critical_and_cutoff_stay_visible(capsys):

@@ -17,8 +17,8 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from shared_test_units import survey_accuracy, survey_points
-from shared_test_units.common import make_model
+from shared_test_units import survey_accuracy, survey_joint, survey_points
+from shared_test_units.common import FOCUSED_INNER, FOCUSED_SHELL, make_model
 from shared_test_units.emulator import (
     _inside_sigma8_window,
     _matter_emulator_emul2_example,
@@ -186,14 +186,16 @@ def e5_points(project, run, comm):
     declared = cases(project)
     selections = load_survey_settings(
         project=project,
-        required=("live_e5", "bounded_proposal"),
+        required=("live_e5",),
     )
     for relative, label, unused_likelihood in selections["live_e5"]:
         case = declared[label]
         info = survey_accuracy.configuration(project=project, case=case)
         source = run / "tests/data_vector/survey_accuracy" / label / "points.json"
         selected = json.loads(source.read_text())
-        expected = survey_accuracy.sample(project=project, case=case, info=info)
+        expected = survey_accuracy.sample(
+            project=project, case=case, info=info, label=label, run=run,
+        )
         if selected != expected:
             raise ValueError(f"{source} changed after survey accuracy selection")
         support_info = deepcopy(info)
@@ -206,13 +208,9 @@ def e5_points(project, run, comm):
         )
         if not matched:
             raise ValueError(f"{label} has no model-matched EMUL2 example")
-        reference_name = Path(selected["source"]["reference_dir"])
-        if reference_name.parts[0] == "survey_fisher":
-            reference = run / reference_name
-        else:
-            reference = project / reference_name
+        reference = run / selected["source"]["reference_dir"]
         if not reference.is_dir():
-            raise ValueError(f"{label} has no Fisher proposal at {reference}")
+            raise ValueError(f"{label} has no case-local joint Fisher at {reference}")
         model = None
         problem = None
         try:
@@ -229,32 +227,37 @@ def e5_points(project, run, comm):
                 model.close()
             raise ValueError(f"{label}: CAMB sigma8 model failed: {problems}")
         kept = {"focused": [], "broad": []}
+        remaining = {True: FOCUSED_INNER, False: FOCUSED_SHELL}
+        focused_inner = []
         seen = set()
         try:
             for batch in range(E5_MAX_BATCHES):
                 if rank == 0:
                     draw_error = None
+                    offered = []
                     try:
                         if batch == 0:
                             candidates = selected
+                            inner = selected["focused_inner"]
                         else:
-                            focused, broad = survey_points.draw_points(
+                            (
+                                focused,
+                                broad,
+                                unused_radii,
+                                inner,
+                            ) = survey_joint.joint_draws(
+                                folder=reference,
                                 info=support_info,
-                                reference_dir=reference,
-                                count=25,
                                 seed=E5_SEED + batch,
-                                recenter=case.recenter,
-                                bounded=selections["bounded_proposal"],
                             )
                             candidates = {"focused": focused, "broad": broad}
-                    except Exception as error:
-                        draw_error = f"{type(error).__name__}: {error}"
-                    offered = []
-                    if draw_error is None:
                         for group in ("focused", "broad"):
                             if len(kept[group]) == 25:
                                 continue
-                            for point in candidates[group]:
+                            for position, point in enumerate(candidates[group]):
+                                is_inner = inner[position] if "focused" == group else None
+                                if is_inner is not None and not remaining[is_inner]:
+                                    continue
                                 signature = json.dumps(point, sort_keys=True)
                                 if signature in seen:
                                     continue
@@ -267,7 +270,9 @@ def e5_points(project, run, comm):
                                 )
                                 if not supported[0]:
                                     continue
-                                offered.append((group, point, signature))
+                                offered.append((group, point, signature, is_inner))
+                    except Exception as error:
+                        draw_error = f"{type(error).__name__}: {error}"
                     payload = (draw_error, offered)
                 else:
                     payload = None
@@ -276,7 +281,7 @@ def e5_points(project, run, comm):
                     raise ValueError(f"{label} E5 draw failed: {draw_error}")
                 local = []
                 for index in range(rank, len(offered), size):
-                    group, point, signature = offered[index]
+                    point = offered[index][1]
                     accepted = _inside_sigma8_window(
                         model=model,
                         point=point,
@@ -289,8 +294,13 @@ def e5_points(project, run, comm):
                     for part in gathered:
                         for index, accepted in part:
                             decisions[index] = accepted
-                    for index, (group, point, signature) in enumerate(offered):
+                    for index, (group, point, signature, is_inner) in enumerate(offered):
                         if decisions[index] and len(kept[group]) < 25:
+                            if "focused" == group:
+                                if not remaining[is_inner]:
+                                    continue
+                                remaining[is_inner] -= 1
+                                focused_inner.append(is_inner)
                             kept[group].append(point)
                             seen.add(signature)
                     done = all(len(kept[group]) == 25 for group in kept)
@@ -316,6 +326,8 @@ def e5_points(project, run, comm):
                 "seed": E5_SEED,
                 "sigma8_window": SIGMA8_WINDOW,
                 "focused_count": 25,
+                "focused_inner": focused_inner,
+                "fisher_sha256": selected["source"]["fisher_sha256"],
                 "broad_count": 25,
                 "configuration": str(relative),
                 "configuration_digest": survey_accuracy.digest(info),

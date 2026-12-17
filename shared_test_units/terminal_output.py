@@ -1028,6 +1028,7 @@ def _step_title(name):
         ("fisher_prepare_", "Prepare the ΛCDM Fisher inputs"),
         ("fisher_summary_lcdm_", "ΛCDM Fisher forecast"),
         ("bias_check_", "Check the quadratic galaxy bias inputs"),
+        ("bias_fisher_", "Draw joint Fisher points with quadratic galaxy bias"),
         ("bias_compare_", "Compare FKEM and SVD with quadratic galaxy bias"),
         ("projections_", "Check integration and projection accuracy"),
         ("accuracy_", "Compare numerical settings with the finer reference"),
@@ -1041,16 +1042,47 @@ def _step_title(name):
 
 
 def _show_survey_inputs(lines):
-    """Display the actual point counts once for each survey configuration."""
+    """Display joint or legacy point counts, and mark forecasts not yet drawn."""
     samples = []
     for raw in lines:
         line = raw.strip()
-        sample = re.fullmatch(
+        joint = re.fullmatch(
+            r"(\w+)\s+(\d+) joint Fisher focused and (\d+) broad points\s+blocks (.+)",
+            line,
+        )
+        pending = re.fullmatch(
+            r"(\w+)\s+joint Fisher and points pending\s+blocks (.+)", line,
+        )
+        legacy = re.fullmatch(
             r"(\w+)\s+(\d+) focused and (\d+) broad points\s+blocks (.+)", line,
         )
-        if sample:
-            samples.append([_survey_case(sample[1]), sample[2], sample[3], sample[4], "—"])
-        elif samples and line.startswith("Proposal uses ") and line.endswith("with this example's priors."):
+        if joint:
+            samples.append([
+                _survey_case(joint[1]),
+                joint[2],
+                joint[3],
+                joint[4],
+                "joint Fisher",
+            ])
+        elif pending:
+            samples.append([
+                _survey_case(pending[1]),
+                "—",
+                "—",
+                pending[2],
+                "pending",
+            ])
+        elif legacy:
+            samples.append([
+                _survey_case(legacy[1]),
+                legacy[2],
+                legacy[3],
+                legacy[4],
+                "—",
+            ])
+        elif (samples and samples[-1][-1] == "—"
+              and line.startswith("Proposal uses ")
+              and line.endswith("with this example's priors.")):
             source = re.search(r"survey_fisher/(\w+)/reference", line)
             if source:
                 samples[-1][-1] = _survey_case(source[1])
@@ -1058,10 +1090,15 @@ def _show_survey_inputs(lines):
                 samples[-1][-1] = "w₀wₐ"
             else:
                 samples[-1][-1] = "shared"
+        elif re.fullmatch(r"\d+/\d+ .+: \d+(?:\.\d+)? s", line):
+            continue
         elif line:
             print("\t" + highlight_counts(display_paths(line)))
     if samples:
-        print("\tDraws use each example’s priors.")
+        if any(sample[1] == "—" for sample in samples):
+            print("\tJoint Fisher forecasts and point draws are pending where marked.")
+        if any(sample[1] != "—" for sample in samples):
+            print("\tDraws use each example’s priors.")
         print(f"\t{'Probe':<26}{'Focused':>8}{'Broad':>8}   {'Observables':<28}   Fisher proposal")
         for label, focused, broad, blocks, source in samples:
             print(f"\t{label:<26}{focused:>8}{broad:>8}   {blocks:<28}   {source}")
@@ -1083,8 +1120,10 @@ def _bias_inputs(lines):
     try:
         report = json.loads("\n".join(payload))
         modes = report["modes"]
-        bins = len(report["quadratic_names"])
+        quadratic_names = report["quadratic_names"]
+        bins = len(quadratic_names)
         lo, hi = report["quadratic_prior"]
+        scope = report["focused_scope"]
         methods = []
         for key in modes:
             if key.endswith(("_radial", "_production_caps")):
@@ -1094,12 +1133,36 @@ def _bias_inputs(lines):
         gs = report["matched_gs_cap"]
         start = report["radial_base"]
         end = report["radial_refined"]
-        summary = [
-            f"\tEach point adds {bins} independent b₂ draws from a uniform prior on [{lo:g}, {hi:g}].",
-            "\tThe Fisher region applies to the original survey coordinates only.",
+        summary = []
+        if scope == "Joint Fisher including all active quadratic biases":
+            fisher_names = report["fisher_names"]
+            focused = report["focused_count"]
+            broad = report["broad_count"]
+            if (not isinstance(fisher_names, list)
+                    or not fisher_names
+                    or len(set(fisher_names)) != len(fisher_names)
+                    or not set(quadratic_names).issubset(fisher_names)
+                    or focused != 25 or broad != 25):
+                raise ValueError("inconsistent joint Fisher point report")
+            summary.append(
+                f"\t{focused} focused points use a joint Fisher over "
+                f"{len(fisher_names)} parameters, including {bins} active b₂ biases."
+            )
+            summary.append(f"\t{broad} separate broad-prior points; b₂ prior [{lo:g}, {hi:g}].")
+        elif scope == "Original survey coordinates only; b2 draws use flat prior":
+            summary.append(
+                f"\tEach point adds {bins} independent b₂ draws "
+                f"from a uniform prior on [{lo:g}, {hi:g}]."
+            )
+            summary.append(
+                "\tThe Fisher region applies to the original survey coordinates only."
+            )
+        else:
+            raise ValueError(f"unrecognized focused scope: {scope!r}")
+        summary.extend([
             f"\t{len(modes)} configurations   {', '.join(methods)}",
             f"\tMatched ℓ_max   gg {gg}   gs {gs}   Radial boost {start:g} → {end:g}",
-        ]
+        ])
         if "svd2_production_caps" in modes:
             native = modes["svd2_production_caps"]["native"]
             summary.append(f"\tSVD2 production ℓ_max   gg {native['nonlimber_lowrank_lmax']}"
@@ -1317,6 +1380,29 @@ def show_step(
         return
     if name.startswith("bias_check_"):
         _bias_inputs(lines)
+        return
+    if name.startswith("bias_fisher_"):
+        seen = set()
+        reported = False
+        for raw in lines:
+            line = raw.strip()
+            summary = re.fullmatch(
+                r"Joint Fisher\s+\d+ parameters\s+\d+ focused points "
+                r"\(\d+ inner, \d+ shell\)\s+\d+ broad-prior points",
+                line,
+            )
+            if summary:
+                if not reported:
+                    print("\t" + line)
+                    reported = True
+                continue
+            if line.startswith(("Traceback ", '"', "{", "}")):
+                continue
+            _show_diagnostic(line=line, seen=seen)
+        if not reported:
+            print(highlight(
+                "\tWARNING  Missing joint Fisher summary. See the step log.", "33"
+            ))
         return
     if name.startswith("bias_compare_"):
         _bias_comparison(lines)

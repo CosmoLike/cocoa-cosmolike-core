@@ -1,14 +1,13 @@
 """Compare galaxy clustering projections on the survey accuracy point banks.
 
-The ordinary accuracy study fixes quadratic galaxy bias to zero. This study
-keeps its 25 focused and 25 broad joint cosmology and nuisance rows, then
-samples the previously fixed quadratic biases independently from the flat
-[-3, 3] study prior. The focused label therefore describes the original
-coordinates, not a Fisher region in the enlarged parameter space.
+The ordinary study keeps quadratic bias fixed. Each free-bias comparison
+computes a joint Fisher for this mask, alignment model and cosmology. The
+25 focused rows and 25 separate prior draws are shared by all engines.
+Use --check for configuration validation, --fisher to compute and draw,
+and the default action to compare the verified predictions.
 
 Run ``python shared_test_units/survey_bias.py --project PROJECT --case LABEL
---check`` to inspect the input without a model. Omit ``--check`` and pass
-``--mpi`` under mpi4py to evaluate the full masked survey vectors.
+--check`` to inspect the input without a model. Use ``--mpi`` under mpi4py.
 """
 
 import argparse
@@ -28,11 +27,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared_test_units.survey_accuracy import (
+    check_root_phase,
     configuration,
+    digest,
+    save,
     controls,
     distance,
     evaluate,
 )
+from shared_test_units import survey_joint
 from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
@@ -80,120 +83,47 @@ def load_case(
     return module.CASES[label]
 
 
-def bias_names(
-    info,  # resolved survey configuration
-    points,  # original 50 named rows
-):
-    """Identify the active lens bins with a declared quadratic-bias input.
-
-    Some likelihood parameter files retain zero-valued placeholders beyond
-    the data set's lens bins. A lens bin enters this study only if its linear
-    bias is sampled in the point bank or fixed at a nonzero value.
-
-    Arguments:
-      info   = resolved Cobaya input from survey_accuracy.configuration.
-      points = original focused plus broad named parameter dictionaries.
-
-    Returns:
-      tuple of active quadratic-bias parameter names in lens-bin order.
-
-    Raises:
-      ValueError when an active lens bin lacks a fixed-zero b2 input.
-    """
-    parameters = info["params"]
-    selected = []
-    for quadratic in sorted(parameters):
-        if "_B2_" not in quadratic:
+def free_bias_model(info):
+    """Vary b2 with the sampled lens bins, using the LSST study fiducial."""
+    center = info["sampler"]["evaluate"]["override"]
+    params = info["params"]
+    quadratic_names = []
+    for linear in survey_joint.sampled_center(info):
+        if "_B1_" not in linear:
             continue
-        linear = quadratic.replace("_B2_", "_B1_", 1)
-        if linear not in parameters:
-            continue
-        linear_spec = parameters[linear]
-        sampled = linear in points[0]
-        fixed = isinstance(linear_spec, dict) and linear_spec.get("value", 0) != 0
-        if not sampled and not fixed:
-            continue
-        quadratic_spec = parameters[quadratic]
-        if not isinstance(quadratic_spec, dict) or quadratic_spec.get("value") != 0:
-            raise ValueError(f"{quadratic} must be fixed to zero before this study")
-        selected.append(quadratic)
-    if not selected:
-        raise ValueError("No active quadratic lens biases were found")
-    selected.sort(key=lambda name: int(name.rsplit("_", 1)[1]))
-    return tuple(selected)
+        quadratic = linear.replace("_B1_", "_B2_", 1)
+        spec = params.get(quadratic)
+        if not isinstance(spec, dict) or spec.get("value") != 0 or "prior" in spec:
+            raise ValueError(f"Expected fixed zero {quadratic} before the free-bias test")
+        # The relation sets the expansion point only. Each b2 has its own
+        # derivative column and prior, as in nonlimber_bias.BiasStudy.
+        b = center[linear]
+        value = .412 - 2.143*b + .929*b**2 + .008*b**3
+        if not BIAS_MIN < value < BIAS_MAX or 0 == value:
+            raise ValueError(f"Invalid quadratic bias center {quadratic}={value}")
+        center[quadratic] = value
+        spec.pop("value")
+        spec["prior"] = {"min": BIAS_MIN, "max": BIAS_MAX}
+        quadratic_names.append(quadratic)
+    if not quadratic_names:
+        raise ValueError("The free-bias study needs sampled linear galaxy biases")
+    return quadratic_names
 
 
 def prepare(
-    project,  # survey project directory
-    label,  # case key in accuracy_run.py
-    run,  # run folder containing survey_accuracy points
+    project,  # project directory
+    label,  # exact mask and physical model
 ):
-    """Resolve settings and extend the same 50 survey rows with free b2.
-
-    A digest of the original point file seeds the b2 generator. A changed
-    point bank therefore changes the free-bias rows in a reproducible way;
-    no published Fisher or an invented surrogate covariance is used.
-
-    Arguments:
-      project = path to one survey project.
-      label   = case key in accuracy_run.py.
-      run     = run folder containing tests/data_vector/survey_accuracy.
-
-    Returns:
-      (Case, resolved input, 50 points, modes, provenance) for evaluation.
-
-    Raises:
-      ValueError when points, bias inputs or projection controls disagree.
-    """
+    """Resolve the free-bias Fisher and matched comparisons independently of draw files."""
     case = load_case(project=project, label=label)
     declarations = load_survey_settings(
         project=project,
-        required=("bias_production", "bias_fourier_layout"),
+        required=("bias_production", "bias_fourier_layout", "bias_fisher"),
     )
     if "gg" not in case.active:
         raise ValueError(f"{label} has no galaxy clustering block")
-    source = run / "tests/data_vector/survey_accuracy" / label / "points.json"
-    source_bytes = source.read_bytes()
-    saved = json.loads(source_bytes)
-    focused = saved["focused"]
-    broad = saved["broad"]
-    if POINT_COUNT != len(focused) or POINT_COUNT != len(broad):
-        raise ValueError(f"{source} must contain 25 focused and 25 broad rows")
-    points = focused + broad
-    first_names = set(points[0])
     info = configuration(project=project, case=case)
-    sampled_names = set(saved["names"])
-    if not sampled_names.issubset(first_names):
-        raise ValueError(f"{source} omits a sampled parameter from its rows")
-    # A cluster Fisher proposal covers fewer coordinates than its full
-    # jointly varying rows. Every extra coordinate still needs a declared
-    # survey parameter; its saved values are kept exactly.
-    for name in first_names - sampled_names:
-        specification = info["params"].get(name)
-        if not isinstance(specification, dict):
-            raise ValueError(f"{source} has undeclared extra parameter {name}")
-    for index, row in enumerate(points):
-        if set(row) != first_names:
-            raise ValueError(f"{source} row {index} has different parameters")
-
-    quadratic_names = bias_names(info=info, points=points)
-    for quadratic in quadratic_names:
-        info["params"][quadratic].pop("value")
-        info["params"][quadratic]["prior"] = {
-            "min": BIAS_MIN,
-            "max": BIAS_MAX,
-        }
-    # The first 25 rows retain their original Fisher-focused coordinates.
-    # Each new b2 coordinate is an independent draw from its declared prior.
-    source_hash = sha256(source_bytes).hexdigest()
-    seed = int(source_hash[:16], 16)
-    generator = np.random.default_rng(seed)
-    extended = []
-    for row in points:
-        point = dict(row)
-        for quadratic in quadratic_names:
-            point[quadratic] = float(generator.uniform(BIAS_MIN, BIAS_MAX))
-        extended.append(point)
+    quadratic_names = free_bias_model(info)
 
     likelihood_name, = info["likelihood"]
     base = info["likelihood"][likelihood_name]
@@ -241,19 +171,148 @@ def prepare(
         block = setting["likelihood"][likelihood_name]
         block["lmax_nonlimber"] = int(base["lmax_nonlimber"])
         modes["svd2_production_caps"] = setting
+    forecast = survey_joint.refined(modes["fkem"])
+    native = forecast["likelihood"][likelihood_name]
+    native.update(declarations["bias_fisher"])
+    survey_joint.fisher_inputs(forecast)
     provenance = {
-        "point_file": str(source),
-        "point_sha256": source_hash,
-        "seed": seed,
+        "case": label,
+        "seed": 25026,
         "quadratic_names": quadratic_names,
         "quadratic_prior": [BIAS_MIN, BIAS_MAX],
-        "focused_scope": "Original survey coordinates only; b2 draws use flat prior",
+        "fisher_names": list(survey_joint.sampled_center(forecast)),
+        "focused_count": POINT_COUNT,
+        "broad_count": POINT_COUNT,
+        "focused_scope": "Joint Fisher including all active quadratic biases",
         "matched_gg_cap": cap,
         "matched_gs_cap": cap,
         "radial_base": radial,
         "radial_refined": radial * RADIAL_FACTOR,
     }
-    return case, extended, modes, provenance
+    return case, forecast, modes, provenance
+
+
+def checksum(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def proof(
+    project,  # project containing the likelihood and sources
+    forecast,  # private joint forecast inputs
+    folder,  # study output directory
+    precision,  # native data precision for the current case
+):
+    """Bind the sampled points to the inputs, code, survey metric and full matrix."""
+    from shared_test_units.survey_accuracy import _code_digest
+    from shared_test_units import common, fisher, survey_joint_draws, survey_points
+
+    code = {}
+    for path in (
+        __file__,
+        common.__file__,
+        fisher.__file__,
+        survey_joint.__file__,
+        survey_joint_draws.__file__,
+        survey_points.__file__,
+    ):
+        code[Path(path).name] = checksum(Path(path))
+    files = {}
+    for name in ("fisher.npz", "benchmark.yaml", "quadratic_stencils.json"):
+        files[name] = checksum(folder / name)
+    return {
+        "survey_code": _code_digest(project),
+        "sources": code,
+        "files": files,
+        "forecast": digest(forecast),
+        "precision_sha256": sha256(precision.tobytes()).hexdigest(),
+    }
+
+
+def point_record(
+    folder,  # run-local Fisher and point bank
+    forecast,  # actual sampled priors and center
+    provenance,  # names, seed and mask label
+    receipt,  # hashes of configuration, model, Fisher and metric
+):
+    """Reproduce and classify all 25 joint focused and 25 prior points."""
+    focused, broad, radii, inner = survey_joint.joint_draws(
+        folder=folder,
+        info=forecast,
+        seed=provenance["seed"],
+    )
+    return {
+        "source_sha256": receipt["files"]["fisher.npz"],
+        "joint_fisher": receipt,
+        "provenance": provenance,
+        "groups": ["focused"] * POINT_COUNT + ["broad"] * POINT_COUNT,
+        "points": focused + broad,
+        "focused_radius2": radii,
+        "focused_inner": inner,
+    }
+
+
+def study_points(
+    project,  # project root
+    case,  # mask, likelihood and physics
+    forecast,  # full free-bias derivative model
+    provenance,  # point and setting definitions
+    folder,  # case-local files
+    comm,  # optional MPI communicator
+    build,  # compute a new matrix and point banks
+):
+    """Generate or verify the same full bank on rank zero before distribution."""
+    rank = 0 if comm is None else comm.Get_rank()
+    if build:
+        precision = survey_joint.fit(
+            project=project,
+            case=case,
+            info=forecast,
+            folder=folder,
+            comm=comm,
+            quadratic=provenance["quadratic_names"],
+        )
+    else:
+        precision = survey_joint.verify_reference(
+            project=project,
+            case=case,
+            info=forecast,
+            folder=folder,
+        )
+    receipt = proof(
+        project=project,
+        forecast=forecast,
+        folder=folder,
+        precision=precision,
+    )
+    if comm is not None:
+        signatures = comm.allgather(digest(receipt))
+        if 1 != len(set(signatures)):
+            raise ValueError(f"{folder.name}: ranks disagree on joint Fisher inputs")
+    problem = None
+    saved = None
+    if 0 == rank:
+        try:
+            path = folder / "bias_points.json"
+            saved = point_record(
+                folder=folder,
+                forecast=forecast,
+                provenance=provenance,
+                receipt=receipt,
+            )
+            if build:
+                save(path, saved)
+                dimension = len(provenance["fisher_names"])
+                print(f"Joint Fisher    {dimension} parameters    "
+                      "25 focused points (13 inner, 12 shell)    25 broad-prior points",
+                      flush=True)
+            elif saved != json.loads(path.read_text()):
+                raise ValueError(f"Stale free-bias points in {path}. Repeat --fisher.")
+        except Exception as error:
+            problem = f"{type(error).__name__}: {error}"
+    check_root_phase(comm=comm, problem=problem)
+    if comm is not None:
+        saved = comm.bcast(saved, root=0)
+    return saved
 
 
 def run_case(
@@ -261,7 +320,7 @@ def run_case(
     project,  # survey project directory
     label,  # case key in accuracy_run.py
     run,  # run folder holding input and output
-    check,  # stop after no-model validation
+    action,  # check, fisher, verify, verify-results or compare
 ):
     """Evaluate each projection on identical rows and score the full vector.
 
@@ -274,9 +333,9 @@ def run_case(
       comm    = MPI communicator or None for one process.
       project = path to one survey project.
       label   = accuracy_run case key.
-      run     = directory holding survey_accuracy points and receiving
-                results.
-      check   = true to inspect configurations without constructing a model.
+      run     = directory holding the free-bias Fisher, points and scores.
+      action  = check inputs, build the Fisher, verify points or saved
+                results, or compare projections.
 
     Returns:
       None. Rank zero writes a JSON report and compressed prediction arrays.
@@ -284,10 +343,9 @@ def run_case(
     Raises:
       ValueError when masks, metrics, point banks or predictions disagree.
     """
-    case, points, modes, provenance = prepare(
+    case, forecast, modes, provenance = prepare(
         project=project,
         label=label,
-        run=run,
     )
     declarations = load_survey_settings(
         project=project,
@@ -295,18 +353,43 @@ def run_case(
     )
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()
-    if check:
+    if "check" == action:
         if 0 == rank:
             inspected = {}
             for name, info in modes.items():
                 inspected[name] = controls(info)
                 inspected[name]["physical_camb"] = info["theory"]["camb"]["extra_args"]
             report = {
-                "case": label,
+                "fisher": controls(forecast),
                 "modes": inspected,
                 **provenance,
             }
             print(json.dumps(report, indent=2))
+        return
+    folder = run / "tests/data_vector/survey_bias" / label
+    record = study_points(
+        project=project,
+        case=case,
+        forecast=forecast,
+        provenance=provenance,
+        folder=folder,
+        comm=comm,
+        build="fisher" == action,
+    )
+    if action in ("fisher", "verify"):
+        return
+    points = record["points"]
+    provenance["point_sha256"] = checksum(folder / "bias_points.json")
+    provenance["fisher_sha256"] = record["source_sha256"]
+    provenance["comparisons_sha256"] = digest(modes)
+    if "verify-results" == action:
+        saved = json.loads((folder / "results.json").read_text())
+        if (saved["provenance"] != provenance
+                or saved["predictions_sha256"] != checksum(folder / "predictions.npz")
+                or saved["precision_sha256"] != record["joint_fisher"]["precision_sha256"]
+                or saved["scores_sha256"] != digest(saved["scores"])):
+            raise ValueError(f"{label}: free-bias comparison changed since the joint draw")
+        report_comparisons(label=label, scores=saved["scores"])
         return
     if size > len(points):
         raise ValueError(f"Use at most {len(points)} MPI ranks for {label}")
@@ -399,14 +482,8 @@ def run_case(
                 right=second,
                 precision=precision,
             ))
-    folder = run / "tests/data_vector/survey_bias" / label
-    folder.mkdir(parents=True, exist_ok=True)
-    point_record = {
-        "source_sha256": provenance["point_sha256"],
-        "groups": ["focused"] * POINT_COUNT + ["broad"] * POINT_COUNT,
-        "points": points,
-    }
-    (folder / "bias_points.json").write_text(json.dumps(point_record, indent=2) + "\n")
+    if sha256(precision.tobytes()).hexdigest() != record["joint_fisher"]["precision_sha256"]:
+        raise ValueError(f"{label} comparison uses a different data precision from its Fisher")
     np.savez_compressed(folder / "predictions.npz", **vectors)
     mode_settings = {}
     for name, info in modes.items():
@@ -424,6 +501,8 @@ def run_case(
         "gg_rows": [gg_start, gg_end],
         "precision_sha256": sha256(precision.tobytes()).hexdigest(),
         "scores": scores,
+        "scores_sha256": digest(scores),
+        "predictions_sha256": checksum(folder / "predictions.npz"),
     }
     (folder / "results.json").write_text(json.dumps(record, indent=2) + "\n")
     report_comparisons(label=label, scores=scores)
@@ -472,7 +551,10 @@ def main():
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--case", required=True)
     parser.add_argument("--run", type=Path)
-    parser.add_argument("--check", action="store_true")
+    stage = parser.add_mutually_exclusive_group()
+    for action in ("check", "fisher", "verify", "verify-results"):
+        stage.add_argument("--" + action, action="store_const", dest="action", const=action)
+    parser.set_defaults(action="compare")
     parser.add_argument("--mpi", action="store_true")
     args = parser.parse_args()
     project = args.project.resolve()
@@ -496,7 +578,7 @@ def main():
         project=project,
         label=args.case,
         run=run,
-        check=args.check,
+        action=args.action,
     )
     return 0
 

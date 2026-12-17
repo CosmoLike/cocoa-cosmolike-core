@@ -19,7 +19,7 @@ import numpy as np
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from shared_test_units import survey_accuracy, survey_points
+from shared_test_units import survey_accuracy, survey_joint_draws
 from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
@@ -58,30 +58,14 @@ def inputs(
     folder = run / "tests/data_vector/survey_accuracy" / label
     path = folder / "points.json"
     saved = json.loads(path.read_text())
-    expected = survey_accuracy.sample(project=project, case=case, info=info)
+    expected = survey_accuracy.sample(
+        project=project, case=case, info=info, label=label, run=run,
+    )
     if saved != expected:
-        raise ValueError(f"{path} differs from the live Evaluate inputs or Fisher proposal")
+        raise ValueError(f"{path} differs from the live Evaluate inputs or joint Fisher")
     if len(saved["focused"]) != 25 or len(saved["broad"]) != 25:
         raise ValueError(f"{path} must hold 25 focused and 25 broad rows")
     return case, info, saved, folder
-
-
-def proposal(project, run, selected):
-    """Locate the exact Fisher proposal recorded with the selected rows.
-
-    Arguments: project = survey folder; run = isolated run; selected = points record.
-    Returns: existing Fisher reference directory.
-    Raises: ValueError when the recorded reference is missing.
-    Side effects: none.
-    """
-    relative = Path(selected["source"]["reference_dir"])
-    if relative.parts[0] == "survey_fisher":
-        source = run / relative
-    else:
-        source = project / relative
-    if not source.is_dir():
-        raise ValueError(f"The N-models Fisher proposal is missing: {source}")
-    return source
 
 
 def prepare(
@@ -92,8 +76,7 @@ def prepare(
     """Save 75 verified joint draws before constructing a model.
 
     The extra broad stream uses seed 20137 so its rows are independent of
-    the survey accuracy sample's seed 10137. DES x Planck uses the saved
-    bounded covariance as its proposal, matching its valid Fisher region.
+    the survey accuracy sample's seed 10137.
 
     Arguments:
       project = survey project folder.
@@ -108,19 +91,8 @@ def prepare(
     Side effects: writes nmodels75/points.json inside the run folder.
     """
     case, info, selected, folder = inputs(project=project, label=label, run=run)
-    reference = proposal(project=project, run=run, selected=selected)
-    declarations = load_survey_settings(
-        project=project,
-        required=("bounded_proposal",),
-    )
-    bounded = declarations["bounded_proposal"]
-    unused_focused, extra = survey_points.draw_points(
-        info=info,
-        reference_dir=reference,
-        count=25,
-        seed=EXTRA_BROAD_SEED,
-        recenter=case.recenter,
-        bounded=bounded,
+    extra = survey_joint_draws.draw_broad_points(
+        info=info, seed=EXTRA_BROAD_SEED, count=25,
     )
     points = selected["focused"] + selected["broad"] + extra
     signatures = [json.dumps(point, sort_keys=True) for point in points]
@@ -130,7 +102,7 @@ def prepare(
         "case": label,
         "source": selected["source"],
         "extra_broad_seed": EXTRA_BROAD_SEED,
-        "extra_broad_bounded": bounded,
+        "extra_broad_source": "Cobaya prior and numerical test region",
         "configuration_digest": survey_accuracy.digest(info),
         "groups": ["focused"] * 25 + ["broad"] * 50,
         "points": points,
@@ -174,6 +146,7 @@ def measure(
     Side effects: rank zero writes records and a PNG inside the run folder.
     """
     rank = 0 if comm is None else comm.Get_rank()
+    declarations = load_survey_settings(project=project)
     case, info, selected, folder = inputs(
         project=project,
         label=label,
@@ -184,18 +157,8 @@ def measure(
         raise ValueError(f"{label} N-models rows use another Evaluate configuration")
     if len(record["points"]) != 75:
         raise ValueError(f"{label} N-models record needs 75 rows")
-    reference = proposal(project=project, run=run, selected=selected)
-    declarations = load_survey_settings(
-        project=project,
-        required=("bounded_proposal",),
-    )
-    unused_focused, extra = survey_points.draw_points(
-        info=info,
-        reference_dir=reference,
-        count=25,
-        seed=EXTRA_BROAD_SEED,
-        recenter=case.recenter,
-        bounded=declarations["bounded_proposal"],
+    extra = survey_joint_draws.draw_broad_points(
+        info=info, seed=EXTRA_BROAD_SEED, count=25,
     )
     expected = selected["focused"] + selected["broad"] + extra
     if (record["points"] != expected or record["source"] != selected["source"]

@@ -31,7 +31,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
-from . import baseline_yamls, survey_points
+from . import baseline_yamls, survey_joint, survey_joint_draws
 from .common import make_model
 from .projection_suites import _check_native_threads, _masked_vector_fn
 from .reference_store import previous_run_folders
@@ -143,6 +143,15 @@ def configuration(
                 resolved["sampler"]["evaluate"]["override"][key] = float(value)
                 continue
             resolved["params"][key] = {"value": float(value)}
+    if 0 == resolved["likelihood"][name]["IA_model"]:
+        # The Fisher excludes these three TATT-only coordinates under NLA.
+        # Keep their example constants in the private test likelihood too.
+        center = resolved["sampler"]["evaluate"]["override"]
+        for key, spec in resolved["params"].items():
+            if not key.endswith(("_A2_1", "_A2_2", "_BTA_1")):
+                continue
+            if isinstance(spec, dict) and "prior" in spec:
+                resolved["params"][key] = {"value": float(center.pop(key))}
     if case.probe == "combo_2x2pt":
         # The joint example's numerical overrides also apply to this mask.
         declarations = load_survey_settings(
@@ -273,74 +282,105 @@ def settings(
     return trials
 
 
-def sample(
-    project,  # project folder
-    case,  # fixed probe combination
-    info,  # resolved inputs, including Evaluate override
-):
-    """Draw the case's focused and broad points and record their source.
+def _point_identity(info):
+    """Keep physical inputs and priors while excluding selected numerical controls."""
+    physical = deepcopy(info)
+    name, = physical["likelihood"]
+    for key in controls(info)["native"]:
+        physical["likelihood"][name].pop(key)
+    for key in CAMB_KEYS:
+        physical["theory"]["camb"]["extra_args"].pop(key)
+    return physical
 
-    The focused points come from the saved Fisher region (the run's own
-    survey_fisher reference when it exists and names the same varied
-    parameters, otherwise the committed tests/fisher_reference folder);
-    the broad points come from the analysis priors. The returned record
-    keeps the names, center, covariance and both point sets, plus the
-    provenance of the proposal, so every later step reuses exactly
-    these rows.
+
+def sample(project, case, info, label, run):
+    """Replay this case's complete focused and broad points from its run Fisher.
+
+    Arguments:
+      project = survey project directory.
+      case    = case choosing the likelihood and data mask.
+      info    = current resolved Evaluate configuration.
+      label   = case label used in the run-local Fisher folder.
+      run     = isolated run directory containing the joint reference.
 
     Returns:
-      a dictionary with keys source, names, center, covariance,
-      focused and broad.
+      Dictionary of source metadata, ordered names, center, covariance and
+      two 25-row point banks. No files are written.
+
+    Raises:
+      ValueError when the full Fisher, prior, physics or case identity changed.
     """
-    source = project / "tests/fisher_reference" / case.reference
-    run = os.environ.get("COCOA_TEST_RUN")
-    if run and not case.lcdm:
-        probe = case.probe.replace("combo_", "").replace("cosmic_shear", "shear")
-        if probe == "2x2pt":
-            probe = "3x2pt"
-        if probe == "6x2ptN":
-            probe = "4x2pt_N"
-        if case.tatt:
-            probe += "_tatt"
-        declarations = load_survey_settings(
-            project=project,
-            required=("fisher_reference_suffix",),
+    from cobaya.yaml import yaml_load_file
+
+    reference = run / "survey_fisher" / label / "point_reference"
+    if not reference.is_dir():
+        raise ValueError(
+            f"{label} has no run-local joint Fisher at {reference}; "
+            "start a new draw run before using these points."
         )
-        if ("tatt_or_nla" == declarations["fisher_reference_suffix"]
-                and probe != "4x2pt_N"):
-            name, = info["likelihood"]
-            probe += "_tatt" if info["likelihood"][name]["IA_model"] else "_nla"
-        reference = Path(run).resolve() / "survey_fisher" / probe / "reference"
-        if reference.is_dir():
-            summary = json.loads((reference / "reference.json").read_text())
-            # A fixed-dark-energy result cannot supply varying w coordinates.
-            if ("prior" not in info["params"]["w"] or "w" in summary["names"]):
-                source = reference
-    declarations = load_survey_settings(
-        project=project,
-        required=("bounded_proposal",),
+    benchmark = yaml_load_file(str(reference / "benchmark.yaml"))
+    if _point_identity(benchmark) != _point_identity(info):
+        raise ValueError(
+            f"{label} joint Fisher physical inputs or priors changed; "
+            "start a new run."
+        )
+    names, center, precision, bounds = survey_joint.read_joint(
+        folder=reference, info=info,
     )
-    args = dict(
-        info=info,
-        reference_dir=source,
-        recenter=case.recenter,
-        bounded=declarations["bounded_proposal"],
+    summary = json.loads((reference / "reference.json").read_text())
+    saved_bounds = (
+        [float("-inf") if value is None else value for value in summary["lower"]],
+        [float("inf") if value is None else value for value in summary["upper"]],
     )
-    focused, broad = survey_points.draw_points(**args, count=COUNT)
-    origin = survey_points.point_source(**args)
-    root = project
-    if run and source.is_relative_to(Path(run).resolve()):
-        root = Path(run).resolve()
-    origin["reference_dir"] = str(source.relative_to(root))
-    for field in ("fisher_matrix_path", "proposal_matrix_path"):
-        if field in origin:
-            origin[field] = str(Path(origin[field]).relative_to(root))
-    names, center, covariance = survey_points.fisher_region(**args)
+    if (summary["names"] != names
+            or not np.array_equal(summary["center"], center)
+            or not np.array_equal(saved_bounds[0], bounds[0])
+            or not np.array_equal(saved_bounds[1], bounds[1])):
+        raise ValueError(
+            f"{label} reference.json differs from the full Fisher archive; "
+            "start a new run."
+        )
+    matrix_path = reference / "fisher.txt"
+    with matrix_path.open() as stream:
+        header = stream.readline().strip().removeprefix("# ").split()
+    matrix = np.atleast_2d(np.loadtxt(matrix_path))
+    if header != names or not np.array_equal(matrix, precision):
+        raise ValueError(
+            f"{label} fisher.txt differs from the full Fisher archive; "
+            "start a new run."
+        )
+    focused, broad, radii, inner = survey_joint.joint_draws(
+        folder=reference, info=info, seed=10137,
+    )
+    origin = {
+        "reference_dir": str(reference.relative_to(run)),
+        "fisher_matrix_path": str((reference / "fisher.txt").relative_to(run)),
+        "proposal_matrix_path": str((reference / "fisher.txt").relative_to(run)),
+        "proposal_only": False,
+        "approximation_label": "",
+        "bounded": False,
+        "case": label,
+        "probe": case.probe,
+        "seed": 10137,
+        "physical_digest": digest(_point_identity(info)),
+        "fisher_sha256": sha256(
+            (reference / "fisher.npz").read_bytes()
+        ).hexdigest(),
+        "benchmark_sha256": sha256(
+            (reference / "benchmark.yaml").read_bytes()
+        ).hexdigest(),
+        "reference_sha256": sha256(
+            (reference / "reference.json").read_bytes()
+        ).hexdigest(),
+        "matrix_sha256": sha256(matrix_path.read_bytes()).hexdigest(),
+    }
     return {
         "source": origin,
-        "names": list(names),
+        "names": names,
         "center": center.tolist(),
-        "covariance": covariance.tolist(),
+        "covariance": np.linalg.inv(precision).tolist(),
+        "focused_radius2": radii,
+        "focused_inner": inner,
         "focused": focused,
         "broad": broad,
     }
@@ -350,30 +390,106 @@ def validate(
     project,  # project root
     cases,  # available checks
     out=None,  # when given, store points in this run
+    comm=None,  # MPI communicator for full joint Fisher derivatives
 ):
-    """Draw and check every case's points, storing them when out is given.
+    """Validate pending cases or build and save their case-local joint banks."""
+    from cobaya.parameterization import Parameterization
+    from cobaya.prior import Prior
 
-    Each case's draw must succeed; the count of checked cases is
-    printed so a partial project configuration is visible at once.
-    """
+    rank = 0 if comm is None else comm.Get_rank()
+    run = None if out is None else out.parents[2]
     checked = 0
     for label, case in cases.items():
         info = configuration(project=project, case=case)
-        draws = sample(project=project, case=case, info=info)
+        unused_model, center, unused_cuts = survey_joint.fisher_inputs(info=info)
+        prior = Prior(
+            parameterization=Parameterization(info_params=info["params"]),
+            info_prior=info.get("prior"),
+        )
+        prior_row = np.asarray([center[name] for name in prior.params])
+        log_priors = np.asarray(prior.logps(x=prior_row))
+        if not np.isfinite(log_priors).all():
+            raise ValueError(
+                f"{label} joint Fisher center lies outside its Cobaya prior; "
+                "correct the Evaluate center before drawing."
+            )
+        if np.any(log_priors[1:] != 0.0):
+            raise ValueError(
+                f"{label} has a finite external-prior weight; "
+                "joint drawing requires hard cuts only."
+            )
+        if out is None:
+            survey_joint_draws.draw_broad_points(info=info, count=1)
         ladder = settings(info=info, case=case)
         for entry in ladder.values():
             for key in GRID_KEYS:
                 if entry["native"][key] < 1:
                     raise ValueError(f"{label} needs a positive {key}")
         if out is not None:
-            save(out / label / "points.json", draws)
-        print(f"  {label}   25 focused and 25 broad points   "
-              f"blocks {', '.join(case.active)}")
-        if draws["source"]["proposal_only"]:
-            path = draws["source"]["reference_dir"]
-            print(f"    Proposal uses {path} with this example's priors.")
+            reference = run / "survey_fisher" / label / "point_reference"
+            target = out / label / "points.json"
+            exists = target.is_file() if rank == 0 else None
+            if comm is not None:
+                exists = comm.bcast(exists, root=0)
+            if exists:
+                survey_joint.verify_reference(
+                    project=project,
+                    case=case,
+                    info=info,
+                    folder=reference,
+                )
+            else:
+                survey_joint.fit(
+                    project=project,
+                    case=case,
+                    info=survey_joint.refined(info),
+                    folder=reference,
+                    comm=comm,
+                )
+            problem = None
+            if rank == 0:
+                try:
+                    draws = sample(
+                        project=project, case=case, info=info,
+                        label=label, run=run,
+                    )
+                    if target.exists():
+                        if json.loads(target.read_text()) != draws:
+                            raise ValueError(
+                                f"{target} holds a different point bank; start a new run."
+                            )
+                    else:
+                        save(target, draws)
+                    print(f"  {label}   25 joint Fisher focused and 25 broad points   "
+                          f"blocks {', '.join(case.active)}")
+                except Exception as error:
+                    problem = f"{label}: {type(error).__name__}: {error}"
+            check_root_phase(comm=comm, problem=problem)
+        else:
+            print(f"  {label}   joint Fisher and points pending   "
+                  f"blocks {', '.join(case.active)}")
         checked += 1
-    print(f"  Survey inputs    {checked} checked, {checked} passed, 0 failed")
+    if rank == 0:
+        print(f"  Survey inputs    {checked} checked, {checked} passed, 0 failed")
+
+
+def verify_draws(project, cases, run):
+    """Refuse completed ordinary draw banks that differ from the current inputs."""
+    for label, case in cases.items():
+        info = configuration(project=project, case=case)
+        survey_joint.verify_reference(
+            project=project,
+            case=case,
+            info=info,
+            folder=run / "survey_fisher" / label / "point_reference",
+        )
+        expected = sample(
+            project=project, case=case, info=info, label=label, run=run,
+        )
+        path = run / "tests/data_vector/survey_accuracy" / label / "points.json"
+        if not path.is_file() or json.loads(path.read_text()) != expected:
+            raise ValueError(f"{path} is missing or stale; start a new run.")
+        print(f"  {label}   joint Fisher points verified")
 
 
 def distance(
@@ -1533,7 +1649,7 @@ def main(
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=(
-        "baseline", "check", "draw", "blocks", "preflight", "projections",
+        "baseline", "check", "draw", "verify-draws", "blocks", "preflight", "projections",
         "timing", "scores", "apply", "cost", "native-post", "table", "plot", "publish",
     ))
     parser.add_argument("--probe", choices=tuple(cases))
@@ -1600,7 +1716,9 @@ def main(
 
         run_table(comm=comm, project=project, cases=cases, out=out)
     elif args.step == "draw":
-        validate(project=project, cases=cases, out=out)
+        validate(project=project, cases=cases, out=out, comm=comm)
+    elif args.step == "verify-draws":
+        verify_draws(project=project, cases=cases, run=run)
     elif args.step == "preflight":
         check_preflight(comm=comm, project=project, cases=cases, out=out)
     elif args.step in ("blocks", "timing"):
