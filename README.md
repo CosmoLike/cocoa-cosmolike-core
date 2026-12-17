@@ -513,7 +513,13 @@ initialized interface or a data-vector function where needed.
 | [plot_datavectors.py](cosmolike_notebook_utils/plot_datavectors.py) | Plot tomographic galaxy and shear predictions and baryonic changes. |
 | [plot_datavectors_cluster.py](cosmolike_notebook_utils/plot_datavectors_cluster.py) | Plot the cluster observables. |
 | [plot_response.py](cosmolike_notebook_utils/plot_response.py) | Show which physical wavenumbers contribute to a prediction. |
+| [plot_scale_cuts.py](cosmolike_notebook_utils/plot_scale_cuts.py) | Plot the scale cut of each tomographic bin against $`k_{\mathrm{max}}`$ at $`z = 0`$. |
 | [fisher.py](cosmolike_notebook_utils/fisher.py) | Calculate numerical derivatives, Fisher matrices, priors, marginalized Figures of Merit and forecast contours. |
+| [caches.py](cosmolike_notebook_utils/caches.py) | Read a notebook result saved in the project's `chains/`, or compute and save it when the file is missing. |
+| [mpi_batching.py](cosmolike_notebook_utils/mpi_batching.py) | Group tomographic bins into derivative batches and assign independent jobs to MPI ranks. |
+| [plot_nz_reconstruction.py](cosmolike_notebook_utils/plot_nz_reconstruction.py) | Redraw the figure of the n(z) reconstruction study from its saved records. |
+| [plot_thread_scaling.py](cosmolike_notebook_utils/plot_thread_scaling.py) | Plot elapsed times and speedups from supplied OpenMP thread-scaling records. |
+| [3pcf/](cosmolike_notebook_utils/3pcf/README.md) | Plot three-point shear, aperture-mass and covariance figures from supplied arrays. |
 | [covariance/](cosmolike_notebook_utils/covariance/README.md) | Prepare geometry and noise, assemble Gaussian blocks and halo inputs, construct dense interpolation tables and check covariance modes. |
 | [plot_covariances.py](cosmolike_notebook_utils/plot_covariances.py) | Plot split correlation matrices, component maps/histograms and angular standard deviations. |
 | [covariance/reference/](cosmolike_notebook_utils/covariance/reference/) | Independent numerical implementations used by the component tests. |
@@ -1087,7 +1093,7 @@ n(z) cache would give exactly zero), the frozen-reference check on the
 default, and a bit-identical round trip back to the default.
 
 The n(z) reconstruction switch has its own
-[shared study](cosmolike_notebook_utils/README.md#nz_study) and a
+[shared study](shared_test_units/README.md#nz_reconstruction) and a
 routine cache round-trip test
 ([shared_test_units/redshift_checks.py](shared_test_units/redshift_checks.py)).
 

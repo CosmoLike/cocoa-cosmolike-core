@@ -3,30 +3,37 @@
 ## Contents
 
 1. [Loading the plotting functions](#loading)
-2. [What is on the axes?](#axes)
-3. [Comparing a prediction with a reference](#comparisons)
-4. [Aperture moments and signed IA contributions](#apertures)
-5. [Natural components as maps or slices](#natural)
-6. [Covariance blocks and parameter errors](#covariance)
-7. [Style, errors, and reproducible figure files](#style)
-8. [Relationship to the published figures and original code](#sources)
-9. [Reading Fisher accuracy diagnostics](#fisher-accuracy)
-10. [Derivative shapes and parameter degeneracy](#derivative-shapes)
-11. [IA operators and ordered placements](#ia-operators)
+2. [The files of this folder](#files)
+3. [What is on the axes?](#axes)
+4. [Comparing a prediction with a reference](#comparisons)
+5. [Aperture moments and signed IA contributions](#apertures)
+6. [Natural components as maps or slices](#natural)
+7. [Covariance blocks and parameter errors](#covariance)
+8. [Reading Fisher accuracy diagnostics](#fisher-accuracy)
+9. [Derivative shapes and parameter degeneracy](#derivative-shapes)
+10. [IA operators and ordered placements](#ia-operators)
+11. [Style, errors and label checks](#style)
+    1. [Running the plot checks](#running)
+12. [Appendices about the published figures and codes](#appendix_sources)
+    1. [FAQ: How do these figures relate to the DES papers?](#sources)
+    2. [FAQ: Which codes does the calculation build on?](#credits)
 
-<a name="loading"></a>
+## Loading the plotting functions <a name="loading"></a>
 
-## 1. Loading the plotting functions
+These functions display arrays that a calculation has already produced.
+They do not run a cosmological model. They leave its angular bins, source
+ordering, intrinsic-alignment (IA) prescription and covariance unchanged.
+This separation matters when comparing the C implementation with its
+original libraries: interpolation, sorting or a change of shear projection
+inside a plotting function could hide the discrepancy that the figure is
+meant to explain.
 
-These functions display arrays that a calculation has already produced. They
-neither run a cosmological model nor change its angular bins, source ordering,
-intrinsic-alignment prescription, or covariance. This separation matters when
-comparing the C implementation with its original libraries: interpolation,
-sorting, or a change of shear projection inside a plotting function could hide
-the discrepancy that the figure is meant to explain.
+Assume a notebook whose setup adds the `cosmolike_core` folder to the
+Python import path, as the project notebooks do for the data-vector and
+covariance plots.
 
-**Step :one:**: load the shared plotting package. Python names
-cannot begin with a digit, so load the requested `3pcf` directory with:
+**Step :one:**: Load the shared plotting package. Python names cannot
+begin with a digit, so load the `3pcf` folder with `importlib`:
 
 ```python
 import importlib
@@ -34,12 +41,11 @@ import importlib
 threepoint_plots = importlib.import_module("cosmolike_notebook_utils.3pcf")
 ```
 
-Add the `cosmolike_core` directory to the Python import path through the project
-notebook setup, as for the existing data-vector and covariance plots. The
-functions use NumPy and Matplotlib only. They do not import the compiled
-CosmoLike interface, CAMB, or either upstream three-point package. They do not
-modify the supplied arrays or write files. Set `show=None` to receive the figure
-and axes; save the returned figure explicitly in the notebook or script.
+The functions use NumPy and Matplotlib only. They do not import the
+compiled CosmoLike interface, CAMB, or either upstream three-point package.
+They do not modify the supplied arrays or write files. Set `show=None` to
+receive the figure and axes; save the returned figure explicitly in the
+notebook or script.
 
 For the physical definitions and the distinction between estimators, read the
 [three-point calculation guide](../../cosmolike/3pcf/README.md). The
@@ -47,45 +53,66 @@ For the physical definitions and the distinction between estimators, read the
 integration grids, and the [covariance guide](../../cosmolike/3pcf/COVARIANCE.md)
 describes the physical contributions to a joint covariance.
 
-<a name="axes"></a>
+## The files of this folder <a name="files"></a>
 
-## 2. What is on the axes?
+Table 1 lists the files of this folder. The import of
+[Section 1](#loading) loads every figure function except those of
+`fisher_accuracy.py` and `derivative_templates.py`, which
+[Section 8](#fisher-accuracy) and [Section 9](#derivative-shapes) load.
+
+**Table 1.** The files of the three-point plotting package.
+
+| File | What it holds |
+|---|---|
+| [`__init__.py`](__init__.py) | The package entry point: re-exports the figure functions, `check_figure_labels` and three covariance figures. |
+| [`plots.py`](plots.py) | Aperture-moment, natural-component, IA-component, code-comparison and parameter-error figures. |
+| [`ia_components.py`](ia_components.py) | `plot_ia_operator_placement`: signed IA aperture terms by operator and by galaxy placement. |
+| [`figure_checks.py`](figure_checks.py) | `check_figure_labels`: refuses labels and legends that touch a plotted line. |
+| [`fisher_accuracy.py`](fisher_accuracy.py) | Figures of saved Fisher-accuracy checks. |
+| [`derivative_templates.py`](derivative_templates.py) | Fits one parameter response with another and draws the fit residuals. |
+| [`tests/test_plots.py`](tests/test_plots.py) | pytest checks of the `plots.py` figures on small algebraic arrays. |
+| [`tests/render_examples.py`](tests/render_examples.py) | Draws every figure family from public Y3 inputs, a saved reference of the original fastnc code and an analytic shear reference. |
+
+## What is on the axes? <a name="axes"></a>
 
 An aperture mass is a weighted average of the projected density over a circle.
 Its filter has positive and negative regions whose integral is zero. Its third
-moment, written $`\langle M_{\rm ap}^3\rangle`$, is sensitive to departures from a
-Gaussian density field. For three source populations one can average the
-product of three aperture masses, each formed from one population. A panel
-labeled `(1,3,4)` identifies those populations. It does not denote three angular
-bins. The `plot_Map3` function uses the same radius for the three filters and
-places that common radius, in arcminutes, on the horizontal axis. Unequal-radius
-measurements require a separately specified slice and can use
-`plot_ia_components` with an explicit coordinate label.
+moment, written $`\langle M_{\rm ap}^3\rangle`$ and called Map3 in function
+names, is sensitive to departures from a Gaussian density field.
+
+For three source populations one can average the product of three aperture
+masses, each formed from one population. A panel labeled `(1,3,4)` identifies
+those populations; it does not denote three angular bins. The `plot_Map3`
+function uses the same radius for the three filters and places that common
+radius, in arcminutes, on the horizontal axis. Unequal-radius measurements
+require a separately specified slice and can use `plot_ia_components` with an
+explicit coordinate label.
 
 The natural shear correlations $`\Gamma^{(0)},\ldots,\Gamma^{(3)}`$ are complex
 three-point functions. Their four definitions differ in which shear factor is
 complex conjugated. Their phases also depend on the directions used to project
 the shear at each vertex. A centroid projection and an x projection are
-different arrays, even for the same triangle. The plotting functions therefore
-require a projection label and never rotate the supplied components. Real and
-imaginary parts remain signed. A vanishing imaginary part can follow from
-symmetry; it is not evidence that the measurement was excluded.
+different arrays, even for the same triangle.
+
+The plotting functions therefore require a projection label and never rotate
+the supplied components. Real and imaginary parts remain signed. A vanishing
+imaginary part can follow from symmetry; it is not evidence that the
+measurement was excluded.
 
 Tomographic triplets are supplied as zero-based integer arrays. The figures
-print one-based labels while retaining their order. With intrinsic alignment
-(IA), exchanging only two source labels need not leave a prediction unchanged. Sort
-neither the triplets nor the two side-length axes merely to make two panels
-look alike. Establish the simultaneous leg, source, and projection mapping in
-the calculation before comparing their arrays.
+print one-based labels while retaining their order. With IA, exchanging only
+two source labels need not leave a prediction unchanged. Sort neither the
+triplets nor the two side-length axes merely to make two panels look alike.
+Establish the simultaneous leg, source, and projection mapping in the
+calculation before comparing their arrays.
 
-<a name="comparisons"></a>
-
-## 3. Comparing a prediction with a reference
+## Comparing a prediction with a reference <a name="comparisons"></a>
 
 Let $`f`$ denote a displayed prediction and $`r`$ its reference at the same array
-entry. Passing a reference enables one of four comparison definitions:
+entry. Passing a reference enables one of the four comparison definitions of
+Table 2.
 
-**Table 1.** The four reference-comparison modes of the `residual`
+**Table 2.** The four reference-comparison modes of the `residual`
 option.
 
 | `residual` | Displayed value | Interpretation |
@@ -98,11 +125,13 @@ option.
 The factor of 100 is part of the percent and scaled definitions. These figures
 never silently display a fractional change as a percent. All compared
 coordinate grids must agree exactly: the plot does not interpolate one model
-onto the other. A percent difference is undefined where the reference is
-exactly zero. Such points are masked, with a diagnostic stating their number.
-The map version draws them grey. A small nonzero reference is retained, even
-if it produces a large ratio. Use an absolute difference to understand that
-region, rather than clipping the ratio or imposing a denominator floor.
+onto the other.
+
+A percent difference is undefined where the reference is exactly zero. Such
+points are masked, with a diagnostic stating their number; the map version
+draws them grey. A small nonzero reference is retained, even if it produces a
+large ratio. Use an absolute difference to understand that region, rather than
+clipping the ratio or imposing a denominator floor.
 
 The scaled mode avoids a pointwise division near a zero crossing. By default,
 $`s_{\rm ref}=\max_x |r(x)|`$ within each line panel. An entirely zero reference
@@ -114,18 +143,16 @@ The sigma mode uses the supplied errors exactly. A line whose residual stays
 below one sigma at every entry need not be negligible for a joint likelihood:
 the covariance correlates those entries, and the parameter derivatives select
 particular combinations of them. Likewise, smaller covariance diagonals do
-not by themselves prove a larger Fisher figure of merit.
+not by themselves prove a larger Fisher figure of merit (FoM).
 
-<a name="apertures"></a>
-
-## 4. Aperture moments and signed IA contributions
+## Aperture moments and signed IA contributions <a name="apertures"></a>
 
 `plot_Map3` takes a list of `(radius, values)` pairs. Each value array has shape
 `[ntriplet, nradius]`; every curve uses the same coordinate grid. A reference is
 one additional pair. The following example assumes that a calculation has
 already supplied `radii_arcmin`, `map3`, `reference`, and `triplets`.
 
-**Step :one:**: with the module loaded ([Section 1](#loading)), pass
+**Step :one:**: With the module loaded ([Section 1](#loading)), pass
 those arrays with their physical labels.
 
 ```python
@@ -143,21 +170,24 @@ figure, axes = threepoint_plots.plot_Map3(
 Omit `map3_ref` to display the actual moment. `rescale=1` then multiplies each
 panel by an annotated power of ten so that populations with different signal
 amplitudes remain readable. This changes the display scale only; it is not a
-normalization by a fitted prediction. `data=(radii_arcmin, observed)` and a
-matching `sigma` add data error bars to an absolute-value plot. Error bars and
-model curves both contribute to the computed vertical range. An optional
-Boolean `excluded[ntriplet]` explicitly marks omitted panels. A zero array is
-otherwise drawn as a zero signal.
+normalization by a fitted prediction.
+
+`data=(radii_arcmin, observed)` and a matching `sigma` add data error bars to
+an absolute-value plot. Error bars and model curves both contribute to the
+computed vertical range. An optional Boolean `excluded[ntriplet]` explicitly
+marks omitted panels. A zero array is otherwise drawn as a zero signal.
 
 `plot_ia_components` accepts the same list-of-pairs structure, with shape
 `[ncomponent, ncoordinate]`. The caller supplies `component_labels`,
 `coordinate_label`, and `quantity_label`, including units. The function does
-not infer what constitutes a component or construct their sum. An operator
-decomposition, such as contributions involving $`C_1`$, $`C_2`$, $`C_{1\delta}`$, or
-$`C_t`$, differs from a decomposition into ordered density/shear fields. If a
-coefficient appears in several products, its separately evaluated response
-need not be an additive component of the total. Supply actual components or
-label the arrays as responses.
+not infer what constitutes a component or construct their sum.
+
+An operator decomposition differs from a decomposition into ordered
+density/shear fields. Operator contributions involve the IA coefficients
+$`C_1`$ (linear alignment), $`C_2`$ (tidal torque), $`C_{1\delta}`$ (density
+weighting) or $`C_t`$ (velocity shear). If a coefficient appears in several
+products, its separately evaluated response need not be an additive component
+of the total. Supply actual components or label the arrays as responses.
 
 The plotting function also never changes a component's sign for presentation.
 If a publication displays $`-C_t`$ rather than $`C_t`$, calculate that explicitly
@@ -181,17 +211,19 @@ triplets over four equal aperture radii, one amplitude scale per panel.
 **Figure 2.** Signed differences between two physical power-input
 choices of the original fastnc IA kernels.
 
-<a name="natural"></a>
-
-## 5. Natural components as maps or slices
+## Natural components as maps or slices <a name="natural"></a>
 
 `plot_Gamma` displays a fixed-opening-angle map over two side lengths. Supply
 `gamma=(theta1_arcmin, theta2_arcmin, values)`, where `values` is complex with
 shape `[ntriplet, 4, ntheta1, ntheta2]`. The axes may have different lengths.
+
 The function selects `component=0,1,2,3` and `part="real"` or `"imag"`. It
 requires `opening_angle_deg`, `projection`, and the ordered `triplets`. The
 vertical map axis is the second side; no source or shear-component permutation
 accompanies the transpose needed by Matplotlib's image layout.
+
+**Step :one:**: With the module loaded ([Section 1](#loading)), pass the
+map, its reference and the declared projection.
 
 ```python
 figure, axes = threepoint_plots.plot_Gamma(
@@ -224,11 +256,12 @@ arrays have shape `[8,ncoordinate]`, ordered Re0–Re3 followed by Im0–Im3.
 `plot_code_comparison` is a short route to the same signed line panels for
 `reference[nseries,ncoordinate]` and `ported[nseries,ncoordinate]`. It defaults
 to a scaled difference, rather than manufacturing a relative error at zeros.
-It does not certify the reference's provenance or calculate a convergence
-tolerance. The comparison driver must record the upstream commit, input
-arrays, physical choices, and numerical settings along with its full-array
-error assessment. A convenient slice can illustrate that assessment but cannot
-replace it.
+
+The function does not certify the reference's provenance or calculate a
+convergence tolerance. The comparison driver must record the upstream commit,
+input arrays, physical choices, and numerical settings along with its
+full-array error assessment. A convenient slice can illustrate that assessment
+but cannot replace it.
 
 The map of Figure 3 uses an exact polynomial-Gaussian shear reference, with no DES
 cosmology or source populations. Its single label denotes one hypothetical
@@ -241,14 +274,13 @@ calculation and scale are recorded in the [figure manifest](examples/manifest.js
 **Figure 3.** The imaginary part of one natural component of an
 analytic Gaussian shear reference, over the two triangle side lengths.
 
-<a name="covariance"></a>
+## Covariance blocks and parameter errors <a name="covariance"></a>
 
-## 6. Covariance blocks and parameter errors
+The package re-exports, without changing their behavior, the three figures
+of the [shared covariance plotting module](../plot_covariances.py) that
+Table 3 lists.
 
-The package re-exports the existing shared covariance plotting functions
-without changing their behavior:
-
-**Table 2.** The re-exported covariance plotting functions.
+**Table 3.** The re-exported covariance plotting functions.
 
 | Function | Inputs and meaning |
 |---|---|
@@ -260,29 +292,32 @@ For a joint data vector ordered as $`(\xi_+,\xi_-,M_{\rm ap}^3)`$, pass the
 actual contiguous `block_sizes` and `block_labels`. A cross block $`C_{23}`$
 correlates a two-point measurement with a three-point measurement. Deleting it
 changes the statistical model; an empty-looking region of a color map is not
-permission to delete it. A matrix split into estimator blocks is also not a
-decomposition into Gaussian, connected, and super-sample covariance. Label
-these two different decompositions accordingly.
+permission to delete it.
 
-The inherited component plot can mask element ratios where the total nearly
-cancels, using its explicit `denominator_floor` argument. That existing display
-rule differs from the new line panels' exact-zero-only masking. Neither rule
-changes the matrix. Read the
-[shared covariance plotting implementation](../plot_covariances.py) for the
-normalizations, matrix-triangle convention, and return shapes.
+A matrix split into estimator blocks is also not a decomposition into
+Gaussian, connected, and super-sample covariance. Label these two different
+decompositions accordingly.
+
+`plot_covariance_components` can mask element ratios where the total nearly
+cancels, using its explicit `denominator_floor` argument. The line panels of
+`plots.py` mask only exact zeros of the reference. Neither rule changes the
+matrix. Read the [shared covariance plotting implementation](../plot_covariances.py)
+for the normalizations, matrix-triangle convention, and return shapes.
 
 `plot_parameter_errors` consumes already calculated positive marginalized
 standard deviations. Pass `names`, a list of arrays `errors`, and optionally
 `errors_ref`. With a reference it displays $`\sigma(p)/\sigma_{\rm ref}(p)`$ and
 a horizontal line at one. This ratio is dimensionless and is **not** a percent
-change. The function performs no matrix inversion, prior addition, compression,
-or treatment of unconstrained parameter directions. Those scientific choices
+change.
+
+The function performs no matrix inversion, prior addition, compression, or
+treatment of unconstrained parameter directions. Those scientific choices
 belong to the Fisher calculation. Without a reference, use parameters in common
 units or explicitly normalized errors; unrelated parameter units should not be
 compared on one unexplained vertical axis.
 
 The example correlation matrix of Figure 4 comes from the supplied public Y3
-sample covariance. The labels preserve its 200 xi-plus, 200 xi-minus, and
+sample covariance. The labels preserve its 200 $`\xi_+`$, 200 $`\xi_-`$, and
 80 Map3 entries. The cross blocks contain correlations between distinct
 estimators; this picture alone does not establish the accuracy of an analytic
 covariance or the numerical stability of its inverse.
@@ -290,147 +325,13 @@ covariance or the numerical stability of its inverse.
 ![Correlation matrix of the public joint Y3 input](examples/correlation.png)
 
 **Figure 4.** The correlation matrix of the public joint Y3 input,
-split into xi-plus, xi-minus and Map3 blocks.
+split into $`\xi_+`$, $`\xi_-`$ and Map3 blocks.
 
-<a name="style"></a>
+## Reading Fisher accuracy diagnostics <a name="fisher-accuracy"></a>
 
-## 7. Style, errors, and reproducible figure files
+The separate `fisher_accuracy` module draws saved numerical checks.
 
-The new line plots share the familiar `legendloc`, `legendfontsize`,
-`xaxislabelsize`, `yaxislabelsize`, `xaxisticklabelsize`, `yaxisticklabelsize`,
-`bintextpos`, `bintextsize`, and `markersize` controls. Curve style sequences
-cycle when shorter than the curve list. Supplying `param` gives one sweep value
-per curve and uses the same normalization for curve colors and their colorbar.
-`colorbar=0` suppresses that bar; `colorbarshrink` controls its height. Avoid
-legends with dozens of parameter values when a labeled colorbar explains them.
-For line panels, `bintextpos=None` places component labels above the axes,
-keeping them clear of extrema or zero crossings. A short logarithmic aperture
-bank labels its actual supplied radii rather than crowding logarithmic minor
-tick labels into each panel.
-
-Residual and rescaled line panels share a vertical range within each row and
-omit duplicated interior tick labels. Ranges computed from the data include
-zero and add ten-percent padding. Ordinary absolute-value panels retain their own amplitude
-ranges. `ylim` is an explicit display choice in the final displayed units.
-Set STIX fonts and figure resolution in the notebook or rendering script;
-the functions do not mutate global Matplotlib style.
-
-Call `check_figure_labels(figure=figure)` before saving a line figure.
-It draws the final layout and refuses labels or legends that touch the
-visible line segments or markers, including the zero reference line.
-The DES physical-feedback notebook uses this check after choosing empty
-corners for its panel labels. The helper supports rectangular clipping
-and markers at every supplied point; it refuses custom clip shapes and
-marker subsets whose visible locations it has not checked. Move a label
-or change the figure layout when the check fails, then render and inspect
-the saved image as well.
-
-The new functions follow the data-vector plotting error convention: malformed
-input prints one diagnostic naming the problem and returns `0` (the
-`derivative_templates` and `fisher_accuracy` modules prefix it `Bad Input`;
-`plot_ia_operator_placement` prints the named problem without the prefix).
-Valid calls return
-`(figure, axes)` when `show=None`; otherwise they display the figure and return
-`None`. The inherited covariance functions retain their existing `ValueError`
-contract, and the layout checks raise `ValueError` after drawing when a label
-or legend overlaps the data (`check_figure_labels`, and the legend clearance
-checks of `fisher_accuracy` and `plot_ia_operator_placement`).
-A returned plot is a presentation of supplied arrays, not a check of
-their physical units, source-kernel normalization, positive definiteness, or
-agreement with a published inference.
-
-**Step :one:**: prepare the thread settings. Start in an activated `Cocoa/`
-directory, after `source start_cocoa.sh`, and enter
-`external_modules/code/cosmolike_core/`.
-
-On Linux:
-
-```bash
-export OMP_NUM_THREADS=1
-export OMP_THREAD_LIMIT=4
-export OMP_PROC_BIND=close
-export OMP_PLACES=cores
-export OMP_DYNAMIC=FALSE
-export OPENBLAS_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export VECLIB_MAXIMUM_THREADS=1
-export BLIS_NUM_THREADS=1
-export NUMEXPR_NUM_THREADS=1
-```
-
-On macOS:
-
-```bash
-export OMP_NUM_THREADS=1
-export OMP_THREAD_LIMIT=4
-export OMP_PROC_BIND=disabled
-export OMP_PLACES=cores
-export OMP_DYNAMIC=FALSE
-export OPENBLAS_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export VECLIB_MAXIMUM_THREADS=1
-export BLIS_NUM_THREADS=1
-export NUMEXPR_NUM_THREADS=1
-```
-
-**Step :two:**: run the array checks from that core directory.
-
-```bash
-python -m pytest --import-mode=importlib \
-  cosmolike_notebook_utils/3pcf/tests/test_plots.py
-```
-
-**Step :three:**: render the figures. Supply the actual project and output paths.
-
-```bash
-python cosmolike_notebook_utils/3pcf/tests/render_examples.py \
-  --project-dir /absolute/path/to/Cocoa/projects/des_3pcf \
-  --output-dir /absolute/path/to/figure_output
-```
-
-The renderer uses public Y3 input files with checked Git blob hashes, a saved
-reference generated by the pinned fastnc source, and an analytic Gaussian shear
-reference. Its manifest identifies the source of each figure. The public Y3
-Map3 array is a supplied simulated data vector, not a new C prediction or an
-observed-sky measurement. Analytic shear examples have no DES source model.
-The small illustrative parameter-error display tests the plot convention and
-is not a Fisher forecast. BLAS remains restricted to one thread; array plotting
-does not request OpenMP workers or run a compiled scientific calculation.
-
-<a name="sources"></a>
-
-## 8. Relationship to the published figures and original code
-
-The array arrangements follow the scientific questions illustrated in the
-DES three-point papers. In
-[the joint two-/three-point analysis](https://arxiv.org/abs/2503.03964), Map3
-panels and the $`C_{22}`$, $`C_{33}`$, and $`C_{23}`$ blocks describe different parts
-of one likelihood. In
-[the TATT three-point study](https://arxiv.org/abs/2601.09133) (TATT:
-the tidal alignment and tidal torquing IA model), the first two
-figures show real natural-component maps at a fixed opening angle; later
-figures separate alignment responses, signed operator contributions, and
-ordered field contributions. The helpers here provide those array layouts and
-comparison definitions. They do not infer the paper's scale cuts, fit its
-parameters, recover unpublished input arrays, or reproduce its posterior.
-
-The numerical calculation credits Sunao Sugiyama's
-[fastnc TATT branch](https://github.com/git-sunao/fastnc/tree/tatt) and Rafael
-Gomes's [3pcf_integrator](https://github.com/rchgomes/3pcf_integrator) and
-[desy6-3pcf](https://github.com/rchgomes/desy6-3pcf). The plotting conventions
-also follow this repository's existing
-[data-vector](../plot_datavectors.py) and
-[covariance](../plot_covariances.py) functions. The new helpers implement no
-upstream scientific kernel; the original-code comparison belongs to the
-DES three-point project (des_3pcf), with its
-pinned source and input records.
-
-<a name="fisher-accuracy"></a>
-
-## 9. Reading Fisher accuracy diagnostics
-
-The separate `fisher_accuracy` module draws saved numerical checks. Load
-it through the same explicit import mechanism:
+**Step :one:**: Load it through the same explicit import mechanism.
 
 ```python
 accuracy_plots = importlib.import_module(
@@ -441,48 +342,51 @@ accuracy_plots = importlib.import_module(
 A Fisher calculation uses derivatives of every observable with respect
 to the model parameters. A small error in a mean can become a large error
 in a derivative because a finite difference divides by a small parameter
-step. Apparent extra information can then be a numerical artifact. The
-project starts from one full derivative calculation and uses selected
-columns to screen numerical settings before paying for another full one.
-The plotting functions keep those different checks separately labeled.
+step. Apparent extra information can then be a numerical artifact.
 
-**Table 3.** The `fisher_accuracy` plotting functions and what each
+The des_3pcf project starts from one full derivative calculation. It then
+recalculates only selected derivative columns, one column per parameter,
+to screen numerical settings before paying for another full calculation.
+Table 4 lists the plotting functions, which keep those different checks
+separately labeled.
+
+**Table 4.** The `fisher_accuracy` plotting functions and what each
 displays.
 
 | Function | Supplied arrays and interpretation |
 |---|---|
 | `plot_noise_contributions` | One measured baseline contribution per parameter and a Boolean selection mask; heights show percentage shares of their sum |
-| `plot_accuracy_screen` | Two ratios per setting: diagonal-noise expectation relative to the baseline expectation, and FoM after replacing only selected derivative columns |
-| `plot_full_checks` | FoMs from complete derivative recalculations at h and h/2, divided by the same fixed baseline FoM |
-| `plot_xi_preflight` | Covariance-weighted differences of fiducial xi vectors under changed quadrature settings |
+| `plot_accuracy_screen` | Two ratios per setting: diagonal-noise expectation relative to the baseline expectation, and FoM after replacing only selected derivative columns, relative to the baseline FoM |
+| `plot_full_checks` | FoMs from complete derivative recalculations at finite-difference steps $`h`$ and $`h/2`$, divided by the same fixed baseline FoM |
+| `plot_xi_preflight` | Covariance-weighted distances $`\Delta\xi^{\mathsf T}C_\xi^{-1}\Delta\xi`$ of fiducial $`\xi_\pm`$ vectors under changed quadrature settings from the finest-setting vector |
 
-The ratio figures display `100*(ratio-1)`. Their horizontal zero line means
-agreement with the stated baseline; it is not a chosen scientific tolerance.
-An unavailable or rank-unresolved ratio remains a gap. Exact-zero xi
-differences are reported and omitted from the logarithmic plot rather than
-replaced by an arbitrary positive floor. Invalid numerical input prints a
-named message and returns zero. As for the other plotting families,
-`show=None` returns the figure and axes without saving or displaying them.
+The ratio figures display $`100\,(R-1)`$, where $`R`$ is the plotted ratio
+and the factor 100 converts to percent. Their horizontal zero line means
+agreement with the stated baseline; it is not a chosen scientific
+tolerance. An unavailable or rank-unresolved ratio remains a gap.
+Exact-zero $`\xi_\pm`$ differences are reported and omitted from the
+logarithmic plot rather than replaced by an arbitrary positive floor.
 
 The noise estimate assumes approximately independent evaluation errors.
 Interpolation kinks and coherent derivative changes need different checks.
 A small omitted-column share at the baseline does not bound that column's
-error at a new setting, and replacing selected columns does not calculate
-a full finer-grid Fisher matrix. The
-project accuracy notebook (`EXAMPLE_FISHER_ACCURACY.ipynb` in the des_3pcf project)
-reads those distinctions from saved results; the
+error at another setting. Replacing selected columns does not calculate a
+full finer-grid Fisher matrix.
+
+The des_3pcf notebook `EXAMPLE_FISHER_ACCURACY.ipynb` reads those
+distinctions from saved results. The
 [accuracy guide](../../cosmolike/3pcf/README.md#accuracy-controls)
 explains the estimator and its assumptions. None of these plotters imports
 a compiled physical model or estimates an unmeasured FoM.
 
-<a name="derivative-shapes"></a>
-
-## 10. Derivative shapes and parameter degeneracy
+## Derivative shapes and parameter degeneracy <a name="derivative-shapes"></a>
 
 A derivative gives the pattern of changes across the data vector when one
 parameter moves. Proportional patterns can imitate each other. The
 [derivative module](derivative_templates.py) fits one response with another
-and draws the part that the fit cannot reproduce. Load it explicitly:
+and draws the part that the fit cannot reproduce.
+
+**Step :one:**: Load it through the same explicit import mechanism.
 
 ```python
 derivative_plots = importlib.import_module(
@@ -492,33 +396,42 @@ derivative_plots = importlib.import_module(
 
 `compare_templates` receives two responses
 $`a_i=\Delta_p\partial\mu_i/\partial p`$ and
-$`b_i=\Delta_q\partial\mu_i/\partial q`$, the full covariance, and a boolean
-selection of the two-point rows. The intervals $`\Delta_p,\Delta_q`$ are
-explicit physical parameter scales; the function assigns no priors. It
-returns $`a_i/\sqrt{C_{ii}}`$ and $`b_i/\sqrt{C_{ii}}`$ for plotting.
-This normalization keeps individual angles and source labels attached to
-their measurements. It does not divide by a possibly vanishing mean or
-make correlated measurements independent.
+$`b_i=\Delta_q\partial\mu_i/\partial q`$, where $`\mu_i`$ is the mean
+prediction of data-vector row $`i`$. It also receives the full covariance
+and a Boolean selection of the two-point rows. The intervals
+$`\Delta_p,\Delta_q`$ are explicit physical parameter scales; the function
+assigns no priors.
 
-One coefficient minimizes $`(a-cb)^{\mathsf T}C^{-1}(a-cb)`$ using the xi
-selection; another uses every joint row. Applying the first coefficient
-to the aperture rows without refitting tests whether the same parameter
-exchange imitates the third-order measurement. The returned squared norms
-include the cross-covariance, and separate the xi and conditional Map3
-contributions. The plotted residuals stay in individual row-error units;
+The function returns $`a_i/\sqrt{C_{ii}}`$ and $`b_i/\sqrt{C_{ii}}`$ for
+plotting. This normalization keeps individual angles and source labels
+attached to their measurements. It does not divide by a possibly vanishing
+mean or make correlated measurements independent.
+
+One coefficient $`c`$ minimizes $`(a-cb)^{\mathsf T}C^{-1}(a-cb)`$ over the
+$`\xi_\pm`$ rows; another uses every joint row. Applying the first
+coefficient to the aperture rows without refitting tests whether the same
+parameter exchange imitates the third-order measurement.
+
+The returned squared norms include the cross-covariance and separate
+the $`\xi_\pm`$ contribution from the Map3 contribution conditional on
+$`\xi_\pm`$. The plotted residuals stay in individual row-error units;
 their sum of squares is generally not that joint norm.
 
 `plot_derivative_templates` receives per-panel angles, two normalized
 derivative curves and the residuals from the two fits. It draws derivatives
 above residuals, shares a linear vertical range within each row and uses
-logarithmic angular axes. `show=None` returns the figure and axes. The
-project wrapper selects source bins; it does not refit coefficients on the
-displayed subset. The
-IA notebook (`notes/intrinsic_alignments/EXAMPLE_FISHER_IA.ipynb` in the des_3pcf project)
-illustrates NLA (nonlinear linear alignment) versus fluctuation amplitude
-and TATT alignment
-versus torquing, following the scaled-response construction in the
-fingers-of-God note (`notes/fog_parameter_degeneracy_study/` in the lssty1xdesi project).
+logarithmic angular axes. `show=None` returns the figure and axes.
+
+The des_3pcf notebook `notes/intrinsic_alignments/EXAMPLE_FISHER_IA.ipynb`
+compares the alignment amplitude $`A_1`$ with the primordial amplitude
+$`A_s`$ in NLA, the nonlinear alignment model. It compares $`A_1`$ with the
+tidal-torque amplitude $`A_2`$ in TATT, the tidal alignment and tidal
+torquing model. Both follow the scaled-response construction of the
+fingers-of-God note (`notes/fog_parameter_degeneracy_study/` in the
+lssty1xdesi project).
+
+The notebook selects the source bins to display; it does not refit
+coefficients on that subset.
 
 The signed overlap of the two derivatives measures their relative shape
 in the covariance metric. Its magnitude can increase even when added
@@ -526,10 +439,7 @@ measurements reduce parameter errors: absolute information can grow too.
 This two-parameter fit fixes other parameters. A forecast marginalizing
 cosmology, calibration and other IA parameters answers a different question.
 
-
-<a name="ia-operators"></a>
-
-## 11. IA operators and ordered placements
+## IA operators and ordered placements <a name="ia-operators"></a>
 
 `plot_ia_operator_placement(radius, values, title="", show=None)` takes
 increasing equal-aperture radii in arcminutes and signed moments `[5,8,nrow]`.
@@ -539,10 +449,175 @@ IGI, III: each letter says whether that galaxy contributes gravitational (G)
 or intrinsic (I) shear.
 
 Its left panel divides each operator's placement sum by the gravity-only
-GGG moment; the right groups only the higher-order TATT placements
+GGG moment. The right panel groups only the higher-order TATT placements
 (density weighting and tidal torque), excluding linear alignment and
-velocity shear. Negative values retain their physical sign. Each legend
-lies outside the data axes, and a clearance check raises `ValueError`
-when a legend overlaps a panel. The calculation lives in the native
-`TransformPlan.aperture_components` method. This module only plots its
-signed terms and closure.
+velocity shear. Negative values retain their physical sign.
+
+Each legend lies outside the data axes, and a clearance check raises
+`ValueError` when a legend overlaps a panel. The calculation lives in the
+native `TransformPlan.aperture_components` method. This module only plots
+its signed terms and their total.
+
+## Style, errors and label checks <a name="style"></a>
+
+The line figures of `plots.py` take the option names of the data-vector
+plotting functions: `legendloc`, `legendfontsize`, `xaxislabelsize`,
+`yaxislabelsize`, `xaxisticklabelsize`, `yaxisticklabelsize`, `bintextpos`,
+`bintextsize`, and `markersize`. Curve style sequences cycle when shorter
+than the curve list.
+
+Supplying `param` gives one sweep value per curve and uses the same
+normalization for curve colors and their colorbar. `colorbar=0` suppresses
+that bar; `colorbarshrink` controls its height. Avoid legends with dozens
+of parameter values when a labeled colorbar explains them.
+
+For line panels, `bintextpos=None` places component labels above the axes,
+keeping them clear of extrema or zero crossings. A logarithmic axis with
+only a few aperture radii labels the supplied radii rather than crowding
+logarithmic minor tick labels into each panel.
+
+Residual and rescaled line panels share a vertical range within each row and
+omit duplicated interior tick labels. Ranges computed from the data include
+zero and add ten-percent padding. Ordinary absolute-value panels retain their
+own amplitude ranges. `ylim` is an explicit display choice in the final
+displayed units. Set STIX fonts and figure resolution in the notebook or
+rendering script; the functions do not mutate global Matplotlib style.
+
+Call `check_figure_labels(figure=figure)` before saving a line figure.
+It draws the final layout and refuses labels or legends that touch the
+visible line segments or markers, including the zero reference line.
+The des_3pcf notebook `EXAMPLE_FEEDBACK_SCENARIOS.ipynb` uses this check
+after choosing empty corners for its panel labels.
+
+The helper supports rectangular clipping and markers at every supplied
+point; it refuses custom clip shapes and marker subsets whose visible
+locations it has not checked. Move a label or change the figure layout
+when the check fails, then render and inspect the saved image as well.
+
+Most functions follow the error convention of the data-vector plotting
+functions: malformed input prints one message, `Bad Input (<figure>): <problem>`,
+and returns `0`. Table 5 gives the behavior of each function of this folder.
+The three covariance figures of Table 3 raise `ValueError` before creating
+a figure and do not check their labels.
+
+**Table 5.** What each function does with malformed input, and with a
+label or legend that covers the data.
+
+| Function | Malformed input | Label or legend over the data |
+|---|---|---|
+| `plot_Map3` | prints `Bad Input (Map3)`, returns `0` | not checked |
+| `plot_ia_components` | prints `Bad Input (IA components)`, returns `0` | not checked |
+| `plot_natural_components` | prints `Bad Input (natural components)`, returns `0` | not checked |
+| `plot_Gamma` | prints `Bad Input (Gamma map)`, returns `0` | not checked |
+| `plot_code_comparison` | prints `Bad Input (code comparison)` for a reference without two axes, otherwise `Bad Input (IA components)`; returns `0` | not checked |
+| `plot_parameter_errors` | prints `Bad Input (parameter errors)`, returns `0` | closes the figure, prints `Bad Input (parameter errors)`, returns `0` |
+| `plot_noise_contributions` | prints `Bad Input (noise contributions)`, returns `0` | raises `ValueError` |
+| `plot_accuracy_screen` | prints `Bad Input (FoM ratios)`, returns `0` | raises `ValueError` |
+| `plot_full_checks` | prints `Bad Input (FoM ratios)`, returns `0` | raises `ValueError` |
+| `plot_xi_preflight` | prints `Bad Input (xi preflight)`, returns `0` | draws no legend |
+| `plot_derivative_templates` | prints `Bad Input (derivative templates)`, returns `0` | raises `ValueError` |
+| `compare_templates` | raises `ValueError`; a covariance that is not positive definite raises `numpy.linalg.LinAlgError` | draws no figure |
+| `plot_ia_operator_placement` | prints the problem without the `Bad Input` prefix, returns `0` | raises `ValueError` |
+| `check_figure_labels` | raises `ValueError` for custom clip shapes and marker subsets | raises `ValueError` naming the label, or when a shared legend leaves the figure |
+
+The plotting functions close their figure before raising a clearance
+`ValueError`. A valid call returns `(figure, axes)` when `show=None`;
+otherwise it displays the figure and returns `None`.
+`plot_ia_operator_placement` uses `show=None` by default, and the other
+figures use `show=1`.
+
+A returned plot is a presentation of supplied arrays, not a check of
+their physical units, source-kernel normalization, positive definiteness, or
+agreement with a published inference.
+
+### Running the plot checks <a name="running"></a>
+
+The two scripts under `tests/` (Table 1) draw figures from saved arrays
+and run no compiled calculation. Assume Cocoa is installed, the des_3pcf
+project is in `Cocoa/projects/des_3pcf`, and the working directory is
+`cocoa/Cocoa`.
+
+**Step :one:**: Activate Cocoa's project and library paths, then enter the
+Cosmolike Core folder.
+
+```bash
+source start_cocoa.sh
+cd external_modules/code/cosmolike_core
+```
+
+**Step :two:**: Give OpenMP and BLAS one thread each.
+
+- Linux
+
+      export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=4 OMP_DYNAMIC=FALSE \
+        OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+        MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
+        NUMEXPR_NUM_THREADS=1
+
+- macOS
+
+      export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=4 OMP_DYNAMIC=FALSE \
+        OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+        MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
+        NUMEXPR_NUM_THREADS=1
+
+**Step :three:**: Run the array checks of the `plots.py` figures.
+
+```bash
+python -m pytest --import-mode=importlib \
+  cosmolike_notebook_utils/3pcf/tests/test_plots.py
+```
+
+**Step :four:**: Render the figures into `chains/3pcf_plot_examples/` of the
+des_3pcf project. Replace `/absolute/path/to/Cocoa` with the full path of
+the `Cocoa` folder.
+
+```bash
+python cosmolike_notebook_utils/3pcf/tests/render_examples.py \
+  --project-dir /absolute/path/to/Cocoa/projects/des_3pcf \
+  --output-dir /absolute/path/to/Cocoa/projects/des_3pcf/chains/3pcf_plot_examples
+```
+
+The renderer reads three inputs, and its `manifest.json` names the input
+of each figure:
+
+- public Y3 input files, checked against their Git blob hashes;
+- a saved reference generated by the pinned fastnc source;
+- an analytic Gaussian shear reference.
+
+The public Y3 Map3 array is a supplied simulated data vector, not a C
+prediction or an observed-sky measurement. Analytic shear examples have no
+DES source model. The small illustrative parameter-error display tests the
+plot convention and is not a Fisher forecast.
+
+## Appendices about the published figures and codes <a name="appendix_sources"></a>
+
+### FAQ: How do these figures relate to the DES papers? <a name="sources"></a>
+
+The array arrangements follow the scientific questions illustrated in the
+DES three-point papers:
+
+- In [the joint two-/three-point analysis](https://arxiv.org/abs/2503.03964),
+  Map3 panels and the $`C_{22}`$, $`C_{33}`$, and $`C_{23}`$ blocks describe
+  different parts of one likelihood.
+- In [the TATT three-point study](https://arxiv.org/abs/2601.09133), the
+  first two figures show real natural-component maps at a fixed opening
+  angle. Later figures separate alignment responses, signed operator
+  contributions, and ordered field contributions.
+
+The helpers here provide those array layouts and comparison definitions.
+They do not infer the papers' scale cuts, fit their parameters, recover
+unpublished input arrays, or reproduce their posteriors.
+
+### FAQ: Which codes does the calculation build on? <a name="credits"></a>
+
+The numerical calculation credits Sunao Sugiyama's
+[fastnc TATT branch](https://github.com/git-sunao/fastnc/tree/tatt) and Rafael
+Gomes's [3pcf_integrator](https://github.com/rchgomes/3pcf_integrator) and
+[desy6-3pcf](https://github.com/rchgomes/desy6-3pcf). The plotting conventions
+also follow the [data-vector](../plot_datavectors.py) and
+[covariance](../plot_covariances.py) functions of this package.
+
+The helpers here implement no upstream scientific kernel. The original-code
+comparison belongs to the DES three-point project (des_3pcf), with its
+pinned source and input records.

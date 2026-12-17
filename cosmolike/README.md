@@ -190,7 +190,7 @@ These tests use a fixed covariance; selecting Akima also affects shared
 covariance kernels, whose integration settings need their own checks.
 
 **Comparing reconstruction choices.** The
-[n(z) reconstruction study](../cosmolike_notebook_utils/README.md#nz_study)
+[n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction)
 measures how much each choice moves a prediction. It keeps the fiducial
 point, histogram, mask and covariance fixed, raises `accuracyboost` and
 `integration_accuracy` above the likelihood defaults, and computes the
