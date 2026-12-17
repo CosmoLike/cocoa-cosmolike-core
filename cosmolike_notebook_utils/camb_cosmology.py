@@ -24,9 +24,9 @@ the CosmoLike boost sets that count, as in the likelihood.
 
 The tables live on three redshift grids. The power spectra use the
 2D grid z_interp_2D (140 nodes at boost 1, dz ~ 0.03 below z = 3).
-The distances use the dense 1D grid z_interp_1D (dz = 0.003 below
-z = 3 at boost 1). The growth table uses the same dense grid, cut
-at the last 2D node (z_growth). cosmolike reads the growth table
+The distances use the dense 1D grid z_interp_1D (dz about 0.003 below
+z = 5 at boost 1, rounded up to 1667 intervals). The growth table uses
+the same grid up to the last 2D node (z_growth). CosmoLike reads it
 linearly in z, and on the 2D grid that linear read would miss D(z)
 by up to 9e-5. As in the likelihoods, the growth table is divided
 by its value at the last 2D node, z_interp_2D[-1], and goes to
@@ -247,25 +247,22 @@ def get_camb_cosmology(
     # (1/Mpc), past the end of the k table at 10^2 = 100/Mpc
     extrap_kmax=2.5e2*table_boost
 
-    # cosmolike aborts on non-monotone chi(z) grids (duplicate segment
-    # endpoints), so interior segments drop their endpoint
-    # (endpoint=False leaves z = 3 out of the first segment; the
-    # second segment starts there). The [1070, 1100] segment brackets
-    # last scattering, z ~ 1090, the source plane of CMB lensing.
-    # Same segments as likelihood/_cosmolike_prototype_base.py. Explicit
-    # settings use its CosmoLike boost for the distance grid; the scalar
-    # notebook setting uses the CAMB boost for this grid.
+    # Distance and growth need a uniform grid through the galaxy kernels.
+    # Scale the interval count with redshift to preserve the low-z spacing.
+    # The other two blocks cover the high-z tail and recombination.
     tmp=int(1000 + 250*table_boost)
+    intervals_per_three = max(100, int(0.80 * tmp))
+    dense_intervals = int(np.ceil(5.0 * intervals_per_three / 3.0))
     z_interp_1D = np.concatenate(
         (
             np.linspace(
                 0.0,
-                3.0,
-                max(100,int(0.80*tmp)),
+                5.0,
+                dense_intervals,
                 endpoint=False,
             ),
             np.linspace(
-                3.0,
+                5.0,
                 50.1,
                 max(100,int(0.40*tmp)),
                 endpoint=False,
