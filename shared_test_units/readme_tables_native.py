@@ -17,6 +17,7 @@ value is ever guessed. Scores use the shared notation of readme_format.
 """
 
 import ast
+import copy
 import json
 import math
 import re
@@ -25,6 +26,7 @@ import numpy as np
 
 from shared_test_units.readme_format import LIMIT, dchi2_text, markdown_table, setting_text
 from shared_test_units.readme_records import EXAMPLE_YAMLS, example_settings, read_json
+from shared_test_units.readme_tables_w0wa_fom import read_fom_ladder
 
 # ---- record names -----------------------------------------------------------
 
@@ -1105,6 +1107,7 @@ EXTENDED_TABLE1_ROWS = (
     ("`integration_accuracy_gg`", "likelihood", "integration_accuracy_gg"),
     ("`lmax`", "likelihood", "lmax"),
     ("`lmax_nonlimber`", "likelihood", "lmax_nonlimber"),
+    ("`nonlimber_accuracyboost`", "likelihood", "nonlimber_accuracyboost"),
     ("`nonlimber_tolerance_gg`", "likelihood", "nonlimber_tolerance_gg"),
     ("`nonlimber_tolerance_gs`", "likelihood", "nonlimber_tolerance_gs"),
     ("`pk_z_refinement`", "likelihood", "pk_z_refinement"),
@@ -1286,6 +1289,41 @@ def w0wa_post(records, probe, mcmc, rows=TABLE1_ROWS):
     return setting, tuple(float(value) for value in ratios)
 
 
+def fisher_setting(records, probe, mcmc, read_radial):
+    """Return the Fisher-forecast setting of one probe.
+
+    The FoM ladder of the probe (fom_<probe>/fisher/fom_accuracy.tsv)
+    selects the CosmoLike accuracyboost and integration level and the CAMB
+    AccuracyBoost and k_per_logint, and, when the scan refines it, the
+    radial nonlimber_accuracyboost. Every Fisher derivative turns both
+    non-Limber early exits off. Every other control keeps its MCMC value,
+    as in the Fisher controls table.
+
+    Arguments:
+      records     = function(relative) -> absolute path of a run record.
+      probe       = "shear" or "3x2pt".
+      mcmc        = the probe's MCMC setting ({"likelihood": ..., "camb": ...}).
+      read_radial = the ladder also selects nonlimber_accuracyboost.
+
+    Returns:
+      the Fisher setting, in the layout of mcmc.
+    """
+    ladder = read_fom_ladder(records=records,
+                             relative=f"fom_{probe}/fisher/fom_accuracy.tsv",
+                             read_radial=read_radial)
+    boost, level, camb_boost, per_logint = ladder["columns"][ladder["selected"]]
+    setting = copy.deepcopy(mcmc)
+    setting["likelihood"]["accuracyboost"] = boost
+    setting["likelihood"]["integration_accuracy"] = level
+    setting["likelihood"]["nonlimber_tolerance_gg"] = 0
+    setting["likelihood"]["nonlimber_tolerance_gs"] = 0
+    if read_radial:
+        setting["likelihood"]["nonlimber_accuracyboost"] = ladder["radial"]
+    setting["camb"]["AccuracyBoost"] = camb_boost
+    setting["camb"]["k_per_logint"] = per_logint
+    return setting
+
+
 def check_rows(mcmc, post, probe, column, rows=TABLE1_ROWS):
     """Stop when a post column differs from MCMC in a key Table 1 has no row for.
 
@@ -1384,7 +1422,7 @@ def table_recommended_settings(
     *,
     likelihoods,  # expected component names
     rows=TABLE1_ROWS,  # controls to display
-    cost_time_mode="estimated_both",  # estimated from one probe or per probe
+    fisher_radial_from_ladder=False,  # the FoM ladder selects the radial boost
     allow_raised=False,  # the LCDM cost search may raise other controls
     allow_empty_grid=False,  # show a "none" cell for unselected grids
     allow_w0wa_scan_fallback=False,  # a probe may have only separate scan records
@@ -1409,19 +1447,21 @@ def table_recommended_settings(
         allowed, the w0wa scan and results provide a column without a
         scored table record.
 
-    The estimated timing mode reports the 3x2pt cost ratio in both probe
-    columns with an approximation sign. The per-probe mode leaves the
-    untimed shear LCDM ratios blank.
+    A time ratio appears only where a record measured it: the 3x2pt LCDM
+    column from the cost diagnostic, the w0waCDM columns from their scored
+    records; every other ratio is a dash, never copied from another column.
 
-    Columns: Key, then MCMC, LCDM post and w0waCDM post for cosmic shear
-    and for 3x2pt. Rows: TABLE1_ROWS, then the three time ratios.
+    Columns: Key, then MCMC, LCDM post, w0waCDM post and Fisher for cosmic
+    shear and for 3x2pt. The Fisher columns come from fisher_setting (the
+    FoM ladder of each probe). Rows: TABLE1_ROWS, then the three time ratios.
 
     Arguments:
       records = function(relative) -> absolute path of an existing file;
                 relative is looked up under RUN/tests first, then under RUN.
       likelihoods = exact likelihood names required in each Evaluate yaml.
       rows = the displayed (label, block, key) controls.
-      cost_time_mode = "estimated_both" or "per_probe".
+      fisher_radial_from_ladder = the FoM ladder also selects the radial
+            nonlimber_accuracyboost (as in table_fisher_controls).
       allow_w0wa_scan_fallback = use the scan when no scored w0wa table
                                   record exists.
 
@@ -1432,8 +1472,6 @@ def table_recommended_settings(
       ValueError when a record lacks a field, when a post column changes a
       key Table 1 has no row for, or when a consistency check fails.
     """
-    if cost_time_mode not in ("estimated_both", "per_probe"):
-        raise ValueError(f"cost_time_mode {cost_time_mode!r}: expected estimated_both or per_probe")
     cost = cost_record(records)
     post_native = native_post_row(native_selection(records))
     columns = []
@@ -1467,23 +1505,18 @@ def table_recommended_settings(
                                               mcmc=mcmc, rows=rows)
         check_rows(mcmc=mcmc, post=lcdm, probe=probe, column="LCDM post", rows=rows)
         check_rows(mcmc=mcmc, post=w0wa, probe=probe, column="w0waCDM post", rows=rows)
-        if cost_time_mode == "estimated_both":
-            same_camb = lcdm["camb"] == mcmc["camb"]
-            for key in ("kmax_boltzmann", "accuracyboost"):
-                same_camb = same_camb and lcdm["likelihood"][key] == mcmc["likelihood"][key]
-            if not same_camb:
-                raise ValueError(f"Table 1, {probe}: the LCDM post setting changes the CAMB "
-                                 "computation; no record times it")
-            lcdm_times = lcdm_time_texts(cost=cost, case=case)
-            lcdm_times = (f"≈ {lcdm_times[0]}", "1", f"≈ {lcdm_times[2]}")
-        elif probe == "shear":
+        if probe == "shear":
             lcdm_times = ("–", "–", "–")
         else:
             lcdm_times = lcdm_time_texts(cost=cost, case=case)
+        fisher = fisher_setting(records=records, probe=probe, mcmc=mcmc,
+                                read_radial=fisher_radial_from_ladder)
+        check_rows(mcmc=mcmc, post=fisher, probe=probe, column="Fisher", rows=rows)
         columns.extend([(probe, mcmc, []), (probe, lcdm, unselected),
-                        (probe, w0wa, [])])
+                        (probe, w0wa, []), (probe, fisher, [])])
+        # no record times the Fisher setting: its ratios are dashes
         for index in range(3):
-            times.append(("1", lcdm_times[index], w0wa_times[index]))
+            times.append(("1", lcdm_times[index], w0wa_times[index], "–"))
 
     output_rows = []
     for label, block, key in rows:
@@ -1504,5 +1537,6 @@ def table_recommended_settings(
     for index, label in enumerate(labels):
         output_rows.append([label, *times[index], *times[3 + index]])
     header = ["Key", "Shear, MCMC", "Shear, ΛCDM post.", "Shear, w0waCDM post.",
-              "3×2pt, MCMC", "3×2pt, ΛCDM post.", "3×2pt, w0waCDM post."]
-    return markdown_table(header=header, align=["left"] * 7, rows=output_rows)
+              "Shear, Fisher", "3×2pt, MCMC", "3×2pt, ΛCDM post.",
+              "3×2pt, w0waCDM post.", "3×2pt, Fisher"]
+    return markdown_table(header=header, align=["left"] * 9, rows=output_rows)
