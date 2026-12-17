@@ -26,12 +26,14 @@ and time candidates. The selection rules live in w0wa_scoring.py.
 from copy import deepcopy
 from hashlib import sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import subprocess
 import sys
 
 
+from .common import CAMB_ANGULAR_POST, CAMB_ANGULAR_FINE, CAMB_ANGULAR_ULTRA
 from .worker_process import omp_max_threads, required_omp_threads
 
 
@@ -42,6 +44,8 @@ class W0waAccuracyCore:
     rank owns its instance and evaluates its own rows. Only the rank that
     collects the results needs to write a combined reference.
     """
+
+    PRE_CAMB_KMAX = None
 
     def __init__(self):
         """Track whether this process has reported its OpenMP placement."""
@@ -158,6 +162,9 @@ class W0waAccuracyCore:
         # The single key is the name of the survey likelihood.
         (name,) = info['likelihood']
         extra = info['theory']['camb']['extra_args']
+        angular = extra['lAccuracyBoost']
+        if not isfinite(angular) or angular <= 0:
+            raise ValueError(f'{source}: CAMB lAccuracyBoost must be finite and positive')
         for key, expected in {'halofit_version': 'mead2020', 'nnu': 3.046,
                               'standard_neutrino_neff': 3.046}.items():
             if expected != extra[key]:
@@ -228,9 +235,10 @@ class W0waAccuracyCore:
         """Build the candidate ladder and the finer reference setting.
 
         The ladder raises the controls cumulatively: base (the LCDM example's
-        controls), zero_early_exit and cap400 (3x2pt only), camb2, high. "high" is
-        the stability reference; "finer" raises kmax, the per-probe integration
-        accuracy and CAMB once more, and every candidate is scored against it.
+        controls), zero_early_exit and cap400 (3x2pt only), camb2 and mcmc_high.
+        "high" is the stability reference; "finer" raises kmax, the per-probe
+        integration accuracy and CAMB once more, and every candidate is
+        scored against it.
 
         Arguments:
           info      = Cobaya input from configuration().
@@ -259,15 +267,21 @@ class W0waAccuracyCore:
             base['likelihood']['lmax_nonlimber'] = 400
             ladder.append(('cap400', deepcopy(base)))
 
+        if self.PRE_CAMB_KMAX is not None:
+            base['likelihood']['kmax_boltzmann'] = self.PRE_CAMB_KMAX
+            ladder.append((f'kmax{self.PRE_CAMB_KMAX:g}', deepcopy(base)))
         # Increase CAMB accuracy on the same branch before refining the likelihood
         # grids.
-        base['camb'].update(AccuracyBoost=2, k_per_logint=50, kmax=50)
+        base['camb'].update(AccuracyBoost=2, lAccuracyBoost=CAMB_ANGULAR_POST,
+                           k_per_logint=50, kmax=50)
         ladder.append(('camb2', deepcopy(base)))
         base['likelihood'].update(accuracyboost=3, internal_accuracyboost=2,
                                   integration_accuracy=10, lmax=200000,
                                   kmax_boltzmann=40)
         for key in ('ss', 'gs', 'gg'):
             base['likelihood']['integration_accuracy_' + key] = 1.0
+        ladder.append(('mcmc_high', deepcopy(base)))
+        base['camb']['lAccuracyBoost'] = CAMB_ANGULAR_FINE
         ladder.append(('high', deepcopy(base)))
 
         # Keep the stricter reference outside the candidate list. It checks the last
@@ -276,7 +290,8 @@ class W0waAccuracyCore:
         finer['likelihood']['kmax_boltzmann'] = 60.0
         for key in ('ss', 'gs', 'gg'):
             finer['likelihood']['integration_accuracy_' + key] = 2.0
-        finer['camb'].update(AccuracyBoost=3, k_per_logint=70, kmax=70)
+        finer['camb'].update(AccuracyBoost=3, lAccuracyBoost=CAMB_ANGULAR_ULTRA,
+                            k_per_logint=70, kmax=70)
         return ladder, finer
 
     def test_yaml(self, relative):
@@ -460,8 +475,9 @@ class W0waAccuracyCore:
         for key, value in expected.items():
             if like[key] != value:
                 raise ValueError(f'{source}: LCDM {key} differs from its frozen starting control')
+        extra = current['theory']['camb']['extra_args']
         for key, value in self.LCDM_CAMB.items():
-            if current['theory']['camb']['extra_args'][key] != value:
+            if extra[key] != value:
                 raise ValueError(f'{source}: LCDM CAMB {key} differs from its frozen control')
         return {'source': str(source), 'native': expected, 'CAMB': self.LCDM_CAMB}
 
@@ -745,7 +761,8 @@ class W0waAccuracyCore:
                 files[relative] = self.digest(path)
         return {'raw_sources': raw_sources, 'files': files,
                 'prior_physics_sha256': mcmc_support_hash(probe),
-                'candidates': self.canonical(ladder), 'finer': self.canonical(finer),
+                'candidates': self.canonical(self.runtime_ladder(ladder)),
+                'finer': self.canonical(finer),
                 'omp_threads': required_omp_threads(), 'blas_threads': 1}
 
     def computation_identity(self, record):
@@ -1074,6 +1091,10 @@ class W0waAccuracyCore:
                 params.Transfer.k_per_logint != setting['camb']['k_per_logint'] or
                 params.Transfer.kmax < setting['camb']['kmax']):
                 raise ValueError('CAMB numerical readback differs')
+            angular = setting['camb']['lAccuracyBoost']
+            if params.Accuracy.lAccuracyBoost != angular:
+                raise ValueError(f'Runtime CAMB lAccuracyBoost '
+                                 f'{params.Accuracy.lAccuracyBoost} differs from {angular}')
             # Step 4: the rows in order. A row's CosmoLike time is the growth of
             # the likelihood timer's total across the call, its CAMB time the
             # growth of the CAMB timers (sum(... for ...) adds the totals of the
@@ -1134,6 +1155,7 @@ class W0waAccuracyCore:
         # (setting['camb']['nnu']) and HMCode2020 (mead2020).
         readback = {'native': {}, 'CAMB': {
             'AccuracyBoost': params.Accuracy.AccuracyBoost,
+            'lAccuracyBoost': params.Accuracy.lAccuracyBoost,
             'k_per_logint': params.Transfer.k_per_logint,
             'effective_kmax': params.Transfer.kmax,
             'nnu': params.N_eff,
@@ -1487,14 +1509,15 @@ class W0waAccuracyCore:
         """
         controls = job['setting']['likelihood']
         camb = job['setting']['camb']
+        angular = camb['lAccuracyBoost']
         # Relative to one ordinary evaluation. The high reference asks CAMB
         # for a wider k range than the trial changing only its sampling.
         if 3 <= camb['AccuracyBoost']:
-            return 45.
+            return 45. * angular
         if 2 <= camb['AccuracyBoost']:
             if 40 <= controls['kmax_boltzmann']:
-                return 14.
-            return 7.
+                return 14. * angular
+            return 7. * angular
 
         # With CAMB fixed, longer radial sums dominate the high-level rows.
         suites = self.native_helpers()
@@ -1514,7 +1537,7 @@ class W0waAccuracyCore:
             nodes = suites.NATIVE_GGL_NODES[-1] + suites.NATIVE_CLUSTERING_NODES[-1]
             radial = 0.6 + 0.8 * controls['lmax_nonlimber'] / 800
             work += radial * boost * galaxy / nodes
-        return work
+        return work + angular - 1.
 
     def evaluate_all_rows(
         self,
@@ -1860,6 +1883,10 @@ class W0waAccuracyCore:
             )
         return measured
 
+    def runtime_ladder(self, ladder):
+        """Return the settings that require runtime preflight evidence."""
+        return ladder
+
     def preflight_jobs(
         self,
         probe,  # shear or 3x2pt
@@ -2035,6 +2062,10 @@ class W0waAccuracyCore:
             baseline = result
             readback = json.loads(str(result['readback']))
             other_readback = json.loads(str(other['readback']))
+            angular = setting['camb']['lAccuracyBoost']
+            for report in (readback, other_readback):
+                if report.get('CAMB', {}).get('lAccuracyBoost') != angular:
+                    raise ValueError(f'{name}: readback CAMB lAccuracyBoost differs')
             allocated = readback.get('allocated_threads')
             if not isinstance(allocated, int) or 2 > allocated:
                 raise ValueError(f'{name}: invalid allocated thread readback')
@@ -2095,8 +2126,9 @@ class W0waAccuracyCore:
             points = self.bank(probe, info)
             source = self.provenance(probe, info, ladder, finer)
             folder = args.work.resolve() / probe / 'preflight'
-            batch, threads = self.preflight_jobs(probe, ladder, finer, points, folder)
-            checks.append((probe, source, ladder + [('finer', finer)], batch, threads))
+            runtime_ladder = self.runtime_ladder(ladder)
+            batch, threads = self.preflight_jobs(probe, runtime_ladder, finer, points, folder)
+            checks.append((probe, source, runtime_ladder + [('finer', finer)], batch, threads))
             jobs.extend(batch)
 
         # Fixed weights for placing the jobs. The sequence job makes 2 CAMB and
@@ -2203,9 +2235,10 @@ class W0waAccuracyCore:
                                     selected['likelihood'][key]))
         for key in self.LCDM_CAMB:
             shipped = info['theory']['camb']['extra_args'][key]
-            if shipped != selected['camb'][key]:
+            saved = selected['camb'][key]
+            if shipped != saved:
                 differences.append(('theory: camb: extra_args', key, shipped,
-                                    selected['camb'][key]))
+                                    saved))
         return differences
 
     def provenance_support(self, probe):
@@ -2310,7 +2343,7 @@ class W0waAccuracyCore:
 
         # The list addition includes the independent finer reference without altering
         # the candidate ladder.
-        for name, setting in ladder + [('finer', finer)]:
+        for name, setting in self.runtime_ladder(ladder) + [('finer', finer)]:
             checked = receipt['runtime'].get(name)
             if checked is None:
                 return f'{name}: no runtime preflight entry; repeat --preflight'
@@ -2324,11 +2357,14 @@ class W0waAccuracyCore:
             # Check each thread count against its own readback. Both runs must start
             # theory calculations with the same full allocation.
             allocated = receipt['provenance'].get('omp_threads')
+            angular = setting['camb']['lAccuracyBoost']
             try:
                 for key, count in (('readback', allocated), ('other_readback', 1)):
                     report = checked.get(key)
                     if not isinstance(report, dict):
                         return f'{name}: missing {key}, repeat --preflight'
+                    if report.get('CAMB', {}).get('lAccuracyBoost') != angular:
+                        return f'{name}: {key} CAMB lAccuracyBoost differs, repeat --preflight'
                     self._validate_preflight_readback(
                         readback=report,
                         cosmolike_threads=count,
@@ -2356,8 +2392,9 @@ class W0waAccuracyCore:
             'finer': 'finer',
             'omp_threads': 5,
         }
+        finer = {'camb': {'lAccuracyBoost': CAMB_ANGULAR_ULTRA}}
         check = {
-            'settings_sha256': self.canonical({}),
+            'settings_sha256': self.canonical(finer),
             'method': self.PREFLIGHT_METHOD,
             'repeat_change_revisit_bitwise': True,
             'cross_thread_bitwise': True,
@@ -2377,6 +2414,7 @@ class W0waAccuracyCore:
                 'native_maxima': [team] * (2 * calls),
                 'native_calls': calls,
                 'camb_calls': {'camb': theories, 'camb.transfers': theories},
+                'CAMB': {'lAccuracyBoost': CAMB_ANGULAR_ULTRA},
             }
         path = tmp_path / 'preflight.json'
 
@@ -2395,7 +2433,7 @@ class W0waAccuracyCore:
                 receipt_path=path,
                 source=source,
                 ladder=[],
-                finer={},
+                finer=finer,
             )
 
         assert problem(check) is None
@@ -2404,6 +2442,12 @@ class W0waAccuracyCore:
         assert problem(broken)
         broken['method'] = 'unrecognized'
         assert problem(broken)
+        broken = deepcopy(check)
+        del broken['readback']['CAMB']['lAccuracyBoost']
+        assert 'lAccuracyBoost' in problem(broken)
+        broken = deepcopy(check)
+        broken['other_readback']['CAMB']['lAccuracyBoost'] = CAMB_ANGULAR_FINE
+        assert 'lAccuracyBoost' in problem(broken)
         for key, value in (
             ('native_calls', 1),
             ('before_theory', [1, 1]),
@@ -2612,6 +2656,8 @@ class W0waAccuracyCore:
                     'timing_rows_sha256': self.canonical(points[1:11]),
                     'warmup_sha256': self.canonical(points[0]),
                     'component_order': ['CosmoLike', 'CAMB'],
+                    'CAMB': json.loads(str(measured[index]['readback']))['CAMB'],
+                    'lcdm_CAMB': json.loads(str(measured[index + 1]['readback']))['CAMB'],
                     'paired_seconds': measured[index]['costs'].tolist(),
                     'lcdm_paired_seconds': measured[index + 1]['costs'].tolist(),
                 }
@@ -2750,6 +2796,10 @@ class W0waAccuracyCore:
             record = timing['candidates'].get(name)
             if record is None or self.canonical(setting) != record.get('settings_sha256'):
                 return f'{name} needs timings for the current settings. Repeat --retime.'
+            angular = setting['camb']['lAccuracyBoost']
+            for key in ('CAMB', 'lcdm_CAMB'):
+                if record.get(key, {}).get('lAccuracyBoost') != angular:
+                    return f'{name} {key} timing lAccuracyBoost differs. Repeat --retime.'
             if (self.canonical(focused[0]) != record.get('warmup_sha256')
                     or self.canonical(focused[1:11]) != record.get('timing_rows_sha256')):
                 return f'{name} used different timing points. Repeat --retime.'
@@ -2837,7 +2887,8 @@ class W0waAccuracyCore:
         # Use the same ten rows for every candidate. Only the measured costs should
         # change the affordability decision.
         focused = [{'x': index} for index in range(11)]
-        ladder = [('base', {}), ('higher', {'accuracyboost': 2})]
+        ladder = [('base', {'camb': {'lAccuracyBoost': 1.0}}),
+                  ('higher', {'camb': {'lAccuracyBoost': CAMB_ANGULAR_POST}})]
         timing = {'provenance': source, 'candidates': {}}
         for name, setting in ladder:
             timing['candidates'][name] = {
@@ -2845,6 +2896,8 @@ class W0waAccuracyCore:
                 'warmup_sha256': self.canonical(focused[0]),
                 'timing_rows_sha256': self.canonical(focused[1:]),
                 'component_order': ['CosmoLike', 'CAMB'],
+                'CAMB': dict(setting['camb']),
+                'lcdm_CAMB': dict(setting['camb']),
                 'paired_seconds': [[1., 2.]] * 10,
                 'lcdm_paired_seconds': [[1., 2.]] * 10,
             }
@@ -2879,6 +2932,8 @@ class W0waAccuracyCore:
             ('warmup_sha256', 'different'),
             ('timing_rows_sha256', 'different'),
             ('settings_sha256', 'different'),
+            ('CAMB', {}),
+            ('lcdm_CAMB', {'lAccuracyBoost': CAMB_ANGULAR_POST}),
             ('lcdm_paired_seconds', [[1., 1.]] * 9),
             ('paired_seconds', [[1., 0.]] * 10),
         ):

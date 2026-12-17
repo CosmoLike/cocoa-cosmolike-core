@@ -1316,8 +1316,9 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
     shared baseline uses (AccuracyBoost 1.1, k_per_logint 50, kmax 60).
     The ordinary configuration must keep all four; the pushed one keeps
     the IA model, raises the likelihood to the project's
-    HIGH_ACCURACY_LIKELIHOOD and each numerical CAMB control to the
-    larger of the example's and HIGH_ACCURACY_CAMB_EXTRA_ARGS's value
+    HIGH_ACCURACY_LIKELIHOOD and applies the fine CAMB angular grid. Each
+    other numerical CAMB control takes the larger of the example's and
+    HIGH_ACCURACY_CAMB_EXTRA_ARGS's value
     (kmax stays 60, above the pushed 50).
     """
     from shared_test_units import HIGH_ACCURACY_CAMB_EXTRA_ARGS
@@ -1328,6 +1329,7 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
     (project / "nmodels_toy_likelihood.py").write_text(TOY_LIKELIHOOD_MODULE)
     example_camb = {
         "AccuracyBoost": 1.1,
+        "lAccuracyBoost": 1.0,
         "k_per_logint": 50,
         "kmax": 60.0,
         "halofit_version": "mead2020",
@@ -1379,6 +1381,7 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
     camb = pushed["theory"]["camb"]["extra_args"]
     expected = dict(HIGH_ACCURACY_CAMB_EXTRA_ARGS)
     expected["kmax"] = 60.0
+    expected["lAccuracyBoost"] = 4.0
     for key, value in expected.items():
         assert camb[key] == value, f"pushed CAMB {key} = {camb[key]}, expected {value}"
     options = pushed["likelihood"]["toy.survey"]
@@ -3408,7 +3411,8 @@ def test_ordinary_row_cost_needs_no_selection_driver():
     }
     job = {
         "probe": "shear",
-        "setting": {"likelihood": controls, "camb": {"AccuracyBoost": 1.05}},
+        "setting": {"likelihood": controls,
+                    "camb": {"AccuracyBoost": 1.05, "lAccuracyBoost": 1.0}},
     }
     assert 1. < W0waAccuracyCore()._row_cost(job) < 2.
 

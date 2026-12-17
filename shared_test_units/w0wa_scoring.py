@@ -30,6 +30,7 @@ import sys
 import numpy as np
 
 from . import reference_store
+from .common import post_angular_boost
 from .worker_process import required_omp_threads
 from .w0wa_accuracy import W0waAccuracyCore
 
@@ -736,6 +737,76 @@ class W0waAccuracyDriver(W0waAccuracyCore):
     the final predictions for reports and plots.
     """
 
+    def sampler_ladder(self, ladder, mcmc_angular):
+        """Choose trial settings at least as strict in angle as the current sampler."""
+        return [(name, setting) for name, setting in ladder
+                if name != 'high' and setting['camb']['lAccuracyBoost'] >= mcmc_angular]
+
+    def check_sampler_selection(self, ladder, record, mcmc_angular):
+        """Require the saved sampler choice to match one eligible candidate."""
+        name = record["selected"]
+        expected = dict(self.sampler_ladder(ladder, mcmc_angular)).get(name)
+        if expected is None or self.canonical(record["selected_controls"]) != self.canonical(expected):
+            raise ValueError(f'Selected sampler {name!r} does not match an eligible '
+                             'candidate. Rerun the w0wa accuracy ladder.')
+
+    def full_post_ladder(self, ladder, selected, mcmc_angular):
+        """Retain the ladder order with the postprocessing angular accuracy."""
+        start = [name for name, _ in ladder].index(selected)
+        floor = post_angular_boost(
+            max(mcmc_angular, ladder[start][1]['camb']['lAccuracyBoost']))
+        post_ladder = []
+        adjusted = set()
+        for name, setting in ladder[start:]:
+            angular = floor if name != 'high' else post_angular_boost(2.0)
+            if setting['camb']['lAccuracyBoost'] != angular:
+                setting = deepcopy(setting)
+                setting['camb']['lAccuracyBoost'] = angular
+                adjusted.add(name)
+            if post_ladder and setting == post_ladder[-1][1]:
+                continue
+            post_ladder.append((name, setting))
+        return post_ladder, adjusted
+
+    def post_broad_target(self, work, name, setting, adjusted):
+        """Keep a post-only angular trial separate from the sampler trial."""
+        if name in adjusted:
+            return work / (self.post_trial_name(setting) + '_broad.npz')
+        return work / (name + '_broad.npz')
+
+    def post_trial_name(self, setting):
+        """Identify one independently scored angular postprocessing trial."""
+        angular = setting['camb']['lAccuracyBoost']
+        return f'post_l{angular:g}_{self.canonical(setting)[:16]}'
+
+    def post_trials(self, ladder, sampler):
+        """Collect each distinct angular trial any eligible sampler could select."""
+        trials = {}
+        for selected, setting in sampler:
+            mcmc_angular = setting['camb']['lAccuracyBoost']
+            post_ladder, adjusted = self.full_post_ladder(ladder, selected, mcmc_angular)
+            for name, post in post_ladder:
+                if name in adjusted:
+                    trials[self.post_trial_name(post)] = post
+        return trials
+
+    def runtime_ladder(self, ladder):
+        """Preflight every sampler, reference and independent postprocessing trial."""
+        return ladder + list(self.post_trials(ladder, self.sampler_ladder(ladder, 1.)).items())
+
+    def checked_post_setting(self, ladder, record, mcmc_angular):
+        """Return the scored post settings after checking the recorded ladder."""
+        self.check_sampler_selection(ladder, record, mcmc_angular)
+        post_ladder, _ = self.full_post_ladder(ladder, record["selected"], mcmc_angular)
+        post_candidates = dict(post_ladder)
+        expected = post_candidates.get(record["post"])
+        if (expected is None
+                or self.canonical(record["post_candidate_settings"]) != self.canonical(post_candidates)
+                or self.canonical(record["post_controls"]) != self.canonical(expected)):
+            raise ValueError("Postprocessing settings do not match the named trial. "
+                             "Rerun the w0wa accuracy ladder.")
+        return expected
+
     def select(
         self,
         scores,  # prediction distances by candidate
@@ -777,6 +848,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         out,  # evaluation directory
         mpi_comm=None,  # MPI communicator or None
         prepared=None,  # predictions already available by filename
+        adjusted=frozenset(),  # names with independent postprocessing accuracy
     ):
         """Choose the postprocessing setting: the first in ladder order below LIMIT.
 
@@ -798,8 +870,9 @@ class W0waAccuracyDriver(W0waAccuracyCore):
 
           mpi_comm        = MPI communicator, or None for serial execution.
           prepared        = {archive name: evaluate() result} of the broad
-                            evaluations run ahead of the walk, or None to
-                            evaluate a missing candidate here.
+                            evaluations run ahead of the walk, or None.
+          adjusted        = rungs that need a separate broad result at the
+                            postprocessing angular accuracy.
 
         Returns:
           (name, warning). When no candidate passes, name has the smallest
@@ -817,12 +890,12 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                     'probe': probe,
                     'setting': settings[name],
                     'rows': points['broad'],
-                    'target': out / (name + '_broad.npz'),
+                    'target': self.post_broad_target(out, name, settings[name], adjusted),
                 }
-                if prepared is None:
-                    result = self.evaluate_all_rows(jobs=[job], mpi_comm=mpi_comm)[0]
-                else:
+                if prepared is not None and job['target'].name in prepared:
                     result = prediction(prepared[job['target'].name])
+                else:
+                    result = self.evaluate_all_rows(jobs=[job], mpi_comm=mpi_comm)[0]
                 broad_scores[name] = self.distances(result, broad_reference)
                 broad_costs[name] = result['costs']
             if np.all(broad_scores[name] < self.LIMIT):
@@ -2264,11 +2337,11 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         controls = (native['accuracyboost'], native['internal_accuracyboost'],
                     native['integration_accuracy'], native['lmax'],
                     native['kmax_boltzmann'], camb['AccuracyBoost'],
-                    camb['k_per_logint'], camb['kmax'])
+                    camb.get('lAccuracyBoost', 1.0), camb['k_per_logint'], camb['kmax'])
         local = (native['integration_accuracy_ss'], native['integration_accuracy_gs'],
                  native['integration_accuracy_gg'], native['lmax_nonlimber'],
                  native['nonlimber_tolerance_gg'], native['nonlimber_tolerance_gs'])
-        return (label + '\nboost/internal/level/lmax/kmax; CAMB boost/grid/kmax='
+        return (label + '\nboost/internal/level/lmax/kmax; CAMB boost/angular/grid/kmax='
                 + str(controls) + '\nss/gs/gg/cap/tol_gg/tol_gs=' + str(local))
 
     def figure_helpers(self):
@@ -2879,15 +2952,24 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             # which controls change; the baseline copy the selection computed
             # with is not the file written
             target_info, _ = self.configuration(args.probe, target)
+            target_angular = target_info['theory']['camb']['extra_args']['lAccuracyBoost']
+            if 'post_candidate_settings' in record:
+                self.check_sampler_selection(ladder, record, target_angular)
+            elif args.write_yamls:
+                raise ValueError(f'{record_path} predates the angular ladder. Run fresh '
+                                 '--preflight, --retime and --run before writing the YAML.')
             # only the controls whose selected value differs from the value the
             # target runs with (its own or the class yaml default) are written;
             # a control left to the class yaml stays there when it is unchanged
             native = {}
             camb = {}
-            for block, key, _, selected in self.selection_differences(target_info, like, record):
+            for block, key, current, selected in self.selection_differences(target_info, like, record):
                 if block.startswith('likelihood'):
                     native[key] = selected
                 else:
+                    if 'lAccuracyBoost' == key and selected < current:
+                        raise ValueError(f'Selected lAccuracyBoost {selected} is below the '
+                                         f'target MCMC value {current}')
                     camb[key] = selected
             selection = f'test_w0wa_accuracy.py --run ({args.probe})'
             if not native and not camb:
@@ -2926,12 +3008,17 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             # shared draw and requires the committed rows (no model runs)
             points = self.bank(args.probe, info)
             print(f'{args.probe}: reproduced {len(points["focused"])} Fisher-region and '
-                  f'{len(points["broad"])} broad-prior points')
+                  f'{len(points["broad"])} broad-prior points from the saved banks. '
+                  'Run fresh --preflight, --retime and --run to check angular accuracy.')
             return
         lcdm_start = self.verify_lcdm_start(args.probe, args.lcdm_example)
         if args.dry_run:
+            mcmc_angular = info['theory']['camb']['extra_args']['lAccuracyBoost']
+            post_ladders = {name: self.full_post_ladder(ladder, name, mcmc_angular)[0]
+                            for name, _ in self.sampler_ladder(ladder, mcmc_angular)}
             print(json.dumps({'configuration': info, 'candidates': ladder, 'finer': finer,
                               'frozen_lcdm_start': lcdm_start,
+                              'broad_postprocessing_by_sampler': post_ladders,
                               'cosmolike_postprocessing': self.cosmolike_post_settings(
                                   info, like, args.probe, finer),
                               **self.dry_run_floor(args.probe, args.lcdm_example)},
@@ -3065,6 +3152,11 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         over the base setting. Rank zero writes the combined results.
         """
         root = mpi_comm is None or 0 == mpi_comm.Get_rank()
+        mcmc_angular = info['theory']['camb']['extra_args']['lAccuracyBoost']
+        sampler = self.sampler_ladder(ladder, mcmc_angular)
+        if not sampler:
+            raise ValueError(f'No sampler candidate reaches the configured '
+                             f'CAMB lAccuracyBoost of {mcmc_angular:g}')
         out = args.output.resolve() / args.probe
         timing_path = self.paired_timing_path(probe=args.probe, work=args.work)
         receipt_path = args.output / args.probe / 'preflight' / 'runtime_preflight.json'
@@ -3119,9 +3211,12 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             if references['broad_finer']['entry'] is None:
                 jobs.append({'probe': args.probe, 'setting': finer,
                              'rows': points['broad'], 'target': work / 'broad_finer.npz'})
-            for name, setting in ladder:
+            broad_jobs = {work / (name + '_broad.npz'): setting for name, setting in sampler}
+            for name, setting in self.post_trials(ladder, sampler).items():
+                broad_jobs[work / (name + '_broad.npz')] = setting
+            for target, setting in broad_jobs.items():
                 jobs.append({'probe': args.probe, 'setting': setting,
-                             'rows': points['broad'], 'target': work / (name + '_broad.npz'),
+                             'rows': points['broad'], 'target': target,
                              'speculative': True})
             measured = evaluate_pool(
                 jobs=jobs,
@@ -3172,7 +3267,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         scores[ladder[-1][0]] = stability.tolist()
         # Broad rows for the base and every affordable candidate decide the
         # median gain; postprocessing() then walks the ladder for the post setting.
-        base, cheap = self.affordable(scores, costs_by_setting, ladder)
+        base, cheap = self.affordable(scores, costs_by_setting, sampler)
         # dict() of (name, setting) pairs gives the lookup table {name: setting}
         settings = dict(ladder)
         broad_names = [base] + cheap
@@ -3209,20 +3304,26 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             broad_scores[name] = self.distances(broad_results[name + '_broad.npz'], broad_reference)
             broad_costs[name] = broad_results[name + '_broad.npz']['costs']
         selected = self.select(scores, broad_scores, base, cheap)
+        post_ladder, adjusted = self.full_post_ladder(ladder, selected, mcmc_angular)
+        post_scores = {name: broad_scores[name] for name, _ in post_ladder
+                       if name in broad_scores and name not in adjusted}
+        post_costs = {name: broad_costs[name] for name in post_scores}
         post, post_warning = self.postprocessing(
-            args.probe, ladder, selected, points, broad_reference, broad_scores,
-            broad_costs, work, mpi_comm, prepared=broad_results if pooled else None)
+            args.probe, post_ladder, selected, points, broad_reference, post_scores,
+            post_costs, work, mpi_comm, prepared=broad_results if pooled else None,
+            adjusted=adjusted)
         if root and post_warning:
             print(post_warning)
         gains = {}
         for name in cheap:
             gains[name] = self.median_gain(scores, broad_scores, base, name)
         broad = {}
-        for label, name in [('base', base), ('selected', selected), ('post', post)]:
-            distance = broad_scores[name]
+        for label, distance, costs in [('base', broad_scores[base], broad_costs[base]),
+                                       ('selected', broad_scores[selected], broad_costs[selected]),
+                                       ('post', post_scores[post], post_costs[post])]:
             broad[label] = {'delta_chi2': distance.tolist(),
                             'failures': int(np.count_nonzero(distance >= self.LIMIT)),
-                            'paired_seconds': broad_costs[name].tolist()}
+                            'paired_seconds': costs.tolist()}
         lcdm_base = np.mean(costs_by_setting['base']['lcdm_paired_seconds'], axis=0)
         lcdm_selected = np.mean(
             costs_by_setting[selected]['lcdm_paired_seconds'], axis=0)
@@ -3242,7 +3343,8 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                   'candidate_settings': settings, 'finer_setting': finer,
                   'camb_theory_options': self.camb_theory_options(info),
                   'selected_controls': settings[selected], 'post': post,
-                  'post_controls': settings[post], 'post_warning': post_warning,
+                  'post_candidate_settings': dict(post_ladder),
+                  'post_controls': dict(post_ladder)[post], 'post_warning': post_warning,
                   'focused_delta_chi2': scores, 'broad': broad,
                   'affordable': cheap, 'median_gain': gains, 'gain_limit': self.GAIN_LIMIT,
                   'reference_stability': stability.tolist(), 'threshold': self.LIMIT,
@@ -3254,7 +3356,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                 maximum = max(scores[selected])
                 count = len(scores[selected])
                 failed = sum(value >= self.LIMIT for value in scores[selected])
-                print(f'      Selected w0wa setting: {selected}')
+                print(f'      Selected w0wa setting: {selected} '
+                      f'(CAMB lAccuracyBoost {settings[selected]["camb"]["lAccuracyBoost"]:g})')
+                print(f'      Broad postprocessing setting: {post} '
+                      f'(CAMB lAccuracyBoost {report["post_controls"]["camb"]["lAccuracyBoost"]:g})')
                 print(f'      Focused points: {count} checked, {count - failed} passed, '
                       f'{failed} failed · maximum Δχ² {maximum:.3g} (limit {self.LIMIT:g})')
                 print(f'      {len(broad_scores[selected])} broad points · maximum Δχ² '
@@ -3509,7 +3614,7 @@ ROW_KEYS = ("integration_accuracy", "integration_accuracy_ss",
 
 
 def standard_row_explanation(row_label):
-    """Describe the selected native row and the high CAMB setting.
+    """Describe the selected native row and the combined CAMB setting.
 
     Arguments:
       row_label = selected CosmoLike postprocessing row label.
@@ -3518,8 +3623,9 @@ def standard_row_explanation(row_label):
       lines for the postprocessing record header.
     """
     return [f"# CosmoLike keys: the selected row of cosmolike_postprocessing.json "
-            f"({row_label}); kmax_boltzmann and CAMB: the high candidate "
-            "of the w0wa scan"]
+            f"({row_label}); kmax_boltzmann and CAMB wavenumber controls: "
+            "the high candidate of the w0wa scan",
+            "# CAMB lAccuracyBoost comes from the w0wa broad-prior postprocessing choice"]
 
 
 def table1_setting(
@@ -3580,6 +3686,7 @@ def old_record_rows(
     focused_sha,  # ordered focused points
     broad_sha,  # ordered broad points used for the old table
     environment=None,  # launch settings for the thread count check
+    baseline_sha=None,  # MCMC setting paired with the postprocessing timings
 ):
     """Return {(bank, row): (delta_chi2, cosmolike_s, camb_s)} of an existing record.
 
@@ -3591,6 +3698,7 @@ def old_record_rows(
       focused_sha = canonical SHA-256 of the current focused rows.
       broad_sha   = canonical SHA-256 of the previous broad rows in order.
       environment = launch variables, or None for the current process.
+      baseline_sha = ΛCDM MCMC setting fingerprint, or None for legacy timings.
 
     Raises:
       ValueError when the record holds another setting, finer reference or
@@ -3607,6 +3715,9 @@ def old_record_rows(
                          ("finer reference setting sha256 (canonical JSON)", finer_sha)):
         if f"# {label}: {value}\n" not in text:
             raise ValueError(f"{path} holds another {label}; run without --reuse-rows-from")
+    if baseline_sha is not None:
+        if f"# timing ΛCDM MCMC setting sha256 (canonical JSON): {baseline_sha}\n" not in text:
+            raise ValueError(f"{path} used another MCMC timing setting; run without --reuse-rows-from")
     # The old scores are indexed by position. A different order for the
     # same points would silently attach each score to another cosmology.
     for bank, digest in (("focused", focused_sha), ("broad", broad_sha)):
@@ -3773,6 +3884,26 @@ def score(
     accuracy.verify_lcdm_start(probe)
     points = accuracy.bank(probe, info)
     setting, row_label = table1_setting(probe, ladder, records_root)
+    mcmc_angular = info["theory"]["camb"]["extra_args"]["lAccuracyBoost"]
+    scan_path = records_root / probe / "cosmolike_postprocessing.json"
+    native_scan = json.loads(scan_path.read_text())
+    if native_scan["mcmc_controls"]["camb"]["lAccuracyBoost"] != mcmc_angular:
+        raise ValueError(f"{scan_path} used different MCMC angular accuracy. "
+                         "Rerun the CosmoLike postprocessing scan.")
+    source = accuracy.provenance(probe, info, ladder, finer)
+    results_path = records_root / probe / "results.json"
+    if not results_path.is_file():
+        raise ValueError(f"{results_path} is missing. Run the w0wa accuracy ladder first.")
+    results = json.loads(results_path.read_text())
+    if (accuracy.computation_identity(results["provenance"])
+            != accuracy.computation_identity(source)):
+        raise ValueError(f"{results_path} used another w0wa ladder. Run fresh --preflight, "
+                         "--retime and --run before scoring Table 1.")
+    accuracy.validate_production(probe, info, like, results)
+    baseline = dict(ladder)["base"]
+    baseline_sha = accuracy.canonical(baseline)
+    expected = accuracy.checked_post_setting(ladder, results, mcmc_angular)
+    setting["camb"]["lAccuracyBoost"] = expected["camb"]["lAccuracyBoost"]
     # The setting must be at least as strict as the LCDM postprocessing
     # setting in every key, so it also serves LCDM chains.
     floor = accuracy.lcdm_post_floor(probe)
@@ -3815,7 +3946,7 @@ def score(
         receipt_root = accuracy.records_for(probe, receipt)
     problem = accuracy.receipt_problem(
         receipt_root / probe / receipt,
-        accuracy.provenance(probe, info, ladder, finer), ladder, finer)
+        source, ladder, finer)
     if problem is not None:
         raise ValueError(problem)
 
@@ -3849,13 +3980,14 @@ def score(
                 print(f"{probe} {rows} reference ({label}): {entry['file']}, row check "
                       f"{'pending' if entry['check_pending'] else 'not needed'}", flush=True)
             # the likelihood keys of the setting that differ from the MCMC setting
-            base = dict(ladder)["base"]["likelihood"]
+            base = baseline["likelihood"]
             changed = {}
             for key, value in setting["likelihood"].items():
                 if base.get(key) != value:
                     changed[key] = value
             print(f"{probe} combined postprocessing setting, likelihood keys that differ from MCMC: {changed}; "
-                  f"CAMB AccuracyBoost {setting['camb']['AccuracyBoost']}, k_per_logint "
+                  f"CAMB AccuracyBoost {setting['camb']['AccuracyBoost']}, "
+                  f"lAccuracyBoost {setting['camb']['lAccuracyBoost']}, k_per_logint "
                   f"{setting['camb']['k_per_logint']}, kmax {setting['camb']['kmax']}", flush=True)
     except Exception as error:
         problem = f"Postprocessing inputs for {probe}: {error}"
@@ -3896,6 +4028,7 @@ def score(
         old_rows = old_record_rows(
             previous, accuracy.canonical(setting), accuracy.canonical(finer),
             accuracy.canonical(points["focused"]), accuracy.canonical(old_points),
+            baseline_sha=baseline_sha,
         )
         evaluated["focused"] = []
         for index in range(len(points["focused"])):
@@ -3915,7 +4048,7 @@ def score(
         points=points,
         evaluated=evaluated,
         setting=setting,
-        baseline=dict(ladder)["base"],
+        baseline=baseline,
         work=work,
         mpi_comm=mpi_comm,
     )
@@ -4000,9 +4133,11 @@ def score(
         f"# setting, likelihood keys that differ from the MCMC setting: "
         f"{json.dumps(changed, sort_keys=True)}",
         f"# setting, CAMB: AccuracyBoost {setting['camb']['AccuracyBoost']}, "
+        f"lAccuracyBoost {setting['camb']['lAccuracyBoost']}, "
         f"k_per_logint {setting['camb']['k_per_logint']}, kmax {setting['camb']['kmax']}",
         f"# setting sha256 (canonical JSON): {accuracy.canonical(setting)}",
         f"# finer reference setting sha256 (canonical JSON): {accuracy.canonical(finer)}",
+        f"# timing ΛCDM MCMC setting sha256 (canonical JSON): {baseline_sha}",
         f"# broad points: prior_25.txt sha256 {accuracy.digest(folder / 'prior_25.txt')}, "
         f"rows sha256 {accuracy.canonical(points['broad'])}",
         f"# focused points: focused_25_joint.txt sha256 "

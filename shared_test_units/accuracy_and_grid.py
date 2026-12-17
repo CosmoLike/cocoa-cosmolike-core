@@ -45,11 +45,15 @@ from .worker_process import (
 )
 from .baseline_yamls import tests_path
 from .common import (
+    CAMB_ANGULAR_FINE,
+    CAMB_ANGULAR_ULTRA,
     HIGH_ACCURACY_CAMB_EXTRA_ARGS,
     TIMING_OMP_THREADS,
+    post_angular_boost,
     require_timing_threads,
 )
 from .freeze import configure_nmodels_threads
+from .nmodels import nmodels_score_matches_angular_grid
 from .projection_suites import (
     _check_native_threads,
     _interface,
@@ -1386,18 +1390,19 @@ class GridScan:
 #
 # The configurations (_settings), in a fixed order:
 #   ordinary          = the MCMC settings, for context;
-#   native L...       = the MCMC settings with the postprocessing integration
-#                       setting of the native selection table (the baseline);
+#   native L...       = the postprocessing integration setting of the native
+#                       selection table with the postprocessing CAMB angular floor;
 #   native L... + X   = the baseline with one non-integration control X
 #                       raised to its reference value (accuracyboost also
 #                       at 1.5 and 2);
 #   native L... + raised other controls
-#                     = the baseline with every such control raised;
+#                     = the baseline with every such control raised, with the
+#                       postprocessing angular resolution capped below the reference;
 #   reference         = every control at u.HIGH_ACCURACY_LIKELIHOOD and the
 #                       high CAMB values (integration level 10 in lsst_y1).
 # The measured run (--output) and --dry-run need --native-selection.
-# --refine-from then rescores the run against the finer local-factor
-# reference (refined_cost.refine).
+# --refine-from then rescores the run against references with finer native
+# integration and CAMB angular resolution (cost_and_memory.refine).
 #
 # The published diagnosis carries a receipt (receipt.json in the published
 # folder, written by --install with --native-selection): the digests of
@@ -1550,11 +1555,12 @@ def _settings(
     """Return the configurations of the diagnosis in their fixed order.
 
     The order: the MCMC settings ("ordinary"), the baseline (the MCMC
-    settings with the native postprocessing integration setting), the
+    settings with the postprocessing integration and angular settings), the
     baseline with one non-integration control raised to its reference
     value, each in turn (likelihood controls, then CAMB), the baseline
-    with all of them raised, and the reference. Integration controls are
-    never varied: the native scan selects them.
+    with all of them raised, and the reference. The combined postprocessing
+    controls retain the postprocessing angular boost (2 or 3). The native scan
+    selects the integration controls.
 
     With native None only the reference is returned (the accuracy-only
     reference reads nothing else).
@@ -1567,6 +1573,9 @@ def _settings(
     high = {"likelihood": dict(u.HIGH_ACCURACY_LIKELIHOOD), "camb": {}}
     for key in CAMB:
         high["camb"][key] = HIGH_ACCURACY_CAMB_EXTRA_ARGS[key]
+    high["camb"]["lAccuracyBoost"] = CAMB_ANGULAR_FINE
+    angular = normal["camb"].get("lAccuracyBoost")
+    post_angular = post_angular_boost(mcmc_angular=angular)
     for group, options in high.items():
         for key, value in options.items():
             options[key] = max(normal[group][key], value)
@@ -1590,14 +1599,21 @@ def _settings(
                 raise ValueError(f"{group}.{key} must be positive.")
             if not np.isfinite(value) or value < normal[group][key]:
                 raise ValueError(f"{group}.{key} must keep or raise the ordinary setting.")
+            if "lAccuracyBoost" == key and value != CAMB_ANGULAR_FINE:
+                raise ValueError(
+                    f"Reference CAMB lAccuracyBoost must be {CAMB_ANGULAR_FINE:g} "
+                    "to keep a distinct finer setting."
+                )
             high[group][key] = value
     if native is None:
         return {"reference": high}
 
     # The baseline and the candidates built on it. A control enters when
-    # its reference value is above the MCMC value; accuracyboost also
+    # its reference value is above the baseline value; accuracyboost also
     # takes the intermediate steps 1.5 and 2 (each costs little).
-    base_name, base_changes = native
+    base_name, native_changes = native
+    base_changes = deepcopy(native_changes)
+    base_changes.setdefault("camb", {})["lAccuracyBoost"] = post_angular
     integration = ("integration_accuracy", *local_keys)
     candidates = {"ordinary": {}, base_name: deepcopy(base_changes)}
     raised = deepcopy(base_changes)
@@ -1605,7 +1621,7 @@ def _settings(
         for key, stop in options.items():
             if key in integration:
                 continue
-            base = normal[group][key]
+            base = base_changes.get(group, {}).get(key, normal[group][key])
             values = [stop]
             if key == "accuracyboost":
                 values = [min(1.5, stop), min(2, stop), stop]
@@ -1615,8 +1631,10 @@ def _settings(
                 changes = deepcopy(base_changes)
                 changes.setdefault(group, {})[key] = value
                 candidates[f"{base_name} + {group}.{key}={value:g}"] = changes
-            if stop > base:
+            if stop > base and key != "lAccuracyBoost":
                 raised.setdefault(group, {})[key] = stop
+    # The combined fallback raises the remaining controls at the same
+    # postprocessing angular level. The isolated trial above varies angle.
     candidates[f"{base_name} + raised other controls"] = raised
     candidates["reference"] = high
     return candidates
@@ -1640,6 +1658,8 @@ def _read_inputs(
     from cobaya.input import update_info
     from cobaya.yaml import yaml_load_file
 
+    expected_score = None
+    scores = None
     if args.config:
         if args.point is None or args.timing_points is None or args.seed is not None:
             raise ValueError("--config requires --point and --timing-points.")
@@ -1668,7 +1688,6 @@ def _read_inputs(
                 if not isinstance(supplied_label, str) or not supplied_label.strip():
                     raise ValueError("Point provenance has an invalid point_label.")
                 label = supplied_label.strip()
-        expected_score = None
     else:
         if args.point is not None or args.timing_points is not None:
             raise ValueError("Use --config with custom point and timing files.")
@@ -1700,7 +1719,6 @@ def _read_inputs(
             focused, _ = nmodels_focused_points(u=u, example=example)
         timing = focused[:TIMING_COUNT]
         scores = Path(tests_path(u, case["nmodels_broad_scores"]))
-        expected_score = float(np.loadtxt(scores)[index, 2])
         focused_path = Path(tests_path(u, u.NMODELS_FOCUSED_POINT_TABLES[example][0]))
         sources = [source, broad_path, focused_path, scores]
         label = f"{dict(u.NMODELS_EXAMPLES)[example]}, seed {seed}"
@@ -1718,7 +1736,6 @@ def _read_inputs(
     if args.reference_overrides:
         overrides = yaml_load_file(str(args.reference_overrides))
         sources.append(args.reference_overrides)
-        expected_score = None
     native = None
     native_choice = None
     if args.native_selection is not None:
@@ -1745,6 +1762,14 @@ def _read_inputs(
         overrides=overrides,
         native=native,
     )
+    if scores is not None and args.reference_overrides is None:
+        score_matches = nmodels_score_matches_angular_grid(
+            scores=scores,
+            ordinary_angular=info["theory"]["camb"]["extra_args"]["lAccuracyBoost"],
+            reference_angular=cases["reference"]["camb"]["lAccuracyBoost"],
+        )
+        if score_matches:
+            expected_score = float(np.loadtxt(scores, ndmin=2)[index, 2])
     # hashes = {file: SHA-256} of the input files (yaml text, point
     # tables, scores): a receipt saved as input_sha256, never compared.
     # A refinement compares the record's own target, timing points,
@@ -1835,12 +1860,15 @@ def _measure(
         params = transfer.Params
         readback = {
             "AccuracyBoost": params.Accuracy.AccuracyBoost,
+            "lAccuracyBoost": params.Accuracy.lAccuracyBoost,
             "k_per_logint": params.Transfer.k_per_logint,
             "effective_kmax": params.Transfer.kmax,
         }
-        for key in ("AccuracyBoost", "k_per_logint"):
+        for key in ("AccuracyBoost", "lAccuracyBoost", "k_per_logint"):
             if readback[key] != requested[key]:
-                raise ValueError(f"CAMB did not adopt requested {key}.")
+                raise ValueError(
+                    f"CAMB applied {key}={readback[key]}; requested {requested[key]}."
+                )
         if readback["effective_kmax"] < requested["kmax"]:
             raise ValueError("Effective CAMB kmax falls below the requested cutoff.")
         readback["requested_kmax"] = requested["kmax"]
@@ -2233,13 +2261,6 @@ def diagnostic_receipt_parts(
         "likelihood": info["likelihood"][like],
         "camb": info["theory"]["camb"]["extra_args"],
     }
-    grid = {
-        "cases": cases,
-        "seed": 191 if seed is None else seed,
-        "anchor_local_factor": getattr(u, "ACCURACY_DIAGNOSTIC_ANCHOR_LOCAL_FACTOR", None),
-        "finer_local_factor": getattr(u, "ACCURACY_DIAGNOSTIC_FINER_LOCAL_FACTOR", None),
-        "limit": float(u.CHI2_TOLERANCE),
-    }
     identity = {
         "computation_sources_sha256": diagnostic_computation_identity(u=u),
         "physics_sha256": reference_store.physics_digest(info=info, cocoa_root=cocoa_root),
@@ -2247,7 +2268,6 @@ def diagnostic_receipt_parts(
     # Portable paths let the same calculation identity survive relocation of the
     # checkout.
     portable_numerical = reference_store.portable(value=numerical, cocoa_root=cocoa_root)
-    portable_grid = reference_store.portable(value=grid, cocoa_root=cocoa_root)
     point_rows = [target]
     point_rows.extend(timing)
     return {
@@ -2255,8 +2275,36 @@ def diagnostic_receipt_parts(
         "numerical_settings": reference_store.canonical_digest(value=portable_numerical),
         "points": reference_store.points_digest(points=point_rows),
         "native_selection": sha256(Path(native_selection).read_bytes()).hexdigest(),
-        "grid": reference_store.canonical_digest(value=portable_grid),
+        "grid": _diagnostic_grid_digest(u=u, cases=cases, seed=seed),
     }
+
+
+def _diagnostic_grid_digest(
+    u,  # survey test settings
+    cases,  # ordered numerical overrides of all diagnostic cases
+    seed,  # target point seed, or None for the default
+):
+    """Return the shared provenance digest for a measured grid and its receipt.
+
+    Arguments:
+      u     = the project's cocoa_test_utils module.
+      cases = numerical likelihood and CAMB overrides for each cost case.
+      seed  = integer key of the broad target point, or None for the default.
+
+    Returns:
+      SHA-256 fingerprint of the numerical grid and refinement policy.
+    """
+    grid = {
+        "cases": cases,
+        "seed": 191 if seed is None else seed,
+        "anchor_local_factor": getattr(
+            u, "ACCURACY_DIAGNOSTIC_ANCHOR_LOCAL_FACTOR", None,
+        ),
+        "finer_local_factor": getattr(u, "ACCURACY_DIAGNOSTIC_FINER_LOCAL_FACTOR", None),
+        "finer_camb_angular_floor": CAMB_ANGULAR_ULTRA,
+        "limit": float(u.CHI2_TOLERANCE),
+    }
+    return reference_store.canonical_digest(value=grid)
 
 
 def check_diagnostic_receipt(
@@ -2382,6 +2430,11 @@ def install_diagnostic(
                 f"{directory} was computed with other sources (its "
                 "computation_identity differs from today's); rerun the "
                 "diagnosis before installing it with a receipt.")
+        if computed.get("grid_sha256") != receipt_parts["grid"]:
+            raise ValueError(
+                f"{directory} was computed with a different numerical grid; "
+                "rerun the diagnosis before installing it with a receipt."
+            )
     # Only after every source check passes may the published directory be changed.
     published.mkdir(parents=True, exist_ok=True)
     for name in names:
@@ -2423,6 +2476,11 @@ def _main(
     parser.add_argument("--refine-from", type=Path, help="Saved timed diagnosis to rescore against finer local grids")
     parser.add_argument("--native-selection", type=Path, help="Native selection table: its postprocessing integration setting is the baseline of the configurations")
     parser.add_argument("--reference-only-local", type=float, help="Measure one high-controls local-factor reference vector without timings")
+    parser.add_argument(
+        "--reference-only-ultra",
+        action="store_true",
+        help="Use the finer CAMB angular setting for --reference-only-local",
+    )
     parser.add_argument("--accuracy-only-anchor", type=Path, help="Reduced-thread local reference at the timed reference factor")
     parser.add_argument("--accuracy-only-finer", type=Path, help="Reduced-thread independent finer reference vector")
     parser.add_argument("--unverified-reference", action="store_true", help="Rescore against timed local ×4 when a finer grid is unavailable; make no pass claim")
@@ -2434,6 +2492,8 @@ def _main(
     args = parser.parse_args(argv)
     args.mpi_comm = mpi_comm
     root = mpi_comm is None or 0 == mpi_comm.Get_rank()
+    if args.reference_only_ultra and args.reference_only_local is None:
+        parser.error("--reference-only-ultra requires --reference-only-local")
     if args.recompute_references and args.refine_from is None:
         parser.error("--recompute-references requires --refine-from")
     published = args.published
@@ -2538,6 +2598,7 @@ def _main(
         "likelihood": like,
         "ordinary_configuration": info,
         "case_overrides": cases,
+        "grid_sha256": _diagnostic_grid_digest(u=u, cases=cases, seed=args.seed),
         "archived_ordinary_distance": saved_score,
         "native_scan_choice": native_choice,
         "limit": float(u.CHI2_TOLERANCE),
@@ -2577,6 +2638,11 @@ def _main(
             print(f"  {shown}: {changes}")
     if args.dry_run:
         return
+    if args.config is None and args.reference_overrides is None and saved_score is None:
+        raise ValueError(
+            "The broad N-models score record uses different CAMB angular settings. "
+            "Repeat the N-models stage before measuring the cost grid."
+        )
     # the diagnosis measures times: it runs at the timing thread count
     require_timing_threads(threads=threads)
 

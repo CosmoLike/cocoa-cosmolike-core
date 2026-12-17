@@ -823,6 +823,20 @@ NAMES = ("mcmc", "midpoint", "postprocessing")
 HALO = ("halo_128", "halo_256")
 
 
+def archived_angular(output_root, probe, *, table1):
+    """Read the angular level that entered a pinned covariance source.
+
+    Older Table 1 records used all CAMB controls from the high candidate.
+    When the scan measures separate postprocessing levels, use its saved
+    choice for Table 1. A pin on the high candidate still uses high.
+    """
+    path = output_root / probe / "results.json"
+    record = json.loads(path.read_text())
+    if table1 and "post_candidate_settings" in record:
+        return record["post_controls"]["camb"]["lAccuracyBoost"]
+    return record["candidate_settings"]["high"]["camb"]["lAccuracyBoost"]
+
+
 def table1_selection(
     accuracy,  # project's w0wa accuracy driver
     table1_setting,  # project's Table 1 selection function
@@ -860,6 +874,9 @@ def table1_selection(
         probe=probe,
         ladder=ladder,
         output_root=output_root,
+    )
+    post["camb"]["lAccuracyBoost"] = archived_angular(
+        output_root=output_root, probe=probe, table1=True,
     )
     return info, likelihood, post, label, accuracy.canonical(post)
 

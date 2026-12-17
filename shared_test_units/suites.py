@@ -96,6 +96,7 @@ from .plot_style import set_figure_style
 from .nmodels import (
     nmodels_file,
     nmodels_current_info,
+    nmodels_score_matches_angular_grid,
     tatt_current_info,
     _check_nmodels_sigma8_record,
     _nmodels_table_points,
@@ -841,8 +842,6 @@ def accuracy_suite(
                 # The ordinary broad predictions have already been compared against
                 # this exact archived reference. Reuse their unrounded distances.
                 broad, broad_held = nmodels_draw(u, nm_example)
-                score_file = u.EXAMPLES[nm_example]["nmodels_broad_scores"]
-                score_file = tests_path(u, score_file)
                 # the table's broad_scores_sha256 is a receipt; the broad
                 # scores are checked against the broad points below
                 with np.load(tests_path(u, table[0])) as input_table:
@@ -853,6 +852,20 @@ def accuracy_suite(
                     np.testing.assert_array_equal(archive["precision"], expected_precision)
                     np.testing.assert_array_equal(archive["held"], broad_held)
                 np.testing.assert_array_equal(inv_cov, expected_precision)
+                # Only rank zero reads this file. The other ranks can finish
+                # the broad calculation before rank zero writes its scores.
+                score_file = tests_path(u, u.EXAMPLES[nm_example]["nmodels_broad_scores"])
+                ordinary_camb = ordinary["theory"]["camb"]["extra_args"]
+                pushed_camb = pushed["theory"]["camb"]["extra_args"]
+                self.assertTrue(
+                    nmodels_score_matches_angular_grid(
+                        scores=score_file,
+                        ordinary_angular=ordinary_camb["lAccuracyBoost"],
+                        reference_angular=pushed_camb["lAccuracyBoost"],
+                    ),
+                    msg=f"{score_file}: CAMB angular settings differ from the "
+                        "focused check; rerun the broad N-models score check first.",
+                )
                 broad_scores = np.loadtxt(score_file)
                 self.assertEqual((len(broad), 3), broad_scores.shape)
                 np.testing.assert_array_equal(

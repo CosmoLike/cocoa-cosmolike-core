@@ -214,8 +214,8 @@ def test_settings_candidates(tmp_path):
     The child writes a native selection table whose accepted row is
     (0, 4, 1, 1) and checks the resulting case list: the ordinary MCMC
     setting, that native baseline, the baseline with each remaining
-    control raised alone (likelihood boosts, lmax, kmax, and the three
-    CAMB controls), the baseline with all of them raised, and the
+    control raised alone (likelihood boosts, lmax, kmax, and the four
+    CAMB controls), the combined postprocessing fallback, and the
     reference, in that fixed order, so the diagnostic's rows are
     comparable across runs. It also checks that a control whose MCMC
     value already equals its reference value produces no candidate, that
@@ -236,9 +236,11 @@ import sys
 import types
 from pathlib import Path
 
-from shared_test_units.accuracy_and_grid import _native_setting, _settings
 import numpy as np
-from shared_test_units.common import HIGH_ACCURACY_CAMB_EXTRA_ARGS
+import pytest
+from shared_test_units.accuracy_and_grid import _native_setting, _settings
+from shared_test_units.common import HIGH_ACCURACY_CAMB_EXTRA_ARGS, post_angular_boost
+from shared_test_units.cost_and_memory import _diagnostic_local_controls
 
 table = Path(sys.argv[1])
 
@@ -268,7 +270,7 @@ likelihood = {
     "integration_accuracy_gs": 1.0,
     "integration_accuracy_gg": 1.0,
 }
-camb = {"AccuracyBoost": 1.05, "k_per_logint": 10, "kmax": 5.0}
+camb = {"AccuracyBoost": 1.05, "k_per_logint": 10, "kmax": 5.0, "lAccuracyBoost": 1.0}
 info = {"likelihood": {"survey": likelihood}, "theory": {"camb": {"extra_args": camb}}}
 saved_info = copy.deepcopy(info)
 
@@ -295,12 +297,14 @@ expected = [
     "native L0(4,1,1) + camb.AccuracyBoost=2",
     "native L0(4,1,1) + camb.k_per_logint=50",
     "native L0(4,1,1) + camb.kmax=50",
+    "native L0(4,1,1) + camb.lAccuracyBoost=4",
     "native L0(4,1,1) + raised other controls",
     "reference",
 ]
 assert list(cases) == expected, list(cases)
 assert info == saved_info, "the model was mutated"
 assert cases["ordinary"] == {}
+assert cases[name]["camb"] == {"lAccuracyBoost": 2.0}
 
 # Every candidate keeps the baseline integration setting and raises at
 # most one other control; the all-raised case raises every one of them.
@@ -310,16 +314,47 @@ raised = cases["native L0(4,1,1) + raised other controls"]
 assert raised["likelihood"] == dict(changes["likelihood"], accuracyboost=3.0,
                                     internal_accuracyboost=2.0, lmax=200000,
                                     kmax_boltzmann=40.0), raised
-assert raised["camb"] == {key: HIGH_ACCURACY_CAMB_EXTRA_ARGS[key]
-                          for key in ("AccuracyBoost", "k_per_logint", "kmax")}, raised
+expected_camb = {key: HIGH_ACCURACY_CAMB_EXTRA_ARGS[key]
+                 for key in ("AccuracyBoost", "k_per_logint", "kmax")}
+expected_camb["lAccuracyBoost"] = 2.0
+assert raised["camb"] == expected_camb, raised
 single = cases["native L0(4,1,1) + camb.k_per_logint=50"]
-assert single == dict(changes, camb={"k_per_logint": 50}), single
+assert single == dict(changes, camb={"k_per_logint": 50, "lAccuracyBoost": 2.0}), single
+single_angular = cases["native L0(4,1,1) + camb.lAccuracyBoost=4"]
+assert single_angular == dict(changes, camb={"lAccuracyBoost": 4.0}), single_angular
 
 # The reference: every control at its high value, integration level 10,
 # the MCMC local factors.
 reference = cases["reference"]
 assert reference["likelihood"] == u.HIGH_ACCURACY_LIKELIHOOD, reference
-assert reference["camb"] == raised["camb"], reference
+assert reference["camb"] == dict(raised["camb"], lAccuracyBoost=4.0), reference
+keys = ("integration_accuracy_ss",)
+anchor = _diagnostic_local_controls(
+    high=reference, local_keys=keys, factor=4.0, ultra=False,
+)
+finer = _diagnostic_local_controls(
+    high=reference, local_keys=keys, factor=8.0, ultra=True,
+)
+assert anchor["camb"]["lAccuracyBoost"] == 4.0
+assert finer["camb"] == dict(reference["camb"], lAccuracyBoost=5.0)
+assert finer["likelihood"][keys[0]] == 8.0
+assert keys[0] not in reference["likelihood"]
+
+with pytest.raises(ValueError, match="Reference CAMB lAccuracyBoost must be"):
+    _settings(u=u, info=info, like="survey", overrides={"camb": {"lAccuracyBoost": 3.0}})
+
+# A stricter MCMC grid also raises the postprocessing starting point.
+stricter = copy.deepcopy(info)
+stricter["theory"]["camb"]["extra_args"]["lAccuracyBoost"] = 2.0
+at_floor = _settings(
+    u=u, info=stricter, like="survey", overrides={}, native=(name, changes),
+)
+assert at_floor[name]["camb"]["lAccuracyBoost"] == 3.0
+assert at_floor[f"{name} + raised other controls"]["camb"]["lAccuracyBoost"] == 3.0
+assert at_floor["reference"]["camb"]["lAccuracyBoost"] == 4.0
+for invalid in (None, True, "1", float("nan"), float("inf"), 3.0):
+    with pytest.raises(ValueError, match="Ordinary CAMB lAccuracyBoost"):
+        post_angular_boost(mcmc_angular=invalid)
 
 # A control whose MCMC value already equals its reference value is not a
 # candidate; without a native table only the reference is built.
@@ -345,6 +380,81 @@ assert kind == "project_scan_best_accuracy_without_native_acceptance_retested_at
         check=False,
     )
     assert 0 == completed.returncode, completed.stdout + completed.stderr
+
+
+def test_native_cost_angular_score_provenance(tmp_path):
+    """Both consumers require score files measured on the requested angular grids."""
+    from shared_test_units.nmodels import nmodels_score_matches_angular_grid
+
+    scores = tmp_path / "broad.txt"
+    contents = (
+        "# ordinary setting theory camb extra_args lAccuracyBoost = 1.0\n"
+        "# pushed setting theory camb extra_args lAccuracyBoost = 4.0\n"
+        "0 0 0.04\n"
+    )
+    scores.write_text(contents)
+    assert nmodels_score_matches_angular_grid(
+        scores=scores,
+        ordinary_angular=1.0,
+        reference_angular=4.0,
+    )
+
+    for invalid in (
+        contents.replace("= 4.0", "= 1.0"),
+        contents.replace("= 4.0", "= unknown"),
+        "0 0 0.04\n",
+        contents + "# pushed setting theory camb extra_args lAccuracyBoost = 4.0\n",
+    ):
+        scores.write_text(invalid)
+        assert not nmodels_score_matches_angular_grid(
+            scores=scores,
+            ordinary_angular=1.0,
+            reference_angular=4.0,
+        )
+
+
+def test_native_cost_angular_table(tmp_path, capsys):
+    """A refined cost table identifies each saved angular setting it compares."""
+    from shared_test_units.readme_tables_w0wa_native import print_cost_diagnostic
+    from shared_test_units.terminal_output import cost_lines
+
+    path = tmp_path / "diagnostic.json"
+    post = "native L0(4,1,1)"
+    row = {
+        "delta_chi2": 0.03,
+        "delta_chi2_finer": 0.02,
+        "mean_wall_seconds": 2.0,
+        "mean_likelihood_seconds": 1.0,
+    }
+    path.write_text(json.dumps({
+        "native_scan_choice": {"case_name": post},
+        "reference_refinement": {
+            "local_factor": 4.0,
+            "finer_local_factor": 8.0,
+            "finer_camb": {"lAccuracyBoost": 5.0},
+        },
+        "results": {
+            "ordinary": dict(row, actual_controls={"lAccuracyBoost": 1.0}),
+            post: dict(row, actual_controls={"lAccuracyBoost": 2.0}),
+            f"{post} + camb.lAccuracyBoost=4": row,
+            "reference": dict(row, actual_controls={
+                "lAccuracyBoost": 4.0,
+                "integration_accuracy": 10,
+            }),
+        },
+    }))
+    print_cost_diagnostic(record=path)
+    output = capsys.readouterr().out
+    assert "×4 reference, `lAccuracyBoost=4`" in output
+    assert "×8 finer reference, `lAccuracyBoost=5`" in output
+    assert "MCMC settings, CAMB `lAccuracyBoost=1`" in output
+    assert "postprocessing integration setting, CAMB `lAccuracyBoost=2`" in output
+    assert "postprocessing integration setting + CAMB `lAccuracyBoost=4`" in output
+    stability = list(cost_lines(name="cost_refined", lines=[
+        "Reference local×4 stability Δχ²=0.003; finer local×8 check; "
+        "CAMB lAccuracyBoost 4→5",
+    ]))
+    assert "CAMB lAccuracyBoost 4→5" in stability[0]
 
 
 def test_paired_rank_assignment_and_target_only_measurement(tmp_path):

@@ -59,7 +59,7 @@ def nmodels_current_info(
     physical theory, IA model and MCMC accuracy: the ordinary prediction
     is the example exactly as its samplers run it. The pushed prediction
     adds the project's established likelihood accuracy settings and the
-    shared higher CAMB transfer resolution, keeping any numerical CAMB
+    shared higher CAMB transfer and angular resolution, keeping any numerical CAMB
     control the example already sets higher.
 
     Arguments:
@@ -74,7 +74,7 @@ def nmodels_current_info(
 
     from cobaya.input import update_info
     from cobaya.yaml import yaml_load_file
-    from .common import HIGH_ACCURACY_CAMB_EXTRA_ARGS
+    from .common import CAMB_ANGULAR_FINE, HIGH_ACCURACY_CAMB_EXTRA_ARGS
 
     project = Path(u.TESTS_DIR).parent
     case = u.EXAMPLES[example]
@@ -101,7 +101,43 @@ def nmodels_current_info(
                 arguments[key] = max(arguments[key], value)
             else:
                 arguments[key] = value
+        arguments["lAccuracyBoost"] = max(arguments["lAccuracyBoost"], CAMB_ANGULAR_FINE)
     return update_info(info), fiducial
+
+
+def nmodels_score_matches_angular_grid(
+    scores,  # saved broad N-models score file
+    ordinary_angular,  # CAMB angular resolution of the ordinary model
+    reference_angular,  # CAMB angular resolution of the fine reference
+):
+    """Check both CAMB angular settings before reusing saved N-models distances.
+
+    Arguments:
+      scores            = path of the broad N-models score table.
+      ordinary_angular  = requested CAMB lAccuracyBoost of the ordinary model.
+      reference_angular = requested CAMB lAccuracyBoost of the fine reference.
+
+    Returns:
+      True when the header records each expected angular setting once.
+    """
+    labels = {"ordinary": ordinary_angular, "pushed": reference_angular}
+    with open(scores) as stream:
+        header = stream.read().splitlines()
+    for role, angular in labels.items():
+        prefix = f"# {role} setting theory camb extra_args lAccuracyBoost = "
+        entries = []
+        for line in header:
+            if line.startswith(prefix):
+                entries.append(line.removeprefix(prefix))
+        if len(entries) != 1:
+            return False
+        try:
+            saved_angular = float(entries[0])
+        except ValueError:
+            return False
+        if saved_angular != angular:
+            return False
+    return True
 
 
 def tatt_current_info(
@@ -1686,12 +1722,18 @@ def nmodels_vectors(
                 params = transfer.Params
                 requested = info["theory"]["camb"]["extra_args"]
                 boost = params.Accuracy.AccuracyBoost
+                angular = params.Accuracy.lAccuracyBoost
                 spacing = params.Transfer.k_per_logint
                 assert boost == requested["AccuracyBoost"]
+                assert angular == requested["lAccuracyBoost"], (
+                    f"{example}: CAMB applied lAccuracyBoost={angular:g}; "
+                    f"requested {requested['lAccuracyBoost']:g}."
+                )
                 assert spacing == requested["k_per_logint"]
                 assert params.Transfer.kmax >= requested["kmax"]
                 print(
-                    f"  CAMB boost={boost:g}, k_per_logint={spacing}, "
+                    f"  CAMB boost={boost:g}, lAccuracyBoost={angular:g}, "
+                    f"k_per_logint={spacing}, "
                     f"requested/effective kmax={requested['kmax']:g}/"
                     f"{params.Transfer.kmax:g}",
                     flush=True,

@@ -664,6 +664,7 @@ LADDER = (("base", "ΛCDM setting"),
           ("zero_early_exit", "Non-Limber early exits off"),
           ("cap400", "Non-Limber $`\\ell_{\\max}`$"),
           ("camb2", "CAMB accuracy"),
+          ("mcmc_high", "Raised sampler setting"),
           ("high", "All raised"),
           ("finer", "Reference"))
 
@@ -680,6 +681,7 @@ SCAN_SETTING_ROWS = (
     ("`kmax_boltzmann`", "likelihood", "kmax_boltzmann", PROBES),
     ("`lmax`", "likelihood", "lmax", PROBES),
     ("CAMB `AccuracyBoost`", "camb", "AccuracyBoost", PROBES),
+    ("CAMB `lAccuracyBoost`", "camb", "lAccuracyBoost", PROBES),
     ("CAMB `k_per_logint`", "camb", "k_per_logint", PROBES),
     ("CAMB `kmax`", "camb", "kmax", PROBES),
     "**3×2pt only**",
@@ -721,6 +723,8 @@ def ladder_settings(
             settings[name] = field(result, "finer_setting", path)
         elif name in candidates:
             settings[name] = candidates[name]
+        elif name == "mcmc_high":
+            continue
         elif previous is None:
             raise KeyError(f"{path} candidate_settings has no {name!r} and no "
                            f"candidate before it")
@@ -765,7 +769,9 @@ def table_w0wa_scan_settings(records):
         settings[probe] = ladder_settings(result, paths[probe])
 
     # Step 2: one row per key, one cell per column
-    width = 1 + len(LADDER)
+    columns = [(name, title) for name, title in LADDER
+               if any(name in settings[probe] for probe in PROBES)]
+    width = 1 + len(columns)
     rows = []
     for entry in SCAN_SETTING_ROWS:
         if isinstance(entry, str):
@@ -773,9 +779,12 @@ def table_w0wa_scan_settings(records):
             continue
         label, block, key, probes = entry
         cells = [label]
-        for name, _ in LADDER:
+        for name, _ in columns:
             texts = []
             for probe in probes:
+                if name not in settings[probe]:
+                    texts.append("–")
+                    continue
                 setting = field(settings[probe][name], block,
                                 f"{paths[probe]} {name}")
                 value = field(setting, key, f"{paths[probe]} {name}.{block}")
@@ -788,14 +797,14 @@ def table_w0wa_scan_settings(records):
         rows.append(cells)
 
     header = ["Key"]
-    for _, title in LADDER:
+    for _, title in columns:
         header.append(title)
     align = ["left"] * width
     table = markdown_table(header=header, align=align, rows=rows)
     # markdown_table aligns left or right; the README centers the values
     # of this table, so the separator line is rewritten
     lines = table.split("\n")
-    lines[1] = "| --- |" + " :---: |" * len(LADDER)
+    lines[1] = "| --- |" + " :---: |" * len(columns)
     return "\n".join(lines)
 
 
@@ -850,7 +859,7 @@ def table_w0wa_selected(
 
         # Step 1: the selected candidate and its README name
         name = field(result, "selected", path)
-        if field(result, "base", path) == name:
+        if name == "base":
             setting = "the ΛCDM numerical setting"
         elif titles is None:
             setting = f"`{name}` of Table {candidate_table}"
@@ -981,7 +990,7 @@ def table_w0wa_controls(records):
         for probe in probes:
             block = ladders[probe][name]["camb"]
             values = []
-            for key in ("AccuracyBoost", "k_per_logint", "kmax"):
+            for key in ("AccuracyBoost", "lAccuracyBoost", "k_per_logint", "kmax"):
                 values.append(setting_text(field(block, key, name)))
             camb.append("<br>".join(values))
         cells.append(shared_probe_text(camb))
@@ -996,7 +1005,8 @@ def table_w0wa_controls(records):
         rows.append(cells)
     header = ["Setting", "Integration level (local ×)", "`accuracy`<br>`boost`",
               "`internal_`<br>`accuracyboost`", "`kmax_`<br>`boltzmann`", "`lmax`",
-              "CAMB<br>`AccuracyBoost`<br>`k_per_logint`<br>`kmax`", "Non-Limber cap",
+              "CAMB<br>`AccuracyBoost`<br>`lAccuracyBoost`<br>`k_per_logint`<br>`kmax`",
+              "Non-Limber cap",
               "Early exits gg/gs"]
     return markdown_table(header=header, align=["left"] + ["right"] * 8,
                           rows=rows)
@@ -2607,6 +2617,9 @@ def table_cost_search(records):
             label = f"PIS + `{raised}`"
         else:
             raise ValueError(f"{path}: results.{name} is no configuration of the search")
+        angular = entry.get("actual_controls", {}).get("lAccuracyBoost")
+        if angular is not None and name in ("ordinary", "reference", post_name, raised_name):
+            label += f", CAMB `lAccuracyBoost={angular:g}`"
         delta = native_field(data=entry, keys=("delta_chi2",), path=f"{path} results.{name}")
         delta_finer = native_field(data=entry, keys=("delta_chi2_finer",), path=f"{path} results.{name}")
         entry_wall = native_field(data=entry, keys=("mean_wall_seconds",), path=f"{path} results.{name}")
@@ -2760,11 +2773,10 @@ def table_nmodels_settings(
         whose shear value differs from the 3x2pt one shows both (the check
         itself runs only 3x2pt). The non-Limber rows show 3x2pt only.
       data_vector/figures/accuracy_diagnostic/diagnostic.json: the finer
-        reference. It is derived: the reference with the three integration
-        multipliers at reference_refinement.first_local_factor (the first
-        refinement of the cost search, whose own reference it is); every
-        other key the record reads back (results.reference.actual_controls)
-        must equal the reference.
+        independent angular and native refinement at the cost-search point.
+        Older records carry only the first native refinement. The measured
+        fine controls must match the N-models reference except for native
+        integration multipliers.
 
     Derived, not recorded: the values in parentheses, which the code uses
     after the global accuracyboost (effective_tolerance and
@@ -2791,11 +2803,24 @@ def table_nmodels_settings(
     reference = settings["pushed"]
     shear = example_settings(records=records, probe="shear", likelihoods=likelihoods)
 
-    # Step 1: the finer reference, from the cost search's first refinement
+    # The 75-point reference and the cost check use the same fine CAMB
+    # setting. Only the cost point has an independent ultra-fine evaluation.
     data, cost_path, _, _ = cost_record(records)
-    factor = native_field(data=data, keys=("reference_refinement", "first_local_factor"),
-                   path=cost_path)
+    refinement = data["reference_refinement"]
+    factor = refinement["first_local_factor"]
+    last_column = "Finer reference"
     finer = {"likelihood": dict(reference["likelihood"]), "camb": dict(reference["camb"])}
+    if "finer_camb" in refinement:
+        if not refinement["converged"] or not refinement["finer_camb"]:
+            raise ValueError(f"{cost_path} lacks a validated ultra-fine comparison")
+        last_column = "Ultra-fine reference (cost point)"
+        factor = refinement["finer_local_factor"]
+        finer["camb"].update(refinement["finer_camb"])
+        angular = finer["camb"]["lAccuracyBoost"]
+        applied = refinement.get("finer_readback")
+        if (angular <= reference["camb"]["lAccuracyBoost"]
+                or applied is not None and applied["lAccuracyBoost"] != angular):
+            raise ValueError(f"{cost_path} has inconsistent ultra-fine lAccuracyBoost")
     for key in NATIVE_KEYS[1:]:
         finer["likelihood"][key] = float(factor)
     readback = native_field(data=data, keys=("results", "reference", "actual_controls"),
@@ -2804,6 +2829,7 @@ def table_nmodels_settings(
     # It calls the input kmax requested_kmax to distinguish it from the
     # larger effective limit CAMB may use.
     checks = {"AccuracyBoost": ("camb", "AccuracyBoost"),
+              "lAccuracyBoost": ("camb", "lAccuracyBoost"),
               "k_per_logint": ("camb", "k_per_logint"),
               "requested_kmax": ("camb", "kmax")}
     for key in readback:
@@ -2841,6 +2867,7 @@ def table_nmodels_settings(
         ("`lmax` (CosmoLike)", ("likelihood", "lmax"), True),
         ("`kmax_boltzmann` (CosmoLike)", ("likelihood", "kmax_boltzmann"), True),
         ("`AccuracyBoost` (CAMB)", ("camb", "AccuracyBoost"), True),
+        ("`lAccuracyBoost` (CAMB)", ("camb", "lAccuracyBoost"), True),
         ("`k_per_logint` (CAMB)", ("camb", "k_per_logint"), True),
         ("`kmax` (CAMB)", ("camb", "kmax"), True),
     ]
@@ -2849,6 +2876,9 @@ def table_nmodels_settings(
                "shear": (shear, records(EXAMPLE_YAMLS["shear"]))}
     rows = []
     for label, key, shear_reads in layout:
+        if key == ("camb", "lAccuracyBoost") and "lAccuracyBoost" not in readback:
+            # Older cost reports did not measure the angular hierarchy.
+            continue
         if key is None:
             rows.append([label, "", "", ""])
             continue
@@ -2867,7 +2897,7 @@ def table_nmodels_settings(
         if shear_reads and cells["shear"] != cells["mcmc"]:
             mcmc_text = f"{cells['shear']} (shear); {cells['mcmc']} (3×2pt)"
         rows.append([label, mcmc_text, cells["reference"], cells["finer"]])
-    return markdown_table(header=["Setting", "MCMC value", "Reference", "Finer reference"],
+    return markdown_table(header=["Setting", "MCMC value", "Reference", last_column],
                           align=["left", "left", "left", "left"], rows=rows)
 
 
@@ -2918,6 +2948,7 @@ RAISED_ROWS = (
     ("`lmax` (cosmolike)", "likelihood", "lmax"),
     ("`kmax_boltzmann` (cosmolike)", "likelihood", "kmax_boltzmann"),
     ("`AccuracyBoost` (CAMB)", "camb", "AccuracyBoost"),
+    ("`lAccuracyBoost` (CAMB)", "camb", "lAccuracyBoost"),
     ("`k_per_logint` (CAMB)", "camb", "k_per_logint"),
     ("`kmax` (CAMB)", "camb", "kmax"),
 )
@@ -2940,6 +2971,9 @@ def table_raised_settings(
     settings, path = nmodels_settings(records, nmodels_record=nmodels_record)
     rows = []
     for label, block, key in RAISED_ROWS:
+        if key == "lAccuracyBoost" and (
+                settings["ordinary"][block].get(key) == settings["pushed"][block].get(key)):
+            continue
         cells = [label]
         for kind in ("ordinary", "pushed"):
             value = setting_value(setting=settings[kind], block=block, key=key,
@@ -2974,6 +3008,7 @@ EXTENDED_TABLE1_ROWS = (
     ("`fastpt_refinement`", "likelihood", "fastpt_refinement"),
     ("`kmax_boltzmann`", "likelihood", "kmax_boltzmann"),
     ("CAMB `AccuracyBoost`", "camb", "AccuracyBoost"),
+    ("CAMB `lAccuracyBoost`", "camb", "lAccuracyBoost"),
     ("CAMB `k_per_logint`", "camb", "k_per_logint"),
     ("CAMB `kmax`", "camb", "kmax"),
 )
@@ -3062,6 +3097,16 @@ def lcdm_post_setting(
             raise ValueError(f"{cost_path}: neither {post_name!r} nor {raised_name!r} "
                              "passes; Table 1 has no ΛCDM post setting")
     setting = {"likelihood": dict(mcmc["likelihood"]), "camb": dict(mcmc["camb"])}
+    # The baseline cost trial already includes the postprocessing angular
+    # step. Keep the value CAMB actually used, even for a native-only grid choice.
+    measured = data["results"][case].get("actual_controls", {})
+    if "lAccuracyBoost" in measured:
+        angular = measured["lAccuracyBoost"]
+        requested = native_field(data=data, keys=("case_overrides", case, "camb",
+                                                  "lAccuracyBoost"), path=cost_path)
+        if angular != requested or angular <= mcmc["camb"]["lAccuracyBoost"]:
+            raise ValueError(f"{cost_path} has inconsistent postprocessing lAccuracyBoost")
+        setting["camb"]["lAccuracyBoost"] = angular
     for index, key in enumerate(NATIVE_KEYS):
         setting["likelihood"][key] = post_native["setting"][index]
     unselected = []
@@ -3104,8 +3149,8 @@ def w0wa_post(
     Records: data_vector/w0wa_accuracy/<probe>/table1_postprocessing.txt
     (the likelihood keys that differ from the MCMC setting, the CAMB keys
     and the time ratios over the MCMC setting) and .../results.json (the
-    w0wa MCMC setting, candidate_settings.base, which must equal the MCMC
-    column in every Table 1 key).
+    ΛCDM MCMC setting used for the differences and timing ratio,
+    candidate_settings.base, which must equal the MCMC column in every key).
 
     Arguments:
       records = the record lookup.
@@ -3289,8 +3334,7 @@ def w0wa_scan_post(
     selected_row = scan_entries[field(scan, "post", scan_path)][1]
     mcmc_row, _ = mcmc_grid_row(scan=scan, path=scan_path)
     post_controls = field(scan, "post_controls", scan_path)["likelihood"]
-    candidate = field(results, "post", results_path)
-    candidate_settings = results["candidate_settings"][candidate]
+    candidate_settings = field(results, "post_controls", results_path)
     setting = {"likelihood": dict(mcmc["likelihood"]), "camb": dict(mcmc["camb"])}
     for _, block, key in rows:
         if block == "likelihood" and key != "kmax_boltzmann":
@@ -3470,6 +3514,9 @@ def cost_diagnostic_label(name):
     # top of the postprocessing integration setting; a name without " + "
     # raises it on top of the MCMC settings
     setting = name.split(" + ")[-1]
+    if setting.startswith("camb.lAccuracyBoost="):
+        angular = setting.split(".", 1)[1]
+        return f"postprocessing integration setting + CAMB `{angular}`"
     if setting.split("=")[0] in OTHER_SETTINGS:
         start = "postprocessing integration setting" if " + " in name else "MCMC settings"
         return f"{start} + `{setting.split('.', 1)[1]}`"
@@ -3483,7 +3530,8 @@ def print_cost_diagnostic(record):
       record = path of the diagnostic.json to read.
     """
     with open(record) as stream:
-        results = json.load(stream)["results"]
+        diagnostic = json.load(stream)
+    results = diagnostic["results"]
     # The two time columns divide by different reference times:
     #   - Full time: the mean wall time of one evaluation (CAMB + CosmoLike)
     #     over the reference's wall time;
@@ -3493,15 +3541,39 @@ def print_cost_diagnostic(record):
     # not the share of CAMB.
     wall = results["reference"]["mean_wall_seconds"]
     native = results["reference"]["mean_likelihood_seconds"]
-    print("| Configuration | Δχ² vs ×4 reference | Δχ² vs ×8 finer reference "
+    reference_header = "Δχ² vs ×4 reference"
+    finer_header = "Δχ² vs ×8 finer reference"
+    refinement = diagnostic.get("reference_refinement", {})
+    finer_camb = refinement.get("finer_camb")
+    if finer_camb is not None:
+        reference_angular = results["reference"]["actual_controls"]["lAccuracyBoost"]
+        finer_angular = finer_camb["lAccuracyBoost"]
+        reference_header = (
+            f"Δχ² vs ×{refinement['local_factor']:g} reference, "
+            f"`lAccuracyBoost={reference_angular:g}`"
+        )
+        finer_header = (
+            f"Δχ² vs ×{refinement['finer_local_factor']:g} finer reference, "
+            f"`lAccuracyBoost={finer_angular:g}`"
+        )
+    print(f"| Configuration | {reference_header} | {finer_header} "
           "| Full time | CosmoLike time |")
     print("| --- | ---: | ---: | ---: | ---: |")
     # the rows in the record's order: MCMC settings, the postprocessing
     # integration setting alone, the single raises, all raised, reference
+    post_name = (diagnostic.get("native_scan_choice") or {}).get("case_name")
     for name, entry in results.items():
         text = cost_diagnostic_label(name)
         if text is None:
             continue
+        if name in ("ordinary", post_name):
+            angular = entry.get("actual_controls", {}).get("lAccuracyBoost")
+            if angular is not None:
+                text += f", CAMB `lAccuracyBoost={angular:g}`"
+        if name == "reference" and finer_camb is not None:
+            level = entry["actual_controls"]["integration_accuracy"]
+            factor = refinement["local_factor"]
+            text = f"reference (all raised, level {level:g}, ×{factor:g})"
         # each time as a percentage of the same time of the reference
         print(f"| {text} | {entry['delta_chi2']:.3g} | {entry['delta_chi2_finer']:.3g} "
               f"| {100 * entry['mean_wall_seconds'] / wall:.0f}% "

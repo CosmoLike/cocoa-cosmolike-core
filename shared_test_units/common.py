@@ -87,6 +87,36 @@ TIMING_OMP_THREADS = str(min(5, _USABLE_CORES))
 # retain enough decimals to show changes below the bound.
 CHI2_TOLERANCE = 0.2
 
+# The full CAMB accuracy ladders refine the multipole sampling independently
+# of the global integration boost. Postprocessing starts at 2, and the
+# reference pair uses 4 and 5 to test convergence.
+CAMB_ANGULAR_POST = 2.0
+CAMB_ANGULAR_FINE = 4.0
+CAMB_ANGULAR_ULTRA = 5.0
+
+
+def post_angular_boost(
+    mcmc_angular,  # angular sampling multiplier from the ordinary CAMB configuration
+):
+    """Return a postprocessing angular step below the fine reference.
+
+    Arguments:
+      mcmc_angular = ordinary CAMB lAccuracyBoost, either 1 or 2.
+
+    Returns:
+      CAMB lAccuracyBoost 2 or 3, one step above ordinary sampling.
+
+    Raises:
+      ValueError if the ordinary multiplier is outside the supported ladder.
+    """
+    if type(mcmc_angular) not in (int, float) or mcmc_angular not in (1.0, 2.0):
+        raise ValueError(
+            f"Ordinary CAMB lAccuracyBoost is {mcmc_angular!r}; use 1 or 2 in the "
+            "accuracy ladder to keep postprocessing below the fine reference."
+        )
+    return CAMB_ANGULAR_POST + (mcmc_angular - 1.0)
+
+
 # Race tests: |chi2(10th of a row) - chi2(fresh model)|. The two
 # numbers come from the same code on the same inputs, so only float
 # noise is allowed; a state leak produces a much larger shift.

@@ -247,6 +247,7 @@ def _info():
         "likelihood": {"survey.combo": native},
         "theory": {"camb": {"extra_args": {
             "AccuracyBoost": 1.05,
+            "lAccuracyBoost": 1.0,
             "k_per_logint": 10,
             "kmax": 10,
         }}},
@@ -464,6 +465,112 @@ def test_settings_raise_only_active_integration_controls(
     assert trials["finer"]["native"]["pk_z_refinement"] >= 8
 
 
+@pytest.mark.parametrize("refined", [False, True])
+def test_angular_accuracy_is_measured_before_selection(refined):
+    """A broad improvement must come from a scored postprocessing trial."""
+    case = Case(1, "cosmic_shear", ".", refined_camb_reference=refined)
+    ladder = settings(info=_info(), case=case)
+    assert ladder["ordinary"]["camb"]["lAccuracyBoost"] == 1
+    assert ladder["post_ordinary"]["camb"]["lAccuracyBoost"] == 2
+    assert ladder["post_ordinary"]["native"] == ladder["ordinary"]["native"]
+
+    # Even a perfect broad-only result must not enter the MCMC timing budget.
+    scores = {}
+    times = {}
+    for name in ladder:
+        if name in ("reference", "finer"):
+            continue
+        scores[name] = [0.15] * COUNT + [1.] * COUNT
+        if not name.startswith("post_"):
+            times[name] = [[1., 1.]] * 10
+    scores["post_ordinary"] = [0.] * (2 * COUNT)
+    assert select(scores, times) == ("ordinary", "ordinary", "post_ordinary")
+
+    # A stricter MCMC choice must carry through to the broad comparison.
+    scores["denser_camb"] = [0.] * (2 * COUNT)
+    scores["post_denser_camb"] = [0.] * (2 * COUNT)
+    assert select(scores, times) == ("ordinary", "denser_camb", "post_denser_camb")
+    assert ladder["post_denser_camb"]["camb"]["lAccuracyBoost"] == 3
+    scores["post_denser_camb"][0] = 0.2
+    with pytest.raises(ValueError, match="postprocessing"):
+        select(scores, times)
+
+
+def test_reference_solver_has_independent_angular_and_transfer_costs():
+    """Vary the multipole limit independently of the coupled solver tolerances."""
+    case = Case(1, "cosmic_shear", ".", refined_camb_reference=True)
+    ladder = settings(info=_info(), case=case)
+    saved = {"settings": ladder, "postprocessing": "post_ordinary"}
+    costs = build_trials(saved=saved, case=case)
+    solver = costs["postprocessing + camb.reference_solver"]["camb"]
+    angular = costs["postprocessing + camb.lAccuracyBoost"]["camb"]
+    assert angular == dict(ladder["post_ordinary"]["camb"], lAccuracyBoost=4)
+    assert solver["lAccuracyBoost"] == 2
+    assert solver["AccuracyBoost"] == 4
+    assert solver["Accuracy.IntTolBoost"] == solver["Accuracy.neutrino_q_boost"] == 0.75
+    assert solver["DoLateRadTruncation"] is False
+    assert solver["k_per_logint"] == solver["kmax"] == 10
+
+    for name, level, density in (("reference", 4, 50), ("finer", 5, 70)):
+        camb = ladder[name]["camb"]
+        assert camb["AccuracyBoost"] == camb["lAccuracyBoost"] == level
+        assert camb["k_per_logint"] == camb["kmax"] == density
+        assert camb["Accuracy.neutrino_q_boost"] * level == 3
+        assert camb["Accuracy.IntTolBoost"] * level == 3
+        for key in camb:
+            wrong = deepcopy(saved)
+            wrong["settings"][name]["camb"][key] = np.nan
+            with pytest.raises(ValueError, match="CAMB"):
+                build_trials(saved=wrong, case=case)
+
+
+def test_reference_controls_never_reach_the_mcmc_yaml(tmp_path):
+    """Reject a reference label or a copied reference disguised as an ordinary row."""
+    case = Case(1, "cosmic_shear", ".", refined_camb_reference=True)
+    folder = tmp_path / "tests/data_vector/survey_accuracy/shear"
+    folder.mkdir(parents=True)
+    ladder = settings(info=_info(), case=case)
+    ladder["wrong"] = ladder["reference"]
+    for key in ("reference", "finer", "post_ordinary", "wrong"):
+        record = {"label": "shear", "selected": key, "settings": ladder}
+        (folder / "results.json").write_text(json.dumps(record))
+        with pytest.raises(ValueError, match="MCMC"):
+            survey_accuracy.selection(tmp_path, "shear")
+
+
+def test_masked_pair_inherits_parent_even_if_another_post_trial_fails():
+    """A faster 2×2pt candidate cannot veto the selected 3×2pt comparison."""
+    ladder = settings(info=_info(), case=Case(2, "combo_2x2pt", "3x2pt"))
+    parent = {"selected": "ordinary", "postprocessing": "post_ordinary",
+              "settings": deepcopy(ladder)}
+    scores = {
+        "ordinary": [0.15] * (2 * COUNT), "post_ordinary": [0.01] * (2 * COUNT),
+        "denser_camb": [0.] * (2 * COUNT), "post_denser_camb": [0.2] * (2 * COUNT),
+    }
+    choices = survey_accuracy._subset_choices(label="2x2pt", ladder=ladder,
+                                               scores=scores, parent=parent)
+    assert choices == ("ordinary", "ordinary", "post_ordinary")
+    parent["settings"]["post_ordinary"]["camb"]["lAccuracyBoost"] = 3
+    with pytest.raises(ValueError, match="CAMB controls"):
+        survey_accuracy._subset_choices(label="2x2pt", ladder=ladder,
+                                         scores=scores, parent=parent)
+
+
+def test_combined_setting_requires_same_mcmc_and_broad_choices(tmp_path):
+    """New paired times can change the selection even at identical input points."""
+    ladder = settings(info=_info(), case=Case(1, "cosmic_shear", "."))
+    result = {"inputs": "same", "survey": "same", "selected": "ordinary",
+              "postprocessing": "post_ordinary", "settings": ladder, "scores": {}}
+    combined = {"inputs": "same", "settings": ladder["post_ordinary"], "scores": [],
+                "selection": survey_joint._post_source(result=result)}
+    path = tmp_path / "combined_postprocessing.json"
+    path.write_text(json.dumps(combined))
+    survey_joint.include_post(folder=tmp_path, result=deepcopy(result))
+    result["selected"] = "denser_camb"
+    with pytest.raises(ValueError, match="current choices"):
+        survey_joint.include_post(folder=tmp_path, result=result)
+
+
 def test_settings_apply_saved_grid_floor_without_mutating_input():
     """Check that measured grid minima enter the ladder without side effects.
 
@@ -498,10 +605,9 @@ def test_select_uses_first_focused_pass_and_last_affordable_gain():
     (Delta chi^2 < 0.2), so "local" is the first focused pass and becomes
     the base. "denser" gains at least 0.1 in median score for about 5%
     added cost, within the 10% budget, so it becomes the selected MCMC
-    setting. "reference" would gain more but adds about 20% CAMB time, so
-    it cannot be selected; it still becomes the postprocessing setting,
-    because it is the first eligible candidate with every broad score
-    below 0.2 ("denser" sits exactly at 0.2 on the broad points).
+    setting. "dense_grid" would gain more but adds 20% CAMB time. Its
+    angular refinement is the first postprocessing trial that passes
+    at every broad point.
     """
     scores = {
         # The first 25 entries are focused; the final 25 are broad.
@@ -509,17 +615,19 @@ def test_select_uses_first_focused_pass_and_last_affordable_gain():
         "ordinary": [0.20] * 25 + [0.4] * 25,
         "local": [0.16] * 25 + [0.4] * 25,
         "denser": [0.04] * 25 + [0.2] * 25,
-        "reference": [0.02] * 25 + [0.1] * 25,
+        "dense_grid": [0.02] * 25 + [0.1] * 25,
+        "post_denser": [0.03] * 25 + [0.2] * 25,
+        "post_dense_grid": [0.01] * 25 + [0.05] * 25,
     }
     times = {
-        # Each pair is [native seconds, CAMB seconds]. The reference costs
+        # Each pair is [native seconds, CAMB seconds]. The denser grid costs
         # too much CAMB time even though its native time remains affordable.
         "ordinary": [[0.9, 0.9]] * 10,
         "local": [[1.0, 1.0]] * 10,
         "denser": [[1.05, 1.05]] * 10,
-        "reference": [[1.09, 1.2]] * 10,
+        "dense_grid": [[1.09, 1.2]] * 10,
     }
-    assert select(scores=scores, times=times) == ("local", "denser", "reference")
+    assert select(scores=scores, times=times) == ("local", "denser", "post_dense_grid")
 
 
 def test_select_rejects_exact_focused_limit_and_all_failing_candidates():
@@ -560,13 +668,14 @@ def test_select_compares_paired_native_and_camb_costs_to_same_base():
         "base": [0.17] * 50,
         "camb_slow": [0.03] * 50,
         "both_fast": [0.02] * 50,
+        "post_both_fast": [0.01] * 50,
     }
     times = {
         "base": base_times,
         "camb_slow": camb_slow,
         "both_fast": both_fast,
     }
-    assert select(scores=scores, times=times) == ("base", "both_fast", "both_fast")
+    assert select(scores=scores, times=times) == ("base", "both_fast", "post_both_fast")
 
 
 def test_baseline_and_grid_choice_read_matching_run_records(tmp_path):
@@ -585,19 +694,28 @@ def test_baseline_and_grid_choice_read_matching_run_records(tmp_path):
     Arguments:
       tmp_path = temporary directory for the synthetic run records.
     """
-    baseline = tmp_path / "lcdm" / "results.json"
+    out = tmp_path / "tests/data_vector/survey_accuracy"
+    baseline = out / "lcdm" / "results.json"
     # The varying-dark-energy run inherits a floor from its matching LCDM
     # run, while the 2x2pt probe borrows the containing 3x2pt grid scan.
-    baseline.parent.mkdir()
-    baseline.write_text(json.dumps({
-        "selected": "denser",
-        "settings": {"ordinary": {"native": {"accuracyboost": 1}},
-                     "denser": {"native": {"accuracyboost": 2}}},
-    }))
+    baseline.parent.mkdir(parents=True)
+    chosen = {"native": {"accuracyboost": 2},
+              "camb": _info()["theory"]["camb"]["extra_args"]}
+    points = {"focused": list(range(COUNT)), "broad": list(range(COUNT, 2 * COUNT))}
+    (baseline.parent / "points.json").write_text(json.dumps(points))
+    ladder = {"ordinary": {"native": {"accuracyboost": 1}}, "denser": chosen}
+    inputs = digest(["lcdm", ladder, points["focused"] + points["broad"], 5])
+    record = {"label": "lcdm", "survey": "survey", "threads": 5, "inputs": inputs,
+              "selected": "denser", "settings": ladder, "scores": {"denser": [0.] * 50}}
+    baseline.write_text(json.dumps(record))
+    times = {"inputs": inputs, "survey": "survey", "times": {"denser": [[1., 1.]] * 10}}
+    survey_accuracy.save(path=tmp_path / "paired_times/lcdm.json", value=times)
     case = Case(example=1, probe="combo_2x2pt", reference="reference", lcdm="lcdm")
-    assert baseline_for_case(case=case, out=tmp_path) == {
-        "native": {"accuracyboost": 2},
-    }
+    assert baseline_for_case(case=case, out=out) == chosen
+    chosen["camb"]["lAccuracyBoost"] = 2.
+    baseline.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="paired MCMC"):
+        baseline_for_case(case=case, out=out)
     assert baseline_for_case(case=Case(1, "combo_2x2pt", "reference"),
                              out=tmp_path) is None
     grid = tmp_path / "combo_3x2pt" / "grid_selection.json"
@@ -1981,7 +2099,7 @@ class TestSurveyRefinement(unittest.TestCase):
             "fastpt_refinement": 1,
         }
         selected = {"native": native, "camb": {
-            "AccuracyBoost": 1, "kmax": 10, "k_per_logint": 10,
+            "AccuracyBoost": 1, "lAccuracyBoost": 1, "kmax": 10, "k_per_logint": 10,
         }}
         reference = dict(native)
         reference.update(accuracyboost=2.0, kmax_boltzmann=40.0,
@@ -2864,6 +2982,7 @@ def _model():
             "camb": {
                 "extra_args": {
                     "AccuracyBoost": 1.05,
+                    "lAccuracyBoost": 1.,
                     "k_per_logint": 10,
                     "kmax": 10.0,
                 },
@@ -3850,8 +3969,8 @@ def _joint_score_fixture():
       (saved record, settings by role, recorded broad scores by role).
     """
     # With unit precision, the score of a scalar prediction is its squared difference.
-    selected = {"native": {"level": 1}, "camb": {"AccuracyBoost": 1}}
-    post = {"native": {"level": 2}, "camb": {"AccuracyBoost": 2}}
+    selected = {"native": {"level": 1}, "camb": {"AccuracyBoost": 1, "lAccuracyBoost": 1}}
+    post = {"native": {"level": 2}, "camb": {"AccuracyBoost": 2, "lAccuracyBoost": 3}}
     points = {
         "focused": [{"row": -1 - i} for i in range(COUNT)],
         "broad": [{"row": i} for i in range(COUNT)],
@@ -3866,6 +3985,7 @@ def _joint_score_fixture():
         "result": {
             "survey": "survey-id",
             "inputs": "score-id",
+            "settings": {"ordinary": selected, "post": post},
             "selected": "ordinary",
             "postprocessing": "post",
             "scores": scores,
@@ -3937,6 +4057,8 @@ def test_paired_rows_use_separate_warmup_and_saved_finer_vectors():
     })
     assert "6x2pt" in text
     assert "CosmoLike" in text and "CAMB" in text
+    assert "lAccuracyBoost" in text
+    assert 3 == summary["postprocessing"]["lAccuracyBoost"]
 
 
 def test_recomputed_score_mismatch_blocks_table():

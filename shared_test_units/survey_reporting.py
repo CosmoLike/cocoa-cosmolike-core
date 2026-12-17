@@ -1025,6 +1025,7 @@ def build_trials(
     case,  # probe combination
 ):
     """Raise one active control at a time from the saved postprocessing base."""
+    from .survey_driver import CAMB_KEYS, REFERENCE_SOLVER, reference_camb
 
     # Start from the saved postprocessing choice and require its reference pair.
     ladder = saved["settings"]
@@ -1038,11 +1039,35 @@ def build_trials(
     if ladder["ordinary"] != base:
         trials = {"ordinary": deepcopy(ladder["ordinary"]), **trials}
 
+    # A global solver boost changes the integration and neutrino momentum
+    # tolerances. Keep their compensating factors in the same cost trial.
+    # Angular resolution and k sampling still get independent measurements.
+    coupled = ()
+    if case.refined_camb_reference:
+        coupled = REFERENCE_SOLVER
+        for name, trial in ladder.items():
+            camb = trial["camb"]
+            if name in ("reference", "finer"):
+                required = reference_camb(case=case, finer=name == "finer")
+                if camb != required or camb["DoLateRadTruncation"] is not False:
+                    raise ValueError(f"Cost CAMB controls differ for {name}. Repeat scoring.")
+            elif set(camb) != set(CAMB_KEYS):
+                raise ValueError(f"Cost CAMB controls differ for candidate {name}")
+        solver = deepcopy(base)
+        for key in coupled:
+            solver["camb"][key] = reference["camb"][key]
+        trials["postprocessing + camb.reference_solver"] = solver
+
     # Raise one remaining native or CAMB control at a time for diagnosis.
     for group in ("native", "camb"):
-        if set(reference[group]) != set(base[group]):
+        expected = set(base[group])
+        if group == "camb":
+            expected.update(coupled)
+        if set(reference[group]) != expected:
             raise ValueError(f"Cost controls differ between {group} base and reference")
         for key, value in reference[group].items():
+            if group == "camb" and key in coupled:
+                continue
             if not _active_key(group=group, key=key, case=case):
                 continue
             current = base[group][key]
@@ -1122,7 +1147,7 @@ def _weight(
 ):
     """Estimate model load from active blocks and numerical reference level."""
     level = 1
-    if name == "reference":
+    if name in ("reference", "postprocessing + camb.reference_solver"):
         level = 7
     if name == "finer":
         level = 14
@@ -1544,6 +1569,7 @@ def _summaries(
         ])
         summary[role] = {
             "setting": result[role],
+            "lAccuracyBoost": result["settings"][result[role]]["camb"]["lAccuracyBoost"],
             "focused_median_delta_chi2": float(np.median(focused)),
             "focused_max_delta_chi2": float(np.max(focused)),
             "broad_median_delta_chi2": float(np.median(broad_scores)),
@@ -1822,9 +1848,9 @@ def _markdown(
         "the saved finer vector and the full masked inverse covariance. "
         "Times are seconds per model on this run's machine and are descriptive.",
         "",
-        "| Probe | Setting | Focused Δχ² median / max | Broad Δχ² median / max "
+        "| Probe | Setting | CAMB lAccuracyBoost | Focused Δχ² median / max | Broad Δχ² median / max "
         "| CosmoLike s | CAMB s | Total s |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
 
     # Show both settings for each probe before comparing their paired gain.
@@ -1833,6 +1859,7 @@ def _markdown(
             row = item["summary"][role]
             lines.append(
                 f"| {label} | {role}: {row['setting']} | "
+                f"{row['lAccuracyBoost']:g} | "
                 f"{row['focused_median_delta_chi2']:.3g} / "
                 f"{row['focused_max_delta_chi2']:.3g} | "
                 f"{row['broad_median_delta_chi2']:.3g} / "

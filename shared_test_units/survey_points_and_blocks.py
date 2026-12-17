@@ -41,6 +41,7 @@ from cobaya.prior import Prior
 from cobaya.yaml import yaml_dump, yaml_load_file
 
 from .common import (
+    CAMB_ANGULAR_FINE,
     FOCUSED_INNER,
     FOCUSED_SHELL,
     draw_focused_rows,
@@ -2405,6 +2406,7 @@ def confirm_post(
             raise ValueError(f"{label} combined postprocessing fails the focused check")
         accuracy.save(folder / "combined_postprocessing.json", {
             "inputs": result["inputs"], "settings": combined, "scores": scores,
+            "selection": _post_source(result=result),
             **diagnostics,
         })
         print(f"      {label} combined postprocessing    largest focused Δχ² "
@@ -2412,6 +2414,17 @@ def confirm_post(
         for index, score in enumerate(scores[COUNT:], 1):
             if score >= LIMIT:
                 print(f"      Warning   {label} broad point {index} has Δχ² = {score:.3g}")
+
+
+def _post_source(result):
+    """Identify the scored choices, which can change when the same trials are retimed."""
+    from .survey_driver import digest
+
+    choices = [result["survey"]]
+    for role in ("selected", "postprocessing"):
+        name = result[role]
+        choices.append([name, result["settings"][name]])
+    return digest(choices)
 
 
 def include_post(
@@ -2422,8 +2435,11 @@ def include_post(
     path = folder / "combined_postprocessing.json"
     if path.is_file():
         final = json.loads(path.read_text())
-        if final["inputs"] != result["inputs"]:
-            raise ValueError(f"{path} belongs to another accuracy run")
+        floor = result["settings"][result["postprocessing"]]["camb"]["lAccuracyBoost"]
+        level = final["settings"]["camb"]["lAccuracyBoost"]
+        if (final["inputs"] != result["inputs"] or final.get("selection") != _post_source(result)
+                or not floor <= level < CAMB_ANGULAR_FINE):
+            raise ValueError(f"{path} differs from the current choices. Repeat native-post.")
         result["settings"]["combined"] = final["settings"]
         result["scores"]["combined"] = final["scores"]
         result["postprocessing"] = "combined"

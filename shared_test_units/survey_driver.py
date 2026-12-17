@@ -50,6 +50,10 @@ from . import (
     survey_points_and_blocks,
 )
 from .common import (
+    CAMB_ANGULAR_POST,
+    CAMB_ANGULAR_FINE,
+    CAMB_ANGULAR_ULTRA,
+    post_angular_boost,
     make_model,
     FOCUSED_INNER,
     FOCUSED_SHELL,
@@ -95,7 +99,11 @@ BLOCKS = {
     "combo_6x2pt_N": (*OPTICAL, "cg", "N", "cc", "cs"),
     "combo_6x2ptN": ("gg", "cg", "N", "cc", "cs"),
 }
-CAMB_KEYS = ("AccuracyBoost", "k_per_logint", "kmax")
+CAMB_KEYS = ("AccuracyBoost", "lAccuracyBoost", "k_per_logint", "kmax")
+REFERENCE_SOLVER = (
+    "AccuracyBoost", "Accuracy.IntTolBoost", "Accuracy.neutrino_q_boost",
+    "DoLateRadTruncation",
+)
 GRID_KEYS = (
     "pk_z_refinement", "pk_k_refinement", "lensing_efficiency_refinement",
     "fastpt_refinement",
@@ -114,6 +122,7 @@ class Case:
     lcdm: str | None = None
     tatt: bool = False
     extend_shear_quadrature: bool = False
+    refined_camb_reference: bool = False
 
     @property
     def active(self):
@@ -254,6 +263,46 @@ def controls(info):
     return {"native": native, "camb": {key: camb[key] for key in CAMB_KEYS}}
 
 
+def reference_camb(case, finer):
+    """Return the CAMB controls for this case's fine or ultra-fine prediction.
+
+    lAccuracyBoost sets the angular hierarchy independently of the transfer
+    grid. In the optional high-accuracy solver, CAMB multiplies each of the
+    two tolerance factors by the global boost. Hold those products at three
+    so changing the boost does not switch neutrino quadrature rules.
+    """
+    density = 70 if finer else 50
+    camb = {
+        "AccuracyBoost": 3 if finer else 2,
+        "lAccuracyBoost": CAMB_ANGULAR_ULTRA if finer else CAMB_ANGULAR_FINE,
+        "k_per_logint": density,
+        "kmax": density,
+    }
+    if case.refined_camb_reference:
+        boost = 5 if finer else 4
+        camb["AccuracyBoost"] = boost
+        camb["Accuracy.IntTolBoost"] = 3.0 / boost
+        camb["Accuracy.neutrino_q_boost"] = 3.0 / boost
+        camb["DoLateRadTruncation"] = False
+    return camb
+
+
+def _post_trials(trials):
+    """Pair each MCMC trial with a new calculation at higher angular accuracy.
+
+    Each copy keeps the same native and transfer settings. An MCMC gain
+    that already raised the angular level from one to two therefore gets
+    a postprocessing comparison at three. Both fit below the references.
+    """
+    post = {}
+    for name, trial in trials.items():
+        candidate = deepcopy(trial)
+        camb = candidate["camb"]
+        camb["lAccuracyBoost"] = post_angular_boost(mcmc_angular=camb["lAccuracyBoost"])
+        post["post_" + name] = candidate
+    return post
+
+
 def settings(
     info,  # resolved input
     case,  # active probe blocks
@@ -321,11 +370,15 @@ def settings(
     if current != list(trials.values())[-1]:
         trials["denser_grids"] = deepcopy(current)
 
-    # The independent CAMB trial tests denser transfer sampling.
-    camb.update(AccuracyBoost=2, k_per_logint=50, kmax=50)
+    # Test a denser CAMB calculation within the MCMC cost budget. Its
+    # postprocessing counterpart is scored separately at the same points.
+    camb.update(AccuracyBoost=2, lAccuracyBoost=CAMB_ANGULAR_POST,
+                k_per_logint=50, kmax=50)
     trials["denser_camb"] = deepcopy(current)
+    trials.update(_post_trials(trials=trials))
 
     # The reference increases native accuracy and all active grid controls.
+    camb.update(reference_camb(case=case, finer=False))
     native.update(accuracyboost=max(3, native["accuracyboost"]),
                   internal_accuracyboost=max(2, native["internal_accuracyboost"]),
                   integration_accuracy=max(10, native["integration_accuracy"]),
@@ -355,7 +408,7 @@ def settings(
         native[key] = max(native[key], 8)
     for key in local_keys:
         native[key] = max(4.0, native[key])
-    camb.update(AccuracyBoost=3, k_per_logint=70, kmax=70)
+    camb.update(reference_camb(case=case, finer=True))
     trials["finer"] = current
     return trials
 
@@ -698,6 +751,40 @@ def physical_inputs(
     return digest([physical, _code_digest(project)])
 
 
+def _check_camb(params, like, camb, name):
+    """Check the live CAMB calculation after warming up the survey model.
+
+    params is CAMB's actual parameter object. Compare it with the trial
+    controls and the survey likelihood's requested redshift grid. A
+    mismatched solver or transfer table invalidates the comparison.
+    """
+    accuracy = params.Accuracy
+    transfer = params.Transfer
+    if (accuracy.AccuracyBoost != camb["AccuracyBoost"]
+            or accuracy.lAccuracyBoost != camb["lAccuracyBoost"]
+            or transfer.k_per_logint != camb["k_per_logint"]
+            or not transfer.kmax >= camb["kmax"]
+            or not np.isclose(params.N_eff, 3.046, atol=1.e-12, rtol=0.)
+            or params.NonLinearModel.halofit_version != "mead2020"):
+        raise ValueError(f"CAMB did not adopt the requested controls for {name}: {camb}")
+    if "Accuracy.IntTolBoost" not in camb:
+        return
+
+    # CAMB stores the transfer redshifts in decreasing order. The global
+    # boost and the likelihood can each increase the requested k range.
+    expected = max(5 * accuracy.AccuracyBoost, camb["kmax"],
+                   like.kmax_boltzmann * like.accuracyboost)
+    count = transfer.PK_num_redshifts
+    redshifts = np.asarray(transfer.PK_redshifts)[:count][::-1]
+    if (accuracy.IntTolBoost != camb["Accuracy.IntTolBoost"]
+            or accuracy.neutrino_q_boost != camb["Accuracy.neutrino_q_boost"]
+            or params.DoLateRadTruncation != camb["DoLateRadTruncation"]
+            or transfer.kmax != expected or count != 210
+            or not np.array_equal(redshifts, like.z_interp_2D_camb)):
+        raise ValueError(f"CAMB solver or transfer grid differs for {name}: "
+                         f"expected {camb}, 210 redshifts and kmax={expected}")
+
+
 def evaluate(
     project,  # survey folder
     case,  # probe combination
@@ -741,16 +828,7 @@ def evaluate(
             raise ValueError(f"{name} has a nonfinite warm-up posterior")
         _check_native_threads(ci=ci, expected=threads)
         _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
-        params = transfer.Params
-        camb = setting["camb"]
-        # Readback means asking CAMB which values it actually used after
-        # initialization. Some settings affect the effective k range.
-        if (params.Accuracy.AccuracyBoost != camb["AccuracyBoost"]
-                or params.Transfer.k_per_logint != camb["k_per_logint"]
-                or params.Transfer.kmax < camb["kmax"]
-                or abs(params.N_eff - 3.046) > 1.e-12
-                or params.NonLinearModel.halofit_version != "mead2020"):
-            raise ValueError(f"CAMB readback differs for {name}")
+        _check_camb(params=transfer.Params, like=like, camb=setting["camb"], name=name)
         # Freeze the survey metric after warm-up; later trials must use identical rows.
         mask = np.asarray(read_mask()).reshape(-1).copy()
         precision = np.array(read_precision(), dtype=np.float64)
@@ -919,8 +997,8 @@ def projection_distances(
 
 
 def select(
-    scores,  # candidates in increasing accuracy order, focused rows first
-    times,  # paired native and CAMB costs in original point order
+    scores,  # MCMC candidates and matching post_ trials, focused rows first
+    times,  # paired native and CAMB costs for MCMC candidates only
 ):
     """Apply the focused requirement before considering broad-prior performance."""
 
@@ -929,7 +1007,7 @@ def select(
     for name, values in scores.items():
         if len(values) != 2 * COUNT or not np.all(np.isfinite(values)):
             raise ValueError(f"Missing or invalid scores for {name}")
-        if max(values[:COUNT]) < LIMIT:
+        if not name.startswith("post_") and max(values[:COUNT]) < LIMIT:
             passing.append(name)
     if not passing:
         raise ValueError("No setting passes all 25 focused points")
@@ -946,9 +1024,17 @@ def select(
         if max(gain) >= 0.1 and np.all((extra < 0.1 * base_time) | (extra < 0.01)):
             selected = name
 
-    # Postprocessing considers candidates at least as strict as the MCMC choice.
-    eligible = list(passing)
-    eligible = eligible[eligible.index(selected):]
+    # Test every postprocessing copy from the selected MCMC rung upwards.
+    # A copy can pass even when the lower angular level failed. Each must
+    # pass all focused points before its broad-prior scores can count.
+    candidates = [name for name in scores if not name.startswith("post_")]
+    eligible = []
+    for name in candidates[candidates.index(selected):]:
+        post = "post_" + name
+        if max(scores[post][:COUNT]) < LIMIT:
+            eligible.append(post)
+    if not eligible:
+        raise ValueError("No postprocessing setting passes all 25 focused points")
     post = min(eligible, key=lambda name: np.median(scores[name][COUNT:]))
     for name in eligible:
         if max(scores[name][COUNT:]) < LIMIT:
@@ -995,6 +1081,7 @@ def distribute(
         "reference": 7,
         "native_reference": 7,
         "denser_camb": 3,
+        "post_denser_camb": 4,
     }
     owners = plan_rows(
         counts=[n] * len(trials),
@@ -1090,8 +1177,7 @@ def baseline_for_case(
     """
     if not case.lcdm:
         return None
-    result = json.loads((out / case.lcdm / "results.json").read_text())
-    return result["settings"][result["selected"]]
+    return _read_selection(path=out / case.lcdm / "results.json", label=case.lcdm)
 
 
 def check_preflight(
@@ -1115,7 +1201,8 @@ def check_preflight(
         draws = json.loads((out / label / "points.json").read_text())
         for name, setting in ladder.items():
             jobs.append((label, case, info, name, setting, draws["focused"][:2]))
-            weights.append({"finer": 14, "reference": 7, "denser_camb": 3}.get(name, 1))
+            weights.append({"finer": 14, "reference": 7, "denser_camb": 3,
+                            "post_denser_camb": 4}.get(name, 1))
 
     # Assign checks across ranks before any model is initialized.
     plan = plan_rows(counts=[1] * len(jobs), size=size, weights=weights)
@@ -1786,6 +1873,32 @@ def distribute_with_references(
     return rows, identity, precision, checksum
 
 
+def _subset_choices(label, ladder, scores, parent):
+    """Test both 3×2pt choices on their 2×2pt subset, without reselecting.
+
+    The subset has no shear-shear rows. All other controls must match
+    the parent. Keep the first focused pass for the cost comparison.
+    """
+    selected = parent["selected"]
+    post = parent["postprocessing"]
+    if (selected.startswith("post_") or not post.startswith("post_")
+            or selected not in scores or post not in scores):
+        raise ValueError(f"{label} cannot reproduce the shared 3×2pt choices")
+    for stage in (selected, post):
+        shared = parent["settings"][stage]
+        if shared["camb"] != ladder[stage]["camb"]:
+            raise ValueError(f"{label} differs from 3×2pt in {stage} CAMB controls")
+        for key, value in ladder[stage]["native"].items():
+            if key != "integration_accuracy_ss" and shared["native"].get(key) != value:
+                raise ValueError(f"{label} differs from 3×2pt in {key}")
+        if max(scores[stage][:COUNT]) >= LIMIT:
+            raise ValueError(f"{label} fails with the shared 3×2pt setting {stage}")
+    for name, values in scores.items():
+        if not name.startswith("post_") and max(values[:COUNT]) < LIMIT:
+            return name, selected, post
+    raise ValueError(f"{label} has no passing MCMC baseline")
+
+
 def run_case(
     comm,  # MPI communicator or None
     project,  # project folder
@@ -1877,37 +1990,34 @@ def run_case(
     eligible = dict(scores)
     if "local_grids" in ladder and not case.lcdm:
         del eligible["ordinary"]
-    base, selected, post = select(scores=eligible, times=measurement["times"])
+        del eligible["post_ordinary"]
     if case.probe == "combo_2x2pt":
         # This is a masked diagnostic of the 3x2pt choice. An independent
         # timing fluctuation must never choose controls for this subset.
         parent = label.replace("2x2pt", "3x2pt")
         shared = json.loads((out / parent / "results.json").read_text())
-        selected = shared["selected"]
-        post = shared["postprocessing"]
-        if post == "reference":
-            scores[post] = stability
-        for stage in (selected, post):
-            shared_trial = shared["settings"][stage]
-            for key, value in ladder[stage]["native"].items():
-                if key == "integration_accuracy_ss":
-                    continue
-                if shared_trial["native"].get(key) != value:
-                    raise ValueError(f"{label} differs from {parent} in {key}")
-        if max(scores[selected][:COUNT]) >= LIMIT:
-            raise ValueError(f"{label} fails with the shared {parent} setting {selected}")
+        base, selected, post = _subset_choices(
+            label=label, ladder=ladder, scores=eligible, parent=shared,
+        )
+    else:
+        base, selected, post = select(scores=eligible, times=measurement["times"])
     result = {
         "label": label, "survey": identity, "settings": ladder, "base": base,
         "selected": selected, "postprocessing": post, "scores": scores,
         "reference_to_finer": stability, "inputs": fingerprint,
+        "threads": int(os.environ["OMP_NUM_THREADS"]),
         "reference_source": comparison.source,
         "reference_sha256": reference_checksum,
     }
     save(folder / "results.json", result)
     print("      Largest Δχ² against the finer prediction")
-    print("      Setting                  Focused    Broad")
+    print("      Setting                    lAccuracyBoost    Focused    Broad")
     for name, values in scores.items():
-        print(f"      {name:<23} {max(values[:COUNT]):8.3g} {max(values[COUNT:]):8.3g}")
+        level = ladder[name]["camb"]["lAccuracyBoost"]
+        print(f"      {name:<27} {level:>13g} {max(values[:COUNT]):10.3g} "
+              f"{max(values[COUNT:]):8.3g}")
+    print(f"      Reference lAccuracyBoost {CAMB_ANGULAR_FINE:g} to "
+          f"{CAMB_ANGULAR_ULTRA:g}    largest Δχ² {max(stability):.4g}")
     print(f"      Selected {selected} for MCMC and {post} for postprocessing.")
     for index, value in enumerate(scores[post][COUNT:], 1):
         if value >= LIMIT:
@@ -1927,8 +2037,7 @@ def apply_results(
     run = out.parents[2]
     folder = run / "yamls"
     for label, case in cases.items():
-        record = json.loads((out / label / "results.json").read_text())
-        selected = record["settings"][record["selected"]]
+        selected = _read_selection(path=out / label / "results.json", label=label)
         files = [f"EXAMPLE_EVALUATE{case.example}.yaml"]
         if case.sampler is not None:
             files.append(f"mcmc/EXAMPLE_MCMC{case.sampler}.yaml")
@@ -2175,7 +2284,7 @@ def measure_group(
         # Block mode records changed rows; timing mode records paired seconds.
         entries = {}
         for name, setting in ladder.items():
-            if name in ("reference", "finer"):
+            if name in ("reference", "finer") or name.startswith("post_"):
                 continue
             if mode == "blocks" and name != "ordinary":
                 continue
@@ -2275,12 +2384,38 @@ def selection(run, label):
     Side effects: none.
     """
     path = run / "tests/data_vector/survey_accuracy" / label / "results.json"
+    return _read_selection(path=path, label=label)
+
+
+def _read_selection(path, label):
+    """Read one MCMC choice, excluding postprocessing and reference settings."""
     result = json.loads(path.read_text())
-    if result["label"] != label or result["selected"] not in result["settings"]:
-        raise ValueError(f"{path} has no matching selected setting")
-    chosen = result["settings"][result["selected"]]
-    if set(chosen) != {"native", "camb"}:
-        raise ValueError(f"{path} needs native and CAMB controls")
+    selected = result["selected"]
+    if (result["label"] != label or selected not in result["settings"]
+            or selected in ("reference", "finer", "combined") or selected.startswith("post_")):
+        raise ValueError(f"{path} has no matching MCMC selection for {label}")
+
+    # Only a measured candidate may supply a new baseline or working YAML.
+    chosen = result["settings"][selected]
+    if (set(chosen) != {"native", "camb"} or set(chosen["camb"]) != set(CAMB_KEYS)
+            or type(chosen["camb"]["lAccuracyBoost"]) not in (int, float)
+            or chosen["camb"]["lAccuracyBoost"] not in (1., CAMB_ANGULAR_POST)):
+        raise ValueError(f"{path} has invalid MCMC controls for {selected}. Repeat scoring.")
+
+    # Compare against the original measured candidates. The thread count
+    # belongs to scoring, even when the later YAML writer runs serially.
+    scores = np.asarray(result.get("scores", {}).get(selected, []), dtype=float)
+    if (scores.shape != (2 * COUNT,) or not np.isfinite(scores).all()
+            or np.any(scores < 0.) or max(scores[:COUNT]) >= LIMIT):
+        raise ValueError(f"{path} has no passing MCMC scores for {selected}. Repeat scoring.")
+    points = json.loads((path.parent / "points.json").read_text())
+    run = path.parents[4]
+    timing = json.loads((run / "paired_times" / f"{label}.json").read_text())
+    inputs = digest([label, result["settings"], points["focused"] + points["broad"],
+                     result["threads"]])
+    if (inputs != result["inputs"] or inputs != timing["inputs"]
+            or timing["survey"] != result["survey"] or selected not in timing["times"]):
+        raise ValueError(f"{path} differs from the paired MCMC trials. Repeat timing and scoring.")
     return chosen
 
 

@@ -39,6 +39,7 @@ if "__main__" == __name__:
     raise SystemExit(main())
 
 from .baseline_yamls import chains_root
+from .common import CAMB_ANGULAR_ULTRA
 from .native_integration import (
     NATIVE_CLUSTERING_NODES,
     NATIVE_GGL_NODES,
@@ -902,9 +903,8 @@ def main():
 # project's reference store (shared_test_units.reference_store) when an
 # entry with the same key exists: the likelihood, the full resolved setting,
 # the target point and the computation identity. Otherwise they are measured
-# and written into the store. The timed reference itself is always measured:
-# its times are the unit of the cost columns of the figure. A stored grid
-# that has to become the timed reference is measured again with timings.
+# and written into the store. The timed reference itself is always measured
+# with the fine CAMB angular setting, including when its native grid is promoted.
 # --recompute-references measures every finer grid again.
 
 
@@ -976,6 +976,32 @@ def _result(
     }
 
 
+def _diagnostic_local_controls(
+    high,  # the completed fine reference overrides
+    local_keys,  # native rules at the shared multiplier
+    factor,  # multiplier of each native integration grid
+    ultra,  # whether to raise the CAMB angular sampling for the stability check
+):
+    """Copy the reference controls for one local grid and CAMB angular setting.
+
+    Arguments:
+      high       = fine reference overrides for the likelihood and CAMB.
+      local_keys = tuple of native integration controls.
+      factor     = common multiplier for those native controls.
+      ultra      = use the finer CAMB angular floor for an independent check.
+
+    Returns:
+      Numerical overrides applied to the ordinary model for this evaluation.
+    """
+    change = deepcopy(high)
+    for key in local_keys:
+        change["likelihood"][key] = float(factor)
+    if ultra:
+        angular = change["camb"]["lAccuracyBoost"]
+        change["camb"]["lAccuracyBoost"] = max(angular, CAMB_ANGULAR_ULTRA)
+    return change
+
+
 def measure_accuracy_only(
     u,  # project interface that owns the point bank and model builder
     args,  # parsed seed, local factor, optional custom inputs and output path
@@ -1000,11 +1026,14 @@ def measure_accuracy_only(
     )
     local_keys = _local_keys(u=u)
 
-    # Raise only the local integration controls on a copied configuration.
-    high = deepcopy(cases["reference"])
+    high = _diagnostic_local_controls(
+        high=cases["reference"],
+        local_keys=local_keys,
+        factor=factor,
+        ultra=args.reference_only_ultra,
+    )
     if int(high["likelihood"]["integration_accuracy"]) < 7:
         raise ValueError("Accuracy-only reference requires native level at least 7")
-    high["likelihood"].update({key: float(factor) for key in local_keys})
     print(json.dumps({
         "point": label,
         "input_sha256": hashes,
@@ -1065,6 +1094,7 @@ def refine(
     from .accuracy_and_grid import (
         _check_rank_errors,
         _check_root_error,
+        _diagnostic_grid_digest,
         _local_keys,
         _measure_cases,
         _read_inputs,
@@ -1122,6 +1152,16 @@ def refine(
             "Saved diagnostic target, cases, native selection or likelihood "
             "differ from today's",
         )
+    grid_digest = _diagnostic_grid_digest(u=u, cases=cases, seed=args.seed)
+    if old.get("grid_sha256") != grid_digest:
+        raise ValueError("Saved grid settings differ; rerun the base diagnosis.")
+    ordinary_angular = info["theory"]["camb"]["extra_args"]["lAccuracyBoost"]
+    for name, changes in cases.items():
+        angular = changes.get("camb", {}).get("lAccuracyBoost", ordinary_angular)
+        if old["results"][name]["actual_controls"].get("lAccuracyBoost") != angular:
+            raise ValueError(
+                f"Saved diagnosis lacks matching CAMB angular readback for {name}."
+            )
     timing = old["timing_points"]
     _validate_points(info=info, like=like, target=target, timing=timing)
     if saved_score != old["archived_ordinary_distance"]:
@@ -1147,11 +1187,15 @@ def refine(
         first_factor = float(configured_anchor)
     def high_local(
         factor,  # common local multiplier for every active native integration rule
+        ultra=True,  # use the angular setting of the independent stability check
     ):
-        """Copy the high controls with every local accuracy key at factor."""
-        change = deepcopy(high)
-        change["likelihood"].update({key: float(factor) for key in local_keys})
-        return change
+        """Specify both the native grid and the angular resolution."""
+        return _diagnostic_local_controls(
+            high=high,
+            local_keys=local_keys,
+            factor=factor,
+            ultra=ultra,
+        )
     configured_finer = getattr(u, "ACCURACY_DIAGNOSTIC_FINER_LOCAL_FACTOR", None)
     if configured_finer is not None:
         if (isinstance(configured_finer, bool) or
@@ -1183,11 +1227,16 @@ def refine(
         metadata = directory.resolve() / "reference.json"
         arrays = directory.resolve() / "reference.npz"
         saved = json.loads(metadata.read_text())
+        expected_controls = high_local(
+            expected_factor, ultra=first_factor < expected_factor,
+        )
         # saved["input_sha256"] is a receipt; the computation identity
         # and the target, controls and factor are compared
         if (saved.get("computation_identity") != identity or saved["target"] != target or
                 saved["likelihood"] != like or saved["point_label"] != label or
-                saved["high_controls"] != high_local(expected_factor) or
+                saved["high_controls"] != expected_controls or
+                saved["actual_controls"].get("lAccuracyBoost") !=
+                expected_controls["camb"]["lAccuracyBoost"] or
                 saved["local_factor"] != expected_factor or
                 saved["blas_threads"] != 1 or
                 saved["timings_measured"]):
@@ -1228,7 +1277,7 @@ def refine(
         print(json.dumps({
             "point": label,
             "native_scan_choice": native_choice,
-            "reference_start": high_local(first_factor),
+            "reference_start": high_local(first_factor, ultra=False),
             "reference_stability_check": None if unverified else high_local(second_factor),
             "accuracy_only_finer": external_finer,
             "unverified_reference": unverified,
@@ -1423,6 +1472,12 @@ def refine(
                             raise ValueError(
                                 f"Cached measurement {cache_key} has different inputs"
                             )
+                        angular = changes["camb"]["lAccuracyBoost"]
+                        if saved_meta["readback"].get("lAccuracyBoost") != angular:
+                            raise ValueError(
+                                f"Cached measurement {cache_key} lacks matching "
+                                "CAMB angular readback"
+                            )
                         expected_count = 0 if target_only else len(timing)
                         if (len(saved_meta["wall"]) != expected_count or
                                 len(saved_meta["native"]) != expected_count):
@@ -1515,7 +1570,9 @@ def refine(
     second_entry = None
     if use_store:
         second_key, second_entry = lookup_finer(second_factor)
-    independent = {f"reference_local{first_factor:g}": high_local(first_factor)}
+    first_name = f"reference_local{first_factor:g}"
+    first_controls = high_local(first_factor, ultra=False)
+    independent = {first_name: first_controls}
     independent_target_only = ()
     if use_store and second_entry is None:
         independent[f"reference_local{second_factor:g}"] = high_local(second_factor)
@@ -1523,9 +1580,7 @@ def refine(
             independent_target_only = (f"reference_local{second_factor:g}",)
     measure_many(independent, target_only_keys=independent_target_only)
 
-    first_reference = measure(
-        f"reference_local{first_factor:g}", high_local(first_factor)
-    )
+    first_reference = measure(first_name, first_controls)
     if unverified:
         second_reference = None
     elif external_finer:
@@ -1589,7 +1644,13 @@ def refine(
                 target_only=getattr(u, "PAIRED_COST_DIAGNOSTIC", False),
             )
             store_finer(key=third_key, result=third_reference)
-        second_drift = distance(second_reference[0], third_reference[0])
+        # The promoted native grid still needs a fine CAMB prediction so the
+        # stability decision checks the same fine-to-ultra angular step.
+        promoted_reference = measure(
+            f"reference_local{second_factor:g}_fine",
+            high_local(second_factor, ultra=False),
+        )
+        second_drift = distance(promoted_reference[0], third_reference[0])
         if second_drift >= old["limit"]:
             raise RuntimeError(
                 "Broad-tail reference did not stabilize: "
@@ -1597,20 +1658,18 @@ def refine(
                 f"{second_factor:g}→{third_factor:g} {second_drift:g}"
             )
         factor = second_factor
-        if not _has_reference_timings(reference=second_reference):
-            # a stored grid becomes the timed reference: its times are the
-            # unit of the cost columns, so it is measured with timings
-            second_reference = measure(
-                f"reference_local{second_factor:g}", high_local(second_factor)
-            )
-        reference = second_reference
+        reference = promoted_reference
         finer = third_reference
         drift = second_drift
     finer_factor = None
+    finer_camb = None
+    reference_controls = high_local(factor, ultra=False)
+    reference_camb = reference_controls["camb"]
     if not unverified:
         finer_factor = second_factor
         if factor != first_factor:
             finer_factor = third_factor
+        finer_camb = high_local(finer_factor)["camb"]
     if root and unverified:
         print(f"Reference local×{factor:g}; independent finer-grid convergence unverified", flush=True)
     elif root:
@@ -1622,7 +1681,8 @@ def refine(
             method = f"target-only at {threads} OMP"
         print(
             f"Reference local×{factor:g} stability Δχ²={drift:.6g}; "
-            f"finer local×{finer_factor:g} {method}",
+            f"finer local×{finer_factor:g} {method}; CAMB lAccuracyBoost "
+            f"{reference_camb['lAccuracyBoost']:g}→{finer_camb['lAccuracyBoost']:g}",
             flush=True,
         )
 
@@ -1647,7 +1707,7 @@ def refine(
             old_measurement["actual_controls"],
             old_measurement["wall_seconds"], old_measurement["likelihood_seconds"],
         )
-    new_cases["reference"] = high_local(factor)
+    new_cases["reference"] = reference_controls
     new_vectors["reference"] = reference[0]
     new_results["reference"] = _result(
         reference[0], metric, reference[0], *reference[1:],
@@ -1664,13 +1724,17 @@ def refine(
     if unverified:
         record["reference_note"] = (
             f"high controls, level {high['likelihood']['integration_accuracy']:g}, "
-            f"local ×{factor:g} (provisional)"
+            f"local ×{factor:g}, CAMB lAccuracyBoost "
+            f"{reference_camb['lAccuracyBoost']:g} "
+            "(provisional)"
         )
     else:
         method = f"accuracy-only at {accuracy_only_threads} OMP" if external_finer else "check"
         record["reference_note"] = (
             f"high controls, level {high['likelihood']['integration_accuracy']:g}, "
-            f"local ×{factor:g}; finer local ×{finer_factor:g} {method}"
+            f"local ×{factor:g}; finer local ×{finer_factor:g} {method}; "
+            f"CAMB lAccuracyBoost {reference_camb['lAccuracyBoost']:g}"
+            f"→{finer_camb['lAccuracyBoost']:g}"
         )
     record["reference_refinement"] = {
         "first_local_factor": first_factor,
@@ -1679,6 +1743,7 @@ def refine(
         "finer_local_factor": finer_factor,
         "delta_chi2": drift,
         "first_to_second_delta_chi2": first_drift,
+        "finer_camb": finer_camb,
         "finer_readback": None if unverified else finer[1],
         "node_count_per_rule": ceil(8192 * factor),
         "finer_node_count_per_rule": None if unverified else ceil(8192 * finer_factor),

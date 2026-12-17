@@ -1676,6 +1676,58 @@ def test_fresh_w0wa_run_never_reads_standalone_or_published_results(tmp_path):
         ) == study.OUTPUT
 
 
+def test_w0wa_post_ladder_preserves_sampler_and_measures_raised_rung(tmp_path):
+    """A broad MCMC prediction cannot supply the raised angular post score."""
+    class Study(W0waAccuracyDriver):
+        LIMIT = 0.2
+
+        def evaluate_all_rows(self, jobs, mpi_comm):
+            assert len(jobs) == 1
+            assert jobs[0]["target"].name.startswith("post_l3_")
+            assert jobs[0]["setting"] == dict(post)["camb2"]
+            return [{"distance": np.array([0.1]), "costs": np.array([[1., 2.]])}]
+
+        def distances(self, result, reference):
+            return result["distance"]
+
+    study = Study()
+    ladder = [
+        ("base", {"camb": {"lAccuracyBoost": 1.0}}),
+        ("camb2", {"camb": {"lAccuracyBoost": 2.0}}),
+        ("mcmc_high", {"likelihood": {"lmax": 200000}, "camb": {"lAccuracyBoost": 2.0}}),
+        ("high", {"likelihood": {"lmax": 200000}, "camb": {"lAccuracyBoost": 4.0}}),
+    ]
+    assert study.sampler_ladder(ladder, 1.) == ladder[:-1]
+    assert study.sampler_ladder(ladder, 2.) == ladder[1:-1]
+    runtime = dict(study.runtime_ladder(ladder))
+    ordinary_post, _ = study.full_post_ladder(ladder, "base", mcmc_angular=1.)
+    assert dict(ordinary_post)["high"]["camb"]["lAccuracyBoost"] == 3.
+    assert runtime[study.post_trial_name(dict(ordinary_post)["high"])] == dict(ordinary_post)["high"]
+    post, adjusted = study.full_post_ladder(ladder, "camb2", mcmc_angular=1.)
+    assert [name for name, _ in post] == ["camb2", "mcmc_high"]
+    assert adjusted == {"camb2", "mcmc_high", "high"}
+    assert dict(ladder)["camb2"]["camb"]["lAccuracyBoost"] == 2.
+    assert dict(post)["camb2"]["camb"]["lAccuracyBoost"] == 3.
+    assert runtime[study.post_trial_name(dict(post)["camb2"])] == dict(post)["camb2"]
+    scores = {}
+    assert study.postprocessing(
+        "shear", post, "camb2", {"broad": [{"x": 1}]}, None, scores, {}, tmp_path,
+        prepared={"camb2_broad.npz": {"deferred_error": "unused sampler prediction"}},
+        adjusted=adjusted,
+    ) == ("camb2", "")
+    np.testing.assert_array_equal(scores["camb2"], [0.1])
+    selection = {"selected": "base", "selected_controls": dict(ladder)["base"],
+                 "post": "base", "post_candidate_settings": dict(ordinary_post),
+                 "post_controls": dict(ordinary_post)["base"]}
+    assert study.checked_post_setting(ladder, selection, 1.) == dict(ordinary_post)["base"]
+    for angular in (2.5, 3.):
+        wrong = dict(selection, post_controls={"camb": {"lAccuracyBoost": angular}})
+        with pytest.raises(ValueError, match="named trial"):
+            study.checked_post_setting(ladder, wrong, 1.)
+    with pytest.raises(ValueError, match="eligible candidate"):
+        study.check_sampler_selection(ladder, selection, 2.)
+
+
 # 2. Can a completed run supply these vectors?
 #
 # The previous run has a separate folder. Its log must say that the right
@@ -2410,23 +2462,35 @@ def test_focused_threshold_detects_correlated_prediction_error(tmp_path):
 # baseline prevents a calculation. A different value in a live example is
 # reported separately so it can be reviewed.
 
+# A complete CAMB block isolates the effect of removing or changing one pin.
+_BASELINE_CAMB_BLOCK = """theory:
+  camb:
+    extra_args:
+      halofit_version: mead2020
+      nnu: 3.046
+      standard_neutrino_neff: 3.046
+      AccuracyBoost: 1
+      lAccuracyBoost: {angular_boost}
+      k_per_logint: 10
+      kmax: 10
+"""
+
+
 def test_baseline_check_counts_files_and_lists_reasons(
     tmp_path,  # private directory supplied by pytest
     capsys,  # captured terminal output
 ):
     """Check the per-file counting and the named reasons.
 
-    The bad copy carries three independent problems (a missing explicit
-    likelihood setting, nnu at CAMB's own default 3.044 instead of
-    3.046, and a missing CAMB kmax pin); it must still count as one
-    failed file, with all three reasons in its message. A missing file
-    and an unparseable one fail with their own reasons, the unparseable
-    one also noted as skipped in the report. The summary line must read
+    The bad copy leaves out a likelihood setting, kmax and lAccuracyBoost,
+    and sets nnu to 3.044. It must still count as one failed file, with
+    all four reasons in its message. A missing file and an unparseable
+    one fail with their own reasons. The summary line must read
     4 checked, 1 passed, 3 failed, and the exit status must be nonzero.
 
     Arguments:
       tmp_path = temporary project folder.
-      capsys = pytest's capture of the command output.
+      capsys   = pytest's capture of the command output.
     """
     # The four files distinguish a valid example from several independent failures.
     tests = tmp_path / "tests"
@@ -2435,21 +2499,13 @@ def test_baseline_check_counts_files_and_lists_reasons(
     classes = tmp_path / "likelihood"
     classes.mkdir()
     (classes / "survey.yaml").write_text("integration_accuracy: 1\n")
-    good = """likelihood: {survey: {integration_accuracy: 1}}
-theory:
-  camb:
-    extra_args:
-      halofit_version: mead2020
-      nnu: 3.046
-      standard_neutrino_neff: 3.046
-      AccuracyBoost: 1
-      k_per_logint: 10
-      kmax: 10
-"""
+    good = "likelihood: {survey: {integration_accuracy: 1}}\n"
+    good += _BASELINE_CAMB_BLOCK.format(angular_boost="1.0")
     (copies / "good.yaml").write_text(good)
     bad = good.replace("integration_accuracy: 1", "other_setting: 1")
     bad = bad.replace("nnu: 3.046", "nnu: 3.044")
-    bad = bad.replace("kmax: 10\n", "")
+    bad = bad.replace("      kmax: 10\n", "")
+    bad = bad.replace("      lAccuracyBoost: 1.0\n", "")
     (copies / "bad.yaml").write_text(bad)
     (copies / "invalid.yaml").write_text("likelihood: [\n")
     (tmp_path / "invalid.yaml").write_text("likelihood: {}\n")
@@ -2469,6 +2525,7 @@ theory:
     assert "Missing explicit likelihood setting: integration_accuracy" in problems[0]
     assert "CAMB nnu = 3.044, expected 3.046" in problems[0]
     assert "Missing explicit CAMB setting: kmax" in problems[0]
+    assert "Missing explicit CAMB setting: lAccuracyBoost" in problems[0]
     assert problems[1].startswith("missing.yaml: baseline YAML is missing")
     assert problems[2].startswith("invalid.yaml: invalid baseline YAML")
 
@@ -2488,6 +2545,66 @@ theory:
     assert failures[1].startswith("FAIL  missing.yaml: ")
     assert failures[2].startswith("FAIL  invalid.yaml: ")
     assert skipped_invalid
+
+    show_step(
+        stage=0,
+        name="baseline_yamls",
+        ranks=1,
+        lines=output,
+    )
+    displayed = capsys.readouterr().out
+    assert "CAMB AccuracyBoost, lAccuracyBoost, k_per_logint and kmax" in displayed
+    assert "Missing explicit CAMB setting: lAccuracyBoost" in displayed
+
+
+@pytest.mark.parametrize(
+    "yaml_value, valid",
+    (
+        ("1", True),
+        ("2.5", True),
+        ("-1", False),
+        ("0", False),
+        (".nan", False),
+        (".inf", False),
+        ("-.inf", False),
+        ("true", False),
+        ("null", False),
+        ('"2"', False),
+    ),
+)
+def test_baseline_check_validates_camb_angular_boost(
+    tmp_path,  # private directory supplied by pytest
+    yaml_value,  # literal YAML text for the angular multiplier
+    valid,  # whether the value is a finite positive YAML number
+):
+    """The check refuses angular multipliers CAMB should never read.
+
+    YAML can supply booleans, strings and nonfinite values even when the
+    key is present. Only positive finite numbers serve as the angular
+    accuracy multiplier.
+
+    Arguments:
+      tmp_path   = temporary project folder.
+      yaml_value = text written after the lAccuracyBoost key.
+      valid      = whether the check should accept that value.
+    """
+    tests = tmp_path / "tests"
+    copies = tests / "baseline_yamls"
+    copies.mkdir(parents=True)
+    camb_block = _BASELINE_CAMB_BLOCK.format(angular_boost=yaml_value)
+    (copies / "example.yaml").write_text(camb_block)
+    project = SimpleNamespace(
+        TESTS_DIR=str(tests),
+        BASELINE_YAMLS=("example.yaml",),
+    )
+
+    problems = check_baseline_yamls(u=project)
+    if valid:
+        assert [] == problems
+    else:
+        assert 1 == len(problems)
+        assert "example.yaml: CAMB lAccuracyBoost = " in problems[0]
+        assert "expected a finite positive number" in problems[0]
 
 
 def test_baseline_check_passes_complete_copy(

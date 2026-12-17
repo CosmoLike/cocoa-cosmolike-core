@@ -179,7 +179,8 @@ def show_initial_checks(
                     "Verify that the baseline YAMLs explicitly specify",
                     "- CosmoLike accuracy boosts, integration levels and grid refinements",
                     "- Non-Limber controls, multipole and wavenumber limits",
-                    "- CAMB AccuracyBoost, k_per_logint, kmax, HMCode2020 and N_eff = 3.046",
+                    "- CAMB AccuracyBoost, lAccuracyBoost, k_per_logint and kmax",
+                    "- CAMB HMCode2020 and N_eff = 3.046",
                 ]
                 continue
             if line.startswith("baseline report: "):
@@ -499,13 +500,16 @@ def cost_lines(name, lines):
         elif name == "cost_refined":
             match = re.match(r"Reference local×(\S+) stability Δχ²=([^;]+); finer local×(\S+)", line)
             if match:
+                angular = re.search(r"; CAMB lAccuracyBoost (\S+)$", line)
+                details = f" and CAMB lAccuracyBoost {angular[1]}" if angular else ""
                 yield (f"      Reference predictions at ×{match[1]} vs ×{match[3]} "
-                       f"integration nodes: Δχ² = {float(match[2]):.3g}")
+                       f"integration nodes{details}: Δχ² = {float(match[2]):.3g}")
             if "discordant=" in line and not line.endswith("discordant=[]"):
                 yield "      WARNING  " + line
         elif name == "cost_table" and line.startswith((
                 "| Configuration |", "| --- |", "| MCMC settings |",
-                "| postprocessing integration setting |", "| reference (")):
+                "| MCMC settings, CAMB", "| postprocessing integration setting |",
+                "| postprocessing integration setting, CAMB", "| reference (")):
             yield "      " + line
 
 

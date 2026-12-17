@@ -76,6 +76,7 @@ tests start from.
 import copy
 import os
 from pathlib import Path
+from sys import float_info
 
 
 # The folder of the copies inside a project's tests/ folder.
@@ -108,6 +109,7 @@ REQUIRED_CAMB_KEYS = (
     "nnu",
     "standard_neutrino_neff",
     "AccuracyBoost",
+    "lAccuracyBoost",
     "k_per_logint",
     "kmax",
 )
@@ -741,7 +743,8 @@ def check_baseline_yamls(
     yaml (otherwise a class default would still set a test result), and
     a copy with a CAMB block must state the extra_args of
     REQUIRED_CAMB_KEYS with HMCode2020 (halofit_version mead2020) and
-    N_eff = 3.046. No model is built.
+    N_eff = 3.046. The angular accuracy multiplier lAccuracyBoost must
+    also be a finite positive number. No model is built.
 
     Arguments:
       u = the project's cocoa_test_utils module.
@@ -808,6 +811,14 @@ def check_baseline_yamls(
                 if key in arguments and 3.046 != arguments[key]:
                     reasons.append(f"CAMB {key} = {arguments[key]!r}, expected 3.046; "
                                    "set it in extra_args")
+            if "lAccuracyBoost" in arguments:
+                angular_boost = arguments["lAccuracyBoost"]
+                # CAMB reads a double. Test the type first so YAML booleans
+                # and quoted numbers cannot pass a numeric comparison.
+                if (type(angular_boost) not in (int, float)
+                        or not 0 < angular_boost <= float_info.max):
+                    reasons.append(f"CAMB lAccuracyBoost = {angular_boost!r}, expected "
+                                   "a finite positive number; set it in extra_args")
         if reasons:
             problems.append(f"{relative}: " + "; ".join(reasons))
     return problems
