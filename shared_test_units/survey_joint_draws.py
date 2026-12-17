@@ -13,11 +13,6 @@ from .common import FOCUSED_INNER, FOCUSED_SHELL, draw_focused_rows
 from .survey_points import MAX_BROAD_PROPOSALS, _inside_test_region
 
 
-# A weakly constrained shear forecast can need millions of joint normal
-# proposals to fill its outer shell after the cosmology bounds are applied.
-MAX_SURVEY_PROPOSALS = 100_000_000
-
-
 def _draw_controls(
     count,  # points per bank
     seed,  # common seed for separate random streams
@@ -126,12 +121,12 @@ def draw_joint_points(
     info,  # resolved model
     names,  # all sampled coordinates in Fisher order
     center,  # fiducial values
-    precision,  # full Fisher matrix
+    covariance,  # full prior-bounded covariance
     bounds,  # lower and upper limits, in Fisher order
     seed=10137,  # base seed for independent streams
     count=25,  # rows in each bank
 ):
-    """Draw the joint Fisher bank and a separate broad-prior bank.
+    """Draw the prior-bounded joint Fisher bank and a separate broad-prior bank.
 
     Every sampled parameter has a Fisher coordinate, including active
     quadratic bias. The focused bank has 13 rows in the joint 68% region
@@ -144,7 +139,7 @@ def draw_joint_points(
       info      = resolved Cobaya input with sampled priors and hard cuts.
       names     = ordered list of every sampled parameter name.
       center    = finite floating array [n] in the order of names.
-      precision = finite symmetric positive-definite floating array [n, n].
+      covariance = finite symmetric positive-definite floating array [n, n].
       bounds    = (lower, upper) float arrays [n] with lower < upper.
       seed      = integer seed for independent focused and broad streams.
       count     = number of rows per bank, integer from 1 through 25.
@@ -173,23 +168,23 @@ def draw_joint_points(
             f"Fisher center must be a finite float array of shape ({dimension},); "
             "supply the sampled center in Fisher order."
         )
-    if (not isinstance(precision, np.ndarray)
-            or precision.shape != (dimension, dimension)
-            or not np.issubdtype(precision.dtype, np.floating)
-            or not np.isfinite(precision).all()):
+    if (not isinstance(covariance, np.ndarray)
+            or covariance.shape != (dimension, dimension)
+            or not np.issubdtype(covariance.dtype, np.floating)
+            or not np.isfinite(covariance).all()):
         raise ValueError(
-            f"Fisher precision must be a finite float array of shape "
+            f"Bounded Fisher covariance must be a finite float array of shape "
             f"({dimension}, {dimension}); supply the full joint matrix."
         )
-    if not np.allclose(precision, precision.T, rtol=1.e-10, atol=1.e-10):
+    if not np.allclose(covariance, covariance.T, rtol=1.e-10, atol=1.e-10):
         raise ValueError(
-            "Fisher precision is asymmetric; supply a symmetric full joint matrix."
+            "Bounded Fisher covariance is asymmetric; supply a symmetric full joint matrix."
         )
     try:
-        root = np.linalg.cholesky(precision)
+        root = np.linalg.cholesky(covariance)
     except np.linalg.LinAlgError as error:
         raise ValueError(
-            "Fisher precision is not positive definite; supply the full "
+            "Bounded Fisher covariance is not positive definite; supply the full "
             "joint Fisher matrix."
         ) from error
     if (not isinstance(bounds, tuple) or len(bounds) != 2
@@ -218,7 +213,9 @@ def draw_joint_points(
     focused_points = {}
 
     def check_focused_row(row):
-        """Check the remaining joint cuts after the coordinate bounds."""
+        """Apply the bounds and external hard cuts to the Gaussian draw."""
+        if np.any(row < lower) or np.any(row > upper):
+            return "bounds"
         point = {}
         for name, value in zip(names, row, strict=True):
             point[name] = float(value)
@@ -237,14 +234,12 @@ def draw_joint_points(
         "kind": "gaussian",
         "center": center,
         "root": root,
-        "root_of": "precision",
+        "root_of": "covariance",
     }
     focused_draw = draw_focused_rows(
         proposal=proposal,
         check_row=check_focused_row,
         seed=seed,
-        max_proposals=MAX_SURVEY_PROPOSALS,
-        bounds=bounds,
     )
     inner_needed = round(count * FOCUSED_INNER / (FOCUSED_INNER + FOCUSED_SHELL))
     shell_needed = count - inner_needed

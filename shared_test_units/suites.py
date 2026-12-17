@@ -29,6 +29,7 @@ import unittest
 
 from .worker_process import run_worker
 from .baseline_yamls import run_tests_dir, stable_path, tests_output, tests_path
+from .fisher import _bounded_native_covariance
 
 from .projection_suites import (
     _interface,
@@ -922,7 +923,7 @@ def write_nmodels_fisher_summary(
     output,  # JSON file receiving the summary
     tatt=False,  # True: the TATT variant of the example (tatt_current_info)
 ):
-    """Save the small Fisher summary that defines a focused LCDM region.
+    """Save the Fisher summary that defines a focused LCDM region.
 
     The focused region of an N-models example (and of the native
     integration check, write_native_focused_table) is the conditional Fisher
@@ -930,8 +931,8 @@ def write_nmodels_fisher_summary(
     (w and w0pwa in a LCDM example) must sit at the Fisher center, and
     conditioning a Gaussian on its center leaves the sub-matrix of the
     other coordinates as their precision. The summary keeps only what
-    the draw needs (names, center, precision, the fixed coordinates and
-    the prior bounds), so the committed definition is a small text file
+    the draw needs (names, center, raw precision, bounded covariance, the
+    fixed coordinates and the prior bounds), so the definition is a text file
     and the large Fisher archive stays outside the repository; its path
     (relative to the Cocoa/ folder, so the record names no folder of the
     machine) and digest are kept as provenance.
@@ -1017,14 +1018,31 @@ def write_nmodels_fisher_summary(
                 "evaluation fiducial of the example; recompute the Fisher matrix.",
             )
     precision = matrix[np.ix_(columns, columns)]
+    sampled_lower = []
+    sampled_upper = []
+    prior_bounds = prior.bounds()
+    for name, column in zip(names, columns, strict=True):
+        prior_column = sampled.index(name)
+        sampled_lower.append(max(fisher_lower[column], prior_bounds[prior_column][0]))
+        sampled_upper.append(min(fisher_upper[column], prior_bounds[prior_column][1]))
+    sampled_lower = np.asarray(sampled_lower, dtype=np.float64)
+    sampled_upper = np.asarray(sampled_upper, dtype=np.float64)
+    if np.any(sampled_lower >= sampled_upper):
+        raise ValueError(f"{fisher_path}: sampled bounds have an empty intersection.")
+    bounded_covariance = _bounded_native_covariance(
+        info=info,
+        names=names,
+        center=fisher_center[columns],
+        lower=sampled_lower,
+        upper=sampled_upper,
+        precision=precision,
+    )
     lower = []
     upper = []
-    for column in columns:
+    for low, high in zip(sampled_lower, sampled_upper, strict=True):
         # JSON has no infinity: an open bound is written as null
-        lower.append(None if not np.isfinite(fisher_lower[column])
-                     else float(fisher_lower[column]))
-        upper.append(None if not np.isfinite(fisher_upper[column])
-                     else float(fisher_upper[column]))
+        lower.append(None if not np.isfinite(low) else float(low))
+        upper.append(None if not np.isfinite(high) else float(high))
     summary = {
         "example": example,
         "ia_model": "tatt" if tatt else "nla",
@@ -1032,6 +1050,8 @@ def write_nmodels_fisher_summary(
         "center": fisher_center[columns].tolist(),
         "matrix_kind": "precision",
         "precision": precision.tolist(),
+        "metric_kind": "prior_bounded_covariance",
+        "bounded_covariance": bounded_covariance.tolist(),
         "fixed": fixed,
         "lower": lower,
         "upper": upper,
@@ -1040,6 +1060,8 @@ def write_nmodels_fisher_summary(
             "source_sha256": u.sha256_of(fisher_path),
             "method": "sub-matrix of the sampled coordinates; the fixed "
                       "coordinates sit at the Fisher center",
+            "bounded_method": "independent Sobol integration of the conditional "
+                              "Fisher Gaussian with prior bounds and joint hard cuts",
         },
     }
     output = Path(output)
@@ -1064,9 +1086,9 @@ def _focused_fisher_draw(
     No model is built. The summary (names, center, conditional precision)
     must describe the example: its names are the sampled parameters of
     the example's Evaluate yaml, its fixed coordinates and its center are
-    the example's values, and its bounds are at least as wide as the
-    example's prior. The proposals are those of the shared
-    draw_focused_rows with the Gaussian of the precision; a row must pass
+    the example's values. Use the intersection of its bounds and the
+    example prior. The joint draw uses the prior-bounded covariance.
+    Each proposed row must pass
     the example's prior (hard cuts included) and the project's amplitude
     cut NMODELS_AMPLITUDE_CUT (_nmodels_focused_check_row).
 
@@ -1079,7 +1101,8 @@ def _focused_fisher_draw(
 
     Returns:
       dict with "summary" (the JSON), "names", "values" (25 rows),
-      "center", "precision", "mahalanobis2" (r2 of each row) and
+      "center", "precision" (the draw metric), "raw_precision",
+      "bounded_covariance", "metric_kind", "mahalanobis2" (r2 of each row) and
       "drawn" (the result of draw_focused_rows).
 
     Raises:
@@ -1126,20 +1149,44 @@ def _focused_fisher_draw(
             f"{summary_path}: the Fisher center differs from the evaluation "
             "fiducial of the example; recompute the Fisher summary.",
         )
-    precision = np.asarray(summary["precision"], dtype=np.float64)
-    # The draw rejects rows outside the example prior only, so the summary's
-    # own bounds must be at least as wide as the prior's (None = open).
+    raw_precision = np.asarray(summary["precision"], dtype=np.float64)
+    metric_kind = summary.get("metric_kind", "raw_fisher_precision")
+    if metric_kind == "prior_bounded_covariance":
+        bounded_covariance = np.asarray(summary["bounded_covariance"], dtype=np.float64)
+        if bounded_covariance.shape != raw_precision.shape:
+            raise ValueError(f"{summary_path}: bounded covariance has the wrong shape.")
+        precision = np.linalg.inv(bounded_covariance)
+    elif metric_kind == "raw_fisher_precision":
+        bounded_covariance = None
+        precision = raw_precision
+    else:
+        raise ValueError(f"{summary_path}: unknown focused metric {metric_kind!r}.")
+    # Legacy rows used the example prior only. New rows also use the
+    # intersection of the summary's bounds and the sampled prior.
     prior_bounds = prior.bounds()
-    for index in range(len(sampled)):
-        position = names.index(sampled[index])
-        low = summary["lower"][position]
-        high = summary["upper"][position]
-        if ((low is not None and low > prior_bounds[index][0])
-                or (high is not None and high < prior_bounds[index][1])):
-            raise ValueError(
-                f"{summary_path}: the Fisher bounds of {sampled[index]} are "
-                "tighter than the example prior; widen them or the prior.",
-            )
+    lower_bounds = np.asarray([
+        -np.inf if value is None else value for value in summary["lower"]
+    ])
+    upper_bounds = np.asarray([
+        np.inf if value is None else value for value in summary["upper"]
+    ])
+    for index, name in enumerate(names):
+        prior_position = sampled.index(name)
+        lower_bounds[index] = max(lower_bounds[index], prior_bounds[prior_position][0])
+        upper_bounds[index] = min(upper_bounds[index], prior_bounds[prior_position][1])
+    if np.any(lower_bounds >= upper_bounds):
+        raise ValueError(f"{summary_path}: sampled bounds have an empty intersection.")
+    if metric_kind == "raw_fisher_precision":
+        bounded_covariance = _bounded_native_covariance(
+            info=info,
+            names=names,
+            center=draw_center,
+            lower=lower_bounds,
+            upper=upper_bounds,
+            precision=raw_precision,
+        )
+        precision = np.linalg.inv(bounded_covariance)
+        metric_kind = "prior_bounded_covariance"
 
     # Step 2: the shared draw, 13 rows inside the joint 68% region and
     # 12 between 68% and 95%.
@@ -1147,13 +1194,19 @@ def _focused_fisher_draw(
     for name in sampled:
         order.append(names.index(name))
     limit = getattr(u, "NMODELS_AMPLITUDE_CUT", None)
-    check_row = _nmodels_focused_check_row(
+    prior_check = _nmodels_focused_check_row(
         prior=prior,
         order=order,
         names=names,
         center=center,
         limit=limit,
     )
+
+    def check_row(row):
+        if np.any(row < lower_bounds) or np.any(row > upper_bounds):
+            return "bounds"
+        return prior_check(row)
+
     lower = np.linalg.cholesky(precision)
     drawn = draw_focused_rows(
         proposal={
@@ -1175,6 +1228,9 @@ def _focused_fisher_draw(
         "values": values,
         "center": draw_center,
         "precision": precision,
+        "raw_precision": raw_precision,
+        "bounded_covariance": bounded_covariance,
+        "metric_kind": metric_kind,
         "mahalanobis2": mahalanobis2,
         "drawn": drawn,
     }
@@ -1192,9 +1248,10 @@ def write_nmodels_focused_table(
     (test_ax99_nmodels_focused_<example>): 25 points that vary every
     sampled coordinate together near the fiducial. The region is the
     committed Fisher summary of write_nmodels_fisher_summary (names,
-    center, conditional precision), pinned with its digest in
+    center, conditional precision and prior bounds), pinned with its digest in
     u.NMODELS_FOCUSED_FISHER. The proposals are those of the shared
-    draw_focused_rows with a Gaussian proposal built from the precision,
+    draw_focused_rows with a Gaussian proposal built from the prior-bounded
+    covariance,
     seed RANDOM_MODEL_SEED; a row must pass the example's prior (hard
     cuts included) and the project's amplitude cut NMODELS_AMPLITUDE_CUT.
 
@@ -1283,6 +1340,8 @@ def write_nmodels_focused_table(
         "values": values,
         "center": draw_center,
         "fisher_precision": precision,
+        "metric_kind": np.array(region["metric_kind"]),
+        "raw_fisher_precision": region["raw_precision"],
         "fixed_names": np.array(fixed_names),
         "fixed_values": np.array(fixed_values),
         "inner": np.array(drawn["inner"], dtype=bool),
@@ -1308,6 +1367,8 @@ def write_nmodels_focused_table(
         "broad_reference_sha256": np.array(u.sha256_of(nmodels_file(u, example))),
         "broad_scores_sha256": np.array(u.sha256_of(score_file)),
     }
+    if region["bounded_covariance"] is not None:
+        record["bounded_covariance"] = region["bounded_covariance"]
     path = Path(tests_output(u, filename))
     if output_dir is not None:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
@@ -1352,7 +1413,7 @@ def write_native_focused_table(
 
     The native check (projection_suites._focused_native_inputs with a
     table) evaluates the frozen LCDM example at these points. The region
-    is the example's conditional Fisher Gaussian (w0 = -1 and wa = 0
+    is the example's prior-bounded conditional Fisher Gaussian (w0 = -1 and wa = 0
     fixed; write_nmodels_fisher_summary): 13 rows inside its joint 68%
     region and 12 between 68% and 95%, every sampled coordinate of the
     example drawn together (_focused_fisher_draw: prior, hard cuts and
@@ -1447,6 +1508,8 @@ def write_native_focused_table(
         "example": np.array(example),
         "center": region["center"],
         "fisher_precision": region["precision"],
+        "metric_kind": np.array(region["metric_kind"]),
+        "raw_fisher_precision": region["raw_precision"],
         "fixed_names": np.array(list(summary["fixed"])),
         "fixed_values": np.array([float(value) for value in summary["fixed"].values()]),
         "inner": np.array(region["drawn"]["inner"], dtype=bool),
@@ -1465,6 +1528,8 @@ def write_native_focused_table(
         "fisher_path": np.array(summary["provenance"]["source"]),
         "fisher_sha256": np.array(summary["provenance"]["source_sha256"]),
     }
+    if region["bounded_covariance"] is not None:
+        record["bounded_covariance"] = region["bounded_covariance"]
     if tatt_focused is not None:
         # Step 3b: the TATT rows, from the pinned TATT Fisher summary
         tatt_summary = Path(u.test_input(tatt_focused))
@@ -1484,6 +1549,8 @@ def write_native_focused_table(
             "tatt_values": tatt_region["values"],
             "tatt_center": tatt_region["center"],
             "tatt_fisher_precision": tatt_region["precision"],
+            "tatt_metric_kind": np.array(tatt_region["metric_kind"]),
+            "tatt_raw_fisher_precision": tatt_region["raw_precision"],
             "tatt_inner": np.array(tatt_region["drawn"]["inner"], dtype=bool),
             "tatt_mahalanobis2": tatt_region["mahalanobis2"],
             "tatt_proposal_indices": np.array(tatt_region["drawn"]["proposal_indices"],
@@ -1493,6 +1560,8 @@ def write_native_focused_table(
                 tests_dir=os.path.realpath(u.TESTS_DIR))),
             "tatt_summary_sha256": np.array(u.sha256_of(tatt_summary)),
         })
+        if tatt_region["bounded_covariance"] is not None:
+            record["tatt_bounded_covariance"] = tatt_region["bounded_covariance"]
     old = focused_table_digest(output) if output.is_file() else "none"
     output.parent.mkdir(parents=True, exist_ok=True)
     save_npz_deterministic(path=output, arrays=record)
@@ -1515,7 +1584,7 @@ def nmodels_focused_points(
     """Read the complete Fisher-region draws for this example.
 
     The table (written by write_nmodels_focused_table) pins the
-    conditional Fisher precision, the original broad reference and the
+    draw metric, raw conditional Fisher precision, the original broad reference and the
     50 published scores. The reader checks the actual resolved prior,
     including correlated hard cuts, and the two groups of the focused
     sample: 13 rows inside the joint 68% Fisher region and 12 between
@@ -1573,6 +1642,16 @@ def nmodels_focused_points(
             assert info["params"][name]["value"] == value
         draw_center = data["center"].copy()
         precision = data["fisher_precision"].copy()
+        metric_kind = "raw_fisher_precision"
+        if "metric_kind" in data.files:
+            metric_kind = str(data["metric_kind"].item())
+        if metric_kind == "prior_bounded_covariance":
+            raw_precision = data["raw_fisher_precision"].copy()
+            saved_bounded_covariance = data["bounded_covariance"].copy()
+            if raw_precision.shape != precision.shape:
+                raise ValueError(f"{table}: raw Fisher precision has the wrong shape.")
+        elif metric_kind != "raw_fisher_precision":
+            raise ValueError(f"{table}: unknown focused metric {metric_kind!r}.")
         inner = data["inner"].copy()
         seed = int(data["seed"])
         proposal_indices = data["proposal_indices"].tolist()
@@ -1598,8 +1677,8 @@ def nmodels_focused_points(
     )
 
     # Replay the draw with the writer's function, proposal and checks.
-    # The saved precision includes nuisance priors and any fixed-coordinate
-    # conditioning. If F = L L^T, solving L^T dx = z gives covariance F^{-1}.
+    # A marked table uses the inverse bounded covariance. An unmarked
+    # stored table retains its original conditional Fisher precision.
     order = [names.index(name) for name in prior.params]
     check_row = _nmodels_focused_check_row(
         prior=prior,
@@ -1608,6 +1687,60 @@ def nmodels_focused_points(
         center=center,
         limit=getattr(u, "NMODELS_AMPLITUDE_CUT", None),
     )
+    if metric_kind == "prior_bounded_covariance":
+        from pathlib import Path
+
+        summary_path = Path(tests_path(u, u.NMODELS_FOCUSED_FISHER[example][0]))
+        if u.sha256_of(summary_path) != u.NMODELS_FOCUSED_FISHER[example][1]:
+            raise ValueError(f"{table}: bounded Fisher summary differs from its pin.")
+        summary = json.loads(summary_path.read_text())
+        np.testing.assert_array_equal(raw_precision, summary["precision"])
+        lower_bounds = np.asarray([
+            -np.inf if value is None else value for value in summary["lower"]
+        ])
+        upper_bounds = np.asarray([
+            np.inf if value is None else value for value in summary["upper"]
+        ])
+        prior_bounds = prior.bounds()
+        for index, name in enumerate(names):
+            prior_position = list(prior.params).index(name)
+            lower_bounds[index] = max(lower_bounds[index], prior_bounds[prior_position][0])
+            upper_bounds[index] = min(upper_bounds[index], prior_bounds[prior_position][1])
+        if summary.get("metric_kind", "raw_fisher_precision") == metric_kind:
+            bounded_covariance = np.asarray(summary["bounded_covariance"])
+        elif summary.get("metric_kind", "raw_fisher_precision") == "raw_fisher_precision":
+            bounded_covariance = _bounded_native_covariance(
+                info=info,
+                names=names,
+                center=draw_center,
+                lower=lower_bounds,
+                upper=upper_bounds,
+                precision=raw_precision,
+            )
+        else:
+            raise ValueError(f"{table}: bounded Fisher summary has another metric.")
+        covariance_scale = np.sqrt(np.outer(
+            np.diag(bounded_covariance), np.diag(bounded_covariance)
+        ))
+        np.testing.assert_allclose(
+            saved_bounded_covariance / covariance_scale,
+            bounded_covariance / covariance_scale,
+            rtol=1.e-9,
+            atol=1.e-10,
+        )
+        metric_scale = np.sqrt(np.outer(np.diag(precision), np.diag(precision)))
+        np.testing.assert_allclose(
+            precision / metric_scale,
+            np.linalg.inv(bounded_covariance) / metric_scale,
+            rtol=1.e-9,
+            atol=1.e-10,
+        )
+        prior_check = check_row
+
+        def check_row(row):
+            if np.any(row < lower_bounds) or np.any(row > upper_bounds):
+                return "bounds"
+            return prior_check(row)
     drawn = draw_focused_rows(
         proposal={
             "kind": "gaussian",
@@ -1930,6 +2063,7 @@ def _nmodels_figure(
       no broad-only figure (NMODELS_BROAD_FIGURE = False).
     """
     import matplotlib
+    import numpy as np
 
     from . import figures
 
@@ -1963,7 +2097,21 @@ def _nmodels_figure(
     fisher_panel = None
     contour = "nmodels_fisher" if focused is None else "nmodels_focused_fisher"
     reference = u.EXAMPLES[example].get(contour)
-    if reference is not None:
+    # The table owns the draw covariance even when the input summary
+    # predates the bounded integration. Use it for both plotted planes.
+    table_ref = getattr(u, "NMODELS_FOCUSED_POINT_TABLES", {}).get(example)
+    bounded_table = None
+    if focused is not None and table_ref is not None:
+        table_path = tests_path(u, table_ref[0])
+        with np.load(table_path, allow_pickle=False) as table:
+            if "bounded_covariance" in table.files:
+                bounded_table = table_path
+    if bounded_table is not None:
+        fisher_panel = figures.summary_ellipses(
+            path=bounded_table,
+            pair=("omegam", "As_1e9"),
+        )
+    elif reference is not None:
         fisher_panel = figures.saved_nmodels_fisher_panel(
             path=tests_path(u, reference),
         )
@@ -1986,7 +2134,12 @@ def _nmodels_figure(
                     if isinstance(block, dict) and "latex" in block:
                         ia_labels[parameter] = "$" + block["latex"] + "$"
         summary = getattr(u, "NMODELS_FOCUSED_FISHER", {}).get(example)
-        if summary is not None and os.path.isfile(tests_path(u, summary[0])):
+        if bounded_table is not None:
+            ia_panel = figures.summary_ellipses(
+                path=bounded_table,
+                pair=tuple(ia_pair),
+            )
+        elif summary is not None and os.path.isfile(tests_path(u, summary[0])):
             ia_panel = figures.summary_ellipses(
                 path=tests_path(u, summary[0]),
                 pair=tuple(ia_pair),

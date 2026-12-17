@@ -36,6 +36,7 @@ from shared_test_units.survey_accuracy import (
     evaluate,
 )
 from shared_test_units import survey_joint
+from shared_test_units.nonlimber_bias import quadratic_bias_center
 from shared_test_units.survey_test_settings import load as load_survey_settings
 
 
@@ -98,7 +99,7 @@ def free_bias_model(info):
         # The relation sets the expansion point only. Each b2 has its own
         # derivative column and prior, as in nonlimber_bias.BiasStudy.
         b = center[linear]
-        value = .412 - 2.143*b + .929*b**2 + .008*b**3
+        value = quadratic_bias_center(linear=b)
         if not BIAS_MIN < value < BIAS_MAX or 0 == value:
             raise ValueError(f"Invalid quadratic bias center {quadratic}={value}")
         center[quadratic] = value
@@ -184,6 +185,7 @@ def prepare(
         "focused_count": POINT_COUNT,
         "broad_count": POINT_COUNT,
         "focused_scope": "Joint Fisher including all active quadratic biases",
+        "metric": survey_joint.METRIC,
         "matched_gg_cap": cap,
         "matched_gs_cap": cap,
         "radial_base": radial,
@@ -217,7 +219,13 @@ def proof(
     ):
         code[Path(path).name] = checksum(Path(path))
     files = {}
-    for name in ("fisher.npz", "benchmark.yaml", "quadratic_stencils.json"):
+    for name in (
+        "fisher.npz",
+        "benchmark.yaml",
+        "quadratic_stencils.json",
+        "bounded_covariance.txt",
+        "reference.json",
+    ):
         files[name] = checksum(folder / name)
     return {
         "survey_code": _code_digest(project),

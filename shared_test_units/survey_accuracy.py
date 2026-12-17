@@ -352,13 +352,17 @@ def sample(project, case, info, label, run):
     focused, broad, radii, inner = survey_joint.joint_draws(
         folder=reference, info=info, seed=10137,
     )
+    covariance = survey_joint.read_covariance(folder=reference, names=names)
+    covariance_path = reference / "bounded_covariance.txt"
     origin = {
         "reference_dir": str(reference.relative_to(run)),
         "fisher_matrix_path": str((reference / "fisher.txt").relative_to(run)),
-        "proposal_matrix_path": str((reference / "fisher.txt").relative_to(run)),
+        "proposal_matrix_path": str(covariance_path.relative_to(run)),
+        "proposal_sha256": sha256(covariance_path.read_bytes()).hexdigest(),
+        "metric": survey_joint.METRIC,
         "proposal_only": False,
         "approximation_label": "",
-        "bounded": False,
+        "bounded": True,
         "case": label,
         "probe": case.probe,
         "seed": 10137,
@@ -378,7 +382,7 @@ def sample(project, case, info, label, run):
         "source": origin,
         "names": names,
         "center": center.tolist(),
-        "covariance": np.linalg.inv(precision).tolist(),
+        "covariance": covariance.tolist(),
         "focused_radius2": radii,
         "focused_inner": inner,
         "focused": focused,

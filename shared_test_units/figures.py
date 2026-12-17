@@ -834,7 +834,8 @@ def summary_ellipses(
 ):
     """Return the 95% and 68% Gaussian ellipses of one plane of a Fisher summary.
 
-    The covariance is the inverse of the summary's conditional precision;
+    Use the bounded covariance when stored, or the inverse of the
+    conditional precision for a legacy summary. In either case,
     its 2 x 2 block of the plane, M = L L^T (Cholesky), draws each level
     as center + r L (cos t, sin t), r^2 the chi2 quantile of the level
     with two degrees of freedom.
@@ -848,14 +849,25 @@ def summary_ellipses(
 
     from scipy.stats import chi2
 
-    with open(path, encoding="utf-8") as stream:
-        summary = json.load(stream)
-    names = summary["names"]
+    if str(path).endswith(".npz"):
+        with np.load(path, allow_pickle=False) as table:
+            names = table["names"].tolist()
+            full_covariance = table["bounded_covariance"]
+            full_center = table["center"]
+    else:
+        with open(path, encoding="utf-8") as stream:
+            summary = json.load(stream)
+        names = summary["names"]
+        full_center = np.asarray(summary["center"])
+        if summary.get("metric_kind") == "prior_bounded_covariance":
+            full_covariance = np.asarray(summary["bounded_covariance"])
+        else:
+            full_covariance = np.linalg.inv(np.asarray(summary["precision"]))
     if any(name not in names for name in pair):
         return None
     indices = [names.index(name) for name in pair]
-    covariance = np.linalg.inv(np.array(summary["precision"]))[np.ix_(indices, indices)]
-    center = np.array(summary["center"])[indices]
+    covariance = full_covariance[np.ix_(indices, indices)]
+    center = full_center[indices]
     root = np.linalg.cholesky(covariance)
     angle = np.linspace(0.0, 2.0*np.pi, 257)
     circle = np.vstack([np.cos(angle), np.sin(angle)])

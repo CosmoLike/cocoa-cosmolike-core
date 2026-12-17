@@ -2975,11 +2975,88 @@ def compare_matter_emulator_fisher_accuracy(
     return values
 
 
+def _bounded_native_covariance(
+    info,  # resolved prior and hard cuts of the sampled example
+    names,  # sampled parameter names in conditional Fisher order
+    center,  # sampled Fisher center
+    lower,  # sampled lower bounds
+    upper,  # sampled upper bounds
+    precision,  # conditional Fisher matrix including Gaussian priors
+    sample_power=18,  # exponent of Sobol rows per independent scramble
+):
+    """Integrate the conditional Fisher Gaussian inside the example cuts.
+
+    Arguments:
+      info         = resolved example parameter and external-prior blocks.
+      names        = all sampled names in Fisher order.
+      center       = finite sampled-coordinate center, shape [n].
+      lower, upper = actual coordinate bounds, each shape [n].
+      precision    = conditional Fisher matrix, shape [n, n].
+      sample_power = base-two Sobol size per independent scramble.
+
+    Returns:
+      Bounded covariance, shape [n, n], in squared parameter units.
+    Side effects: writes convergence diagnostics to a temporary directory.
+    """
+    import tempfile
+    from pathlib import Path
+
+    import numpy as np
+
+    private_info = {"params": info["params"], "prior": dict(info.get("prior") or {})}
+    cap = private_info["prior"].pop("emulator_omegabh2_cap", None)
+    if cap is not None and cap != (
+            "lambda omegab, H0: 0.0 if omegab*(H0/100)**2 < 0.035 else -np.inf"):
+        raise ValueError(f"Unsupported baryon-density hard cut {cap!r}.")
+    declared = {}
+    if "amplitude_cut" not in private_info["prior"]:
+        declared = declared_amplitude_bias_cuts(priors=private_info["prior"])
+    cuts = prepare_amplitude_bias_cuts(info=private_info, declared=declared)
+    unsupported = sorted(set(private_info["prior"]) - set(cuts))
+    if unsupported:
+        raise ValueError(f"Bounded Fisher sampling cannot represent external cuts {unsupported}.")
+    cut_parameters = []
+    cut_scales = []
+    for amplitude, bias, amplitude0, bias0, limit in cuts.values():
+        if amplitude not in names or bias not in names:
+            raise ValueError("Amplitude cut names an unsampled coordinate.")
+        cut_parameters.append((amplitude, bias))
+        cut_scales.append((amplitude0, bias0, limit))
+    fixed_baryon = {}
+    for name in ("omegab", "H0"):
+        if name in names:
+            continue
+        parameter = info["params"].get(name)
+        if isinstance(parameter, dict) and "value" in parameter:
+            fixed_baryon[f"fixed_{name}"] = float(parameter["value"])
+    with tempfile.TemporaryDirectory(prefix="bounded-native-") as temporary:
+        np.savez(
+            Path(temporary) / "fisher.npz",
+            names=np.asarray(names),
+            center=center,
+            lower=lower,
+            upper=upper,
+            fisher=precision,
+            amplitude_bias_cut_parameters=np.asarray(cut_parameters, dtype=str).reshape(-1, 2),
+            amplitude_bias_cut_scales=np.asarray(cut_scales, dtype=float).reshape(-1, 3),
+            **fixed_baryon,
+        )
+        bounded = sample_matter_emulator_fisher(
+            output=temporary,
+            sample_power=sample_power,
+            save_samples=False,
+        )
+    covariance = bounded["covariance"]
+    np.linalg.cholesky(covariance)
+    return covariance
+
+
 def sample_matter_emulator_fisher(
     output,  # directory holding compute_matter_emulator_fisher's archive
     sample_power=18,  # base-two sample exponent per independent Sobol scramble
     seeds=(137, 138),  # at least two distinct integer scrambling seeds
     min_effective=200,  # minimum importance effective count in each scramble
+    save_samples=True,  # write the weighted cloud for contour plots
 ):
     """Integrate a saved centered Fisher Gaussian over all prior bounds.
 
@@ -2988,10 +3065,12 @@ def sample_matter_emulator_fisher(
       sample_power  = base-two sample exponent per independent Sobol scramble.
       seeds         = at least two distinct integer scrambling seeds.
       min_effective = minimum importance effective count in each scramble.
+      save_samples  = write bounded_samples.npz when a later step needs the
+                      individual samples. Covariance and checks are unchanged.
     Returns:
       dictionary with names, values, weights, covariance and diagnostics.
     Side effects:
-      Saves weighted samples and seed/step convergence diagnostics. Derivatives
+      Saves seed/step diagnostics and optionally the weighted samples. Derivatives
       are never recomputed. Low effective count raises after saving diagnostics.
 
     A resolved positive-definite Fisher matrix supplies a joint Gaussian
@@ -3322,26 +3401,27 @@ def sample_matter_emulator_fisher(
             f"maximum_seed_mean_spread_in_sigma={coarse_mean_spread:.8g}\n"
             f"relative_seed_normalization_spread={coarse_mass_spread:.8g}\n",
         )
-    fixed_baryon_coordinates = {
-        key: record[key]
-        for key in ("fixed_omegab", "fixed_H0")
-        if key in record
-    }
-    np.savez_compressed(
-        file=output / "bounded_samples.npz",
-        names=names,
-        values=values,
-        weights=weights,
-        coarse_weights=coarse_weight,
-        seed=np.concatenate(seed_list),
-        lower=lower,
-        upper=upper,
-        proposal=proposal,
-        uniform_indices=uniform if gaussian_factor is None else np.array([], dtype=int),
-        sampling_valid=sampling_valid,
-        coarse_sampling_valid=coarse_valid,
-        **fixed_baryon_coordinates,
-    )
+    if save_samples:
+        fixed_baryon_coordinates = {
+            key: record[key]
+            for key in ("fixed_omegab", "fixed_H0")
+            if key in record
+        }
+        np.savez_compressed(
+            file=output / "bounded_samples.npz",
+            names=names,
+            values=values,
+            weights=weights,
+            coarse_weights=coarse_weight,
+            seed=np.concatenate(seed_list),
+            lower=lower,
+            upper=upper,
+            proposal=proposal,
+            uniform_indices=uniform if gaussian_factor is None else np.array([], dtype=int),
+            sampling_valid=sampling_valid,
+            coarse_sampling_valid=coarse_valid,
+            **fixed_baryon_coordinates,
+        )
     np.savetxt(
         fname=output / "sampling_convergence.txt",
         X=diagnostics,

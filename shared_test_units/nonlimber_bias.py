@@ -102,6 +102,102 @@ RECEIPT_RECORDS = (
     "bias_points.npz",
     "bias_comparison.npz",
 )
+BOUNDED_BIAS_METHOD = "prior_bounded_joint_fisher_sobol"
+
+
+def quadratic_bias_center(linear):
+    """Use the same multiplication order for the fiducial on macOS and Linux."""
+    square = linear * linear
+    cube = square * linear
+    return .412 - 2.143 * linear + .929 * square + .008 * cube
+
+
+def _bounded_bias_source_sha256():
+    """Hash the point-draw and bounded-integration implementations."""
+    digest = hashlib.sha256()
+    for path in (
+        Path(__file__),
+        Path(__file__).with_name("fisher.py"),
+        Path(__file__).with_name("common.py"),
+    ):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _check_bounded_points(table, output, names, center):
+    """Verify a new point bank using only its small metric and source records.
+
+    Legacy banks have no method field and retain their original Fisher checks.
+    A partially marked bank is invalid rather than treated as a legacy bank.
+    """
+    fields = {
+        "bounded_method", "bounded_covariance", "bounded_covariance_sha256",
+        "bounded_source_sha256",
+    }
+    present = fields.intersection(table.files)
+    if not present:
+        return False
+    if present != fields:
+        raise ValueError(
+            f"Incomplete bounded-bias provenance: {sorted(present)}; redraw points.",
+        )
+    if table["bounded_method"].item() != BOUNDED_BIAS_METHOD:
+        raise ValueError("The bounded-bias method changed; redraw points.")
+    fisher_digest = hashlib.sha256((output / "fisher.npz").read_bytes()).hexdigest()
+    if table["fisher_sha256"].item() != fisher_digest:
+        raise ValueError(
+            "The Fisher archive differs from the bounded point bank; redraw points.",
+        )
+    if table["bounded_source_sha256"].item() != _bounded_bias_source_sha256():
+        raise ValueError("The bounded point-draw source changed; redraw points.")
+    covariance = table["bounded_covariance"]
+    if (covariance.shape != (len(names), len(names))
+            or covariance.dtype != np.float64 or not np.isfinite(covariance).all()):
+        raise ValueError("The bounded covariance has invalid shape or values; redraw points.")
+    digest = hashlib.sha256(covariance.tobytes()).hexdigest()
+    if table["bounded_covariance_sha256"].item() != digest:
+        raise ValueError("The bounded covariance hash differs; redraw points.")
+    np.testing.assert_allclose(covariance, covariance.T, rtol=1.e-10, atol=1.e-12)
+    np.linalg.cholesky(covariance)
+    if table["names"].tolist() != names:
+        raise ValueError("The point bank names differ from the Fisher names; redraw points.")
+    difference = table["values"] - center
+    solved = np.linalg.solve(covariance, difference.T).T
+    distances = np.einsum("ij,ij->i", solved, difference)
+    np.testing.assert_allclose(table["mahalanobis2"], distances, rtol=1.e-9, atol=1.e-8)
+    return True
+
+
+def _bounded_sample_covariance(record, names, lower, upper):
+    """Reconstruct the weighted covariance only when contours use the cloud."""
+    if record["names"].tolist() != names:
+        raise ValueError("Bounded sample names differ from the Fisher names; resample.")
+    np.testing.assert_array_equal(record["lower"], lower)
+    np.testing.assert_array_equal(record["upper"], upper)
+    if not bool(record["sampling_valid"]) or not bool(record["coarse_sampling_valid"]):
+        raise ValueError("Bounded sampling did not converge; resample before contours.")
+    values = record["values"]
+    weights = record["weights"]
+    if (values.ndim != 2 or values.shape[1] != len(names)
+            or weights.shape != (len(values),) or not np.isfinite(values).all()
+            or not np.isfinite(weights).all() or weights.sum() <= 0):
+        raise ValueError("Bounded sample rows or weights are invalid; resample.")
+    normalized = weights / weights.sum()
+    mean = normalized @ values
+    delta = values - mean
+    return delta.T @ (normalized[:, None] * delta)
+
+
+def _receipt_differences(saved, today):
+    """Require the current bounded method even for a newly made legacy receipt."""
+    differing = []
+    for name in sorted(set(saved) | set(today)):
+        if saved.get(name) != today.get(name):
+            differing.append(name)
+    if (today["point_metric"] != BOUNDED_BIAS_METHOD
+            and "point_metric" not in differing):
+        differing.append("point_metric")
+    return differing
 
 
 def cap_figures(folder):
@@ -136,6 +232,7 @@ def seed_study(
     output.mkdir(parents=True, exist_ok=True)
     # the per-cap figures are records of the points, like STUDY_POINT_RECORDS
     skipped = set(STUDY_POINT_RECORDS) | set(cap_figures(published))
+    skipped.add("bounded_samples.npz")
     for path in sorted(published.iterdir()):
         if path.is_file() and path.name not in skipped:
             shutil.copyfile(path, output / path.name)
@@ -536,13 +633,14 @@ class BiasStudy:
                                in the published folder;
           grid               = the study definition (this dataclass) and
                                RECEIPT_MODES.
+          point_metric       = the bounded method or legacy raw Fisher label.
 
         Arguments:
           u         = the project's cocoa_test_utils module.
           published = the published study folder.
 
         Returns:
-          dict {part name: SHA-256 digest}.
+          dict {part name: SHA-256 digest}, with point_metric as a method label.
 
         Raises:
           FileNotFoundError when a file of RECEIPT_RECORDS is missing.
@@ -564,6 +662,16 @@ class BiasStudy:
         records = {}
         for name in RECEIPT_RECORDS:
             records[name] = hashlib.sha256((Path(published) / name).read_bytes()).hexdigest()
+        with np.load(Path(published) / "fisher.npz") as fisher_record:
+            fisher_names = fisher_record["names"].tolist()
+            fisher_center = fisher_record["center"]
+        with np.load(Path(published) / "bias_points.npz") as points:
+            bounded = _check_bounded_points(
+                table=points,
+                output=Path(published),
+                names=fisher_names,
+                center=fisher_center,
+            )
         identity = {
             "computation_sources_sha256": computation_sources_digest(
                 cocoa_root=cocoa_root,
@@ -577,6 +685,7 @@ class BiasStudy:
             "numerical_settings": reference_store.canonical_digest(value=configurations),
             "published_records": reference_store.canonical_digest(value=records),
             "grid": reference_store.canonical_digest(value=grid),
+            "point_metric": BOUNDED_BIAS_METHOD if bounded else "legacy_raw_fisher",
         }
 
     def windows_stage(
@@ -882,7 +991,7 @@ class BiasStudy:
             )
             # Lazeyras et al. Eq. 5.2 (https://arxiv.org/abs/1511.01096) gives
             # nonzero centers only. Each quadratic bias is sampled independently.
-            center[quadratic] = .412 - 2.143*b + .929*b**2 + .008*b**3
+            center[quadratic] = quadratic_bias_center(linear=b)
             spec = info["params"][quadratic]
             if 0. != spec.pop("value"):
                 raise ValueError(f"Changed production fiducial for {quadratic}.")
@@ -1176,9 +1285,10 @@ class BiasStudy:
     ):
         """Keep exactly 25 joint prior draws and 25 full-dimensional Fisher draws.
 
-        The focused proposal uses the Cholesky factor of the full Fisher precision.
-        Of the 25 focused draws, 13 lie inside the joint 68% Fisher region and
-        12 between the joint 68% and 95% regions (shared draw_focused_rows).
+        Rank zero integrates the full Fisher over the prior support, then shares
+        its bounded covariance. The focused proposal uses that covariance at
+        the original center. Thirteen rows lie inside its joint 68% region and
+        twelve between its joint 68% and 95% regions (shared draw_focused_rows).
         Both groups obey the Cobaya priors, including the amplitude–bias cuts.
         """
         (
@@ -1197,7 +1307,30 @@ class BiasStudy:
             fisher = saved["fisher"]
             mu = saved["center"]
             np.testing.assert_array_equal(mu, [center[n] for n in names])
-        factor = np.linalg.cholesky(fisher)
+        if set(names) != set(prior.params) or len(names) != len(prior.params):
+            raise ValueError("The Fisher must include every sampled parameter; recompute it.")
+        from shared_test_units.fisher import sample_matter_emulator_fisher
+
+        rank = 0 if comm is None else comm.Get_rank()
+        bounded = None
+        failure = None
+        if rank == 0:
+            try:
+                bounded = sample_matter_emulator_fisher(output=output)
+            except Exception as error:
+                failure = f"{type(error).__name__}: {error}"
+        if comm is not None:
+            failure = comm.bcast(failure, root=0)
+            bounded_covariance = comm.bcast(
+                None if rank != 0 or failure else bounded["covariance"], root=0,
+            )
+        elif failure is None:
+            bounded_covariance = bounded["covariance"]
+        if failure is not None:
+            raise ValueError(f"Rank 0 bounded-Fisher sampling failed: {failure}")
+        if bounded_covariance.shape != fisher.shape or not np.isfinite(bounded_covariance).all():
+            raise ValueError("Bounded covariance has invalid shape or values; resample.")
+        factor = np.linalg.cholesky(bounded_covariance)
         bias_names = self.bias_names
 
         def check_row(row):
@@ -1237,7 +1370,6 @@ class BiasStudy:
         # CAMB sigma8 outside u.SIGMA8_WINDOW takes the next proposal of the
         # same walk that passes check_row and the window.
         sigma8_example = getattr(u, "BIAS_STUDY_SIGMA8_EXAMPLE", None)
-        rank = 0 if comm is None else comm.Get_rank()
         size = 1 if comm is None else comm.Get_size()
         sigma8_record = {}
         model = None
@@ -1312,14 +1444,13 @@ class BiasStudy:
                 "broad_rejected_json": json.dumps(skipped),
             }
         # Focused group: the shared draw_focused_rows, 13 rows inside the
-        # joint 68% Fisher region and 12 between 68% and 95%. The proposal
-        # solves L^T dx = g with F = L L^T, so dx has covariance F^-1.
+        # joint 68% bounded-covariance region and 12 between 68% and 95%.
         drawn = draw_focused_rows(
             proposal={
                 "kind": "gaussian",
                 "center": mu,
                 "root": factor,
-                "root_of": "precision",
+                "root_of": "covariance",
             },
             check_row=check_row,
             seed=25026,
@@ -1343,11 +1474,8 @@ class BiasStudy:
         selected = rows + drawn["rows"]
         trials = ids + drawn["proposal_indices"]
         deviations = np.array(selected) - mu
-        distances = np.einsum(
-            "ij,ij->i",
-            deviations @ fisher,
-            deviations,
-        )
+        solved = np.linalg.solve(bounded_covariance, deviations.T).T
+        distances = np.einsum("ij,ij->i", solved, deviations)
         focused_inner = check_focused_groups(
             radius2=distances[25:],
             dimension=len(names),
@@ -1367,6 +1495,12 @@ class BiasStudy:
             focused_inner=focused_inner,
             focused_rejected_json=json.dumps(drawn["rejected"], sort_keys=True),
             fisher_sha256=hashlib.sha256((output / "fisher.npz").read_bytes()).hexdigest(),
+            bounded_method=BOUNDED_BIAS_METHOD,
+            bounded_covariance=bounded_covariance,
+            bounded_covariance_sha256=hashlib.sha256(
+                bounded_covariance.tobytes(),
+            ).hexdigest(),
+            bounded_source_sha256=_bounded_bias_source_sha256(),
             **sigma8_record,
         )
 
@@ -1377,9 +1511,44 @@ class BiasStudy:
             sample_matter_emulator_fisher,
         )
 
-        sample_matter_emulator_fisher(output=output)
+        points_path = output / "bias_points.npz"
+        bounded_covariance = None
+        if points_path.is_file():
+            with np.load(output / "fisher.npz") as fisher_record:
+                fisher_names = fisher_record["names"].tolist()
+                fisher_center = fisher_record["center"]
+                fisher_lower = fisher_record["lower"]
+                fisher_upper = fisher_record["upper"]
+            with np.load(points_path) as points:
+                if _check_bounded_points(
+                    table=points,
+                    output=output,
+                    names=fisher_names,
+                    center=fisher_center,
+                ):
+                    bounded_covariance = points["bounded_covariance"]
+        if bounded_covariance is None or not (output / "bounded_samples.npz").is_file():
+            sample_matter_emulator_fisher(output=output)
         panels = {}
         with np.load(output / "bounded_samples.npz") as record:
+            if bounded_covariance is not None:
+                sampled_covariance = _bounded_sample_covariance(
+                    record=record,
+                    names=fisher_names,
+                    lower=fisher_lower,
+                    upper=fisher_upper,
+                )
+                scale = np.sqrt(np.outer(
+                    np.diag(bounded_covariance), np.diag(bounded_covariance),
+                ))
+                relative_shift = np.max(np.abs(
+                    (sampled_covariance - bounded_covariance) / scale,
+                ))
+                if not np.isfinite(relative_shift) or relative_shift > 1.e-6:
+                    raise ValueError(
+                        "Bounded contour covariance differs from the point metric; "
+                        "resample and redraw the points.",
+                    )
             for bias in self.bias_names:
                 contours = _matter_emulator_contours(record=record, names=[bias, "omegam"])
                 panels[bias] = contours["panels"]["omegam"]
@@ -1413,6 +1582,15 @@ class BiasStudy:
             names = table["names"].tolist()
             values = table["values"]
             groups = table["group"]
+            with np.load(output / "fisher.npz") as fisher_record:
+                fisher_names = fisher_record["names"].tolist()
+                fisher_center = fisher_record["center"]
+            _check_bounded_points(
+                table=table,
+                output=output,
+                names=fisher_names,
+                center=fisher_center,
+            )
             if values.shape != (50, self.dimension):
                 raise ValueError("The bank must contain all 50 full-dimensional points.")
             np.testing.assert_array_equal(groups, ["prior"]*25 + ["focused"]*25)
@@ -2319,11 +2497,12 @@ class BiasStudy:
                 print(f"bias receipt: repeat: {receipt} does not exist", flush=True)
                 return
             saved = json.loads(receipt.read_text())["parts"]
-            today = self.receipt_parts(u=u, published=args.output.resolve())
-            differing = []
-            for name in sorted(set(saved) | set(today)):
-                if saved.get(name) != today.get(name):
-                    differing.append(name)
+            try:
+                today = self.receipt_parts(u=u, published=args.output.resolve())
+            except (ValueError, AssertionError, np.linalg.LinAlgError) as error:
+                print(f"bias receipt: repeat: point validation failed: {error}", flush=True)
+                return
+            differing = _receipt_differences(saved=saved, today=today)
             if differing:
                 print(f"bias receipt: repeat: these parts differ from {receipt}: "
                       f"{', '.join(differing)}", flush=True)

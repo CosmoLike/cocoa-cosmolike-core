@@ -47,6 +47,9 @@ def _model():
 def test_free_bias_is_an_independent_fisher_column():
     """The b1 relation sets the center and never ties b2 to b1 in the prior."""
     info = _model()
+    # The published configuration pins the computed center, including
+    # its last bit. Integer powers may use a platform-specific libm.
+    assert -0.47680293802113793 == survey_bias.quadratic_bias_center(1.72716)
     assert ["toy_B2_1"] == survey_bias.free_bias_model(info)
     assert {"min": -3., "max": 3.} == info["params"]["toy_B2_1"]["prior"]
     assert {"value": 0.} == info["params"]["toy_B2_2"]
@@ -111,3 +114,38 @@ def test_old_point_bank_cannot_supply_new_bias_rows(tmp_path):
     survey_bias.free_bias_model(info)
     with pytest.raises(ValueError, match="every sampled coordinate"):
         survey_joint.read_joint(folder=tmp_path / "old", info=info)
+
+
+def test_prior_box_sets_the_focus_metric_and_replay_checks_the_covariance(tmp_path):
+    """A wide Gaussian truncated to a narrow bin has nearly uniform variance."""
+    info = _model()
+    folder = tmp_path / "reference"
+    folder.mkdir()
+    # The second direction has sigma 100 before the prior [0.5, 2.5].
+    np.savez(
+        folder / "fisher.npz",
+        names=["omegam", "toy_B1_1"],
+        center=[0.31, 1.4],
+        lower=[0.2, 0.5],
+        upper=[0.45, 2.5],
+        fisher=[[10000., 0.], [0., 0.0001]],
+    )
+    survey_joint.export_reference(folder=folder, info=info)
+    names = ["omegam", "toy_B1_1"]
+    covariance = survey_joint.read_covariance(folder=folder, names=names)
+    assert covariance[1, 1] == pytest.approx(2.0**2 / 12.0, rel=0.002)
+    assert not (folder / "bounded_samples.npz").exists()
+    focused, broad, radii, inner = survey_joint.joint_draws(
+        folder=folder,
+        info=info,
+        seed=10137,
+    )
+    assert 25 == len(focused) == len(broad)
+    assert 13 == sum(inner)
+    values = np.array([[point[name] for name in names] for point in focused])
+    delta = values - [0.31, 1.4]
+    np.testing.assert_allclose(radii, np.sum(delta * (delta @ np.linalg.inv(covariance)), axis=1))
+    path = folder / "bounded_covariance.txt"
+    path.write_text(path.read_text() + "\n")
+    with pytest.raises(ValueError, match="bounded covariance"):
+        survey_joint.joint_draws(folder=folder, info=info, seed=10137)

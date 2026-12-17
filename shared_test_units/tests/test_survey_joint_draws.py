@@ -52,12 +52,12 @@ def test_joint_draws_cover_all_coordinates_and_full_fisher_shell():
     """Require complete, deterministic focused and separate broad banks."""
     info, names, center, precision, bounds = _joint_input()
     focused, broad = draw_joint_points(
-        info=info, names=names, center=center, precision=precision,
+        info=info, names=names, center=center, covariance=np.linalg.inv(precision),
         bounds=bounds, seed=37,
     )
     assert len(focused) == len(broad) == 25
     assert (focused, broad) == draw_joint_points(
-        info=info, names=names, center=center, precision=precision,
+        info=info, names=names, center=center, covariance=np.linalg.inv(precision),
         bounds=bounds, seed=37,
     )
 
@@ -92,7 +92,7 @@ def test_joint_draws_cover_all_coordinates_and_full_fisher_shell():
     changed_precision = precision.copy()
     changed_precision[1, 2] = changed_precision[2, 1] = -10.0
     changed_focused, changed_broad = draw_joint_points(
-        info=info, names=names, center=center, precision=changed_precision,
+        info=info, names=names, center=center, covariance=np.linalg.inv(changed_precision),
         bounds=bounds, seed=37,
     )
     assert changed_broad == broad
@@ -101,17 +101,18 @@ def test_joint_draws_cover_all_coordinates_and_full_fisher_shell():
 
 @pytest.mark.parametrize("change", [
     "missing_b2", "duplicate_name", "unknown_name", "short_center",
-    "nonfinite_center", "short_precision", "nonfinite_precision",
-    "nonsymmetric_precision", "singular_precision", "short_bounds",
+    "nonfinite_center", "short_covariance", "nonfinite_covariance",
+    "nonsymmetric_covariance", "singular_covariance", "short_bounds",
     "nonfinite_bounds", "reversed_bounds",
 ])
 def test_joint_draw_rejects_incomplete_or_invalid_fisher(change):
     """Refuse malformed joint inputs before any sample can be accepted."""
     info, names, center, precision, bounds = _joint_input()
+    covariance = np.linalg.inv(precision)
     if change == "missing_b2":
         names = names[:2]
         center = center[:2]
-        precision = precision[:2, :2]
+        covariance = covariance[:2, :2]
         bounds = (bounds[0][:2], bounds[1][:2])
     elif change == "duplicate_name":
         names[2] = names[1]
@@ -121,15 +122,16 @@ def test_joint_draw_rejects_incomplete_or_invalid_fisher(change):
         center = center[:2]
     elif change == "nonfinite_center":
         center[2] = np.nan
-    elif change == "short_precision":
-        precision = precision[:2, :2]
-    elif change == "nonfinite_precision":
-        precision[1, 2] = np.inf
-    elif change == "nonsymmetric_precision":
-        precision[1, 2] = 0.0
-    elif change == "singular_precision":
-        precision[2] = precision[1]
-        precision[:, 2] = precision[:, 1]
+    elif change == "short_covariance":
+        covariance = covariance[:2, :2]
+    elif change == "nonfinite_covariance":
+        covariance[1, 2] = np.inf
+    elif change == "nonsymmetric_covariance":
+        covariance[1, 2] = 0.0
+    elif change == "singular_covariance":
+        covariance[2] = covariance[1]
+        covariance[:, 2] = covariance[:, 1]
+        covariance[2, 2] = -1.0
     elif change == "short_bounds":
         bounds = (bounds[0][:2], bounds[1])
     elif change == "nonfinite_bounds":
@@ -138,62 +140,6 @@ def test_joint_draw_rejects_incomplete_or_invalid_fisher(change):
         bounds[0][2] = bounds[1][2]
     with pytest.raises(ValueError):
         draw_joint_points(
-            info=info, names=names, center=center, precision=precision,
+            info=info, names=names, center=center, covariance=covariance,
             bounds=bounds, seed=37,
-        )
-
-
-def test_box_screen_preserves_the_exact_scalar_walk():
-    """All accepted coordinates, rejection counts and indices must agree.
-
-    A narrow first coordinate makes many 4096-row batches miss the box.
-    A cut involving the other coordinates is checked on individual survivors.
-    """
-    from shared_test_units.common import draw_focused_rows
-
-    proposal = {
-        "kind": "gaussian",
-        "center": np.zeros(3),
-        "root_of": "precision",
-        "root": np.array([
-            [1.0, 0.0, 0.0],
-            [0.3, 1.0, 0.0],
-            [0.5, 0.6, 1.0],
-        ]),
-    }
-    upper = np.array([0.001, np.inf, np.inf])
-    lower = -upper
-
-    def check(row):
-        if np.any(row < lower) or np.any(row > upper):
-            return "bounds"
-        if 0.7 < row[1] + row[2]:
-            return "joint_cut"
-        return ""
-
-    scalar = draw_focused_rows(
-        proposal=proposal,
-        check_row=check,
-        seed=10137,
-    )
-    batched = draw_focused_rows(
-        proposal=proposal,
-        check_row=check,
-        seed=10137,
-        bounds=(lower, upper),
-    )
-    assert 8192 < batched["proposals"]
-    assert 0 < batched["rejected"]["joint_cut"]
-    for key in scalar:
-        if "rejected" == key:
-            assert scalar[key] == batched[key]
-        else:
-            np.testing.assert_array_equal(scalar[key], batched[key])
-    with pytest.raises(ValueError, match="After 9999 proposals"):
-        draw_focused_rows(
-            proposal=proposal,
-            check_row=check,
-            seed=10137,
-            bounds=(lower, upper),
-            max_proposals=9999,
         )

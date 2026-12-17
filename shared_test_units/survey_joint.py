@@ -15,6 +15,12 @@ from .common import check_focused_groups, make_model
 from .emulator import _fisher_derivative_mode
 
 
+METRIC = "prior_bounded_joint_covariance_v1"
+SAMPLE_POWER = 18
+SCRAMBLES = (137, 138)
+MIN_EFFECTIVE = 200
+
+
 def refined(info):
     """Apply the survey Fisher Higher controls on the derivative path only."""
     derivative = deepcopy(info)
@@ -193,6 +199,8 @@ def reference_identity(
         "survey": signature.hexdigest(),
         "sources": source.hexdigest(),
         "matrix": sha256((folder / "fisher.npz").read_bytes()).hexdigest(),
+        "reference": sha256((folder / "reference.json").read_bytes()).hexdigest(),
+        "covariance": sha256((folder / "bounded_covariance.txt").read_bytes()).hexdigest(),
         "model": sha256((folder / "benchmark.yaml").read_bytes()).hexdigest(),
     }
 
@@ -351,6 +359,48 @@ def read_joint(
     return names, mu, matrix, bounds
 
 
+def _sampling_record(folder):
+    """Bind the proposal to its joint Fisher, integration controls and checks."""
+    files = {}
+    for filename in (
+        "fisher.npz",
+        "bounded_covariance.txt",
+        "sampling_checks.txt",
+        "sampling_convergence.txt",
+        "sampling_definition.txt",
+    ):
+        files[filename] = sha256((folder / filename).read_bytes()).hexdigest()
+    return {
+        "metric": METRIC,
+        "sample_power": SAMPLE_POWER,
+        "seeds": list(SCRAMBLES),
+        "minimum_effective": MIN_EFFECTIVE,
+        "sha256": files,
+    }
+
+
+def read_covariance(
+    folder,  # run-local joint forecast
+    names,  # ordered sampled coordinates in the raw archive
+):
+    """Require the complete covariance from a successful bounded integration."""
+    record = json.loads((folder / "reference.json").read_text())
+    if record.get("sampling") != _sampling_record(folder):
+        raise ValueError(f"{folder}: bounded covariance or Fisher inputs changed. Redraw points.")
+    path = folder / "bounded_covariance.txt"
+    with path.open() as stream:
+        header = stream.readline().removeprefix("# ").split()
+    covariance = np.loadtxt(path, ndmin=2)
+    if header != names or record["names"] != names:
+        raise ValueError(f"{path}: covariance coordinates differ from the joint Fisher.")
+    if (covariance.shape != (len(names), len(names))
+            or not np.isfinite(covariance).all()
+            or not np.allclose(covariance, covariance.T, rtol=1.e-10, atol=1.e-12)):
+        raise ValueError(f"{path}: expected one symmetric finite covariance over all parameters.")
+    np.linalg.cholesky(covariance)
+    return covariance
+
+
 def export_reference(
     folder,  # run-local Fisher directory
     info,  # resolved model with fiducial
@@ -359,7 +409,29 @@ def export_reference(
     from .survey_accuracy import save
 
     names, mu, matrix, bounds = read_joint(folder=folder, info=info)
-    record = {"names": names, "center": mu.tolist()}
+    # The Fisher already contains Gaussian prior curvature. Integrate its
+    # hard cuts once, then keep the bounded covariance for every replay.
+    samples = fisher.sample_matter_emulator_fisher(
+        output=folder,
+        sample_power=SAMPLE_POWER,
+        seeds=SCRAMBLES,
+        min_effective=MIN_EFFECTIVE,
+        save_samples=False,
+    )
+    if list(samples["names"]) != names:
+        raise ValueError(f"{folder}: integration changed the order of the Fisher columns.")
+    covariance = samples["covariance"]
+    np.linalg.cholesky(covariance)
+    np.savetxt(
+        fname=folder / "bounded_covariance.txt",
+        X=covariance,
+        header=" ".join(names),
+    )
+    record = {
+        "names": names,
+        "center": mu.tolist(),
+        "sampling": _sampling_record(folder),
+    }
     for key, side in zip(("lower", "upper"), bounds, strict=True):
         record[key] = [float(v) if np.isfinite(v) else None for v in side]
     np.savetxt(
@@ -375,19 +447,24 @@ def joint_draws(
     info,  # sampled priors including the physical hard cuts
     seed,  # independent deterministic focused and broad sequences
 ):
-    """Draw and verify the complete correlated rows against the saved precision."""
-    names, mu, matrix, bounds = read_joint(folder=folder, info=info)
+    """Draw and classify every focused row in the same prior-bounded metric."""
+    names, mu, unused_fisher, bounds = read_joint(folder=folder, info=info)
+    covariance = read_covariance(folder=folder, names=names)
     focused, broad = survey_joint_draws.draw_joint_points(
         info=info,
         names=names,
         center=mu,
-        precision=matrix,
+        covariance=covariance,
         bounds=bounds,
         seed=seed,
     )
     coordinates = np.array([[point[name] for name in names] for point in focused])
-    delta = coordinates - mu
-    radii = np.einsum("ij,ij->i", delta @ matrix, delta)
+    radii = common.focused_radius2(
+        rows=coordinates,
+        center=mu,
+        matrix=covariance,
+        matrix_kind="covariance",
+    )
     inner = check_focused_groups(
         radius2=radii,
         dimension=len(names),

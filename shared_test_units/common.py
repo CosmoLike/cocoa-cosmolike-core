@@ -1778,59 +1778,11 @@ def focused_limits(
     return inner_limit, outer_limit
 
 
-def _empty_fisher_batch(
-    normals,  # consecutive Gaussian proposals, shape (batch, dimension)
-    center,  # fiducial coordinates
-    root,  # lower Cholesky factor of the Fisher precision
-    bounds,  # lower and upper limits in the same coordinate order
-    inner_limit,  # squared radius of the joint 68% region
-    outer_limit,  # squared radius of the joint 95% region
-    inner_full,  # no more inner points needed
-    shell_full,  # no more outer points needed
-    rejected,  # rejection counts, updated only if the whole batch fails
-):
-    """Skip only whole batches with no possible survivor of the box cut.
-
-    All arrays are float64. Near a boundary, or if even one row can pass,
-    leave the entire batch to the scalar walk. This keeps its proposal
-    order, its Cholesky solve for accepted rows and its stopping index.
-    """
-    import numpy as np
-    from scipy.linalg import solve_triangular
-
-    radius2 = np.einsum("ij,ij->i", normals, normals)
-    for limit in (inner_limit, outer_limit):
-        if np.any(np.abs(radius2 - limit) <= 2 * FOCUSED_BOUNDARY_MARGIN * limit):
-            return False
-    outside = radius2 > outer_limit
-    inner = radius2 <= inner_limit
-    full = (inner & inner_full) | (~inner & shell_full)
-    eligible = ~outside & ~full
-    count = int(np.count_nonzero(eligible))
-    if count:
-        # Each column solves L^T dx = g, retaining the full correlation.
-        offsets = solve_triangular(root.T, normals[eligible].T, lower=False)
-        points = center + offsets.T
-        if not np.isfinite(points).all():
-            return False
-        lower, upper = bounds
-        margin = FOCUSED_REPLAY_RTOL * (1 + np.abs(center) + np.abs(points))
-        within = (points >= lower - margin) & (points <= upper + margin)
-        if np.any(np.all(within, axis=1)):
-            return False
-        rejected["bounds"] = rejected.get("bounds", 0) + count
-
-    rejected["joint_95"] += int(np.count_nonzero(outside))
-    rejected["group_full"] += int(np.count_nonzero(full & ~outside))
-    return True
-
-
 def draw_focused_rows(
     proposal,  # dict describing the proposal distribution (see below)
     check_row,  # function(row) -> "" when the row passes, else a reason name
     seed,  # seed of the numpy generator of the proposals
     max_proposals=FOCUSED_MAX_PROPOSALS,  # proposals before giving up
-    bounds=None,  # optional coordinate bounds for long precision walks
 ):
     """Draw the 25 focused rows: FOCUSED_INNER inner and FOCUSED_SHELL shell rows.
 
@@ -1870,9 +1822,6 @@ def draw_focused_rows(
                       name (for example "prior"), counted in the rejections.
       seed          = integer seed of np.random.default_rng.
       max_proposals = largest number of proposals (default: FOCUSED_MAX_PROPOSALS).
-      bounds        = optional (lower, upper) vectors for a precision proposal.
-                      Check these before check_row. Empty batches can then
-                      be counted together without calling check_row.
 
     Returns:
       dict with
@@ -1909,12 +1858,6 @@ def draw_focused_rows(
             f"needs ({dimension}, {dimension}).",
         )
     inner_limit, outer_limit = focused_limits(dimension=dimension)
-    if bounds is not None:
-        if "precision" != root_of or (2, dimension) != np.shape(bounds):
-            raise ValueError("Batch bounds need a precision root and two limits per coordinate.")
-        lower, upper = bounds
-        if not np.all(np.asarray(lower) < np.asarray(upper)):
-            raise ValueError("Every lower Fisher bound must be below its upper bound.")
 
     generator = np.random.default_rng(seed)
     rows = []
@@ -1931,36 +1874,11 @@ def draw_focused_rows(
         "duplicate": 0,
         "group_full": 0,
     }
-    index = -1
-    batch_end = 0
-    while index + 1 < max_proposals:
+    for index in range(max_proposals):
         if FOCUSED_INNER == inner and FOCUSED_SHELL == shell:
             break
-        index += 1
-        # Most forecasts fill both groups in the first few hundred trials.
-        # On weakly constrained probes, test long runs of rejections together.
-        if bounds is None or index < 256:
-            gaussian = generator.normal(size=dimension)
-        else:
-            if index >= batch_end:
-                batch_start = index
-                batch_end = min(index + 4096, max_proposals)
-                batch = generator.normal(size=(batch_end - index, dimension))
-                if _empty_fisher_batch(
-                    normals=batch,
-                    center=center,
-                    root=root,
-                    bounds=bounds,
-                    inner_limit=inner_limit,
-                    outer_limit=outer_limit,
-                    inner_full=FOCUSED_INNER == inner,
-                    shell_full=FOCUSED_SHELL == shell,
-                    rejected=rejected,
-                ):
-                    index = batch_end - 1
-                    continue
-            gaussian = batch[index - batch_start]
         # one proposal: the row and its squared Fisher distance
+        gaussian = generator.normal(size=dimension)
         radius2 = float(gaussian @ gaussian)
         if "covariance" == root_of:
             row = center + root @ gaussian
@@ -1995,8 +1913,6 @@ def draw_focused_rows(
         reason = ""
         if not np.isfinite(row).all():
             reason = "prior"
-        elif bounds is not None and (np.any(row < lower) or np.any(row > upper)):
-            reason = "bounds"
         else:
             reason = check_row(row)
         if "" != reason:
