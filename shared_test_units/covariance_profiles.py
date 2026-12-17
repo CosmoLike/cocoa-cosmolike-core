@@ -17,6 +17,137 @@ NAMES = ("mcmc", "midpoint", "postprocessing")
 HALO = ("halo_128", "halo_256")
 
 
+def table1_selection(
+    accuracy,  # project's w0wa accuracy driver
+    table1_setting,  # project's Table 1 selection function
+    output_root,  # data_vector/w0wa_accuracy folder
+    probe,  # likelihood probe, such as 3x2pt
+    info=None,  # checked Cobaya input, or None to read it here
+    likelihood=None,  # checked likelihood name, paired with info
+):
+    """Reconstruct a Table 1 postprocessing setting from its project driver.
+
+    Arguments:
+      accuracy       = the project's w0wa accuracy module.
+      table1_setting = its Table 1 selection function.
+      output_root    = data_vector/w0wa_accuracy folder.
+      probe          = likelihood probe, such as 3x2pt.
+      info           = checked Cobaya input, or None to read it here.
+      likelihood     = checked likelihood name, paired with info.
+
+    Returns:
+      (info, likelihood name, postprocessing setting, row label, canonical SHA-256).
+    Raises:
+      ValueError if exactly one checked input is supplied.
+    """
+    if (info is None) != (likelihood is None):
+        raise ValueError("Provide both the checked input and likelihood name")
+    if info is None:
+        info, likelihood = accuracy.configuration(probe=probe)
+    ladder, _ = accuracy.candidates(
+        info=info,
+        like=likelihood,
+        probe=probe,
+    )
+    post, label = table1_setting(
+        probe=probe,
+        ladder=ladder,
+        output_root=output_root,
+    )
+    return info, likelihood, post, label, accuracy.canonical(post)
+
+
+def table1_controls(
+    native,  # resolved likelihood settings at one endpoint
+    camb,  # resolved CAMB extra arguments at the same endpoint
+    error_message="Verify the 3x2pt CAMB model, neutrino and lensing settings",
+):
+    """Read covariance controls from a checked CAMB 3x2pt configuration.
+
+    Arguments:
+      native        = resolved likelihood settings at this endpoint.
+      camb          = resolved CAMB extra arguments at this endpoint.
+      error_message = project wording for a CAMB settings mismatch.
+
+    Returns:
+      The eight numerical controls shared with the covariance calculation.
+    Raises:
+      ValueError if the model, neutrino or lensing choices differ.
+    """
+    if ("mead2020" != camb["halofit_version"]
+            or 3.046 != camb["nnu"]
+            or 3.046 != camb["standard_neutrino_neff"]
+            or 1 != camb["lens_potential_accuracy"]):
+        raise ValueError(error_message)
+    return {
+        "accuracyboost": native["accuracyboost"],
+        "lmax": native["lmax"],
+        "lmax_nonlimber": native["lmax_nonlimber"],
+        "nonlimber_accuracyboost": native["nonlimber_accuracyboost"],
+        "kmax_boltzmann": native["kmax_boltzmann"],
+        "AccuracyBoost": camb["AccuracyBoost"],
+        "k_per_logint": camb["k_per_logint"],
+        "kmax": camb["kmax"],
+    }
+
+
+def table1_profiles(
+    start,  # controls of the MCMC endpoint
+    end,  # controls of the postprocessing endpoint
+    expected,  # pinned (MCMC, postprocessing) value per control
+    midpoint_nonlimber,  # survey's inclusive midpoint cutoff
+    detailed_error,  # whether the mismatch message includes observed values
+):
+    """Assemble three covariance profiles and two halo refinements.
+
+    The likelihood's exclusive non-Limber cap is carried as a control;
+    the caller supplies the survey's covariance midpoint convention.
+    The halo refinements reuse the postprocessing row exactly.
+
+    Arguments:
+      start              = MCMC endpoint controls.
+      end                = postprocessing endpoint controls.
+      expected           = pinned (MCMC, postprocessing) pair per control.
+      midpoint_nonlimber = survey's inclusive midpoint cutoff.
+      detailed_error     = whether a mismatch names observed values.
+
+    Returns:
+      Five controls in reporting order.
+    Raises:
+      ValueError if either endpoint differs from its pinned pair.
+    """
+    middle = {}
+    for key, pair in expected.items():
+        values = start[key], end[key]
+        if values != pair:
+            if detailed_error:
+                raise ValueError(f"3x2pt {key} endpoints {values} differ from {pair}")
+            raise ValueError(f"3x2pt {key} endpoints differ from {pair}")
+        middle[key] = (start[key] + end[key]) / 2
+    middle["lmax_nonlimber"] = midpoint_nonlimber
+
+    result = {
+        "mcmc": start,
+        "midpoint": middle,
+        "postprocessing": end,
+    }
+    for level, row in enumerate(result.values(), start=1):
+        row["integration_accuracy_limber"] = level
+        row["lmax"] = int(row["lmax"])
+        row["k_per_logint"] = int(row["k_per_logint"])
+        requested = row["kmax_boltzmann"] * row["accuracyboost"]
+        row["effective_kmax"] = max(row["kmax"], requested)
+        # The native radial factor is rounded up to a power of two.
+        factor = row["accuracyboost"] * row["nonlimber_accuracyboost"]
+        radial = 1
+        while radial < factor:
+            radial *= 2
+        row["radial_boost"] = radial
+    result["halo_128"] = dict(end, integration_accuracy_halo=1)
+    result["halo_256"] = dict(end, integration_accuracy_halo=2)
+    return result
+
+
 def trial_names(records):
     """Order the three profiles and any additional halo trials.
 

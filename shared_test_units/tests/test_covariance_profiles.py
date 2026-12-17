@@ -37,6 +37,61 @@ def _inputs():
     return base, specifications
 
 
+def test_table1_endpoints_and_halo_trials():
+    """The measured endpoints must stay pinned before adding halo refinements."""
+    native = {
+        "accuracyboost": 1,
+        "lmax": 65000,
+        "lmax_nonlimber": 225,
+        "nonlimber_accuracyboost": 1,
+        "kmax_boltzmann": 5,
+    }
+    camb = {
+        "halofit_version": "mead2020",
+        "nnu": 3.046,
+        "standard_neutrino_neff": 3.046,
+        "lens_potential_accuracy": 1,
+        "AccuracyBoost": 1.05,
+        "k_per_logint": 10,
+        "kmax": 10,
+    }
+    start = profiles.table1_controls(native=native, camb=camb)
+    higher_native = dict(native, accuracyboost=3, lmax=200000, lmax_nonlimber=400,
+                         kmax_boltzmann=40)
+    higher_camb = dict(camb, AccuracyBoost=2, k_per_logint=50, kmax=50)
+    end = profiles.table1_controls(native=higher_native, camb=higher_camb)
+    expected = {}
+    for key in start:
+        expected[key] = (start[key], end[key])
+    result = profiles.table1_profiles(
+        start=start,
+        end=end,
+        expected=expected,
+        midpoint_nonlimber=313,
+        detailed_error=True,
+    )
+    assert tuple(result) == profiles.NAMES + profiles.HALO
+    assert result["midpoint"]["lmax_nonlimber"] == 313
+    assert result["postprocessing"]["effective_kmax"] == 120
+    assert result["halo_128"]["integration_accuracy_halo"] == 1
+    assert result["halo_256"]["integration_accuracy_halo"] == 2
+    assert result["halo_128"]["radial_boost"] == result["postprocessing"]["radial_boost"]
+    wrong = dict(expected, kmax=(10, 40))
+    with pytest.raises(ValueError, match="kmax endpoints"):
+        profiles.table1_profiles(
+            start=start,
+            end=end,
+            expected=wrong,
+            midpoint_nonlimber=313,
+            detailed_error=True,
+        )
+    with pytest.raises(ValueError, match="CAMB model"):
+        profiles.table1_controls(
+            native=native,
+            camb=dict(camb, halofit_version="takahashi"),
+        )
+
+
 def test_profile_grids():
     """Changing the final cutoff must preserve the original non-Gaussian grid."""
     base, specifications = _inputs()
