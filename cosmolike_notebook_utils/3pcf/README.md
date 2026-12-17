@@ -55,10 +55,11 @@ describes the physical contributions to a joint covariance.
 
 ## The files of this folder <a name="files"></a>
 
-Table 1 lists the files of this folder. The import of
-[Section 1](#loading) loads every figure function except those of
-`fisher_accuracy.py` and `derivative_templates.py`, which
-[Section 8](#fisher-accuracy) and [Section 9](#derivative-shapes) load.
+Table 1 lists the files of this folder. The import shown in
+[Loading the plotting functions](#loading) loads every figure function
+except those of `fisher_accuracy.py` and `derivative_templates.py`; their
+sections, [Reading Fisher accuracy diagnostics](#fisher-accuracy) and
+[Derivative shapes and parameter degeneracy](#derivative-shapes), load them.
 
 **Table 1.** The files of the three-point plotting package.
 
@@ -152,8 +153,9 @@ not by themselves prove a larger Fisher figure of merit (FoM).
 one additional pair. The following example assumes that a calculation has
 already supplied `radii_arcmin`, `map3`, `reference`, and `triplets`.
 
-**Step :one:**: With the module loaded ([Section 1](#loading)), pass
-those arrays with their physical labels.
+**Step :one:**: With the module loaded as in
+[Loading the plotting functions](#loading), pass those arrays with their
+physical labels.
 
 ```python
 figure, axes = threepoint_plots.plot_Map3(
@@ -222,8 +224,9 @@ requires `opening_angle_deg`, `projection`, and the ordered `triplets`. The
 vertical map axis is the second side; no source or shear-component permutation
 accompanies the transpose needed by Matplotlib's image layout.
 
-**Step :one:**: With the module loaded ([Section 1](#loading)), pass the
-map, its reference and the declared projection.
+**Step :one:**: With the module loaded as in
+[Loading the plotting functions](#loading), pass the map, its reference
+and the declared projection.
 
 ```python
 figure, axes = threepoint_plots.plot_Gamma(
@@ -441,7 +444,7 @@ cosmology, calibration and other IA parameters answers a different question.
 
 ## IA operators and ordered placements <a name="ia-operators"></a>
 
-`plot_ia_operator_placement(radius, values, title="", show=None)` takes
+`plot_ia_operator_placement(radius, values, title="", show=1)` takes
 increasing equal-aperture radii in arcminutes and signed moments `[5,8,nrow]`.
 The operator axis is gravity, linear alignment, density weighting, tidal
 torque, velocity shear. The placement axis is GGG, GGI, GIG, IGG, GII, IIG,
@@ -510,21 +513,20 @@ label or legend that covers the data.
 | `plot_natural_components` | prints `Bad Input (natural components)`, returns `0` | not checked |
 | `plot_Gamma` | prints `Bad Input (Gamma map)`, returns `0` | not checked |
 | `plot_code_comparison` | prints `Bad Input (code comparison)` for a reference without two axes, otherwise `Bad Input (IA components)`; returns `0` | not checked |
-| `plot_parameter_errors` | prints `Bad Input (parameter errors)`, returns `0` | closes the figure, prints `Bad Input (parameter errors)`, returns `0` |
+| `plot_parameter_errors` | prints `Bad Input (parameter errors)`, returns `0` | raises `ValueError` |
 | `plot_noise_contributions` | prints `Bad Input (noise contributions)`, returns `0` | raises `ValueError` |
 | `plot_accuracy_screen` | prints `Bad Input (FoM ratios)`, returns `0` | raises `ValueError` |
 | `plot_full_checks` | prints `Bad Input (FoM ratios)`, returns `0` | raises `ValueError` |
 | `plot_xi_preflight` | prints `Bad Input (xi preflight)`, returns `0` | draws no legend |
 | `plot_derivative_templates` | prints `Bad Input (derivative templates)`, returns `0` | raises `ValueError` |
 | `compare_templates` | raises `ValueError`; a covariance that is not positive definite raises `numpy.linalg.LinAlgError` | draws no figure |
-| `plot_ia_operator_placement` | prints the problem without the `Bad Input` prefix, returns `0` | raises `ValueError` |
+| `plot_ia_operator_placement` | prints `Bad Input (IA operator placement)`, returns `0` | raises `ValueError` |
 | `check_figure_labels` | raises `ValueError` for custom clip shapes and marker subsets | raises `ValueError` naming the label, or when a shared legend leaves the figure |
 
 The plotting functions close their figure before raising a clearance
 `ValueError`. A valid call returns `(figure, axes)` when `show=None`;
-otherwise it displays the figure and returns `None`.
-`plot_ia_operator_placement` uses `show=None` by default, and the other
-figures use `show=1`.
+otherwise it displays the figure and returns `None`. Every plotting
+function of this folder uses `show=1` by default.
 
 A returned plot is a presentation of supplied arrays, not a check of
 their physical units, source-kernel normalization, positive definiteness, or
@@ -568,14 +570,13 @@ python -m pytest --import-mode=importlib \
   cosmolike_notebook_utils/3pcf/tests/test_plots.py
 ```
 
-**Step :four:**: Render the figures into `chains/3pcf_plot_examples/` of the
-des_3pcf project. Replace `/absolute/path/to/Cocoa` with the full path of
-the `Cocoa` folder.
+**Step :four:**: Render the figures. They go into
+`chains/3pcf_plot_examples/` of the des_3pcf project. Replace
+`/absolute/path/to/Cocoa` with the full path of the `Cocoa` folder.
 
 ```bash
 python cosmolike_notebook_utils/3pcf/tests/render_examples.py \
-  --project-dir /absolute/path/to/Cocoa/projects/des_3pcf \
-  --output-dir /absolute/path/to/Cocoa/projects/des_3pcf/chains/3pcf_plot_examples
+  --project-dir /absolute/path/to/Cocoa/projects/des_3pcf
 ```
 
 The renderer reads three inputs, and its `manifest.json` names the input

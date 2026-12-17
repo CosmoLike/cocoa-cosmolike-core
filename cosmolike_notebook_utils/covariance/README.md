@@ -111,8 +111,13 @@ therefore adds no matching SSC or cNG physics.
 Each project's covariance guide (its `covariance/README.md`), section
 "Running from the command line", gives the commands for that project.
 Its runner, `covariance/compute_covariance.py`, calls `command_line.py`
-of this folder. The yaml's `output` key, or the option `--output`, names
-the `.npz` archive the run writes; `--overwrite` replaces an existing one.
+of this folder.
+
+The yaml's `output` key names the `.npz` archive the run writes. It must
+lie below the project's `chains/` folder, and the run checks this before
+it prepares any input. The option `--output` names another archive in a
+folder that already exists, and `--overwrite` replaces an existing
+archive.
 
 # Files <a name="files"></a>
 
@@ -880,9 +885,9 @@ file of `cosmolike/covariances/` that computes the same quantity.
 | `projected_ng_reference.py` | Line-of-sight projection of supplied cNG, SSC and Gaussian inputs at selected multipoles | none |
 
 The covariance component tests
-([Covariance tests](../../shared_test_units/README.md#covariance)) give a
-module of Table 6 and its C file the same inputs and compare their
-outputs.
+([Covariance tests](../../shared_test_units/README.md#covariance)) give
+each module of Table 6 that has a matching C file the same inputs as that
+file and compare their outputs.
 
 ## FAQ: Which names do the selected cluster moments use? <a name="cluster_moments"></a>
 

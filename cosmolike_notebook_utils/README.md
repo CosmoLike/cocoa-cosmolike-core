@@ -153,11 +153,11 @@ Table 1 lists the modules of the package.
 | --- | --- |
 | [camb_cosmology.py](camb_cosmology.py) | `get_camb_cosmology`: one CAMB run packaged into the tuple `set_cosmology` consumes, on the nested grids the likelihoods use. |
 | [plot_datavectors.py](plot_datavectors.py) | Tomographic panel grids of the galaxy/shear data vectors: `plot_C_ss_tomo_limber`, `plot_xi`, `plot_C_gs_tomo_limber`, `plot_gammat_tomo_limber`, `plot_C_gg_tomo`, `plot_wtheta_tomo`, and the baryonic-feedback sweep `plot_baryon_suppression`. |
-| [plot_datavectors_cluster.py](plot_datavectors_cluster.py) | The cluster observables, in the same panel conventions: counts (`plot_N_cluster`), cluster lensing (`plot_gammat_cluster_tomo`, `plot_sigma_cluster_tomo`, `plot_C_cs_tomo_limber`), cluster clustering (`plot_wcc_tomo`, `plot_C_cc_tomo_limber`) and cluster × galaxy clustering (`plot_wcg_tomo`, `plot_C_cg_tomo_limber`). `plot_sigma_cluster_tomo` receives the transformed cluster-lensing statistic: the data vector's $`Y`$ operator applied to $`\gamma_t`$, with calibration and selection factors. It omits the last angular bin, a constructed zero rather than a measured signal (the operator subtracts the outermost bin's estimate from itself); the [covariance guide](covariance/README.md#real_space_and_fourier_assembly) defines the transformation. |
+| [plot_datavectors_cluster.py](plot_datavectors_cluster.py) | The cluster observables, in the same panel conventions: counts (`plot_N_cluster`), cluster lensing (`plot_gammat_cluster_tomo`, `plot_sigma_cluster_tomo`, `plot_C_cs_tomo_limber`), cluster clustering (`plot_wcc_tomo`, `plot_C_cc_tomo_limber`) and cluster × galaxy clustering (`plot_wcg_tomo`, `plot_C_cg_tomo_limber`). `plot_sigma_cluster_tomo` receives the transformed cluster-lensing statistic: the data vector's localization operator $`A`$ applied to $`\gamma_t`$, with calibration and selection factors. It omits the last angular bin, a constructed zero rather than a measured signal (the operator subtracts the outermost bin's estimate from itself); the covariance guide defines the transformation in [Localized cluster lensing](covariance/README.md#cluster_lensing). |
 | [plot_response.py](plot_response.py) | `plot_response_function`: how each data-vector entry responds to the matter power spectrum. It draws the arrays the notebook wrappers compute: local response curves (the entry's contribution per logarithmic wavenumber interval, divided by the fixed full entry) and the accumulated absolute fraction $`\mathrm{RF}(k_{\mathrm{max}})`$, normalized by the total over the finite response table so it rises from 0 to 1 for a nonzero entry. The optional peak division is display-only. |
 | [plot_scale_cuts.py](plot_scale_cuts.py) | `plot_scale_cuts`: the per-bin scale cut (`l_max` of the Fourier band powers, `theta_min` in real space) against $`k_{\mathrm{max}}`$ at $`z = 0`$, one curve per bin, drawn from the cuts the compiled interface computed. |
 | [fisher.py](fisher.py) | Derivatives of a supplied data-vector function by finite differences and by derivkit (`get_ddv`, `get_ddv_dkit`); the five-point stencil the project drivers share (`FIVE_POINT_OFFSETS`, `FIVE_POINT_WEIGHTS`, `five_point`); Fisher assembly and algebra (`get_Fisher`, `get_Fisher2`, `fisher_from_derivatives`, `add_gaussian_priors`, `fisher_bias`, `combine`, `marginalized_sigma`, `stable_inverse`); `get_FoM`; the FoM-noise estimate (`get_stencil_noise`, `get_fom_noise_weights`, `predict_fom_noise`); getdist contour plots (`plot_Fisher`, `plot_Fisher_amplitude_cut`, `plot_Fisher_prior_walls`); and forecasts from arrays with named parameters (`fisher_matrix`, `compare_information`, `marginalized_errors`, `hartlap_factor`). |
-| [caches.py](caches.py) | Caches of notebook results, kept in a project's `chains/`: `read_or_build` reads `<folder>/<name>.npz` when the file is there and otherwise computes and writes it. A cache made with other settings stops the read with a message naming every difference, and `write_fisher_cache` never replaces a file without `overwrite=True`. |
+| [caches.py](caches.py) | Caches of notebook results, kept in a project's `chains/`: `read_or_build` reads `<folder>/<name>.npz` when the file is there and otherwise computes and writes it. A cache made with other settings stops the read with a message naming every difference, and `write_fisher_cache` never replaces a file without `overwrite=True`. `checked_chains_path` refuses an output path outside the project's `chains/` folder; the scripts of this package check their default outputs with it. |
 | [mpi_batching.py](mpi_batching.py) | Independent jobs on MPI ranks: a greedy coloring that groups tomographic bins into batches so no batch holds both bins of a cross pair (`pair_coloring`, `bins_of_color`), and the fixed job-to-rank assignment and loop (`task_owners`, `run_owned_jobs`, `peak_rss_mb`). |
 | [plot_nz_reconstruction.py](plot_nz_reconstruction.py) | `plot_nz_four_reconstructions`: redraws the two-panel figure of the n(z) reconstruction study from saved compiled-reader samples and bin-area measurements; it runs no cosmology calculation. |
 | [plot_covariances.py](plot_covariances.py) | Covariance figures from supplied arrays: split correlation triangles (`plot_correlation`), component maps and histograms (`plot_covariance_components`), standard deviations per angular or multipole bin (`plot_covariance_diagonal`), and the signed halo terms of the matter trispectrum (`plot_trispectrum_terms`). |
@@ -210,10 +210,12 @@ different probes look alike and notebooks can swap them:
   `colorbarlabel` for a parameter sweep colored by one colorbar.
 - **Without a reference** each panel shows the probe's display
   statistic (Table 2) with its own y-range; **with a
-  reference** every family shows value/reference - 1 on one shared
-  linear band, with the panels glued edge to edge.
+  reference** every family shows $`y/y_{\mathrm{ref}}-1`$, the value
+  over the reference minus one, on one shared linear band, with the
+  panels glued edge to edge.
 - **`rescale = 1`** glues the absolute panels instead: each panel is
-  multiplied by its own power of ten, annotated inside as alpha.
+  multiplied by its own power of ten, printed inside the panel as
+  $`\alpha=10^{n}`$.
 - **`show = 1` draws the figure; `show = None` returns `(fig, axes)`**
   for the notebook to extend. Malformed input prints one `Bad Input`
   message naming the problem and returns 0 instead of raising.
@@ -226,8 +228,9 @@ different probes look alike and notebooks can swap them:
 The display statistic differs by family; the input arrays are never
 changed:
 
-**Table 2.** The display statistic each plotting family draws when no
-reference is passed.
+**Table 2.** The display statistic each plotting function of
+[plot_datavectors.py](plot_datavectors.py) draws when no reference is
+passed.
 
 | Function | Without a reference it draws | y axis |
 | --- | --- | --- |
@@ -235,7 +238,8 @@ reference is passed.
 | `plot_C_gs_tomo_limber` | the absolute value $`\lvert C_\ell\rvert`$ (a sign crossing, e.g. from magnification, shows as a dip) | log |
 | `plot_C_gg_tomo` | $`C_\ell`$ itself | log; linear with `forcelinearyscale` |
 | `plot_xi` | $`\theta\,\xi_\pm\times10^4`$, keeping the sign | linear |
-| `plot_gammat_tomo_limber`, `plot_wtheta_tomo` | the absolute value | log |
+| `plot_gammat_tomo_limber` | the absolute value $`\lvert\gamma_t\rvert`$ | log |
+| `plot_wtheta_tomo` | the absolute value $`\lvert w(\theta)\rvert`$ | log |
 | `plot_baryon_suppression` | the supplied suppression $`S(k)=P_{\mathrm{feedback}}/P_{\mathrm{DM}}`$ in one panel; it takes no reference | linear, with a log $`k`$ axis |
 
 These conventions describe the `plot_datavectors` families. The other
@@ -249,7 +253,9 @@ modules state their own contracts in their docstrings:
 - `plot_thread_scaling` returns `(fig, axes)`, raises `ValueError` on
   invalid records, and neither displays nor saves the figure.
 - [plot_nz_reconstruction.py](plot_nz_reconstruction.py) saves a PNG to
-  the path it is given.
+  the path it is given. Run as a script, it redraws the figure of the
+  [n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction_running)
+  into a folder below `chains/`.
 
 # CAMB input and Fisher forecasts <a name="fisher"></a>
 
@@ -340,9 +346,9 @@ def derivative(index, h, CV, AccuracyBoost):
     return cnu.get_ddv(dv=my_datavector, index=index, h=h,
                        CV=CV, AccuracyBoost=AccuracyBoost)
 
-fisher = cnu.get_Fisher(ddv=derivative, CV=fiducial_parameters,
-                        invcov=masked_inverse_cov, h=0.02)
-print(cnu.get_FoM(i=0, j=1, F=fisher))
+F = cnu.get_Fisher(ddv=derivative, CV=fiducial_parameters,
+                   invcov=masked_inverse_cov, h=0.02)
+print(cnu.get_FoM(i=0, j=1, F=F))
 ```
 
 `get_Fisher` calls the derivative function once per parameter and
@@ -500,7 +506,7 @@ Table 3 lists the units and array conventions that the modules share.
 | --- | --- |
 | Angle | The plotters take and display $`\theta`$ in arcminutes; the C core integrates in radians, and the project wrappers convert. |
 | Multipole | The plotters draw whatever multipole values the wrapper supplies, including noninteger band centers; the C core's internal harmonic sums run over integer $`\ell`$. The shear plotter draws $`\ell(\ell+1)C_\ell/2\pi`$; the galaxy-galaxy lensing and clustering plotters draw $`C_\ell`$ without that factor (Table 2). |
-| Wavenumber | `get_camb_cosmology` works in CAMB's 1/Mpc while filling its tables and returns $`\log_{10}k`$ with $`k`$ in $`h/\mathrm{Mpc}`$, as the interface tuple requires; `plot_baryon_suppression` takes $`\log_{10}k`$ with $`k`$ in 1/Mpc. With $`k_{\mathrm{phys}}`$ in 1/Mpc, $`k_h = k_{\mathrm{phys}}/h`$ and $`P_h = h^3 P_{\mathrm{phys}}`$, so the product $`k^3 P`$ is unchanged. |
+| Wavenumber | `get_camb_cosmology` works in CAMB's $`\mathrm{Mpc}^{-1}`$ while filling its tables and returns $`\log_{10}k`$ with $`k`$ in $`h/\mathrm{Mpc}`$, as the interface tuple requires; `plot_baryon_suppression` takes $`\log_{10}k`$ with $`k`$ in $`\mathrm{Mpc}^{-1}`$. With $`k_{\mathrm{phys}}`$ in $`\mathrm{Mpc}^{-1}`$, $`k_h = k_{\mathrm{phys}}/h`$ and $`P_h = h^3 P_{\mathrm{phys}}`$, so the product $`k^3 P`$ is unchanged. |
 | Power tables | Natural logarithm of $`P`$ in $`(\mathrm{Mpc}/h)^3`$, as the interface expects. |
 | Distance | `get_camb_cosmology` returns comoving distance in $`\mathrm{Mpc}/h`$. |
 | Bin index | Function arguments count bins from 0, as the arrays do; panel labels and legends count from 1. |

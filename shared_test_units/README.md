@@ -4056,8 +4056,8 @@ thread. The study measures no times.
       python projects/${COCOA_PROJECT:?}/tests/studies/study_nz_reconstruction.py \
         --output projects/${COCOA_PROJECT:?}/chains/nz_reconstruction
 
-- Pytest, with the records in a temporary folder that the run prints at
-  completion
+- Pytest, with the records in a new `pytest-*` folder below
+  `chains/nz_reconstruction/`, which the run prints at completion
 
       python -m pytest -v -s projects/${COCOA_PROJECT:?}/tests/studies/study_nz_reconstruction.py
 
@@ -4070,21 +4070,28 @@ a run does not change it.
 
 The options of the script:
 
-- `--output`: required. The run stops rather than replace a record
-  already in the folder, so give each run a new folder.
+- `--output`: the folder of the records, below `chains/`; the default
+  is `chains/nz_reconstruction/`. The run stops rather than replace a
+  record already in the folder, so give a second run a new folder.
 - `--part defaults`, `--part refined`, `--part compare` or
   `--part plot`: run one stage. The default, `--part all`, runs all
   four in that order.
 - `--boost` and `--integration-accuracy`: change the numerical accuracy
   of the refined stage. The preparation factors stay 3, 5 and 7.
 
-**Step :three:**: (optional) Redraw the figure from the records of
-Step :two:, without a cosmology calculation.
+**Step :three:**: (optional) Redraw the figure from saved records
+(`probability.json` and `probability.npz`), without a cosmology
+calculation.
 
 ```bash
 python external_modules/code/cosmolike_core/cosmolike_notebook_utils/plot_nz_reconstruction.py \
   projects/${COCOA_PROJECT:?}/chains/nz_reconstruction
 ```
+
+The redraw writes `reconstructions.png` into the folder it reads. For
+the published records in `tests/studies/results/`, it writes into
+`chains/nz_reconstruction_redraw/` instead. `--output` names another
+PNG file; keep it below `chains/`.
 
 # Finding the implementation <a name="files"></a>
 

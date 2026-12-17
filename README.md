@@ -503,7 +503,8 @@ Already saved points and bounds are restored from the checkpoint.
 The notebooks keep their survey inputs and initialization in their
 project. Reusable calculations live here. The shared package does not
 import a particular project's compiled module: the caller supplies an
-initialized interface or a data-vector function where needed.
+initialized interface or a data-vector function where needed. Table 9
+lists the shared Python tools.
 
 **Table 9.** The shared Python tools.
 
