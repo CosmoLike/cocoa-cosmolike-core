@@ -606,16 +606,15 @@ def photoz_convention_figures(
                     plotted axis uses percent. Pass None for either limit to show all
                     pairs on a shared axis (default: 8).
 
-      out_dir     = the folder the PNG files go into (the figure script's own folder,
-                    tests/data_vector/).
+      out_dir     = destination chosen by the survey figure script.
 
     Returns:
       nothing; photoz_zmid_*.png and photoz_interp_*.png are written
       into out_dir.
 
     Raises:
-      RuntimeError when Cocoa is not activated; AssertionError when
-      the frozen state does not match the manifest.
+      RuntimeError if Cocoa is inactive. AssertionError if any frozen
+      input differs from the file list and fingerprints in the manifest.
     """
     u.require_cocoa_environment()
     u.verify_frozen()
@@ -1514,8 +1513,8 @@ def plot_saved_nmodels(
     )
     for index, (filename, expected_hash) in enumerate(tables):
         source = tests / filename
-        # the broad table is pinned by its bytes, the focused table by
-        # its payload (names, values, seed; common.focused_table_digest)
+        # Compare the full file for broad points. For focused points only
+        # the parameter names, values and seed define the sample.
         if 0 == index:
             observed = u.sha256_of(source)
         else:
@@ -2773,7 +2772,7 @@ def plot_accuracy(folder):
     )
     title = results["label"]
     if points["source"]["proposal_only"]:
-        title += " — approximate Fisher proposal"
+        title += " (approximate Fisher proposal)"
     figure.suptitle(title, fontsize=19, y=0.99)
     try:
         _legend_clear(figure, legend, axes)

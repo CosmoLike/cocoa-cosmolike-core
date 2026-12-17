@@ -443,6 +443,8 @@ def _lcdm_trials(
     for family, config in namespace["NATIVE_FAMILIES"].items():
         example = config["example"]
         case = test_inputs.EXAMPLES[example]
+        # The provenance path names the saved example YAML whose CAMB controls
+        # defined this point bank; read it before sizing the same trial.
         source = _read_freeze_source(
             project_dir=str(project),
             source=case["provenance"],
@@ -497,9 +499,11 @@ def trials(
       written and no numerical model is built.
     """
     driver = project / "tests/data_vector/test_w0wa_accuracy.py"
-    namespace = runpy.run_path(str(driver))
-    for probe in namespace["PROBES"]:
-        info, name = namespace["configuration"](probe=probe)
+    # run_path returns the names defined in this project's script without
+    # invoking its command line. The driver holds the same settings as a run.
+    accuracy = runpy.run_path(str(driver))["accuracy_driver"]
+    for probe in accuracy.PROBES:
+        info, name = accuracy.configuration(probe=probe)
         likelihood = info["likelihood"][name]
         active = _active_blocks(name=name)
         for key in ("data_file", "path"):
@@ -512,7 +516,7 @@ def trials(
         # Each yield returns one trial and pauses the loop. The caller can estimate
         # the next allocation without building a list of every trial.
         parameters = info["params"]
-        ladder, finer = namespace["candidates"](
+        ladder, finer = accuracy.candidates(
             info=info,
             like=name,
             probe=probe,
@@ -524,7 +528,7 @@ def trials(
 
         # The postprocessing ladder also contains combined settings that can allocate
         # larger tables than any single grid change.
-        post = namespace["cosmolike_post_settings"](
+        post = accuracy.cosmolike_post_settings(
             info=info,
             like=name,
             probe=probe,
@@ -907,7 +911,11 @@ LOCAL = ("integration_accuracy_ss", "integration_accuracy_gs", "integration_accu
 
 
 def _digest(path):
-    """Fingerprint a file's bytes with SHA-256, for the saved receipts."""
+    """Return a SHA-256 byte fingerprint for a saved measurement receipt.
+
+    The receipt uses this value to reject inputs changed since the
+    measurement, even when the file name is the same.
+    """
     return sha256(path.read_bytes()).hexdigest()
 
 

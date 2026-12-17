@@ -1916,7 +1916,8 @@ def check_record(
       camb       = checked CAMB physics and numerical controls.
 
     Returns:
-      None when the inputs, readbacks and companion files agree.
+      None when the inputs, instantiated CAMB and likelihood controls
+      (readbacks), and companion files agree.
 
     Raises:
       OSError for a missing file, ValueError for changed inputs or output,

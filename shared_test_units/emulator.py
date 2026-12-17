@@ -11,8 +11,9 @@ interrupted scan resumes without silently changing its sample.
 
 At each joint draw, check_emul2_providers verifies that EMUL2 uses no CAMB
 quantities. The focused draws obey the analysis priors, baryon-density
-bound and optional sigma8 window. Each checkpoint saves the last completed
-comparison so interrupted runs can continue from there.
+bound and optional sigma8 window. The file provenance.txt records which
+model, inputs and numerical settings produced the saved predictions. This
+lets a resumed run reject points from a different calculation.
 """
 
 import os
@@ -1105,7 +1106,8 @@ def _run_fisher_calibration(
       Failed FoM target count, or 1 on calibration failure; all ranks agree.
 
     Raises:
-      ValueError for contradictory screen options.
+      ValueError if a numerical ladder and separate refinement settings
+      both specify which calculation to run next.
 
     Side effects:
       Rank zero writes source.yaml, points.txt, fisher/ stage folders, wall_time.txt and
@@ -1229,7 +1231,8 @@ def _check_fisher_screen_options(
       Nothing.
 
     Raises:
-      ValueError naming the conflicting options.
+      ValueError if the ladder has fewer than two settings, overrides
+      another refinement choice or is requested outside the quick check.
     """
     # The ladder and confirmation modes are mutually exclusive because they represent
     # different Fisher screens.
@@ -1275,7 +1278,8 @@ def _write_fisher_setup(
       run.points and run.points_file.
 
     Raises:
-      ValueError on every rank if rank zero fails.
+      ValueError on all ranks if the lead process cannot prepare or save
+      the calibration inputs.
     """
     import numpy as np
 
@@ -1713,8 +1717,9 @@ def _run_fisher_stage(
       Unavailable values are None.
 
     Raises:
-      ValueError for model setup failure, precision drift, or a non-xi fisher_probe with
-      a covariance reader.
+      ValueError if model setup fails, the inverse covariance changes
+      between settings, or a correlation-function covariance reader is
+      used for a different observable.
     """
     from time import perf_counter
 
@@ -1961,10 +1966,11 @@ def _fisher_full_audit_gate(
       Nothing.
 
     Raises:
-      ValueError on every rank for comparison failure.
+      ValueError on all ranks if the two final forecasts cannot be compared.
+      A measured shift above tolerance is recorded as a failed check.
     """
-    # The full audit runs only after the cheap screen; any rank must receive the same
-    # gate failure.
+    # Only a full audit compares the two saved matrices here. Even a rank
+    # with no files to read must join the broadcast below.
     gate_error = None
     if 0 == run.rank and not single_step:
         try:
@@ -2265,7 +2271,8 @@ def _broad_window_points(
       (points, window_note): accepted points and exclusion count text.
 
     Raises:
-      ValueError on every rank if rank zero fails.
+      ValueError on all ranks if the lead process cannot recover or draw
+      the requested sample inside the sigma8 window.
     """
     import numpy as np
 
@@ -2376,7 +2383,8 @@ def _write_comparison_metadata(
       Nothing.
 
     Raises:
-      ValueError on every rank for mismatched records or vectors without provenance.
+      ValueError if the stored inputs differ from this run or the saved
+      vectors have no record of the model that produced them.
 
     Side effects:
       Rank zero creates the folder and writes the three records.
@@ -2833,7 +2841,8 @@ def _route_model(
       Live Cobaya model; the caller closes it.
 
     Raises:
-      RuntimeError on every rank if any rank failed.
+      RuntimeError if any rank cannot build the requested model or verify
+      the theory supplying its predictions.
     """
 
     # Build one route while retaining its failure for cross-rank reporting.
@@ -2958,7 +2967,8 @@ def _route_precision(
       both [n_data, n_data].
 
     Raises:
-      RuntimeError on every rank for a precision mismatch.
+      RuntimeError if the masked inverse covariance differs from the one
+      used to score the reference vectors or cannot be saved.
     """
     # All ranks compare the native precision with the saved metric before vector
     # distances are accepted.

@@ -249,7 +249,11 @@ def run_worker(
     subprocess.run unchanged, so callers keep the normal subprocess
     options (env, timeout, capture_output, ...).
 
-    Why the child needs this at all: Linux creates a process in two
+    With check=True, a nonzero exit status raises subprocess.CalledProcessError.
+    The exception carries the failed command in cmd and its exit status in
+    returncode. The worker's own diagnostic explains what went wrong.
+
+    A worker inherits its CPU limit at launch. Linux can start it in two
     steps, fork (duplicate the calling process, and with it the
     calling thread's CPU mask) and exec (replace the duplicate with
     the new program, which keeps that mask as its starting one). So a

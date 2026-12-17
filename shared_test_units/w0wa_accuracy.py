@@ -9,6 +9,8 @@ recorded inputs. Read worker only when tracing process or MPI placement.
 A digest is a SHA-256 fingerprint of exact bytes or sorted settings;
 readback means asking the compiled CosmoLike code which controls it actually
 applied, rather than trusting only the requested dictionary.
+Provenance is the saved list of source files, input settings and their digests;
+it ties a prediction or timing record to the calculation that produced it.
 
 In a w0wa model the dark energy equation of state varies with the scale
 factor a as w(a) = w0 + (1 - a) wa. Each project supplies a likelihood,
@@ -1247,8 +1249,8 @@ class W0waAccuracyCore:
         target = target.resolve()
         if trials:
             request['trials'] = trials
-        # The worker receives the request after a JSON round trip, exactly as
-        # the .json file holds it (a tuple, for example, arrives as a list).
+        # The payload is the request written as JSON text. The worker receives
+        # that same decoded text; a tuple, for example, arrives as a list.
         payload = json.dumps(request)
         target.with_suffix('.json').write_text(payload)
         # chdir(COCOA) makes Cocoa/ the working folder inside the with block

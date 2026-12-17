@@ -1,6 +1,7 @@
 """Check that likelihood comparisons retain one version of their inputs.
 
-The small files stand for a measured vector and its hash manifest. These
+The small files stand for a measured vector and its hash manifest: a JSON
+list of filenames and fingerprints of their exact bytes. These
 tests exercise replacement during a comparison without requiring CAMB or
 the compiled likelihood. Projects supply the cases for numerical comparisons.
 

@@ -8,6 +8,8 @@ their row identities across MPI ranks. Then follow the selection and
 standalone scoring entry points. Skip output formatting on a first pass.
 A stored reference is a previously checked high-accuracy data vector;
 an anchor is the exact setting and points that make it safe to reuse.
+Provenance records the input files and settings that produced a result.
+A digest is a SHA-256 value used here to detect changes to those inputs.
 
 Start at W0waAccuracyDriver.main for project test_w0wa_accuracy.py.
 The row scheduler keeps a common warm-up and the original point order.
@@ -133,7 +135,8 @@ def evaluate_row_jobs(
       mpi_comm   = MPI communicator, or None for one process.
       run_jobs   = callable accepting (jobs, mpi_comm, root_only) returning results
                    in job order; every result has vectors, costs, mask, precision
-                   and readback arrays.
+                   and readback arrays (controls reported by the compiled
+                   model after it applied the requested setting).
 
     Returns:
       A list of complete evaluation results in the original job order,
@@ -3262,7 +3265,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
 # Shared broad-bank scoring against the stored w0wa reference.
 
 def evaluate_broad(
-    accuracy,  # survey accuracy module
+    accuracy,  # survey accuracy driver
     probe,  # shear or 3x2pt
     setting,  # numerical controls
     rows,  # requested parameter rows
@@ -3272,7 +3275,7 @@ def evaluate_broad(
     """Evaluate and join the broad bank with the shared MPI row helper.
 
     Arguments:
-      accuracy = project w0wa accuracy driver module.
+      accuracy = project w0wa accuracy driver.
       probe    = 'shear' or '3x2pt'.
       setting  = resolved Lambda-CDM baseline controls.
       rows     = broad points in saved bank order.
@@ -3316,7 +3319,7 @@ def score_broad_baseline(
     checks and the reference lookup and writes nothing.
 
     Arguments:
-      accuracy   = project w0wa accuracy driver module.
+      accuracy   = project w0wa accuracy driver.
       producer   = path of the project scorer for reference provenance.
       probe       = "shear" or "3x2pt".
       output_root = Path of the folder of <probe>/results.json.
@@ -3437,13 +3440,13 @@ def score_broad_baseline(
 
 
 def broad_baseline_main(
-    accuracy,  # survey accuracy module
+    accuracy,  # survey accuracy driver
     score,  # project scoring function
 ):
     """Parse the project command and call its bound scorer.
 
     Arguments:
-      accuracy = project accuracy module, including the probe roster.
+      accuracy = project accuracy driver, including the probe roster.
       score = project scorer with its own input and provenance checks.
     """
     import argparse
@@ -3481,7 +3484,7 @@ def broad_baseline_main(
         if arguments.install and not os.environ.get("COCOA_TEST_RUN"):
             output = accuracy.PUBLISHED
         else:
-            output = accuracy.accuracy_driver.records_for(arguments.probe, "results.json")
+            output = accuracy.records_for(arguments.probe, "results.json")
     score(
         probe=arguments.probe,
         output_root=output,
@@ -3562,7 +3565,7 @@ def table1_setting(
 
 
 def summary(
-    accuracy,  # survey accuracy module
+    accuracy,  # survey accuracy driver
     distance,  # per-point prediction distances
 ):
     """Return (largest, median, count >= LIMIT) of one set of distances."""
@@ -3637,7 +3640,7 @@ def measure_table(
     Only rank zero needs the assembled vectors, masks and times.
 
     Arguments:
-      accuracy  = project w0wa accuracy driver module.
+      accuracy  = project w0wa accuracy driver.
       probe     = "shear" or "3x2pt".
       points    = {"broad": [point, ...], "focused": [point, ...]}, each
                   point a {name: value} dict, in bank order.
@@ -3729,7 +3732,7 @@ def score(
     """Evaluate and score the combined postprocessing setting of one probe; write its record.
 
     Arguments:
-      accuracy        = project w0wa accuracy driver module.
+      accuracy        = project w0wa accuracy driver.
       producer        = path of the project scorer for provenance.
       project         = project name in the record header.
       table1_setting  = project function that joins native and CAMB controls.
@@ -3809,7 +3812,7 @@ def score(
     receipt = "preflight/runtime_preflight.json"
     receipt_root = records_root
     if records_root != output_root:
-        receipt_root = accuracy.accuracy_driver.records_for(probe, receipt)
+        receipt_root = accuracy.records_for(probe, receipt)
     problem = accuracy.receipt_problem(
         receipt_root / probe / receipt,
         accuracy.provenance(probe, info, ladder, finer), ladder, finer)
@@ -3888,7 +3891,7 @@ def score(
         old_points = read_point_table(old_table)
         previous = output_root / probe / "table1_postprocessing.txt"
         if records_root != output_root and not previous.is_file():
-            folder = accuracy.accuracy_driver.records_for(probe, previous.name)
+            folder = accuracy.records_for(probe, previous.name)
             previous = folder / probe / previous.name
         old_rows = old_record_rows(
             previous, accuracy.canonical(setting), accuracy.canonical(finer),
@@ -4042,13 +4045,13 @@ def score(
 
 
 def main(
-    accuracy,  # survey accuracy module
+    accuracy,  # survey accuracy driver
     score,  # project scoring function
 ):
     """Parse the project command and call its bound scorer.
 
     Arguments:
-      accuracy = project accuracy module, including the probe roster.
+      accuracy = project accuracy driver, including the probe roster.
       score = project scorer with its own input and provenance checks.
     """
     import argparse
@@ -4080,7 +4083,7 @@ def main(
     records = arguments.output
     output = arguments.output
     if output is None:
-        records = accuracy.accuracy_driver.records_for(
+        records = accuracy.records_for(
             arguments.probe, "cosmolike_postprocessing.json",
         )
         output = accuracy.PROJECT / "chains" / "score_w0wa_table1_post"

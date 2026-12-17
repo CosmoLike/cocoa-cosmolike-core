@@ -30,17 +30,17 @@ refreshes the 25 + 25 points and the comparison without a copy step:
       no model: print "bias receipt: match" when every part of the
       published receipt equals today's, else "bias receipt: repeat" with
       the parts that differ (a test driver reruns the study only then).
-"""
 
-# How to read this module
-# -----------------------
-# Start at BiasStudy.main to choose a study stage. For the numerical question,
-# read prediction and compare_stage: FKEM and its lower-rank SVD substitute
-# must receive the same cosmology and galaxy bias before their vector
-# difference is scored with the same inverse covariance. Then read
-# point_stage and fisher_stage for the focused and broad point construction.
-# Skip receipt and plot helpers on a first pass; they check reproducibility
-# and display the already computed comparison.
+How to read this file
+---------------------
+Start with BiasStudy.main to see which calculation a command requests.
+step_stage compares two derivative step sizes and checks continuity at
+zero quadratic bias. fisher_stage and point_stage then construct the joint
+forecast and its focused and broad points. Follow prediction into
+compare_stage to see FKEM and SVD evaluated at the same parameter values.
+The receipt records the inputs behind each comparison so a later run can
+tell whether it needs to repeat the work.
+"""
 
 import argparse
 import ast
@@ -154,8 +154,9 @@ def quadratic_bias_center(linear):
 def _bounded_bias_source_sha256():
     """Hash the complete source files used to construct bounded point banks.
 
-    The digest includes comments and docstrings as well as executable code.
-    A saved bounded bank with another digest must be drawn again before use.
+    This digest is the SHA-256 fingerprint of the exact source-file bytes,
+    including comments and docstrings. A saved bounded bank with another
+    fingerprint must be drawn again before use.
 
     Returns:
       hexadecimal SHA-256 digest of this file, fisher.py and common.py.
@@ -173,6 +174,8 @@ def _bounded_bias_source_sha256():
 def _check_bounded_points(table, output, names, center):
     """Verify a new point bank using only its small metric and source records.
 
+    The bank's provenance fields record the draw method, its Fisher input,
+    the covariance used for distances and the source files that drew it.
     Legacy banks have no method field and retain their original Fisher checks.
     A partially marked bank is invalid rather than treated as a legacy bank.
     """
@@ -1203,6 +1206,164 @@ class BiasStudy:
                 mpi_comm=comm,
             )
 
+    def _step_measure_jobs(
+        self,
+        u,  # project test configuration and model constructor
+        ci,  # loaded project native interface
+        rank,  # this process's MPI index
+        size,  # number of processes sharing jobs
+        jobs,  # one derivative job per bias plus the zero-crossing job
+        multipliers,  # offsets reused by the h and 2h derivatives
+        zero_multipliers,  # offsets on both sides of zero
+    ):
+        """Measure this process's stencils at one shared Fisher center.
+
+        The model stays open through all assigned offsets. The final center
+        evaluation checks that changing a bias did not leave native state behind.
+
+        Arguments:
+          u, ci = survey inputs and its loaded native interface.
+          rank, size = this process's index and the number of processes.
+          jobs = bias names followed by the zero-crossing job.
+          multipliers, zero_multipliers = offsets for the derivative and
+                                           zero-crossing predictions.
+
+        Returns:
+          dict with the local vectors, precision matrix and SHA-256
+          fingerprint of the resolved model configuration.
+        """
+        local = {}
+        info, center, _ = self.configuration(u, "fisher")
+        model_hash = hashlib.sha256(describe(info, center).encode()).hexdigest()
+        model, vector, metric = self.model_at_center(
+            u=u,
+            ci=ci,
+            info=info,
+            center=center,
+        )
+        local["fiducial"] = vector
+        local["precision"] = metric
+        local["config_sha256"] = model_hash
+        with model:
+            for job_index in range(rank, len(jobs), size):
+                name = jobs[job_index]
+                if name is None:
+                    # The zero-crossing samples use a fixed small absolute
+                    # offset because the continuity stencil is centered at zero.
+                    zero = []
+                    epsilon = 1.e-5
+                    for sign in zero_multipliers:
+                        trial = dict(center)
+                        trial[self.bias_names[0]] = sign*epsilon
+                        zero.append(self.prediction(
+                            model=model,
+                            ci=ci,
+                            point=trial,
+                        ))
+                    local["zero"] = zero
+                else:
+                    # The 2.5% relative step follows the nonzero fiducial bias
+                    # scale in each lens bin.
+                    h = .025 * abs(center[name])
+                    shifted = {}
+                    for j in multipliers:
+                        trial = dict(center)
+                        trial[name] += j*h
+                        shifted[j] = self.prediction(
+                            model=model,
+                            ci=ci,
+                            point=trial,
+                        ) - vector
+                    local[name] = (center[name], h, shifted)
+            np.testing.assert_array_equal(
+                vector,
+                self.prediction(model=model, ci=ci, point=center),
+            )
+        return local
+
+    def _step_summarize(
+        self,
+        gathered,  # worker errors and measured stencils in rank order
+        multipliers,  # six offsets used for both derivative step sizes
+    ):
+        """Check worker agreement and score derivative and zero responses.
+
+        Every derivative uses the same retained-vector precision matrix.
+
+        Arguments:
+          gathered = one (error, measured stencils) pair per process.
+          multipliers = the six derivative offsets, in saved array order.
+
+        Returns:
+          common vector and precision, summary scores, raw stencil arrays,
+          zero-crossing vectors and their absolute offset.
+
+        Raises:
+          ValueError for a worker failure, mismatched configurations or a
+          derivative unresolved by the survey precision.
+        """
+        for worker_error, _ in gathered:
+            if worker_error is not None:
+                raise ValueError(f"Bias step worker failed: {worker_error}")
+
+        # Root checks matching fiducial vectors, precision matrices and
+        # configuration fingerprints across workers.
+        fiducials = [part["fiducial"] for _, part in gathered if part]
+        precisions = [part["precision"] for _, part in gathered if part]
+        hashes = [part["config_sha256"] for _, part in gathered if part]
+        vector = fiducials[0]
+        metric = precisions[0]
+        model_hash = hashes[0]
+        for other_vector, other_metric, other_hash in zip(
+            fiducials, precisions, hashes, strict=True,
+        ):
+            np.testing.assert_array_equal(vector, other_vector)
+            np.testing.assert_array_equal(metric, other_metric)
+            if model_hash != other_hash:
+                raise ValueError(
+                    "Bias step workers used different Fisher configurations."
+                )
+        checked = {"config_sha256": model_hash}
+        raw = {}
+        for name in self.bias_names:
+            center_value, h, shifted = next(
+                part[name] for _, part in gathered if name in part
+            )
+            derivatives = []
+
+            # The five-point centered formula is evaluated at h and 2h from the
+            # same six offsets.
+            for j in (1, 2):
+                slope = (shifted[-2*j] - 8*shifted[-j] + 8*shifted[j] - shifted[2*j])
+                derivatives.append(slope/(12*j*h))
+            base, double = derivatives
+            change = double-base
+
+            # Normalize the derivative change in the common survey precision
+            # metric, so weak and strong responses compare fairly.
+            norm = base @ metric @ base
+            if not np.isfinite(norm) or 0. >= norm:
+                raise ValueError(f"The local {name} response is unresolved.")
+            change_fraction = float(np.sqrt((change @ metric @ change) / norm))
+            checked[name] = {
+                "center": center_value,
+                "h": h,
+                "relative_derivative_difference": change_fraction,
+            }
+            raw[name] = np.array([shifted[j] for j in multipliers])
+        zero = next(part["zero"] for _, part in gathered if "zero" in part)
+        epsilon = 1.e-5
+
+        # The even residual isolates a discontinuity at b2 = 0 from the ordinary
+        # odd response.
+        jump = .5*(zero[1]+zero[3]) - zero[2]
+        checked["zero_switch"] = {
+            "name": self.bias_names[0],
+            "epsilon": epsilon,
+            "even_jump_delta_chi2_at_zero": float(jump @ metric @ jump),
+        }
+        return vector, metric, checked, raw, zero, epsilon
+
     def step_stage(
         self,
         u,  # project test configuration and model constructor
@@ -1215,6 +1376,19 @@ class BiasStudy:
         Save the six centered offsets needed for each pair of five-point derivatives.
         Lens bin 1 crosses b₂ = 0 while the other bins keep nonzero b₂.
         Save the symmetric residual to detect an unphysical switch.
+
+        Arguments:
+          u = project test configuration and model constructor.
+          ci = loaded project native interface for this process.
+          output = folder for the stencil arrays and summary JSON.
+          comm = MPI communicator, or None for a single process.
+
+        Returns:
+          None; rank zero writes quadratic_stencils.npz and .json.
+
+        Raises:
+          The original worker or scoring exception in a serial run;
+          ValueError naming a failed process in an MPI run.
         """
         rank = 0 if comm is None else comm.rank
         size = 1 if comm is None else comm.size
@@ -1231,56 +1405,18 @@ class BiasStudy:
         error = None
         local_exception = None
 
-        # Each worker builds the same Fisher configuration and reference vector before
-        # taking its assigned jobs.
+        # An idle rank still joins the collective calls with an empty result.
         if rank < len(jobs):
             try:
-                info, center, _ = self.configuration(u, "fisher")
-                model_hash = hashlib.sha256(describe(info, center).encode()).hexdigest()
-                model, vector, metric = self.model_at_center(
+                local = self._step_measure_jobs(
                     u=u,
                     ci=ci,
-                    info=info,
-                    center=center,
+                    rank=rank,
+                    size=size,
+                    jobs=jobs,
+                    multipliers=multipliers,
+                    zero_multipliers=zero_multipliers,
                 )
-                local["fiducial"] = vector
-                local["precision"] = metric
-                local["config_sha256"] = model_hash
-                with model:
-                    for job_index in range(rank, len(jobs), size):
-                        name = jobs[job_index]
-                        if name is None:
-                            # The zero-crossing samples use a fixed small absolute
-                            # offset because the continuity stencil is centered at zero.
-                            zero = []
-                            epsilon = 1.e-5
-                            for sign in zero_multipliers:
-                                trial = dict(center)
-                                trial[self.bias_names[0]] = sign*epsilon
-                                zero.append(self.prediction(
-                                    model=model,
-                                    ci=ci,
-                                    point=trial,
-                                ))
-                            local["zero"] = zero
-                        else:
-                            # The 2.5% relative step follows the nonzero fiducial bias
-                            # scale in each lens bin.
-                            h = .025 * abs(center[name])
-                            shifted = {}
-                            for j in multipliers:
-                                trial = dict(center)
-                                trial[name] += j*h
-                                shifted[j] = self.prediction(
-                                    model=model,
-                                    ci=ci,
-                                    point=trial,
-                                ) - vector
-                            local[name] = (center[name], h, shifted)
-                    np.testing.assert_array_equal(
-                        vector,
-                        self.prediction(model=model, ci=ci, point=center),
-                    )
             except Exception as exc:
                 local_exception = exc
                 error = f"rank {rank}: {type(exc).__name__}: {exc}"
@@ -1289,70 +1425,18 @@ class BiasStudy:
         # worker failures to every rank.
         if comm is None and local_exception is not None:
             raise local_exception
-        gathered = [(error, local)] if comm is None else comm.gather((error, local), root=0)
+        gathered = (
+            [(error, local)] if comm is None
+            else comm.gather((error, local), root=0)
+        )
         root_error = None
         root_exception = None
         if 0 == rank:
             try:
-                for worker_error, _ in gathered:
-                    if worker_error is not None:
-                        raise ValueError(f"Bias step worker failed: {worker_error}")
-
-                # Root checks matching fiducial vectors, precision matrices and
-                # configuration fingerprints across workers.
-                fiducials = [part["fiducial"] for _, part in gathered if part]
-                precisions = [part["precision"] for _, part in gathered if part]
-                hashes = [part["config_sha256"] for _, part in gathered if part]
-                vector = fiducials[0]
-                metric = precisions[0]
-                model_hash = hashes[0]
-                for other_vector, other_metric, other_hash in zip(
-                    fiducials, precisions, hashes, strict=True,
-                ):
-                    np.testing.assert_array_equal(vector, other_vector)
-                    np.testing.assert_array_equal(metric, other_metric)
-                    if model_hash != other_hash:
-                        raise ValueError("Bias step workers used different Fisher configurations.")
-                checked = {"config_sha256": model_hash}
-                raw = {}
-                for name in self.bias_names:
-                    center_value, h, shifted = next(
-                        part[name] for _, part in gathered if name in part
-                    )
-                    derivatives = []
-
-                    # The five-point centered formula is evaluated at h and 2h from the
-                    # same six offsets.
-                    for j in (1, 2):
-                        slope = (shifted[-2*j] - 8*shifted[-j] + 8*shifted[j] - shifted[2*j])
-                        derivatives.append(slope/(12*j*h))
-                    base, double = derivatives
-                    change = double-base
-
-                    # Normalize the derivative change in the common survey precision
-                    # metric, so weak and strong responses compare fairly.
-                    norm = base @ metric @ base
-                    if not np.isfinite(norm) or 0. >= norm:
-                        raise ValueError(f"The local {name} response is unresolved.")
-                    change_fraction = float(np.sqrt((change @ metric @ change) / norm))
-                    checked[name] = {
-                        "center": center_value,
-                        "h": h,
-                        "relative_derivative_difference": change_fraction,
-                    }
-                    raw[name] = np.array([shifted[j] for j in multipliers])
-                zero = next(part["zero"] for _, part in gathered if "zero" in part)
-                epsilon = 1.e-5
-
-                # The even residual isolates a discontinuity at b2 = 0 from the ordinary
-                # odd response.
-                jump = .5*(zero[1]+zero[3]) - zero[2]
-                checked["zero_switch"] = {
-                    "name": self.bias_names[0],
-                    "epsilon": epsilon,
-                    "even_jump_delta_chi2_at_zero": float(jump @ metric @ jump),
-                }
-
+                vector, metric, checked, raw, zero, epsilon = self._step_summarize(
+                    gathered=gathered,
+                    multipliers=multipliers,
+                )
                 # Store raw vectors and their offsets alongside summary scores so the
                 # stencil can be inspected later.
                 np.savez_compressed(
@@ -2510,6 +2594,8 @@ class BiasStudy:
         for rank in ranks:
             info, _, _ = self.configuration(u, f"svd{rank}", gs_cap=gs_cap)
             info["timing"] = True
+            # The readback records numerical controls the initialized model
+            # actually adopted, which may differ from the requested inputs.
             vector, _, readback, wall, native = _measure(
                 u=u,
                 info=info,

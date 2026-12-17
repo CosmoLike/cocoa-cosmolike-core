@@ -852,8 +852,9 @@ def test_report_totals(capsys):
 #
 # Why these tests exist, and how they work
 # ----------------------------------------
-# The invariant is: whatever the rank count and split mode, every
-# refinement runs exactly once, each on a rank that built its own
+# The project harness is the object that prepares a model and runs its
+# predictions and refinements for a test. Whatever the rank count and split
+# mode, every refinement runs exactly once, each on a rank that built its own
 # class-level setup. The _Predictions stand-in replaces the project
 # harness: it writes a marker file in place of the ordinary prediction
 # and asserts that every later refinement on that rank reads exactly that
@@ -1068,7 +1069,8 @@ def test_heavy_fixture_starts_first_and_stays_whole():
 # both the happy path (complete banks in order, at several rank counts)
 # and every refusal (invalid owner lists, malformed result shapes, failed
 # workers, repeated or missing row positions, mismatched precision or
-# readback). No cosmological model is built.
+# readback, the settings each worker reports it actually used). No
+# cosmological model is built.
 #
 # A failure points at w0wa_scoring.py, projection_suites.py or
 # worker_process.py; the self-identifying values show which row moved.
@@ -1923,8 +1925,9 @@ def test_subprocess_semantics(tmp_path):
     """Check that run_worker keeps subprocess.run semantics on every OS.
 
     The environment reaches the child and captured text output comes back.
-    ``check=True`` turns a nonzero exit status into CalledProcessError;
-    its ``returncode`` identifies the child's status. A missing executable
+    ``check=True`` turns a nonzero exit status into CalledProcessError,
+    Python's exception for a child command that failed; its ``returncode``
+    identifies the child's status. A missing executable
     raises FileNotFoundError, while a child that exceeds the time limit
     raises TimeoutExpired. A worker can itself launch a worker. Test drivers
     use these distinctions to stop on a failed calculation while retaining

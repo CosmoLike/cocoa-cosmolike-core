@@ -14,6 +14,10 @@ The cap is the largest angular multipole receiving non-Limber treatment;
 changing it tests the projection approximation without changing the
 cosmology. Delta chi^2 = d^T C^-1 d weights a vector difference by the
 full inverse survey covariance, including cross-observable correlations.
+The project test harness supplies the model-building and prediction helpers.
+A readback is a control value reported by the running native model, checked
+against the requested YAML setting. A digest is a SHA-256 fingerprint of
+saved inputs used to detect a changed configuration or source file.
 The 4800-versus-5000 comparison checks the high-cap reference itself.
 The covariance scan uses a different acceptance condition and does not
 inherit a mean-vector verdict merely because the cap sequence matches.
@@ -295,8 +299,326 @@ def scan_point(
     return vectors, readbacks
 
 
+def _prepare_mean_scan(
+    u,  # project test helpers
+    inputs,  # checked model and point bank
+    model,  # active Cobaya model
+):
+    """Check the live Fourier model and collect the survey quantities to score.
+
+    The native controls are read from the compiled likelihood. The precision
+    matrix, observable block lengths and Fourier bands must describe the same
+    retained data-vector rows before any prediction distance can be scored.
+
+    Arguments:
+      u      = project helpers for native interface access.
+      inputs = checked survey configuration and saved point bank.
+      model  = active Cobaya model for that configuration.
+
+    Returns:
+      A dictionary with the compiled interface, vector reader, native controls,
+      raw tolerances, precision matrix and settings recorded with the result.
+
+    Raises:
+      AssertionError if the live model disagrees with the checked survey input.
+    """
+    ci = _interface(u)
+    points = inputs["points"]
+    read_vector = _masked_vector_fn(u, ci)
+    if _native_space(u, ci) != "fourier":
+        raise AssertionError("The loaded survey vector is not Fourier.")
+    like = model.likelihood[inputs["likelihood"]]
+    production = native_projection_controls(ci)
+    expected_engine = inputs["engine"]
+    if production[2] != expected_engine:
+        raise AssertionError(
+            f"Expected engine {expected_engine}, native engine {production[2]}."
+        )
+    expected = (
+        int(like.lmax_nonlimber),
+        int(like.nonlimber_lowrank_lmax),
+        int(like.nonlimber_lowrank_gg),
+        int(like.nonlimber_lowrank_rank),
+    )
+    if production != expected:
+        raise AssertionError(f"Likelihood {expected}, native {production}.")
+    if like.adopt_limber_gg or like.adopt_limber_gs:
+        raise AssertionError("The cap study requires non-Limber gg and gs.")
+    if set(model.parameterization.sampled_params()) != set(points[0]):
+        raise AssertionError("The saved point columns differ from the model.")
+    raw_tolerances = (
+        float(like.nonlimber_tolerance_gg),
+        float(like.nonlimber_tolerance_gs),
+    )
+    precision = np.asarray(ci.get_inv_cov_masked(), dtype=np.float64)
+    # The precision, block lengths and Fourier bands must describe
+    # the same retained rows before any Delta chi^2 is meaningful.
+    sizes = tuple(
+        int(value) for value in ci.compute_data_vector_3x2pt_fourier_sizes()
+    )
+    bands = np.asarray(ci.get_binning_fourier_space(), dtype=np.float64)
+    if sizes != inputs["sizes"] or len(bands) != inputs["bands"]:
+        raise AssertionError(
+            f"Unexpected Fourier layout: {sizes}, {len(bands)} bands."
+        )
+    if precision.shape != (sum(sizes), sum(sizes)):
+        raise AssertionError(
+            f"Precision shape {precision.shape} disagrees with {sizes}."
+        )
+    if not np.isfinite(precision).all():
+        raise AssertionError("The survey precision has nonfinite entries.")
+    metadata = {
+        "production": production,
+        "settings": [cap_setting(production, cap) for cap in SCAN_CAPS],
+        "sizes": sizes,
+        "bands": bands.tolist(),
+        "precision_sha256": hashlib.sha256(precision.tobytes()).hexdigest(),
+        "configuration_sha256": hashlib.sha256(
+            json.dumps(inputs["info"], sort_keys=True, default=str).encode()
+        ).hexdigest(),
+        "raw_tolerances": raw_tolerances,
+    }
+    return {
+        "ci": ci,
+        "read_vector": read_vector,
+        "production": production,
+        "raw_tolerances": raw_tolerances,
+        "precision": precision,
+        "metadata": metadata,
+    }
+
+
+def _measure_mean_rows(
+    u,  # project test helpers
+    inputs,  # checked model and saved point bank
+    model,  # active Cobaya model
+    setup,  # checked native interface, precision and metadata
+    rank,  # this MPI rank
+    size,  # number of MPI ranks
+):
+    """Evaluate this rank's points while checking applied native and CAMB controls.
+
+    Point indices advance by the number of ranks, so each point is evaluated
+    once. The first point on each rank checks CAMB's applied settings; later
+    points must reproduce the same native control readbacks.
+
+    Arguments:
+      u      = project prediction helpers.
+      inputs = checked survey configuration and ordered point bank.
+      model  = active Cobaya model.
+      setup  = result of _prepare_mean_scan, including mutable metadata.
+      rank   = this process's MPI rank, starting at zero.
+      size   = number of MPI ranks.
+
+    Returns:
+      Dictionary mapping global point indices to prediction arrays. The
+      setup metadata gains native and CAMB readbacks.
+    """
+    points = inputs["points"]
+    ci = setup["ci"]
+    read_vector = setup["read_vector"]
+    production = setup["production"]
+    raw_tolerances = setup["raw_tolerances"]
+    metadata = setup["metadata"]
+    threads = int(os.environ["OMP_NUM_THREADS"])
+    local = {}
+    for index in range(rank, len(points), size):
+        # Every rank checks its actual native and CAMB settings,
+        # rather than trusting the requested YAML alone.
+        ci.set_omp_threads(n=threads)
+        _check_native_threads(ci=ci, expected=threads)
+        vectors, readbacks = scan_point(
+            model=model,
+            point=points[index],
+            ci=ci,
+            read_vector=read_vector,
+            production=production,
+            raw_tolerances=raw_tolerances,
+            index=index,
+            u=u,
+        )
+        if "native_readbacks" not in metadata:
+            metadata["native_readbacks"] = readbacks
+        elif metadata["native_readbacks"] != readbacks:
+            raise AssertionError(
+                "Native control readbacks changed across points."
+            )
+        if index == rank:
+            unused_results, transfers = (
+                model.theory["camb.transfers"].get_CAMB_transfers()
+            )
+            params = transfers.Params
+            applied = {
+                "AccuracyBoost": float(params.Accuracy.AccuracyBoost),
+                "k_per_logint": int(params.Transfer.k_per_logint),
+                "kmax": float(params.Transfer.kmax),
+                "nnu": float(params.N_eff),
+            }
+            requested = inputs["info"]["theory"]["camb"]["extra_args"]
+            for key in ("AccuracyBoost", "k_per_logint", "nnu"):
+                if not np.isclose(
+                    applied[key], requested[key], rtol=0., atol=1.e-8
+                ):
+                    raise AssertionError(
+                        f"CAMB applied {key}={applied[key]}, "
+                        f"requested {requested[key]}."
+                    )
+            if applied["kmax"] < requested["kmax"]:
+                raise AssertionError(
+                    "CAMB transfer kmax is below the pinned kmax."
+                )
+            metadata["camb_readback"] = applied
+            metadata["omp_threads"] = threads
+        local[index] = vectors
+        print(f"rank {rank}: point {index + 1}/{len(points)}", flush=True)
+    return local
+
+
+def _combine_mean_rows(
+    gathered,  # one prediction part from each rank
+    metadata,  # root rank's applied settings
+    point_count,  # required number of points
+):
+    """Put rank results back in point order after every rank has reported.
+
+    Each gathered part holds predictions, a failure message or None, and the
+    settings read from that rank's model. Refuse missing, repeated or differently
+    configured points before any score is written.
+
+    Arguments:
+      gathered    = one (predictions, failure, metadata) tuple per rank.
+      metadata    = root rank's applied model settings.
+      point_count = expected number of global points.
+
+    Returns:
+      Float array [point, production-or-cap, retained data-vector row].
+    """
+    rows = {}
+    for predictions, problem, actual in gathered:
+        if problem is not None:
+            raise RuntimeError(problem)
+        if actual != metadata:
+            raise AssertionError(
+                "MPI ranks used different model settings or precision."
+            )
+        rows.update(predictions)
+    if sorted(rows) != list(range(point_count)):
+        raise AssertionError("MPI point partition is incomplete or duplicated.")
+    vectors = np.asarray([rows[index] for index in range(point_count)])
+    return vectors
+
+
+def _save_mean_scan(
+    inputs,  # checked configuration and point bank
+    output_dir,  # run-local result directory
+    vectors,  # predictions restored to point order
+    precision,  # full retained inverse covariance
+    metadata,  # checked settings from the live model
+):
+    """Score the ordered vectors and write the scan archive and summary.
+
+    The cap-5000 vector at each point is the common target. The neighboring
+    cap-4800 comparison tests that target's own stability. The compressed
+    archive is written to a temporary path and renamed only when complete.
+
+    Arguments:
+      inputs     = checked survey configuration and ordered point bank.
+      output_dir = run-local result directory.
+      vectors    = predictions [point, production-or-cap, retained row].
+      precision  = full retained inverse covariance [row, row].
+      metadata   = applied settings and survey layout from the live model.
+
+    Returns:
+      Nothing; writes the run-local archive and JSON summary and prints scores.
+    """
+    points = inputs["points"]
+    groups = inputs["groups"]
+    target = output_dir / "fourier_cap_scan.npz"
+    # The last cap is the common reference. Subtraction keeps the
+    # same point, survey mask and covariance for every candidate.
+    reference = vectors[:, -1:, :]
+    differences = vectors - reference
+    scores = score_components(
+        differences=differences,
+        precision=precision,
+        sizes=metadata["sizes"],
+    )
+    stability = score_components(
+        differences=(vectors[:, -2:-1, :] - reference),
+        precision=precision,
+        sizes=metadata["sizes"],
+    )
+    summary = summarize_scores(scores=scores, groups=groups)
+    first_cap = None
+    for position, cap in enumerate(CAPS, start=1):
+        focused = summary["focused"]
+        if focused["below_limit"][position] == focused["count"]:
+            first_cap = cap
+            break
+
+    report = {
+        "project": inputs["project"],
+        "distance_limit": DISTANCE_LIMIT,
+        "first_focused_cap": first_cap,
+        "caps": list(SCAN_CAPS),
+        "candidate_labels": ["production"] + [
+            f"cap_{cap}" for cap in SCAN_CAPS
+        ],
+        "settings": metadata,
+        "sources": inputs["sources"],
+        "score_names": SCORE_NAMES,
+        "vs_5000": summary,
+        "4800_vs_5000": summarize_scores(scores=stability, groups=groups),
+        "coverage": (
+            "Both 4800 and 5000 cover the measured band centers. "
+            "The SVD fit grid can change with the cap. This comparison "
+            "checks coverage. Radial and rank convergence require separate tests."
+        ),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    names = list(points[0])
+    values = np.asarray([[point[name] for name in names] for point in points])
+    pending = output_dir / ".fourier_cap_scan.pending.npz"
+    # Write the whole compressed array first, then replace the target
+    # in one filesystem step so readers never see a partial archive.
+    np.savez_compressed(
+        pending,
+        names=names,
+        values=values,
+        groups=groups,
+        caps=SCAN_CAPS,
+        vectors=vectors,
+        precision=precision,
+        scores=scores,
+        score_names=SCORE_NAMES,
+        settings=json.dumps(metadata, sort_keys=True),
+        sources=json.dumps(inputs["sources"], sort_keys=True),
+        configuration=yaml_dump(inputs["info"]),
+    )
+    pending.replace(target)
+    (output_dir / "fourier_cap_scan.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print("candidate\tfocused max full\tbroad max full", flush=True)
+    for position, label in enumerate(report["candidate_labels"]):
+        focused_max = report["vs_5000"]["focused"]["maximum"][position][0]
+        broad_max = report["vs_5000"]["broad"]["maximum"][position][0]
+        print(f"{label}\t{focused_max:.9g}\t{broad_max:.9g}", flush=True)
+    focused_last = report["4800_vs_5000"]["focused"]["maximum"][0][0]
+    broad_last = report["4800_vs_5000"]["broad"]["maximum"][0][0]
+    print(
+        f"4800 vs 5000 max full: focused {focused_last:.9g}, "
+        f"broad {broad_last:.9g}",
+        flush=True,
+    )
+    label = "none" if first_cap is None else str(first_cap)
+    print(f"First focused cap with all Δχ² < {DISTANCE_LIMIT:g}\t{label}")
+    print(f"Saved {target}", flush=True)
+
+
 def run(
-    u,  # project test harness
+    u,  # project test helpers for model construction and interface access
     inputs,  # checked 3x2pt model, named points and source hashes
     output_dir,  # run-owned result directory
     mpi=False,  # distribute fixed point indices over MPI ranks
@@ -349,6 +671,7 @@ def run(
             print(f"Resolved CAMB: {inputs['info']['theory']['camb']['extra_args']}")
     if dry_run:
         return 0
+
     # A pre-existing result may be replaced only inside the active run.
     # Outside that folder, overwriting could discard a published comparison.
     if output_dir.exists() and not output_dir.is_dir():
@@ -359,219 +682,38 @@ def run(
         not run_folder or not target.resolve().is_relative_to(Path(run_folder).resolve())
     ):
         raise FileExistsError(f"{target} exists. Use a fresh output directory.")
+
+    # Even on failure, send a result to rank zero so the other ranks can
+    # complete the gather and receive the same exit status.
     local = {}
     failure = None
     precision = None
     metadata = None
     try:
         with u.make_model(inputs["info"]) as model:
-            ci = _interface(u)
-            read_vector = _masked_vector_fn(u, ci)
-            if _native_space(u, ci) != "fourier":
-                raise AssertionError("The loaded survey vector is not Fourier.")
-            like = model.likelihood[inputs["likelihood"]]
-            production = native_projection_controls(ci)
-            expected_engine = inputs["engine"]
-            if production[2] != expected_engine:
-                raise AssertionError(
-                    f"Expected engine {expected_engine}, native engine {production[2]}."
-                )
-            expected = (
-                int(like.lmax_nonlimber),
-                int(like.nonlimber_lowrank_lmax),
-                int(like.nonlimber_lowrank_gg),
-                int(like.nonlimber_lowrank_rank),
+            setup = _prepare_mean_scan(u=u, inputs=inputs, model=model)
+            precision = setup["precision"]
+            metadata = setup["metadata"]
+            local = _measure_mean_rows(
+                u=u, inputs=inputs, model=model, setup=setup, rank=rank, size=size,
             )
-            if production != expected:
-                raise AssertionError(f"Likelihood {expected}, native {production}.")
-            if like.adopt_limber_gg or like.adopt_limber_gs:
-                raise AssertionError("The cap study requires non-Limber gg and gs.")
-            if set(model.parameterization.sampled_params()) != set(points[0]):
-                raise AssertionError("The saved point columns differ from the model.")
-            raw_tolerances = (
-                float(like.nonlimber_tolerance_gg),
-                float(like.nonlimber_tolerance_gs),
-            )
-            precision = np.asarray(ci.get_inv_cov_masked(), dtype=np.float64)
-            # The precision, block lengths and Fourier bands must describe
-            # the same retained rows before any Delta chi^2 is meaningful.
-            sizes = tuple(
-                int(value) for value in ci.compute_data_vector_3x2pt_fourier_sizes()
-            )
-            bands = np.asarray(ci.get_binning_fourier_space(), dtype=np.float64)
-            if sizes != inputs["sizes"] or len(bands) != inputs["bands"]:
-                raise AssertionError(
-                    f"Unexpected Fourier layout: {sizes}, {len(bands)} bands."
-                )
-            if precision.shape != (sum(sizes), sum(sizes)):
-                raise AssertionError(
-                    f"Precision shape {precision.shape} disagrees with {sizes}."
-                )
-            if not np.isfinite(precision).all():
-                raise AssertionError("The survey precision has nonfinite entries.")
-            threads = int(os.environ["OMP_NUM_THREADS"])
-            metadata = {
-                "production": production,
-                "settings": [cap_setting(production, cap) for cap in SCAN_CAPS],
-                "sizes": sizes,
-                "bands": bands.tolist(),
-                "precision_sha256": hashlib.sha256(precision.tobytes()).hexdigest(),
-                "configuration_sha256": hashlib.sha256(
-                    json.dumps(inputs["info"], sort_keys=True, default=str).encode()
-                ).hexdigest(),
-                "raw_tolerances": raw_tolerances,
-            }
-            for index in range(rank, len(points), size):
-                # Every rank checks its actual native and CAMB settings,
-                # rather than trusting the requested YAML alone.
-                ci.set_omp_threads(n=threads)
-                _check_native_threads(ci=ci, expected=threads)
-                vectors, readbacks = scan_point(
-                    model=model,
-                    point=points[index],
-                    ci=ci,
-                    read_vector=read_vector,
-                    production=production,
-                    raw_tolerances=raw_tolerances,
-                    index=index,
-                    u=u,
-                )
-                if "native_readbacks" not in metadata:
-                    metadata["native_readbacks"] = readbacks
-                elif metadata["native_readbacks"] != readbacks:
-                    raise AssertionError(
-                        "Native control readbacks changed across points."
-                    )
-                if index == rank:
-                    unused_results, transfers = (
-                        model.theory["camb.transfers"].get_CAMB_transfers()
-                    )
-                    params = transfers.Params
-                    applied = {
-                        "AccuracyBoost": float(params.Accuracy.AccuracyBoost),
-                        "k_per_logint": int(params.Transfer.k_per_logint),
-                        "kmax": float(params.Transfer.kmax),
-                        "nnu": float(params.N_eff),
-                    }
-                    requested = inputs["info"]["theory"]["camb"]["extra_args"]
-                    for key in ("AccuracyBoost", "k_per_logint", "nnu"):
-                        if not np.isclose(
-                            applied[key], requested[key], rtol=0., atol=1.e-8
-                        ):
-                            raise AssertionError(
-                                f"CAMB applied {key}={applied[key]}, "
-                                f"requested {requested[key]}."
-                            )
-                    if applied["kmax"] < requested["kmax"]:
-                        raise AssertionError(
-                            "CAMB transfer kmax is below the pinned kmax."
-                        )
-                    metadata["camb_readback"] = applied
-                    metadata["omp_threads"] = threads
-                local[index] = vectors
-                print(f"rank {rank}: point {index + 1}/{len(points)}", flush=True)
     except Exception as error:
         traceback.print_exc()
         failure = f"rank {rank}: {type(error).__name__}: {error}"
+
     part = (local, failure, metadata)
     gathered = communicator.gather(part, root=0) if communicator else [part]
     status = 0
     error_text = None
     if rank == 0:
         try:
-            rows = {}
-            for predictions, problem, actual in gathered:
-                if problem is not None:
-                    raise RuntimeError(problem)
-                if actual != metadata:
-                    raise AssertionError(
-                        "MPI ranks used different model settings or precision."
-                    )
-                rows.update(predictions)
-            if sorted(rows) != list(range(len(points))):
-                raise AssertionError("MPI point partition is incomplete or duplicated.")
-            vectors = np.asarray([rows[index] for index in range(len(points))])
-            # The last cap is the common reference. Subtraction keeps the
-            # same point, survey mask and covariance for every candidate.
-            reference = vectors[:, -1:, :]
-            differences = vectors - reference
-            scores = score_components(
-                differences=differences,
-                precision=precision,
-                sizes=metadata["sizes"],
+            vectors = _combine_mean_rows(
+                gathered=gathered, metadata=metadata, point_count=len(points),
             )
-            stability = score_components(
-                differences=(vectors[:, -2:-1, :] - reference),
-                precision=precision,
-                sizes=metadata["sizes"],
+            _save_mean_scan(
+                inputs=inputs, output_dir=output_dir, vectors=vectors,
+                precision=precision, metadata=metadata,
             )
-            summary = summarize_scores(scores=scores, groups=groups)
-            first_cap = None
-            for position, cap in enumerate(CAPS, start=1):
-                focused = summary["focused"]
-                if focused["below_limit"][position] == focused["count"]:
-                    first_cap = cap
-                    break
-
-            report = {
-                "project": inputs["project"],
-                "distance_limit": DISTANCE_LIMIT,
-                "first_focused_cap": first_cap,
-                "caps": list(SCAN_CAPS),
-                "candidate_labels": ["production"] + [
-                    f"cap_{cap}" for cap in SCAN_CAPS
-                ],
-                "settings": metadata,
-                "sources": inputs["sources"],
-                "score_names": SCORE_NAMES,
-                "vs_5000": summary,
-                "4800_vs_5000": summarize_scores(scores=stability, groups=groups),
-                "coverage": (
-                    "Both 4800 and 5000 cover the measured band centers. "
-                    "The SVD fit grid can change with the cap. This comparison "
-                    "checks coverage. Radial and rank convergence require separate tests."
-                ),
-            }
-            output_dir.mkdir(parents=True, exist_ok=True)
-            names = list(points[0])
-            values = np.asarray([[point[name] for name in names] for point in points])
-            pending = output_dir / ".fourier_cap_scan.pending.npz"
-            # Write the whole compressed array first, then replace the target
-            # in one filesystem step so readers never see a partial archive.
-            np.savez_compressed(
-                pending,
-                names=names,
-                values=values,
-                groups=groups,
-                caps=SCAN_CAPS,
-                vectors=vectors,
-                precision=precision,
-                scores=scores,
-                score_names=SCORE_NAMES,
-                settings=json.dumps(metadata, sort_keys=True),
-                sources=json.dumps(inputs["sources"], sort_keys=True),
-                configuration=yaml_dump(inputs["info"]),
-            )
-            pending.replace(target)
-            (output_dir / "fourier_cap_scan.json").write_text(
-                json.dumps(report, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            print("candidate\tfocused max full\tbroad max full", flush=True)
-            for position, label in enumerate(report["candidate_labels"]):
-                focused_max = report["vs_5000"]["focused"]["maximum"][position][0]
-                broad_max = report["vs_5000"]["broad"]["maximum"][position][0]
-                print(f"{label}\t{focused_max:.9g}\t{broad_max:.9g}", flush=True)
-            focused_last = report["4800_vs_5000"]["focused"]["maximum"][0][0]
-            broad_last = report["4800_vs_5000"]["broad"]["maximum"][0][0]
-            print(
-                f"4800 vs 5000 max full: focused {focused_last:.9g}, "
-                f"broad {broad_last:.9g}",
-                flush=True,
-            )
-            label = "none" if first_cap is None else str(first_cap)
-            print(f"First focused cap with all Δχ² < {DISTANCE_LIMIT:g}\t{label}")
-            print(f"Saved {target}", flush=True)
         except Exception as error:
             traceback.print_exc()
             status = 1
@@ -839,7 +981,11 @@ def _engine(
     Returns: per-cutoff metrics and a digest of the galaxy-shear spectrum.
     """
     cutoff = int(ell[-1])
-    options = {} if engine == "fkem" else {"nonlimber_lowrank_rank": int(engine[3:])}
+    options = {}
+    if "fkem" != engine:
+        # Names such as svd16 encode the number of retained modes
+        # after the three letters naming the method.
+        options["nonlimber_lowrank_rank"] = int(engine[3:])
     high = ci.covariance.covariance_spectra(
         ell=ell,
         a_edges=np.ascontiguousarray(trial["a_edges"]),
@@ -854,6 +1000,9 @@ def _engine(
     )["spectra"]
     if high.shape != base.shape:
         raise ValueError(f"{engine} high-spectrum field layout changed")
+
+    # The first nlens rows are galaxy fields. The remaining square block
+    # contains only shear, which this clustering refinement must preserve.
     nlens = len(trial["lens_density_arcmin2"])
     np.testing.assert_allclose(
         high[:, nlens:, nlens:],
@@ -861,7 +1010,11 @@ def _engine(
         rtol=2.e-13,
         atol=0,
     )
-    gs_digest = sha256(np.ascontiguousarray(high[:, :nlens, nlens:]).tobytes()).hexdigest()
+
+    # Keep the fingerprint of the galaxy-shear block for comparisons
+    # across engines. All cutoffs draw from these two sets of eigenvalues.
+    cross = np.ascontiguousarray(high[:, :nlens, nlens:])
+    gs_digest = sha256(cross.tobytes()).hexdigest()
     base_eigs = _field_eigenvalues(
         spectra=base,
         noise=noise,
@@ -874,6 +1027,7 @@ def _engine(
     )
     active_ell = ell[active].astype(int)
     hybrid = np.array(base, copy=True)
+
     # Extend only the new integer-ell prefix at each cap. An unchanged
     # effective cap reuses its metrics because the hybrid is identical.
     records = {}
@@ -889,6 +1043,9 @@ def _engine(
                 applied=applied,
             )
             last_record = None
+
+        # Recompute only the Gaussian contribution when the cutoff moves.
+        # Keep the noise, band operators and non-Gaussian terms fixed.
         if last_record is None:
             gaussian = _gaussian(
                 ci=ci,
@@ -898,13 +1055,19 @@ def _engine(
                 noise=noise,
                 area_sr=area_sr,
             )
-            if engine == "fkem" and requested == native:
+
+            # At the production cutoff, compare the reconstructed Gaussian
+            # matrix with the one from the survey covariance command.
+            if "fkem" == engine and requested == native:
                 replay = _replay_difference(
                     computed=gaussian,
                     saved=arrays["gaussian"],
                 )
             else:
                 replay = None
+
+            # Add the two saved contributions before computing the forecast.
+            # The first addition allocates a new matrix, leaving G unchanged.
             total = gaussian + arrays["ssc"]
             total += arrays["cng"]
             np.testing.assert_array_equal(
@@ -926,6 +1089,9 @@ def _engine(
             if replay is not None:
                 candidate["native_gaussian_replay_max_scaled_difference"] = replay
             last_record = candidate
+
+        # Different requests can end at the last measured multipole. Each
+        # still needs a row showing the cutoff actually used.
         records[str(requested)] = {
             "requested_cutoff": requested,
             "effective_cutoff": applied,
@@ -936,7 +1102,8 @@ def _engine(
             records[str(requested)]["native_gaussian_replay_max_scaled_difference"] = (
                 last_record["native_gaussian_replay_max_scaled_difference"]
             )
-    if engine == "fkem" and "native_gaussian_replay_max_scaled_difference" not in records[str(native)]:
+
+    if "fkem" == engine and "native_gaussian_replay_max_scaled_difference" not in records[str(native)]:
         raise ValueError("Native FKEM cutoff was not replayed")
     return records, gs_digest
 

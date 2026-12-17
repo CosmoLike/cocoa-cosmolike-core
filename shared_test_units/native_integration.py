@@ -476,8 +476,9 @@ def _native_reference_key(
 
     The setting of the key is the resolved trial input (Cobaya's
     update_info fills every default of the likelihood class): its
-    likelihood block and CAMB extra_args. The physics digest covers its
-    params, prior and other theory options (reference_store.physics_digest).
+    likelihood block and CAMB extra_args. The physics digest is a SHA-256
+    fingerprint of its params, prior and other theory options
+    (reference_store.physics_digest).
     The name holds the likelihood, the family and the native setting, so
     every caller that evaluates the same trial (the focused selection and
     the focused pytest check) shares one entry.
@@ -2922,7 +2923,7 @@ def _focused_native_inputs(
     family,  # probe and intrinsic-alignment label
     config,  # the family's example and IA prescription
     directory,  # folder containing the probe's Fisher benchmark and draws
-    table_hash,  # pin of the saved full-coordinate table (payload or file digest)
+    table_hash,  # SHA-256 pin of saved parameter names, values and seed, or file bytes
     table=None,  # LCDM native focused table (write_native_focused_table), or None
 ):
     """Verify the benchmark's joint Fisher draws and MCMC baseline settings.

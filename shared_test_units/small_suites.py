@@ -186,6 +186,8 @@ def _switch_fastpt(
     }
     if "bias" == sector:
         arguments["sigma4"] = table.sigma4 * scale**3
+    # The payload is the array passed back to the C setter. Its k row
+    # carries different units from the power spectra in the other rows.
     payload = original * scale**3
     payload[k_row] = original[k_row] / scale
     if changed_payload:

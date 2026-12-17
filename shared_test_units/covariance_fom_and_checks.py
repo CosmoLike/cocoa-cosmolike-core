@@ -16,7 +16,8 @@ derivative per sampled parameter; F = J^T C^-1 J plus prior precision is
 Fisher information. The inverse of F estimates parameter covariance after
 other parameters are marginalized. FoM (figure of merit) is inverse contour
 area for a parameter pair. A profile is one set of numerical controls.
-A receipt records settings and file fingerprints to reject stale matrices.
+A receipt records settings and SHA-256 fingerprints of file bytes to reject
+matrices computed from different inputs.
 
 With Cocoa's Python environment active, from Cocoa run a focused example::
 
@@ -598,7 +599,8 @@ def instantiate(
     Returns:
       (model, likelihood, precision, mask, readback), matching the LSST
       Fisher instantiate contract. Precision is [n,n], mask/vector [n],
-      and readback records the resolved controls and native row hashes.
+      and readback records controls actually adopted by the model and
+      SHA-256 fingerprints of the native data-vector rows.
 
     Raises:
       ValueError for a nonfinite center, mismatched native dimensions,
@@ -832,7 +834,7 @@ def table1_selection(
     """Reconstruct a Table 1 postprocessing setting from its project driver.
 
     Arguments:
-      accuracy       = the project's w0wa accuracy module.
+      accuracy       = the project's w0wa accuracy driver.
       table1_setting = its Table 1 selection function.
       output_root    = data_vector/w0wa_accuracy folder.
       probe          = likelihood probe, such as 3x2pt.
@@ -2633,7 +2635,7 @@ def compare(
           + "   Max |ΔFoM|    Time")
     for label, (boost, level) in TRIALS.items():
         largest = result["trials"][label]["max_fraction"]
-        change = "—" if largest is None else f"{100 * largest:.4g}%"
+        change = "–" if largest is None else f"{100 * largest:.4g}%"
         values = [metrics[label]["fom"][key] for key in targets]
         print(f"  {boost:5}   {level:5}    " + "  ".join(f"{v:15.6g}" for v in values)
               + f"   {change:>10}  {seconds[label]:.2f} s")

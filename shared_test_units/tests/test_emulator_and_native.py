@@ -2893,6 +2893,9 @@ def test_integration_exports():
         "check_focused_native_accuracy",
         "search_native_integration_cost",
     )
+
+    # getattr looks up each public name as an importer would. The is test
+    # compares the two objects themselves, including mutable tables.
     for name in names:
         current = getattr(native_integration, name)
         assert getattr(projection_suites, name) is current, name

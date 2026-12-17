@@ -17,6 +17,9 @@ report cannot silently overwrite a newer scientific choice. A paired time
 measures both settings on the same point and machine; such times describe
 the run but do not choose numerical settings. Delta chi^2 is the prediction
 distance d^T C^-1 d using the survey's full retained covariance.
+A digest is a SHA-256 value computed from saved inputs; comparing it detects
+changed settings or points. Provenance is the recorded baseline value and
+source of each proposed YAML edit, checked again before applying the report.
 
 From Cocoa/ with its test environment active, study paired rows with:
   S=external_modules/code/cosmolike_core/shared_test_units
@@ -759,7 +762,8 @@ def _translate_working_rows(
       ValueError when a line has not six fields, an example is missing,
       or two lines conflict on one class-yaml key.
     """
-    # Translate only rows whose working-copy provenance still matches the baseline.
+    # A working-copy row applies only while its recorded old value still
+    # equals the baseline YAML value.
     from cobaya.yaml import yaml_load_file
 
     translated = []
@@ -1402,7 +1406,8 @@ def _read_case(
       Dictionary with points, scored settings and finer vectors [50, n_data].
 
     Raises:
-      ValueError if a saved record is incomplete or disagrees with the cache.
+      ValueError if point counts, input digests, finer vectors or selected
+      scores disagree with the saved reference archive and result record.
     """
     # Refuse incomplete point banks before building a model for the display table.
     from . import survey_driver as accuracy
@@ -1616,7 +1621,8 @@ def _assemble_pair(
       Role-to-ordered-broad-row mapping with 25 rows per role.
 
     Raises:
-      ValueError when a rank or a live vector disagrees with saved accuracy.
+      ValueError when ranks repeat or omit a broad point, use different
+      precision matrices, or recomputed scores differ from saved scores.
     """
     # Empty ranks carry no precision matrix. Find the first rank that
     # evaluated broad rows and use its matrix to check all other ranks.

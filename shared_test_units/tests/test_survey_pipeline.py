@@ -110,6 +110,8 @@ from shared_test_units.terminal_output import show_step
 #     measures the prediction difference using the survey covariance C.
 #   - A reference archive is a saved array file; its digest is a fingerprint
 #     of the bytes used to detect changed data or settings on a later run.
+#   - Provenance is the record of which points, settings, code and survey
+#     inputs produced an array. A payload is the saved array data itself.
 #   - tmp_path is a private temporary directory supplied by pytest. A
 #     pytest.raises(ValueError, match="text") block passes only if the code
 #     rejects the input with that error and matching message text.
@@ -186,11 +188,11 @@ from shared_test_units.terminal_output import show_step
 #   current candidates, points, survey and thread count.
 # - Reference reuse and publication: the refined reference vectors are
 #   the most expensive product of a run, so a later run may reuse them,
-#   but only when every piece of provenance matches (sample, settings,
+#   but only when its recorded origins match (sample, settings,
 #   input fingerprint, survey identity, file checksum, successful step).
 #   Any mismatch means the reference is out of date and must be
 #   recomputed. publish() copies the science records into the project
-#   and leaves machine-specific timings and large payloads local.
+#   and leaves machine-specific timings and large saved arrays local.
 #
 # What a failure means
 # --------------------

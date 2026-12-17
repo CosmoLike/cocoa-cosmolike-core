@@ -6,10 +6,11 @@ How to read this module
 Every project's test suite runs the same checks on its own survey:
 the test classes are therefore shared code, and this module is where
 they live. Each factory takes a project's cocoa_test_utils module
-(the shim that binds the shared harness in shared_test_units/harness.py to that
-project's tables) and returns a ready test class closed over it. A
-project's test file binds the class to the module-level name pytest
-collects:
+and returns a test class. Its methods remember the supplied survey inputs.
+The factory is the function that makes this class. The project's short
+adapter, sometimes called a shim, connects the inputs to the shared
+code in harness.py that runs the predictions. Assigning the returned
+class a name beginning with Test lets pytest find it:
 
     import cocoa_test_utils as u
     TestBaryonDrift = u.baryon_drift_suite(u)

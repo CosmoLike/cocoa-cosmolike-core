@@ -2,6 +2,15 @@ r"""Check how the redshift distribution changes the predicted data vector.
 
 Study scripts call main to compare redshift interpolation conventions
 with identical cosmology and mask, then evaluate the saved differences.
+
+How to read this file
+---------------------
+Start with compare_histogram_reconstructions to see how the same redshift
+histogram can produce different predictions. compare_akima_preparation
+varies the density of the interpolation grid at fixed covariance.
+calculate saves the predictions. compare_saved measures their difference
+with that covariance, and audit_and_plot draws the comparison.
+For a result that depends on the order of calls, start at build_nz_cache_tests.
 """
 
 import hashlib
@@ -18,15 +27,6 @@ import pytest
 
 from .survey_reporting import load as load_survey_settings
 
-
-# How to read this module
-# -----------------------
-# Start at compare_histogram_reconstructions for the two public n(z) modes at
-# one frozen cosmology. compare_akima_preparation varies the histogram
-# preparation factor while holding the survey covariance fixed. main binds
-# the project inputs and calculate/audit_and_plot handle saved comparisons.
-# Skip output-file helpers on a first reading. A model-vector distance uses
-# Delta chi2 = (d1 - d0)^T C^-1 (d1 - d0), not the observed-data chi2.
 
 
 # Compare the two public galaxy n(z) reconstructions on frozen survey data.

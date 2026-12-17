@@ -7,9 +7,10 @@ load_reference and the prediction and chi2 methods used by its tests.
 Read the sequence-operation helpers only when tracing a compiled-interface
 state change; the FAST-PT and nonlinear worker methods concern separate
 comparison suites. A harness is this shared test controller bound to one
-survey's cocoa_test_utils settings. A descriptor is the .dataset text file
-that names survey vectors, covariance and mask files. The manifest is the
-index of frozen files and their SHA-256 byte fingerprints.
+survey. The project module cocoa_test_utils.py is the adapter, or shim,
+that supplies its settings. The .dataset file names the observed vector,
+covariance and mask. The manifest lists the expected files and the SHA-256
+digest of each one, a fingerprint calculated from its contents.
 
 Each project checks its pinned configurations, reference chi2, repeated
 evaluations on one model, numerical accuracy, baryonic feedback,
@@ -49,7 +50,7 @@ change between runs and the manifest itself still passes. Three types of file en
   - frozen/reference_chi2.json: the chi2 values recorded at freeze
     time; each reference test compares its freshly computed chi2
     against one of them. (frozen/EXAMPLE_*.yaml snapshots sit next
-    to them as human-readable provenance of the source yamls; the
+    to them to show which example supplied each configuration. The
     reference tests never load them, though a check may read one to
     recover a frozen option value, as LSST Y1's non-Limber cap
     check does.)
@@ -3652,8 +3653,9 @@ class CocoaTestHarness:
           the block's result dictionary.
 
         Raises:
-          subprocess.CalledProcessError if the child exits with a nonzero
-          status; its error call stack was printed live in the terminal.
+          subprocess.CalledProcessError if a FAST-PT calculation stops
+          before returning its predictions. The worker log gives the
+          original error. Its exit status identifies the failed command.
           RuntimeError if the child returns the wrong number of chi2 values;
           incomplete values cannot be matched to comparison points.
         """
@@ -3748,8 +3750,8 @@ class CocoaTestHarness:
           comparison points.
 
         Raises:
-          subprocess.CalledProcessError if any child exits with a nonzero
-          status; its error call stack appears in the terminal.
+          subprocess.CalledProcessError if any FAST-PT run reports a
+          failure. All three runs must finish to compare the same points.
           RuntimeError if a child returns fewer or more chi2 values than
           comparison points, since those values cannot be matched to rows.
         """
@@ -4022,9 +4024,8 @@ class CocoaTestHarness:
           the block's result dictionary.
 
         Raises:
-          subprocess.CalledProcessError if the child exits with a nonzero
-          status. Its error call stack was printed live in the terminal;
-          stopping prevents a missing prediction from being scored.
+          subprocess.CalledProcessError if the separate model calculation
+          fails. Its log shows which prescription could not return a vector.
         """
         import sys
 
@@ -4100,9 +4101,8 @@ class CocoaTestHarness:
           with NONLINEAR_COMPARISON_POINTS.
 
         Raises:
-          subprocess.CalledProcessError if a comparison child exits with
-          a nonzero status. Its terminal error explains the failed block;
-          stop rather than score a missing model prediction.
+          subprocess.CalledProcessError if either model fails. A distance
+          needs both predictions at the same cosmology.
         """
         results = self.nonlinear_model_distances(
             example=example,

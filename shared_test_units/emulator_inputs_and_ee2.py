@@ -830,7 +830,8 @@ def _matter_emulator_window_draws(
       (kept, discarded) in candidate order and excluded count.
 
     Raises:
-      ValueError after 20 n_models candidates.
+      ValueError if 20 times the requested number of proposals still
+      leaves too few cosmologies in the sigma8 window.
     """
     kept, index = [], 0
     while len(kept) < n_models:
@@ -1536,6 +1537,8 @@ def compare(
                 VECLIB_MAXIMUM_THREADS="1",
                 MKL_NUM_THREADS="1",
             )
+            # The shim adapts the original EE2 interface to the same call
+            # used for the installed build. It runs only in that worker.
             shim, site = "", str(installed_site)
             if "original" == tag:
                 shim, site = EE2_ORIGINAL_SHIM, original_site

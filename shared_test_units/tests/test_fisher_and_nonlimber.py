@@ -1208,7 +1208,11 @@ def test_record_accepts_unchanged_inputs_and_refuses_stale_counts(tmp_path):
 def test_record_refuses_changed_readbacks_and_digests(
     tmp_path, part, key, value, message
 ):
-    """The saved readbacks and file digests must agree with current inputs."""
+    """Reject records whose reported settings or file fingerprints changed.
+
+    A readback is the setting the calculation reports it actually used.
+    A file digest fingerprints the exact input bytes, even if its name stays the same.
+    """
     # Resolved settings and actual file bytes both participate in reuse checks.
     study, inputs, points, groups, cocoa_root = _experiment(tmp_path)
     expected = _identity(study, inputs, points, groups, cocoa_root)

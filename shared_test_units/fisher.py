@@ -2505,7 +2505,7 @@ def _print_fom_ladder(
         name = stage_labels.get(stage, stage)
         if "" != radial:
             radial = f"{radial:g}"
-        value = "—"
+        value = "–"
         if index:
             if changes[index] and np.isfinite(changes[index]).all():
                 value = f"{100 * max(changes[index]):.4g}%"

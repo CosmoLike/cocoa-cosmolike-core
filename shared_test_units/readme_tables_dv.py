@@ -375,7 +375,7 @@ def group_cell(
       or None for a group without points ("no held points").
 
     Raises:
-      ValueError when the cell has another form.
+      ValueError if a populated cell lacks a maximum, median or point count.
     """
     if cell.startswith("no ") and cell.endswith(" points"):
         return None
@@ -1957,7 +1957,8 @@ def finer_maximum(
       the largest delta chi2, a float.
 
     Raises:
-      ValueError when the line has another form.
+      ValueError if the record omits the maximum reference distance or
+      gives it in an unreadable form.
     """
     text = header_text(
         lines=lines,

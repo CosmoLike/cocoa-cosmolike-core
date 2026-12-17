@@ -10,6 +10,8 @@ A digest is a SHA-256 fingerprint of exact bytes; the payload is the .npz
 file holding numerical arrays; the manifest is its JSON index. An atomic
 rename replaces a complete file in one operating-system step, so an
 interrupted write cannot leave a half-written reference.
+Provenance is the recorded source files and settings used to compute an entry;
+it lets a later run check whether that entry still belongs to its calculation.
 
 What a reference is. An accuracy test compares the data vector d of a
 candidate setting with the data vector d_ref of a much stricter setting

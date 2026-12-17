@@ -726,10 +726,10 @@ def fisher_contours(
     3x2pt.json (covariance = inverse of its conditional precision; the
     same ellipses fisher_region.write_focused_contours draws in the
     Omega_m-10^9 A_s plane); the w0wa row reads the committed 3x2pt bank
-    (test_w0wa_accuracy.contours: its bounded covariance and center).
+    (accuracy_driver.contours: its bounded covariance and center).
 
     Arguments:
-      accuracy = project w0wa accuracy driver module.
+      accuracy = project w0wa accuracy driver.
       row    = 0 for the LCDM record, 1 for the w0wa record.
       tokens = (x name, y name) of the plane, as in --pairs.
 
@@ -784,7 +784,7 @@ def draw_w0wa(
     """Draw the LCDM and w0wa records, one row each, in the --pairs planes.
 
     Arguments:
-      accuracy  = project w0wa accuracy driver module.
+      accuracy  = project w0wa accuracy driver.
       fisher_contours = project contour function for a named plane.
       w0wa_path = results.json of the w0wa 3x2pt accuracy run.
       output    = PNG path to write.

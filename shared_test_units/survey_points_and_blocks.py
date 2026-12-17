@@ -10,7 +10,8 @@ one-at-a-time native and projection-engine trials, restoring the starting
 setting after each. draw_joint_points samples all varying cosmology and
 nuisance coordinates together from the bounded Fisher region and the prior.
 The later Fisher helpers build that case's reference; grid_scores and
-choose_grids certify one control at a time; run_native_post checks a
+choose_grids check each grid control against the accuracy limit;
+run_native_post checks a
 broader postprocessing choice at fixed CAMB settings.
 
 A block is one observable's consecutive raw rows. The scale-cut mask marks
@@ -2183,7 +2184,15 @@ def run_native_post(
     Raises: ValueError on stale inputs, unstable targets or no focused pass.
     Side effects: evaluates CAMB-backed predictions and writes run-local JSON.
     """
-    from .survey_driver import configuration, digest, distance, distribute_with_references, save
+    from .survey_driver import (
+        NATIVE_REFERENCES,
+        SurveyComparison,
+        configuration,
+        digest,
+        distance,
+        distribute_with_references,
+        save,
+    )
 
     rank = 0 if comm is None else comm.Get_rank()
     for label, case in cases.items():
@@ -2210,24 +2219,13 @@ def run_native_post(
         info = configuration(project=project, case=case)
         fingerprint = digest([saved["inputs"], lcdm["inputs"], points, trials])
         source = native_reference_source(draws=draws)
+        comparison = SurveyComparison(
+            folder=folder, trials=trials, draws=draws, fingerprint=fingerprint,
+            survey=saved["survey"], source=source, files=NATIVE_REFERENCES,
+        )
         rows, identity, precision, reference_checksum = distribute_with_references(
-            comm=comm,
-            project=project,
-            case=case,
-            info=info,
-            trials=trials,
-            points=points,
-            folder=folder,
-            label=label,
-            draws=draws,
-            fingerprint=fingerprint,
-            survey=saved["survey"],
-            recompute=recompute,
-            names=("native_reference", "native_finer"),
-            archive="native_post_reference.npz",
-            result_name="native_postprocessing.json",
-            step="w0wa_native_post",
-            source=source,
+            comm=comm, project=project, case=case, info=info,
+            comparison=comparison, recompute=recompute,
         )
         if rank:
             problem = comm.bcast(None, root=0)
@@ -2731,7 +2729,8 @@ def fisher_region(info, reference_dir, *, recenter=False, bounded=False):
       and covariance is n by n, in the sampled parameter units.
 
     Raises:
-      ValueError for a mismatched or unresolved reference.
+      ValueError when the saved Fisher columns, matrix or center cannot
+      describe this example's sampled and fixed parameters.
     Side effects: none.
     """
     _, names, center, precision, _, _, _ = _sample_setup(
@@ -2758,7 +2757,8 @@ def point_source(info, reference_dir, *, recenter=False, bounded=False):
       proposal_only flag, and prior-only, marginalized, and fixed names.
 
     Raises:
-      ValueError for a mismatched or unresolved reference.
+      ValueError when the saved Fisher columns, matrix or center cannot
+      describe this example's sampled and fixed parameters.
     Side effects: none.
     """
     return _sample_setup(

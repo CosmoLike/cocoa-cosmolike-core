@@ -33,8 +33,9 @@ def nmodels_file(
 ):
     """Return the path of an example's stored N-random-models vectors.
 
-    generate_frozen_reference.py --nmodels writes the file; the
-    manifest pins it with the rest of frozen/.
+    generate_frozen_reference.py --nmodels writes the file. The manifest
+    lists the expected fingerprint of each file under frozen/, including
+    these vectors. A digest is the fingerprint computed from the bytes.
 
     Arguments:
       u       = the project's cocoa_test_utils module.
@@ -49,7 +50,7 @@ def nmodels_file(
 
 def nmodels_current_info(
     u,  # the project's cocoa_test_utils module
-    example,  # an EXAMPLES key whose provenance names the evaluation YAML
+    example,  # an EXAMPLES key whose provenance field gives the input YAML path
     high_accuracy=False,  # use all the numerical refinements together
 ):
     """Return the live evaluation of the current-prior N-models check.
@@ -152,7 +153,8 @@ def _check_nmodels_sigma8_record(
         a failed evaluation, kept and never redrawn).
 
     Raises:
-      ValueError naming the table when one of these fails.
+      ValueError if the saved replacements, rejected seeds or sigma8 values
+      cannot reproduce the stated selection.
     """
     # The sigma8 record must match the sampled names and window before its points can be
     # reused.
@@ -956,12 +958,12 @@ def write_nmodels_focused_table(
     seed RANDOM_MODEL_SEED; a row must pass the example's prior (hard
     cuts included) and the project's amplitude cut NMODELS_AMPLITUDE_CUT.
 
-    The broad N-models digests saved in the table are receipts. The
-    payload digest of the new table is the pin of
-    u.NMODELS_FOCUSED_POINT_TABLES: the reader and every consumer refuse
-    a table whose payload differs. A project with a pin file
-    (u.write_focused_pin) gets the new pin written there; another
-    project pins the printed digest in its cocoa_test_utils.py.
+    The table records which broad points were used. The reader checks
+    the focused sample separately, using its parameter names, values
+    and seed. These form the payload. Its expected fingerprint, called
+    the pin, lives in u.NMODELS_FOCUSED_POINT_TABLES. A project with
+    u.write_focused_pin saves the pin in its own file. Other projects
+    keep the printed fingerprint in cocoa_test_utils.py.
 
     Arguments:
       u            = the project's cocoa_test_utils module.

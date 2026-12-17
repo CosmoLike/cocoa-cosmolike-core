@@ -440,8 +440,8 @@ class RealSettingsScan:
                 project_dir,
             )
         else:
-            # the frozen configuration is checked against the SHA-256 manifest
-            # of tests/frozen/ before it is used
+            # The manifest lists each tests/frozen/ file and its SHA-256 byte
+            # fingerprint. Reject changed or missing inputs before using them.
             self.u.verify_frozen()
             info = self.u.load_frozen_info(
                 example,

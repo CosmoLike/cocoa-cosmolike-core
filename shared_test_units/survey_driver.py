@@ -125,7 +125,12 @@ class Case:
 
 
 def digest(value):
-    """Fingerprint a JSON-serializable value with SHA-256 over sorted keys."""
+    """Return a short identifier for these exact inputs.
+
+    SHA-256 turns the encoded values into a 64-character string called a
+    digest. Sorting the keys makes dictionary order irrelevant. The order
+    of the point list matters because the prediction rows follow it.
+    """
     text = json.dumps(value, sort_keys=True, allow_nan=False)
     return sha256(text.encode()).hexdigest()
 
@@ -738,6 +743,8 @@ def evaluate(
         _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
         params = transfer.Params
         camb = setting["camb"]
+        # Readback means asking CAMB which values it actually used after
+        # initialization. Some settings affect the effective k range.
         if (params.Accuracy.AccuracyBoost != camb["AccuracyBoost"]
                 or params.Transfer.k_per_logint != camb["k_per_logint"]
                 or params.Transfer.kmax < camb["kmax"]
@@ -1145,6 +1152,81 @@ def check_preflight(
               f"{len(jobs)} passed, 0 failed")
 
 
+def _projection_record(
+    rows,  # measurements in the original point order
+    folder,  # probe folder for error messages
+    identity,  # survey data and covariance fingerprint
+):
+    """Group distances by setting after checking that block labels agree."""
+    # Each input row is one point. The output follows one setting across
+    # all points, keeping the focused and broad samples in their input order.
+    values = {}
+    for key in rows[0]["distances"]:
+        series = []
+        for item in rows:
+            series.append(item["distances"][key])
+        values[key] = series
+    report = {"survey": identity, "scores": values}
+
+    # Block diagnostics are meaningful only when every point has the same
+    # layout and tests the same set of numerical controls.
+    if "block_layout" in rows[0]:
+        layout = rows[0]["block_layout"]
+        for row in rows:
+            if row["block_layout"] != layout:
+                raise ValueError(f"{folder.name}: projection rows have different layouts")
+            if row["responses"].keys() != rows[0]["responses"].keys():
+                raise ValueError(f"{folder.name}: projection rows tested different controls")
+        report["block_layout"] = layout
+        responses = []
+        for row in rows:
+            responses.append(row["responses"])
+        report["changed_rows"] = responses
+        report["group_sizes"] = {"focused": COUNT, "broad": COUNT}
+        print(f"      Block isolation    {len(layout)} blocks × {len(rows)} points")
+    return report
+
+
+def _check_projection_grid(
+    grid,  # pairs and convergence scores from choose_grids
+    count,  # total number of focused and broad points
+    label,  # probe name for error messages
+):
+    """Show stronger reference checks and stop on any unresolved control."""
+    # A failed x4/x8 convergence check can require the x16/x32 pair.
+    # Show both distances so the stricter reference choice is visible.
+    for key, pair in grid["reference_pairs"].items():
+        if ["x16", "x32"] == pair:
+            earlier = max(grid["scores"][key]["x4_to_x8"])
+            current = max(grid["scores"][key]["x16_to_x32"])
+            print(f"  {key}   max Δχ²   ×4 vs ×8 {earlier:.6g}   "
+                  f"×16 vs ×32 {current:.6g} over all {count} points")
+
+    # Do not pass an uncertified grid to later accuracy stages.
+    for key, problem in grid["unresolved"].items():
+        print(f"  FAIL  {key}   {problem['reason']} at rows {problem['points']}")
+    if grid["unresolved"]:
+        raise ValueError(f"{label} cannot certify the listed projection settings")
+
+
+def _print_projection_maxima(values):
+    """Show focused and broad maxima separately for every comparison."""
+    # Keys contain metadata after ';'. The prefix names the comparison
+    # printed for the first COUNT focused and remaining broad points.
+    print("      Largest Δχ² vs ordinary settings          Focused    Broad")
+    for key, series in values.items():
+        label = key.split(";", 1)[0]
+        if label.endswith(":Limber"):
+            label += " vs non-Limber"
+        elif label.endswith(":SVD"):
+            label += " vs FKEM"
+        # The slice before COUNT excludes that index. The next slice starts
+        # there, so a broad outlier cannot enter the focused maximum.
+        focused_max = max(series[:COUNT])
+        broad_max = max(series[COUNT:])
+        print(f"      {label:<40} {focused_max:8.2g} {broad_max:8.2g}")
+
+
 def report_projection(
     rows,  # individual measurements at 25 focused and 25 broad points
     folder,  # this probe's output
@@ -1180,61 +1262,12 @@ def report_projection(
     grid = choose_grids(rows=grid_scores)
     save(path=folder / "grid_selection.json", value=grid)
 
-    # Transpose per-point distances into one ordered series per setting.
-    values = {}
-    for key in rows[0]["distances"]:
-        series = []
-        for item in rows:
-            series.append(item["distances"][key])
-        values[key] = series
-    report = {"survey": identity, "scores": values}
-
-    # Block diagnostics are meaningful only when every point has the same
-    # layout and tests the same set of numerical controls.
-    if "block_layout" in rows[0]:
-        layout = rows[0]["block_layout"]
-        for row in rows:
-            if row["block_layout"] != layout:
-                raise ValueError(f"{folder.name}: projection rows have different layouts")
-            if row["responses"].keys() != rows[0]["responses"].keys():
-                raise ValueError(f"{folder.name}: projection rows tested different controls")
-        report["block_layout"] = layout
-        responses = []
-        for row in rows:
-            responses.append(row["responses"])
-        report["changed_rows"] = responses
-        report["group_sizes"] = {"focused": COUNT, "broad": COUNT}
-        print(f"      Block isolation    {len(layout)} blocks × {len(rows)} points")
+    # Save diagnostics even for an unstable reference. The exception must
+    # block selection, but the failing scores are needed to explain it.
+    report = _projection_record(rows=rows, folder=folder, identity=identity)
     save(path=folder / "projection_checks.json", value=report)
-
-    # A failed x4/x8 convergence check can require the x16/x32 pair.
-    # Show both distances so the stricter reference choice is visible.
-    for key, pair in grid["reference_pairs"].items():
-        if ["x16", "x32"] == pair:
-            earlier = max(grid["scores"][key]["x4_to_x8"])
-            current = max(grid["scores"][key]["x16_to_x32"])
-            print(f"  {key}   max Δχ²   ×4 vs ×8 {earlier:.6g}   "
-                  f"×16 vs ×32 {current:.6g} over all {len(rows)} points")
-    # Do not pass an uncertified grid to later accuracy stages.
-    for key, problem in grid["unresolved"].items():
-        print(f"  FAIL  {key}   {problem['reason']} at rows {problem['points']}")
-    if grid["unresolved"]:
-        raise ValueError(f"{folder.name} cannot certify the listed projection settings")
-
-    # Keys contain metadata after ';'. The prefix names the comparison
-    # printed for the first COUNT focused and remaining broad points.
-    print("      Largest Δχ² vs ordinary settings          Focused    Broad")
-    for key, series in values.items():
-        label = key.split(";", 1)[0]
-        if label.endswith(":Limber"):
-            label += " vs non-Limber"
-        elif label.endswith(":SVD"):
-            label += " vs FKEM"
-        # The slice before COUNT excludes that index. The next slice starts
-        # there, so a broad outlier cannot enter the focused maximum.
-        focused_max = max(series[:COUNT])
-        broad_max = max(series[COUNT:])
-        print(f"      {label:<40} {focused_max:8.2g} {broad_max:8.2g}")
+    _check_projection_grid(grid=grid, count=len(rows), label=folder.name)
+    _print_projection_maxima(values=report["scores"])
 
 
 def read_reference(
@@ -1250,8 +1283,9 @@ def read_reference(
 ):
     """Read only complete, finite references bound to this numerical comparison.
 
-    A damaged or incomplete cache is a miss so the numerical path can
-    recompute it. The completed result must sign off the archive digest.
+    The checksum in the completed result identifies the exact bytes of
+    the saved file. Return None when they differ or a required array is
+    missing so the run computes both predictions again.
     """
 
     # Only a regular local archive can supply reusable predictions.
@@ -1312,7 +1346,8 @@ def previous_reference(
     if step is None:
         step = f"accuracy_{label}"
 
-    # The source and point digests identify exactly the requested bank.
+    # A point bank is the ordered list of cosmologies and nuisance values.
+    # Two banks can share a source and still have different rows.
     points = draws["focused"] + draws["broad"]
     settings_digest = digest([ladder[name] for name in names])
     points_digest = digest(points)
@@ -1472,8 +1507,9 @@ def checked_score_distribution(
     trials,  # settings to evaluate
     points,  # ordered sample rows
 ):
-    """Deliver rank-zero distribution failures before another collective."""
-    # All ranks must see a root-side failure before entering another collective.
+    """Tell every process if rank zero failed while gathering the scores."""
+    # A collective is an MPI operation that all ranks must enter. Without
+    # this error report the others could wait for rank zero indefinitely.
     rank = 0 if comm is None else comm.Get_rank()
     problem = None
     rows = identity = precision = None
@@ -1509,202 +1545,242 @@ def check_root_phase(
         raise ValueError(problem)
 
 
-def distribute_with_references(
-    comm,  # optional MPI communicator
-    project,  # owning survey project
-    case,  # active probe
-    info,  # resolved physical configuration
-    trials,  # all candidate and reference settings
-    points,  # ordered focused and broad rows
-    folder,  # current probe output folder
-    label,  # probe label in the result record
-    draws,  # sample and source record
-    fingerprint,  # full stage input digest
-    survey,  # current measured survey identity
-    recompute,  # force fresh reference predictions
-    names=("reference", "finer"),  # reference and finer trial names
-    archive="reference.npz",  # self-contained local archive
-    result_name="results.json",  # successful stage result record
-    step=None,  # successful sibling step
-    source=None,  # source identity beyond the measured survey
-):
-    """Evaluate candidates and return checked references on rank zero.
+@dataclass(frozen=True)
+class ReferenceFiles:
+    """Names shared by the writer and reader of one reference pair.
 
-    The root rank chooses a local or successful sibling archive and sends
-    that choice to every rank. All ranks then evaluate the same remaining
-    trials. A reference pair with the wrong row shape or precision digest
-    is recomputed on every rank before scoring continues.
-
-    Arguments:
-      comm          = optional MPI communicator; None evaluates locally.
-      project       = owning survey project.
-      case          = active probe case.
-      info          = resolved physical configuration.
-      trials        = setting-name to numerical-controls mapping.
-      points        = ordered focused and broad point rows.
-      folder        = probe output directory.
-      label         = probe label in the result record.
-
-      draws         = sample and source record.
-      fingerprint   = digest of all stage inputs.
-      survey        = measured survey identity to verify.
-      recompute     = whether to force fresh reference predictions.
-      names         = names of the reference pair.
-      archive       = local reference archive filename.
-      result_name   = successful result record filename.
-      step          = successful sibling step, if any.
-      source        = optional source digest; derives from draws if absent.
-
-    Returns:
-      On rank zero, ordered rows, survey identity, precision matrix and
-      archive checksum. Other ranks return four None values.
-
-    Raises:
-      ValueError when reference lookup, survey consistency, recomputation
-      or archive staging fails on the root rank.
-
-    Side effects:
-      Reads or writes the local reference archive and may print a reuse line.
+    Like a C struct, this groups related fields. frozen=True prevents a
+    stage from accidentally assigning a different filename partway through.
     """
-    rank = 0 if comm is None else comm.Get_rank()
-    run = folder.parents[3]
-    if source is None:
-        source = digest(draws["source"])
-    path = folder / archive
-    references = None
-    precision_digest = None
-    origin = None
-    problem = None
 
-    # Only root inspects archives. Its choice and any lookup error must be
-    # shared before the ranks decide which trials to evaluate.
-    if rank == 0:
+    names: tuple[str, str]  # settings in increasing order of accuracy
+    archive: str  # file containing both prediction arrays
+    result: str  # record of the completed comparison
+    step: str | None  # None uses the probe's accuracy step
+
+
+STANDARD_REFERENCES = ReferenceFiles(
+    names=("reference", "finer"),
+    archive="reference.npz",
+    result="results.json",
+    step=None,
+)
+NATIVE_REFERENCES = ReferenceFiles(
+    names=("native_reference", "native_finer"),
+    archive="native_post_reference.npz",
+    result="native_postprocessing.json",
+    step="w0wa_native_post",
+)
+
+
+@dataclass(frozen=True)
+class SurveyComparison:
+    """Inputs shared by every rank when scoring one survey probe.
+
+    The folder ends in the probe label, e.g. survey_accuracy/shear.
+    The three fingerprints answer different questions. Did the numerical
+    trials change? Did the observed data or weights change? Did the source
+    of the points or the native postprocessing procedure change?
+    """
+
+    folder: Path
+    trials: dict  # controls for each candidate and both reference settings
+    draws: dict  # focused and broad rows in their original order
+    fingerprint: str  # identity of this numerical comparison
+    survey: str  # identity of the measured data, mask and covariance
+    source: str  # identity of the point source and any extra stage inputs
+    files: ReferenceFiles
+
+
+def _load_reference_pair(
+    comm,  # MPI communicator, or None on one process
+    comparison,  # inputs for this probe
+    recompute,  # force new predictions even if a saved pair matches
+):
+    """Let rank zero search the current run and its successful siblings.
+
+    Returns the two arrays, the saved precision fingerprint and the run
+    that supplied them. Three None values mean both arrays must be computed.
+    """
+    folder = comparison.folder
+    files = comparison.files
+    pair = None
+    problem = None
+    if comm is None or 0 == comm.Get_rank():
         try:
-            references, precision_digest, origin = choose_reference(
-                run=run,
+            pair = choose_reference(
+                run=folder.parents[3],
                 folder=folder,
-                label=label,
-                draws=draws,
-                ladder=trials,
-                fingerprint=fingerprint,
-                survey=survey,
+                label=folder.name,
+                draws=comparison.draws,
+                ladder=comparison.trials,
+                fingerprint=comparison.fingerprint,
+                survey=comparison.survey,
                 recompute=recompute,
-                names=names,
-                archive=archive,
-                result_name=result_name,
-                step=step,
-                source=source,
+                names=files.names,
+                archive=files.archive,
+                result_name=files.result,
+                step=files.step,
+                source=comparison.source,
             )
         except Exception as error:
-            problem = (f"{label} reference lookup failed ({type(error).__name__}); "
+            problem = (f"{folder.name} reference lookup failed ({type(error).__name__}); "
                        "check the run-local records")
+
+    # Send a read error first. Otherwise workers could wait forever for a
+    # pair the lead rank could not read.
     check_root_phase(comm=comm, problem=problem)
     if comm is not None:
-        references, precision_digest, origin = comm.bcast(
-            (references, precision_digest, origin), root=0,
-        )
+        pair = comm.bcast(pair, root=0)
+    return pair
 
-    # Existing reference vectors need no worker evaluation until their
-    # shape and precision have been checked against the fresh candidates.
-    active = dict(trials)
+
+def _reference_vectors(
+    rows,  # ordered predictions, grouped by numerical setting
+    names,  # the two reference settings
+):
+    """Stack one vector per point into two matrices of shape (points, data bins)."""
+    vectors = {}
+    for name in names:
+        vectors[name] = np.stack([row["vector"] for row in rows[name]])
+    return vectors
+
+
+def _pair_matches_data(
+    references,  # previously saved prediction matrices
+    count,  # number of points in the two samples together
+    precision,  # live masked inverse covariance
+    saved_digest,  # SHA-256 of the saved inverse covariance
+):
+    """A saved pair must cover the same rows and use exactly the same weights."""
+    expected = (count, len(precision))
+    for vectors in references.values():
+        if vectors.shape != expected:
+            return False
+
+    # Compare the numbers in row order, independent of how NumPy stores the
+    # matrix in memory. Equal dimensions alone would miss changed weights.
+    current = np.ascontiguousarray(precision).tobytes()
+    return saved_digest == sha256(current).hexdigest()
+
+
+def _stage_reference_pair(
+    comparison,  # probe inputs and destination
+    references,  # verified reference and finer matrices
+    precision,  # inverse covariance used by the candidates
+    origin,  # run that supplied this pair, or None for newly computed rows
+):
+    """Give this run its own copy and return the SHA-256 of the saved file."""
+    folder = comparison.folder
+    path = folder / comparison.files.archive
+    if origin == folder.parents[3]:
+        return sha256(path.read_bytes()).hexdigest()
+
+    # A later restart must still work after the earlier run is removed.
+    checksum = store_reference(
+        path=path,
+        references=references,
+        fingerprint=comparison.fingerprint,
+        survey=comparison.survey,
+        draws=comparison.draws,
+        ladder=comparison.trials,
+        precision=precision,
+        names=comparison.files.names,
+        source=comparison.source,
+    )
+    if origin is not None:
+        print(f"      Reused verified reference predictions for {folder.name}")
+    return checksum
+
+
+def distribute_with_references(
+    comm,  # MPI communicator or None
+    project,  # survey project directory
+    case,  # probe configuration
+    info,  # resolved likelihood and theory inputs
+    comparison,  # SurveyComparison for the current probe
+    recompute,  # ignore saved predictions
+):
+    """Score candidates against two predictions at stricter settings.
+
+    Rank zero returns the ordered rows, survey identity, inverse covariance
+    and saved file checksum. The other ranks participate in the same MPI
+    calls and return four None values.
+
+    Raises:
+      ValueError on all ranks if the survey changes or rank zero cannot
+      read, validate or save the reference pair.
+    """
+    rank = 0 if comm is None else comm.Get_rank()
+    names = comparison.files.names
+    points = comparison.draws["focused"] + comparison.draws["broad"]
+    references, saved_digest, origin = _load_reference_pair(
+        comm=comm, comparison=comparison, recompute=recompute,
+    )
+
+    # The copy lets us omit the saved trials from today's work while keeping
+    # their controls available if the new covariance rules out reuse.
+    active = dict(comparison.trials)
     if references is not None:
         for name in names:
             del active[name]
     rows, identity, precision = checked_score_distribution(
-        comm=comm,
-        project=project,
-        case=case,
-        info=info,
-        trials=active,
-        points=points,
+        comm=comm, project=project, case=case, info=info, trials=active, points=points,
     )
-    need_recompute = False
-    problem = None
 
-    # The survey identity must match the recorded selection. A changed
-    # precision or point count invalidates the saved reference vectors.
-    if rank == 0:
+    # Only rank zero has the assembled rows. Share its decision before
+    # any process starts a second evaluation.
+    retry = False
+    problem = None
+    if 0 == rank:
         try:
-            if identity != survey:
-                raise ValueError(f"{label} survey changed since its recorded selection")
-            expected_shape = (len(points), len(precision))
-            current_precision_digest = sha256(
-                np.ascontiguousarray(precision).tobytes()
-            ).hexdigest()
-            if references is not None:
-                for name in names:
-                    if references[name].shape != expected_shape:
-                        need_recompute = True
-                if precision_digest != current_precision_digest:
-                    need_recompute = True
+            if identity != comparison.survey:
+                raise ValueError(f"{comparison.folder.name} survey changed since its recorded selection")
             if references is None:
-                references = {}
-                for name in names:
-                    references[name] = np.stack([row["vector"] for row in rows[name]])
+                references = _reference_vectors(rows=rows, names=names)
+            else:
+                retry = not _pair_matches_data(
+                    references=references, count=len(points),
+                    precision=precision, saved_digest=saved_digest,
+                )
         except Exception as error:
             problem = str(error)
     check_root_phase(comm=comm, problem=problem)
     if comm is not None:
-        need_recompute = comm.bcast(need_recompute, root=0)
+        retry = comm.bcast(retry, root=0)
 
-    # The recomputation decision is collective: every rank evaluates the
-    # same reference trials, then root checks survey and precision equality.
-    if need_recompute:
-        fresh_trials = {}
-        for name in names:
-            fresh_trials[name] = trials[name]
+    # A stale pair costs two trials. All other predictions remain valid.
+    if retry:
+        targets = {name: comparison.trials[name] for name in names}
         fresh, fresh_identity, fresh_precision = checked_score_distribution(
-            comm=comm,
-            project=project,
-            case=case,
-            info=info,
-            trials=fresh_trials,
-            points=points,
+            comm=comm, project=project, case=case, info=info, trials=targets, points=points,
         )
-        problem = None
-        if rank == 0:
+        if 0 == rank:
             try:
                 if (fresh_identity != identity
                         or not np.array_equal(fresh_precision, precision)):
                     raise ValueError("Survey changed while recomputing references")
-                references = {}
-                for name in names:
-                    references[name] = np.stack([row["vector"] for row in fresh[name]])
+                references = _reference_vectors(rows=fresh, names=names)
                 origin = None
             except Exception as error:
                 problem = str(error)
         check_root_phase(comm=comm, problem=problem)
 
-    # Write the verified reference pair once on root, then restore the
-    # reference entries to the same row form as newly evaluated trials.
-    problem = None
+    # Feed scoring the same row layout whether the vectors came from disk
+    # or from the evaluations above. Workers wait for the write to succeed.
     checksum = None
-    if rank == 0:
+    if 0 == rank:
         try:
-            if origin != run or need_recompute:
-                checksum = store_reference(
-                    path=path,
-                    references=references,
-                    fingerprint=fingerprint,
-                    survey=identity,
-                    draws=draws,
-                    ladder=trials,
-                    precision=precision,
-                    names=names,
-                    source=source,
-                )
-                if origin is not None:
-                    print(f"      Reused verified reference predictions for {label}")
-            else:
-                checksum = sha256(path.read_bytes()).hexdigest()
+            checksum = _stage_reference_pair(
+                comparison=comparison, references=references,
+                precision=precision, origin=origin,
+            )
             for name in names:
                 rows[name] = [{"vector": vector} for vector in references[name]]
         except Exception as error:
-            problem = (f"{label} reference staging failed ({type(error).__name__}); "
-                       "check the run-local records")
+            problem = (f"{comparison.folder.name} reference staging failed "
+                       f"({type(error).__name__}); check the run-local records")
     check_root_phase(comm=comm, problem=problem)
-
-    # Workers have participated in every collective and do not score rows.
     if rank:
         return None, None, None, None
     return rows, identity, precision, checksum
@@ -1762,19 +1838,14 @@ def run_case(
     )
     if measurement["inputs"] != fingerprint:
         raise ValueError(f"Repeat the paired timing for {label}. The inputs changed.")
+    comparison = SurveyComparison(
+        folder=folder, trials=ladder, draws=draws, fingerprint=fingerprint,
+        survey=measurement["survey"], source=digest(draws["source"]),
+        files=STANDARD_REFERENCES,
+    )
     rows, identity, precision, reference_checksum = distribute_with_references(
-        comm=comm,
-        project=project,
-        case=case,
-        info=info,
-        trials=ladder,
-        points=points,
-        folder=folder,
-        label=label,
-        draws=draws,
-        fingerprint=fingerprint,
-        survey=measurement["survey"],
-        recompute=recompute,
+        comm=comm, project=project, case=case, info=info,
+        comparison=comparison, recompute=recompute,
     )
     if rank:
         return
@@ -1829,7 +1900,7 @@ def run_case(
         "label": label, "survey": identity, "settings": ladder, "base": base,
         "selected": selected, "postprocessing": post, "scores": scores,
         "reference_to_finer": stability, "inputs": fingerprint,
-        "reference_source": digest(draws["source"]),
+        "reference_source": comparison.source,
         "reference_sha256": reference_checksum,
     }
     save(folder / "results.json", result)

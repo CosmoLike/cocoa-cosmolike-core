@@ -667,14 +667,15 @@ class GridScan:
         """Return the 25 broad points of the native check and their file.
 
         The rows of fisher_reference/3x2pt/prior_25_joint.txt, checked against
-        the SHA-256 that joint_points.json records (as test_accuracy.py reads
-        them). Ids are 1000 + the row number.
+        the SHA-256 byte fingerprint that joint_points.json records (as
+        test_accuracy.py reads them). Ids are 1000 + the row number.
 
         Returns:
           ([(id, point), ...], path of the table).
 
         Raises:
-          ValueError when the table differs from its digest or has another shape.
+          ValueError when the table's bytes differ from that fingerprint or
+          its rows and columns have another shape.
         """
         u = self.u
         folder = os.path.join(u.test_input("fisher_reference"), "3x2pt")
@@ -1827,7 +1828,8 @@ def _measure(
             atol=1e-9,
         )
 
-        # Read back CAMB's effective settings instead of trusting requested YAML values.
+        # A readback is the value CAMB actually adopted after initialization;
+        # compare it with the requested YAML control before scoring the trial.
         requested = info["theory"]["camb"]["extra_args"]
         _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
         params = transfer.Params
@@ -3035,9 +3037,10 @@ class NativeAccuracy:
         The trials build the frozen example, as the broad half does
         (projection_suites._focused_native_table_inputs).
 
-        The pin is the digest of the table's payload (names, values, seed)
-        in tests/fisher_reference/pins.json; tests/fisher_region.py draw
-        --tables native writes both.
+        The pin is a SHA-256 fingerprint of the table's payload: its parameter
+        names, numerical values and draw seed. The pin is stored in
+        tests/fisher_reference/pins.json; tests/fisher_region.py draw
+        --tables native writes both files.
 
         Arguments:
           example = the frozen example of the probe, example1 (shear) or
@@ -3216,8 +3219,9 @@ class NativeAccuracy:
     ):
         """Recompute the first row of one stored reference and compare it with the store.
 
-        First every manifest entry is checked against its file (alone with
-        dry_run). Then the first point of the stored level-7 reference of
+        First every manifest entry (a saved file name and its SHA-256 byte
+        fingerprint) is checked against its file, including with dry_run.
+        Then the first point of the stored level-7 reference of
         AGREEMENT_FAMILY is evaluated again and
         delta chi2 = (v_new - v_stored)^T C^-1 (v_new - v_stored) is printed.
 

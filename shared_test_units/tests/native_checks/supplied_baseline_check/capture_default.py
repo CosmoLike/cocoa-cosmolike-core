@@ -9,7 +9,8 @@ OpenMP threads in separate processes to check preparation ownership.
 
 Arguments select the interface folder, pinned fixture folder, output NPZ,
 and thread count. The fixture folder is the project's tests/ folder, which
-holds the harness cocoa_test_utils.py.
+holds the harness cocoa_test_utils.py, the helper that prepares the
+project's controlled inputs and prediction setup.
 All arrays are saved; a JSON companion records the binary and fixture hashes.
 BLAS stays at one thread while OpenMP owns the requested worker count.
 

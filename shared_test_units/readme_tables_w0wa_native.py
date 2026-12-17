@@ -1421,7 +1421,7 @@ def table_fom_ladder(
     accuracyboost, integration level, CAMB AccuracyBoost / k_per_logint,
     and per probe the largest absolute estimated FoM change from the
     previous setting over the three targets, in percent; the first
-    setting has no previous one ("—"). The bold row is the "# selected
+    setting has no previous one ("–"). The bold row is the "# selected
     Fisher setting" of the records. With power_column, a column after the
     CAMB one gives the largest wavenumber of the matter power of each
     rung (power_limit), read from the rung's numerical_settings.txt.
@@ -1485,7 +1485,7 @@ def table_fom_ladder(
             cells.append(setting_text(limits[setting]))
         for probe in PROBES:
             if first == setting:
-                cells.append("—")
+                cells.append("–")
             else:
                 cells.append(percent_text(ladders[probe]["largest"][setting]))
         if shear["selected"] == setting:
@@ -2800,7 +2800,9 @@ def table_nmodels_settings(
         finer["likelihood"][key] = float(factor)
     readback = native_field(data=data, keys=("results", "reference", "actual_controls"),
                      path=cost_path)
-    # the read-back controls name CAMB's kmax "requested_kmax"
+    # The readback records the settings reported by the running model.
+    # It calls the input kmax requested_kmax to distinguish it from the
+    # larger effective limit CAMB may use.
     checks = {"AccuracyBoost": ("camb", "AccuracyBoost"),
               "k_per_logint": ("camb", "k_per_logint"),
               "requested_kmax": ("camb", "kmax")}

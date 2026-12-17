@@ -220,9 +220,9 @@ def freeze_example(
     project_dir = os.path.dirname(u.TESTS_DIR)
     data_relpath = frozen_data_relpath(u)
     cfg = u.EXAMPLES[example]
+    # Here the provenance field names the example YAML that supplied
+    # this frozen configuration.
     live = _read_freeze_source(project_dir=project_dir, source=cfg["provenance"])
-    # The evaluate sampler's override block is the example's fiducial
-    # point; keep it before stripping the sampler from the info.
     # Keep the sampled point before removing the evaluate sampler: the
     # frozen example must still know which point its reference chi2 scores.
     override = dict(live["sampler"]["evaluate"]["override"])

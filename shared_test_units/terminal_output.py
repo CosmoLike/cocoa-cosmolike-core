@@ -276,7 +276,7 @@ def nonlimber_result(
         print(f"      Non-Limber accuracy over {example[2]} {sample}")
         print(f"        {'Comparison':<40} {'Max Δχ²':>10} {'Median Δχ²':>12}")
         name = f"ΛCDM example vs ℓ_max = {example[4]}"
-        print(f"        {name:<40} {float(example[1]):>10.2g} {'—':>12}")
+        print(f"        {name:<40} {float(example[1]):>10.2g} {'–':>12}")
         return
 
     # A choice of approximation and the stability of its reference are separate
@@ -697,10 +697,10 @@ def _emulator_table(samples):
             continue
         checked += record["checked"]
         passed += record["below_four"] + record["above_four"]
-        median = record.get("median", "—")
-        maximum = record.get("maximum", "—")
-        small = record.get("0.2", "—")
-        unit = record.get("1.0", "—")
+        median = record.get("median", "–")
+        maximum = record.get("maximum", "–")
+        small = record.get("0.2", "–")
+        unit = record.get("1.0", "–")
         rows.append(
             f"\t{sample:<13}\t{median:>10}\t{maximum:>7}\t  {small:>9}\t{unit:>7}"
         )
@@ -740,6 +740,8 @@ def show_emulator(
         if line.startswith("Effective matched CAMB settings:"):
             if pending:
                 sample = "Focused"
+            # partition returns the label, separator and remaining text.
+            # The last part contains the dictionary of CAMB settings.
             payload = line.partition(":")[2].strip()
             try:
                 matched_settings = ast.literal_eval(payload)
@@ -1142,8 +1144,8 @@ def _show_survey_inputs(lines):
         elif pending:
             samples.append([
                 _survey_case(pending[1]),
-                "—",
-                "—",
+                "–",
+                "–",
                 pending[2],
                 "pending",
             ])
@@ -1153,9 +1155,9 @@ def _show_survey_inputs(lines):
                 legacy[2],
                 legacy[3],
                 legacy[4],
-                "—",
+                "–",
             ])
-        elif (samples and samples[-1][-1] == "—"
+        elif (samples and samples[-1][-1] == "–"
               and line.startswith("Proposal uses ")
               and line.endswith("with this example's priors.")):
             source = re.search(r"survey_fisher/(\w+)/reference", line)
@@ -1173,7 +1175,7 @@ def _show_survey_inputs(lines):
         has_pending = False
         has_draws = False
         for sample in samples:
-            if sample[1] == "—":
+            if sample[1] == "–":
                 has_pending = True
             else:
                 has_draws = True

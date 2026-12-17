@@ -914,7 +914,10 @@ def own_process(test_file):
 
 
 def sha256_of(path):
-    """Fingerprint one file with SHA-256.
+    """Calculate a short identifier for the exact contents of a file.
+
+    SHA-256 reads the bytes in order. The resulting string, called a digest,
+    lets the test detect a change even if the path and file size are the same.
 
     Arguments:
       path = absolute path of the file to hash.
@@ -2187,15 +2190,13 @@ def check_reference_focused_table(
 def focused_table_digest(
     path,  # saved focused N-models table (.npz with names, values, seed)
 ):
-    """Return the SHA-256 digest of the payload of a focused table: names, values, seed.
+    """Identify a set of focused points by its names, values and random seed.
 
-    The project pins the focused N-models table by this digest
-    (NMODELS_FOCUSED_POINT_TABLES), not by the bytes of the .npz. The
-    points depend only on the Fisher matrix, the center and the seed;
-    the table also stores receipts (source digests, rejection counts)
-    that a refresh may rewrite with the same points. A digest of the
-    payload alone keeps the pin, and every record that quotes it, valid
-    through such a refresh.
+    These three inputs are the payload, the part of the table that defines
+    the sample. The archive also records how points were drawn, including
+    rejected proposals. Rewriting that history can change the file even
+    when the points stay the same. The project therefore stores the expected
+    digest of just the sample in NMODELS_FOCUSED_POINT_TABLES.
 
     The payload text is the JSON of {"names": [...], "seed": int},
     followed by the values as little-endian float64 bytes in row order.

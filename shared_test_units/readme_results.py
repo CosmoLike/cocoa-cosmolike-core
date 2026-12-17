@@ -1201,7 +1201,8 @@ def table_pk_z_nodes(records):
       the markdown table text (header, separator, rows), no caption.
 
     Raises:
-      FileNotFoundError or ValueError, as grid_table.
+      FileNotFoundError if a grid record is missing. ValueError if the
+      focused and broad runs use different references or omit a setting.
     """
     return grid_table(
         records=records,
@@ -1225,7 +1226,8 @@ def table_pk_k_nodes(records):
       the markdown table text (header, separator, rows), no caption.
 
     Raises:
-      FileNotFoundError or ValueError, as grid_table.
+      FileNotFoundError if a grid record is missing. ValueError if the
+      focused and broad runs use different references or omit a setting.
     """
     return grid_table(
         records=records,
@@ -1249,7 +1251,8 @@ def table_lensing_efficiency(records):
       the markdown table text (header, separator, rows), no caption.
 
     Raises:
-      FileNotFoundError or ValueError, as grid_table.
+      FileNotFoundError if a grid record is missing. ValueError if the
+      focused and broad runs use different references or omit a setting.
     """
     return grid_table(
         records=records,
@@ -1275,7 +1278,8 @@ def table_fastpt_grids(records):
       the markdown table text (header, separator, rows), no caption.
 
     Raises:
-      FileNotFoundError or ValueError, as grid_table.
+      FileNotFoundError if a grid record is missing. ValueError if the
+      focused and broad runs use different references or omit a setting.
     """
     return grid_table(
         records=records,
@@ -1928,9 +1932,9 @@ def table_component_swaps(records):
 #                            written with fixed zip metadata
 #                            (common.save_npz_deterministic), so the same
 #                            draw always gives the same bytes; it is pinned
-#                            by the digest of its payload (names, values,
-#                            seed; common.focused_table_digest);
-#   - joint_points.json      the provenance of both tables of the folder.
+#                            by a fingerprint of the parameter names, values
+#                            and seed (common.focused_table_digest).
+#   - joint_points.json      the inputs and draw settings behind both tables.
 # The project driver tests/fisher_region.py (mode draw) calls it.
 
 

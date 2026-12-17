@@ -3,7 +3,24 @@
 How to read this package
 ------------------------
 Start with a project's test driver. It supplies the likelihood, data files,
-survey geometry and priors to one of these groups.
+survey geometry and priors. The harness is the shared code that builds
+the model, runs a check and compares the predictions. The small project
+module that gives it the survey inputs is sometimes called a shim.
+
+How to follow a saved prediction
+---------------------------------
+Suppose a test asks for 128 integration nodes. The YAML records that request.
+A readback asks the running library how many it actually used. The saved
+record of the code, inputs and settings that produced a vector is its
+provenance. The vector and the other arrays used for scoring are the payload.
+
+A manifest lists the saved files and their expected fingerprints. To check
+one file, the reader computes a SHA-256 digest, a string of 64 hexadecimal
+digits calculated from its bytes. A changed digit tells us the file changed.
+It takes a separate calculation to check whether the prediction is accurate.
+
+Where to find each check
+------------------------
 
 * common, harness, freeze and baseline_yamls load the survey and its
   frozen reference. worker_process records the rank's CPU set before
