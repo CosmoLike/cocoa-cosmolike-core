@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .survey_projections import grid_levels
+
 
 LIMIT = 0.2
 COUNT = 25
@@ -57,7 +59,7 @@ def grid_scores(
     Each grid-prefixed key names one native or CAMB sampling control and its
     actual value. Three refinement values, x2, x4 and x8 relative to ordinary,
     are required so the x4 to x8 distance independently tests convergence.
-    An extended shear check also measures x16 and x32 on the same point.
+    The optional shear ladders continue to x32 or x256 at the same point.
 
     Arguments:
       vectors   = mapping of copied one-point masked predictions.
@@ -92,11 +94,10 @@ def grid_scores(
     results = OrderedDict()
     for control, entries in groups.items():
         values = sorted(entries)
-        levels = ("x2", "x4", "x8")
-        if control == "integration_accuracy_ss" and len(values) == 5:
-            levels += ("x16", "x32")
-        expected = [values[0] * 2**i for i in range(len(levels))]
-        if (len(values) != len(levels) or values[0] <= 0 or
+        multipliers = grid_levels(control, len(values))
+        levels = [f"x{factor}" for factor in multipliers]
+        expected = [values[0] * (factor // 2) for factor in multipliers]
+        if (values[0] <= 0 or not np.isfinite(values).all() or
                 not np.allclose(values, expected, rtol=0, atol=1.e-12)):
             raise ValueError(f"{control} requires successive doublings {levels}")
         ordinary_value = values[0] / 2
@@ -124,8 +125,9 @@ def choose_grids(
 ):
     """Choose at most a doubled value for each independently stable grid.
 
-    The same reference pair must agree at all 50 points. If the x4/x8
-    check fails, an extended shear scan uses x16/x32 for the entire bank.
+    The same reference pair must agree at all 50 points. If x4/x8 fails,
+    the extended shear check uses x16/x32 for the entire bank. Joint shear
+    has a final x128/x256 pair if x16/x32 also fails.
     Ordinary or x2 must lie within the survey limit of both references
     at every focused point. Broad failures are recorded without tightening the
     MCMC choice. No timing or result from another survey enters this choice.
@@ -137,7 +139,7 @@ def choose_grids(
     Returns: JSON-compatible dictionary with per-control selected values,
       per-point distances and explicit unresolved or broad failing rows.
     Raises: ValueError if point count, control coverage or values disagree.
-    Side effects: none.
+    Side effects: reports the maxima if joint shear needs the final pair.
     """
     if len(rows) != 2 * COUNT:
         raise ValueError("Grid selection requires 25 focused and 25 broad points")
@@ -149,19 +151,17 @@ def choose_grids(
     unresolved = {}
     broad_failures = {}
     reference_pairs = {}
-    standard_keys = (
-        "ordinary_to_x4", "ordinary_to_x8", "x2_to_x4", "x2_to_x8",
-        "x4_to_x8",
-    )
     for control in controls:
         values = rows[0][control]["values"]
-        distance_keys = standard_keys
-        extended = control == "integration_accuracy_ss" and "x32" in values
-        if extended:
-            distance_keys += (
-                "ordinary_to_x16", "ordinary_to_x32", "x2_to_x16", "x2_to_x32",
-                "x8_to_x16", "x16_to_x32",
-            )
+        multipliers = grid_levels(control, len(values) - 1)
+        levels = [f"x{factor}" for factor in multipliers]
+        if set(values) != {"ordinary", *levels}:
+            raise ValueError(f"Incomplete grid for {control}")
+        distance_keys = []
+        for level in levels[1:]:
+            distance_keys.extend((f"ordinary_to_{level}", f"x2_to_{level}"))
+        for left, right in zip(levels[1:], levels[2:]):
+            distance_keys.append(f"{left}_to_{right}")
         gathered = {key: [] for key in distance_keys}
         for index, row in enumerate(rows):
             if tuple(row) != controls or row[control]["values"] != values:
@@ -173,8 +173,14 @@ def choose_grids(
                 gathered[key].append(score)
         scores[control] = gathered
         low, high = "x4", "x8"
-        if extended and max(gathered["x4_to_x8"]) >= LIMIT:
+        if "x32" in values and max(gathered["x4_to_x8"]) >= LIMIT:
             low, high = "x16", "x32"
+            if "x256" in values and max(gathered["x16_to_x32"]) >= LIMIT:
+                low, high = "x128", "x256"
+                print(f"  {control}   max Δχ²   ×4 vs ×8 {max(gathered['x4_to_x8']):.6g}   "
+                      f"×16 vs ×32 {max(gathered['x16_to_x32']):.6g}   "
+                      f"×128 vs ×256 {max(gathered['x128_to_x256']):.6g} "
+                      f"over all {len(rows)} points")
         reference_pairs[control] = [low, high]
         comparison = f"{low}_to_{high}"
         unstable = [i for i, score in enumerate(gathered[comparison]) if score >= LIMIT]

@@ -26,6 +26,23 @@ PROBE_FACTORS = ("ss", "gs", "gg", "gk", "ks", "kk", "cg", "n", "cc", "cs")
 LIMBER_PROBES = ("gg", "gs", "cc", "cg")
 
 
+STANDARD_GRID = (2, 4, 8)
+SHEAR_GRID = STANDARD_GRID + (16, 32)
+JOINT_SHEAR_GRID = SHEAR_GRID + (64, 128, 256)
+
+
+def grid_levels(control, count):
+    """Require a complete ladder for the control being scored."""
+    if count == len(STANDARD_GRID):
+        return STANDARD_GRID
+    if control in ("integration_accuracy_ss", "integration_accuracy_ks"):
+        if count == len(SHEAR_GRID):
+            return SHEAR_GRID
+    if control == "integration_accuracy_ss" and count == len(JOINT_SHEAR_GRID):
+        return JOINT_SHEAR_GRID
+    raise ValueError(f"{control}: unexpected number of refinements ({count})")
+
+
 def _refine_redshift_grid(grid, factor=2):
     """Multiply each interval in the two-segment CAMB P(k,z) sample grid.
 
@@ -65,7 +82,7 @@ def variants(
     read_vector,  # callable returning the full masked native vector
     active,  # retained probe names in raw block order
     gg_cap_source="strict",  # strict cap or the survey's production low-rank cap
-    extend_shear_quadrature=False,  # add independent ×16 and ×32 shear references
+    extend_shear_quadrature=False,  # additional reference pairs for ss and ks
 ):
     """Return one-control projection trials and matched Limber comparisons.
 
@@ -85,7 +102,8 @@ def variants(
       active        = names of retained probe blocks, using N for cluster
                       counts.
       gg_cap_source = "strict" or "lowrank" for the matched gg pair's cap.
-      extend_shear_quadrature = add two finer shear integrals at every point.
+      extend_shear_quadrature = refine ss and ks through ×32. In a joint
+        CMB-lensing and shear vector, also refine ss through ×256.
 
     Returns:
       OrderedDict mapping descriptive setting labels to copied float64
@@ -93,7 +111,7 @@ def variants(
       ``gg:Limber``, ``gg:non-Limber``, ``gg:FKEM`` or ``gg:SVD`` and
       analogous Limber keys for gs, cc and cg; text after a semicolon lists
       their common numeric settings. ``grid:<control>=<value>`` keys give
-      independent x2, x4 and x8 trials, plus x16 and x32 for extended shear.
+      independent x2, x4 and x8 trials and any finer shear references.
       ``ordinary`` is the starting vector.
 
     Raises:
@@ -264,10 +282,13 @@ def variants(
         label = f"{key}={trial_factors[key]:g}"
         results[label] = measure(label, {"factors": trial_factors})
         results[f"grid:{key}={trial_factors[key]:.17g}"] = results[label]
-        multipliers = (4, 8)
-        if extend_shear_quadrature and key == "integration_accuracy_ss":
-            multipliers = (4, 8, 16, 32)
-        for multiplier in multipliers:
+        levels = STANDARD_GRID
+        if extend_shear_quadrature:
+            if name == "ss":
+                levels = JOINT_SHEAR_GRID if "ks" in active_names else SHEAR_GRID
+            elif name == "ks":
+                levels = SHEAR_GRID
+        for multiplier in levels[1:]:
             trial_factors = dict(factors)
             trial_factors[key] *= multiplier
             grid_label = f"grid:{key}={trial_factors[key]:.17g}"

@@ -158,7 +158,7 @@ def projection_responses(
     is kept for every point, including zeros. A change outside its observable
     or on a removed row always fails.
     """
-    from .survey_projections import LIMBER_PROBES
+    from .survey_projections import LIMBER_PROBES, grid_levels
 
     mask = np.asarray(mask)
     if mask.ndim != 1 or not np.all((mask == 0) | (mask == 1)):
@@ -182,13 +182,9 @@ def projection_responses(
                 bounds=layout[name],
                 label=label,
             )
-    for key, name in controls.items():
+    for key in controls:
         tested = [label for label in counts if label.startswith(key + "=")]
-        valid_counts = (3, 5) if name == "ss" else (3,)
-        if len(tested) not in valid_counts:
-            raise ValueError(
-                f"{key}: found {len(tested)} refinements; expected {valid_counts}"
-            )
+        grid_levels(key.removeprefix("grid:"), len(tested))
 
     pairs = []
     for name in LIMBER_PROBES:
