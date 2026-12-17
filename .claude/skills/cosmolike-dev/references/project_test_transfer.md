@@ -105,12 +105,12 @@ The suite is a thin project layer over four shared core modules:
    themselves). Halo-model or HOD tests, wherever they live, are
    gated behind `COCOA_HALO_SLOW=1` (the fleet's opt-in tier; see the
    core README's "Halo-model checks (opt-in)").
-5. **Freeze.** With the human's survey data in place:
-   `python ./projects/<new>/tests/generate_frozen_reference.py
-   --overwrite`, then `--baryons` if the baryon tests were kept. The
-   printed chi2 values become the references **only after the human
-   reviews them**; record them to four decimals. The frozen chi2
-   tolerance is 0.2 and is never tightened or loosened.
+5. **Freeze.** With the human's survey data in place, run steps 2-4
+   of the refreeze procedure (Cocoa maintenance skill,
+   `references/project_tests.md`, Section 1; `--baryons` only if the
+   baryon tests were kept). The printed chi2 values become references
+   **only after the human reviews them**; the frozen tolerance stays
+   0.2.
 6. **Readmes.** Write `tests/README.md` and the sector READMEs for the
    new survey: document what each test checks and the measured values
    of THIS survey. Write the data-vector result tables with a

@@ -126,9 +126,10 @@ description: >-
 9. No untraceable numbers: every number in a README, note or skill is printed by
    code in the repository or held in a committed record. Where a project has
    `tests/data_vector/update_readme_results.py`, write the result tables of
-   its `tests/data_vector/README.md` with that script's `--install`; the
-   README's update section names each table still copied from a record by
-   hand. Keep the values a run measures or selects out of the prose. Fable
+   its `tests/data_vector/README.md` with that script's `--install`
+   (rule 18); the Cocoa maintenance skill's
+   `references/publishing_test_results.md` names each table still copied
+   from a record by hand. Keep the values a run measures or selects out of the prose. Fable
    writes the prose (rule 7); the script writes only the table rows. Before
    committing regenerated tables, have a fresh agent check their numbers
    against the records, the formatter code and the notation of the Cocoa
@@ -235,6 +236,21 @@ description: >-
     `${GLOBALPYTHON3} -m venv` in setup_cocoa.sh, which creates .local.
     On an import error, fix the interpreter, never PYTHONPATH or the
     Cobaya install.
+18. Project READMEs, and the shared test units README they send readers
+    to, are written for an advanced undergraduate who runs the code, not
+    for its maintainer. Every script of a project, the covariance build
+    and the shared cosmolike_core scripts a project runs included, writes
+    below the project's `chains/` folder by default; only an option or
+    script whose job is to write into the repository (`--install`,
+    `--write-yamls`, `publish_run.sh`, `generate_frozen_reference.py`)
+    writes there (`tests/`, `data/`, a README, a yaml). A README gives the
+    full path of `chains/` once, near the top, then starts output paths
+    in prose at `chains/` (`chains/native_integration/`); commands keep
+    the full path. It never explains those options or scripts, nor lists
+    them in its file tables or rule 14's order: they stay for the
+    maintainer's agent (Cocoa maintenance skill,
+    `references/publishing_test_results.md`). A reader copies a result
+    from `chains/` into the repository.
 
 The detailed sections behind these rules: rule 1 — "Core principles", "Designing a
 data-vector check" and the validation protocol below; rule 2 — "Fisher derivatives for publication";
@@ -604,14 +620,17 @@ history lives in `references/refreeze_20260928.md`, not in project test
 READMEs. The project-transfer script deletes a donor's tests/ folder;
 recreating the suite for a new survey follows
 `references/project_test_transfer.md`, the recipe the projects/README
-tells users to hand an AI assistant.
+tells users to hand an AI assistant. Per-project results of a shared
+check go in each project's tests guide, never in the core READMEs (Cocoa
+maintenance skill, Section 3.0a).
 
 Cocoa's maintenance skill governs shared README layout. Project main
 READMEs summarize tests and covariance capabilities and link to the
-respective guides; commands and numerical details stay in those guides.
+respective guides; numerical details stay in those guides; commands stay
+there or in a shared Running section (Cocoa maintenance skill, Section 3.0b).
 Introduce optional studies as a bullet at the top of `tests/README.md`.
 Keep their instructions in `tests/studies/README.md`, generators beside
-that guide and outputs in `tests/studies/results/`; ordinary data-vector
+that guide and published outputs in `tests/studies/results/`; ordinary data-vector
 figures and generators belong in `tests/data_vector/`.
 Split accuracy explanations by control, with short paragraphs, code
 blocks and tables. Define mathematical factors and summation indices
