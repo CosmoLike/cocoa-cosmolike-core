@@ -87,7 +87,7 @@ def _replay_focused_archive(
     the published coordinates to evaluate the model.
     """
     from scipy.linalg import solve_triangular
-    from .common import largest_amplitude_ratio
+    from .common import FOCUSED_REPLAY_RTOL, largest_amplitude_ratio
 
     names = bank["names"].tolist()
     order = [names.index(name) for name in prior.params]
@@ -118,7 +118,7 @@ def _replay_focused_archive(
         # Missing an earlier acceptance would shift all subsequent rows.
         if count >= len(accepted) or index != accepted[count]:
             raise ValueError(f"Unexpected accepted Fisher proposal {index} at row {count}.")
-        np.testing.assert_allclose(row, values[count], rtol=1.e-13, atol=1.e-14)
+        np.testing.assert_allclose(row, values[count], rtol=FOCUSED_REPLAY_RTOL, atol=0.)
         count += 1
     if count != len(values):
         raise ValueError(f"Reproduced {count} of {len(values)} saved Fisher draws.")

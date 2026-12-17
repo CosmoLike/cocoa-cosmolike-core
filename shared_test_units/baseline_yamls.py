@@ -75,6 +75,7 @@ tests start from.
 
 import copy
 import os
+from pathlib import Path
 
 
 # The folder of the copies inside a project's tests/ folder.
@@ -110,6 +111,21 @@ REQUIRED_CAMB_KEYS = (
     "k_per_logint",
     "kmax",
 )
+
+
+def chains_root(project):
+    """Return the real output directory, including a link to scratch storage.
+
+    A link to the project, one of its parents or the saved tests would
+    let an output check accept the very inputs it is meant to protect.
+    """
+    project = Path(project).resolve()
+    chains = (project / "chains").resolve()
+    tests = (project / "tests").resolve()
+    if (project.is_relative_to(chains) or tests.is_relative_to(chains)
+            or chains.is_relative_to(tests)):
+        raise ValueError(f"Unsafe chains directory for {project}: {chains}")
+    return chains
 
 
 def baseline_path(
@@ -282,6 +298,16 @@ def record_path(
     return os.path.join(folder, name)
 
 
+def _committed_tests(run):
+    """Find the project's tests from <project>/chains/data_vector_tests/<run>.
+
+    Go up three levels before resolving links. On a cluster, chains can
+    point to a different disk whose parent has no connection to the project.
+    """
+    project = Path(os.path.abspath(run)).parents[2]
+    return os.path.realpath(project / "tests")
+
+
 def stable_path(
     path,  # a file path, possibly inside a run folder
 ):
@@ -305,11 +331,9 @@ def stable_path(
     run = os.environ.get(RUN_FOLDER_VARIABLE, "")
     if "" == run:
         return path
-    # both sides with symbolic links resolved, so a checkout reached
-    # through a link still matches its run folder
+    tests = _committed_tests(run)
+    # Match paths written with either the project link or the scratch path.
     run = os.path.realpath(run)
-    # RUN = <project>/chains/mpi_accuracy/<run>
-    tests = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(run))), "tests")
     pairs = [
         (os.path.join(run, "yamls"), os.path.join(tests, BASELINE_SUBFOLDER)),
         (os.path.join(run, "tests"), tests),
@@ -344,9 +368,8 @@ def stable_text(
         return text
     # the run folder as given and with symbolic links resolved, since a
     # path in the text can carry either form
+    tests = _committed_tests(run)
     for base in (os.path.abspath(run), os.path.realpath(run)):
-        # RUN = <project>/chains/mpi_accuracy/<run>
-        tests = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(base))), "tests")
         pairs = [
             (os.path.join(base, "yamls"), os.path.join(tests, BASELINE_SUBFOLDER)),
             (os.path.join(base, "tests"), tests),

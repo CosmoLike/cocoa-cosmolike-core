@@ -1487,6 +1487,7 @@ def test_joint_95_replay_checks_seed_coordinates_and_indices():
     """A saved row must match the proposal that produced it, even inside the prior."""
     from cobaya.parameterization import Parameterization
     from cobaya.prior import Prior
+    from shared_test_units.common import FOCUSED_REPLAY_RTOL
     from shared_test_units.fourier_scans import _replay_focused_archive
 
     # Unit precision in one dimension makes each offset equal to the normal
@@ -1509,9 +1510,23 @@ def test_joint_95_replay_checks_seed_coordinates_and_indices():
         _replay_focused_archive(bank=bank, prior=prior, center={"x": 0.}, amplitude_limit=None)
 
     replay()
-    bank["values"] = samples + 0.001
+    # A different BLAS can round a solve differently. Use the same relative
+    # error as the other surveys.
+    bank["values"] = samples * (1 + 0.5 * FOCUSED_REPLAY_RTOL)
+    replay()
+    bank["values"] = samples * (1 + 2 * FOCUSED_REPLAY_RTOL)
     with pytest.raises(AssertionError):
         replay()
+
+    # Shift the origin so the first draw lands exactly at zero. An absolute
+    # tolerance would hide a small, nonzero replacement at this coordinate.
+    bank["center"] = -samples[0]
+    bank["values"] = samples - samples[0]
+    replay()
+    bank["values"][0, 0] = 1.e-15
+    with pytest.raises(AssertionError):
+        replay()
+    bank["center"] = np.zeros(1)
     bank["values"] = samples
     bank["proposal_indices"] = np.array([0, 2, 3])
     with pytest.raises(ValueError, match="proposal"):

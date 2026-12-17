@@ -694,7 +694,11 @@ def main(
         from .freeze import checked_chains_file
 
         for figure in figures:
-            if "--plot-nmodels" in figure.command:
+            if figure.command and "plot_nmodels_accuracy.py" == Path(figure.command[0]).name:
+                checked_chains_file(
+                    project=project_dir,
+                    filename=Path(output) / "README_results.md",
+                )
                 checked_chains_file(
                     project=project_dir,
                     filename=Path(output) / figure.path,

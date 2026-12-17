@@ -38,6 +38,7 @@ if "__main__" == __name__:
 
     raise SystemExit(main())
 
+from .baseline_yamls import chains_root
 from .native_integration import (
     NATIVE_CLUSTERING_NODES,
     NATIVE_GGL_NODES,
@@ -853,7 +854,7 @@ def main():
     run = None
     if args.run:
         run = args.run.resolve()
-        runs = project / "chains/data_vector_tests"
+        runs = chains_root(project) / "data_vector_tests"
         if not (run / "yamls").is_dir() or not run.is_relative_to(runs):
             parser.error(f"--run must contain a yamls folder under {runs}")
         os.environ["COCOA_TEST_YAMLS"] = str(run / "yamls")

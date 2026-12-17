@@ -20,6 +20,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from .baseline_yamls import chains_root
 from .common import (
     FOCUSED_INNER,
     FOCUSED_SHELL,
@@ -1080,8 +1081,8 @@ def _prior_check_output(
             output = settings.mpi_comm.bcast(output if 0 == run.rank else None, root=0)
     if settings.output_dir is not None:
         output = Path(settings.output_dir).resolve()
-        if not output.is_relative_to(project / "chains"):
-            raise ValueError("Comparison output must stay below project chains/.")
+    if not output.resolve().is_relative_to(chains_root(project)):
+        raise ValueError("Comparison output must stay below project chains/.")
     return output
 
 

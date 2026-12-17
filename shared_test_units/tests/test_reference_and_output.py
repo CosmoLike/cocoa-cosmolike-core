@@ -2086,7 +2086,8 @@ def test_freeze_preserves_ia_and_theory_settings(
         assert target.read_bytes() == before
 
 
-def test_frozen_input_commands_keep_outputs_inside_chains(tmp_path):
+@pytest.mark.parametrize("use_scratch", [False, True])
+def test_frozen_input_commands_keep_outputs_inside_chains(tmp_path, use_scratch):
     """An input check may write a report, but never into a saved input."""
     from shared_test_units.freeze import check_frozen_inputs_main, plot_nmodels_accuracy_main
 
@@ -2098,6 +2099,11 @@ def test_frozen_input_commands_keep_outputs_inside_chains(tmp_path):
         TESTS_DIR=str(tests), BASELINE_YAMLS=(), NMODELS_FOCUSED_POINT_TABLES={"sample": ()},
     )
     chains = tmp_path / "chains"
+    if use_scratch:
+        # Puma users can put the whole chains directory on a scratch disk.
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        chains.symlink_to(scratch, target_is_directory=True)
     report = chains / "checks" / "report.tsv"
     args = ["--check-baseline-yamls", "--report-output"]
     assert 0 == check_frozen_inputs_main(u=project, argv=args + [str(report)])
@@ -2118,10 +2124,106 @@ def test_frozen_input_commands_keep_outputs_inside_chains(tmp_path):
     with pytest.raises(SystemExit) as refused:
         plot_nmodels_accuracy_main(
             u=project,
-            argv=["--plot-nmodels", "sample", "--output", str(tests / "figure.png")],
+            argv=["--example", "sample", "--output", str(tests / "figure.png")],
         )
     assert 2 == refused.value.code
     assert not (tests / "figure.png").exists()
+
+    with pytest.raises(SystemExit) as refused:
+        plot_nmodels_accuracy_main(
+            u=project,
+            argv=["--plot-nmodels", "sample", "--output", str(chains / "figure.png")],
+        )
+    assert 2 == refused.value.code
+    assert not (chains / "figure.png").exists()
+
+
+def test_linked_run_uses_project_labels_and_scratch_outputs(tmp_path):
+    """A run on scratch keeps the same input names and reference keys."""
+    from shared_test_units.baseline_yamls import stable_path, stable_text
+    from shared_test_units.emulator import _prior_check_output
+
+    project = tmp_path / "survey"
+    tests = project / "tests"
+    tests.mkdir(parents=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (project / "chains").symlink_to(scratch, target_is_directory=True)
+    run = project / "chains" / "data_vector_tests" / "123"
+    run.mkdir(parents=True)
+
+    # The shell names the run via the project. Python may already have
+    # resolved that link when it looks up a reference.
+    previous = os.environ.get("COCOA_TEST_RUN")
+    os.environ["COCOA_TEST_RUN"] = str(run)
+    try:
+        for base in (run, run.resolve()):
+            config = base / "yamls" / "example.yaml"
+            expected = tests / "baseline_yamls" / "example.yaml"
+            assert str(expected) == stable_path(config)
+            assert str(expected) == stable_text(str(config))
+            assert str(tests / "data") == stable_text(str(base / "tests" / "data"))
+    finally:
+        if previous is None:
+            del os.environ["COCOA_TEST_RUN"]
+        else:
+            os.environ["COCOA_TEST_RUN"] = previous
+
+    survey = SimpleNamespace(project=project, source=config, points_path=None)
+    options = SimpleNamespace(use_emulator_switch=True, fisher=True, output_dir=run / "fisher")
+    assert run.resolve() / "fisher" == _prior_check_output(options, survey)
+    (run / "escape").symlink_to(tests, target_is_directory=True)
+    options.output_dir = run / "escape" / "fisher"
+    with pytest.raises(ValueError, match="chains"):
+        _prior_check_output(options, survey)
+
+
+def test_linked_chains_cannot_include_the_project_or_its_inputs(tmp_path):
+    """A misdirected scratch link must never turn saved inputs into outputs."""
+    from shared_test_units.freeze import checked_chains_file
+
+    project = tmp_path / "project"
+    tests = project / "tests"
+    frozen = tests / "frozen"
+    frozen.mkdir(parents=True)
+    chains = project / "chains"
+    for destination in (tmp_path, project, tests, frozen):
+        chains.symlink_to(destination, target_is_directory=True)
+        with pytest.raises(ValueError):
+            checked_chains_file(project, chains / "report.tsv")
+        chains.unlink()
+
+
+def test_readme_redraw_preserves_existing_figure_outside_chains(tmp_path):
+    """Identify the plot by its script before the redraw removes any file."""
+    from shared_test_units.readme_results import Figure, main
+
+    run = tmp_path / "chains" / "run"
+    run.mkdir(parents=True)
+    (run / "summary.txt").touch()
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    plot = tests / "figure.png"
+    command = ("tests/data_vector/plot_nmodels_accuracy.py", "--example", "sample",
+               "--output", "{figure}")
+    figures = [Figure("other.png"), Figure(plot.name, command)]
+
+    # Redrawing would unlink the name in tests even if the PNG lives on scratch.
+    plot.symlink_to(run / "figure.png")
+    plot.write_bytes(b"original")
+    with pytest.raises(ValueError, match="chains"):
+        main(project_dir=tmp_path, figures=figures, tables=[],
+             argv=["--run", str(run), "--output", str(tests)])
+    assert plot.is_symlink()
+    assert b"original" == plot.read_bytes()
+
+    # A valid report directory may still contain a link to published figures.
+    (run / "figures").symlink_to(tests, target_is_directory=True)
+    with pytest.raises(ValueError, match="chains"):
+        main(project_dir=tmp_path, figures=[Figure("figures/figure.png", command)],
+             tables=[], argv=["--run", str(run), "--output", str(run)])
+    assert plot.is_symlink()
+    assert b"original" == plot.read_bytes()
 
 
 def test_generator_refuses_moved_options_before_any_write(tmp_path):
@@ -2148,6 +2250,8 @@ raise SystemExit(freeze_main(u=project, script_file="generator.py", usage="", ve
         )
         assert 2 == result.returncode
         assert script in result.stderr and 1 == len(result.stderr.splitlines())
+        if "plot_nmodels_accuracy.py" == script:
+            assert "Use --example EXAMPLE there." in result.stderr
     assert not (tmp_path / "tests").exists()
 
 

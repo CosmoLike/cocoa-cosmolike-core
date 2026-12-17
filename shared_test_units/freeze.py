@@ -45,7 +45,7 @@ import time
 from pathlib import Path
 
 from .worker_process import run_worker
-from .baseline_yamls import tests_path
+from .baseline_yamls import chains_root, tests_path
 
 # The ISO form the frozen-module headers and _meta blocks carry.
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -1127,12 +1127,15 @@ def checked_chains_file(
     change that input even if the name starts with chains/.
 
     Raises:
-      ValueError if the destination escapes the project, names a directory
+      ValueError if the destination escapes chains, names a directory
       or shares its contents with another filename.
     """
-    chains = Path(project).resolve() / "chains"
-    target = Path(filename).resolve()
-    if chains not in target.parents:
+    chains = chains_root(project)
+    path = Path(filename)
+    target = path.resolve()
+    # A redraw removes the old name before writing. Both its parent
+    # directory and the file a symbolic link names must be in chains.
+    if not path.parent.resolve().is_relative_to(chains) or chains not in target.parents:
         raise ValueError(f"Choose an output file inside {chains}. Got {filename}.")
     if target.exists() and (not target.is_file() or 1 != target.stat().st_nlink):
         raise ValueError(f"Choose a regular file with no other hard links. Got {target}.")
@@ -1226,7 +1229,8 @@ def plot_nmodels_accuracy_main(
         allow_abbrev=False,
     )
     parser.add_argument(
-        "--plot-nmodels",
+        "--example",
+        metavar="EXAMPLE",
         required=True,
         choices=tuple(u.NMODELS_FOCUSED_POINT_TABLES),
         help="example with saved broad and Fisher-region points",
@@ -1253,7 +1257,7 @@ def plot_nmodels_accuracy_main(
     # nor printing command help needs a plotting backend.
     from .figures import plot_saved_nmodels
 
-    plot_saved_nmodels(u=u, example=args.plot_nmodels, output=output)
+    plot_saved_nmodels(u=u, example=args.example, output=output)
     return 0
 
 
@@ -1279,7 +1283,8 @@ def _moved_option(
         project = Path(u.TESTS_DIR).resolve().parent.name
         if not supported:
             return f"{project} has no {flag} mode. See the project's data-vector guide."
-        return f"{flag} moved to projects/{project}/{script}. Use the same option there."
+        option = "--example EXAMPLE" if "--plot-nmodels" == flag else "the same option"
+        return f"{flag} moved to projects/{project}/{script}. Use {option} there."
     return None
 
 

@@ -3210,6 +3210,9 @@ def prepare_fisher(
     output,  # run-local benchmark YAML
 ):
     """Resolve a fixed-dark-energy case and save its exact probe configuration."""
+    from .freeze import checked_chains_file
+
+    output = checked_chains_file(project, output)
     # Fisher inputs must name a fixed-dark-energy case with its own pinned settings.
     cases_path = project / "tests/data_vector/accuracy_run.py"
     spec = importlib.util.spec_from_file_location("survey_accuracy_run", cases_path)
@@ -3266,8 +3269,6 @@ def prepare_fisher(
         from compare_emulator_camb import remove_redundant_amplitude_cut
 
         remove_redundant_amplitude_cut(info, info)
-    if not output.is_relative_to(project / "chains"):
-        raise ValueError(f"Fisher benchmark must stay below {project / 'chains'}")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(yaml_dump(info))
     print(f"Prepared {output}", flush=True)
@@ -3284,8 +3285,7 @@ def fisher_main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     project = args.project.resolve()
-    output = args.output.resolve()
-    prepare_fisher(project=project, label=args.case, output=output)
+    prepare_fisher(project=project, label=args.case, output=args.output)
 
 
 # Measure 75 joint survey points against a refined prediction.
