@@ -1,18 +1,9 @@
-"""Matter emulator prior checks, reference predictions and checkpoint records.
+"""E5 compares fully emulated survey predictions with separate CAMB references.
 
-This module implements the E5 comparison: scoring the full EMUL2 route
-(the `use_emulator: 2` configuration, in which trained emulators supply
-every theory quantity and CAMB never runs) against a separate CAMB-only
-evaluation of the same survey prediction. check_emul2_providers proves
-the hybrid model takes no quantity from CAMB;
-freeze_matter_emulator_reference computes and saves the CAMB reference
-predictions; run_matter_emulator_prior_check evaluates both routes at
-the stored points and scores their prediction distances; and the
-checkpoint records let an interrupted run resume at the last finished
-point instead of recomputing. draw_matter_emulator_focused_points draws
-the complete joint points inside the emulator-supported region, cut by
-the analysis box, the baryon-density bound, the priors and the optional
-sigma8 window.
+At each joint draw, check_emul2_providers verifies that EMUL2 uses no CAMB
+quantities. The focused draws obey the analysis priors, baryon-density
+bound and optional sigma8 window. Each checkpoint saves the last completed
+comparison so interrupted runs can continue from there.
 """
 
 import os
