@@ -39,7 +39,12 @@ from .gaussian import observed_spectra, limber_spectra
 from .geometry import (
     cap_mask, correlation_pair_area, footprint_area, footprint_mask, noise_powers,
 )
-from .survey import compress_operators, project_connected, _matter_covariance_tables
+from .survey import (
+    compress_operators,
+    project_connected,
+    _matter_covariance_tables,
+    has_oneloop_bias,
+)
 from .survey_cluster import observable_layout, selected_windows, all_pairs_spectra
 from .transform_cluster import localize_covariance
 
@@ -246,6 +251,7 @@ def _count_variance(
     distance,  # [nstate] f_K in c/H0
     long_power,  # [nstate,mask_ell_max+1] linear power of the long modes
     mask_ell_max,  # last multipole of the footprint spectrum
+    redshift=None,  # optional shell coordinates for the failure message
 ):
     """Return the long-mode variance seen by the counts of each shell, sigma_b^2(chi).
 
@@ -270,6 +276,7 @@ def _count_variance(
         distance     = [nstate] f_K in c/H0.
         long_power   = [nstate,mask_ell_max+1] linear power of the long modes.
         mask_ell_max = last multipole of the footprint spectrum.
+        redshift     = optional [nstate] shell redshifts, for diagnostics.
     Returns:
         [nstate] sigma_b^2 of the count footprint, in c/H0; zero where the
         count footprint is empty.
@@ -295,17 +302,26 @@ def _count_variance(
             distance=np.ascontiguousarray(distance[nodes]),
             power=np.ascontiguousarray(long_power[nodes]),
         )
-        # The model takes V_count,2pt = V_2pt. Its two-window covariance
-        # has determinant V_2pt*(V_count-V_2pt), which cannot be negative.
-        # A larger count footprint or an unrelated irregular mask can
-        # violate this condition. Refuse it; clipping a covariance would
-        # hide missing window physics. Allow only rounding-size differences
-        # (a relative 1e-12 below V_2pt).
-        if np.any(result[nodes] < variance[nodes]*(1.0-1.e-12)):
-            raise ValueError(
-                "count/two-point SSC window approximation violates the "
-                "Cauchy bound; these footprints require a mask cross-spectrum",
-            )
+
+    # With V_cross = V_2pt the two-window determinant is
+    # V_2pt*(V_count - V_2pt). Report the worst shell across all areas.
+    # An empty count shell has no cross response. Do not clip a variance.
+    distinct = (0.0 < area) & (area != area_sr)
+    failed = np.flatnonzero(distinct & (result < variance * (1.0 - 1.e-12)))
+    if failed.size:
+        ratio = result[failed] / variance[failed]
+        worst = failed[np.argmin(ratio)]
+        location = f"shell {worst} (zero-based)"
+        if redshift is not None:
+            location += f", z={redshift[worst]:.8g}"
+        raise ValueError(
+            "count/two-point SSC window approximation violates the Cauchy bound "
+            f"in {failed.size}/{np.count_nonzero(distinct)} distinct-area shells. "
+            f"Worst {location}: V_count={result[worst]:.9g}, "
+            f"V_cross=V_2pt={variance[worst]:.9g}, "
+            f"V_count/V_2pt={np.min(ratio):.8g}. "
+            "Supply a mask cross-spectrum or a validated cross-window model."
+        )
     return result
 
 
@@ -478,11 +494,33 @@ def compute_forecast(
     # The Gaussian spectra model: Limber, or the non-Limber hybrid below
     # nonlimber_lmax, with or without the Kaiser term (forecast.gaussian_model).
     # Settings without a gaussian entry use Limber spectra without IA.
-    model = settings.get('gaussian', {'nonlimber': False, 'ia': 'none'})
+    model = settings.get('gaussian', {
+        'nonlimber': False,
+        'rsd': False,
+        'ia': 'none',
+    })
+    for key in ('nonlimber', 'ia', 'rsd'):
+        if key not in model:
+            raise ValueError(
+                f"gaussian is missing {key}. Supply nonlimber, rsd and ia "
+                "explicitly or omit gaussian for Limber zero IA.",
+            )
     if 'none' != model['ia']:
         raise ValueError("cluster forecast Gaussian spectra support ia=none only")
-    nonlimber = bool(model['nonlimber'])
-    rsd = bool(model.get('rsd', False))
+    for key in ('nonlimber', 'rsd'):
+        value = model[key]
+        if not isinstance(value, (bool, np.bool_)):
+            raise ValueError(
+                f"gaussian.{key} is {value!r}; expected True or False: "
+                "correct the Gaussian model",
+            )
+    nonlimber = model['nonlimber']
+    rsd = model['rsd']
+    if has_oneloop_bias(settings):
+        raise ValueError(
+            "joint cluster covariance requires zero bias2 and bias_s2; "
+            "set one-loop galaxy bias to zero",
+        )
     # the cluster forecast's Limber spectra carry no RSD: its Kaiser term
     # enters only through the exact projection, so rsd alone would be dropped
     if rsd and not nonlimber:
@@ -523,14 +561,6 @@ def compute_forecast(
     if 0.0 != resolved['mnu']:
         raise ValueError("cluster halo forecast requires mnu=0")
 
-    # Counts and selected profiles also read shared core tables. Refine
-    # those tables with the global boost, retaining the independent core
-    # quadrature level selected by integration_accuracy.
-    interface.init_accuracy_boost(
-        accuracy_boost=settings['core_accuracyboost'],
-        integration_accuracy=settings['integration_accuracy'],
-    )
-
     # Selected mass interval in ln(M/[Msun/h]): two finite values, lower first.
     mass_bounds = np.asarray(settings['cluster_lnm_bounds'], dtype=float)
     if (mass_bounds.shape != (2,) or not np.all(np.isfinite(mass_bounds))
@@ -557,6 +587,12 @@ def compute_forecast(
             raise ValueError(
                 "Y operator shape differs from bins; initialize matching binning",
             )
+
+    # All caller inputs have now passed before changing the core table state.
+    interface.init_accuracy_boost(
+        accuracy_boost=settings['core_accuracyboost'],
+        integration_accuracy=settings['integration_accuracy'],
+    )
 
     # Everything above used the notebook interface. The direct bindings
     # share its compiled core state, so the calculation may switch to them.
@@ -924,6 +960,7 @@ def compute_forecast(
             distance=distance,
             long_power=matter['long_power'],
             mask_ell_max=settings['mask_ell_max'],
+            redshift=1.0 / geometry[0] - 1.0,
         )
         count_ssc = interface.covariance_project(
             left=counts['shell_response'],

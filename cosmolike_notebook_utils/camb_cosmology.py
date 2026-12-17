@@ -40,14 +40,16 @@ Units handed back (cosmolike conventions):
   distances  in Mpc/h
 """
 
+from numbers import Integral, Real
+
 import numpy as np
-from scipy.interpolate import interp1d
 
 
 def _camb_accuracy_values(pars):
     """Read the applied transfer and matter settings from a CAMBparams object."""
     return {
         'AccuracyBoost': float(pars.Accuracy.AccuracyBoost),
+        'lAccuracyBoost': float(pars.Accuracy.lAccuracyBoost),
         'k_per_logint': int(pars.Transfer.k_per_logint),
         'kmax': float(pars.Transfer.kmax),
         'nnu': float(pars.N_eff),
@@ -96,6 +98,7 @@ def get_camb_cosmology(
     explicit_accuracy=False,  # use the supplied CAMB integration and grid settings
     pk_z_refinement=1,  # positive integer multiplying only the power-table z grid
     accuracy_record=None,  # optional dictionary for the applied CAMB controls
+    lAccuracyBoost=1.0,  # angular hierarchy multiplier, separate from the grid
 ):
     """Run CAMB once and package the cosmology for ci.set_cosmology.
 
@@ -120,15 +123,14 @@ def get_camb_cosmology(
 
       non_linear_emul   = 1 replaces the z < 10 nonlinear spectrum with the
                           EuclidEmulator2 boost on top of the linear one; 2
-                          keeps CAMB's halofit everywhere. Any other value
-                          leaves lnPNL unset, and the function fails at its
-                          return.
+                          keeps CAMB's halofit everywhere.
       halofit_version   = CAMB halofit flavor for the nonlinear P(k).
 
       AccuracyBoost     = overall accuracy knob (see above).
       kmax              = CAMB maximum k in 1/Mpc before the boost scaling.
       k_per_logint      = CAMB k samples per log interval before boost.
       CAMBAccuracyBoost = CAMB-only boost multiplier.
+      lAccuracyBoost    = CAMB angular hierarchy accuracy, independent of k.
       CLAccuracyBoost   = cosmolike-only boost multiplier; with AccuracyBoost
                           it sets the dyadic z-grid factor m and the number
                           of k nodes.
@@ -186,8 +188,30 @@ def get_camb_cosmology(
       with z_2D, and the size mismatch aborts the process).
 
     Raises:
-      ValueError when pk_z_refinement is not a finite positive integer.
+      ValueError for an unknown nonlinear prescription, invalid sampling
+      controls or disagreement with the requested explicit CAMB settings.
     """
+    if (isinstance(non_linear_emul, bool) or not isinstance(non_linear_emul, Integral)
+            or non_linear_emul not in (1, 2)):
+        raise ValueError(
+            f"Unknown non_linear_emul={non_linear_emul!r}. "
+            "Use integer 1 for EuclidEmulator2 or 2 for CAMB."
+        )
+    for label, value in (
+        ("AccuracyBoost", AccuracyBoost),
+        ("CAMBAccuracyBoost", CAMBAccuracyBoost),
+        ("lAccuracyBoost", lAccuracyBoost),
+        ("CLAccuracyBoost", CLAccuracyBoost),
+        ("kmax", kmax),
+        ("k_per_logint", k_per_logint),
+        ("camb_grid_reference_boost", camb_grid_reference_boost),
+    ):
+        if (isinstance(value, bool) or not isinstance(value, Real)
+                or not np.isfinite(value) or 0 >= value):
+            raise ValueError(f"Invalid {label}={value!r}. Use a positive finite value.")
+    if int(k_per_logint) != k_per_logint:
+        raise ValueError(f"k_per_logint={k_per_logint}. Use a whole number of samples.")
+    k_per_logint = int(k_per_logint)
     if (not np.isfinite(pk_z_refinement) or 1 > pk_z_refinement
             or int(pk_z_refinement) != pk_z_refinement):
         raise ValueError(
@@ -199,23 +223,17 @@ def get_camb_cosmology(
                 "accuracy_record must be a fresh empty dict; pass {} to "
                 "record the CAMB settings from results.Params."
             )
-        if explicit_accuracy:
-            expected_settings = {
-                "AccuracyBoost": CAMBAccuracyBoost,
-                "k_per_logint": k_per_logint,
-                "kmax": kmax,
-                "nnu": 3.046,
-                "halofit_version": halofit_version,
-                "max_eta_k": max(400.0, 18000.0 * lens_potential_accuracy),
-            }
-    # camb is imported at the first call, not at module top: the
-    # package __init__ imports this module, so a top-level import would
-    # make every import of cosmolike_notebook_utils (plots and
-    # covariance tools included) need CAMB, and a caller importing the
-    # package before putting its CAMB build on sys.path would get
-    # whichever camb the default path holds
-    import camb
-    from camb import model
+    # Checking the controls is independent of whether the notebook saves them.
+    if explicit_accuracy:
+        expected_settings = {
+            "AccuracyBoost": CAMBAccuracyBoost,
+            "lAccuracyBoost": lAccuracyBoost,
+            "k_per_logint": k_per_logint,
+            "kmax": kmax,
+            "nnu": 3.046,
+            "halofit_version": halofit_version,
+            "max_eta_k": max(400.0, 18000.0 * lens_potential_accuracy),
+        }
 
     # each lambda is a one-line function: called below with explicit
     # arguments, they keep the unit conversions readable and in one
@@ -245,6 +263,16 @@ def get_camb_cosmology(
         kmax = kmax*(1.0 + 3*grid_boost_delta)
         k_per_logint = int(k_per_logint) + int(30*grid_boost_delta)
         table_boost = CAMBAccuracyBoost
+        if 0 >= kmax or not np.isfinite(kmax) or 1 > k_per_logint:
+            raise ValueError(
+                f"Scaled CAMB grid has kmax={kmax} and k_per_logint={k_per_logint}. "
+                "Increase CAMBAccuracyBoost or supply positive explicit settings."
+            )
+
+    # Import only after validation so the notebook can first select its CAMB build.
+    import camb
+    from camb import model
+
     # the interpolators extrapolate P(k) beyond kmax up to extrap_kmax
     # (1/Mpc), past the end of the k table at 10^2 = 100/Mpc
     extrap_kmax=2.5e2*table_boost
@@ -363,6 +391,22 @@ def get_camb_cosmology(
         nnu=3.046,
         standard_neutrino_neff=3.046,
         accurate_massive_neutrino_transfers=False,
+        neutrino_hierarchy="degenerate",
+        MassiveNuMethod="Nu_best",
+        meffsterile=0.0,
+        TCMB=2.7255,
+        bbn_predictor="PRIMAT_Yp_DH_ErrorMC_2021.dat",
+        Alens=1.0,
+        recombination_model="Recfast",
+        reionization_model="TanhReionization",
+        non_linear_model="Halofit",
+        initial_power_model="InitialPowerLaw",
+        lSampleBoost=1.0,
+        lAccuracyBoost=lAccuracyBoost,
+        DoLateRadTruncation=True,
+        lens_margin=150,
+        k_eta_fac=2.5,
+        lens_k_eta_reference=18000.0,
         k_per_logint=k_per_logint,
         kmax = kmax,
     );
@@ -382,7 +426,7 @@ def get_camb_cosmology(
         silent=True,
     );
 
-    if accuracy_record is not None and explicit_accuracy:
+    if explicit_accuracy:
         _validate_explicit_camb_accuracy(
             actual=_camb_accuracy_values(pars),
             expected=expected_settings,
@@ -391,7 +435,7 @@ def get_camb_cosmology(
 
     results = camb.get_results(pars)
 
-    if accuracy_record is not None:
+    if explicit_accuracy or accuracy_record is not None:
         resolved_settings = _camb_accuracy_values(results.Params)
         if explicit_accuracy:
             _validate_explicit_camb_accuracy(
@@ -399,7 +443,8 @@ def get_camb_cosmology(
                 expected=expected_settings,
                 source="results.Params",
             )
-        accuracy_record.update(resolved_settings)
+        if accuracy_record is not None:
+            accuracy_record.update(resolved_settings)
 
     # hubble_units=False and k_hunit=False: the interpolators take k
     # in 1/Mpc and return P in Mpc^3; the h conversions happen when
@@ -449,6 +494,7 @@ def get_camb_cosmology(
         # warning banner at import time, and the halofit-only branch
         # should not pay it
         import euclidemu2
+        from scipy.interpolate import interp1d
         params = {
             'Omm'  : omegam,
             'As'   : As(As_1e9),

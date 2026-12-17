@@ -334,10 +334,14 @@ def log_multipole_grid(samples):
     samples contains two or more increasing positive multipoles. Both
     the table reader and the angular projection require uniform steps in
     log(ell + 1/2). Reject a distorted grid before computing any weights.
+
+    Arguments: samples = one-dimensional table of multipoles.
+    Returns: the log coordinates and the mean interval between nodes.
+    Raises: ValueError for an invalid or nonuniform integration grid.
     """
     ell = np.asarray(samples, dtype=float)
-    if (ell.ndim != 1 or ell.size < 2 or not np.isfinite(ell).all()
-            or ell[0] <= 0 or np.any(np.diff(ell) <= 0)):
+    if (1 != ell.ndim or 2 > ell.size or not np.isfinite(ell).all()
+            or 0 >= ell[0] or np.any(0 >= np.diff(ell))):
         raise ValueError("Multipoles must be finite, positive and increasing")
     grid = np.log(ell + 0.5)
     step = (grid[-1] - grid[0]) / (len(grid) - 1)
@@ -346,7 +350,12 @@ def log_multipole_grid(samples):
     # Allow a few rounding units of the coordinates, not of their small difference.
     steps = np.diff(grid)
     rounding = 4 * np.maximum(np.abs(np.spacing(grid[:-1])), np.abs(np.spacing(grid[1:])))
-    if np.any(steps <= 0) or not np.allclose(steps, step, rtol=1.e-12, atol=rounding):
+    if np.any(0 >= steps) or not np.allclose(
+        steps,
+        step,
+        rtol=1.e-12,
+        atol=rounding,
+    ):
         raise ValueError("Multipoles must be uniform in ln(ell+1/2)")
     return grid, step
 

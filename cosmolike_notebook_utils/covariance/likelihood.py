@@ -137,6 +137,38 @@ def read_likelihood_covariance(
         second = indices[:, 1].astype(np.intp)
         # One value column passes through unchanged; two columns are summed.
         values = table[:, 2:].sum(axis=1)
+        if not np.all(np.isfinite(values)):
+            raise ValueError(
+                "supplied covariance contains nonfinite values; replace or "
+                "remove the invalid text row",
+            )
+
+        # A text file may include both triangles or repeat a row. Treat
+        # (i,j) and (j,i) as the same entry before either triangle is
+        # mirrored; otherwise the two writes below can exchange conflicts.
+        pair = file_size*np.minimum(first, second) + np.maximum(first, second)
+        order = np.argsort(pair, kind="stable")
+        repeated = pair[order[1:]] == pair[order[:-1]]
+        consistent = np.isclose(
+            values[order[1:]],
+            values[order[:-1]],
+            rtol=1.e-12,
+            atol=0.0,
+        )
+        if np.any(repeated & ~consistent):
+            position = np.flatnonzero(repeated & ~consistent)[0]
+            row = int(min(first[order[position]], second[order[position]]))
+            column = int(max(first[order[position]], second[order[position]]))
+            raise ValueError(
+                f"covariance entries ({row}, {column}) disagree between "
+                "repeated or transposed text rows; make both values equal",
+            )
+        # Keep one representative of each consistent pair, so even accepted
+        # roundoff cannot leave opposite triangles with different values.
+        unique = np.concatenate(([True], ~repeated))
+        first = first[order[unique]]
+        second = second[order[unique]]
+        values = values[order[unique]]
 
     # --- 4. THE SYMMETRIC MATRIX OF THE LEADING ENTRIES ---
 

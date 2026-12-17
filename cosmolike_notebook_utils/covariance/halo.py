@@ -98,8 +98,12 @@ def halo_trispectrum(
     if 0.0 != mnu:
         raise ValueError("combined halo matter trispectrum requires mnu=0")
     wave = np.ascontiguousarray(k, dtype=float)
-    if 1 != wave.ndim or 0 == len(wave) or np.any(0 >= wave):
-        raise ValueError("k must be a nonempty positive 1D array")
+    if (1 != wave.ndim or 0 == len(wave)
+            or not np.all(np.isfinite(wave)) or np.any(0 >= wave)):
+        raise ValueError(
+            f"k has shape {wave.shape}; expected a nonempty finite positive "
+            "1D array: correct the wavenumbers",
+        )
 
     # --- 2. QUADRATURE RULES AND HALO MOMENTS AT THE ONE SCALE FACTOR ---
 
@@ -248,8 +252,12 @@ def halo_power_response(
     wave = np.ascontiguousarray(k, dtype=float)
     if 1 != scale_factor.ndim or 2 != wave.ndim:
         raise ValueError("a must be [na] and k must be [na,nk]")
-    if wave.shape[0] != len(scale_factor) or np.any(0 >= wave):
-        raise ValueError("k needs one positive-wavenumber row per a")
+    if (wave.shape[0] != len(scale_factor)
+            or not np.all(np.isfinite(wave)) or np.any(0 >= wave)):
+        raise ValueError(
+            f"k has shape {wave.shape}; expected one finite positive "
+            "wavenumber row per scale factor: correct the input grid",
+        )
 
     # --- 2. HALO MOMENTS AT THREE WAVENUMBERS PER (a,k) POINT ---
 

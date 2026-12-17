@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from ..camb_cosmology import get_camb_cosmology
-from .geometry import footprint_area, noise_powers
+from .geometry import correlation_pair_area, footprint_area, noise_powers
 from .power import refine_power_tables
 from .survey import (
     observable_rows, realspace_covariance, fourier_covariance,
@@ -198,6 +198,42 @@ def set_gaussian_model(
     )
 
 
+def _check_forecast_gaussian(
+    settings,  # survey controls, including the resolved quadrature rules
+    nsource,  # number of tomographic source samples
+):
+    """Check a complete Gaussian model before setting native state.
+
+    Arguments: settings = survey dictionary, nsource = number of source bins.
+    Returns: None for a consistent model.
+    Raises: ValueError for a partial model or unresolved integration rule.
+    """
+    if "gaussian" in settings:
+        if not isinstance(settings["gaussian"], dict):
+            raise ValueError(
+                f"Invalid gaussian={settings['gaussian']!r}. "
+                "Supply a mapping with nonlimber, rsd and ia or omit gaussian."
+            )
+        required = {"nonlimber", "rsd", "ia"}
+        missing = required-set(settings["gaussian"])
+        if missing:
+            raise ValueError(
+                f"gaussian is missing {sorted(missing)}; supply nonlimber, "
+                "rsd and ia explicitly, or omit gaussian for Limber zero IA",
+            )
+    gaussian_model(
+        gaussian=settings.get("gaussian", {"nonlimber": False, "ia": "none"}),
+        nsource=nsource,
+    )
+    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
+        if key in settings and ("limber_nquad" not in settings
+                                or "halo_mass_nquad" not in settings):
+            raise ValueError(
+                f"{key} is unresolved. Run covariance_accuracy to provide "
+                "the quadrature controls before computing."
+            )
+
+
 def initialize_forecast(
     interface,  # caller's compiled project interface
     settings,  # resolved project mapping. cosmology supplies CAMB inputs
@@ -239,14 +275,8 @@ def initialize_forecast(
         nonfinite bias2/bias_s2 entries, a nonzero bias_s2 with bias2 zero
         in every bin, nonzero mnu, or invalid densities or dispersions;
         RuntimeError when one-loop bias is requested from an interface
-        without set_nuisance_bias_tidal. These listed checks run before
-        the interface state changes. Installation then proceeds in
-        stages, and the gaussian entry is validated only when
-        set_gaussian_model runs, after the core reset and the cosmology
-        and bias installation: an invalid gaussian mapping raises with
-        the interface partially initialized. There is no rollback to the
-        previous forecast; after such a failure, call this function
-        again with corrected settings before any computation.
+        without set_nuisance_bias_tidal. These checks run before the
+        interface state changes.
     """
     # --- 1. PREFLIGHT CHECKS: THE INTERFACE IS NOT TOUCHED UNTIL THESE PASS ---
 
@@ -323,6 +353,14 @@ def initialize_forecast(
         source_density=settings["source_density_arcmin2"],
         sigma_component=settings["sigma_e_component"],
     )
+    _check_forecast_gaussian(settings=settings, nsource=nsource)
+    if "lens_photoz_stretch" in settings:
+        stretch = np.asarray(settings["lens_photoz_stretch"], dtype=float)
+        if stretch.shape != (nlens,) or not np.all(np.isfinite(stretch)):
+            raise ValueError(
+                f"lens_photoz_stretch has shape {stretch.shape}; expected "
+                f"{nlens} finite values, one per lens bin: correct the setting",
+            )
 
     # --- 2. CAMB TABLES, REFINED IN log k FOR THE CORE READERS ---
 
@@ -435,7 +473,7 @@ def initialize_forecast(
     if "lens_photoz_stretch" in settings:
         interface.set_nuisance_clustering_photoz(
             bias=lens_zero,
-            stretch=settings["lens_photoz_stretch"],
+            stretch=np.ascontiguousarray(stretch),
         )
     else:
         interface.set_nuisance_clustering_photoz(bias=lens_zero)
@@ -499,6 +537,71 @@ def compute_forecast(
     if "fourier" == space and settings.get("mask_pair_correlation") is not None:
         raise ValueError("mask_pair_correlation describes real-space angular bins")
 
+    # Validate all caller-owned arrays and geometry before touching the core.
+    nlens = len(settings["lens_density_arcmin2"])
+    nsource = len(settings["source_density_arcmin2"])
+    _check_forecast_gaussian(settings=settings, nsource=nsource)
+    if rows is None:
+        rows = observable_rows(
+            nlens=nlens,
+            nsource=nsource,
+            excluded_gammat=settings["excluded_gammat"],
+        )
+        if "fourier" == space:
+            rows = rows[1 != rows[:, 0]]
+    rows = np.asarray(rows)
+    if (2 != rows.ndim or 3 != rows.shape[1]
+            or rows.dtype.kind not in "iu"
+            or np.any(0 > rows)
+            or np.any(rows > np.iinfo(np.int32).max)
+            or np.any(3 < rows[:, 0])
+            or np.any(nlens+nsource <= rows[:, 1:])
+            or ("fourier" == space and np.any(1 == rows[:, 0]))):
+        raise ValueError(
+            f"observable rows have shape {rows.shape} and dtype {rows.dtype}; "
+            "expected nonnegative int32-compatible (probe,A,B) rows: "
+            "correct the row table",
+        )
+    rows = np.ascontiguousarray(rows, dtype=np.int32)
+    noise = noise_powers(
+        lens_density=settings["lens_density_arcmin2"],
+        source_density=settings["source_density_arcmin2"],
+        sigma_component=settings["sigma_e_component"],
+    )
+    area_sr = footprint_area(
+        area_deg2=settings["area_deg2"],
+        mask_cl=settings.get("mask_cl"),
+    )
+    edges = np.asarray(settings["theta_edges_arcmin"], dtype=float)
+    if (1 != edges.ndim or 2 > len(edges)
+            or not np.all(np.isfinite(edges))
+            or np.any(0.0 >= edges)
+            or np.any(0.0 >= np.diff(edges))
+            or edges[-1] > 180.0*60.0):
+        raise ValueError(
+            f"theta_edges_arcmin has shape {edges.shape}; expected finite, "
+            "positive, increasing angular edges: correct the bin edges",
+        )
+    if settings.get("mask_pair_correlation") is not None:
+        correlation_pair_area(
+            area_sr=area_sr,
+            edges_rad=edges*np.pi/(180.0*60.0),
+            correlation=settings["mask_pair_correlation"],
+        )
+    if "fourier" == space:
+        first_band = np.asarray(settings["band_first"])
+        last_band = np.asarray(settings["band_last"])
+        if (1 != first_band.ndim or 0 == len(first_band)
+                or last_band.shape != first_band.shape
+                or first_band.dtype.kind not in "iu"
+                or last_band.dtype.kind not in "iu"
+                or np.any(2 > first_band)
+                or np.any(last_band < first_band)):
+            raise ValueError(
+                "band_first/band_last must be matching integer arrays with "
+                "2 <= first <= last; correct the Fourier bands",
+            )
+
     # Reapply the core accuracy boost (the resolution of the C table
     # readers) and the Gaussian IA model on every calculation. The caller
     # must reinitialize when changing power_refinement; those input tables
@@ -515,39 +618,7 @@ def compute_forecast(
     if backend is not None:
         interface = backend
 
-    # --- 2. MEASURED ROWS AS ONE CONTIGUOUS int32 [nrow,3] TABLE ---
-
-    # Each row is (probe, field A, field B). Without a caller subset the
-    # project's full galaxy/shear layout is measured.
-    nlens = len(settings["lens_density_arcmin2"])
-    nsource = len(settings["source_density_arcmin2"])
-    if rows is None:
-        rows = observable_rows(
-            nlens=nlens,
-            nsource=nsource,
-            excluded_gammat=settings["excluded_gammat"],
-        )
-        # One E-mode spectrum supplies both shear correlations in Fourier
-        # space, so the xi- rows (probe 1) are dropped.
-        if "fourier" == space:
-            rows = rows[1 != rows[:, 0]]
-
-    # Caller rows may be a list or an int64 array. dtype.kind is "i" for
-    # signed and "u" for unsigned integers; anything else, floats included,
-    # raises, because the int32 cast below would truncate it without notice.
-    rows = np.asarray(rows)
-    if rows.dtype.kind not in "iu":
-        raise ValueError("observable rows must contain integer probe and field IDs")
-    rows = np.ascontiguousarray(rows, dtype=np.int32)
-
-    # --- 3. WHITE NOISE AND SETTINGS IN THE UNITS THE C CODE READS ---
-
-    # One white-noise power per field, lenses first (see noise_powers).
-    noise = noise_powers(
-        lens_density=settings["lens_density_arcmin2"],
-        source_density=settings["source_density_arcmin2"],
-        sigma_component=settings["sigma_e_component"],
-    )
+    # --- 2. SETTINGS IN THE UNITS THE C CODE READS ---
 
     # resolved is a shallow copy of settings plus derived values: (pi/180)^2
     # converts deg^2 to sr and pi/(180*60) converts arcmin to rad. It is
@@ -555,11 +626,8 @@ def compute_forecast(
     resolved = dict(settings)
     resolved["space"] = space
     resolved["mnu"] = settings["cosmology"]["mnu"]
-    resolved["area_sr"] = footprint_area(
-        area_deg2=settings["area_deg2"],
-        mask_cl=settings.get("mask_cl"),
-    )
-    resolved["edges_rad"] = settings["theta_edges_arcmin"]*np.pi/(180.0*60.0)
+    resolved["area_sr"] = area_sr
+    resolved["edges_rad"] = edges*np.pi/(180.0*60.0)
 
     # --- 4. G, SSC AND cNG IN THE REQUESTED SPACE ---
 
@@ -574,7 +642,6 @@ def compute_forecast(
         # The plotted coordinate is each bin's geometric center
         # sqrt(lower*upper) in arcmin: edges[:-1] holds the lower edges and
         # edges[1:] the upper ones.
-        edges = settings["theta_edges_arcmin"]
         result["coordinate"] = np.sqrt(edges[:-1]*edges[1:])
         result["coordinate_label"] = r"$\theta\;[\mathrm{arcmin}]$"
     else:
@@ -634,10 +701,26 @@ def save_forecast(
         default=_json_array,
         allow_nan=False,
     )
-    # compute_forecast always returns the zero-IA Limber mean used by SSC.
-    # A result without it is saved with its Gaussian signal in that slot,
-    # which equals the SSC mean only for zero-IA Limber Gaussian spectra.
-    ssc_signal = result.get("ssc_normalization_signal", result["signal"])
+    # Older zero-IA Limber results used the Gaussian signal for the SSC
+    # mean. That equality fails once either model or radial rule differs.
+    if "ssc_normalization_signal" in result:
+        ssc_signal = result["ssc_normalization_signal"]
+    else:
+        model = result["settings"].get("gaussian")
+        ordinary = model is None or (
+            model.get("ia") == "none"
+            and not model.get("nonlimber", False)
+            and not model.get("rsd", False)
+        )
+        radial = result["settings"].get("radial_nquad")
+        limber = result["settings"].get("limber_nquad", radial)
+        if not ordinary or has_oneloop_bias(result["settings"]) or limber != radial:
+            raise ValueError(
+                "ssc_normalization_signal is absent but the Gaussian model "
+                "differs from the SSC mean; save the zero-IA Limber signal "
+                "with the forecast result",
+            )
+        ssc_signal = result["signal"]
     np.savez(
         file=filename,
         gaussian=result["gaussian"],

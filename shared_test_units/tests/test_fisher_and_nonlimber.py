@@ -2641,5 +2641,64 @@ def test_factory_writes_only_on_rank_zero_and_keeps_both_settings(tmp_path):
         assert both == json.loads(record_path.read_text())
 
 
+def test_notebook_fisher_rejects_bad_inputs_before_derivatives():
+    """Invalid steps or absent precision fail before any model evaluation."""
+    from cosmolike_notebook_utils import fisher as notebook_fisher
+
+    with pytest.raises(ValueError, match="finite positive"):
+        notebook_fisher.get_ddv(None, h=np.inf, CV=[1.0])
+    with pytest.raises(ValueError, match="CV and invcov"):
+        notebook_fisher.get_Fisher(None, CV=[1.0])
+    with pytest.raises(ValueError, match="CV and invcov"):
+        notebook_fisher.get_Fisher2(None, CV=[1.0])
+
+
+def test_notebook_fisher_scales_extreme_parameter_units():
+    """Unit-diagonal inversion keeps a well-resolved pair's FoM finite."""
+    from cosmolike_notebook_utils import fisher as notebook_fisher
+
+    matrix = np.diag([1e-20, 1e20])
+    assert notebook_fisher.get_FoM(0, 1, matrix) == pytest.approx(1.0)
+    assert notebook_fisher.figure_of_merit(
+        matrix,
+        ["amplitude", "bias"],
+        ["amplitude", "bias"],
+    ) == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="rtol"):
+        notebook_fisher.stable_inverse(np.eye(2), np.nan)
+
+
+def test_notebook_information_accepts_named_probe_groups():
+    """Custom row labels preserve the existing xi/Map3 information algebra."""
+    from cosmolike_notebook_utils import fisher as notebook_fisher
+
+    derivatives = np.array([[1., 0.], [0., 1.], [1., 1.]])
+    covariance = np.diag([2., 3., 4.])
+    legacy = notebook_fisher.compare_information(
+        derivatives,
+        ["a", "b"],
+        ["xip", "xim", "map3"],
+        covariance=covariance,
+    )
+    named = notebook_fisher.compare_information(
+        derivatives,
+        ["a", "b"],
+        ["shear", "galaxy", "cluster"],
+        covariance=covariance,
+        two_point_labels=("shear", "galaxy"),
+        three_point_labels=("cluster",),
+    )
+    for key in ("fisher_joint_likelihood", "fisher_two_point_likelihood",
+                "fisher_conditional_three_point"):
+        np.testing.assert_allclose(named[key], legacy[key])
+    with pytest.raises(ValueError, match="labels"):
+        notebook_fisher.compare_information(
+            derivatives,
+            ["a", "b"],
+            ["shear", "galaxy", "cluster"],
+            covariance=covariance,
+        )
+
+
 if "__main__" == __name__:
     unittest.main()

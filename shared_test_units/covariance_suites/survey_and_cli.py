@@ -190,11 +190,31 @@ def make_command_line_tests(
         with pytest.raises(ValueError, match="chains"):
             read_configuration(filename=filename, survey=survey)
         destination = tmp_path / "explicit.npz"
+        # An override is sufficient even when the YAML omits output entirely.
+        del info["output"]
         _, run = load_run_configuration(
-            filename=filename, survey=survey, joint=joint, output_override=destination,
+            filename=write_input(tmp_path=tmp_path, info=info),
+            survey=survey,
+            joint=joint,
+            output_override=tmp_path / ".." / tmp_path.name / destination.name,
         )
-        assert destination == run["output"]
+        assert destination.resolve() == run["output"]
         assert not destination.exists()
+
+        # A CLI mistake must stop before initialization, with argparse status 2.
+        from cosmolike_notebook_utils.covariance.command_line import run_covariance
+
+        misplaced = tmp_path / "missing" / "matrix.npz"
+        with pytest.raises(SystemExit) as error:
+            run_covariance(
+                interface=interface,
+                survey=survey,
+                joint=joint,
+                default_space=expected_space,
+                argv=[str(filename), "--output", str(misplaced)],
+            )
+        assert 2 == error.value.code
+        assert not misplaced.parent.exists()
 
     def test_gaussian_choices_and_environment_threads(tmp_path):
         """Keep Gaussian physics and shell resource choices explicit in the YAML."""
@@ -884,20 +904,28 @@ def build_notebook_tools(ci):
 
         def test_dense_non_gaussian_interpolation(self):
             """Check log-linear interpolation at both ends of a tightly spaced grid."""
-            ell = np.array([2., 101., 100000., 800000.])
-            kernels = np.ones((4, 1, len(ell)))
-            for factor in (4, 8):
+            for boost, factor in ((8, 4), (8, 8), (4, 8)):
                 samples = cov.covariance_accuracy(
-                    accuracy_boost=8, non_gaussian_accuracyboost=factor,
+                    accuracy_boost=boost,
+                    non_gaussian_accuracyboost=factor,
                 )["ng_ell"]
+                # The global boost changes the upper endpoint independently
+                # of the density multiplier used for the non-Gaussian table.
+                ell = np.array([2., 101., 100000., 100000. * boost])
+                kernels = np.ones((4, 1, len(ell)))
                 grid = non_gaussian_multipoles(samples=samples, ell_max=ell[-1])
                 weights = compress_operators(
-                    operators=kernels, ell=ell, coarse_ell=grid, source_factor=np.ones_like(ell),
+                    operators=kernels,
+                    ell=ell,
+                    coarse_ell=grid,
+                    source_factor=np.ones_like(ell),
                 )
                 # Linear interpolation is exact for a constant and for log(ell + 1/2).
                 np.testing.assert_allclose(weights.sum(axis=-1), len(ell), rtol=1.e-13)
                 np.testing.assert_allclose(
-                    weights @ np.log(grid + 0.5), np.log(ell + 0.5).sum(), rtol=1.e-13,
+                    weights @ np.log(grid + 0.5),
+                    np.log(ell + 0.5).sum(),
+                    rtol=1.e-13,
                 )
 
                 # A displaced interior node must still fail at both entry points.
@@ -905,7 +933,11 @@ def build_notebook_tools(ci):
                 with self.assertRaisesRegex(ValueError, "uniform"):
                     non_gaussian_multipoles(samples=grid, ell_max=ell[-1])
                 with self.assertRaisesRegex(ValueError, "uniform"):
-                    compress_operators(operators=kernels, ell=ell, coarse_ell=grid)
+                    compress_operators(
+                        operators=kernels,
+                        ell=ell,
+                        coarse_ell=grid,
+                    )
 
         def test_non_gaussian_grid_does_not_move_band_endpoints(self):
             """A fixed measured cutoff trims the table without stretching cells."""

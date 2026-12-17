@@ -279,7 +279,6 @@ def _matter_covariance_tables(
         raise ValueError("matter covariance tables require mnu=0")
     if not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]:
         raise ValueError("response_step must be finite and positive")
-
     # Output tables, filled one radial shell (node) at a time below.
     nnode = geometry.shape[1]
     projected = np.empty((
@@ -648,6 +647,40 @@ def _survey_covariance(
         raise ValueError("the full halo matter model currently requires mnu=0")
     if not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]:
         raise ValueError("response_step must be finite and positive")
+    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
+        if key in settings and ("limber_nquad" not in settings
+                                or "halo_mass_nquad" not in settings):
+            raise ValueError(
+                f"{key} is unresolved; run covariance_accuracy before "
+                "assembling the survey",
+            )
+
+    model = settings.get("gaussian", {
+        "nonlimber": False,
+        "ia": "none",
+        "rsd": False,
+    })
+    for key, accepted in (
+        ("rsd", "True or False"),
+        ("nonlimber", "True or False"),
+        ("ia", "'none', 'NLA' or 'TATT'"),
+    ):
+        if key not in model:
+            raise KeyError(
+                f"settings['gaussian'] has no '{key}' entry; add {key}: "
+                f"{accepted} before assembling the survey",
+            )
+    for key in ("rsd", "nonlimber"):
+        if not isinstance(model[key], (bool, np.bool_)):
+            raise ValueError(
+                f"gaussian.{key} is {model[key]!r}; expected True or False: "
+                "correct the Gaussian model",
+            )
+    if model["ia"] not in ("none", "NLA", "TATT"):
+        raise ValueError(
+            f"gaussian.ia is {model['ia']!r}; expected none, NLA or TATT: "
+            "correct the Gaussian model",
+        )
 
     # Rows are integer (probe,A,B) triplets. Fourier space has no xi- row:
     # one E-mode spectrum already supplies both real-space shear correlations.
@@ -750,34 +783,6 @@ def _survey_covariance(
 
     # Settings without a gaussian entry use zero-IA Limber Gaussian spectra,
     # without redshift-space distortions.
-    model = settings.get("gaussian",
-                         {
-                             "nonlimber": False,
-                             "ia": "none",
-                             "rsd": False,
-                         })
-    # A supplied model states all three choices: a missing key is an
-    # error, not a silent default. Each check names the missing entry
-    # and the accepted values, so the three messages replace the bare
-    # KeyError a first read of the mapping would raise.
-    if "rsd" not in model:
-        raise KeyError(
-            "settings['gaussian'] has no 'rsd' entry; the Gaussian model "
-            "must say whether its spectra include redshift-space "
-            "distortions: add 'rsd': True or 'rsd': False",
-        )
-    if "nonlimber" not in model:
-        raise KeyError(
-            "settings['gaussian'] has no 'nonlimber' entry; the Gaussian model "
-            "must say whether its low multipoles use the non-Limber "
-            "projection: add 'nonlimber': True or 'nonlimber': False",
-        )
-    if "ia" not in model:
-        raise KeyError(
-            "settings['gaussian'] has no 'ia' entry; the Gaussian model "
-            "must name its intrinsic-alignment model: add 'ia': 'none', "
-            "'ia': 'NLA' or 'ia': 'TATT'",
-        )
     rsd = model["rsd"]
     # One-loop galaxy bias in the Gaussian spectra: on when any lens bin has
     # a nonzero quadratic or tidal bias (initialize_forecast installed them

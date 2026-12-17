@@ -282,6 +282,7 @@ def realspace_block(
     probe_right,  # observable for the second leg of the covariance
     pair_area_sr2,  # positive [nbin] ordered-pair areas from the mask
     area_sr,  # unmasked survey solid angle in steradians
+    return_signal_mixed=False,  # also return harmonic signal and mixed term
 ):
     """Add exact pair noise to a Gaussian block on the same angular bins.
 
@@ -292,8 +293,11 @@ def realspace_block(
                         covariance_realspace_operator.
         probe_left, probe_right = 0 xi+, 1 xi-, 2 gamma_t, or 3 w(theta).
         pair_area_sr2 = positive [nbin] ordered-pair areas from the mask.
+        return_signal_mixed = also return the block before adding pure pair noise.
     Returns:
         [nbin,nbin] block for one common set of disjoint angular bins.
+        With return_signal_mixed=True, a pair of blocks in the order
+        (total, signal plus mixed terms).
 
     A white-noise spectrum has an infinite multipole tail. Truncating it
     can underestimate small-angle variance, so the harmonic sum contains
@@ -328,6 +332,8 @@ def realspace_block(
         area_sr=area_sr,
         include_noise_noise=False,
     )
+    if return_signal_mixed:
+        mixed = result.copy()
 
     # The C pair formula reads int32 field IDs and the noise powers of A and
     # B only: a noise pairing survives only when C and D repeat A and B.
@@ -347,6 +353,8 @@ def realspace_block(
             noise_ab=noise_ab,
             pair_area_sr2=float(pair_area),
         )
+    if return_signal_mixed:
+        return result, mixed
     return result
 
 
@@ -466,7 +474,7 @@ def shear_gaussian(
         rows = slice(first*ntheta, (first+1)*ntheta)
         for second in range(first, 2):
             columns = slice(second*ntheta, (second+1)*ntheta)
-            block = realspace_block(
+            block, signal_mixed = realspace_block(
                 interface=interface,
                 spectra=spectra,
                 noise=noise,
@@ -476,17 +484,7 @@ def shear_gaussian(
                 probe_right=second,
                 pair_area_sr2=pair_area,
                 area_sr=area,
-            )
-            signal_mixed = gaussian_block(
-                interface=interface,
-                spectra=spectra,
-                noise=noise,
-                fields=fields,
-                left=operators[first, :, 2:],
-                right=operators[second, :, 2:],
-                ell_min=2,
-                area_sr=area,
-                include_noise_noise=False,
+                return_signal_mixed=True,
             )
             gaussian[rows, columns] = block
             gaussian[columns, rows] = block.T

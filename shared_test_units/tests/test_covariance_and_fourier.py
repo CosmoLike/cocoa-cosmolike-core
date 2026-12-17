@@ -145,6 +145,7 @@ def test_explicit_accuracy_receipt_comes_from_camb_results():
     # controls; nnu=3.046 is Cocoa's explicit neutrino setting.
     assert set(receipt) == {
         'AccuracyBoost',
+        'lAccuracyBoost',
         'k_per_logint',
         'kmax',
         'nnu',
@@ -152,6 +153,7 @@ def test_explicit_accuracy_receipt_comes_from_camb_results():
         'max_eta_k',
     }
     assert receipt['AccuracyBoost'] == pytest.approx(1.05)
+    assert receipt['lAccuracyBoost'] == pytest.approx(1.0)
     assert receipt['k_per_logint'] == 10
     assert receipt['kmax'] == pytest.approx(10.0)
     assert receipt['nnu'] == pytest.approx(3.046)
@@ -210,6 +212,21 @@ def test_three_profile_parameters_are_not_rescaled(
         _validate_explicit_camb_accuracy(
             _camb_accuracy_values(pars), expected, 'parameters'
         )
+
+
+@pytest.mark.parametrize("controls", [
+    {"non_linear_emul": True},
+    {"non_linear_emul": 3},
+    {"explicit_accuracy": False, "camb_grid_reference_boost": 1.5},
+    {"k_per_logint": 2.5},
+    {"lAccuracyBoost": np.inf},
+])
+def test_invalid_camb_grids_and_nonlinear_choices(controls):
+    """Bad model choices and nonpositive scaled grids stop before CAMB."""
+    options = _cosmology()
+    options.update(controls)
+    with pytest.raises(ValueError, match="non_linear_emul|k_per_logint|lAccuracyBoost"):
+        get_camb_cosmology(**options)
 
 
 @pytest.mark.parametrize('record', [{'already': 1}, [], 1])
@@ -1809,6 +1826,7 @@ def _archive_inputs(tmp_path):
         ng_ell=[2., 3.],
         space="fourier",
         cosmology={
+            "halofit_version": "mead2020",
             "CAMBAccuracyBoost": 1.,
             "k_per_logint": 20,
             "kmax": 20.,
@@ -2316,3 +2334,48 @@ def test_mask_before_solve_and_marginalize():
     )
     assert metrics["sigma"]["As_1e9"] == pytest.approx(np.sqrt(1.5))
     assert metrics["fom"]["As_Om_lcdm"] == pytest.approx(1 / np.sqrt(1.5))
+
+
+def test_mixed_unit_covariance_symmetry_is_checked_per_block():
+    """A large counts variance must not hide an asymmetric shear block."""
+    from cosmolike_notebook_utils.covariance.diagnostics import covariance_modes
+
+    matrix = np.diag([1e4, 1e-11, 1e-11])
+    matrix[1, 2] = 5e-12
+    matrix[2, 1] = -5e-12
+    with pytest.raises(ValueError, match="asymmetric"):
+        covariance_modes(matrix)
+
+    matrix[2, 1] = matrix[1, 2]
+    assert covariance_modes(matrix)["positive_definite"]
+
+
+def test_text_covariance_rejects_conflicting_triangles(tmp_path):
+    """Two text triangles must agree before either is mirrored."""
+    from cosmolike_notebook_utils.covariance.likelihood import (
+        read_likelihood_covariance,
+    )
+
+    dataset = tmp_path / "test.dataset"
+    dataset.write_text("cov_file = covariance.txt\nmask_file = mask.txt\n")
+    (tmp_path / "mask.txt").write_text("0 1\n1 1\n")
+    covariance = tmp_path / "covariance.txt"
+    covariance.write_text("0 0 1\n1 1 2\n0 1 0.5\n1 0 0.7\n")
+    with pytest.raises(ValueError, match="disagree"):
+        read_likelihood_covariance(dataset)
+
+    covariance.write_text("0 0 1\n1 1 2\n0 1 0.5\n1 0 0.5000000000001\n")
+    total = read_likelihood_covariance(dataset)["total"]
+    assert total[0, 1] == total[1, 0]
+    np.testing.assert_allclose(total, [[1, 0.5], [0.5, 2]])
+
+
+def test_whitening_rejects_bad_covariance_and_factor():
+    """Triangular solves need a square covariance and a Cholesky factor."""
+    from cosmolike_notebook_utils.covariance.precision import whiten_covariance
+
+    with pytest.raises(ValueError, match="square"):
+        whiten_covariance(np.ones((2, 3)), np.eye(2))
+    with pytest.raises(ValueError, match="Cholesky"):
+        whiten_covariance(np.eye(2), np.array([[1., 1.], [0., 1.]]))
+    np.testing.assert_allclose(whiten_covariance(np.eye(2), np.eye(2)), np.eye(2))

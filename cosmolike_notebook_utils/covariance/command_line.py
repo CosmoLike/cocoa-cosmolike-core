@@ -24,34 +24,59 @@ from cobaya.yaml import yaml_load_file
 
 from ..caches import checked_chains_path
 from .forecast import save_forecast
-from .forecast_cluster import save_forecast as save_cluster_forecast
 
 
 class _OutputError(ValueError):
     """The CLI reports a rejected archive destination as a usage error."""
 
 
-def _archive_path(output, survey, override, overwrite):
+def _archive_path(
+    output,  # YAML destination, optional with an explicit override
+    survey,  # adapter from the project that owns the default destination
+    override,  # optional command-line path, relative to the working directory
+    overwrite,  # False requires a new file, None reads settings only
+):
     """Validate the destination before the survey prepares derived input files.
 
     The survey module lives in projects/<project>/covariance/. A copied
     YAML still belongs to that project. With overwrite=None the caller
     is only reading settings and can inspect an existing archive.
+
+    Arguments:
+      output    = YAML archive path under the survey's chains/ folder.
+      survey    = project adapter.
+      override  = optional archive path in an existing directory.
+      overwrite = whether replacing the archive is permitted.
+    Returns:
+      Resolved absolute Path for the archive and its run record.
+    Raises:
+      _OutputError for an unusable path, before any numerical work.
     """
-    if not isinstance(output, str) or not output:
-        raise _OutputError("output must name the .npz archive to write")
     if override is None:
+        if not isinstance(output, str) or not output:
+            raise _OutputError(
+                f"Invalid YAML output {output!r}. Name a .npz archive "
+                "below chains/ or supply --output."
+            )
         project = Path(survey.__file__).resolve().parents[1]
         try:
             path = checked_chains_path(project=project, output=output)
         except ValueError as error:
-            raise _OutputError(f"{error}. Use --output for another destination.") from error
+            raise _OutputError(str(error)) from error
     else:
-        path = Path(override)
+        try:
+            path = Path(override).resolve()
+        except (TypeError, ValueError, OSError, RuntimeError) as error:
+            raise _OutputError(
+                f"Cannot resolve --output {override!r}. Choose a valid .npz path."
+            ) from error
         if not path.parent.is_dir():
-            raise _OutputError(f"output directory does not exist: {path.parent}")
-    if path.suffix != ".npz" or path.is_dir():
-        raise _OutputError("output must name a .npz archive")
+            raise _OutputError(
+                f"Missing output directory {path.parent}. "
+                "Create it first or choose an existing directory."
+            )
+    if ".npz" != path.suffix or path.is_dir():
+        raise _OutputError(f"Invalid output {path}. Name a .npz archive.")
     if overwrite is False and path.exists():
         raise _OutputError(f"{path} exists; use a new path or --overwrite")
     return path
@@ -68,16 +93,15 @@ def load_run_configuration(
     """Read one explicitly specified cosmology with Cobaya's YAML machinery.
 
     Arguments:
-        filename      = input YAML path. Paths inside it are relative to the
-                        working directory, as in Cocoa's likelihood example
-                        commands.
-        survey        = project adapter exposing configuration().
-        default_space = native "real" or "fourier" measurement space.
-        joint         = True restricts the selected-cluster forecast to real
-                        space.
+        filename        = input YAML path. Paths inside it are relative to the
+                          working directory, as in Cocoa's likelihood examples.
+        survey          = project adapter exposing configuration().
+        default_space   = native "real" or "fourier" measurement space.
+        joint           = True restricts the selected-cluster forecast to real
+                          space.
         output_override = optional command-line path. Otherwise the YAML
                           output must be inside the survey project's chains/.
-        overwrite     = CLI replacement policy, or None to inspect settings only.
+        overwrite       = CLI replacement policy, or None to inspect settings only.
     Returns:
         (settings, run): resolved survey/cosmology settings, with the parsed
         YAML in settings["run_yaml"], and run options containing space,
@@ -275,7 +299,10 @@ def load_run_configuration(
     # --- 8. RESOLVED SETTINGS AND RUN OPTIONS ---
 
     output = _archive_path(
-        output=info.get("output"), survey=survey, override=output_override, overwrite=overwrite,
+        output=info.get("output"),
+        survey=survey,
+        override=output_override,
+        overwrite=overwrite,
     )
 
     # **controls passes each remaining YAML key as a keyword argument.
@@ -393,8 +420,6 @@ def run_covariance(
             output.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             parser.error(f"cannot create output directory {output.parent}: {exc}")
-    if not output.parent.is_dir():
-        parser.error(f"output directory does not exist: {output.parent}")
 
     # Position 0 makes this CAMB directory take precedence over any other
     # camb package already on the import path.
@@ -445,6 +470,8 @@ def run_covariance(
     # Only the numerical backend differs from a notebook invocation. Model
     # choices and survey assembly remain in the shared Python routines.
     if joint:
+        from .forecast_cluster import save_forecast as save_cluster_forecast
+
         result = survey.compute(
             interface=interface,
             settings=settings,

@@ -54,7 +54,10 @@ def harmonic_covariance(
     nfield = noise.size
     if 3 != signal.ndim or signal.shape[:2] != (nfield, nfield):
         raise ValueError("signal must have shape [len(noise), len(noise), nell]")
-    if not 0.0 < fsky <= 1.0 or 0 > ell_min or 1 > signal.shape[2]:
+    if (not np.isfinite(fsky) or not 0.0 < fsky <= 1.0
+            or isinstance(ell_min, (bool, np.bool_))
+            or not isinstance(ell_min, (int, np.integer))
+            or 0 > ell_min or 1 > signal.shape[2]):
         raise ValueError("require 0 < fsky <= 1 and a nonempty integer ell grid")
     if 2 != pairs.ndim or 2 != pairs.shape[1]:
         raise ValueError("pairs must have shape [npair, 2]")
@@ -152,7 +155,9 @@ def spherical_annulus_kernel(
         inside [0, pi], or for ell_max < 1.
     """
     edges = np.asarray(edges_rad, dtype=np.longdouble)
-    if 1 != edges.ndim or 2 > len(edges) or np.any(0 >= np.diff(edges)):
+    if (1 != edges.ndim or 2 > len(edges)
+            or not np.all(np.isfinite(edges))
+            or np.any(0 >= np.diff(edges))):
         raise ValueError("edges_rad must be a strictly increasing 1D array")
     if 0 > edges[0] or edges[-1] > np.pi or 1 > ell_max:
         raise ValueError("require 0 <= angular edges <= pi and ell_max >= 1")

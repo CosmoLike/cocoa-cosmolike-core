@@ -93,12 +93,9 @@ algebra the project drivers share:
 
 from contextlib import contextmanager
 from types import MappingProxyType
-from scipy.linalg import solve_triangular
 import itertools
 
 import numpy as np
-from getdist import plots
-from getdist.mcsamples import MCSamples, loadMCSamples
 
 # The five-point stencil, the one definition every derivative of this
 # package (get_ddv, get_stencil_noise, differentiate, five_point) and of
@@ -215,7 +212,7 @@ def get_ddv(
                       AccuracyBoost=AccuracyBoost).
       index         = position of the differentiated parameter inside CV.
       h             = relative step size (0.02 = two percent); the absolute step
-                      when |p0| <= 1e-12. Must be > 0 (assert).
+                      when |p0| <= 1e-12. Must be finite and positive.
       CV            = 1D array of fiducial parameter values (required; the None
                       default is a placeholder). Never modified: each evaluation
                       works on a copy.
@@ -224,7 +221,11 @@ def get_ddv(
     Returns:
       1D array: d(data vector)/d(parameter) at the fiducial.
     """
-    assert 0.0 < h, "h must be > 0"
+    if not np.isscalar(h) or not np.isfinite(h) or 0.0 >= h:
+        raise ValueError(
+            f"get_ddv step h is {h!r}; expected a finite positive scalar: "
+            "choose a positive derivative step",
+        )
     # the five-point-stencil weights (-1, 8, -8, 1)/12 paired with
     # the steps (2h, h, -h, -2h) (FIVE_POINT_WEIGHTS, FIVE_POINT_OFFSETS);
     # zip walks the two arrays in step, handing one (step, weight) pair
@@ -414,6 +415,11 @@ def get_Fisher(
     Returns:
       the Fisher matrix (n_params x n_params array).
     """
+    if CV is None or invcov is None:
+        raise ValueError(
+            "get_Fisher needs CV and invcov before derivatives; supply a "
+            "fiducial parameter vector and its data precision matrix",
+        )
     # D[a, p] = d mu_a / d p, shape (n_data, n_params). The
     # comprehension evaluates ddv once per parameter (four
     # data-vector evaluations per call with get_ddv); np.column_stack
@@ -471,6 +477,11 @@ def get_Fisher2(
     Returns:
       the Fisher matrix (n_params x n_params array).
     """
+    if CV is None or invcov is None:
+        raise ValueError(
+            "get_Fisher2 needs CV and invcov before derivatives; supply a "
+            "fiducial parameter vector and its data precision matrix",
+        )
     # one derivkit derivative per parameter, glued as the columns of
     # D as in get_Fisher
     D = np.column_stack(
@@ -538,13 +549,28 @@ def get_FoM(
     # 0.5 * (F + F^T) symmetrizes away numerical asymmetry before
     # inverting; np.ix_([i, j], [i, j]) selects the 2x2 block with
     # rows and columns (i, j)
-    symmetric = 0.5 * (F + F.T)
-    if not np.all(0.0 < np.linalg.eigvalsh(symmetric)):
+    symmetric = symmetric_matrix(F, name="Fisher matrix")
+    if (i == j or not 0 <= i < len(symmetric)
+            or not 0 <= j < len(symmetric)):
+        raise ValueError(
+            f"get_FoM indices ({i}, {j}) need two distinct parameters in "
+            f"0..{len(symmetric)-1}; correct the selected pair",
+        )
+    diagonal = np.diag(symmetric)
+    if np.any(0.0 >= diagonal):
         raise ValueError(
             "get_FoM: the Fisher matrix is not positive definite, "
             "so its inverse is no parameter covariance.",
         )
-    C = np.linalg.inv(symmetric)
+    scales = np.sqrt(diagonal)
+    normalized = symmetric / scales[:, None] / scales[None, :]
+    if not np.all(0.0 < np.linalg.eigvalsh(normalized)):
+        raise ValueError(
+            "get_FoM: the Fisher matrix is not positive definite, "
+            "so its inverse is no parameter covariance.",
+        )
+    inverse_normalized = np.linalg.solve(normalized, np.eye(len(normalized)))
+    C = inverse_normalized / scales[:, None] / scales[None, :]
     # np.ix_ builds the row/column index mesh, so this keeps the 2x2 block
     # with rows i, j and columns i, j: the pair's marginal covariance
     C = C[np.ix_([i, j], [i, j])]
@@ -1168,6 +1194,9 @@ def plot_Fisher(
       drawn on getdist's matplotlib figure; nothing calls plt.show()
       and nothing is saved.
     """
+    from getdist import plots
+    from getdist.mcsamples import MCSamples, loadMCSamples
+
     if rng is None:
         rng = np.random.default_rng(0)
     if flat_priors is None:
@@ -1175,6 +1204,28 @@ def plot_Fisher(
     if select is None:
         select = list(range(len(mu)))
     idx = list(select)
+    full_size = len(mu)
+    if names is None:
+        names = [f"p{k}" for k in range(len(mu))]
+    if labels is None:
+        labels = list(names)
+    if (len(names) != len(mu) or len(labels) != len(mu)
+            or not idx or any(k < 0 or k >= len(mu) for k in idx)):
+        raise ValueError(
+            "plot_Fisher names, labels or select do not match mu; provide "
+            "one name and label per fiducial parameter and valid indices",
+        )
+    for position, bounds in flat_priors.items():
+        if (not isinstance(position, (int, np.integer))
+                or not 0 <= position < len(idx)
+                or len(bounds) != 2
+                or not np.all(np.isfinite(bounds))
+                or bounds[0] >= bounds[1]):
+            raise ValueError(
+                f"plot_Fisher prior at {position!r} has bounds {bounds!r}; "
+                "expected a selected index and finite increasing bounds: "
+                "correct flat_priors",
+            )
 
     # cut the mean and the label lists down to the selected
     # parameters; the comprehensions keep the order of idx
@@ -1188,7 +1239,9 @@ def plot_Fisher(
 
     samples = []
     for Fi in F:
-        Fi = 0.5 * (Fi + Fi.T)
+        Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix", positive=True)
+        if Fi.shape[0] != full_size:
+            raise ValueError("plot_Fisher Fisher dimension must match full mu")
         C = np.linalg.inv(Fi)
         # np.ix_ selects the (idx x idx) block: marginalizing a
         # Gaussian over the dropped parameters is taking the
@@ -1208,6 +1261,11 @@ def plot_Fisher(
         # draw by draw: a draw survives only when every box contains
         # it; with no boxes, np.ones(..., dtype=bool) keeps every draw
         valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
+        if not np.any(valid):
+            raise ValueError(
+                "plot_Fisher flat priors retained zero samples; widen the "
+                "bounds or draw a covariance consistent with the priors",
+            )
         # {name: [lo, hi]} tells getdist where hard prior edges sit,
         # so its density estimate does not smooth across them
         ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
@@ -1240,7 +1298,9 @@ def plot_Fisher(
     if F2 is not None:
         F2 = F2 if isinstance(F2, (list, tuple)) else [F2]
         for Fi in F2:
-            Fi = 0.5 * (Fi + Fi.T)
+            Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix", positive=True)
+            if Fi.shape[0] != full_size:
+                raise ValueError("plot_Fisher Fisher dimension must match full mu")
             C = np.linalg.inv(Fi)
             # keep the rows and columns of idx (np.ix_ builds the index
             # mesh): the marginal covariance of the drawn parameters
@@ -1255,6 +1315,11 @@ def plot_Fisher(
                 for j, (lo, hi) in flat_priors.items()
             ]
             valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
+            if not np.any(valid):
+                raise ValueError(
+                    "plot_Fisher flat priors retained zero samples; widen the "
+                    "bounds or draw a covariance consistent with the priors",
+                )
             ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
             x = MCSamples(
                 samples=y[valid],
@@ -1286,10 +1351,10 @@ def plot_Fisher(
         [
             "cornflowerblue",
             "darkorange",
-            "seagreen",
-            "firebrick",
-            "purple",
-            "gold",
+            "mediumpurple",
+            "dimgray",
+            "darkcyan",
+            "black",
         ],
     )
     lsc = itertools.cycle([
@@ -2480,6 +2545,8 @@ def fisher_matrix(
       ValueError for inconsistent arrays, priors or matrix choices, and for
       simulations given with a precision (its estimator has its own bias).
     """
+    from scipy.linalg import solve_triangular
+
     jacobian = np.asarray(derivatives, dtype=np.float64)
     if (2 != jacobian.ndim or jacobian.shape[1] != len(names)
             or not np.all(np.isfinite(jacobian)) or len(set(names)) != len(names)):
@@ -2832,13 +2899,15 @@ def make_offset_predictor(
 def compare_information(
     derivatives,  # finite [nrow,nparameter] mean derivatives
     names,  # unique labels in derivative-column order
-    kind,  # [nrow] labels xip, xim or map3; both probe groups must occur
+    kind,  # [nrow] labels assigned to the two probe groups
     covariance=None,  # joint observable covariance
     precision=None,  # inverse covariance used for the information
     priors=None,  # optional Gaussian standard deviations by parameter name
     simulations=None,  # optional number of simulations behind the covariance
+    two_point_labels=("xip", "xim"),  # kind labels of the first probe group
+    three_point_labels=("map3",),  # kind labels of the added probe group
 ):
-    """Compare two-point and joint information with a common parameter basis.
+    """Compare a base probe group and its joint extension.
 
     Let D2 and D3 contain derivatives of xi and Map3. With C23 retained,
     the new three-point covariance is S=C33-C32 C22^-1 C23 and its new
@@ -2860,13 +2929,15 @@ def compare_information(
     Arguments:
       derivatives = finite [nrow,nparameter] mean derivatives.
       names       = unique labels in derivative-column order.
-      kind        = [nrow] labels xip, xim or map3; both probe groups must occur.
+      kind        = [nrow] labels assigned to the two probe groups.
       covariance, precision = exactly one positive definite full matrix. A supplied
           precision defines an effective covariance by inversion; its upper block is
           not the marginal two-point precision.
       priors      = optional Gaussian standard deviations by parameter name.
       simulations = optional number of simulations behind the covariance; None
                     leaves every matrix unscaled (default: None).
+      two_point_labels, three_point_labels = kind labels for the base and added
+                    groups. Defaults preserve the xi+/xi-/Map3 comparison.
     Returns:
       dictionary of likelihood, prior and posterior Fisher matrices, plus
       conditional derivatives/covariance (never scaled), original row
@@ -2875,18 +2946,27 @@ def compare_information(
       ValueError for inconsistent rows, invalid priors or nonpositive
       matrices, and for simulations given with a precision.
     """
+    from scipy.linalg import solve_triangular
+
     jacobian = np.asarray(derivatives, dtype=np.float64)
     kinds = np.asarray(kind)
+    first_labels = tuple(two_point_labels)
+    added_labels = tuple(three_point_labels)
+    if (not first_labels or not added_labels
+            or len(set(first_labels + added_labels)) != len(first_labels + added_labels)):
+        raise ValueError(
+            "probe labels are empty or overlap; supply distinct nonempty "
+            "two_point_labels and three_point_labels",
+        )
     if (1 != kinds.ndim or 2 != jacobian.ndim
             or kinds.size != jacobian.shape[0]
-            or np.any(~np.isin(kinds, (
-                "xip",
-                "xim",
-                "map3",
-            )))):
-        raise ValueError("Each derivative row needs its xip, xim or map3 label.")
-    second = np.flatnonzero("map3" != kinds)
-    third = np.flatnonzero("map3" == kinds)
+            or np.any(~np.isin(kinds, first_labels + added_labels))):
+        raise ValueError(
+            f"kind has shape {kinds.shape}; expected one of "
+            f"{first_labels + added_labels} per derivative row: fix the labels",
+        )
+    second = np.flatnonzero(np.isin(kinds, first_labels))
+    third = np.flatnonzero(np.isin(kinds, added_labels))
     if 0 == second.size or 0 == third.size:
         raise ValueError("Information comparison requires both xi and Map3 rows.")
     joint = fisher_matrix(
@@ -3224,6 +3304,13 @@ def stable_inverse(
       holds the dropped directions as columns, in the scaled basis (zero
       entries mark the parameters they leave alone).
     """
+    F = symmetric_matrix(F, name="Fisher matrix")
+    if (isinstance(rtol, (bool, np.bool_)) or not np.isscalar(rtol)
+            or not np.isfinite(rtol) or not 0.0 <= rtol < 1.0):
+        raise ValueError(
+            f"stable_inverse rtol is {rtol!r}; expected a finite number in "
+            "[0, 1): choose a relative eigenvalue cutoff",
+        )
     # scale to unit diagonal: s_i = 1/sqrt(F_ii); a parameter with F_ii = 0
     # keeps s_i = 1 (its row and column are zero, so it is a null direction)
     diagonal = np.diag(F)

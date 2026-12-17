@@ -9,33 +9,22 @@ data-vector delta-chi-squared test.
 import numpy as np
 from scipy.linalg import eigh
 
+from ..fisher import symmetric_matrix
+
 
 def _symmetric_matrix(matrix):
-    """Validate a finite square matrix before using its symmetric eigenproblem.
+    """Validate and symmetrize a covariance before its eigenproblem.
 
     Arguments:
         matrix: array-like [ndata,ndata] covariance.
 
     Returns:
-        The matrix as a float array. ValueError is raised for a non-square,
-        empty, nonfinite or asymmetric input.
+        An owned symmetric float matrix. ValueError is raised for a
+        non-square, empty, nonfinite or asymmetric input.
     """
-    values = np.asarray(a=matrix, dtype=float)
-    if 2 != values.ndim or values.shape[0] != values.shape[1]:
-        raise ValueError("covariance must be a square 2D array")
-    if 0 == len(values) or not np.all(np.isfinite(values)):
-        raise ValueError("covariance must be nonempty and finite")
-    # Symmetric eigensolvers read only one triangle, so an asymmetric input
-    # would be analysed as a different matrix. The 1e-12 tolerance, relative
-    # to the largest entry, admits assembly roundoff.
-    scale = np.max(np.abs(values))
-    difference = np.max(np.abs(values-values.T))
-    if difference > 1.e-12*scale:
-        raise ValueError(
-            f"covariance is not symmetric: max difference {difference:g}, "
-            f"matrix scale {scale:g}; check both matrix indices",
-        )
-    return values
+    # Each entry is checked against its own diagonal scale, so counts cannot
+    # mask an asymmetric shear block in a joint covariance.
+    return symmetric_matrix(matrix, name="Covariance")
 
 
 def covariance_modes(matrix):

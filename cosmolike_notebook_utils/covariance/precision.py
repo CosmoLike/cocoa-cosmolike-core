@@ -32,10 +32,20 @@ def whiten_covariance(
     Returns:
       dimensionless symmetric covariance in analytic-whitened coordinates.
     Raises:
-      ValueError when the shapes differ.
+      ValueError for different shapes, an asymmetric covariance, or an
+      invalid lower-triangular factor.
     """
-    if covariance.shape != factor.shape:
-        raise ValueError("Sample and analytic covariances have different sizes.")
+    covariance = symmetric_matrix(covariance, name="Whitened input covariance")
+    factor = np.asarray(factor, dtype=float)
+    if (2 != factor.ndim or factor.shape != covariance.shape
+            or not np.all(np.isfinite(factor))
+            or np.any(0.0 >= np.diag(factor))
+            or not np.allclose(factor, np.tril(factor), rtol=0.0, atol=0.0)):
+        raise ValueError(
+            f"factor has shape {factor.shape}; expected a finite lower "
+            f"triangular {covariance.shape} Cholesky factor with positive "
+            "diagonal: recompute it from the analytic covariance",
+        )
     left = solve_triangular(
         factor,
         covariance,
@@ -110,7 +120,7 @@ def precision_expansion(
     if (isinstance(independent_count, bool)
             or int(independent_count) != independent_count or 2 >= independent_count):
         raise ValueError("Wishart correction requires an integer independent count >2.")
-    if order not in (1, 2):
+    if isinstance(order, (bool, np.bool_)) or order not in (1, 2):
         raise ValueError("Precision expansion order must be 1 or 2.")
     factor = np.linalg.cholesky(model)
     normalized = whiten_covariance(covariance=measured, factor=factor)
@@ -126,6 +136,9 @@ def precision_expansion(
         quadratic -= nu * normalized * np.trace(normalized)
         quadratic /= nu**2 + nu - 2.0
         polynomial = 3.0 * identity - 3.0 * normalized + quadratic
+    # Roundoff in the matrix product can leave the triangles a few ulps apart.
+    # Use the same symmetric polynomial for the spectrum and the returned solve.
+    polynomial = 0.5 * (polynomial + polynomial.T)
     diagnostics = {
         "estimated_residual_spectral_radius": float(np.max(np.abs(eigenvalues - 1.0))),
         "minimum_polynomial_eigenvalue": float(np.linalg.eigvalsh(polynomial)[0]),
