@@ -124,7 +124,15 @@ description: >-
    it. Every code change gets a review pass, repeated until clean.
 8. Tests: no monkey patches; every test must be able to fail.
 9. No untraceable numbers: every number in a README, note or skill is printed by
-   code in the repository or held in a committed record.
+   code in the repository or held in a committed record. Where a project has
+   `tests/data_vector/update_readme_results.py`, write the result tables of
+   its `tests/data_vector/README.md` with that script's `--install`; the
+   README's update section names each table still copied from a record by
+   hand. Keep the values a run measures or selects out of the prose. Fable
+   writes the prose (rule 7); the script writes only the table rows. Before
+   committing regenerated tables, have a fresh agent check their numbers
+   against the records, the formatter code and the notation of the Cocoa
+   maintenance skill, Section 3.1.
 10. READMEs and skills describe the current state: no history, "superseded"
     notes or people's names. Avoid dates where possible: keep a date only when it
     is part of a name the reader needs (a data release, a publication, a file or

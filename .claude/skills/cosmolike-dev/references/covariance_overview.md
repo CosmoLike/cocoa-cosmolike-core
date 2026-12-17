@@ -380,7 +380,8 @@ conversion overhead with matched inputs and identical output checks.
 Current seven-project measurements and the matched interface comparison
 are in `covariance_cli_timing.md`.
 Published runtime tables and matched CLI/wrapper speedup factors live in
-Cocoa's main README; project guides link there. Routine timing checks do
+Cocoa's main README; project guides name it in words, never by a link into
+another repository (Cocoa maintenance skill, Section 3.0a). Routine timing checks do
 not automatically replace the published values. Put the CLI/exploration
 warning in the covariance guide, not at the top of the project README.
 Explain that notebook array-conversion overhead is separate from the

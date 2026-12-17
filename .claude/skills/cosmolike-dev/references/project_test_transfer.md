@@ -113,8 +113,12 @@ The suite is a thin project layer over four shared core modules:
    tolerance is 0.2 and is never tightened or loosened.
 6. **Readmes.** Write `tests/README.md` and the sector READMEs for the
    new survey: document what each test checks and the measured values
-   of THIS survey. Do not carry donor tables, figures or timings;
-   re-measure or omit. Numbers name their quantity in place.
+   of THIS survey. Write the data-vector result tables with a
+   `tests/data_vector/update_readme_results.py` for the new survey (the
+   donor's, with the new survey's figures and tables) from a run's
+   records; copy a value by hand only for a table no formatter writes yet.
+   Do not carry donor tables, figures or timings; re-measure or omit.
+   Numbers name their quantity in place.
 7. **Acceptance gates.** The full data-vector sector passes; the
    covariance sector passes if present; `grep -rni "lsst" tests/`
    (or the donor's name) returns nothing; no test was weakened,

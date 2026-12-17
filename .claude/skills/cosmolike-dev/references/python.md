@@ -193,6 +193,24 @@ declared Cocoa environment (the conda yml files of the Cocoa repository).
 Detect the unsupported version at the first shared boundary and stop with
 one clear error.
 
+Start child programs from Python with
+`shared_test_units.worker_process.run_worker` in `shared_test_units/` and
+in a project's `tests/` folder. It takes the keyword options of
+`subprocess.run`, blocks until the child ends and returns its
+`CompletedProcess`. Do not call `subprocess.run`, `Popen`, `call`,
+`check_call` or `check_output` there; only `check_output` of `git` is
+exempt. The reason: on Linux a child starts with the CPU mask of the
+thread that launches it. With `OMP_PROC_BIND=close`, Cocoa's Linux
+setting, OpenMP binds that thread to one core, so the child would run
+all its threads on that core. `run_worker` widens the launching thread
+to the CPU set recorded when `shared_test_units` was imported, starts
+the child, then restores the thread's binding. Import `shared_test_units`
+before CosmoLike, CAMB or EE2: on Linux the import fails otherwise.
+`test_no_direct_launch` (`shared_test_units/tests/test_worker_launches.py`)
+checks the `.py` files of `shared_test_units/` and of the projects a run
+selects, without lssty1xdesi. It matches text, so do not write
+`subprocess.run(` or `Popen(` even in a comment.
+
 
 ## 7. Text inside Python
 
