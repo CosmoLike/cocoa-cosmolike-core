@@ -24,7 +24,8 @@ the CosmoLike boost sets that count, as in the likelihood.
 
 The tables live on three redshift grids. The power spectra use the
 2D grid z_interp_2D (210 nodes at unit boost and refinement, with
-dz = 1/35 below z = 5). CAMB supplies 140 transfer redshifts.
+dz = 1/35 below z = 5). CAMB supplies the same 210 redshifts at every
+refinement of the internal power grid.
 The distances use the dense 1D grid z_interp_1D (dz about 0.003 below
 z = 5 at boost 1, rounded up to 1667 intervals). The growth table uses
 the same grid up to the last 2D node (z_growth). CosmoLike reads it
@@ -305,18 +306,19 @@ def get_camb_cosmology(
     )
     len_z_interp_2D = len(z_interp_2D)
 
-    # CAMB supplies 140 transfer redshifts with a break at z = 3.
-    # Sample its interpolator on the denser internal grid above.
+    # Request 210 CAMB redshifts with dz = 1/35 up to z = 5. This
+    # matches the internal grid at m = 1. Increasing m refines the
+    # internal grid without requesting extra redshifts from CAMB.
     z_interp_2D_camb = np.concatenate(
         (
             np.linspace(
                 0,
-                3.0,
-                105,
+                5.0,
+                175,
                 endpoint=False,
             ),
             np.linspace(
-                3.0,
+                5.0,
                 49.99,
                 35,
             ),

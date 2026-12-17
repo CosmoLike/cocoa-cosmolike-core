@@ -3371,15 +3371,15 @@ class TestSurveyProjections(unittest.TestCase):
                 )
 
     def test_redshift_refinement_rejects_three_join(self):
-        """Refuse the CAMB-shaped z=3 grid as an internal table grid."""
-        camb_grid = np.concatenate(
+        """Refuse a legacy grid whose spacing changes at z = 3."""
+        legacy_grid = np.concatenate(
             (
                 np.linspace(0.0, 3.0, 105, endpoint=False),
                 np.linspace(3.0, 49.99, 35),
             )
         )
         with self.assertRaisesRegex(ValueError, "join at z=5"):
-            _refine_redshift_grid(grid=camb_grid, factor=2)
+            _refine_redshift_grid(grid=legacy_grid, factor=2)
 
     def test_variants_and_restoration(self):
         """Check the trial list, the engine pairs and the full restoration.

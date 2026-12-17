@@ -1265,7 +1265,7 @@ def build_rf_xi_test(check_xm_bounds):
 # accuracyboost 1, 2 and 3: N_a = (256 - 1) m + 1 with m the boost rounded
 # up to a power of two; the FAST-PT output grid 1100 + 200 int(boost - 1);
 # the internal P(k, z) z nodes 175 m + 34 m + 1; the k nodes
-# int(1250 + 250 boost). CAMB keeps its separate 140-node z grid.
+# int(1250 + 250 boost). CAMB keeps the 210 redshifts of the base grid.
 BOOST_COUNTS = {
     1.0: {"n_a": 256, "fastpt": 1100, "pk_z": 210, "pk_k": 1500},
     2.0: {"n_a": 511, "fastpt": 1300, "pk_z": 419, "pk_k": 1750},
@@ -1379,8 +1379,8 @@ def build_grid_tests(
                 f"{len(like.log10k_interp_2D)}; counts must agree. Check set_pk_grids."
             )
         camb = np.concatenate((
-            np.linspace(0.0, 3.0, 105, endpoint=False),
-            np.linspace(3.0, 49.99, 35),
+            np.linspace(0.0, 5.0, 175, endpoint=False),
+            np.linspace(5.0, 49.99, 35),
         ))
         np.testing.assert_array_equal(like.z_interp_2D_camb, camb)
 
@@ -1390,6 +1390,9 @@ def build_grid_tests(
         # where the dense block (dz = 1/(35 m)) ends
         m = int(min(2**np.ceil(np.log2(max(1.0, boost))), 16)) * z_refinement
         join = 175 * m
+        # Every CAMB redshift remains an internal node. When m is not a
+        # power of two, the two step sizes can round slightly differently.
+        np.testing.assert_allclose(redshifts[::m], camb, rtol=1.e-14, atol=0.)
         if not (redshifts[0] == 0.0 and redshifts[join] == 5.0):
             raise ValueError(
                 f"z grid endpoints are {redshifts[0]} and {redshifts[join]}; "
@@ -1407,13 +1410,14 @@ def build_grid_tests(
 
     @pytest.mark.parametrize("boost, refinement, expected", [
         (1.0, 1, 210), (2.0, 1, 419), (3.0, 1, 837), (2.0, 2, 837),
+        (1.0, 3, 628),
     ])
     def test_python_pk_z_grid_transition(
         boost,  # overall accuracy multiplier
         refinement,  # grid multiplier
         expected,  # expected grid dimensions
     ):
-        """The internal z grid reaches 5 at its join while CAMB stays at 140 nodes.
+        """Both grids change spacing at z = 5. Only the internal grid refines.
 
         Arguments:
           boost      = accuracyboost.
