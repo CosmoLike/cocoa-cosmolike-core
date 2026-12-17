@@ -35,7 +35,7 @@ import unittest
 
 import numpy as np
 
-from shared_test_units.survey_projections import variants
+from shared_test_units.survey_projections import _refine_redshift_grid, variants
 from shared_test_units.survey_refinement import grid_scores
 
 
@@ -72,7 +72,12 @@ class FakeLike:
         self.pk_z_refinement = 1
         self.pk_k_refinement = 1
         self.include_HOD_GX = 0
-        self.z_interp_2D = np.array([0.0, 1.5, 3.0, 5.0, 7.0])
+        self.z_interp_2D = np.concatenate(
+            (
+                np.linspace(0.0, 5.0, 175, endpoint=False),
+                np.linspace(5.0, 49.99, 35),
+            )
+        )
         self.log10k_interp_2D = np.array([-2.0, -1.0, 0.0])
         self.len_z_interp_2D = len(self.z_interp_2D)
         self.len_log10k_interp_2D = len(self.log10k_interp_2D)
@@ -201,6 +206,36 @@ class FakeInterface:
 class TestSurveyProjections(unittest.TestCase):
     """Drive variants() on the fake survey and check labels and restoration."""
 
+    def test_redshift_refinement_nests_at_five(self):
+        """Preserve the internal z=5 join and every original table node."""
+        original = FakeLike().z_interp_2D
+        for factor in (2, 4, 8):
+            with self.subTest(factor=factor):
+                refined = _refine_redshift_grid(grid=original, factor=factor)
+                self.assertEqual(len(refined), 209 * factor + 1)
+                self.assertEqual(refined[175 * factor], 5.0)
+                self.assertEqual(refined[-1], 49.99)
+                np.testing.assert_array_equal(refined[::factor], original)
+                np.testing.assert_array_equal(
+                    refined[:175 * factor],
+                    np.linspace(0.0, 5.0, 175 * factor, endpoint=False),
+                )
+                np.testing.assert_array_equal(
+                    refined[175 * factor:],
+                    np.linspace(5.0, 49.99, 34 * factor + 1),
+                )
+
+    def test_redshift_refinement_rejects_three_join(self):
+        """Refuse the CAMB-shaped z=3 grid as an internal table grid."""
+        camb_grid = np.concatenate(
+            (
+                np.linspace(0.0, 3.0, 105, endpoint=False),
+                np.linspace(3.0, 49.99, 35),
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "join at z=5"):
+            _refine_redshift_grid(grid=camb_grid, factor=2)
+
     def test_variants_and_restoration(self):
         """Check the trial list, the engine pairs and the full restoration.
 
@@ -216,6 +251,7 @@ class TestSurveyProjections(unittest.TestCase):
         like = FakeLike()
         ci = FakeInterface(like)
         start = ci.read_vector().copy()
+        original_redshifts = like.z_interp_2D.copy()
         results = variants(like, ci, ci.read_vector, ("ss", "gg"))
         self.assertTrue(np.array_equal(results["ordinary"], start))
         self.assertIn("integration_accuracy_ss=2", results)
@@ -224,6 +260,8 @@ class TestSurveyProjections(unittest.TestCase):
         self.assertIn("pk_k_refinement=2", results)
         self.assertIn("grid:pk_z_refinement=4", results)
         self.assertIn("grid:pk_z_refinement=8", results)
+        self.assertEqual(results["grid:pk_z_refinement=4"][-2], 837.0)
+        self.assertEqual(results["grid:pk_z_refinement=8"][-2], 1673.0)
         self.assertIn("grid:integration_accuracy_ss=8", results)
         self.assertIn("grid:lensing_efficiency_refinement=8", results)
         self.assertTrue(any(key.startswith("gg:Limber;") for key in results))
@@ -231,6 +269,7 @@ class TestSurveyProjections(unittest.TestCase):
         self.assertTrue(any(key.startswith("gg:FKEM;") for key in results))
         self.assertTrue(any(key.startswith("gg:SVD;") for key in results))
         self.assertTrue(np.array_equal(ci.read_vector(), start))
+        np.testing.assert_array_equal(like.z_interp_2D, original_redshifts)
         self.assertEqual(like.refills, 12)
         precision = np.eye(start.size)
         scores = grid_scores(vectors=results, precision=precision)

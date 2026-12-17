@@ -23,7 +23,8 @@ sets its node count from the CAMB boost. With explicit_accuracy=True
 the CosmoLike boost sets that count, as in the likelihood.
 
 The tables live on three redshift grids. The power spectra use the
-2D grid z_interp_2D (140 nodes at boost 1, dz ~ 0.03 below z = 3).
+2D grid z_interp_2D (210 nodes at unit boost and refinement, with
+dz = 1/35 below z = 5). CAMB supplies 140 transfer redshifts.
 The distances use the dense 1D grid z_interp_1D (dz about 0.003 below
 z = 5 at boost 1, rounded up to 1667 intervals). The growth table uses
 the same grid up to the last 2D node (z_growth). CosmoLike reads it
@@ -277,27 +278,25 @@ def get_camb_cosmology(
     )
     len_z_interp_1D = len(z_interp_1D)
 
-    # z nodes of the 2D power-spectrum tables handed to cosmolike,
-    # which interpolates linearly in z between exactly these nodes.
-    # The dyadic factor m = 2^ceil(log2(boost)), capped at 16, with
-    # boost = CLAccuracyBoost*AccuracyBoost, refines each uniform
-    # block with the same endpoints, so a boost increase is a true
-    # refinement (the O(dz^2) interpolation residual falls like 1/m^2
-    # instead of re-phasing); same grid as
-    # likelihood/_cosmolike_prototype_base.py. The local multiplier refines
-    # this redshift grid without increasing the other interpolation tables.
+    # CosmoLike interpolates ln P linearly in z. Keep dz = 1/(35 m)
+    # through the galaxy kernels up to z = 5. The second block covers
+    # the high-redshift tail up to 49.99, inside the emulator range.
+    #
+    # Each doubling of m retains every old node. The dyadic boost
+    # (capped at 16) and pk_z_refinement multiply the interval counts
+    # in both blocks, giving 175 m + 34 m + 1 nodes in total.
     m = int(min(2**np.ceil(np.log2(max(1.0, CLAccuracyBoost*AccuracyBoost))), 16))
     m = m*int(pk_z_refinement)
     z_interp_2D = np.concatenate(
         (
             np.linspace(
                 0,
-                3.0,
-                105*m,
+                5.0,
+                175*m,
                 endpoint=False,
             ),
             np.linspace(
-                3.0,
+                5.0,
                 49.99,
                 34*m + 1,
             ),
@@ -306,10 +305,8 @@ def get_camb_cosmology(
     )
     len_z_interp_2D = len(z_interp_2D)
 
-    # CAMB caps requested transfer redshifts at 256, so the request
-    # grid handed to set_matter_power stays at the boost-independent
-    # 140-node (m = 1) grid; the denser nodes above only re-evaluate
-    # the smooth z-spline CAMB builds from these transfer redshifts.
+    # CAMB supplies 140 transfer redshifts with a break at z = 3.
+    # Sample its interpolator on the denser internal grid above.
     z_interp_2D_camb = np.concatenate(
         (
             np.linspace(

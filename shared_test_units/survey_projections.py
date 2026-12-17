@@ -44,11 +44,11 @@ def grid_levels(control, count):
 
 
 def _refine_redshift_grid(grid, factor=2):
-    """Multiply each interval in the two-segment CAMB P(k,z) sample grid.
+    """Multiply each interval in the two-segment internal P(k,z) table grid.
 
-    The likelihood uses a uniform low-z segment with its upper endpoint
-    excluded, followed by an inclusive segment. Refining both segments
-    preserves every original node and the interpolation endpoints.
+    The internal table uses a uniform [0, 5) segment with its upper endpoint
+    excluded, followed by an inclusive [5, 49.99] segment. Refining both
+    segments preserves every original node and the interpolation endpoints.
 
     Arguments:
       grid   = the initialized one-dimensional redshift array, from 0 to
@@ -65,14 +65,17 @@ def _refine_redshift_grid(grid, factor=2):
     """
     if int(factor) != factor or factor < 1:
         raise ValueError("P(k,z) redshift refinement must be a positive integer")
-    low_count = int(np.count_nonzero(grid < 3.0))
+    low_count = int(np.count_nonzero(grid < 5.0))
     if low_count < 2 or low_count + 2 > len(grid):
         raise ValueError("P(k,z) redshift grid must contain both survey segments")
-    if not np.isclose(grid[low_count], 3.0):
-        raise ValueError("P(k,z) redshift grid must join at z=3")
-    low = np.linspace(grid[0], 3.0, factor * low_count, endpoint=False)
+    if 5.0 != grid[low_count]:
+        raise ValueError(
+            f"P(k,z) redshift grid joins at {grid[low_count]}, but must "
+            "join at z=5; pass the internal z_interp_2D table grid"
+        )
+    low = np.linspace(grid[0], 5.0, factor * low_count, endpoint=False)
     high_intervals = len(grid) - low_count - 1
-    high = np.linspace(3.0, grid[-1], factor * high_intervals + 1)
+    high = np.linspace(5.0, grid[-1], factor * high_intervals + 1)
     return np.concatenate((low, high))
 
 

@@ -38,8 +38,7 @@ def test_explicit_accuracy_receipt_comes_from_camb_results():
     assert all(isinstance(value, np.ndarray) for value in arrays[:8])
     assert isinstance(arrays[8], float)
     assert isinstance(arrays[9], np.ndarray)
-    # The distance and growth grids stay dense across the source bins.
-    # Only the power grid changes spacing at z = 3.
+    # Both internal grids stay dense through z = 5.
     power_z = arrays[1]
     growth_z = arrays[5]
     distance_z = arrays[6]
@@ -49,8 +48,13 @@ def test_explicit_accuracy_receipt_comes_from_camb_results():
     assert np.max(np.diff(distance_z[:1668])) <= 0.003
     assert distance_z[1668] - distance_z[1667] > 0.003
     np.testing.assert_array_equal(growth_z, distance_z[distance_z <= power_z[-1]])
-    assert 3.0 == power_z[105]
-    assert 140 == power_z.size
+    assert 210 == power_z.size
+    assert 5.0 == power_z[175]
+    assert 49.99 == power_z[-1]
+    np.testing.assert_allclose(np.diff(power_z[:176]), 1.0 / 35.0)
+    np.testing.assert_allclose(np.diff(power_z[175:]), (49.99 - 5.0) / 34)
+    for index in (2, 3, 9):
+        assert arrays[0].size * power_z.size == arrays[index].size
     assert set(receipt) == {
         'AccuracyBoost',
         'k_per_logint',
