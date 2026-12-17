@@ -4266,6 +4266,7 @@ each row names one file and one thing it does.
 | `test_projection_quadrature.py` | Raise one probe's radial integration multiplier at a time; check that only that probe's prediction changes and that resetting the multiplier restores the vector. |
 | `test_accuracy.py` | Compare the default numerical settings with the reference at focused and broad points; score each difference with $`\Delta\chi^2`$ and check the accepted range of `integration_accuracy`. |
 | `cost_diagnostic_table.py` | Print the table of the postprocessing search from its saved record. |
+| `plot_nmodels_accuracy.py` | Redraw the N-random-models accuracy figure from the saved points and scores. |
 | `test_w0wa_accuracy.py` | Score the full MCMC settings against the reference at the focused and broad w0wa points for shear and 3×2pt. |
 | `score_w0wa_broad_baseline.py` | Score the ΛCDM MCMC settings on the same broad w0wa points and compare them with the selected w0wa settings. |
 | `score_w0wa_table1_post.py` | Score the w0waCDM postprocessing setting of the guide's summary table as one setting at the w0wa points, against the stored finer reference. |
