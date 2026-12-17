@@ -82,14 +82,45 @@ bin labels printed inside the panels and in the legend count from
 Pure matplotlib and numpy: nothing here touches CAMB or the compiled
 cosmolike interface. Figure styling (fonts, usetex, rcParams) stays
 in the notebooks; these functions only build the figures.
+
+Reading guide: the eight public ``plot_*`` functions describe their
+array layouts and select the requested richness bins. The three
+``_lensing_panels``, ``_cc_panels`` and ``_cg_panels`` helpers arrange
+four-axis arrays as curves and panels. ``_plot_cluster_panels`` draws
+the shared layout; ``plot_N_cluster`` draws counts separately. The
+galaxy module supplies shared curve colors and glued-axis labels.
 """
 
 import numpy as np
 import matplotlib
 from matplotlib import pyplot as plt
 
-from .plot_datavectors import (_align_log_ticklabels, _glued_supylabel,
+from .plot_datavectors import (_align_log_ticklabels, _entry_colors, _glued_supylabel,
                                _hide_glued_edge_ticklabels)
+
+
+def _check_unsliced_shapes(
+    entries,  # all forecast curves before selecting the requested bins
+    reference=None,  # optional common denominator
+    data=None,  # optional measurements with their errors
+):
+    """Check source arrays before a richness or bin selection slices them."""
+    if not entries:
+        print("Bad Input (curves: no arrays supplied; provide at least one)")
+        return False
+    shape = np.shape(entries[0])
+    if 4 != len(shape) or any(np.shape(entry) != shape for entry in entries):
+        print(f"Bad Input (curves: expected matching 4D arrays of shape {shape})")
+        return False
+    if reference is not None and np.shape(reference) != shape:
+        print(f"Bad Input (reference: shape {np.shape(reference)}; expected {shape})")
+        return False
+    if data is not None:
+        if (3 != len(data) or np.shape(data[1]) != shape
+                or (data[2] is not None and np.shape(data[2]) != shape)):
+            print(f"Bad Input (data: values and errors must match shape {shape})")
+            return False
+    return True
 
 # one line style per richness curve of a panel, cycled when a panel
 # holds more curves than styles
@@ -123,44 +154,6 @@ def _select_bins(
     if 0 == len(sel) or 0 > min(sel) or max(sel) >= nbins:
         return None
     return sel
-
-
-def _entry_colors(
-    nentry,  # number of list entries (curves of the sweep)
-    param,  # the parameter values, one per entry, or None
-    cmap,  # colormap name
-    bar = None,  # the colorbar _sweep_colorbar returned
-):
-    """One color per list entry.
-
-    With param the color is read at the entry's own position on the
-    colorbar axis, so line and bar colors agree exactly (a sweep of
-    five values would otherwise sit visibly off the bar); without it
-    the entries are spread evenly over the colormap. In a figure
-    with a colorbar the colors are read from the bar itself:
-    matplotlib widens the range of a bar whose param values are all
-    equal (a list of one entry), and only the bar holds the range it
-    ended up with.
-
-    Arguments:
-      nentry = number of list entries (curves of the sweep).
-      param  = the parameter values, one per entry, or None; a list of
-               another length is treated as None.
-      cmap   = colormap name.
-      bar    = the colorbar _sweep_colorbar returned, or None for a figure
-               without one.
-
-    Returns:
-      list of RGBA tuples, one per entry.
-    """
-    cm = plt.get_cmap(cmap)
-    if param is None or len(param) != nentry:
-        return [cm(x/nentry) for x in range(nentry)]
-    if not (bar is None):
-        # to_rgba applies the bar's own normalization and colormap
-        return [bar.mappable.to_rgba(p) for p in param]
-    norm = matplotlib.colors.Normalize(np.min(param), np.max(param))
-    return [cm(norm(p)) for p in param]
 
 
 def _sweep_colorbar(
@@ -368,15 +361,15 @@ def _plot_cluster_panels(
         if any(not np.array_equal(x, X_ref) for x in X):
             print("inconsistent theta / ell bins")
             return 0
-    if not (param is None or colorbar is None) and len(param) != nentry:
+    if param is not None and len(param) != nentry:
         print("Bad Input (number of param values)")
         return 0
     if not (legend is None) and len(legend) != nentry:
         print("Bad Input (number of legend labels)")
         return 0
     if not (data is None):
-        if (np.shape(data[1])[1:] != Y[0].shape[1:]
-                or np.shape(data[1])[0] != len(data[0])):
+        if (3 != len(data) or np.shape(data[1]) != (len(data[0]),) + Y[0].shape[1:]
+                or (data[2] is not None and np.shape(data[2]) != np.shape(data[1]))):
             print("Bad Input (data shape)")
             return 0
         if not (Y_ref is None) and not np.array_equal(data[0], X_ref):
@@ -660,12 +653,6 @@ def _plot_cluster_panels(
     if not (rescale is None):
         # the minus sign otherwise staggers the stacked y numbers
         _align_log_ticklabels(axes[:,0])
-        _glued_supylabel(
-            fig,
-            axes[:,0],
-            ylabelglued,
-            yaxislabelsize,
-        )
 
     if glued:
         # glued panels put a neighbor's edge tick number on the same
@@ -720,6 +707,9 @@ def _plot_cluster_panels(
                 xlim[1],
                 axis = "x",
             )
+
+    if rescale is not None:
+        _glued_supylabel(fig, axes[:,0], ylabelglued, yaxislabelsize)
 
     # the legend keys what the line properties mean, not the plotted
     # lines: Line2D([], []) is a line with no data points, it never
@@ -879,6 +869,9 @@ def plot_N_cluster(
       the 1D array of panels, one per cluster z bin.
     """
 
+    if not N:
+        print("Bad Input (N: no count arrays supplied; provide at least one)")
+        return 0
     N = [np.asarray(n) for n in N]
     nrichness, ncluster = N[0].shape
     nentry = len(N)
@@ -896,14 +889,20 @@ def plot_N_cluster(
     if not (richness_edges is None) and len(richness_edges) != nrichness + 1:
         print("Bad Input (number of richness edges)")
         return 0
-    if not (param is None or colorbar is None) and len(param) != nentry:
+    if param is not None and len(param) != nentry:
         print("Bad Input (number of param values)")
         return 0
     if not (legend is None) and len(legend) != nentry:
         print("Bad Input (number of legend labels)")
         return 0
-    if not (data is None) and np.shape(data[0]) != N[0].shape:
-        print("Bad Input (data shape)")
+    if (data is not None and
+            (len(data) != 2 or np.shape(data[0]) != N[0].shape or
+             (data[1] is not None and np.shape(data[1]) != N[0].shape))):
+        print(f"Bad Input (data: values and errors must match {N[0].shape})")
+        return 0
+
+    if N_ref is None and not any(np.any(0 < n) for n in N):
+        print("Bad Input (N: no positive counts; supply a positive count for log scale)")
         return 0
 
     # the step edges and the points' x positions: the richness edges
@@ -953,7 +952,8 @@ def plot_N_cluster(
         linewidth = [1.5]
 
     if N_ref is None:
-        yrange = [ylim[0]*min(np.min(n) for n in N), ylim[1]*max(np.max(n) for n in N)]
+        positive = np.concatenate([n[0 < n] for n in N])
+        yrange = [ylim[0]*np.min(positive), ylim[1]*np.max(positive)]
     else:
         # with a reference every curve is value/reference - 1, so ylim
         # (multipliers around 1) is drawn as the band ylim - 1 around 0
@@ -1009,7 +1009,10 @@ def plot_N_cluster(
         )
 
         for e, n in enumerate(N):
-            tmp = n[:,i] if N_ref is None else n[:,i]/N_ref[:,i] - 1
+            tmp = n[:,i] if N_ref is None else np.divide(
+                n[:,i], N_ref[:,i], out=np.full(nrichness, np.nan),
+                where=N_ref[:,i] != 0,
+            ) - 1
             if marker is None:
                 # stairs draws one horizontal step per bin between
                 # consecutive edges; baseline=None leaves out the
@@ -1038,8 +1041,12 @@ def plot_N_cluster(
             d = np.asarray(data[0])[:,i]
             err = None if data[1] is None else np.asarray(data[1])[:,i]
             if not (N_ref is None):
-                d = d/N_ref[:,i] - 1
-                err = None if err is None else err/np.abs(N_ref[:,i])
+                d = np.divide(d, N_ref[:,i], out=np.full(nrichness, np.nan),
+                              where=N_ref[:,i] != 0) - 1
+                err = None if err is None else np.divide(
+                    err, np.abs(N_ref[:,i]), out=np.full(nrichness, np.nan),
+                    where=N_ref[:,i] != 0,
+                )
             keep = np.isfinite(d)
             ax.errorbar(
                 center[keep],
@@ -1070,11 +1077,12 @@ def plot_N_cluster(
                 ),
             ),
         )
-        # FuncFormatter calls the one-line function (lambda) for each
-        # tick with its value v and index pos; "%g" % v writes v as a
-        # plain number such as 200
+        # The formatter writes plain numbers such as 200.
+        def count_tick(value, position):
+            return "%g" % value
+
         axes[0].yaxis.set_major_formatter(
-            matplotlib.ticker.FuncFormatter(lambda v, pos: "%g" % v),
+            matplotlib.ticker.FuncFormatter(count_tick),
         )
         axes[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
 
@@ -1191,6 +1199,14 @@ def _lensing_panels(
       0 on malformed input caught here (a printed message names the
       problem), otherwise what _plot_cluster_panels returns.
     """
+
+    if not theta_y:
+        print("Bad Input (curves: no arrays supplied; provide at least one)")
+        return 0
+    reference = None if y_ref is None else y_ref[1]
+    if not _check_unsliced_shapes([pair[1] for pair in theta_y], reference, data):
+        return 0
+
     (theta, y) = theta_y[0]
     (
         ntheta,
@@ -1200,9 +1216,7 @@ def _lensing_panels(
     ) = np.shape(y)
 
     if ntheta != len(theta):
-        print("Bad Input (theta)")
-        print(theta)
-        print(ntheta, len(theta))
+        print(f"Bad Input (theta: {len(theta)} values for {ntheta} samples; match grids)")
         return 0
     sel = _select_bins(nrichness, richness)
     if sel is None:
@@ -1665,6 +1679,10 @@ def _cc_panels(
       0 on malformed input caught here (a printed message names the
       problem), otherwise what _plot_cluster_panels returns.
     """
+
+    if not _check_unsliced_shapes(y, y_ref, data):
+        return 0
+
     (
         nx,
         nrichness,
@@ -1836,11 +1854,14 @@ def plot_wcc_tomo(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per cluster z bin.
     """
+    if not theta_wcc:
+        print("Bad Input (theta_wcc: supply at least one curve)")
+        return 0
+
     (theta, wcc) = theta_wcc[0]
     if np.shape(wcc)[0] != len(theta):
-        print("Bad Input (theta)")
-        print(theta)
-        print(np.shape(wcc)[0], len(theta))
+        ngrid = np.shape(wcc)[0]
+        print(f"Bad Input (theta: {len(theta)} values for {ngrid} samples)")
         return 0
     if thetashow is None:
         thetashow = [np.min(theta), np.max(theta)]
@@ -1959,6 +1980,10 @@ def _cg_panels(
       0 on malformed input caught here (a printed message names the
       problem), otherwise what _plot_cluster_panels returns.
     """
+
+    if not _check_unsliced_shapes(y, y_ref, data):
+        return 0
+
     (
         nx,
         nrichness,
@@ -2140,11 +2165,14 @@ def plot_wcg_tomo(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per (cluster z, lens) pair.
     """
+    if not theta_wcg:
+        print("Bad Input (theta_wcg: supply at least one curve)")
+        return 0
+
     (theta, wcg) = theta_wcg[0]
     if np.shape(wcg)[0] != len(theta):
-        print("Bad Input (theta)")
-        print(theta)
-        print(np.shape(wcg)[0], len(theta))
+        ngrid = np.shape(wcg)[0]
+        print(f"Bad Input (theta: {len(theta)} values for {ngrid} samples)")
         return 0
     if thetashow is None:
         thetashow = [np.min(theta), np.max(theta)]
@@ -2306,6 +2334,10 @@ def plot_C_cs_tomo_limber(
       the 2D array of panels, [source bin, cluster z bin], or 1D
       (one per cluster z bin) with a single source bin.
     """
+
+    if not _check_unsliced_shapes(C_cs, C_cs_ref):
+        return 0
+
     (
         nell,
         nrichness,
@@ -2487,6 +2519,10 @@ def plot_C_cc_tomo_limber(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per cluster z bin.
     """
+    if not C_cc:
+        print("Bad Input (C_cc: supply at least one curve)")
+        return 0
+
     if np.shape(C_cc[0])[0] != len(ell):
         print("Bad Input (number of ell)")
         return 0
@@ -2651,6 +2687,10 @@ def plot_C_cg_tomo_limber(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per (cluster z, lens) pair.
     """
+    if not C_cg:
+        print("Bad Input (C_cg: supply at least one curve)")
+        return 0
+
     if np.shape(C_cg[0])[0] != len(ell):
         print("Bad Input (number of ell)")
         return 0

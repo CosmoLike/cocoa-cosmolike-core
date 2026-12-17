@@ -2249,7 +2249,14 @@ def test_linked_chains_cannot_include_the_project_or_its_inputs(tmp_path):
 def test_study_paths_keep_separate_runs_and_allow_scratch(tmp_path):
     """A study keeps its measurements even when pytest clears temporary files."""
     from cosmolike_notebook_utils.caches import checked_chains_path
-    from shared_test_units.redshift_checks import default_nz_study_output, new_nz_study_output
+    from shared_test_units.redshift_checks import (
+        default_nz_study_output,
+        new_nz_study_output,
+    )
+    from cosmolike_notebook_utils.plot_nz_reconstruction import (
+        default_redraw_output,
+        _redraw_path,
+    )
 
     project = tmp_path / "projects/survey"
     inputs = project / "tests/studies/results"
@@ -2269,6 +2276,43 @@ def test_study_paths_keep_separate_runs_and_allow_scratch(tmp_path):
     for path in (chains / "covariance/forecast.npz", project / "tests/plot.png"):
         with pytest.raises(ValueError, match="chains"):
             checked_chains_path(project=project, output=path)
+
+    for source in (inputs, project / "tests", project / "data"):
+        assert default_redraw_output(source) == (
+            scratch / "nz_reconstruction_redraw/reconstructions.png"
+        )
+    assert default_redraw_output(first) == first / "reconstructions.png"
+    with pytest.raises(ValueError, match="chains"):
+        _redraw_path(directory=inputs, output=chains / "covariance/oops.png")
+    with pytest.raises(ValueError, match="chains"):
+        checked_chains_path(project=project, output=None)
+    bad = tmp_path / "projects/file"
+    bad.mkdir()
+    (bad / "chains").touch()
+    with pytest.raises(ValueError, match="is a file"):
+        default_nz_study_output(project_path=bad)
+
+
+def test_notebook_cache_rejects_irreversible_keys_and_objects(tmp_path):
+    """A failed new cache must leave a previous numerical result readable."""
+    from cosmolike_notebook_utils import caches
+
+    settings = {"model": {"data_files": {"mask": "1234"}}}
+    request = dict(name="example", settings=settings, folder=tmp_path)
+    good = {"ops": {"bias": np.array([1., 2.])}}
+    caches.write_fisher_cache(result=good, **request)
+    for bad in (
+        {"ops/bias": 3},
+        {"__record__": 0},
+        {"nested": {"bias": np.array([None], dtype=object)}},
+    ):
+        with pytest.raises(ValueError):
+            caches.write_fisher_cache(result=bad, overwrite=True, **request)
+    with pytest.raises(FileExistsError):
+        caches.write_fisher_cache(result=good, **request)
+    read = caches.read_fisher_cache(**request)
+    np.testing.assert_array_equal(read["ops"]["bias"], good["ops"]["bias"])
+    assert not list(tmp_path.glob("*.partial"))
 
 
 def test_readme_redraw_preserves_existing_figure_outside_chains(tmp_path):

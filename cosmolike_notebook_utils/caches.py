@@ -43,26 +43,55 @@ import datetime
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 import numpy as np
 
 
-def checked_chains_path(project, output):
+def checked_chains_path(
+    project,  # project directory containing chains/
+    output,  # requested file or subdirectory, relative to the working directory
+):
     """Resolve a default output below the project's chains directory.
 
     A project may link chains to scratch storage. Reject links back into
     project inputs and paths that escape the output directory. Return the
     resolved Path so mkdir never creates intermediate folders before '..'.
+
+    Arguments:
+      project = survey project root.
+      output  = requested file or folder below chains/.
+    Returns:
+      Absolute Path after following links, including a link to scratch storage.
+    Raises:
+      ValueError for a missing name, a file in place of chains/ or an escape.
     """
     project = Path(project).resolve()
-    chains = (project / "chains").resolve()
+    try:
+        chains = (project / "chains").resolve()
+        path = Path(output).resolve()
+    except (TypeError, ValueError, OSError, RuntimeError) as error:
+        raise ValueError(
+            f"Cannot resolve {output!r} for {project}. "
+            "Choose a valid path below chains/ and check the links."
+        ) from error
+    if chains.exists() and not chains.is_dir():
+        raise ValueError(
+            f"{chains} is a file. Provide a directory or a link to a scratch "
+            "directory for chains/."
+        )
     if (project.is_relative_to(chains)
             or chains != project / "chains" and chains.is_relative_to(project)):
-        raise ValueError(f"Unsafe chains directory for {project}: {chains}")
-    path = Path(output).resolve()
+        raise ValueError(
+            f"Unsafe chains directory for {project}: {chains}. "
+            "Use the project's chains/ or link it to external scratch storage."
+        )
     if chains not in path.parents:
-        raise ValueError(f"Output {output} must be below the project's chains/ directory ({chains})")
+        raise ValueError(
+            f"Output {output} must be below the project's chains/ directory "
+            f"({chains}). Choose a path there."
+        )
     return path
 
 
@@ -146,9 +175,10 @@ def _cache_path(
             "underscores, without a folder or the .npz suffix",
         )
 
-    if folder is None:
-        raise ValueError("the cache folder is required "
-                         "(the project's chains/ folder)")
+    if folder is None or "" == folder:
+        raise ValueError(
+            f"Invalid cache folder {folder!r}. Supply the project's chains/ folder."
+        )
 
     return os.path.join(folder, name + ".npz")
 
@@ -388,6 +418,31 @@ def _differences(
     return out
 
 
+def _check_result_keys(result):
+    """Check that joining nested result keys with '/' is reversible.
+
+    Arguments: result = nested dictionaries of arrays and JSON values.
+    Returns: None.
+    Raises: ValueError for ambiguous names or arrays that require pickle.
+    """
+    if not isinstance(result, dict):
+        raise ValueError("A cache result must be a dictionary of named entries.")
+    for key, value in result.items():
+        if (not isinstance(key, str) or not key or "/" in key
+                or key in ("__record__", "__values__", "file", "allow_pickle")):
+            raise ValueError(
+                f"Invalid cache result key {key!r}. Use a nonempty name without "
+                "'/' or a reserved archive name."
+            )
+        if isinstance(value, dict):
+            _check_result_keys(value)
+        elif isinstance(value, np.ndarray) and value.dtype.hasobject:
+            raise ValueError(
+                f"Cache entry {key!r} contains Python objects. "
+                "Convert it to a numeric or text array for pickle-free storage."
+            )
+
+
 def write_fisher_cache(
     result,  # nested dicts of numpy arrays, numbers, text and lists
     name,  # the cache name, e.g. 'model_derivatives_dz0p05_final'
@@ -410,6 +465,7 @@ def write_fisher_cache(
 
     Raises:
       FileExistsError when the file exists and overwrite is False.
+      ValueError for ambiguous keys or arrays that require pickle.
     """
     path = _cache_path(folder, name)
 
@@ -423,6 +479,7 @@ def write_fisher_cache(
     # The two JSON texts are stored as np.array(text), a zero-dimensional
     # array holding one string; read_fisher_cache gets the string back with
     # .item().
+    _check_result_keys(result)
     arrays = {}
     values = {}
     flat = _flatten(
@@ -449,11 +506,23 @@ def write_fisher_cache(
 
     # Write to a temporary name first, then rename: an interrupted write
     # leaves no truncated cache under the real name.
-    partial = path + ".partial"
-    with open(partial, "wb") as stream:
-        # Given a file object, savez_compressed does not append ".npz".
-        np.savez_compressed(stream, **arrays)
-    os.replace(partial, path)
+    # Concurrent jobs need distinct temporary files. A hard link publishes
+    # the completed file only if no other job has claimed the name.
+    with tempfile.NamedTemporaryFile(
+        dir=folder,
+        suffix=".partial",
+        delete=False,
+    ) as stream:
+        partial = Path(stream.name)
+        try:
+            np.savez_compressed(stream, **arrays)
+            stream.close()
+            if overwrite:
+                os.replace(partial, path)
+            else:
+                os.link(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
 
     print(f"wrote {path}", flush=True)
     return path
@@ -499,7 +568,8 @@ def read_fisher_cache(
                    equal the stored one.
       comparable = None, or a function(settings) returning the settings without the
                    entries that may differ (file paths, for example). The entries it
-                   drops are ignored on both sides.
+                   drops are ignored on both sides. Data-file checksums
+                   always have to match, even for a different file path.
       tier       = None, or the tier that every "tier" entry of the stored settings
                    must have (entries set to None pass). A stored record with no tier
                    entry set is refused.

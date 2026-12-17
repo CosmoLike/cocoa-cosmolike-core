@@ -130,7 +130,15 @@ def task_owners(
 
     Returns:
       list of int: the rank of every job.
+    Raises:
+      ValueError for a nonpositive or noninteger job or rank count.
     """
+    for label, count in (("jobs", n_tasks), ("ranks", n_ranks)):
+        if (isinstance(count, bool) or not isinstance(count, (int, np.integer))
+                or 1 > count):
+            raise ValueError(
+                f"Invalid number of {label}: {count!r}. Supply a positive integer."
+            )
     owners = []
     for k in range(n_tasks):
         owners.append(k % n_ranks)
@@ -171,8 +179,8 @@ def run_owned_jobs(
     who runs what. Each rank evaluates its jobs in list order; only rank 0
     prints the time of each of its own jobs (the progress lines), so the
     output does not grow with the rank count. comm.gather then sends every
-    rank's {job: result} dict to rank 0, which merges them. With one rank (plain python, or mpirun -n 1)
-    this is the serial run in list order.
+    rank's {job: result} dict to rank 0, which merges them. With one rank
+    (plain python or mpirun -n 1) this is the serial run in list order.
 
     Arguments:
       comm     = the MPI communicator (MPI.COMM_WORLD).
@@ -186,28 +194,35 @@ def run_owned_jobs(
       (None, None) on every other rank.
 
     Raises:
-      RuntimeError on rank 0 when a job has no result after the gather.
+      ValueError for repeated jobs, RuntimeError for missing results.
     """
     rank = comm.Get_rank()
     owners = task_owners(n_tasks=len(jobs), n_ranks=comm.Get_size())
-    evaluation_start = time.time()
+    # Results are keyed by the complete job. Check all ranks' assignments
+    # before the first evaluation so a repeated key cannot erase a result.
+    if len(set(jobs)) != len(jobs):
+        raise ValueError(
+            "Duplicate MPI jobs would overwrite results. "
+            "Give each repeated evaluation a distinct job key."
+        )
+    evaluation_start = time.perf_counter()
 
     # mine maps each job of this rank to its result
     mine = {}
     for k in range(len(jobs)):
         if owners[k] == rank:
-            job_start = time.time()
+            job_start = time.perf_counter()
             mine[jobs[k]] = evaluate(jobs[k])
             if 0 == rank:
                 print(
                     f"{k + 1}/{len(jobs)} {jobs[k]}: "
-                    f"{time.time() - job_start:.1f} s",
+                    f"{time.perf_counter() - job_start:.1f} s",
                     flush=True,
                 )
 
     timing = {
         "jobs": len(mine),
-        "seconds": time.time() - evaluation_start,
+        "seconds": time.perf_counter() - evaluation_start,
         "peak_rss_mb": peak_rss_mb(),
     }
 

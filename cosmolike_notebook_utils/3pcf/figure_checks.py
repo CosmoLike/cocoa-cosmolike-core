@@ -3,10 +3,18 @@
 The check uses the final display coordinates, after Matplotlib has placed
 axes and legends. It includes the connecting segments and marker radius,
 so a label between two sampled points cannot hide their connecting line.
+Line collections from error bars and filled axis patches are checked too;
+other collection types are refused because their drawing transforms differ.
 This helper changes no plotting defaults and imports no compiled library.
+
+Read check_figure_labels for the figure-level walk. _touches_box handles
+individual Line2D paths after a text rectangle has been enlarged for the
+line width and marker size.
 """
 
 import numpy as np
+from matplotlib.collections import LineCollection
+from matplotlib.path import Path
 from matplotlib.transforms import Bbox
 
 
@@ -70,17 +78,20 @@ def check_figure_labels(figure):
     Returns:
       nothing after drawing and checking the final layout. Hidden artists
       are ignored. Axis tick labels are not annotations and are not moved.
-      Supports ordinary connected or marker-only lines, rectangular clipping,
-      and markers at every point; unsupported custom clipping/subsets fail.
+      Supports ordinary connected or marker-only lines, error-bar line
+      collections, filled patches, rectangular line clipping, and markers
+      at every point. Other collection types fail rather than go unchecked.
     Raises:
-      ValueError naming a label that intersects a data/reference line or
-      a legend that extends beyond the figure. The caller can move the
-      annotation, change its layout, or increase the available figure size.
+      ValueError naming a label that intersects a line, error bar, or filled
+      patch, or a legend that extends beyond the figure. The caller can move
+      the annotation, change its layout, or increase the available figure size.
     """
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
     labels = list(figure.texts) + list(figure.legends)
     lines = []
+    filled_paths = []
+    segment_paths = []
     for axis in figure.axes:
         if not axis.get_visible():
             continue
@@ -96,6 +107,24 @@ def check_figure_labels(figure):
         for line in axis.lines:
             if line.get_visible() and 0.0 != line.get_alpha():
                 lines.append(line)
+        for collection in axis.collections:
+            if not collection.get_visible() or 0.0 == collection.get_alpha():
+                continue
+            if not isinstance(collection, LineCollection):
+                raise ValueError(
+                    "This label check supports error-bar line collections only."
+                )
+            # Error bars live in a LineCollection, outside axis.lines.
+            for segment in collection.get_segments():
+                if 2 <= len(segment):
+                    segment_paths.append(
+                        Path(collection.get_transform().transform(segment)),
+                    )
+        for patch in axis.patches:
+            if patch.get_visible() and 0.0 != patch.get_alpha():
+                filled_paths.append(
+                    patch.get_path().transformed(patch.get_transform()),
+                )
     for label in labels:
         if not label.get_visible():
             continue
@@ -122,6 +151,14 @@ def check_figure_labels(figure):
             ):
                 name = label.get_text() if hasattr(label, "get_text") else "legend"
                 raise ValueError(f"Move {name}: its label touches a plotted line.")
+        for path in segment_paths:
+            if path.intersects_bbox(box.padded(2.0), filled=False):
+                name = label.get_text() if hasattr(label, "get_text") else "legend"
+                raise ValueError(f"Move {name}: its label touches an error bar.")
+        for path in filled_paths:
+            if path.intersects_bbox(box.padded(2.0), filled=True):
+                name = label.get_text() if hasattr(label, "get_text") else "legend"
+                raise ValueError(f"Move {name}: its label touches a filled patch.")
     for legend in figure.legends:
         box = legend.get_window_extent(renderer=renderer)
         if (box.x0 < figure.bbox.x0 or box.x1 > figure.bbox.x1

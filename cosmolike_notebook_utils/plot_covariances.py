@@ -20,6 +20,11 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 
+# Distinct colors and line patterns identify covariance terms without red
+# and green appearing together.
+_CURVE_COLORS = ("#0072B2", "#E69F00", "#CC79A7", "#56B4E9", "black")
+
+
 def _matrix(
     values,  # square array-like matrix; signed entries are kept
     name,  # label used in the error messages
@@ -222,6 +227,7 @@ def plot_trispectrum_terms(
             wave,
             term,
             label=name,
+            color=_CURVE_COLORS[index % len(_CURVE_COLORS)],
             linewidth=1.8,
             linestyle=styles[index % len(styles)],
         )
@@ -279,8 +285,8 @@ def plot_correlation(
 
     Each matrix uses its own diagonal: R_ij=C_ij/sqrt(C_ii C_jj).
     The image puts index 0 at the bottom left (origin="lower"), so the
-    calculation's triangle appears above the drawn diagonal and the
-    reference's below it; the title's Lower/Upper name matrix triangles.
+    calculation's row>column triangle appears visually above-left of
+    the diagonal and the reference's below-right.
     Negative correlations are physical and remain visible. Values outside
     [-1,1] expand the scale instead of being clipped; such values violate
     the covariance Cauchy--Schwarz bound. Neither matrix is altered to
@@ -324,7 +330,7 @@ def plot_correlation(
     _decorate(axis=axis, blocks=blocks)
     title = labels[0]
     if covariance_ref is not None:
-        title = f"Lower: {labels[0]}   |   Upper: {labels[1]}"
+        title = f"Upper left: {labels[0]}   |   Lower right: {labels[1]}"
     axis.set_title(label=title)
     figure.colorbar(
         mappable=artist,
@@ -473,6 +479,7 @@ def plot_covariance_components(
             bins=edges,
             histtype="step",
             linewidth=1.5,
+            color=_CURVE_COLORS[index % len(_CURVE_COLORS)],
             label=name,
         )
     label = r"$C^{\rm component}_{ij}/\sqrt{C^{\rm total}_{ii}C^{\rm total}_{jj}}$"
@@ -597,6 +604,7 @@ def plot_covariance_diagonal(
                 theta,
                 diagonal[index],
                 label=name,
+                color=_CURVE_COLORS[curve % len(_CURVE_COLORS)],
                 linestyle=styles[curve % len(styles)],
                 linewidth=1.6,
             )

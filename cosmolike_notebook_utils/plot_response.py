@@ -166,7 +166,7 @@ def plot_response_function(
     or an angular bin theta) and sets the color; the diagonal
     tomographic bin (i, i) sets the dash pattern. The same figure
     serves the local response r(k) (axis label d ln DV / d ln k;
-    normalize=True divides each curve by its own maximum) and the
+    normalize=True divides each nonzero curve by its largest magnitude) and the
     cumulative response RF(k_max) (normalize=False plots the array
     as given); the module docstring defines both quantities, which
     the caller computes.
@@ -186,13 +186,12 @@ def plot_response_function(
                     the 8 patterns repeat beyond 8 bins.
 
       ylabel      = y-axis label (LaTeX string).
-      normalize   = divide each curve by its own maximum: a display-only
+      normalize   = divide each curve by its largest absolute value: a display-only
                     shape comparison. Peak normalization removes the
                     amplitude differences between bins and slices (the drawn
                     heights no longer compare physical contributions), takes
                     no absolute value, integrates nothing, and assumes each
-                    curve's maximum is positive (a curve with a nonpositive
-                    maximum is flipped or blown up by the division). It is
+                    curve's sign is preserved. An all-zero curve stays zero. It is
                     not a unit-area or probability normalization.
       xtickformat = "2g" for two-significant-digit x tick labels (0.01, 0.1,
                     1, 10), or "scalar" for matplotlib's plain number
@@ -209,18 +208,39 @@ def plot_response_function(
       figsize     = figure size in inches (width, height).
       fontsize    = one size for every text element; the family knobs below
                     override it one by one.
-      show        = a true value calls plt.show() at the end; 0 or None
-                    leaves the figure open as the current pyplot figure.
+      show        = a true value calls plt.show() at the end; None
+                    returns the figure and axis.
       yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
       xaxisticklabelsize, legendfontsize = the same size names every plotter
           of plot_datavectors takes; None falls back to fontsize
           (default: None).
 
     Returns:
-      None in every case: the function opens a new pyplot figure
-      (plt.figure), and with show 0 or None plt.gcf() returns it for
-      saving or further annotation.
+      (fig, ax) when show is None; otherwise None after drawing.
     """
+    k = np.asarray(k, dtype=float)
+    resp = np.asarray(resp, dtype=float)
+    if (1 != k.ndim or 0 == len(k) or not np.all(np.isfinite(k))
+            or np.any(0 >= k) or np.any(0 >= np.diff(k))):
+        print("Bad Input (k: use positive, finite, increasing wavenumbers)")
+        return 0
+    if (resp.ndim not in (3, 4) or resp.shape[0] != len(k)
+            or 0 in resp.shape or not np.all(np.isfinite(resp))
+            or (4 == resp.ndim and resp.shape[2] != resp.shape[3])):
+        print(f"Bad Input (resp: shape {resp.shape}; match k and bin axes)")
+        return 0
+    if (0 == len(labels) or 1 > ntomo or xtickformat not in ("2g", "scalar")
+            or (idx is not None and len(idx) != len(labels))):
+        print("Bad Input (labels, ntomo, idx or xtickformat: check plot options)")
+        return 0
+    selections = list(range(len(labels))) if idx is None else list(idx)
+    if any(not isinstance(sel, (int, np.integer)) or 0 > sel
+           or sel >= resp.shape[1] for sel in selections):
+        print(f"Bad Input (idx: slices must lie in 0..{resp.shape[1]-1})")
+        return 0
+    if ncolors is not None and ncolors < len(labels):
+        print(f"Bad Input (ncolors: {ncolors}; need at least {len(labels)})")
+        return 0
     # the family size knobs override the shared fontsize one by
     # one; a None keeps the shared value, so fontsize alone still
     # sizes everything at once
@@ -243,26 +263,24 @@ def plot_response_function(
         1,
         ncolors,
     ))
-    resp = np.asarray(resp)
     # never plot more bins than the array holds: the default ntomo is a
     # ceiling, and each project's bin count comes from the array itself
     ntomo = min(ntomo, resp.shape[2])
-    plt.figure(figsize=figsize)
+    fig, ax = plt.subplots(figsize=figsize)
     for i in range(0, ntomo):
         ls = _LINESTYLES[i % len(_LINESTYLES)]
         for j in range(0, len(labels)):
             c = colors[j]
-            if idx is None:
-                sel = j
-            else:
-                sel = idx[j]
+            sel = selections[j]
             # 4D: tomographic-pair probes, diagonal (i, i);
             # 3D: single-bin-index probes, bin i directly
             y = resp[:, sel, i, i] if 4 == resp.ndim else resp[:, sel, i]
             if normalize:
                 # display shape normalization only (peak 1): see the
                 # normalize argument for what this does not preserve
-                y = y / np.max(y)
+                peak = np.max(np.abs(y))
+                if peak > 0:
+                    y = y / peak
             # width in points: 0.9 for a black line, growing with the
             # color's brightness and the dash factor up to
             # 0.9 + 1.2*1*2 = 3.3 for the brightest short-dash line
@@ -287,11 +305,10 @@ def plot_response_function(
                     linewidth=lw,
                 )
     plt.xlabel("k [h/Mpc]", fontsize=xaxislabelsize)
-    ax = plt.gca()
     ax.set_xscale("log")
     if "scalar" == xtickformat:
         ax.xaxis.set_major_formatter(mticker.ScalarFormatter())
-    else:
+    elif "2g" == xtickformat:
         # FuncFormatter calls the lambda with (tick value, tick
         # position); the format spec .2g prints the value with at
         # most two significant digits, and the position is unused
@@ -310,6 +327,8 @@ def plot_response_function(
     )
     plt.xlim(k[0], k[-1])
     plt.ylabel(ylabel, fontsize=yaxislabelsize)
-    plt.legend(fontsize=legendfontsize)
+    plt.legend(fontsize=legendfontsize, frameon=False)
     if show:
         plt.show()
+    if show is None:
+        return fig, ax

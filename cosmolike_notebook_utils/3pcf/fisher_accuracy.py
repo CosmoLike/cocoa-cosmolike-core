@@ -5,6 +5,12 @@ assumes independent errors; a partial-column replacement uses actual selected
 derivatives; a full check recalculates every derivative. These are different
 tests and remain separately labeled. Functions never set rcParams, save files,
 load a compiled interface, or choose a numerical acceptance threshold.
+
+Read plot_noise_contributions for baseline noise shares, then
+plot_accuracy_screen and plot_full_checks for partial and complete
+derivative comparisons. plot_xi_preflight shows the independent shear
+input check. _range sets signed linear limits, _ratio_panel draws the
+shared ratio convention, and _finish places the legend outside the data.
 """
 
 import numpy as np
@@ -24,6 +30,19 @@ def _finish(
     Disjoint display-coordinate rectangles are a stronger check than sampling
     the plotted lines: no curve inside an axis can intersect this legend.
     Labels below categorical axes have their own reserved bottom margin.
+
+    Arguments:
+      fig            = Matplotlib figure containing the panels.
+      axes           = axes array whose data and titles stay clear of the legend.
+      handles        = artists shown in the shared legend.
+      labels         = text labels paired with those artists.
+      legendfontsize = legend text size in points.
+      show           = display toggle; None returns the figure and axes.
+    Returns:
+      (fig, axes) when show is None; otherwise None after display.
+    Raises:
+      ValueError after closing a figure whose legend overlaps data, a title,
+      or the figure boundary.
     """
     if handles:
         legend = fig.legend(
@@ -38,10 +57,16 @@ def _finish(
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         bounds = legend.get_window_extent(renderer=renderer)
+        if (bounds.x0 < fig.bbox.x0 or bounds.x1 > fig.bbox.x1
+                or bounds.y0 < fig.bbox.y0 or bounds.y1 > fig.bbox.y1):
+            plt.close(fig)
+            raise ValueError("The outside legend leaves the figure; enlarge figsize.")
         for axis in np.asarray(axes, dtype=object).flat:
-            if bounds.overlaps(axis.get_window_extent(renderer=renderer)):
+            if bounds.overlaps(axis.get_tightbbox(renderer=renderer)):
                 plt.close(fig)
-                raise ValueError("The outside legend overlaps the axes; enlarge figsize.")
+                raise ValueError(
+                    "The outside legend overlaps an axis or title; enlarge figsize."
+                )
     if show is not None:
         plt.show()
         return None

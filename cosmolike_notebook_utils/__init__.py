@@ -34,20 +34,15 @@ and `ddv` parameters of the Fisher helpers). Shared groups:
                      Fourier band powers, theta_min in real space)
                      against k_max at z = 0, one curve per bin, from
                      the cuts the compiled interface computed.
-  fisher             finite-difference and derivkit derivatives of a
-                     data-vector function passed as an argument, the
-                     five-point stencil the project drivers share
-                     (FIVE_POINT_OFFSETS, FIVE_POINT_WEIGHTS,
-                     five_point), Fisher-matrix assembly and algebra
-                     (fisher_bias, combine, marginalized_sigma, and
-                     stable_inverse, the pseudo-inverse of a Fisher
-                     matrix that may be singular),
-                     figures of merit, the FoM-noise estimate
-                     (get_stencil_noise, get_fom_noise_weights,
-                     predict_fom_noise: the numerical noise of a
-                     derivative column and the change of a figure of
-                     merit it predicts), and Fisher contour plots via
-                     getdist.
+  fisher             get_ddv and get_ddv_dkit differentiate the mean.
+                     get_Fisher and get_Fisher2 assemble information,
+                     add_gaussian_priors adds prior precision, and
+                     get_FoM measures a constraint. get_stencil_noise,
+                     get_fom_noise_weights and predict_fom_noise estimate
+                     sensitivity to numerical errors. plot_Fisher,
+                     plot_Fisher_amplitude_cut and plot_Fisher_prior_walls
+                     show contours. Import the fisher module for helpers
+                     such as five_point and stable_inverse.
 
 The two covariance modules are not imported by this file, so
 `import cosmolike_notebook_utils as cnu` does not bind them; the
@@ -62,6 +57,11 @@ covariance notebooks import them as submodules:
   plot_covariances   correlation triangles, component maps/histograms,
                      standard deviations per angular or multipole bin,
                      and halo trispectrum terms, from supplied arrays.
+  plot_nz_reconstruction
+                     compare a redshift histogram with the saved curves
+                     reconstructed by the compiled distribution reader.
+  plot_thread_scaling
+                     compare wall time and speedup across thread counts.
 
 caches and mpi_batching are also imported as submodules, usually by a
 project's notebook wrappers, which re-export their functions:

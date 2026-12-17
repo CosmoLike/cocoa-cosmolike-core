@@ -324,6 +324,9 @@ def plot_scale_cuts(
             " one row per bin and one column per k_max",
         )
         return 0
+    if 0 == cut.shape[0]:
+        print("Bad Input (cut): no bin rows; supply at least one bin")
+        return 0
     if not np.all(np.isfinite(cut)):
         print("Bad Input (cut): every entry must be finite")
         return 0
@@ -339,7 +342,8 @@ def plot_scale_cuts(
         print("Bad Input (cut): a log y axis needs at least one entry > 0")
         return 0
     if not (ylim is None):
-        if 2 != len(ylim) or not (ylim[0] < ylim[1]) or (ylog and 0 >= ylim[0]):
+        if (2 != len(ylim) or not np.all(np.isfinite(ylim))
+                or not (ylim[0] < ylim[1]) or (ylog and 0 >= ylim[0])):
             print(
                 "Bad Input (ylim): need (low, high) with low < high"
                 " (and low > 0 on a log axis)",
@@ -347,9 +351,15 @@ def plot_scale_cuts(
             return 0
     if not (yref is None):
         yref = [float(value) for value in yref]
-        if ylog and any(0 >= value for value in yref):
-            print("Bad Input (yref): reference values must be > 0 on a log axis")
+        if any(not np.isfinite(value) or (ylog and value <= 0) for value in yref):
+            print("Bad Input (yref): values must be finite and positive on log axes")
             return 0
+    if linewidth is not None and 0 == len(linewidth):
+        print("Bad Input (linewidth): empty list; supply widths or None")
+        return 0
+    if marker is not None and 0 == len(marker):
+        print("Bad Input (marker): empty list; supply markers or None")
+        return 0
     legendloc_known = ((legendloc is None) or ("above" == legendloc)
                        or (legendloc in _LEGEND_CORNERS))
     if not legendloc_known:

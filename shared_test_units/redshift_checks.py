@@ -30,16 +30,27 @@ from .survey_reporting import load as load_survey_settings
 
 
 def default_nz_study_output(project_path):
-    """Place n(z) study records below the project's checked chains folder."""
+    """Choose the common output directory for the n(z) study stages.
+
+    Arguments: project_path = survey project folder.
+    Returns: resolved Path to the study folder below chains/.
+    Raises: ValueError for a path that escapes chains/.
+    """
     from cosmolike_notebook_utils.caches import checked_chains_path
 
     return checked_chains_path(
-        project=project_path, output=Path(project_path) / "chains/nz_reconstruction",
+        project=project_path,
+        output=Path(project_path) / "chains/nz_reconstruction",
     )
 
 
 def new_nz_study_output(project_path):
-    """Create a unique persistent output folder for one pytest study run."""
+    """Create a unique persistent output folder for one pytest study run.
+
+    Arguments: project_path = survey project folder.
+    Returns: absolute Path to the new pytest directory.
+    Raises: ValueError for a path outside chains/, OSError on creation failure.
+    """
     output = default_nz_study_output(project_path)
     output.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix="pytest-", dir=output))
@@ -1056,7 +1067,12 @@ def audit_and_plot(harness, native, project, output):
                                 output_file=output / "reconstructions.png")
 
 
-def main(harness, native, project, example="example2"):
+def main(
+    harness,  # project test module in tests/
+    native,  # compiled interface
+    project,  # survey label in the audit
+    example="example2",  # baseline evaluate case
+):
     """Parse the explicitly requested study; ordinary pytest never calls this."""
     # Comparison and plotting read the saved default and refined calculations.
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1066,10 +1082,16 @@ def main(harness, native, project, example="example2"):
     parser.add_argument("--boost", type=float, default=5.0)
     parser.add_argument("--integration-accuracy", type=int, default=7)
     args = parser.parse_args()
-    output = args.output
-    if output is None:
-        project_path = Path(harness.__file__).resolve().parents[1]
-        output = default_nz_study_output(project_path)
+    from cosmolike_notebook_utils.caches import checked_chains_path
+
+    project_path = Path(harness.__file__).resolve().parents[1]
+    try:
+        if args.output is None:
+            output = default_nz_study_output(project_path)
+        else:
+            output = checked_chains_path(project=project_path, output=args.output)
+    except ValueError as error:
+        parser.error(str(error))
     parts = ("defaults", "refined") if args.part == "all" else (args.part,)
     for part in parts:
         if part in ("defaults", "refined"):

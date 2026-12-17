@@ -10,7 +10,8 @@
 6. [Apply the selected settings to the yamls](#apply_settings)
 7. [The frozen snapshot](#frozen)
 8. [The Fisher references](#fisher)
-9. [Writes into tests/ without an option](#default_writes)
+9. [Regenerate the 3PCF plot examples](#plot_examples)
+10. [Writes into tests/ without an option](#default_writes)
 
 # Before every command <a name="setup"></a>
 
@@ -336,6 +337,24 @@ and des_y3, `fisher_region.py compute --kind e5 --install` makes and
 installs it; elsewhere copy its contour files into
 `tests/fisher_reference/` by hand. The saved joint comparison points and
 their provenance records stay as they are.
+
+# Regenerate the 3PCF plot examples <a name="plot_examples"></a>
+
+Run from the activated `Cocoa/` directory. The default destination is
+`projects/des_3pcf/chains/3pcf_plot_examples/`. Inspect the rendered
+panels before updating the tracked examples. The explicit destination
+below replaces the PNGs and the list of input sources and file hashes in
+`manifest.json`.
+
+```bash
+plots=external_modules/code/cosmolike_core/cosmolike_notebook_utils/3pcf
+python -B "$plots/tests/render_examples.py" --project-dir projects/des_3pcf
+python -B "$plots/tests/render_examples.py" --project-dir projects/des_3pcf \
+  --output-dir "$plots/examples"
+```
+
+Verify the list against the rendered files and inspect every image.
+Commit the generated images and their manifest together.
 
 # Writes into tests/ without an option <a name="default_writes"></a>
 

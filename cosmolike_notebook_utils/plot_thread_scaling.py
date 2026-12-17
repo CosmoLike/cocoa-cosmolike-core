@@ -1,7 +1,7 @@
 """Display supplied thread-scaling measurements without performing any timing.
 
 Each workload evaluates the same ten parameter points at one, four and
-eight OpenMP threads, following a separate warmup. The legacy record field
+eight OpenMP threads, following a separate warmup. The record field
 ``repetition`` identifies the parameter point; it does not mean repeated
 evaluation of an identical fiducial model.
 The baseline is that workload's median one-thread time. Dividing it by each
@@ -115,29 +115,30 @@ def _timing_arrays(records):
 def plot_thread_scaling(
     records,  # thirty dictionaries per workload
     *,
-    title=None,  # optional provenance label, such as "Controlled test arrays"
+    title=None,  # optional label for the supplied measurements
     figsize=(15, 6.5),  # width and height in inches; STIX style is set by the caller
+    show=None,  # None returns the figure and axes; 1 displays them
 ):
-    """Plot complete OpenMP timing series, including separate NLA/TATT workloads.
+    """Plot complete OpenMP timing series for the named workloads.
 
     Arguments:
         records = thirty dictionaries per workload, for one, two or four named
                   workloads. Each has workload (string), threads (integer 1,4,8),
-                  repetition (parameter-point index0..9), seconds (positive
+                  repetition (parameter-point index 0 through 9), seconds (positive
                   finite). The ten parameter points must match across thread
                   counts; records contain no warmup measurements. The caller
                   retains the point coordinates and their sampling definition.
-                  Distinct labels identify LSST Y1 and 3pcf, each with NLA or
-                  TATT; one- and two-workload inputs also allow partial
-                  comparison figures.
-        title   = optional provenance label, such as "Controlled test arrays".
+                  Distinct labels identify the workloads being compared.
+        title   = optional label for the supplied measurements.
         figsize = width and height in inches; STIX style is set by the caller.
+        show    = None returns (figure, axes); 1 displays the figure.
     Returns:
-        figure, axes = Matplotlib figure and two axes, elapsed time then speedup.
+        With show=None, the figure and axes for elapsed time and speedup.
+        With show=1, None after displaying the figure.
     Raises:
         ValueError for incomplete, duplicated or invalid records, before drawing.
     Side effects:
-        Creates one figure. Does not time, save, display or alter any input.
+        Creates one figure. Measurements and saving belong to the caller.
 
     For each workload, T1 is median(seconds at one thread). Raw speedup
     points are T1/seconds[n,repetition]; their summary is T1/median(Tn),
@@ -158,7 +159,7 @@ def plot_thread_scaling(
     if title is not None and not isinstance(title, str):
         raise ValueError("title must be a string or None")
     ordered = np.sort(seconds, axis=2)
-    # Exactly ten observations give the midpoint of entries4 and5. This
+    # Exactly ten observations give the midpoint of entries 4 and 5. This
     # form avoids overflowing their sum while retaining very small times.
     medians = ordered[:, :, 4] + 0.5 * (ordered[:, :, 5] - ordered[:, :, 4])
     baseline = medians[:, 0]
@@ -196,8 +197,8 @@ def plot_thread_scaling(
     )
     colors = (
         "#17629c",
-        "#b34b00",
-        "#08756c",
+        "#E69F00",
+        "#CC79A7",
         "#813c8b",
     )
     markers = (
@@ -245,7 +246,7 @@ def plot_thread_scaling(
                 centers,
                 summary,
                 yerr=ranges,
-                marker="D",
+                marker=markers[workload],
                 markersize=6,
                 color=colors[workload],
                 linestyle=line_styles[workload],
@@ -278,19 +279,15 @@ def plot_thread_scaling(
         axis.set_ylabel(labels[index], fontsize=23)
         axis.tick_params(axis="both", labelsize=19)
     figure.supxlabel("OpenMP threads (BLAS threads = 1)", fontsize=23)
-    explanation = (
-        "Dots: 10 parameter points; diamonds: median summaries\n"
-        "Bars: min–max across parameters + machine variation (not CI or repeatability)"
-    )
-    if title:
-        explanation = title + "\n" + explanation
     figure.legend(
         handles=handles,
         loc="outside upper center",
         ncol=3,
         frameon=False,
         fontsize=18,
-        title=explanation,
-        title_fontsize=17,
+        title=title,
     )
+    if show is not None:
+        figure.show(warn=False)
+        return None
     return figure, axes

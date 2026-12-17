@@ -262,7 +262,7 @@ def test_invalid_ia_operator_placement_stops_before_drawing(capsys):
         values=np.zeros((4, 8, 2)),
         show=None,
     )
-    assert result == 0
+    assert 0 == result
     assert "Bad Input (IA operator placement)" in capsys.readouterr().out
     assert plt.get_fignums() == before
 
@@ -278,7 +278,7 @@ def test_ia_operator_overflow_stops_before_drawing(capsys):
         values=moments,
         show=None,
     )
-    assert result == 0
+    assert 0 == result
     assert "normalized terms must be finite" in capsys.readouterr().out
     assert plt.get_fignums() == before
 
@@ -295,7 +295,7 @@ def test_ia_operator_placement_display_default():
     )
     assert result is None
     created = set(plt.get_fignums()) - before
-    assert len(created) == 1
+    assert 1 == len(created)
     plt.close(next(iter(created)))
 
 
@@ -373,3 +373,95 @@ def test_panel_titles_do_not_cover_comparison_curves():
     assert not axes[0, 0].texts
     np.testing.assert_array_equal(axes[0, 0].lines[0].get_ydata(), [0.0, 100.0])
     plt.close(figure)
+
+
+def test_gamma_title_position_and_invalid_position(capsys):
+    """A title position works and invalid positions leave no open figure."""
+    sides = np.array([1.0, 2.0])
+    values = np.ones((1, 4, 2, 2), dtype=complex)
+    options = {
+        "gamma": (sides, sides, values),
+        "triplets": np.array([[0, 0, 0]]),
+        "opening_angle_deg": 60,
+        "projection": "centroid",
+        "show": None,
+    }
+    figure, axes = plots.plot_Gamma(bintextpos=None, **options)
+    assert "(1,1,1)" == axes[0, 0].get_title()
+    plt.close(figure)
+    before = plt.get_fignums()
+    assert 0 == plots.plot_Gamma(bintextpos=(1.5, 0.5), **options)
+    assert "bintextpos" in capsys.readouterr().out
+    assert before == plt.get_fignums()
+
+
+def test_excluded_panel_does_not_set_shared_residual_range():
+    """A masked extreme cannot squash the visible shared residual band."""
+    radius = np.array([1.0, 2.0, 3.0])
+    values = np.array([[2.0, 2.0, 2.0], [1.e9, 1.e9, 1.e9]])
+    baseline = np.array([[1.0, 1.0, 1.0], [0.0, 0.0, 0.0]])
+    figure, axes = plots.plot_Map3(
+        map3=[(radius, values)],
+        map3_ref=(radius, baseline),
+        residual="scaled",
+        excluded=np.array([False, True]),
+        triplets=np.array([[0, 0, 0], [0, 0, 1]]),
+        ncols=2,
+        show=None,
+    )
+    assert axes[0, 0].get_ylim()[1] < 200
+    assert not axes[0, 1].lines
+    plt.close(figure)
+
+
+@pytest.mark.parametrize("bad_option", ["bintextpos", "legendloc"])
+def test_invalid_panel_layout_closes_figure(bad_option, capsys):
+    """A bad panel label or legend location leaves no notebook figure open."""
+    radius = np.array([1.0, 2.0])
+    arguments = {
+        "map3": [(radius, np.array([[1.0, 2.0]]))],
+        "triplets": np.array([[0, 0, 0]]),
+        "legend": ["sample"],
+        "show": None,
+    }
+    if "bintextpos" == bad_option:
+        arguments[bad_option] = (2.0, 0.5)
+    else:
+        arguments[bad_option] = "no such legend location"
+    before = plt.get_fignums()
+    assert 0 == plots.plot_Map3(**arguments)
+    assert "Bad Input (Map3)" in capsys.readouterr().out
+    assert before == plt.get_fignums()
+
+
+def test_multidecade_ia_radius_labels_decades_only():
+    """A broad radius bank does not label every logarithmic minor tick."""
+    radius = np.geomspace(0.3, 300.0, 16)
+    values = np.zeros((5, 8, radius.size))
+    values[0, 0] = 1.0
+    figure, axes = plots.plot_ia_operator_placement(
+        radius=radius,
+        values=values,
+        show=None,
+    )
+    figure.canvas.draw()
+    for axis in axes:
+        assert not any(label.get_text() for label in axis.get_xminorticklabels())
+    plt.close(figure)
+
+
+def test_label_check_sees_error_bars_and_filled_patches():
+    """Labels must clear collections and fills as well as ordinary lines."""
+    for kind in ("error bar", "filled patch"):
+        figure, axis = plt.subplots()
+        axis.set_xlim(0, 1)
+        axis.set_ylim(0, 1)
+        if "error bar" == kind:
+            axis.errorbar([0.5], [0.3], yerr=[0.4], fmt="none")
+            axis.text(0.5, 0.6, "label")
+        else:
+            axis.axhspan(0.4, 0.6)
+            axis.text(0.5, 0.5, "label")
+        with pytest.raises(ValueError, match=kind):
+            plots.check_figure_labels(figure=figure)
+        plt.close(figure)

@@ -14,7 +14,16 @@ chains/; for other inputs it goes beside the records. Each project's
 tests/studies/README.md describes the measurements and computation command.
 """
 from pathlib import Path
+import argparse
 import json
+import sys
+
+# A direct call with python -I omits the script directory from sys.path.
+# Resolve the package relative to this script, also on an isolated worker.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cosmolike_notebook_utils.caches import checked_chains_path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -66,6 +75,11 @@ def plot_nz_four_reconstructions(
     # changes the supplied histogram most; it does not select whichever
     # Akima curve makes the largest contrast. An exact tie keeps the first
     # distribution in the audit's source/lens order.
+    if not originals:
+        raise ValueError(
+            f"{report_path} has no original distributions. "
+            "Run the histogram audit before drawing the reconstruction."
+        )
     selected = originals[0]
     for row in originals[1:]:
         if row["bin_redistribution_pct"] > selected["bin_redistribution_pct"]:
@@ -89,188 +103,239 @@ def plot_nz_four_reconstructions(
         "7 points + Akima",
     )
     colours = (
-        "#c45124",
-        "#078b72",
-        "#3567b5",
-        "#a23d99",
+        "#0072B2",
+        "#E69F00",
+        "#CC79A7",
+        "black",
     )
+    line_styles = ("-", "--", "-.", ":")
+    markers = ("o", "s", "D", "^")
+    widths_pt = (2.4, 1.8, 1.3, 1.0)
+    hatches = ("", "//", "xx", "..")
+
     fig, axes = plt.subplots(
         nrows=1,
         ncols=2,
         figsize=(14.2, 5.1),
     )
-    with np.load(file=arrays_file) as arrays:
-        edges = arrays[sample + "_original_edges"]
-        # 2. Locate the sharpest input transition within that distribution.
-        # Cell probability divided by cell width is the histogram density,
-        # so this comparison also has the right units for irregular cells.
-        # diff(heights)[j] compares cells j and j+1; their shared edge has
-        # index j+1. The added one therefore locates the edge, not a centre.
-        # argmax keeps the first edge if two absolute jumps are equal.
-        probabilities = arrays[sample + "_original_target"][tomo]
-        widths = np.diff(edges)
-        heights = probabilities / widths
-        jumps = np.diff(heights)
-        absolute_jumps = np.abs(jumps)
-        cell = int(np.argmax(absolute_jumps)) + 1
+    try:
+        with np.load(file=arrays_file, allow_pickle=False) as arrays:
+            edges = arrays[sample + "_original_edges"]
+            # 2. Locate the sharpest input transition within that distribution.
+            # Cell probability divided by cell width is the histogram density,
+            # so this comparison also has the right units for irregular cells.
+            # diff(heights)[j] compares cells j and j+1; their shared edge has
+            # index j+1. The added one therefore locates the edge, not a centre.
+            # argmax keeps the first edge if two absolute jumps are equal.
+            probabilities = arrays[sample + "_original_target"][tomo]
+            widths = np.diff(edges)
+            heights = probabilities / widths
+            jumps = np.diff(heights)
+            absolute_jumps = np.abs(jumps)
+            cell = int(np.argmax(absolute_jumps)) + 1
 
-        # 3. Keep enough neighbouring cells to see both plateaus and the
-        # smoothing of their transitions: two before the chosen edge and
-        # three after it. At an input boundary the window is shortened,
-        # never extended beyond the supplied histogram. A last-centre
-        # cutoff can therefore appear inside this window, rather than at
-        # its right boundary. The project README gives a concrete example.
-        left = max(0, cell - 2)
-        right = min(heights.size, cell + 3)
-        axes[0].stairs(
-            values=heights,
-            edges=edges,
-            fill=True,
-            color="0.6",
-            alpha=.22,
-            label="Input histogram",
+            # 3. Keep enough neighbouring cells to see both plateaus and the
+            # smoothing of their transitions: two before the chosen edge and
+            # three after it. At an input boundary the window is shortened,
+            # never extended beyond the supplied histogram. A last-centre
+            # cutoff can therefore appear inside this window, rather than at
+            # its right boundary. The project README gives a concrete example.
+            left = max(0, cell - 2)
+            right = min(heights.size, cell + 3)
+            axes[0].stairs(
+                values=heights,
+                edges=edges,
+                fill=True,
+                color="0.6",
+                alpha=.22,
+                label="Input histogram",
+            )
+            axes[0].stairs(
+                values=heights,
+                edges=edges,
+                color="0.45",
+                linewidth=.8,
+            )
+            # The audit sampled every C reader densely on this same window
+            # in redshift_checks._sample_histogram_edge. Draw those values
+            # directly; another Python spline would alter the measured curves.
+            plotted_values = [heights[left:right]]
+            for curve_index in range(len(arms)):
+                arm = arms[curve_index]
+                label = labels[curve_index]
+                colour = colours[curve_index]
+                prefix = sample + "_" + arm
+                z = arrays[prefix + "_zoom_z"]
+                density = arrays[prefix + "_zoom_density"]
+                # Matplotlib's plot requires x then y as positional arguments.
+                axes[0].plot(
+                    z,
+                    density,
+                    color=colour,
+                    linewidth=widths_pt[curve_index],
+                    linestyle=line_styles[curve_index],
+                    marker=markers[curve_index],
+                    markersize=4,
+                    markevery=(curve_index * 4, max(16, len(z) // 7)),
+                    label=label,
+                )
+                plotted_values.append(density)
+            # Include the histogram and all four curves when setting the
+            # vertical range, with a small margin. Negative ringing and endpoint
+            # drops remain visible rather than being clipped at density zero.
+            values = np.concatenate(plotted_values)
+            lower = float(np.min(values))
+            upper = float(np.max(values))
+            # Eight percent provides headroom; a floor based on one percent of
+            # the histogram peak prevents a flat segment from collapsing the axis.
+            density_range = upper - lower
+            range_floor = .01 * np.max(heights)
+            margin = .08 * max(density_range, range_floor)
+            axes[0].set_ylim(bottom=lower - margin, top=upper + margin)
+            axes[0].set_xlim(left=edges[left], right=edges[right])
+        axes[0].set_title(f"Actual histogram edge · {sample} bin {tomo + 1}")
+        axes[0].set_xlabel("Redshift z")
+        axes[0].set_ylabel("Density n(z)")
+        axes[0].grid(alpha=.15)
+
+        # The right panel uses every source/lens distribution, not just the
+        # close-up's selected one. Each saved score is
+        # 100 * (1/2) * sum(abs(q/sum(q) - p)): p is normalized input cell mass
+        # and q is integrated reader area in that same cell. The 100 converts a
+        # mass fraction to percent; the 1/2 counts each moved mass once, not
+        # once as a loss and again as a gain. Dividing by sum(q) isolates
+        # redistribution between cells; total-area loss is a separate
+        # measurement in the README.
+        bin_labels = []
+        values_by_arm = {}
+        for arm in arms:
+            values_by_arm[arm] = []
+        for original in originals:
+            # S/L identifies source/lens; the number retains the audit's label.
+            sample_initial = original["sample"][0].upper()
+            bin_number = str(original["tomographic_bin"])
+            bin_labels.append(sample_initial + bin_number)
+            for arm in arms:
+                for row in rows:
+                    if (row["sample"] == original["sample"]
+                            and row["tomographic_bin"] == original["tomographic_bin"]
+                            and row["arm"] == arm):
+                        values_by_arm[arm].append(row["bin_redistribution_pct"])
+        positions = np.arange(len(bin_labels))
+        # Four adjacent bars of width 0.18 form a group centred on each label.
+        # Offsets affect display only; heights remain the saved measurements.
+        offsets = (
+            -.27,
+            -.09,
+            .09,
+            .27,
         )
-        axes[0].stairs(
-            values=heights,
-            edges=edges,
-            color="0.45",
-            linewidth=.8,
-        )
-        # The audit sampled every C reader densely on this same window
-        # (_sample_histogram_edge in shared_test_units/redshift_checks.py). Draw those values
-        # directly; another Python spline would alter the measured curves.
-        plotted_values = [heights[left:right]]
         for curve_index in range(len(arms)):
             arm = arms[curve_index]
             label = labels[curve_index]
             colour = colours[curve_index]
-            prefix = sample + "_" + arm
-            z = arrays[prefix + "_zoom_z"]
-            density = arrays[prefix + "_zoom_density"]
-            # Matplotlib's plot requires x then y as positional arguments.
-            axes[0].plot(
-                z,
-                density,
+            bar_positions = positions + offsets[curve_index]
+            axes[1].bar(
+                x=bar_positions,
+                height=values_by_arm[arm],
+                width=.18,
                 color=colour,
-                linewidth=2,
+                hatch=hatches[curve_index],
+                edgecolor="0.2",
+                linewidth=.35,
                 label=label,
             )
-            plotted_values.append(density)
-        # Include the histogram and all four curves when setting the
-        # vertical range, with a small margin. Negative ringing and endpoint
-        # drops remain visible rather than being clipped at density zero.
-        values = np.concatenate(plotted_values)
-        lower = float(np.min(values))
-        upper = float(np.max(values))
-        # Eight percent provides headroom; a floor based on one percent of
-        # the histogram peak prevents a flat segment from collapsing the axis.
-        density_range = upper - lower
-        range_floor = .01 * np.max(heights)
-        margin = .08 * max(density_range, range_floor)
-        axes[0].set_ylim(bottom=lower - margin, top=upper + margin)
-        axes[0].set_xlim(left=edges[left], right=edges[right])
-    axes[0].set_title(f"Actual histogram edge · {sample} bin {tomo + 1}")
-    axes[0].set_xlabel("Redshift z")
-    axes[0].set_ylabel("Density n(z)")
-    axes[0].legend(fontsize=8.5, loc="best")
-    axes[0].grid(alpha=.15)
-
-    # The right panel uses every source/lens distribution, not just the
-    # close-up's selected one. Each saved score is
-    # 100 * (1/2) * sum(abs(q/sum(q) - p)): p is normalized input cell mass
-    # and q is integrated reader area in that same cell. The 100 converts a
-    # mass fraction to percent; the 1/2 counts each moved mass once, not
-    # once as a loss and again as a gain. Dividing by sum(q) isolates
-    # redistribution between cells; total-area loss is a separate
-    # measurement in the README.
-    bin_labels = []
-    values_by_arm = {}
-    for arm in arms:
-        values_by_arm[arm] = []
-    for original in originals:
-        # S/L identifies source/lens; the number retains the audit's label.
-        sample_initial = original["sample"][0].upper()
-        bin_number = str(original["tomographic_bin"])
-        bin_labels.append(sample_initial + bin_number)
-        for arm in arms:
-            for row in rows:
-                if (row["sample"] == original["sample"]
-                        and row["tomographic_bin"] == original["tomographic_bin"]
-                        and row["arm"] == arm):
-                    values_by_arm[arm].append(row["bin_redistribution_pct"])
-    positions = np.arange(len(bin_labels))
-    # Four adjacent bars of width 0.18 form a group centred on each label.
-    # Offsets affect display only; heights remain the saved measurements.
-    offsets = (
-        -.27,
-        -.09,
-        .09,
-        .27,
-    )
-    for curve_index in range(len(arms)):
-        arm = arms[curve_index]
-        label = labels[curve_index]
-        colour = colours[curve_index]
-        bar_positions = positions + offsets[curve_index]
-        axes[1].bar(
-            x=bar_positions,
-            height=values_by_arm[arm],
-            width=.18,
-            color=colour,
-            label=label,
+        # Keep every bar, thinning only the labels on surveys with many lens bins.
+        stride = max(1, int(np.ceil(len(bin_labels) / 20)))
+        axes[1].set_xticks(
+            ticks=positions[::stride],
+            labels=bin_labels[::stride],
+            rotation=60,
+            fontsize=11,
         )
-    # Keep every bar, thinning only the labels on surveys with many lens bins.
-    stride = max(1, int(np.ceil(len(bin_labels) / 20)))
-    axes[1].set_xticks(
-        ticks=positions[::stride],
-        labels=bin_labels[::stride],
-        rotation=60,
-        fontsize=8,
-    )
-    axes[1].set_xlabel("Tomographic distribution: S = source, L = lens")
-    axes[1].set_ylabel("Redistributed probability [%]")
-    axes[1].set_title("Redistribution among original histogram cells")
-    axes[1].legend(fontsize=8.5)
-    axes[1].grid(axis="y", alpha=.15)
-    fig.suptitle(
-        report["project_label"] + " · four interpretations of the same n(z)",
-        fontsize=16,
-    )
-    fig.tight_layout(rect=(
-        0,
-        0,
-        1,
-        .93,
-    ))
-    fig.savefig(fname=output_file, dpi=180)
-    plt.close(fig)
+        axes[1].set_xlabel("Tomographic distribution: S = source, L = lens")
+        axes[1].set_ylabel("Redistributed probability [%]")
+        axes[1].set_title("Redistribution among original histogram cells")
+        axes[1].grid(axis="y", alpha=.15)
+        # Reserve a strip outside both panels so no curve or bar hides a label.
+        handles, labels = axes[0].get_legend_handles_labels()
+        legend = fig.legend(
+            handles,
+            labels,
+            ncol=len(labels),
+            frameon=False,
+            loc="upper center",
+            fontsize=12,
+        )
+        fig.tight_layout(rect=(0, 0, 1, .89))
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        for axis in axes:
+            if legend.get_window_extent().overlaps(axis.get_tightbbox(renderer)):
+                raise ValueError("The legend covers the n(z) panels. Enlarge the figure.")
+        fig.savefig(fname=output_file, dpi=180)
+    finally:
+        plt.close(fig)
 
 
-if "__main__" == __name__:
-    import argparse
-    if __package__:
-        from .caches import checked_chains_path
-    else:
-        from caches import checked_chains_path
+def _project_folder(directory):
+    """Find the project enclosing a directory, including the project root."""
+    for folder in (directory, *directory.parents):
+        if "projects" == folder.parent.name:
+            return folder
+    return None
 
-    def default_redraw_output(directory):
-        """Keep a redraw from project test records outside tracked tests/."""
-        input_directory = directory.resolve()
-        for ancestor in input_directory.parents:
-            if ancestor.name == "tests" and ancestor.parent.parent.name == "projects":
-                project = ancestor.parent
-                return checked_chains_path(
-                    project=project,
-                    output=project / "chains/nz_reconstruction_redraw/reconstructions.png",
-                )
-        output = directory / "reconstructions.png"
-        if not output.resolve().is_relative_to(input_directory):
-            raise ValueError(f"Redraw output leaves input directory: {output}")
-        return output
 
-    parser = argparse.ArgumentParser(
-        description="Redraw the n(z) reconstruction figure from saved measurements.",
-    )
+def default_redraw_output(directory):
+    """Choose a PNG path without overwriting published project figures.
+
+    Arguments: directory = folder of probability.json and probability.npz.
+    Returns: resolved Path below chains/ or beside standalone records.
+    Raises: ValueError if a link redirects the output outside its folder.
+    """
+    source = Path(directory).absolute()
+    project = _project_folder(source) or _project_folder(source.resolve())
+    output = source / "reconstructions.png"
+    if project is not None:
+        if not source.resolve().is_relative_to((project / "chains").resolve()):
+            output = project / "chains/nz_reconstruction_redraw/reconstructions.png"
+        return checked_chains_path(project=project, output=output)
+
+    if output.resolve().parent != source.resolve():
+        raise ValueError(
+            f"Redraw output {output} leaves the input folder. Remove the link."
+        )
+    return output.resolve()
+
+
+def _redraw_path(
+    directory,  # saved study records
+    output,  # optional explicit path to a PNG
+):
+    """Validate the destination before creating a folder or reading the arrays.
+
+    Arguments: directory = input folder, output = requested file or None.
+    Returns: absolute Path for the PNG.
+    Raises: ValueError for a missing parent, project escape or wrong suffix.
+    """
+    if output is None:
+        return default_redraw_output(directory)
+    path = Path(output).resolve()
+    if ".png" != path.suffix.lower() or path.is_dir() or not path.parent.is_dir():
+        raise ValueError(
+            f"Invalid --output {output}. Choose a PNG file in an existing folder."
+        )
+    # A link can hide the project on either side of the redirect.
+    for folder in (directory.absolute(), directory.resolve(), output.absolute(), path):
+        project = _project_folder(folder)
+        if project is not None:
+            checked_chains_path(project=project, output=path)
+    return path
+
+
+def main():
+    """Redraw one saved n(z) study, reporting path errors as command-line errors."""
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "directory",
         type=Path,
@@ -279,20 +344,21 @@ if "__main__" == __name__:
     parser.add_argument(
         "--output",
         type=Path,
-        help="destination PNG (default: project chains/ for test records)",
+        help="destination PNG in an existing directory below chains/",
     )
     args = parser.parse_args()
-    directory = args.directory
-    output = args.output
-    if output is None:
-        output = default_redraw_output(directory)
-    report = directory / "probability.json"
-    arrays = directory / "probability.npz"
-    if output.resolve() in (report.resolve(), arrays.resolve()):
-        raise ValueError("PNG output cannot replace a probability input")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    plot_nz_four_reconstructions(
-        report_file=report,
-        arrays_file=arrays,
-        output_file=output,
-    )
+    try:
+        output = _redraw_path(directory=args.directory, output=args.output)
+        if args.output is None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+        plot_nz_four_reconstructions(
+            report_file=args.directory / "probability.json",
+            arrays_file=args.directory / "probability.npz",
+            output_file=output,
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if "__main__" == __name__:
+    main()

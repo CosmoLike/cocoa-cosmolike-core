@@ -3,6 +3,11 @@
 Public simulated Y3 inputs, saved original fastnc kernels, and an analytic
 Gaussian shear reference answer different questions. The manifest identifies
 each source; none of these figures claims a new survey likelihood result.
+
+Run main with --project-dir pointing to projects/des_3pcf and optionally
+--output-dir. It checks public input bytes with checked_file, passes the
+three declared sources to the shared plotters, and saves PNGs through save.
+The manifest records each image digest and the plotting module digest.
 """
 
 import os
@@ -15,6 +20,8 @@ for name in (
     "OMP_NUM_THREADS",
 ):
     os.environ[name] = "1"
+# The analytic reference uses one worker; a cap of four prevents imported
+# libraries from starting a larger pool if they ignore the single-thread keys.
 os.environ["OMP_THREAD_LIMIT"] = "4"
 
 import argparse
@@ -43,9 +50,18 @@ from cosmolike_notebook_utils.caches import checked_chains_path
 
 def checked_file(
     path,  # path of the file to validate
-    expected,  # reference values used for the comparison
+    expected,  # expected Git blob SHA-1 digest
 ):
-    """Check the actual Git blob identity before using a public input."""
+    """Check the actual Git blob identity before using a public input.
+
+    Arguments:
+      path     = public input file whose bytes are checked.
+      expected = expected Git blob SHA-1 digest.
+    Returns:
+      The unchanged path after its content matches the expected digest.
+    Raises:
+      ValueError when the input bytes differ from the pinned public file.
+    """
     content = path.read_bytes()
     header = f"blob {len(content)}\0".encode()
     actual = hashlib.sha1(header + content).hexdigest()
@@ -55,7 +71,15 @@ def checked_file(
 
 
 def main():
-    """Write labeled visual checks and their provenance to the selected folder."""
+    """Write visual checks and provenance to the selected folder.
+
+    Arguments:
+      None; command-line arguments select a project and optional output folder.
+    Returns:
+      Nothing after saving each PNG and a JSON manifest.
+    Raises:
+      ValueError for public input identity or layout mismatches.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--project-dir",
@@ -71,23 +95,36 @@ def main():
     project = arguments.project_dir.resolve()
     output = arguments.output_dir
     if output is None:
-        output = checked_chains_path(project=project, output=project/"chains/3pcf_plot_examples")
+        output = checked_chains_path(
+            project=project,
+            output=project / "chains/3pcf_plot_examples",
+        )
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update(
         {
             "mathtext.fontset": "stix",
             "font.family": "STIXGeneral",
+            "mathtext.rm": "Bitstream Vera Sans",
+            "mathtext.it": "Bitstream Vera Sans:italic",
+            "mathtext.bf": "Bitstream Vera Sans:bold",
+            "xtick.bottom": True,
+            "xtick.top": False,
+            "ytick.right": False,
             "axes.edgecolor": "black",
             "axes.linewidth": 1.0,
-            "axes.labelsize": 19,
+            "axes.labelsize": "medium",
+            "axes.grid": True,
+            "grid.linewidth": 0.0,
+            "grid.alpha": 0.18,
+            "grid.color": "lightgray",
+            "legend.labelspacing": 0.77,
             "xtick.labelsize": 17,
             "ytick.labelsize": 17,
             "legend.fontsize": 16,
             "savefig.bbox": "tight",
-            "savefig.dpi": 160,
-            "xtick.top": False,
-            "ytick.right": False,
+            "savefig.format": "pdf",
+            "savefig.dpi": 180,
         },
     )
     records = []
@@ -98,16 +135,23 @@ def main():
         title,  # title displayed for the example
         source,  # description of the plotted numerical source
     ):
-        """Keep the scientific provenance beside, and on, each saved figure."""
+        """Keep the scientific provenance beside each saved figure.
+
+        Arguments:
+          name   = basename for the PNG.
+          result = figure and axes returned by the plotter.
+          title  = short description kept in the manifest.
+          source = numerical source and its scientific limits.
+        Returns:
+          Nothing after saving and closing the PNG.
+        Raises:
+          ValueError if the plotter refused its input.
+        """
         if not isinstance(result, tuple):
             raise ValueError(f"Plot failed before saving {name}")
         figure, _ = result
-        # The shared plotters own the top legend. Its own title stacks
-        # provenance above the entries without overlapping a suptitle.
-        if figure.legends:
-            figure.legends[0].set_title(title, prop={"size": 17})
-        else:
-            figure.suptitle(title, fontsize=17)
+        # The manifest carries provenance; extra titles would crowd the
+        # panel grid without adding a plotted quantity or unit.
         if name.startswith("covariance_diagonal"):
             for axis in figure.axes:
                 axis.xaxis.set_major_locator(FixedLocator(radius))
@@ -115,10 +159,12 @@ def main():
                     FuncFormatter(lambda value, _: f"{value:g}"),
                 )
                 axis.xaxis.set_minor_formatter(NullFormatter())
-        figure.savefig(output / f"{name}.png")
+        image_path = output / f"{name}.png"
+        figure.savefig(image_path)
         plt.close(figure)
         records.append({
             "file": f"{name}.png",
+            "sha256": hashlib.sha256(image_path.read_bytes()).hexdigest(),
             "title": title,
             "source": source,
         })
@@ -363,7 +409,7 @@ def main():
                 component=component,
                 **map_options,
             ),
-            f"Analytic Gaussian shear: {part} component{component}",
+            f"Analytic Gaussian shear: {part} component {component}",
             analytic_source,
         )
     for mode in (
@@ -431,6 +477,23 @@ def main():
         phi=phi,
         scale=0.7,
     )
+    first_slice = first[:, 0, 1].copy()
+    second_slice = second[:, 0, 1].copy()
+    # Imaginary Gamma0 vanishes for this analytic field. Floating roundoff
+    # varies by process and must not become a spurious percent denominator.
+    for slice_values in (first_slice, second_slice):
+        if np.max(np.abs(slice_values[0].imag)) > (
+            1.e-12 * np.max(np.abs(slice_values))
+        ):
+            raise ValueError("Analytic imaginary Gamma0 exceeds roundoff")
+        slice_values[0] = slice_values[0].real
+    slice_scale = np.max(
+        np.abs(np.vstack((first_slice.real, first_slice.imag))),
+        axis=1,
+    )
+    # The exactly zero imaginary component is measured against the largest
+    # nonzero signal scale, not its own zero baseline.
+    slice_scale[4] = np.max(slice_scale)
     slice_options = {
         "coordinate_label": r"$\phi$ [rad]",
         "slice_label": r"$\theta_1=1$, $\theta_2=1.7$ arcmin; analytic field",
@@ -441,7 +504,7 @@ def main():
     save(
         "gamma_components",
         plots.plot_natural_components(
-            gamma=[(phi, first[:, 0, 1]), (phi, second[:, 0, 1])],
+            gamma=[(phi, first_slice), (phi, second_slice)],
             legend=[r"$a=0.5$ arcmin$^2$", r"$a=0.7$ arcmin$^2$"],
             **slice_options,
             **style,
@@ -452,8 +515,8 @@ def main():
     save(
         "gamma_components_residual",
         plots.plot_natural_components(
-            gamma=[(phi, second[:, 0, 1])],
-            gamma_ref=(phi, first[:, 0, 1]),
+            gamma=[(phi, second_slice)],
+            gamma_ref=(phi, first_slice),
             residual="absolute",
             **slice_options,
             **style,
@@ -469,14 +532,15 @@ def main():
         save(
             f"gamma_components_{mode}",
             plots.plot_natural_components(
-                gamma=[(phi, second[:, 0, 1])],
-                gamma_ref=(phi, first[:, 0, 1]),
+                gamma=[(phi, second_slice)],
+                gamma_ref=(phi, first_slice),
                 residual=mode,
+                reference_scale=slice_scale if "scaled" == mode else None,
                 sigma=np.ones((8, phi.size)),
                 **slice_options,
                 **style,
             ),
-            f"Analytic scale change: {mode}; ImGamma0 is roundoff",
+            f"Analytic scale change: {mode}; ImGamma0 is exactly zero",
             analytic_source + " Sigma mode uses illustrative unit errors only.",
         )
 
@@ -602,6 +666,9 @@ def main():
         )
     manifest = {
         "figures": records,
+        "plot_module_sha256": hashlib.sha256(
+            (CORE / "cosmolike_notebook_utils/3pcf/plots.py").read_bytes(),
+        ).hexdigest(),
         "blas_threads": 1,
         "omp_threads": 1,
     }

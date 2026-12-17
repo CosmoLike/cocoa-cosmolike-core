@@ -10,6 +10,14 @@ difference divided by a supplied standard deviation, percent of one fixed
 reference scale per panel, or an absolute difference in the original units.
 Pointwise percent is undefined at a zero reference. Such points stay masked
 and are counted in a diagnostic; absolute and sigma modes retain them.
+
+Reading order: plot_Map3, plot_ia_components, plot_natural_components, and
+plot_code_comparison pass panel arrays to _line_panels. That helper validates
+grids with _frames, transforms comparisons with _residual, and draws one
+observable per panel. plot_Gamma instead validates a two-side complex grid
+with _gamma_map and draws a color map. plot_parameter_errors draws parameter
+summaries rather than data-vector samples. The private _triplets, _range, and
+_styles helpers supply panel names, signed limits, and consistent line styles.
 """
 
 import numpy as np
@@ -17,9 +25,10 @@ from matplotlib import pyplot as plt
 from matplotlib import colors
 from matplotlib.cm import ScalarMappable
 from matplotlib.lines import Line2D
-from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
+from matplotlib.ticker import FixedLocator, FuncFormatter, LogLocator, NullFormatter
 
 from ..plot_datavectors import _hide_glued_edge_ticklabels
+from .figure_checks import _touches_box
 
 
 def _frames(
@@ -224,7 +233,7 @@ def _styles(
                 2.4,
                 1.8,
                 1.3,
-                0.9,
+                1.3,
             )[index % 4],
             "marker": (
                 "o",
@@ -236,7 +245,7 @@ def _styles(
                 "solid",
                 "dashed",
                 "dashdot",
-                "dotted",
+                "dashed",
             ][index % 4],
             "label": None if legend is None else legend[index],
         }
@@ -268,7 +277,7 @@ def _styles(
 def _line_panels(
     curves,  # predictions to compare on the same coordinate grid
     reference,  # prediction used as the reference curve
-    labels,  # text labels associated with the plotted curves
+    labels,  # label printed in each panel
     coordinate_label,  # label of the coordinate on the horizontal axis
     quantity_label,  # label of the measured quantity
     param,  # parameter values indexing the plotted curves
@@ -301,7 +310,55 @@ def _line_panels(
     colorbar=1,  # colorbar identifying the parameter values
     colorbarshrink=0.75,  # scale factor for the colorbar length
 ):
-    """Draw checked real arrays using the shared data-vector panel conventions."""
+    """Draw checked real arrays using the shared data-vector panel conventions.
+
+    _frames makes values[curve, panel, coordinate]. A reference transforms
+    that bank before plotting; excluded panels remain labeled but contribute
+    neither a line nor a shared row limit. The axes array has [row, column]
+    order, with panel = row * ncols + column.
+
+    Arguments:
+      curves            = nonempty (coordinate, values[panel, coordinate]) list.
+      reference         = optional matching pair for residual comparisons.
+      labels            = one printed name per panel.
+      coordinate_label  = horizontal label including coordinate units.
+      quantity_label    = vertical label including observable units.
+      param             = optional finite sweep value per curve.
+      colorbarlabel     = optional label for the sweep colorbar.
+      sigma             = errors[panel, coordinate] for data or sigma residuals.
+      residual          = percent, sigma, scaled, or absolute convention.
+      reference_scale   = optional positive scale per panel for scaled mode.
+      legend            = optional name per curve.
+      marker            = optional marker sequence cycled over curves.
+      linestyle         = optional line-style sequence cycled over curves.
+      linewidth         = optional line-width sequence cycled over curves.
+      ylim              = optional increasing limits, global or per row.
+      rescale           = 1 for an annotated power-of-ten scale, else None.
+      excluded          = optional Boolean flag per panel.
+      ncols             = positive number of panel columns.
+      figsize           = optional figure dimensions in inches.
+      show              = display toggle; None returns the figure and axes.
+      xscale            = linear or log coordinate scale.
+      cmap              = colormap for a parameter sweep.
+      data              = optional observed (coordinate, values) pair.
+      legendloc         = optional Matplotlib figure-legend location.
+      legendfontsize    = legend text size in points.
+      xaxislabelsize    = horizontal-axis label size in points.
+      yaxislabelsize    = vertical-axis label size in points.
+      xaxisticklabelsize = horizontal tick-label size in points.
+      yaxisticklabelsize = vertical tick-label size in points.
+      bintextpos        = two axes fractions or None for titles above panels.
+      bintextsize       = panel-name size in points.
+      markersize        = plotted marker size in points.
+      colorbar          = whether to draw a parameter-sweep colorbar.
+      colorbarshrink    = fraction of the available colorbar length.
+    Returns:
+      (figure, axes[nrow,ncol]) when show is None; otherwise None.
+    Raises:
+      ValueError or TypeError for inconsistent arrays or invalid layout options.
+    Side effects:
+      Creates a Matplotlib figure and displays it when show is not None.
+    """
     coordinate, values = _frames(curves=curves, name="curves")
     (
         count,
@@ -324,6 +381,11 @@ def _line_panels(
         excluded = np.asarray(excluded)
         if excluded.shape != (panels,) or "b" != excluded.dtype.kind:
             raise ValueError("excluded must be a Boolean flag per panel")
+    if bintextpos is not None:
+        position = np.asarray(bintextpos, dtype=float)
+        if (position.shape != (2,) or not np.all(np.isfinite(position))
+                or np.any(0 > position) or np.any(1 < position)):
+            raise ValueError("bintextpos must be None or two fractions in [0,1]")
     settings, mapping = _styles(
         count=count,
         param=param,
@@ -354,6 +416,11 @@ def _line_panels(
         if (not np.array_equal(reference_grid, coordinate)
                 or reference_bank.shape[1:] != values.shape[1:]):
             raise ValueError("reference must use the exact curve grid and shape")
+        # Excluded panels have no displayed residual, so their zero
+        # references need no automatic comparison scale.
+        if "scaled" == residual and reference_scale is None and np.any(excluded):
+            reference_scale = np.max(np.abs(reference_bank[0]), axis=1)
+            reference_scale[excluded] = 1.0
         (
             values,
             notation,
@@ -393,9 +460,11 @@ def _line_panels(
         figsize=figsize,
         squeeze=False,
         sharex=True,
+        sharey="row" if reference is not None or 1 == rescale else False,
         constrained_layout=True,
     )
     active = []
+    annotations = []
     for panel, axis in enumerate(axes.flat):
         if panel >= panels:
             axis.set_visible(False)
@@ -409,13 +478,14 @@ def _line_panels(
                 pad=5,
             )
         else:
-            axis.text(
+            annotation = axis.text(
                 x=bintextpos[0],
                 y=bintextpos[1],
                 s=labels[panel],
                 transform=axis.transAxes,
                 fontsize=bintextsize,
             )
+            annotations.append((axis, annotation, labels[panel]))
         # A small aperture bank is clearer at its actual radii than with
         # several crowded logarithmic minor labels such as 2x10^1,3x10^1.
         if "log" == xscale and 6 >= coordinate.size:
@@ -500,13 +570,16 @@ def _line_panels(
     shared = reference is not None or 1 == rescale
     for row in range(nrows):
         selection = slice(row * ncols, min((row + 1) * ncols, panels))
-        displayed_row = values[:, selection].ravel()
+        visible = ~excluded[selection]
+        displayed_row = values[:, selection][:, visible].ravel()
         if observed is not None:
+            row_observed = observed[selection][visible]
+            row_uncertainty = uncertainty[selection][visible]
             displayed_row = np.concatenate(
                 (
                     displayed_row,
-                    (observed[selection] - uncertainty[selection]).ravel(),
-                    (observed[selection] + uncertainty[selection]).ravel(),
+                    (row_observed - row_uncertainty).ravel(),
+                    (row_observed + row_uncertainty).ravel(),
                 ),
             )
         row_range = _range(values=displayed_row)
@@ -515,6 +588,8 @@ def _line_panels(
         for column in range(ncols):
             panel = row * ncols + column
             if panel >= panels:
+                continue
+            if excluded[panel]:
                 continue
             limits = row_range
             if not shared and bounds is None:
@@ -534,14 +609,18 @@ def _line_panels(
             handles, names = axis.get_legend_handles_labels()
             if handles:
                 location = "outside upper center" if legendloc is None else legendloc
-                figure.legend(
-                    handles=handles,
-                    labels=names,
-                    loc=location,
-                    ncol=len(handles),
-                    frameon=False,
-                    fontsize=legendfontsize,
-                )
+                try:
+                    figure.legend(
+                        handles=handles,
+                        labels=names,
+                        loc=location,
+                        ncol=len(handles),
+                        frameon=False,
+                        fontsize=legendfontsize,
+                    )
+                except (ValueError, TypeError):
+                    plt.close(figure)
+                    raise
                 break
     if mapping is not None and colorbar not in (
         None,
@@ -558,6 +637,29 @@ def _line_panels(
             bar.set_label(colorbarlabel, fontsize=15)
     figure.supxlabel(coordinate_label, fontsize=xaxislabelsize)
     figure.supylabel(ordinate, fontsize=yaxislabelsize)
+    # Compare the actual text rectangle with drawn segments and markers.
+    # A title above the axes is the fallback when every corner touches data.
+    for axis, annotation, panel_label in annotations:
+        for position in (
+            (0.06, 0.86),
+            (0.06, 0.06),
+            (0.80, 0.86),
+            (0.80, 0.06),
+        ):
+            annotation.set_position(position)
+            figure.canvas.draw()
+            box = annotation.get_window_extent(renderer=figure.canvas.get_renderer())
+            collision = False
+            for line in axis.lines:
+                radius = 2.0 + max(line.get_linewidth(), line.get_markersize())
+                if _touches_box(line=line, box=box, radius=radius):
+                    collision = True
+                    break
+            if not collision:
+                break
+        else:
+            annotation.remove()
+            axis.set_title(panel_label, fontsize=bintextsize, pad=5)
     if shared and 1 < coordinate.size:
         figure.get_layout_engine().set(wspace=0.02, hspace=0.02)
         figure.canvas.draw()
@@ -567,7 +669,6 @@ def _line_panels(
                 panel = row * ncols + column
                 if panel < panels:
                     if 0 < column:
-                        axes[row, column].sharey(axes[row, 0])
                         axes[row, column].tick_params(axis="y", labelleft=False)
                     visible.append(
                         (
@@ -578,8 +679,8 @@ def _line_panels(
                     )
             _hide_glued_edge_ticklabels(
                 panels=visible,
-                lo=coordinate[0],
-                hi=coordinate[-1],
+                lo=axes[row, 0].get_xlim()[0],
+                hi=axes[row, 0].get_xlim()[1],
                 axis="x",
                 log="log" == xscale,
             )
@@ -1039,14 +1140,14 @@ def plot_Gamma(
     ncols=4,  # number of columns of panels
     figsize=None,  # figure dimensions in inches
     show=1,  # display the finished figure
-    cmap="RdBu_r",  # colormap for the parameter sweep
+    cmap="RdBu_r",  # colormap for the signed shear map
     xaxislabelsize=17,  # horizontal-axis label size
     yaxislabelsize=17,  # vertical-axis label size
     xaxisticklabelsize=13,  # horizontal-axis tick label size
     yaxisticklabelsize=13,  # vertical-axis tick label size
     bintextpos=(0.06, 0.88),  # position of the bin annotation in panel coordinates
     bintextsize=16,  # text size of the bin annotations
-    colorbar=1,  # colorbar identifying the parameter values
+    colorbar=1,  # toggle for the map-value colorbar
     colorbarshrink=0.85,  # scale factor for the colorbar length
 ):
     """Draw one Gamma component over its two triangle sides at a fixed angle.
@@ -1108,7 +1209,12 @@ def plot_Gamma(
             2,
             3,
         ):
-            raise ValueError("component must be an integer0..3")
+            raise ValueError("component must be an integer 0..3")
+        if bintextpos is not None:
+            position = np.asarray(bintextpos, dtype=float)
+            if (position.shape != (2,) or not np.all(np.isfinite(position))
+                    or np.any(0 > position) or np.any(1 < position)):
+                raise ValueError("bintextpos must be None or two fractions in [0,1]")
         if (not np.isfinite(opening_angle_deg) or not 0 < opening_angle_deg < 180
                 or not projection):
             raise ValueError("declare 0<opening_angle_deg<180 and projection")
@@ -1209,17 +1315,24 @@ def plot_Gamma(
             )
             axis.set_xscale("log")
             axis.set_yscale("log")
-            axis.text(
-                *bintextpos,
-                labels[panel],
-                transform=axis.transAxes,
-                fontsize=bintextsize,
-                bbox={
-                    "facecolor": "white",
-                    "alpha": 0.8,
-                    "edgecolor": "none",
-                },
-            )
+            # A two-decade map needs an intermediate labeled radius; the
+            # default decade-only ticks can show just one value here.
+            for direction, side in ((axis.xaxis, first), (axis.yaxis, second)):
+                if 2 > np.log10(side[-1] / side[0]):
+                    direction.set_major_locator(LogLocator(subs=(1.0, 3.0)))
+                    direction.set_major_formatter(
+                        FuncFormatter(lambda value, _: f"{value:g}"),
+                    )
+            if bintextpos is None:
+                axis.set_title(labels[panel], fontsize=bintextsize, pad=5)
+            else:
+                axis.text(
+                    x=position[0],
+                    y=position[1],
+                    s=labels[panel],
+                    transform=axis.transAxes,
+                    fontsize=bintextsize,
+                )
             axis.tick_params(axis="x", labelsize=xaxisticklabelsize)
             axis.tick_params(axis="y", labelsize=yaxisticklabelsize)
         label = symbol if colorbarlabel is None else colorbarlabel
@@ -1249,6 +1362,8 @@ def plot_Gamma(
             return None
         return figure, axes
     except (ValueError, TypeError) as error:
+        if "figure" in locals():
+            plt.close(figure)
         print(f"Bad Input (Gamma map): {error}")
         return 0
 

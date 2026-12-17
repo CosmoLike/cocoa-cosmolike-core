@@ -2,28 +2,186 @@
   "figures": [
     {
       "file": "map3_absolute.png",
+      "sha256": "ecc11ecda8db138cc4590e4cd0040d87d2e78e429e67cef2f7bd3aa26cfb7fe7",
       "title": "Public simulated Y3 aperture moment",
       "source": "Pinned public simulated Y3 Map3 input; no C prediction."
     },
     {
+      "file": "map3_rescaled_errors.png",
+      "sha256": "4dcb6e66dcabd38bfe2f478a23f198323bc1e1dc76826a9b215e7605fc30ffde",
+      "title": "Public simulated Y3 input with supplied diagonal errors",
+      "source": "Pinned public simulated Y3 Map3 input; no C prediction."
+    },
+    {
+      "file": "map3_sigma.png",
+      "sha256": "ae1e9a21592847e2f8b8e2226924c1d23d747a1ee660bdaa9becb9cbd87f3640",
+      "title": "Supplied Y3 signal / diagonal error; zero-signal reference",
+      "source": "Pinned public simulated Y3 Map3 input; no C prediction. Per-entry significance, not a joint signal-to-noise."
+    },
+    {
+      "file": "ia_absolute.png",
+      "sha256": "03ed503c0e66fb0e77bc17a9b1876f3d300a8aa3c246bb5ef0cf964da61acf05",
+      "title": "Signed original IA kernels: two physical power choices",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
+      "file": "ia_rescaled.png",
+      "sha256": "a505c9429c1e441cdde89960fb38c5cc60cd15401a6cfe1b75860c02706716b8",
+      "title": "Signed original IA kernels: two physical power choices",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
+      "file": "ia_residual_percent.png",
+      "sha256": "8aa140ed22d102394c4b070c6cad91e9b7640b6a4384444ab858a7813d7d880b",
+      "title": "Original nonlinear minus linear IA choice: percent",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
       "file": "ia_residual_scaled.png",
+      "sha256": "c35325048c5c10109a03d38e3c8558e2d52a645306b84542b1450fc3036fa3a4",
       "title": "Original nonlinear minus linear IA choice: scaled",
       "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
     },
     {
-      "file": "gamma_map_imag.png",
-      "title": "Analytic Gaussian shear: imag component1",
+      "file": "ia_residual_absolute.png",
+      "sha256": "fb9d5d03d4e87bf2e4b0ad8780c703860a1fd0055c1ff9c88c0a4d2b5c647f70",
+      "title": "Original nonlinear minus linear IA choice: absolute",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
+      "file": "ia_parameter_colorbar.png",
+      "sha256": "e75de6423ca7c252b104e31bace854ba0feb68eb5704e27cc202926df23b99d7",
+      "title": "Original IA kernel power-mode comparison",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
+      "file": "comparison_identity.png",
+      "sha256": "f7e44fa813c53f3450f51eba5db366bb556fcb001508645bc113e943e54c107c",
+      "title": "Comparison-plot identity check; no C result is used",
+      "source": "Saved original fastnc 7b2336 IA kernels on six declared test triangles; linear versus nonlinear P(k,0)D(z)^2 is a physical input choice. SHA256 of saved record: cad94e4f8e79ad03af93f957fd2b1beb73d97edeb20e34edbebcc6f29d8ef00e"
+    },
+    {
+      "file": "gamma_map_real.png",
+      "sha256": "04fe958ec2f7bbf8845b88d1bc81f92e78353d1ab023d42d1c0757d27479c5b0",
+      "title": "Analytic Gaussian shear: real component 0",
       "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
     },
     {
+      "file": "gamma_map_imag.png",
+      "sha256": "bf26910e215ea86994f39b476b0b213b07b919df77092ed6035651ddd145cd07",
+      "title": "Analytic Gaussian shear: imag component 1",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_map_percent.png",
+      "sha256": "18ceb6a0ae75b9c0f16e0f3f5b021dcc722699f998e45e77219261865ece6664",
+      "title": "Analytic Gaussian scale change: percent",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_map_scaled.png",
+      "sha256": "23ac8d338968a73962b563bc2336daaa8686abf867a37485259f95c1cae9c482",
+      "title": "Analytic Gaussian scale change: scaled",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_map_absolute.png",
+      "sha256": "293f459e682b9da89a3607a2f3496a87b97ef5a6681cecc4945d19f0b03d86f0",
+      "title": "Analytic Gaussian scale change: absolute",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_map_sigma.png",
+      "sha256": "da70ab12cdd9efb730e545b64d91d4542f3f7a2bf6235f0835994bb541c94b58",
+      "title": "Sigma display check with illustrative unit errors; no survey errors",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls. Errors are illustrative ones, not survey predictions."
+    },
+    {
+      "file": "gamma_undefined.png",
+      "sha256": "ce5ccf7fec2df21dfde95d01a28f731efb951282fc4d2fbb4c7d0ed33b26caa5",
+      "title": "Display check: zero reference makes every ratio undefined",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_components.png",
+      "sha256": "6b92a6d3d06116c825f81b108c4ebdf785d39ecb917fef476847918cd0a6c82b",
+      "title": "Four complex natural shear components: analytic Gaussian reference",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_components_residual.png",
+      "sha256": "9b9d2f5f08a37a917f0695961c3c14ba71ec66961dbdc3f918c2555ae0d8f000",
+      "title": "Analytic Gaussian scale change: signed absolute differences",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+    },
+    {
+      "file": "gamma_components_percent.png",
+      "sha256": "d795d567faa7a4b2c379b44097e6adf63bf3c26e9b4080a57e4895053b9c0e7c",
+      "title": "Analytic scale change: percent; ImGamma0 is exactly zero",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls. Sigma mode uses illustrative unit errors only."
+    },
+    {
+      "file": "gamma_components_scaled.png",
+      "sha256": "1ca56e9eadbe76a9cc3b1c14a3bb1d66783fbb0f42232a64b3360716a41240fa",
+      "title": "Analytic scale change: scaled; ImGamma0 is exactly zero",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls. Sigma mode uses illustrative unit errors only."
+    },
+    {
+      "file": "gamma_components_sigma.png",
+      "sha256": "21ec498b1bd5839f4dabcc76193bba1c8938be726e129f1d69eea14af4f5c46c",
+      "title": "Analytic scale change: sigma; ImGamma0 is exactly zero",
+      "source": "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls. Sigma mode uses illustrative unit errors only."
+    },
+    {
       "file": "correlation.png",
+      "sha256": "150347772ca6e2f79a78e2f6eb0715f47a7110dc1c6641109b100519d01b28a1",
       "title": "Public joint Y3 correlation matrix",
       "source": "Pinned public joint Y3 sample covariance; no new analytic covariance."
+    },
+    {
+      "file": "correlation_identity.png",
+      "sha256": "8a6f9ba4032e4d836c04a9867875cca4d2638b59365a405fabd1ce1b5e68b7be",
+      "title": "Matrix-triangle comparison: identity check",
+      "source": "Pinned public joint Y3 sample covariance; no new analytic covariance."
+    },
+    {
+      "file": "covariance_blocks_diagonal.png",
+      "sha256": "fc16e414a2d2450cde669ef780f7744cebd6d9eba629218e43f36483eb01af31",
+      "title": "Estimator blocks of the supplied matrix; not a physical-term split",
+      "source": "Pinned public joint Y3 sample covariance; no new analytic covariance."
+    },
+    {
+      "file": "covariance_blocks_element.png",
+      "sha256": "fdf8ee0ab717603fb8be5cd540b0e1524a38b2e17f226f4af821036ce7fcbdf5",
+      "title": "Estimator blocks of the supplied matrix; not a physical-term split",
+      "source": "Pinned public joint Y3 sample covariance; no new analytic covariance."
+    },
+    {
+      "file": "covariance_diagonal_absolute.png",
+      "sha256": "fce5ba35de3b4de8d08395d394b5bd9d71625c9b98df667a9aca58b09e587366",
+      "title": "Diagonal errors of three supplied aperture triplets",
+      "source": "Pinned public simulated Y3 Map3 input; no C prediction."
+    },
+    {
+      "file": "covariance_diagonal_identity.png",
+      "sha256": "b826c28f13706c3cf62d62e5a27609569694fba95ec7fac8b99540b07a64f6da",
+      "title": "Diagonal errors of three supplied aperture triplets",
+      "source": "Pinned public simulated Y3 Map3 input; no C prediction."
+    },
+    {
+      "file": "parameter_errors_normalized.png",
+      "sha256": "7532451f7766063d51ed3e8168bcec38dd7d707d68823ce38e6483705ab98728",
+      "title": "Plot convention only: illustrative errors, not a forecast",
+      "source": "Explicit illustrative dimensionless errors [0.5,0.8,1.2]."
+    },
+    {
+      "file": "parameter_errors_ratios.png",
+      "sha256": "0e66dbe9025793b25e457839f2f7e0693236db9bd1202667bed58eb30aab9f7c",
+      "title": "Plot convention only: illustrative errors, not a forecast",
+      "source": "Explicit illustrative dimensionless errors [0.5,0.8,1.2]."
     }
   ],
-  "renderer": "../tests/render_examples.py",
+  "plot_module_sha256": "4c8dd919fabed1c15dbc94d4112d1e4a05ce0f0e9977aa2c0849d562f38a73cf",
   "blas_threads": 1,
-  "omp_threads": 1,
-  "plot_module": "../plots.py",
-  "plot_module_sha256": "f9dc470aeb8608aa389b84533e49eac0ba9aaec6b340f7a25d9079de51f4f27f"
+  "omp_threads": 1
 }
