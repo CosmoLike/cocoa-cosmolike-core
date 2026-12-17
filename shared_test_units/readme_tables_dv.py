@@ -44,9 +44,10 @@ write those constants as README tables of two kinds:
     the stage varies, one column per engine, and a check mark for each
     run.
 
-A few values belong to the project: the study cap, the cap of the
-project's 3x2pt example, the two caps of its settings scan, and the
-integration and CAMB settings of the Fisher stage. The shared tables
+A few values belong to the project: the study cap, the cap and the
+nonlimber_accuracyboost of the project's 3x2pt example, the two caps of
+its settings scan, and the integration and CAMB settings of the Fisher
+stage. The shared tables
 name each by its role ("study cap"); table_project_values writes the
 project's values under the same names for the project guide.
 
@@ -2524,15 +2525,18 @@ def table_project_values(
     study,  # the project's BiasStudy (its nonlimber_bias.study)
     example_cap,  # lmax_nonlimber of the project's baseline 3x2pt example
     scan_caps,  # (stability cap, reference cap) of the settings scan
+    example_boost,  # nonlimber_accuracyboost of that example
 ):
     """Return the project's values of the settings the shared tables name by role.
 
-    The rows give the caps of the comparison grid, then the Fisher-stage
-    settings the project sets: its integration_accuracy, and one row per
-    CAMB setting (one row saying the example's settings stay when it sets
-    none). The table first checks that the caps are those the study
-    compares: study.compare_caps must be the example's cap, then each scan
-    cap, without a cap equal to the study cap or to an earlier entry.
+    The rows give the caps of the comparison grid, then the example's
+    nonlimber_accuracyboost, the first density of the radial grid, then
+    the Fisher-stage settings the project sets: its integration_accuracy,
+    and one row per CAMB setting (one row saying the example's settings
+    stay when it sets none). The table first checks that the caps are
+    those the study compares: study.compare_caps must be the example's
+    cap, then each scan cap, without a cap equal to the study cap or to an
+    earlier entry.
 
     Arguments:
       records     = the run's file lookup of readme_results.write_tables;
@@ -2542,6 +2546,10 @@ def table_project_values(
                     example (nonlimber_bias.selected_cap()).
       scan_caps   = the stability and reference caps of the settings scan
                     (nonlimber_bias.SCAN_REFERENCE_CAPS).
+      example_boost = the nonlimber_accuracyboost the radial stage starts
+                    from: study.radial_baseline(u), the value of the
+                    example's resolved likelihood block (study.radial
+                    only when the block has none).
 
     Returns:
       the markdown table text: one row per value, the project's value in
@@ -2551,6 +2559,7 @@ def table_project_values(
       ValueError when scan_caps does not hold one cap per name of
       SCAN_CAP_NAMES, or when study.compare_caps differs from the caps
       the table lists.
+      TypeError when example_boost is not an int or a float.
     """
     if len(scan_caps) != len(SCAN_CAP_NAMES):
         raise ValueError(f"scan_caps = {tuple(scan_caps)}: expected one cap per "
@@ -2574,6 +2583,10 @@ def table_project_values(
     rows = []
     for name, cap in caps:
         rows.append([name, setting_cell(value=cap)])
+    # the row names the setting too: "example's value" alone does not
+    # say which setting it is the value of
+    rows.append([f"{EXAMPLE_BOOST_NAME} of `nonlimber_accuracyboost`",
+                 setting_cell(value=example_boost)])
     rows.append([FISHER_INTEGRATION_NAME, setting_cell(value=study.fisher_integration)])
     if study.fisher_camb:
         for key, value in study.fisher_camb.items():

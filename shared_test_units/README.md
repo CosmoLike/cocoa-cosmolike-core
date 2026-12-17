@@ -541,9 +541,9 @@ other parameters. A focused draw is
 kept only when it respects the analysis priors and the emulator priors,
 the range in which the emulators were trained. Every focused and broad
 point also passes the cuts of the project's examples: the baryon-density
-cap, a window in $`\sigma_8`$ and a bound on the clustering amplitude of
-each lens bin relative to its fiducial value. The project guide states
-the bounds.
+cap, a window in $`\sigma_8`$ where the project sets one, and a bound on
+the clustering amplitude of each lens bin relative to its fiducial
+value. The project guide states the bounds.
 [FAQ: How do the priors shape the focused points?](#focused_covariance)
 explains how the Fisher region is cut to the priors.
 
@@ -2008,8 +2008,9 @@ keeps its coordinates and status. It refuses a supplied point table with
 a row outside the box, bounds included. Users can check new draws for a
 calibration against these limits before they save the sample.
 
-LSST Y1 stores its joint inputs in `tests/fisher_reference/` for shear
-and its `3x2pt/` subdirectory for the joint probe. The standard driver
+A project stores these inputs in `tests/fisher_reference/`, usually
+those of shear in the folder itself and those of the joint probe in a
+subfolder named after the probe, such as `3x2pt/`. The standard driver
 reads `prior_25_joint.txt` and `focused_25_joint.txt`. Both routes see the
 same complete coordinates. The bounded Fisher approximation supplies the
 focused draws and plotted contours. E5, the emulator-accuracy check that scores the full hybrid route against a
@@ -2044,7 +2045,8 @@ comparison also refuses a saved Fisher calibration, or a focused table
 taken from one, when its recorded physics is different or missing. The
 error message names the file, each difference and the regeneration
 command. In advisory mode, the comparison saves both vectors and reports
-the points above its threshold, $`\Delta\chi^2 = 1`$ by default.
+the points above its threshold, which `--limit` sets; the project guide
+gives the default of its driver.
 
 ## Running the hybrid-emulator comparison <a name="emulator_running"></a>
 
@@ -2121,7 +2123,8 @@ The options of the driver:
 - `--probe ${COCOA_PROBE:?}`: run the comparison of the joint probe. In
   the serial command, also change the output folder from
   `emulator_check/shear` to `emulator_check/${COCOA_PROBE:?}`.
-- `--advisory`: remove it to enforce the threshold $`\Delta\chi^2 < 1`$.
+- `--advisory`: remove it to fail the run when a point reaches the
+  threshold.
 - `--limit`: set another threshold.
 - `--models` and `--seed`: draw a custom set of points.
 - `--fisher-reference`: select another saved Fisher calibration folder.
@@ -2353,10 +2356,11 @@ the MCMC settings are never used for derivatives. The quick screen runs the defa
 ladder for each probe, with `nonlimber_accuracyboost` fixed.
 
 In `fom_accuracy.tsv`, the verdict compares the last two ladder rungs for
-each target using the configured relative tolerance. LSST Y1's
-`--validate-fisher-steps` runs the separate full audit at spacings
-$`h`$ and $`h/2`$ and higher numerical settings. The project's
-`--ladder` option selects settings for the cheap screen.
+each target using the configured relative tolerance. The project
+driver's `--validate-fisher-steps`, where it has the option, runs the
+separate full audit at spacings $`h`$ and $`h/2`$ and higher numerical
+settings. The project's `--ladder` option selects settings for the
+cheap screen.
 
 **Projection settings for derivatives.** A small parameter change can make
 an adaptive non-Limber projection stop at a different multipole. The resulting
@@ -2376,7 +2380,11 @@ highest lens bin, with both early exits off, and takes the fourth
 difference of the predictions: an early-exit switch inside the stencil
 shows up there. It passes when the noise estimate $`s_i`$ stays below a
 bound, and when the rank-five low-rank engine stays within a margin of
-FKEM at the same `lmax_nonlimber`; the project guide states both.
+FKEM at the same `lmax_nonlimber`. It also compares the benchmark's
+prediction with both early exits off against its prediction at the core
+default tolerances: in real space only the non-Limber blocks may change,
+by a $`\Delta\chi^2`$ below a bound; a Fourier-space prediction must
+not change. The project guide states each bound.
 [Fisher calculation](fisher.py)
 
 ## Running the FoM checks <a name="fisher_running"></a>
@@ -3832,10 +3840,16 @@ A project with cosmic-shear and 3×2pt examples keeps these files in
   examples.
 
 Each `frozen_config_*.py` stores a fully resolved Cobaya configuration
-and its evaluation point. Every TATT variant evaluates against
-`frozen/data/tatt_<project>.dataset`, a synthetic data vector generated
-when the snapshot was made
-([Frozen references and the race check](../README.md#dv_frozen)).
+and its evaluation point. Every TATT variant evaluates against a
+synthetic data vector made with TATT when the snapshot was made,
+`frozen/data/tatt_<name>.dataset`
+([Frozen references and the race check](../README.md#dv_frozen)). A
+project with several data vectors, one per survey or per probe, keeps
+one TATT vector for each. A project whose examples read real data also
+keeps synthetic NLA vectors made at the fiducial point,
+`frozen/data/synthetic_<name>.dataset`, for its NLA variants: the fit
+$`\chi^2`$ of real data at the frozen point sits far from its minimum.
+The project guide names its vectors.
 
 For a project that pins an independent random-model input table, the table
 contains the parameter values, held groups and seeds. The pushed vectors
@@ -3989,8 +4003,9 @@ reporting code where the predictions have the same meaning.
 
 ## FAQ: What does each file of a data-vector folder do? <a name="dv_files"></a>
 
-A project keeps the files of Table 19 in its `tests/data_vector/`
-folder; its guide lists the files it adds and the ones it runs
+Table 19 lists the standard files of a project's `tests/data_vector/`
+folder. A project keeps the files its checks need; its guide names the
+files it does not hold, the files it adds and the ones it runs
 differently. One file can hold several checks, one row each.
 
 **Table 19.** The files of a project's `tests/data_vector/` folder:
@@ -4020,6 +4035,7 @@ each row names one file and one thing it does.
 | `test_grid_refinements.py` | Check the node counts of `pk_z_refinement`, `pk_k_refinement`, `lensing_efficiency_refinement` and `fastpt_refinement` with `accuracyboost`, the refusal of invalid values and the return to the same prediction after a change. |
 | `test_matter_power.py` | Compare HMCode2020 with EuclidEmulator2 and the Cocoa EE2 build with the unmodified EE2 code. |
 | `test_matter_power.py` | Compare the baryonic-feedback routes with refined settings and with their frozen predictions. |
+| `test_fastpt.py` | Score the Python FAST-PT predictions against CFASTPT at points that vary the TATT parameters ([The CFASTPT vs FASTPT comparison](#fid_fastpt)). |
 | `test_scale_cut_diagnostics.py` | Compute the response of the shear spectra to each matter-power scale and check its cumulative fraction. |
 | `test_nonlimber.py` | Split each clustering spectrum at a wavenumber cut and check the retained angular bins. |
 | `test_nonlimber.py` | Change the angular projection of galaxy–galaxy lensing and measure the prediction difference. |

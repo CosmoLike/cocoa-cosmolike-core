@@ -4341,24 +4341,29 @@ def test_endpoint_sequence():
 
 
 def test_project_values():
-    """The project's caps and Fisher settings, under the names of the shared tables."""
+    """The project's caps, radial boost and Fisher settings, under the shared names."""
 
-    # The first table names each project cap and its Fisher settings.
+    # The first table names each project cap, the example's radial boost
+    # (an example value 2.0, not the study's fallback radial = 1) and the
+    # Fisher settings.
     study = make_study(compare_caps=(225, 600, 800))
     text = nonlimber.table_project_values(
         None,
         study=study,
         example_cap=225,
         scan_caps=(600, 800),
+        example_boost=2.0,
     )
     header, rows = table_cells(text)
     assert ["Setting", "Value"] == header
     names = [nonlimber.STUDY_CAP_NAME, nonlimber.EXAMPLE_CAP_NAME]
     names.extend(nonlimber.SCAN_CAP_NAMES)
+    names.append(f"{nonlimber.EXAMPLE_BOOST_NAME} of `nonlimber_accuracyboost`")
     names.append(nonlimber.FISHER_INTEGRATION_NAME)
     names.append(nonlimber.FISHER_CAMB_NAME)
     assert names == [row[0] for row in rows]
-    assert ["`250`", "`225`", "`600`", "`800`", "`4`"] == [row[1] for row in rows[:5]]
+    expected = ["`250`", "`225`", "`600`", "`800`", "`2`", "`4`"]
+    assert expected == [row[1] for row in rows[:6]]
 
     # the CAMB settings of the Fisher stage, one row each
     camb = {"AccuracyBoost": 2., "kmax": 10}
@@ -4368,6 +4373,7 @@ def test_project_values():
         study=study,
         example_cap=250,
         scan_caps=(600, 800),
+        example_boost=1,
     )
     unused_header, rows = table_cells(text)
     assert ["CAMB `AccuracyBoost` of the Fisher stage", "`2`"] == rows[-2]
@@ -4375,7 +4381,7 @@ def test_project_values():
 
 
 def test_project_values_refuse_other_caps():
-    """Caps the study does not compare, or a missing scan cap, stop the table."""
+    """Caps the study does not compare, a missing scan cap or a text boost stop the table."""
 
     # Reject caps that disagree with the study or omit a named scan cap.
     study = make_study(compare_caps=(225, 600, 800))
@@ -4385,6 +4391,7 @@ def test_project_values_refuse_other_caps():
             study=study,
             example_cap=300,
             scan_caps=(600, 800),
+            example_boost=1,
         )
     with pytest.raises(ValueError, match="one cap per name"):
         nonlimber.table_project_values(
@@ -4392,4 +4399,14 @@ def test_project_values_refuse_other_caps():
             study=study,
             example_cap=225,
             scan_caps=(600,),
+            example_boost=1,
+        )
+    # a boost that is not a number, here the text "1", stops the table
+    with pytest.raises(TypeError, match="not an int or a float"):
+        nonlimber.table_project_values(
+            None,
+            study=study,
+            example_cap=225,
+            scan_caps=(600, 800),
+            example_boost="1",
         )
