@@ -850,3 +850,81 @@ def test_reuse_rows_of_replaced_sample(tmp_path):
                                old_points=points, new_points=new_points,
                                precision=precision, evaluate_row=lambda row: vectors[row])
     assert sorted(checked["rows"]) == [0, 2]
+
+
+def test_w0wa_reuse_all_rows(tmp_path):
+    """A reordered bank needs no new reference evaluations or guessed precision."""
+    from shared_test_units.w0wa_accuracy_core import W0waAccuracyCore
+
+    class Study(W0waAccuracyCore):
+        def provenance_support(self, probe):
+            return "2" * 64
+
+        def evaluate_all(self, jobs, mpi_comm=None):
+            assert not jobs, "No new reference rows should be requested"
+            return []
+
+    setting, points, vectors, precision, mask = _toy(tmp_path)
+    context = _context(tmp_path)
+    key = _key(context, setting, points, name="test_w0wa_accuracy/shear/toy/broad_finer")
+    store.save(context=context, key=key, vectors=vectors, precision=precision, mask=mask)
+    study = Study()
+    request = {
+        "probe": "shear", "like": "toy", "label": "broad_finer",
+        "setting": setting, "rows": points[::-1], "old_rows": points,
+        "store": _context(tmp_path), "work": tmp_path,
+    }
+    anchor = {"precision": precision, "mask": mask}
+    result = study.reused_reference(**request, anchor=anchor)
+    np.testing.assert_array_equal(result["vectors"], vectors[::-1])
+    np.testing.assert_array_equal(result["mask"], mask)
+    np.testing.assert_array_equal(result["precision"], precision)
+    for bad in (dict(anchor, precision=2 * precision), dict(anchor, mask=1 - mask)):
+        with pytest.raises(ValueError, match="other data"):
+            study.reused_reference(**request, anchor=bad)
+
+
+def test_postprocessing_reuse_requires_matching_row_order(tmp_path, monkeypatch):
+    """A score at row i belongs only to the stored cosmology at row i."""
+    from shared_test_units.w0wa_accuracy_core import W0waAccuracyCore
+    from shared_test_units.w0wa_table1_post import old_record_rows
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "5")
+    digest = W0waAccuracyCore().canonical
+    focused = digest([{"x": 1}])
+    broad = [{"x": 2}, {"x": 3}]
+    path = tmp_path / "table1_postprocessing.txt"
+    path.write_text(
+        "# setting sha256 (canonical JSON): selected\n"
+        "# finer reference setting sha256 (canonical JSON): finer\n"
+        f"# broad points: prior.txt, rows sha256 {digest(broad)}\n"
+        f"# focused points: focused.txt, rows sha256 {focused}\n"
+        "# times (report only, 5 OpenMP threads)\n"
+        "focused 0 0.01 1 2\nbroad 0 0.02 3 4\nbroad 1 0.03 5 6\n"
+    )
+    args = (path, "selected", "finer")
+    scores = old_record_rows(*args, focused, digest(broad))
+    assert scores["broad", 0] == (0.02, 3., 4.)
+    with pytest.raises(ValueError, match="other broad points"):
+        old_record_rows(*args, focused, digest(broad[::-1]))
+    with pytest.raises(ValueError, match="other focused points"):
+        old_record_rows(*args, digest(broad), digest(broad))
+
+
+def test_fresh_w0wa_run_never_reads_standalone_or_published_results(tmp_path, monkeypatch):
+    """A new job must use its own inputs even when other records exist."""
+    from shared_test_units.w0wa_accuracy_driver import W0waAccuracyDriver
+
+    probe = "shear"
+    study = W0waAccuracyDriver()
+    study.PUBLISHED = tmp_path / "published"
+    study.OUTPUT = tmp_path / "chains/test_w0wa_accuracy"
+    monkeypatch.delenv("COCOA_TEST_RUN", raising=False)
+    for root in (study.PUBLISHED, study.OUTPUT):
+        (root / probe).mkdir(parents=True)
+        (root / probe / "results.json").touch()
+        assert study.records_for(probe, "results.json") == root
+    monkeypatch.setenv("COCOA_TEST_RUN", str(tmp_path / "fresh"))
+    study.OUTPUT = tmp_path / "fresh/tests/data_vector/w0wa_accuracy"
+    assert study.records_for(probe, "results.json") == study.OUTPUT
+    assert study.records_for(probe, "preflight/runtime_preflight.json") == study.OUTPUT

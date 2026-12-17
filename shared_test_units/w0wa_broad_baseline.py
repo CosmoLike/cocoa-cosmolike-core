@@ -3,6 +3,7 @@
 import json
 import numpy as np
 
+
 def evaluate_broad(accuracy, probe, setting, rows, work, mpi_comm=None):
     """Evaluate and join the broad bank with the shared MPI row helper.
 
@@ -169,3 +170,56 @@ def score(
     print(f"wrote {output}", flush=True)
     print(probe, "broad baseline:", record["failures"], "of", len(points["broad"]), "above",
           accuracy.LIMIT, "; maximum", record["maximum_delta_chi2"])
+
+
+def main(accuracy, score):
+    """Parse the project command and call its bound scorer.
+
+    Arguments:
+      accuracy = project accuracy module, including the probe roster.
+      score = project scorer with its own input and provenance checks.
+    """
+    import argparse
+    import os
+    from pathlib import Path
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--probe", choices=tuple(accuracy.PROBES), required=True)
+    parser.add_argument("--output", type=Path,
+                        help="Folder of <probe>/results.json, default the local "
+                             "measurement or the published record")
+    parser.add_argument("--work", type=Path, default=accuracy.WORK,
+                        help="Evaluation files under the run or chains/w0wa_accuracy")
+    parser.add_argument("--install", action="store_true",
+                        help="Write base_broad_results.json beside results.json "
+                             "in --output instead of the work folder")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Run the checks and look up the reference; evaluate "
+                             "and write nothing")
+    parser.add_argument("--mpi", action="store_true",
+                        help="Split broad baseline rows over MPI ranks")
+    arguments = parser.parse_args()
+    mpi_comm = None
+    if arguments.mpi:
+        from mpi4py import MPI
+        mpi_comm = MPI.COMM_WORLD
+    # the launchers of Open MPI, MPICH, PMIx and MVAPICH set one of these;
+    # without --mpi every process would repeat the whole run
+    launched = 1
+    for key in ('OMPI_COMM_WORLD_SIZE', 'PMI_SIZE', 'PMIX_SIZE', 'MV2_COMM_WORLD_SIZE'):
+        launched = max(launched, int(os.environ.get(key, '1')))
+    if mpi_comm is None and 1 < launched:
+        parser.error('Use --mpi when the script runs under mpirun')
+    output = arguments.output
+    if output is None:
+        if arguments.install and not os.environ.get("COCOA_TEST_RUN"):
+            output = accuracy.PUBLISHED
+        else:
+            output = accuracy.accuracy_driver.records_for(arguments.probe, "results.json")
+    score(
+        probe=arguments.probe,
+        output_root=output,
+        work_root=arguments.work,
+        install=arguments.install,
+        dry_run=arguments.dry_run,
+        mpi_comm=mpi_comm,
+    )

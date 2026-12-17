@@ -288,6 +288,8 @@ def run_covariance(
         A disabled build, an unset or non-positive OMP_NUM_THREADS, or
         invalid output options exit through argparse (status 2), and a
         rejected YAML setting raises ValueError, all before numerical setup.
+        A YAML output destination is created when absent; an explicit
+        --output override still requires an existing directory.
     """
     # --- 1. COMMAND-LINE ARGUMENTS ---
 
@@ -354,6 +356,14 @@ def run_covariance(
         parser.error("output must name a .npz archive")
     if output.exists() and not args.overwrite:
         parser.error(f"{output} exists; use a new path or --overwrite")
+    # The shipped YAMLs write below ignored chains/, which may not exist in
+    # a fresh checkout. An explicit override keeps the existing directory
+    # requirement so a mistyped destination does not create folders.
+    if args.output is None:
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            parser.error(f"cannot create output directory {output.parent}: {exc}")
     if not output.parent.is_dir():
         parser.error(f"output directory does not exist: {output.parent}")
 

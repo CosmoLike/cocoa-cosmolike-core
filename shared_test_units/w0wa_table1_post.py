@@ -1,4 +1,4 @@
-"""Shared Table 1 postprocessing evaluation and record production."""
+"""Shared postprocessing evaluation and record production."""
 
 from copy import deepcopy
 import json
@@ -19,11 +19,12 @@ def standard_row_explanation(row_label):
       row_label = selected CosmoLike postprocessing row label.
 
     Returns:
-      lines for the Table 1 record header.
+      lines for the postprocessing record header.
     """
     return [f"# CosmoLike keys: the selected row of cosmolike_postprocessing.json "
             f"({row_label}); kmax_boltzmann and CAMB: the high candidate "
             "of the w0wa scan"]
+
 
 def table1_setting(probe, ladder, output_root):
     """Return the Table 1 postprocessing setting of one probe.
@@ -69,15 +70,16 @@ def summary(accuracy, distance):
             int(np.count_nonzero(distance >= accuracy.LIMIT)))
 
 
-def old_record_rows(path, setting_sha, finer_sha, focused_sha):
+def old_record_rows(path, setting_sha, finer_sha, focused_sha, broad_sha):
     """Return {(bank, row): (delta_chi2, cosmolike_s, camb_s)} of an existing record.
 
     Arguments:
       path        = Path of the existing table1_postprocessing.txt.
-      setting_sha = canonical SHA-256 of the current Table 1 setting.
+      setting_sha = canonical SHA-256 of the current combined postprocessing setting.
       finer_sha   = canonical SHA-256 of the current finer reference
                     setting.
       focused_sha = canonical SHA-256 of the current focused rows.
+      broad_sha   = canonical SHA-256 of the previous broad rows in order.
 
     Raises:
       ValueError when the record holds another setting, finer reference or
@@ -94,8 +96,13 @@ def old_record_rows(path, setting_sha, finer_sha, focused_sha):
                          ("finer reference setting sha256 (canonical JSON)", finer_sha)):
         if f"# {label}: {value}\n" not in text:
             raise ValueError(f"{path} holds another {label}; run without --reuse-rows-from")
-    if f"rows sha256 {focused_sha}\n" not in text:
-        raise ValueError(f"{path} holds other focused points; run without --reuse-rows-from")
+    # The old scores are indexed by position. A different order for the
+    # same points would silently attach each score to another cosmology.
+    for bank, digest in (("focused", focused_sha), ("broad", broad_sha)):
+        headers = [line for line in text.splitlines() if line.startswith(f"# {bank} points:")]
+        if len(headers) != 1 or not headers[0].endswith(f", rows sha256 {digest}"):
+            raise ValueError(f"{path} holds other {bank} points or a different row order. "
+                             "Run without --reuse-rows-from.")
     rows = {}
     for line in text.splitlines():
         if line.startswith("#"):
@@ -127,8 +134,8 @@ def measure_table(
       points    = {"broad": [point, ...], "focused": [point, ...]}, each
                   point a {name: value} dict, in bank order.
       evaluated = {"broad": [index, ...], "focused": [index, ...]}: the
-                  rows of each bank that need new Table 1 predictions.
-      setting   = the Table 1 setting, {"likelihood": dict, "camb": dict}.
+                  rows of each bank that need new postprocessing predictions.
+      setting   = the combined postprocessing setting, {"likelihood": dict, "camb": dict}.
       baseline  = the LCDM MCMC setting, timed at every broad point for the
                   time ratios.
       work      = Path of the folder of the evaluation files.
@@ -136,7 +143,7 @@ def measure_table(
 
     Returns:
       (measured, mcmc) on rank 0: measured = {bank: evaluate() result of
-      the Table 1 setting} for each evaluated bank, mcmc = the evaluate()
+      the combined postprocessing setting} for each evaluated bank, mcmc = the evaluate()
       result of the MCMC setting at every broad point; (None, None) on the
       other ranks.
     """
@@ -144,7 +151,7 @@ def measure_table(
     # Rank pairing: paired_owners assigns each point of a group to one
     # rank. With the focused rows to evaluate there are two groups, and
     # they take disjoint halves of the ranks. The MCMC job below reuses
-    # broad_ranks, so a broad point runs the Table 1 setting and the MCMC
+    # broad_ranks, so a broad point runs the combined postprocessing setting and the MCMC
     # setting on the same rank: its time ratio compares two times taken on
     # the same cores.
     groups = 2 if evaluated["focused"] else 1
@@ -209,8 +216,9 @@ def score(
     dry_run,  # verify inputs only
     old_table=None,  # optionally reuse previously measured rows
     mpi_comm=None,  # distribute complete point pairs
+    records_root=None,  # existing inputs if separate from the destination
 ):
-    """Evaluate and score the Table 1 setting of one probe; write its record.
+    """Evaluate and score the combined postprocessing setting of one probe; write its record.
 
     Arguments:
       accuracy        = project w0wa accuracy driver module.
@@ -219,8 +227,8 @@ def score(
       table1_setting  = project function that joins native and CAMB controls.
       row_explanation = project function that describes that joined row.
       probe       = "shear" or "3x2pt".
-      output_root = Path of the folder of each probe's records
-                    (w0wa_accuracy/).
+      output_root = destination for the new postprocessing table.
+      records_root = existing inputs, defaulting to output_root.
       work_root   = Path of the folder of the evaluation files.
       dry_run     = True stops after the input checks and the reference
                     lookup; nothing is evaluated or written.
@@ -245,13 +253,15 @@ def score(
       header.
     """
     root = mpi_comm is None or 0 == mpi_comm.Get_rank()
+    if records_root is None:
+        records_root = output_root
     # Step 1: the w0wa example, the ladder, the finer reference and the
     # certified point banks, exactly as the w0wa scan builds them.
     info, like = accuracy.configuration(probe)
     ladder, finer = accuracy.candidates(info, like, probe)
     accuracy.verify_lcdm_start(probe)
     points = accuracy.bank(probe, info)
-    setting, row_label = table1_setting(probe, ladder, output_root)
+    setting, row_label = table1_setting(probe, ladder, records_root)
     # The setting must be at least as strict as the LCDM postprocessing
     # setting in every key, so it also serves LCDM chains.
     floor = accuracy.lcdm_post_floor(probe)
@@ -273,7 +283,7 @@ def score(
     if k_range < lcdm_k_range:
         problems.append(f"CAMB k range {k_range} (floor {lcdm_k_range})")
     if problems:
-        raise ValueError("The Table 1 setting is looser than the LCDM postprocessing "
+        raise ValueError("The combined postprocessing setting is looser than the LCDM postprocessing "
                          "setting in " + "; ".join(problems) + "; run "
                          "test_w0wa_accuracy.py --cosmolike-postprocessing --reselect "
                          "(stored distances, no model) or --cosmolike-postprocessing "
@@ -283,12 +293,17 @@ def score(
     cap = setting["likelihood"].get("lmax_nonlimber")
     reference_cap = finer["likelihood"].get("lmax_nonlimber")
     if cap is not None and reference_cap is not None and cap > reference_cap:
-        raise ValueError(f"The Table 1 setting has the non-Limber cap {cap}, above the "
+        raise ValueError(f"The combined postprocessing setting has the non-Limber cap {cap}, above the "
                          f"cap {reference_cap} of the finer reference; the score would "
                          "measure the reference's truncation, not the setting.")
-    # the determinism record of the probe, as the scoring run (--run) checks it
+    # A standalone reselect writes a new scan but performs no preflight.
+    # Locate the receipt independently and check its complete provenance.
+    receipt = "preflight/runtime_preflight.json"
+    receipt_root = records_root
+    if records_root != output_root:
+        receipt_root = accuracy.accuracy_driver.records_for(probe, receipt)
     problem = accuracy.receipt_problem(
-        output_root / probe / "preflight" / "runtime_preflight.json",
+        receipt_root / probe / receipt,
         accuracy.provenance(probe, info, ladder, finer), ladder, finer)
     if problem is not None:
         raise ValueError(problem)
@@ -328,22 +343,22 @@ def score(
             for key, value in setting["likelihood"].items():
                 if base.get(key) != value:
                     changed[key] = value
-            print(f"{probe} Table 1 setting, likelihood keys that differ from MCMC: {changed}; "
+            print(f"{probe} combined postprocessing setting, likelihood keys that differ from MCMC: {changed}; "
                   f"CAMB AccuracyBoost {setting['camb']['AccuracyBoost']}, k_per_logint "
                   f"{setting['camb']['k_per_logint']}, kmax {setting['camb']['kmax']}", flush=True)
     except Exception as error:
-        problem = f"Table 1 inputs for {probe}: {error}"
+        problem = f"Postprocessing inputs for {probe}: {error}"
     if mpi_comm is not None:
         problem = mpi_comm.bcast(problem, root=0)
     if problem is not None:
         raise ValueError(problem)
-    # The committed record (the default --output) holds the time ratios
-    # of Table 1, so it is written only at the timing count.
+    # A record explicitly published in the repository holds the time ratios
+    # used in the guide, so it requires the published thread count.
     from shared_test_units.common import TIMING_OMP_THREADS
-    if (output_root.resolve() == accuracy.OUTPUT.resolve()
+    if (output_root.resolve() == accuracy.PUBLISHED.resolve()
             and os.environ.get("OMP_NUM_THREADS") != TIMING_OMP_THREADS):
         raise ValueError(
-            f"The committed record holds Table 1 time ratios, and this run uses "
+            f"The committed record holds published time ratios, and this run uses "
             f"{os.environ.get('OMP_NUM_THREADS', 'unset')} OpenMP threads. Published times use "
             "the timing count: five threads, or every usable core of a machine "
             f"with fewer than five ({TIMING_OMP_THREADS} here). Rerun with "
@@ -351,7 +366,7 @@ def score(
     if dry_run:
         return
 
-    # Step 3: the Table 1 setting at both banks and the MCMC setting at the
+    # Step 3: the combined postprocessing setting at both banks and the MCMC setting at the
     # broad bank; each evaluate() call builds a fresh model.
     work = work_root.resolve() / probe
     work.mkdir(parents=True, exist_ok=True)
@@ -363,9 +378,14 @@ def score(
     if old_table is not None:
         from shared_test_units.reference_store import read_point_table
         old_points = read_point_table(old_table)
-        old_rows = old_record_rows(output_root / probe / "table1_postprocessing.txt",
-                                   accuracy.canonical(setting), accuracy.canonical(finer),
-                                   accuracy.canonical(points["focused"]))
+        previous = output_root / probe / "table1_postprocessing.txt"
+        if records_root != output_root and not previous.is_file():
+            folder = accuracy.accuracy_driver.records_for(probe, previous.name)
+            previous = folder / probe / previous.name
+        old_rows = old_record_rows(
+            previous, accuracy.canonical(setting), accuracy.canonical(finer),
+            accuracy.canonical(points["focused"]), accuracy.canonical(old_points),
+        )
         evaluated["focused"] = []
         for index in range(len(points["focused"])):
             kept[("focused", index)] = old_rows[("focused", index)]
@@ -462,7 +482,7 @@ def score(
     script = str(Path(producer).resolve().relative_to(accuracy.COCOA))
     folder = accuracy.REFERENCE / probe
     lines = [
-        f"# {project} w0wa {probe}: the Table 1 postprocessing setting scored as one "
+        f"# {project} w0wa {probe}: the combined postprocessing setting scored as one "
         f"setting against the finer reference of the w0wa scan",
         f"# producer: {script}",
         *row_explanation(row_label),
@@ -493,7 +513,7 @@ def score(
     from shared_test_units.common import TIMING_OMP_THREADS
     if os.environ["OMP_NUM_THREADS"] != TIMING_OMP_THREADS:
         lines.append(f"# not the timing count {TIMING_OMP_THREADS}: these ratios are "
-                     "not Table 1 timings")
+                     "not publication timings")
     lines.append("# bank row delta_chi2 cosmolike_s camb_s")
     if old_table is not None:
         lines.insert(-1, f"# rows kept from the previous record (same setting, finer "
@@ -505,8 +525,62 @@ def score(
             delta, cosmolike, camb = table[rows][index]
             lines.append(f"{rows} {index} {delta:.17g} {cosmolike:.6g} {camb:.6g}")
     output = output_root / probe / "table1_postprocessing.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines) + "\n")
     for line in lines:
         if line.startswith("#"):
             print(line, flush=True)
     print(f"wrote {output}", flush=True)
+
+
+def main(accuracy, score):
+    """Parse the project command and call its bound scorer.
+
+    Arguments:
+      accuracy = project accuracy module, including the probe roster.
+      score = project scorer with its own input and provenance checks.
+    """
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--probe", choices=tuple(accuracy.PROBES), required=True)
+    parser.add_argument("--output", type=Path,
+                        help="Read and write in this run folder. By default write "
+                             "to chains/score_w0wa_table1_post.")
+    parser.add_argument("--work", type=Path, default=accuracy.WORK,
+                        help="Evaluation files under the run or chains/w0wa_accuracy")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Build the setting and look up the references only")
+    parser.add_argument("--reuse-rows-from", type=Path, default=None,
+                        help="previous broad bank (prior_25.txt): keep the rows of the "
+                             "existing record whose point is unchanged")
+    parser.add_argument("--mpi", action="store_true",
+                        help="Share postprocessing points across MPI ranks")
+    arguments = parser.parse_args()
+    comm = None
+    # Without --mpi, a run under mpirun stops: the launchers of Open MPI,
+    # MPICH, PMIx and MVAPICH set one of the variables below, and any() is
+    # True when one of them counts more than one process.
+    if arguments.mpi:
+        from mpi4py import MPI
+        comm = MPI.COMM_WORLD
+    elif any(1 < int(os.environ.get(key, "1")) for key in (
+            "OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "PMIX_SIZE", "MV2_COMM_WORLD_SIZE")):
+        parser.error("Use --mpi when launching the Table 1 check on multiple ranks")
+    records = arguments.output
+    output = arguments.output
+    if output is None:
+        records = accuracy.accuracy_driver.records_for(
+            arguments.probe, "cosmolike_postprocessing.json",
+        )
+        output = accuracy.PROJECT / "chains" / "score_w0wa_table1_post"
+        if os.environ.get("COCOA_TEST_RUN"):
+            output = accuracy.OUTPUT
+    score(
+        probe=arguments.probe,
+        output_root=output,
+        records_root=records,
+        work_root=arguments.work,
+        dry_run=arguments.dry_run,
+        old_table=arguments.reuse_rows_from,
+        mpi_comm=comm,
+    )

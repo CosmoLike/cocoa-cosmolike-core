@@ -38,6 +38,7 @@ from .common import HIGH_ACCURACY_CAMB_EXTRA_ARGS, TIMING_OMP_THREADS, require_t
 from .freeze import configure_nmodels_threads
 from .projection_suites import _check_native_threads, _interface, _masked_vector_fn
 from .suites import nmodels_current_info, nmodels_draw, nmodels_focused_points
+from .plot_style import set_figure_style
 
 
 # Each configuration is evaluated untimed at the target (its vector, and
@@ -294,7 +295,7 @@ def _read_inputs(u, args):
         if args.point is not None or args.timing_points is not None:
             raise ValueError("Use --config with custom point and timing files.")
         example = "example2"
-        info, _ = nmodels_current_info(u=u, example=example)
+        info, center = nmodels_current_info(u=u, example=example)
         case = u.EXAMPLES[example]
         like = case["likelihood"]
         tests = Path(u.TESTS_DIR)
@@ -308,7 +309,17 @@ def _read_inputs(u, args):
         index = seeds.index(seed)
         broad, _ = nmodels_draw(u=u, example=example)
         target = broad[index]
-        focused, _ = nmodels_focused_points(u=u, example=example)
+        # Some standalone timing studies use an archived joint 95% bank
+        # pinned by its full file hash. Keep that validator separate from
+        # the current 68%/95% draw and its replay checks.
+        if getattr(u, "ACCURACY_DIAGNOSTIC_ARCHIVED_TIMING", False):
+            from .fourier_cap_scan import archived_focused_points
+
+            focused, _ = archived_focused_points(
+                u=u, example=example, info=info, center=center,
+            )
+        else:
+            focused, _ = nmodels_focused_points(u=u, example=example)
         timing = focused[:TIMING_COUNT]
         scores = Path(tests_path(u, case["nmodels_broad_scores"]))
         expected_score = float(np.loadtxt(scores)[index, 2])
@@ -693,24 +704,7 @@ def plot_diagnostic(directory):
         raise ValueError("Reference runtimes must be finite and positive.")
     rows = np.arange(len(results))
     with matplotlib.rc_context():
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
+        set_figure_style()
         fig, (accuracy, wall_cost, native_cost) = plt.subplots(
             1, 3, sharey=True,
             figsize=(11, max(7, 1.5 + 0.28 * len(results))),

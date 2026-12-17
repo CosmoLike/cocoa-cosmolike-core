@@ -37,13 +37,14 @@ def repeated_implementations(folders):
     return duplicates
 
 
-def test_shared_data_vector_drivers(pytestconfig):
+def test_shared_survey_drivers(pytestconfig):
     """Check the installed two-point surveys during a cross-project audit."""
     root = Path(__file__).resolve().parents[5]
     folders = []
     for project in launch_projects(root=root, pytestconfig=pytestconfig):
         if (project / "tests/survey_test_settings.py").is_file():
             folders.append(project / "tests/data_vector")
-    if len(folders) > 1:
+            folders.append(project / "tests/covariance")
+    if len(folders) > 2:
         duplicates = repeated_implementations(folders)
         assert not duplicates, "Share the copied test logic in shared_test_units\n" + "\n".join(duplicates)

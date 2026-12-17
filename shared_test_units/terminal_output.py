@@ -97,8 +97,8 @@ TITLES = {
     "fom_3x2pt": "Check Fisher convergence for 3×2pt",
     "w0wa_lcdm_baseline_shear": "Cosmic shear — ΛCDM MCMC settings on broad w0wa points",
     "w0wa_lcdm_baseline_3x2pt": "3×2pt — ΛCDM MCMC settings on broad w0wa points",
-    "w0wa_table1_shear": "Cosmic shear — w0wa postprocessing (Table 1)",
-    "w0wa_table1_3x2pt": "3×2pt — w0wa postprocessing (Table 1)",
+    "w0wa_table1_shear": "Cosmic shear — w0wa postprocessing",
+    "w0wa_table1_3x2pt": "3×2pt — w0wa postprocessing",
     "w0wa_retime_both": "Time w0wa and ΛCDM settings for both probes",
     "w0wa_retime_shear": "Time w0wa and ΛCDM settings for cosmic shear",
     "w0wa_retime_3x2pt": "Time w0wa and ΛCDM settings for 3×2pt",
@@ -901,7 +901,7 @@ def show_w0wa_accuracy_line(
         return True
     if re.match(r"^\w+ (broad_finer|finer): ", line):
         return True
-    if re.match(r"^\w+ Table 1 setting, likelihood keys that differ from MCMC:", line):
+    if re.match(r"^\w+ (?:Table 1|combined postprocessing) setting, likelihood keys that differ from MCMC:", line):
         return True
     score = re.fullmatch(
         r"# (broad|focused): largest delta chi2 (\S+), median (\S+), "
@@ -1446,7 +1446,7 @@ def show_step(
         print("      Compare predictions with the high-accuracy w0wa reference.")
         print("      Broad points guide postprocessing. They do not set MCMC accuracy.")
     if name.startswith("w0wa_table1_"):
-        print("      Compare the Table 1 predictions with the high-accuracy w0wa reference.")
+        print("      Compare the combined postprocessing predictions with the high-accuracy w0wa reference.")
     if name.startswith("w0wa_retime_"):
         print("      Time ten points per probe after warm-up.")
         print("      Each point stays on one rank across settings and its ΛCDM twin.")

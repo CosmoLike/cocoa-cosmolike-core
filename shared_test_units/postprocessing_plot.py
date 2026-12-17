@@ -1,6 +1,7 @@
 """Draw the CosmoLike postprocessing ladders from a survey's measured records."""
 
 import json
+import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -346,3 +347,30 @@ def plot(records, output):
     for probe in PROBES:
         entry = load(records / probe / "cosmolike_postprocessing.json")
         plot_probe(entry, probe, output / f"cosmolike_postprocessing_{probe}")
+
+
+def default_records(script):
+    """Read both probes from the same run, local scan or published folder."""
+    run = os.environ.get("COCOA_TEST_RUN")
+    if run:
+        return Path(run).resolve() / "tests/data_vector/w0wa_accuracy"
+    standalone = script.parents[2] / "chains/test_w0wa_accuracy"
+    if all((standalone / probe / "cosmolike_postprocessing.json").is_file()
+           for probe in PROBES):
+        return standalone
+    return script.with_name("w0wa_accuracy")
+
+
+def main(script):
+    """Plot both probes into the project chains folder by default."""
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description="Plot the CosmoLike postprocessing scan of both w0wa probes.")
+    parser.add_argument("--records", type=Path, default=default_records(script),
+                        help="Folder of <probe>/cosmolike_postprocessing.json")
+    parser.add_argument("--output", type=Path,
+                        default=script.parents[2] / "chains/plot_cosmolike_postprocessing",
+                        help="Folder for the two postprocessing figures")
+    args = parser.parse_args()
+    plot(args.records, args.output)
+    print(f"wrote {args.output}/cosmolike_postprocessing_<probe>.png and .pdf")

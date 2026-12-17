@@ -1483,7 +1483,7 @@ class W0waAccuracyCore:
         return references
 
     def reused_reference(self, probe, like, label, setting, rows, old_rows, store, work,
-                         mpi_comm=None, root=True):
+                         mpi_comm=None, root=True, anchor=None):
         """Return a broad reference from the rows an older bank shares, plus the new rows.
 
         With --reuse-rows-from, a broad bank in which some rows were replaced
@@ -1506,6 +1506,8 @@ class W0waAccuracyCore:
           old_rows       = the broad points of the old bank.
           store          = the store context.
           work           = folder of the evaluation files.
+          anchor         = live candidate supplying precision and mask when
+                           every requested point belongs to the old bank.
           mpi_comm, root = as in evaluate_all.
 
         Returns:
@@ -1557,7 +1559,18 @@ class W0waAccuracyCore:
         for index, point in enumerate(rows):
             if dict(point) not in [dict(old) for old in old_rows]:
                 missing.append(index)
-        vectors, first = evaluate_rows(missing, 'new_rows')
+        if not rows:
+            raise ValueError(f'{label}: the requested reference bank is empty')
+        if missing:
+            vectors, first = evaluate_rows(missing, 'new_rows')
+        elif anchor is not None:
+            # The store saves a mask and a digest of the precision matrix.
+            # Check both against a live candidate before using any cached rows.
+            vectors, first = {}, anchor
+        else:
+            # A standalone caller without a live candidate needs one row to
+            # obtain the precision. Keep the result in case the store misses.
+            vectors, first = evaluate_rows([0], 'data_check')
 
         def evaluate_old_row(row):
             """Return the reference vector at one old point (each rank writes its own file).
@@ -1592,7 +1605,9 @@ class W0waAccuracyCore:
         if reused is None:
             kept = [index for index in range(len(rows)) if index not in vectors]
             if kept:
-                more, _ = evaluate_rows(kept, 'kept_rows')
+                more, measured = evaluate_rows(kept, 'kept_rows')
+                if not vectors:
+                    first = measured
                 vectors.update(more)
         else:
             if (reference_store.precision_digest(precision=first['precision'])

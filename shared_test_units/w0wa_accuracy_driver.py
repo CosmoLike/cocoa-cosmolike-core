@@ -811,6 +811,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             step=f'w0wa_cosmolike_post_{probe}',
             comm=mpi_comm,
         )
+        reuse = []
         for label, current in references.items():
             setting = current['setting']
             key = current['key']
@@ -818,9 +819,9 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             if root:
                 print(f'reference {label} (broad rows): {key["reason"]}', flush=True)
             if entry is None and old_rows is not None:
-                references[label]['measured'] = self.reused_reference(
-                    probe, like, label, setting, rows, old_rows, store, work, mpi_comm, root)
-            if entry is None and references[label]['measured'] is None:
+                # A fully reusable bank needs a candidate's live precision.
+                reuse.append(label)
+            elif entry is None:
                 jobs.append({'probe': probe, 'setting': setting, 'rows': rows,
                              'target': work / (label + '.npz')})
         # one evaluation file, setting, label, integration setting and record
@@ -846,6 +847,22 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             root_only=True,
             post=True,
         )
+        if reuse:
+            # Only rank zero holds the full result list. All ranks need
+            # the same data metric to validate the old rows and agree on
+            # which missing references to compute.
+            anchor = None
+            if root:
+                first = measured[len(jobs) - len(names)]
+                anchor = {'precision': first['precision'], 'mask': first['mask']}
+            if mpi_comm is not None:
+                anchor = mpi_comm.bcast(anchor, root=0)
+            for label in reuse:
+                current = references[label]
+                current['measured'] = self.reused_reference(
+                    probe, like, label, current['setting'], rows, old_rows,
+                    store, work, mpi_comm, root, anchor=anchor,
+                )
         # Compare the saved mask and precision with the live likelihood.
         # All ranks participate in a replacement if the earlier data differ.
         retry = []
@@ -1564,30 +1581,13 @@ class W0waAccuracyDriver(W0waAccuracyCore):
           differ, a plane does not resolve, or the legend covers the data.
         """
         import numpy as np
-        import matplotlib
-        matplotlib.use('Agg')
+        from .plot_style import configure_plotting
+
+        configure_plotting()
         from matplotlib import pyplot as plt
         from matplotlib.colors import LogNorm
         _, pair_coordinates = self.figure_helpers()
 
-        matplotlib.rcParams['mathtext.fontset'] = 'stix'
-        matplotlib.rcParams['font.family'] = 'STIXGeneral'
-        matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-        matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-        matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-        matplotlib.rcParams['xtick.bottom'] = True
-        matplotlib.rcParams['xtick.top'] = False
-        matplotlib.rcParams['ytick.right'] = False
-        matplotlib.rcParams['axes.edgecolor'] = 'black'
-        matplotlib.rcParams['axes.linewidth'] = '1.0'
-        matplotlib.rcParams['axes.labelsize'] = 'medium'
-        matplotlib.rcParams['axes.grid'] = True
-        matplotlib.rcParams['grid.linewidth'] = '0.0'
-        matplotlib.rcParams['grid.alpha'] = '0.18'
-        matplotlib.rcParams['grid.color'] = 'lightgray'
-        matplotlib.rcParams['legend.labelspacing'] = 0.77
-        matplotlib.rcParams['savefig.bbox'] = 'tight'
-        matplotlib.rcParams['savefig.format'] = 'pdf'
         records = []
         values = []
         for path in paths:
@@ -1678,6 +1678,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             if legend.get_window_extent().overlaps(axes[row, 0].get_window_extent()):
                 raise ValueError('Legend overlaps the score panel')
         fig.colorbar(colored, ax=axes[:, 1:], label=r'$\Delta\chi^2$', extend='both')
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(output, dpi=180)
         plt.close(fig)
 
@@ -1774,6 +1775,19 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         return {'lcdm_postprocessing_floor':
                 self.lcdm_post_floor(probe, lcdm_example)}
 
+    def records_for(self, probe, filename):
+        """Find a standalone measurement or use the published input.
+
+        Arguments:
+          probe = the survey probe folder.
+          filename = the record required for this operation.
+
+        Explicit run directories never fall back to a published record.
+        """
+        if os.environ.get('COCOA_TEST_RUN') or (self.OUTPUT / probe / filename).is_file():
+            return self.OUTPUT
+        return self.PUBLISHED
+
     def main(self):
         """Parse the options and run one stage (see the module docstring).
 
@@ -1808,7 +1822,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                        'check-receipts', 'cosmolike-postprocessing'):
             modes.add_argument('--' + option, action='store_true')
         modes.add_argument('--worker', type=Path)
-        parser.add_argument('--output', type=Path, default=self.OUTPUT)
+        parser.add_argument('--output', type=Path,
+                            help='Record folder, default chains/test_w0wa_accuracy')
+        parser.add_argument('--install', action='store_true',
+                            help='--points only: publish to the certified Fisher folder')
         parser.add_argument('--work', type=Path, default=self.WORK,
                             help='Temporary vectors under the active run, or '
                                  'chains/w0wa_accuracy for standalone commands')
@@ -1850,6 +1867,21 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                                  'references again and rewrite their entries of the '
                                  'reference store')
         args = parser.parse_args()
+        if args.install and (not args.points or args.output is not None):
+            parser.error('--install requires --points without --output')
+        if args.worker and args.output is None:
+            parser.error('--worker requires an explicit --output file')
+        records = args.output
+        if args.output is None:
+            args.output = self.OUTPUT
+            if args.validate_production:
+                records = self.PUBLISHED
+            elif args.reselect:
+                records = self.records_for(args.probe, 'cosmolike_postprocessing.json')
+            elif args.plot or args.apply_selection:
+                records = self.records_for(args.probe, 'results.json')
+            else:
+                records = args.output
         if args.recompute_references and not (args.run or args.cosmolike_postprocessing):
             parser.error('--recompute-references belongs to --run and '
                          '--cosmolike-postprocessing')
@@ -1889,7 +1921,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         if args.plot:
             if '3x2pt' != args.probe:
                 parser.error('--plot currently compares tracked 3x2pt LCDM and w0wa records')
-            self.plot_records([args.lcdm_record, args.output / args.probe / 'results.json'],
+            self.plot_records([args.lcdm_record, records / args.probe / 'results.json'],
                          args.output / args.probe / 'lcdm_w0wa_accuracy.png',
                          pairs=args.pairs)
             return
@@ -1915,13 +1947,14 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                 parser.error('--points requires --fisher-input with a certified reference')
             self.dependencies()
             from mcmc_w0wa_fisher import bank as build_bank
+            destination = self.REFERENCE if args.install else args.output
             build_bank(probe=args.probe, reference=args.fisher_input,
-                       output=self.REFERENCE / args.probe)
+                       output=destination / args.probe)
             return
         info, like = self.configuration(args.probe)
         ladder, finer = self.candidates(info, like, args.probe, args.lcdm_example)
         if args.validate_production:
-            record_path = args.output / args.probe / 'results.json'
+            record_path = records / args.probe / 'results.json'
             self.committed(record_path)
             # the baseline copy (info) by default, the yaml the records were
             # made with; --yaml checks another file, such as the user's
@@ -1937,7 +1970,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             # the record of --output, committed or not (a new --run): its
             # selected controls are the new defaults of the w0wa example
             from apply_selected_settings import apply_settings
-            record_path = args.output / args.probe / 'results.json'
+            record_path = records / args.probe / 'results.json'
             record = json.loads(record_path.read_text())
             target = args.yaml
             if target is None:
@@ -2015,8 +2048,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             out = args.output.resolve() / args.probe
             if args.reselect:
                 # no model: the stored distances with the current rules
-                record = self.cosmolike_post_reselect(args.probe, scan, points['broad'],
-                                                 out / 'cosmolike_postprocessing.json')
+                record = self.cosmolike_post_reselect(
+                    args.probe, scan, points['broad'],
+                    records / args.probe / 'cosmolike_postprocessing.json',
+                )
             else:
                 # the references are reused from the store when their key matches
                 from shared_test_units import reference_store
@@ -2164,7 +2199,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             broad_measured = self.reused_reference(
                 args.probe, like, 'broad_finer', finer, points['broad'],
                 reference_store.read_point_table(args.reuse_rows_from), store, work,
-                mpi_comm, root)
+                mpi_comm, root, anchor=anchor)
         if pooled:
             broad_results = focused_results
             for name in broad_names:
