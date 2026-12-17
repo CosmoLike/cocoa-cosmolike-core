@@ -611,7 +611,8 @@ for human readers, including advanced undergraduate physics students.
 Explain the physics, define symbols and approximations, and describe each
 source file and how its calculation fits into the module. Cite the papers
 directly. Never send readers to Claude/bot skills or untracked study
-directories for an explanation. Port the necessary physics into the
+directories for an explanation; no file of Cosmolike Core sends readers
+to Cocoa's local `to_reproduce/`. Port the necessary physics into the
 README itself. Keep machine-local library paths, build commands, internal
 benchmark recipes and technical rationale in the skill references. Keep
 execution history in separate logs, not in maintained explanatory references.
