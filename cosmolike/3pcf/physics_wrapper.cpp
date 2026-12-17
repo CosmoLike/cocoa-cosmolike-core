@@ -106,7 +106,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const double wa, // compatibility scalar; never read
   const double ns, // compatibility scalar; never read
   const double sigma8, // compatibility scalar; does not rescale power
-  const arma::Col<double>& los_z, // line-of-sight integration redshifts
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
   const bool source_readers,
@@ -131,12 +132,13 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
 
   // One chained size check: cubic preparation needs at least four k
   // nodes, four z nodes and four source-coordinate nodes; the line of
-  // sight needs at least two nodes; at least one source bin must exist;
-  // every count must fit the C int fields of physics_input_3pcf.
+  // sight needs a rule of order at least two; at least one source bin
+  // must exist; every count must fit the C int fields of
+  // physics_input_3pcf.
   if (!(4 <= k.n_elem && INT_MAX >= k.n_elem
         && 4 <= z.n_elem && INT_MAX >= z.n_elem
         && 0 < sources.n_rows && INT_MAX >= sources.n_rows
-        && 2 <= los_z.n_elem && INT_MAX >= los_z.n_elem
+        && 2 <= nlos
         && 4 <= nsource && INT_MAX >= nsource)) {
     spdlog::critical("3pcf physics wrapper: invalid model dimensions");
     std::exit(1);
@@ -178,7 +180,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   input.nk = static_cast<int>(k.n_elem);
   input.nz = static_cast<int>(z.n_elem);
   input.nbin = static_cast<int>(sources.n_rows);
-  input.nlos = static_cast<int>(los_z.n_elem);
+  input.nlos = nlos;
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
@@ -195,7 +197,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     input.nsource = static_cast<int>(source_z.n_elem);
     input.source_z = source_z.memptr();
   }
-  input.los_z = los_z.memptr();
+  input.los_zmin = los_zmin;
   input.omega_m = omega_m;
   input.omega_de = omega_de;
   input.w0 = w0;

@@ -295,10 +295,11 @@ on model identity alone: include the complete query dictionary, as the
 project's `JointPrediction` does. Old dictionaries and projection grids
 retain their own values. The model already prepares all three power modes.
 
-The source, LOS, pixel-window and feedback setters copy replacement arrays
-before freeing their old storage. A native caller may resubmit a borrowed
-bridge input, including a shorter valid LOS/window prefix or an unchanged
-source axis alongside new densities. Such a call must not read freed input.
+The source, pixel-window and feedback setters copy replacement arrays
+before freeing their old storage; the LOS setter takes two scalars, los_zmin
+and the Gauss-Legendre order. A native caller may resubmit a borrowed bridge
+input, including a shorter valid window prefix or an unchanged source axis
+alongside new densities. Such a call must not read freed input.
 `tests/test_bridge_cache.py` in the project checks these public C calls
 through a compiler-checked helper, alongside IA/amplitude A/B/A reuse and
 continued physical-input invalidation. No hand-written Python struct layout
@@ -473,10 +474,13 @@ and arrays, so the two C++ adapters share one numerical implementation.
 
 Sampling counts use `accuracy_boost`; fixed quadrature counts use
 `integration_accuracy_boost`. Counts that keep both endpoints refine their
-N-1 intervals. LOS nodes use a dyadic subdivision of each original redshift
-interval, with factor `accuracy_boost * integration_accuracy_boost * chi_boost`.
-Old nodes remain exactly present; the C model reevaluates chi and trapezoidal
-distance weights. Bounds remain fixed and a subdivision above 1024 is refused.
+N-1 intervals. The LOS is a fixed Gauss-Legendre rule in the scale factor
+from los_zmin to the last background redshift, as in cosmo2D.c.
+`accuracy_los_count` resolves its order as ceil(N*factor), factor =
+`accuracy_boost * integration_accuracy_boost * chi_boost`, with the checks of
+`malloc_gslint_glfixed_scaled` (finite positive factor, order within the int
+range). The C model places the nodes in increasing z with distance weights
+w/(a^2 dz/dchi); a refined rule does not keep the baseline nodes.
 All controls resolve from unboosted baselines, never from their previous result.
 
 Individual controls separate kernel sampling, fit-z anchors, physical dense
@@ -643,11 +647,12 @@ and the declared finite-grid normalization. Three-point NLA normalizes on the
 kernel-distance grid, while its quadratic TATT residual normalizes on the
 source-distance grid. Lensing uses the source-redshift trapezoid norm.
 
-The upstream three-point lensing constant uses c=299792 km/s; core coverH0
-uses 299792.458. The lensing-prefactor difference is about 3.06e-6. Core g_tomo
+The three-point lensing prefactor reads the core's cosmology.coverH0 =
+2997.92458 Mpc/h, set in its definition in structs.c (upstream fastnc used
+c = 299792 km/s). Core g_tomo
 uses cumulative integrals on fine uniform-a samples, coarse linear reads and
 a near-observer zero interval; three-point preparation uses explicit source
-z samples and a uniform-z kernel grid starting at the first LOS node. Source
+z samples and a uniform-z kernel grid starting at los_zmin. Source
 reconstruction, shifted support, endpoint rules and normalization must match
 before treating differences as integration error. Explicit bridge sources are
 already shifted; the struct-source route refuses nonzero shifts.

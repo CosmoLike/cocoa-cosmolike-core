@@ -8,7 +8,14 @@
 FPT FPTIA;
 FPT FPTbias;
 FPT FPTkaiser;
-cosmopara cosmology;
+// coverH0 and rho_crit are unit constants, not model parameters: they are
+// set here, where the struct is defined, so they hold from program start,
+// before any setup runs, and reset_cosmology_struct leaves them alone.
+cosmopara cosmology =
+{
+  .coverH0 = 2997.92458,  // c/H0 in Mpc/h (c = 299792.458 km/s, H0 = 100 h)
+  .rho_crit = 7.4775e+21  // 3 H0^2/(8 pi G) in M_sun/h per (c/H0)^3
+};
 tomopara tomo;
 redshiftparams redshift;
 
@@ -98,8 +105,7 @@ void reset_like_struct(void)
 
 void reset_cosmology_struct(void)
 {
-  cosmology.coverH0 = 2997.92458;
-  cosmology.rho_crit = 7.4775e+21;
+  // coverH0 and rho_crit keep the values of the definition above
   cosmology.MGSigma = 0.0;
   cosmology.MGmu = 0.0;
   cosmology.Omega_b = 0.0;

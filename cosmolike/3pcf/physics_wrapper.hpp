@@ -115,7 +115,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   double wa, // compatibility scalar; never read
   double ns, // compatibility scalar; never read
   double sigma8, // compatibility scalar; does not rescale power
-  const arma::Col<double>& los_z, // line-of-sight nodes, increasing
+  double los_zmin, // lower redshift end of the line of sight
+  int nlos, // Gauss-Legendre order of the line-of-sight integral
   int kernel_nz, // radial-kernel resolution (physics_3pcf.h)
   bool source_readers, // keep cubic source reads for comparisons
   int table_boost, // dense-grid factor; zero selects the default

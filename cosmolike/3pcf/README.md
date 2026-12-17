@@ -460,7 +460,7 @@ finite-triangle mean need an estimator comparison before they are used
 together. An aperture radius is a smoothing scale; it is not an angular
 cut on each side of a galaxy triangle.
 
-The [estimator FAQ of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#estimator)
+The estimator FAQ of the des_3pcf project README ("How do the included Y3 products relate to the published analysis?")
 describes the original side-bin bank, the explicit cuts and the
 representative-side choices. The optional `pixel_window` array holds
 scalar $`W(\ell)`$ values at consecutive integer multipoles from zero.
@@ -862,7 +862,7 @@ but keeps measured vectors, joint covariance and trained networks
 external. A forecast configuration must therefore identify its source
 curves and noise inputs rather than silently borrowing Y3 values.
 
-The [compression FAQ of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#compression)
+The compression FAQ of the des_3pcf project README ("What does optional compression change?")
 explains optional fixed linear statistics and the normalized Percival
 finite-simulation likelihood. Conditional $`\xi`$ compression preserves
 the joint local Gaussian response information while keeping each
@@ -978,8 +978,8 @@ owns all of these arrays. Source nodes must lie inside the background
 range. Only a source node at the actual observer requires a zero density
 there.
 
-Source sampling, prepared-window sampling (`kernel_nz`) and
-line-of-sight integration sampling are separate approximations. A dense
+Source sampling, prepared-window sampling (`kernel_nz`) and the
+line-of-sight quadrature order are separate approximations. A dense
 source curve does not by itself resolve its projected kernel or its
 radial integral. The companion project's `source_boost`, `kernel_boost`
 and `chi_boost` controls test those stages separately.
@@ -1244,14 +1244,15 @@ $`\lceil N b\rceil`$. For an interpolation grid with endpoints, it is
 $`\lceil(N-1)b\rceil+1`$. Each individual stage multiplier multiplies its
 applicable global factor.
 
-The line-of-sight calculation uses a fixed trapezoidal integral in comoving
-distance. It subdivides its input redshift nodes interval by interval, and
-the physical model evaluates the distance at every new node. The
-subdivision is the smallest power of two at or above
-`accuracy_boost * integration_accuracy_boost * chi_boost`. Thus all old nodes
-and both limits remain present, including for a nonuniform baseline grid.
-The resolver refuses a subdivision above 1024. A boost of three requests
-four subintervals; the resolved node count records that distinction.
+The line-of-sight integral runs over comoving distance from `los_zmin` to the
+last background redshift. As in the Limber integrals of `cosmo2D.c`, it uses a
+fixed Gauss–Legendre rule in the scale factor $`a=1/(1+z)`$. A node with
+weight $`w_a`$ carries the distance weight $`w_a/(a^2\,dz/d\chi)`$, because
+$`dz/da=-1/a^2`$. The order of the rule is $`\lceil N b\rceil`$, with $`N`$ the
+baseline order and $`b`$ =
+`accuracy_boost * integration_accuracy_boost * chi_boost`, the rule of
+`malloc_gslint_glfixed_scaled` in `basics.c`. A refined rule places all of its
+nodes anew, so its nodes do not include the baseline nodes.
 
 The counts passed into the constructor remain the unboosted baseline. Applying
 the same controls again to that baseline gives identical counts. It
@@ -1267,7 +1268,7 @@ each one obeys.
 
 | Control | Quantity refined | Global factor |
 |---|---|---|
-| `chi_boost` | LOS intervals, with nested old nodes | Both |
+| `chi_boost` | Gauss–Legendre order of the LOS integral | Both |
 | `kernel_boost` | Source-window redshift grid | Sampling |
 | `source_boost` | Independent uniform source-density grid, when the configuration declares one | Sampling |
 | `fit_z_boost` | Matter-fit redshift anchors | Sampling |
@@ -1328,7 +1329,7 @@ fixed response file has no emulator from which to obtain new input values;
 only its dense interpolation can be refined. For dynamic BACCO, a global
 sampling boost increases all four input counts and the dense multiplier,
 so its memory cost can grow rapidly. Refine one axis at a time. The
-[BACCO notebook](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf/blob/main/notes/baryonic_feedback/EXAMPLE_FISHER_BACCO.ipynb) distinguishes these sampling
+BACCO notebook (`notes/baryonic_feedback/EXAMPLE_FISHER_BACCO.ipynb` in the des_3pcf project) distinguishes these sampling
 checks from changes to the physical continuation beyond the trained domain.
 
 Projection settings still expose the individual axis counts (`nr`, `nu`,
@@ -1456,7 +1457,7 @@ cannot be edited after construction, and boundary behavior is an
 explicit choice: stop the process on out-of-range queries or hold each
 boundary value.
 
-The [baryonic feedback section of the project README](https://github.com/SBU-COSMOLIKE/cocoa_des_3pcf#feedback)
+The section "Baryonic feedback" of the des_3pcf project README
 defines units, array order, metadata, the executed teaching notebook and
 calibration limits. The covariance does not acquire a feedback response
 from this mean calculation.

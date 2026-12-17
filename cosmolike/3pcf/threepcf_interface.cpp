@@ -1105,15 +1105,13 @@ static void bind_threepcf_core_bridge(
       "table after a change.",
       py::arg("ns"), py::arg("sigma8"), py::arg("w0"), py::arg("wa"));
 
-  core.def("set_los", [](
-    const array_3pcf& z // redshift coordinates of the supplied values
-  ) {
-    threepcf_bridge_set_los(bridge_vector_3pcf(z, "los_z"),
-        static_cast<int>(z.size()));
-  }, "Supply the line-of-sight projection nodes: positive, strictly "
-     "increasing redshifts, at least two. The model refuses to build "
-     "before this setter has run.",
-      py::arg("z").noconvert());
+  core.def("set_los", &threepcf_bridge_set_los,
+      "Supply the line-of-sight integral: los_zmin, its lower redshift "
+      "end (above zero, below the last background redshift), and nlos, "
+      "the order of its Gauss-Legendre rule in the scale factor (at "
+      "least two). The model refuses to build before this setter has "
+      "run.",
+      py::arg("los_zmin"), py::arg("nlos"));
 
   core.def("set_resolution", &threepcf_bridge_set_resolution,
       "Supply the model preparation resolution (physics_3pcf.h); the "
@@ -1790,58 +1788,45 @@ int accuracy_count_3pcf(
 }
 
 // ---------------------------------------------------------------------------
-// Refined line-of-sight nodes. Instead of scaling a count, this
-// helper subdivides the supplied node list itself: each interval
-// splits into the next power of two at or above the combined boost,
-// so every original node survives at its exact position and a
-// refined grid remains comparable to its baseline node by node. The
-// last node is written directly rather than through the interval
-// arithmetic, so it matches the supplied endpoint exactly.
+// Resolved order of the line-of-sight integral. The model integrates
+// the line of sight with a fixed Gauss-Legendre rule in the scale
+// factor (physics_3pcf.h), so refinement raises the order of that
+// rule, as malloc_gslint_glfixed_scaled (basics.c) does for the Limber
+// integrals of cosmo2D.c: the order becomes ceil(count*factor), with
+// factor = accuracy_boost * integration_accuracy_boost * chi_boost.
+// A refined rule places all its nodes anew; it does not keep the
+// nodes of the baseline rule.
+//
+// The product is formed in double, so a large factor cannot overflow
+// an int before the range check. The negated comparisons also reject
+// a NaN factor, because every comparison with NaN is false.
 //
 // Returns:
-//   the subdivided node array, (N - 1)*subdivision + 1 long
+//   the refined Gauss-Legendre order as a C int
 //
-// Refuses: fewer than two nodes, non-increasing or nonpositive
-// nodes, a combined boost above 1024, and a node count beyond the C
-// int range.
+// Refuses: a count that is not an integer of at least two, a factor
+// that is not finite and positive, and an order beyond the C int
+// range.
 // ---------------------------------------------------------------------------
-static array_3pcf accuracy_los_3pcf(
+static int accuracy_los_3pcf(
   const py::dict& accuracy, // global and chi multipliers
-  const array_3pcf& baseline // supplied positive increasing LOS redshifts
+  const double count // baseline Gauss-Legendre order, before refinement
 )
 {
   const auto controls = init_accuracy_3pcf(accuracy);
-  if (baseline.ndim() != 1 || baseline.size() < 2) {
-    throw py::value_error("LOS baseline needs two increasing nodes.");
+  if (!(std::isfinite(count) && count >= 2.0
+        && std::floor(count) == count)) {
+    throw py::value_error("LOS order must be an integer of at least two.");
   }
   const double factor = py::cast<double>(controls["accuracy_boost"]) *
     py::cast<double>(controls["integration_accuracy_boost"]) *
     py::cast<double>(controls["chi_boost"]);
-  if (!std::isfinite(factor) || factor > 1024.0) {
-    throw py::value_error("LOS subdivision exceeds 1024.");
+  const double order = std::ceil(count*factor);
+  if (!(factor > 0.0) || !(order <= INT_MAX)) {
+    throw py::value_error("LOS order exceeds the C int range or the "
+      "boost product is invalid.");
   }
-  int subdivision = 1;
-  while (subdivision < factor) { subdivision *= 2; }
-  const auto nodes = baseline.unchecked<1>();
-  for (py::ssize_t i=0; i<baseline.size(); i++) {
-    if (!std::isfinite(nodes(i)) || nodes(i) <= 0.0
-        || (i > 0 && nodes(i) <= nodes(i-1))) {
-      throw py::value_error("LOS baseline needs increasing positive nodes.");
-    }
-  }
-  if ((baseline.size()-1) > (INT_MAX-1)/subdivision) {
-    throw py::value_error("LOS node count exceeds the C int range.");
-  }
-  array_3pcf result((baseline.size()-1)*subdivision + 1);
-  auto output = result.mutable_unchecked<1>();
-  for (py::ssize_t i=0; i<baseline.size()-1; i++) {
-    for (int j=0; j<subdivision; j++) {
-      output(i*subdivision+j) = nodes(i) +
-        (static_cast<double>(j)/subdivision)*(nodes(i+1)-nodes(i));
-    }
-  }
-  output(result.size()-1) = nodes(baseline.size()-1);
-  return result;
+  return static_cast<int>(order);
 }
 
 // ---------------------------------------------------------------------------
@@ -2456,8 +2441,8 @@ void bind_threepcf(
   module.def("accuracy_count", &accuracy_count_3pcf,
     py::arg("accuracy"), py::arg("baseline"), py::arg("stage"),
     py::arg("integration") = false, py::arg("endpoints") = false);
-  module.def("accuracy_los_nodes", &accuracy_los_3pcf,
-    py::arg("accuracy"), py::arg("baseline"));
+  module.def("accuracy_los_count", &accuracy_los_3pcf,
+    py::arg("accuracy"), py::arg("count"));
   module.def("accuracy_model_settings", &accuracy_model_3pcf,
     py::arg("accuracy"), py::arg("kernel_nz") = 101,
     py::arg("table_boost") = 8, py::arg("fit_nz") = 33);

@@ -183,13 +183,14 @@ struct physics_model_3pcf {
   int nk;             // input wave-number nodes
   int nz;             // input background redshift nodes
   int nbin;           // tomographic source bins
-  int nlos;           // line-of-sight integration nodes
+  int nlos;           // Gauss-Legendre order of the line of sight
   int kernel_nz;      // nodes of the uniform lensing-kernel grid
   int source_readers; // 1 keeps cubic reads of the original tables
   int table_boost;    // dense-grid refinement factor of uniform readers
   int npower_z;       // stored nonlinear P(k) rows (grows with the boost)
   int nsource;        // source-distribution redshift nodes
   double zmax;        // largest tabulated redshift
+  double los_zmin;    // lower redshift end of the line of sight
   double* power_z;    // redshifts of the nonlinear P(k) rows [npower_z]
   physics_axis power_axis; // direct indexing of the redshift rows
   physics_axis source_axis; // direct indexing of source redshifts
@@ -211,9 +212,9 @@ struct physics_model_3pcf {
                            // (the common factor is restored later by
                            // field_kernel_physics)
   double* kernel_shape; // NLA kernel over chi(1+z) [nbin,kernel_nz]
-  double* los_z;        // LOS node redshifts [nlos]
+  double* los_z;        // LOS node redshifts, increasing [nlos]
   double* los_chi;      // LOS node comoving distances [nlos]
-  double* los_dchi;     // trapezoid integration weights [nlos]
+  double* los_dchi;     // Gauss-Legendre weights in chi [nlos]
   double* los_lens;     // kernel_lens resampled on LOS nodes
                         // [nbin,nlos] (same divided convention)
   double* los_shape;    // NLA kernel resampled on LOS nodes [nbin,nlos]
@@ -705,8 +706,9 @@ static double trapezoid(
 //      kernel, the normalized source density per unit comoving
 //      distance n(z) dz/dchi, stored divided by chi (1 + z) (next
 //      paragraph).
-//   3. los_chi and los_dchi: the comoving distance and trapezoid
-//      integration weight at every line-of-sight node.
+//   3. los_z, los_chi and los_dchi: the line-of-sight nodes, their
+//      comoving distances and their integration weights in chi, from
+//      a Gauss-Legendre rule in the scale factor (see the code below).
 //   4. los_lens and los_shape: both kernels resampled by cubic
 //      spline onto the LOS nodes, where the projection weights read
 //      them.
@@ -723,7 +725,7 @@ static void prepare_radial(physics_model_3pcf* model)
   const int nkernel = model->kernel_nz;
   const double* source_z = model->source_z;
   const double* source_chi = model->source_chi;
-  const double zmin = model->los_z[0];
+  const double zmin = model->los_zmin;
   // Kernel and LOS support belong to the background, independently of
   // how many samples describe the source distribution within it.
   const double zmax = model->zmax;
@@ -742,6 +744,7 @@ static void prepare_radial(physics_model_3pcf* model)
   model->kernel_shape = calloc1d((int)((size_t)model->nbin*nkernel));
   model->los_lens = calloc1d((int)((size_t)model->nbin*nlos));
   model->los_shape = calloc1d((int)((size_t)model->nbin*nlos));
+  model->los_z = calloc1d(nlos);
   model->los_chi = calloc1d(nlos);
   model->los_dchi = calloc1d(nlos);
   // Sample the background once on the uniform kernel grid: redshift,
@@ -752,34 +755,55 @@ static void prepare_radial(physics_model_3pcf* model)
     model->kernel_chi[node] = read_spline(&model->distance, redshift, 0);
     model->kernel_growth[node] = read_spline(&model->growth, redshift, 0);
   }
-  // Distances at every line-of-sight node use the supplied background.
-  for (int node=0; node<nlos; node++) {
-    model->los_chi[node] = read_spline(&model->distance,
-      model->los_z[node], 0);
-    if (!(model->los_chi[node] > 0.0)) {
-      log_fatal("physics_3pcf: line-of-sight distance must be positive");
+  // Line-of-sight rule. The projection integrates over comoving
+  // distance chi from los_zmin to zmax. As in the Limber integrals of
+  // cosmo2D.c, the integral is taken in the scale factor a = 1/(1 + z)
+  // with a fixed Gauss-Legendre rule of order nlos on [amin, amax].
+  //
+  // The change of variable needs |dchi/da|. Since dz/da = -1/a^2,
+  // |dchi/da| = 1/(a^2 dz/dchi). A node with scale factor a and
+  // Gauss-Legendre weight w therefore stores
+  //
+  //   z = 1/a - 1,  chi(z),  dchi = w/(a^2 dz/dchi(z)),
+  //
+  // so a plain sum of f(chi)*dchi over the nodes is the rule applied
+  // to int dchi f(chi).
+  //
+  // GSL returns the nodes in increasing a, which is decreasing z. Node
+  // p is stored at index nlos - 1 - p, so los_z increases; the kernel
+  // reads and the power rows below rely on that order, and the check
+  // after the loop confirms it.
+  const double amin = 1.0/(1.0 + zmax);
+  const double amax = 1.0/(1.0 + zmin);
+  gsl_integration_glfixed_table* rule = malloc_gslint_glfixed(nlos);
+  for (int p=0; p<nlos; p++) {
+    double a;
+    double w;
+    gsl_integration_glfixed_point(amin, amax, p, &a, &w, rule);
+    const int node = nlos - 1 - p;
+    const double redshift = 1.0/a - 1.0;
+    model->los_z[node] = redshift;
+    model->los_chi[node] = read_spline(&model->distance, redshift, 0);
+    model->los_dchi[node] = w/(a*a*read_spline(&model->dz_dchi,
+      redshift, 0));
+    if (!(model->los_chi[node] > 0.0 && model->los_dchi[node] > 0.0)) {
+      log_fatal("physics_3pcf: line-of-sight distance and weight must be "
+        "positive");
       exit(1);
     }
   }
-  // Trapezoid weights: an interior node owns half the distance
-  // between its two neighbors, and each endpoint owns half of its
-  // single adjacent interval, so summing f(chi_node)*dchi over the
-  // nodes equals the trapezoid rule on the LOS grid.
-  for (int node=0; node<nlos; node++) {
-    const int lower = node > 0 ? node - 1 : node;
-    const int upper = node + 1 < nlos ? node + 1 : node;
-    model->los_dchi[node] = 0.5*(model->los_chi[upper]
-      - model->los_chi[lower]);
-  }
+  gsl_integration_glfixed_table_free(rule);
+  increasing_physics(model->los_z, nlos, 1);
 
   double* integrand = calloc1d(nz);
   double* source_shape = calloc1d(nz);
 
   // Lensing prefactor (3/2) Omega_m (H0/c)^2 of the Poisson equation.
-  // With H0 = 100 h km/s/Mpc and c = 299792 km/s, the ratio
-  // 100/299792 is H0/c in h/Mpc, matching the Mpc/h distances, so the
-  // prefactor carries units of (h/Mpc)^2.
-  const double prefactor = 1.5*pow(100.0/299792.0, 2)*model->omega_m;
+  // cosmology.coverH0 = c/H0 in Mpc/h (structs.c), the speed of light of
+  // the rest of CosmoLike, so 1/coverH0 is H0/c in h/Mpc, matching the
+  // Mpc/h distances, and the prefactor carries units of (h/Mpc)^2.
+  const double prefactor =
+    1.5*model->omega_m/(cosmology.coverH0*cosmology.coverH0);
 
   // One pass per source bin: normalize the bin's source distribution,
   // build its lensing efficiency and NLA kernel on the kernel grid,
@@ -909,15 +933,17 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   increasing_physics(input->k, input->nk, 1);
   increasing_physics(input->z, input->nz, 0);
   increasing_physics(input->chi, input->nz, 0);
-  increasing_physics(input->los_z, input->nlos, 1);
 
   if (!(input->z[0] == 0.0 && input->chi[0] == 0.0)) {
     log_fatal("physics_3pcf: background tables must start at z=chi=0");
     exit(1);
   }
-  if (!(input->los_z[input->nlos - 1] <= input->z[input->nz - 1])) {
-    log_fatal("physics_3pcf: LOS nodes extend beyond the supplied physical "
-      "tables");
+  // The line of sight ends at the last background redshift. A positive
+  // start keeps every node away from the observer, where the 1/chi
+  // factors of the projection diverge.
+  if (!(input->los_zmin > 0.0 && input->los_zmin < input->z[input->nz - 1])) {
+    log_fatal("physics_3pcf: los_zmin = %g must lie inside (0, %g), the "
+      "supplied redshift range", input->los_zmin, input->z[input->nz - 1]);
     exit(1);
   }
   if (!(input->p_linear0 && input->p_nonlinear && input->growth
@@ -999,6 +1025,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   model->nz = input->nz;
   model->nbin = input->nbin;
   model->nlos = input->nlos;
+  model->los_zmin = input->los_zmin;
   model->kernel_nz = input->kernel_nz;
   model->source_readers = input->source_readers;
   model->table_boost = input->table_boost == 0 ? 8 : input->table_boost;
@@ -1137,9 +1164,6 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
       exit(1);
     }
   }
-
-  model->los_z = calloc1d(input->nlos);
-  memcpy(model->los_z, input->los_z, (size_t)input->nlos*sizeof(double));
 
   // An exact provider fraction may include non-pressureless massive
   // neutrinos. Its optional axis allows comparison inputs to retain their
@@ -2414,7 +2438,7 @@ void physics_nla_kernel_3pcf(
 //          = int dchi W1(chi) W2(chi) W3(chi) / chi^4
 //              * B(ell1/chi, ell2/chi, ell3/chi; z(chi)),
 //
-//      with W_i the radial kernel of leg i. The trapezoid weights
+//      with W_i the radial kernel of leg i. The Gauss-Legendre weights
 //      dchi turn the integral into a sum over LOS nodes, so each node
 //      needs only the product weight dchi W1 W2 W3 / chi^4.
 //   2. Baseline weight (weights[0..nlos-1]): the kernels from
@@ -3280,7 +3304,7 @@ void physics_radial_3pcf(
   int* nlos, // LOS node count, output
   const double** z, // borrowed LOS redshifts [nlos]
   const double** chi, // borrowed LOS distances [nlos]
-  const double** dchi, // borrowed trapezoid weights [nlos]
+  const double** dchi, // borrowed Gauss-Legendre weights in chi [nlos]
   const double** lens, // borrowed lensing kernel rows [nbin,nlos]
   const double** shape // borrowed shape kernel rows [nbin,nlos]
 )
@@ -3418,7 +3442,7 @@ static physics_v2d nla_power_pair(
 //
 // with K = G + C_1 W from physics_nla_kernel_3pcf (chi (1 + z)
 // included) and P the nonlinear power interpolated in redshift (mode
-// 2). The trapezoid LOS sum reuses the model's prepared power rows,
+// 2). The Gauss-Legendre LOS sum reuses the model's prepared power rows,
 // and a nonzero feedback amplitude multiplies the power by its baryon
 // response ratio per ell. The function rejects TATT loop parameters
 // and a nonzero bispectrum-only fb, which could not act on a power

@@ -438,7 +438,8 @@ def analytic_point(
       nbin  = number of source bins (at most three)
 
     Returns:
-      a dict of the installer arrays.
+      a dict of the installer arrays, plus los_zmin and nlos, the lower
+      redshift end and the Gauss-Legendre order of the line of sight.
     """
     k = numpy.geomspace(
         1.0e-5,
@@ -476,11 +477,8 @@ def analytic_point(
         "G": numpy.ascontiguousarray(growth * (1.0 + z)),
         "nofz": numpy.ascontiguousarray(
             numpy.column_stack([z] + sources)),
-        "los": numpy.linspace(
-            0.005,
-            2.0,
-            25,
-        ),
+        "los_zmin": 0.005,
+        "nlos": 25,
     }
 
 
@@ -529,7 +527,10 @@ def install_background(
         w0=-1.0,
         wa=0.0,
     )
-    core.set_los(z=point["los"])
+    core.set_los(
+        los_zmin=point["los_zmin"],
+        nlos=point["nlos"],
+    )
     core.set_resolution(
         kernel_nz=101,
         source_readers=1,

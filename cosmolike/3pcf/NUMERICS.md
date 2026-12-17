@@ -272,6 +272,12 @@ $`\ln\ell`$. The C integrand then adds only the physical factors required
 by its equation. Multiplying by that Jacobian again changes the units
 and the answer.
 
+The line-of-sight rule follows the same principle. It places its
+Gauss–Legendre nodes in the scale factor $`a=1/(1+z)`$, as the Limber
+integrals of `cosmo2D.c` do, and stores weights in $`d\chi`$:
+$`w_a/(a^2\,dz/d\chi)`$. The projection then sums $`f(\chi)\,d\chi`$ with no
+further factor.
+
 The source-comparison angular projection integrates its piecewise-linear
 bispectrum against Legendre polynomials with prepared weights. Do not
 describe it as a direct Gauss-Legendre evaluation of the physical

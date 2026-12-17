@@ -34,12 +34,9 @@ three-point shape arrays additionally divide by `chi_h*(1+z)`, which the
 combined field kernel restores. Their finite-grid normalization factors must
 also be accounted for; equal units alone do not make the arrays equal.
 
-The constants differ slightly: three-point lensing follows the upstream
-`c=299792 km/s`; ordinary `coverH0` uses `c=299792.458 km/s`. The relative
-lensing-prefactor difference is about 3.06e-6, and three such factors give about
-9.17e-6 for a pure lensing bispectrum. This is a deterministic convention
-change, not interpolation error. It should have its own recorded comparison
-rather than disappear inside a kernel replacement.
+Both use the same speed of light: the three-point lensing prefactor reads
+the core's `cosmology.coverH0` = c/H0 = 2997.92458 Mpc/h, which `structs.c`
+sets where the struct is defined (c = 299792.458 km/s).
 
 ## Source normalization and photo-z shifts
 
@@ -72,10 +69,11 @@ and its reader returns zero in the last coarse interval near the observer.
 The lower limit follows the shifted source support.
 
 Three-point lensing integrates the explicitly supplied redshift samples. Its
-kernel grid is uniform in z, from the first LOS node to the background endpoint.
-Production prepares natural cubic splines in z; upstream comparisons retain
-not-a-knot interpolation in distance. Both eventually provide copied weights
-for fixed LOS quadrature. A replacement must compare the low-redshift cutoff,
+kernel grid is uniform in z, from the lower LOS end `los_zmin` to the background
+endpoint. Production prepares natural cubic splines in z; upstream comparisons
+retain not-a-knot interpolation in distance. Both are read at the nodes of the
+fixed LOS rule: Gauss-Legendre in the scale factor, as in the ordinary Limber
+integrals. A replacement must compare the low-redshift cutoff,
 shifted upper support and every piecewise-grid join, not just interior values.
 
 ## State ownership and threading

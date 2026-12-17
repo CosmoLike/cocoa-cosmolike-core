@@ -475,7 +475,8 @@ physics_grid_settings_3pcf settings_physics_grid(
 //                       growth factor, all on the z grid
 //   sources           - [nbin,nsource] source densities per unit z
 //   omega_m..sigma8   - background and amplitude scalars
-//   los_z             - line-of-sight integration nodes
+//   los_zmin, nlos    - lower redshift end and Gauss-Legendre order of
+//                       the line-of-sight integral (physics_3pcf.h)
 //   kernel_nz, source_readers, table_boost, fit_nz - preparation
 //                       controls (physics_3pcf.h)
 //   source_z          - optional separate source redshift axis
@@ -509,7 +510,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   const double wa, // compatibility scalar; never read
   const double ns, // compatibility scalar; never read
   const double sigma8, // compatibility scalar; does not rescale power
-  const physics_array& los_z, // line-of-sight integration redshifts
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
   const bool source_readers,
@@ -541,7 +543,6 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   shape_physics(dz_dchi, 1);
   shape_physics(growth, 1);
   shape_physics(sources, 2);
-  shape_physics(los_z, 1);
 
   // The optional source axis obeys the same float64/contiguous rule as
   // the other production arrays, and the C constructor copies it before
@@ -584,13 +585,12 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   finite_physics(dz_dchi);
   finite_physics(growth);
   finite_physics(sources);
-  finite_physics(los_z);
 
   physics_input_3pcf input = {};
   input.nk = static_cast<int>(k.size());
   input.nz = static_cast<int>(z.size());
   input.nbin = static_cast<int>(sources.shape(0));
-  input.nlos = static_cast<int>(los_z.size());
+  input.nlos = nlos;
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
@@ -607,7 +607,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     input.nsource = static_cast<int>(nsource);
     input.source_z = source_axis.data();
   }
-  input.los_z = los_z.data();
+  input.los_zmin = los_zmin;
   input.omega_m = omega_m;
   input.omega_de = omega_de;
   input.w0 = w0;
@@ -865,7 +865,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
   const double wa, // compatibility scalar; never read
   const double ns, // compatibility scalar; never read
   const double sigma8, // compatibility scalar; does not rescale power
-  const physics_array& los_z, // line-of-sight nodes
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
   const int table_boost, // dense-grid refinement
@@ -881,7 +882,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
 {
   return model_physics_common(k, p_linear0, z, p_nonlinear, chi, dz_dchi,
     growth,
-    sources, omega_m, omega_de, w0, wa, ns, sigma8, los_z, kernel_nz,
+    sources, omega_m, omega_de, w0, wa, ns, sigma8, los_zmin, nlos,
+    kernel_nz,
     source_readers,
     table_boost, fit_nz, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
@@ -911,7 +913,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   const double sigma8, // legacy scalar; does not rescale power
   const py::dict& baseline, // absolute ln B and its four uniform axes
   const py::object& omega_m_z, // matter fraction on background z [nz]
-  const physics_array& los_z, // fixed line-of-sight integration nodes
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // original cubic-reader comparison mode
   const int table_boost, // dense power/background intervals per input interval
@@ -930,7 +933,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
     "supplied B requires Omega_m(z) on the background grid"); }
   return model_physics_common(k, p_linear0, z, p_nonlinear, chi, dz_dchi,
     growth,
-    sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_z, kernel_nz,
+    sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
+    kernel_nz,
     source_readers,
     table_boost, fit_nz, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance);
@@ -965,7 +969,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const double wa, // compatibility scalar; never read
   const double ns, // compatibility scalar; never read
   const double sigma8, // compatibility scalar; does not rescale power
-  const physics_notebook_array& los_z, // line-of-sight integration redshifts
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
   // retain cubic input readers for source comparisons
   const bool source_readers,
@@ -997,7 +1002,6 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const arma::Col<double> jacobian = copy_column_physics(dz_dchi);
   const arma::Col<double> normalized_growth = copy_column_physics(growth);
   const arma::Mat<double> density = copy_matrix_physics(sources);
-  const arma::Col<double> los = copy_column_physics(los_z);
 
   arma::Col<double> source_axis;
   if (!source_z.is_none()) {
@@ -1116,7 +1120,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
 
   return physics_model_cpp_3pcf(wave, linear, redshift, nonlinear, distance,
     jacobian, normalized_growth, density, omega_m, omega_de, w0, wa, ns,
-    sigma8, los, kernel_nz, source_readers, table_boost, fit_nz, source_axis,
+    sigma8, los_zmin, nlos, kernel_nz, source_readers, table_boost, fit_nz,
+    source_axis,
     feedback.empty() ? nullptr : &response,
     pixel_window.is_none() ? nullptr : &window,
     baseline.empty() ? nullptr : &supplied,
@@ -1146,7 +1151,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
   const double wa, // compatibility scalar; never read
   const double ns, // compatibility scalar; never read
   const double sigma8, // compatibility scalar; does not rescale power
-  const physics_notebook_array& los_z, // line-of-sight nodes
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
   const int table_boost, // dense-grid refinement
@@ -1162,7 +1168,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
 {
   return model_notebook_physics_common(k, p_linear0, z, p_nonlinear, chi,
     dz_dchi,
-    growth, sources, omega_m, omega_de, w0, wa, ns, sigma8, los_z, kernel_nz,
+    growth, sources, omega_m, omega_de, w0, wa, ns, sigma8, los_zmin, nlos,
+    kernel_nz,
     source_readers, table_boost, fit_nz, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
 }
@@ -1188,7 +1195,8 @@ model_notebook_physics_with_bispectrum(
   const double sigma8, // legacy scalar; does not rescale power
   const py::dict& baseline, // absolute ln B and its four uniform axes
   const py::object& omega_m_z, // matter fraction on background z [nz]
-  const physics_notebook_array& los_z, // fixed line-of-sight integration nodes
+  const double los_zmin, // lower redshift end of the line of sight
+  const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // original cubic-reader comparison mode
   const int table_boost, // dense power/background intervals per input interval
@@ -1207,7 +1215,8 @@ model_notebook_physics_with_bispectrum(
     "supplied B requires Omega_m(z) on the background grid"); }
   return model_notebook_physics_common(k, p_linear0, z, p_nonlinear, chi,
     dz_dchi,
-    growth, sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_z, kernel_nz,
+    growth, sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
+    kernel_nz,
     source_readers, table_boost, fit_nz, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance);
 }
@@ -2023,7 +2032,8 @@ void bind_threepcf_physics(
     py::arg("wa"),
     py::arg("ns"),
     py::arg("sigma8"),
-    py::arg("los_z").noconvert(),
+    py::arg("los_zmin"),
+    py::arg("nlos"),
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2050,7 +2060,8 @@ void bind_threepcf_physics(
     py::arg("wa"),
     py::arg("ns"),
     py::arg("sigma8"),
-    py::arg("los_z"),
+    py::arg("los_zmin"),
+    py::arg("nlos"),
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2078,7 +2089,8 @@ void bind_threepcf_physics(
     py::arg("sigma8"),
     py::arg("baseline"),
     py::arg("omega_m_z"),
-    py::arg("los_z").noconvert(),
+    py::arg("los_zmin"),
+    py::arg("nlos"),
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2107,7 +2119,8 @@ void bind_threepcf_physics(
     py::arg("sigma8"),
     py::arg("baseline"),
     py::arg("omega_m_z"),
-    py::arg("los_z"),
+    py::arg("los_zmin"),
+    py::arg("nlos"),
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2596,8 +2609,9 @@ void bind_threepcf_physics(
     }
     return result;
   }, "Owned copies of the radial tables, keyed z, chi, dchi, lens and "
-    "shape: z and chi are the line-of-sight nodes and their comoving "
-    "distances, dchi the trapezoidal weights of the distance integral, "
+    "shape: z and chi are the line-of-sight nodes, in increasing z, and "
+    "their comoving distances, dchi the Gauss-Legendre weights of the "
+    "distance integral, "
     "lens[nbin,nlos] the lensing efficiency kernel (fastnc's g), and "
     "shape[nbin,nlos] the radial weight of the intrinsic shapes "
     "(fastnc's W_g).");

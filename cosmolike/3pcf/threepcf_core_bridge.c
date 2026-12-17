@@ -302,8 +302,8 @@ static struct {
   double sigma8;      // linear fluctuation amplitude at z = 0
   double w0;          // dark-energy equation of state today
   double wa;          // its evolution in w(a) = w0 + wa (1 - a)
-  int nlos;           // line-of-sight node count; zero = not set
-  double* los;        // owned node redshifts [nlos]
+  int nlos;           // line-of-sight Gauss-Legendre order; zero = not set
+  double los_zmin;    // lower redshift end of the line of sight
   int kernel_nz;      // physics_input_3pcf.kernel_nz
   int source_readers; // physics_input_3pcf.source_readers
   int table_boost;    // physics_input_3pcf.table_boost
@@ -371,7 +371,6 @@ static void baseline_clear_bridge(void)
 static void supplied_clear(void)
 {
   baseline_clear_bridge();
-  free(supplied.los);
   free(supplied.source_z);
   free(supplied.sources);
   free(supplied.window);
@@ -441,28 +440,23 @@ void threepcf_bridge_set_scalars(
   }
 }
 
-// Line-of-sight projection nodes. The model validates their full
-// contract (positive, strictly increasing, inside the tabulated
-// range) at creation; the bridge checks only what a safe copy needs.
+// Line-of-sight integral: its lower redshift end and the order of its
+// Gauss-Legendre rule. The model validates the range of zmin (above
+// zero, below the last background redshift) at creation, where the
+// background is known; the bridge checks the order and rejects NaN.
 void threepcf_bridge_set_los(
-  const double* z, // node redshifts [n]
-  const int n // node count
+  const double zmin, // lower redshift end of the line of sight
+  const int n // Gauss-Legendre order
 )
 {
-  if (NULL == z
-      || n < 2) {
-    log_fatal("threepcf bridge: the line of sight needs at least two "
-              "nodes (physics_3pcf.h)");
+  if (n < 2) {
+    log_fatal("threepcf bridge: the line of sight needs a Gauss-Legendre "
+              "order of at least two, got %d (physics_3pcf.h)", n);
     exit(1);
   }
-  bridge_require_finite(z, n, "los_z");
-  if (supplied.nlos != n || bridge_differs(supplied.los, z, n)) {
-    // The incoming array may alias the stored copy (a caller can
-    // resend a prefix of the bridge's own view), so the replacement
-    // is built before the old storage is freed.
-    double* replacement = bridge_copy(z, n);
-    free(supplied.los);
-    supplied.los = replacement;
+  bridge_require_finite(&zmin, 1, "los_zmin");
+  if (supplied.nlos != n || bridge_differs(&supplied.los_zmin, &zmin, 1)) {
+    supplied.los_zmin = zmin;
     supplied.nlos = n;
     supplied.nonce = bridge_draw();
   }
@@ -1100,7 +1094,7 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
     exit(1);
   }
   if (0 == supplied.nlos) {
-    log_fatal("threepcf bridge: set the line-of-sight nodes before "
+    log_fatal("threepcf bridge: set the line of sight (set_los) before "
               "building the three-point model");
     exit(1);
   }
@@ -1317,7 +1311,7 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   }
 
   scratch.input.nlos = supplied.nlos;
-  scratch.input.los_z = supplied.los;
+  scratch.input.los_zmin = supplied.los_zmin;
   scratch.input.kernel_nz = supplied.kernel_nz;
   scratch.input.source_readers = supplied.source_readers;
   scratch.input.table_boost = supplied.table_boost;

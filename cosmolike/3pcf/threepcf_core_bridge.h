@@ -28,7 +28,7 @@ extern "C" {
 //     amplitudes (nuisance.ia).
 //
 //   supplied tier - quantities no global struct holds: the
-//     line-of-sight nodes, the model resolution controls, the scalars
+//     line-of-sight start and order, the model resolution controls, the scalars
 //     ns / sigma8 / w0 / wa, the pixel window, the paired
 //     baryonic-feedback response, the shifted source densities when
 //     photo-z shifts are active, and the IA prescription selectors.
@@ -89,12 +89,13 @@ void threepcf_bridge_set_scalars(
   double wa      // its evolution in w(a) = w0 + wa (1 - a)
 );
 
-// Line-of-sight projection nodes (physics_3pcf.h documents their
-// contract: positive, strictly increasing, at least two). The model
-// refuses to build before this setter has run.
+// Line-of-sight integral: its lower redshift end and the order of its
+// Gauss-Legendre rule (physics_3pcf.h documents the contract:
+// 0 < zmin < last background redshift, n >= 2). The model refuses to
+// build before this setter has run.
 void threepcf_bridge_set_los(
-  const double* z, // node redshifts [n]
-  int n            // node count
+  double zmin, // lower redshift end of the line of sight
+  int n        // Gauss-Legendre order
 );
 
 // Model preparation resolution (physics_3pcf.h documents each knob).

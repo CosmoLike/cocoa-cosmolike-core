@@ -46,16 +46,18 @@ typedef struct {
   const double* sigma8; // positive linear rms amplitudes [nz]
 } physics_variance_input_3pcf;
 
-// LOS nodes are positive, strictly increasing, at least two in
-// number, and must lie inside the tabulated redshift range; they
-// define a fixed trapezoidal distance integral. kernel_nz, the
-// resolution of the internal lensing-kernel grid, must be at least
+// The LOS integral runs over comoving distance from los_zmin to the
+// last background redshift z[nz-1]. The model places its nodes with a
+// fixed Gauss-Legendre rule in the scale factor a = 1/(1 + z), as the
+// Limber integrals of cosmo2D.c do, so nlos is the order of that rule.
+// The input requires 0 < los_zmin < z[nz-1] and nlos >= 2. kernel_nz,
+// the resolution of the internal lensing-kernel grid, must be at least
 // four.
 typedef struct {
   int nk;        // wave-number nodes
   int nz;        // background redshift nodes
   int nbin;      // tomographic source bins
-  int nlos;      // line-of-sight integration nodes
+  int nlos;      // Gauss-Legendre order of the line-of-sight integral
   int kernel_nz; // internal lensing-kernel redshift resolution
   const double* k;           // wave numbers, increasing [nk]
   const double* p_linear0;   // linear power at z = 0 [nk]
@@ -65,7 +67,7 @@ typedef struct {
   const double* dz_dchi;     // Jacobian dz/dchi [nz]
   const double* growth;      // growth factor D(z), D(0) = 1 [nz]
   const double* sources; // densities per unit redshift [nbin,nsource]
-  const double* los_z;   // line-of-sight node redshifts [nlos]
+  double los_zmin;       // lower redshift end of the line of sight
   double omega_m;  // matter density fraction today
   double omega_de; // dark-energy density fraction today
   double w0;       // dark-energy equation of state today
@@ -367,8 +369,9 @@ void physics_aperture_full_3pcf(
 );
 
 // The covariance shares the same physical tables through these
-// borrowed arrays, valid for the model's lifetime. dchi holds the
-// trapezoidal node weights; lens and shape are the lensing efficiency
+// borrowed arrays, valid for the model's lifetime. z holds the LOS
+// nodes in increasing order and dchi their Gauss-Legendre weights in
+// comoving distance; lens and shape are the lensing efficiency
 // g and the source kernel W_g of the fastnc convention, each
 // [nbin,nlos].
 void physics_radial_3pcf(
