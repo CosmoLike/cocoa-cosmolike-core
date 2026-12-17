@@ -291,6 +291,17 @@ reads it. The commands below write the project path as
 `projects/${COCOA_PROJECT:?}/...`, so bash stops with
 `COCOA_PROJECT: parameter null or not set` when the export was skipped.
 
+Some projects take the OpenMP thread count of their tests from
+`COCOA_TEST_OMP_THREADS` and write it into `OMP_NUM_THREADS` before
+CosmoLike loads, so an `OMP_NUM_THREADS` exported alone is replaced by
+the project's default count. Each thread step of the data-vector checks
+below therefore sets both to the same value; a project that does not
+read `COCOA_TEST_OMP_THREADS` ignores it.
+
+The emulator and FoM sections also set `COCOA_PROBE`, the project's
+joint probe as its `--probe` option spells it: `3x2pt` unless the
+project guide gives another name. No script reads it either.
+
 Every script of these tests writes below the project's `chains/` folder,
 `projects/<project>/chains/`, which Git does not track. This README
 starts output paths in prose at `chains/`; commands keep the full path,
@@ -326,7 +337,7 @@ each rank and one BLAS thread. The example uses eight cores.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 COCOA_RANKS=2 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 COCOA_RANKS=2 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -334,7 +345,7 @@ each rank and one BLAS thread. The example uses eight cores.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 COCOA_RANKS=2 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 COCOA_RANKS=2 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -416,7 +427,7 @@ thread. The race-condition checks need at least two threads.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -424,7 +435,7 @@ thread. The race-condition checks need at least two threads.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -494,9 +505,11 @@ fiducial value, the held draws show what the other parameters do to the
 accuracy. Here $`A_s`$ is the amplitude of the primordial power spectrum
 and $`b_1`$ the linear galaxy bias of a lens bin.
 
-Broad and held draws take the parameters with Gaussian priors (the shear
-calibrations and the photo-z shifts) from those priors; focused draws
-keep their correlations with the other parameters. A focused draw is
+In most projects, broad and held draws take the parameters with
+Gaussian priors (the shear calibrations and the photo-z shifts) from
+those priors; the project guide says when its draws hold them at their
+fiducial values instead. Focused draws keep their correlations with the
+other parameters. A focused draw is
 kept only when it respects the analysis priors and the emulator priors,
 the range in which the emulators were trained. Every focused and broad
 point also passes the cuts of the project's examples: the baryon-density
@@ -605,14 +618,14 @@ thread.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 
@@ -772,7 +785,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -780,7 +793,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -886,8 +899,10 @@ separate: FKEM computes them only in Limber, the low-rank engine with
 the exact projection, up to its rank truncation.
 
 **At the fiducial.** The engine switch computes the 3×2pt NLA fiducial
-with FKEM and with the low-rank engine at the same `lmax_nonlimber`. The
-distance between the two engines must stay below 0.2, only the
+with FKEM, up to `lmax_nonlimber`, and with the low-rank engine, up to
+its own limit `nonlimber_lowrank_lmax`. The project guide gives both
+values; when they are equal, the distance measures the engines alone.
+The distance between the two engines must stay below 0.2, only the
 clustering entries may differ, and switching back to FKEM must recover
 the FKEM vector bit for bit. The distance must also agree within 10%
 with the value the project stores, so a code change in either engine
@@ -974,7 +989,7 @@ the thread count does not change their results.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -982,7 +997,7 @@ the thread count does not change their results.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1097,7 +1112,7 @@ comparable between runs.
 
 ```bash
 export COCOA_PROJECT=lsst_y1
-export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
   OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
   OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 ```
@@ -1108,7 +1123,7 @@ export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
 
 ```bash
 export COCOA_PROJECT=lsst_y1
-export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
   OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
   OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 ```
@@ -1143,7 +1158,7 @@ the times comparable between runs.
 
 ```bash
 export COCOA_PROJECT=lsst_y1
-export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
   OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
   OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 ```
@@ -1154,7 +1169,7 @@ export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
 
 ```bash
 export COCOA_PROJECT=lsst_y1
-export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
   OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
   OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 ```
@@ -1298,7 +1313,7 @@ only at this thread count; their accuracy does not depend on it.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1306,7 +1321,7 @@ only at this thread count; their accuracy does not depend on it.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1446,7 +1461,7 @@ count.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1454,7 +1469,7 @@ count.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1503,7 +1518,7 @@ another count. On a machine with fewer than five cores, set
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1511,7 +1526,7 @@ another count. On a machine with fewer than five cores, set
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1656,8 +1671,19 @@ for the stricter candidates, at ten changing w0wa points and at their
 ΛCDM counterparts. The timings cover CosmoLike and CAMB, not the whole
 Cobaya step.
 
-The last candidate (all raised) supplies the CAMB keys and
-`kmax_boltzmann` of the w0waCDM post setting. Raising the other settings
+The check chooses its own post setting with the post rule of
+[the selection rule](#survey_points): among the candidates at least as
+strict as its MCMC setting, the first with $`\Delta\chi^2 < 0.2`$ at
+every broad point. If none passes, it keeps the candidate with the
+lowest maximum $`\Delta\chi^2`$ (ties: the smaller median, then the
+earlier candidate) and prints a warning that lists the broad points
+still at or above 0.2.
+
+The w0waCDM post setting of the project guide's settings table joins
+two checks: its integration and non-Limber keys come from
+[Native integration accuracy in w0waCDM](#survey_w0wa_native); its CAMB
+keys, `kmax_boltzmann` and the other CosmoLike keys come from the last
+candidate of this check (all raised). Raising the other settings
 together with the integration closes the broad tail that integration
 alone leaves open.
 
@@ -1675,7 +1701,7 @@ blocks also set `NUMEXPR_NUM_THREADS=1`, which these scripts require.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1683,7 +1709,7 @@ blocks also set `NUMEXPR_NUM_THREADS=1`, which these scripts require.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=5 COCOA_TEST_OMP_THREADS=5 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1866,10 +1892,10 @@ Check the project's E5 report for the number of valid pairs and their
 distances. [Emulator comparisons and reference handling](emulator.py)
 
 **Physics guard.** Each saved benchmark (`benchmark.yaml` in the
-project's `tests/fisher_reference/` and its `3x2pt/` subdirectory)
-contains the CAMB block of its example: plain `mead2020` with
-`nnu: 3.046` and `standard_neutrino_neff: 3.046`. Before building any
-model, the comparison, the FoM screen and the regeneration of a Fisher
+project's `tests/fisher_reference/` folders) contains the CAMB block of
+its example: plain `mead2020` with `nnu: 3.046` and
+`standard_neutrino_neff: 3.046`. Before building any model, the
+comparison, the FoM screen and the regeneration of a Fisher
 calibration refuse a benchmark whose CAMB block is different. The
 comparison also refuses a saved Fisher calibration, or a focused table
 taken from one, when its recorded physics is different or missing. The
@@ -1886,13 +1912,14 @@ weights. To test other weights, set `EMULATOR_CODE_DIR` and
 `emulmps/w0wa_mead2020/emulator_mead2020.keras` and its
 `metadata.joblib`.
 
-**Step :one:**: Choose the project, four OpenMP threads and one BLAS
-thread. The comparison measures no times.
+**Step :one:**: Choose the project, its joint probe, four OpenMP
+threads and one BLAS thread. The comparison measures no times.
 
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1900,7 +1927,8 @@ thread. The comparison measures no times.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1913,7 +1941,9 @@ python -m pytest -s -v projects/${COCOA_PROJECT:?}/tests/data_vector/test_emul2.
   -k 'TestEmul2YamlsUseOnlyEmulators or test_emul2_runtime_providers or TestBenchmarkTables'
 ```
 
-The runtime check prints each YAML, the Cobaya theory block that
+A project runs the checks of this selector that its `test_emul2.py`
+holds; it may hold only some of them. The runtime check prints each
+YAML, the Cobaya theory block that
 provides each quantity, a positive $`\sigma_8(0)`$ and the OpenMP thread
 counts. Both evaluations must use the configured threads. A provider
 failure names the theory connection to inspect; a table failure names an
@@ -1945,9 +1975,9 @@ invalid coordinate or sample count.
 
 The options of the driver:
 
-- `--probe 3x2pt`: run the full 3×2pt comparison. In the serial command,
-  also change the output folder from `emulator_check/shear` to
-  `emulator_check/3x2pt`.
+- `--probe ${COCOA_PROBE:?}`: run the comparison of the joint probe. In
+  the serial command, also change the output folder from
+  `emulator_check/shear` to `emulator_check/${COCOA_PROBE:?}`.
 - `--advisory`: remove it to enforce the threshold $`\Delta\chi^2 < 1`$.
 - `--limit`: set another threshold.
 - `--models` and `--seed`: draw a custom set of points.
@@ -1962,8 +1992,8 @@ records the Fisher matrix, priors, fiducial and data selection.
 
 **Step :one:**: Redraw the serial run of Step :three: from its saved
 points, distances and contours. After an end-to-end run, the comparison
-folders are `chains/data_vector_tests/JOB_ID/e5_shear` and `e5_3x2pt`
-instead.
+folders are `chains/data_vector_tests/JOB_ID/e5_shear` and
+`e5_${COCOA_PROBE}` instead.
 
 ```bash
 python projects/${COCOA_PROJECT:?}/tests/compare_emulator_camb.py --plot-only projects/${COCOA_PROJECT:?}/chains/emulator_check/shear
@@ -1981,13 +2011,15 @@ selects a named accuracy ladder for the quick screen. The point tables
 in the repository keep the selection recorded in each probe's
 `joint_points.json`; the comparison reads these rows directly.
 
-**Step :one:**: Choose the project, four OpenMP threads and one BLAS
-thread. The calibration measures no times; set the count per MPI rank.
+**Step :one:**: Choose the project, its joint probe, four OpenMP
+threads and one BLAS thread. The calibration measures no times; set the
+count per MPI rank.
 
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -1995,14 +2027,16 @@ thread. The calibration measures no times; set the count per MPI rank.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
 
 **Step :two:**: Compute a candidate calibration for one probe. The
-commands show cosmic shear; for 3×2pt, write `--probe 3x2pt` and end the
-output folder with `3x2pt` instead of `shear`.
+commands show cosmic shear; for the joint probe, write
+`--probe ${COCOA_PROBE:?}` and end the output folder with
+`${COCOA_PROBE:?}` instead of `shear`.
 
 - Linux
 
@@ -2204,13 +2238,15 @@ FKEM at the same `lmax_nonlimber`; the project guide states both.
 Assume the activated Cocoa environment and the working directory
 `cocoa/Cocoa`.
 
-**Step :one:**: Choose the project, four OpenMP threads and one BLAS
-thread. The FoM checks measure no times; set the count per MPI rank.
+**Step :one:**: Choose the project, its joint probe, four OpenMP
+threads and one BLAS thread. The FoM checks measure no times; set the
+count per MPI rank.
 
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2218,7 +2254,8 @@ thread. The FoM checks measure no times; set the count per MPI rank.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export COCOA_PROBE=3x2pt
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2257,8 +2294,8 @@ fiducial.
         projects/${COCOA_PROJECT:?}/tests/check_fom_convergence.py --mpi \
         --probe shear --output projects/${COCOA_PROJECT:?}/chains/fom_ladder/shear
 
-**Step :four:**: Reproduce the 3×2pt forecast with the same short
-global ladder.
+**Step :four:**: Reproduce the forecast of the joint probe with the
+same short global ladder.
 
 - Linux
 
@@ -2266,15 +2303,15 @@ global ladder.
         --mca pml ob1 --mca btl vader,tcp,self \
         --bind-to core:overload-allowed --map-by numa:pe="${OMP_NUM_THREADS}" \
         python -m mpi4py projects/${COCOA_PROJECT:?}/tests/check_fom_convergence.py --mpi \
-        --probe 3x2pt \
-        --output projects/${COCOA_PROJECT:?}/chains/fom_ladder/3x2pt
+        --probe ${COCOA_PROBE:?} \
+        --output projects/${COCOA_PROJECT:?}/chains/fom_ladder/${COCOA_PROBE:?}
 
 - macOS (arm)
 
       mpirun -n 2 --bind-to none python -m mpi4py \
         projects/${COCOA_PROJECT:?}/tests/check_fom_convergence.py --mpi \
-        --probe 3x2pt \
-        --output projects/${COCOA_PROJECT:?}/chains/fom_ladder/3x2pt
+        --probe ${COCOA_PROBE:?} \
+        --output projects/${COCOA_PROJECT:?}/chains/fom_ladder/${COCOA_PROBE:?}
 
 Each run writes its derivative settings, selected columns and estimates
 to `fisher/fom_accuracy.tsv` and to the settings files next to it. The
@@ -2316,7 +2353,7 @@ thread. The race-condition check needs at least two threads.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2324,7 +2361,7 @@ thread. The race-condition check needs at least two threads.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2379,7 +2416,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2387,7 +2424,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2445,7 +2482,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2453,7 +2490,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2482,7 +2519,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2490,7 +2527,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2557,7 +2594,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2565,7 +2602,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2623,7 +2660,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2631,7 +2668,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2668,7 +2705,7 @@ thread. The repeatability checks compare scores at this thread count.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2676,7 +2713,7 @@ thread. The repeatability checks compare scores at this thread count.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2737,7 +2774,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2745,7 +2782,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2811,7 +2848,7 @@ change its result.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2819,7 +2856,7 @@ change its result.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2838,9 +2875,10 @@ of the run folder. The option `--mask=ones` repeats the check with every
 data-vector element and writes a separate pair of tables under `ones/`.
 
 **Step :three:**: Redraw the prediction distances from the two saved
-tables: in `chains/nonlinear_comparison/frozen` after Step :two:, in
-`chains/data_vector_tests/JOB_ID/nonlinear_comparison/frozen` after an
-end-to-end run.
+tables, in `chains/nonlinear_comparison/frozen` after Step :two:. After
+an end-to-end run, the run folder `chains/data_vector_tests/JOB_ID/`
+holds them in `nonlinear_comparison/frozen/` and a copy in
+`tests/data_vector/figures/`; give either folder to `--redraw`.
 
 ```bash
 python projects/${COCOA_PROJECT:?}/tests/data_vector/test_matter_power.py \
@@ -2861,7 +2899,7 @@ thread counts.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -2869,23 +2907,24 @@ thread counts.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
 
-**Step :two:**: Run the comparison with the unmodified EE2 code and the
-repeated-evaluation check.
+**Step :two:**: Run the EE2 checks of pytest.
 
 ```bash
-python -m pytest -s -v projects/${COCOA_PROJECT:?}/tests/data_vector/test_matter_power.py::TestEE2Modifications
+python -m pytest -s -v projects/${COCOA_PROJECT:?}/tests/data_vector/test_matter_power.py -k TestEE2
 ```
 
-The first check prints the ten shear prediction distances to the
-unmodified EE2 code and their maximum. Pytest skips it if the local
-checkout lacks commit `ff59f66` of the unmodified code. The second check
-evaluates the fiducial on its own and again after nine other
-evaluations.
+`-k TestEE2` selects the EE2 test class of the project. Its
+repeated-evaluation check evaluates the fiducial on its own and again
+after nine other evaluations. In some projects the class also holds the
+comparison with the unmodified EE2 code: it prints the ten shear
+prediction distances and their maximum, and pytest skips it if the local
+checkout lacks commit `ff59f66` of the unmodified code. Every project
+runs that comparison as a script in Step :three:.
 
 **Step :three:**: Repeat the matched comparison in a new folder.
 
@@ -3505,6 +3544,17 @@ The other terms are shared.
   ([The non-Limber to Limber transition](#survey_transition)).
 - **EE2**: EuclidEmulator2, an emulator of the gravity-only nonlinear
   matter power spectrum.
+- **HMCode2020**: the halo-model prescription of the nonlinear matter
+  power spectrum in CAMB (`mead2020`;
+  [Mead et al. 2021](https://arxiv.org/abs/2009.01858)).
+  `mead2020_feedback` adds baryonic feedback, set by
+  $`\log_{10}(T_{\rm AGN}/{\rm K})`$.
+- **FAST-PT, CFASTPT**: FAST-PT is the algorithm that evaluates the
+  one-loop perturbation-theory integrals of TATT and of nonlinear galaxy
+  bias with fast Fourier transforms
+  ([McEwen et al. 2016](https://arxiv.org/abs/1603.04826)). FAST-PT also
+  names its Python package; CFASTPT is its C port in the CosmoLike
+  library.
 - **EMUL2**: the `use_emulator: 2` likelihood route, in which trained
   emulators supply every theory quantity and CAMB never runs
   ([Testing a hybrid emulator](#emulator)).
@@ -3636,7 +3686,7 @@ thread.
 - Linux
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -3644,7 +3694,7 @@ thread.
 - macOS (arm)
 
       export COCOA_PROJECT=lsst_y1
-      export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE \
+      export OMP_NUM_THREADS=4 COCOA_TEST_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
         OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
         OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
@@ -3738,12 +3788,14 @@ The job does not compute two inputs unless `--with-fisher` is given:
 ## FAQ: How do I run the data-vector tests on a cluster? <a name="dv_cluster"></a>
 
 Each project ships a Slurm example, `tests/data_vector/run_uofa.sbatch`,
-for one node of the University of Arizona (UofA) cluster: 18 MPI ranks
-of five OpenMP threads, nine ranks per socket, because the threads of
-each rank must sit on one socket of a 94-usable-core node (47 per
-socket). It does not span several nodes. Its partition, QoS and account
-lines belong to that site; override them with `sbatch` options for
-another one. The project guide names any other layout.
+for one node of the University of Arizona (UofA) cluster. Its `#SBATCH`
+lines set the layout: the MPI ranks (`--ntasks`), the OpenMP threads of
+each rank (`--cpus-per-task`) and the ranks per socket
+(`--ntasks-per-socket`), so that the threads of each rank sit on one
+socket of a 94-usable-core node (47 per socket). LSST Y1, for example,
+runs 18 ranks of five threads, nine per socket. The example does not
+span several nodes. Its partition, QoS and account lines belong to that
+site; override them with `sbatch` options for another one.
 
 The finest settings of the tests allocate large tables in every MPI
 rank, so check the memory first
@@ -3793,7 +3845,11 @@ integration points. Run one of these alternatives.
 
 **On an interactive node:**
 
-**Step :one:**: Allocate one node with the same layout.
+**Step :one:**: Allocate one node with the layout of the project's
+`run_uofa.sbatch`. The command shows the LSST Y1 layout: copy the
+`--ntasks`, `--ntasks-per-node`, `--ntasks-per-socket` and
+`--cpus-per-task` values of the project's file, and add `--mem=0` (all
+the memory of the node) when the file sets it.
 
 ```bash
 salloc --nodes=1 --ntasks=18 --ntasks-per-node=18 --ntasks-per-socket=9 \
@@ -3801,12 +3857,14 @@ salloc --nodes=1 --ntasks=18 --ntasks-per-node=18 --ntasks-per-socket=9 \
 ```
 
 **Step :two:**: In that job, from the activated `Cocoa/` folder, choose
-the project, 18 MPI ranks, five OpenMP threads per rank and one BLAS
-thread.
+the project, the MPI ranks and OpenMP threads of the allocation and one
+BLAS thread. Slurm sets `SLURM_NTASKS` to `--ntasks` and
+`SLURM_CPUS_PER_TASK` to `--cpus-per-task`.
 
 ```bash
 export COCOA_PROJECT=lsst_y1
-export COCOA_RANKS=18 OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+export COCOA_RANKS="${SLURM_NTASKS:?}" OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:?}" \
+  COCOA_TEST_OMP_THREADS="${SLURM_CPUS_PER_TASK:?}" OMP_DYNAMIC=FALSE \
   OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
   OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   NUMEXPR_NUM_THREADS=1

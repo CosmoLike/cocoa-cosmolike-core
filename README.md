@@ -548,9 +548,11 @@ two) and one BLAS thread.
 
     python -m pytest projects/lsst_y1/tests/data_vector
 
-Their explanations and reference-update procedure are in
-`projects/lsst_y1/tests/data_vector/README.md`. The stored inputs and
-reference vectors remain under `projects/lsst_y1/tests/frozen/`.
+The LSST Y1 data-vector guide,
+`projects/lsst_y1/tests/data_vector/README.md`, explains them. The
+stored inputs and reference vectors, the snapshot that the frozen checks
+compare against, remain under `projects/lsst_y1/tests/frozen/`; the
+guide's FAQ "What does this project's snapshot hold?" lists them.
 
 ## Covariance tests
 
