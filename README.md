@@ -473,11 +473,10 @@ Cobaya's independent prior distributions and includes external prior factors
 once. MPI ranks own their models locally and exchange parameter arrays and
 scalar scores. See the LSST Y1 hybrid examples (the lsst_y1 project's README, section "Running Hybrid Cosmolike-ML emulators")
 for CPU setup, output formats, convergence limits and multi-node launch steps.
-The [validation record](dev_scripts/hybrid_sampling_validation_20261007.json)
-covers 16 project configurations (eight projects, two evaluate examples
-each) and short serial/two-rank sampler checks, and pins the exact script
-revision it checked by SHA-256; it does not establish full-chain
-convergence or multi-node scaling.
+The [sampler regression](shared_test_units/tests/test_hybrid_sampling.py)
+tests the shared launcher on temporary inputs. Each project's
+`tests/README.md` guide runs `--check` on its own hybrid examples.
+Neither check establishes full-chain convergence or multi-node scaling.
 
 Nautilus uses `--split-threshold` to decide when to split the volume that
 encloses its live points. A smaller threshold asks it to try more splits.

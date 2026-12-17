@@ -182,12 +182,12 @@ refined model-distance comparison, compiled-reader plots and area audit.
 These tests use a fixed covariance; selecting Akima also affects shared
 covariance kernels, whose integration settings need their own checks.
 
-
-**Manual reconstruction study.** The following distances use `accuracyboost: 5`
-and `integration_accuracy: 7` (8,192 nodes per Limber panel). Source/lens
-mean-redshift quadrature also refines with the level and is capped at 8,192.
-Each row keeps the stored NLA fiducial, histogram, mask and covariance fixed.
-The distance between two predicted data vectors is
+**Comparing reconstruction choices.** The
+[n(z) reconstruction study](../cosmolike_notebook_utils/README.md#nz_study)
+measures how much each choice moves a prediction. It keeps the fiducial
+point, histogram, mask and covariance fixed, raises `accuracyboost` and
+`integration_accuracy` above the likelihood defaults, and computes the
+distance between two predicted data vectors,
 
 ```math
 \Delta\chi^2 = (d_b-d_a)^{\mathsf T} C^{-1} (d_b-d_a).
@@ -214,58 +214,25 @@ Preparation points lie at these fractions of each bin width, from its left edge:
 All three factors retain the original bin center. More points narrow the
 smoothed edge; all three Akima curves still redistribute probability between bins.
 
-**Table 5.** Distances $`\Delta\chi^2`$ between reconstruction choices,
-from the [study record](../dev_scripts/nz_akima_manual_study.json), which
-keeps the full precision.
+The study makes two comparisons:
 
-| Project | $`\Delta\chi^2`$, original → 3 | $`\Delta\chi^2`$, 3 → 5 | $`\Delta\chi^2`$, 3 → 7 | $`\Delta\chi^2`$, 5 → 7 |
-|---|---:|---:|---:|---:|
-| LSST Y1 | 0.02 | $`9.8\times10^{-3}`$ | 0.02 | $`5.3\times10^{-3}`$ |
-| Roman real | 0.04 | $`3.2\times10^{-3}`$ | $`4.5\times10^{-3}`$ | $`2.8\times10^{-4}`$ |
-| Roman Fourier | 0.39 | 0.03 | 0.06 | $`6.0\times10^{-3}`$ |
-| Roman KL | 0.37 | 0.07 | 0.14 | 0.01 |
-| DES Y3 | 0.07 | $`1.4\times10^{-3}`$ | $`3.7\times10^{-3}`$ | $`6.2\times10^{-4}`$ |
-| DES × Planck | 0.13 | $`2.2\times10^{-3}`$ | $`3.0\times10^{-3}`$ | $`1.4\times10^{-4}`$ |
-| DES cluster | 0.38 | $`7.8\times10^{-3}`$ | 0.01 | $`2.4\times10^{-3}`$ |
+1. the original reconstruction against each Akima factor, and the
+   factors against each other, at the raised settings;
+2. the original reconstruction at the likelihood defaults against the
+   same reconstruction at the raised settings.
 
-The 5→7 distances are smaller than 3→5 for all seven projects at these
-settings. We use practical stability relative to $`\Delta\chi^2 = 0.2`$,
-rather than an exact continuum requirement. This does not identify the true
-sub-bin density or guarantee accuracy at other cosmologies. A
-[separate scan record](../dev_scripts/nz_akima_prior_native_refinement.json)
-measures boost refinements with the source/lens mean-redshift quadrature at
-its native resolution; the [study record](../dev_scripts/nz_akima_manual_study.json)
-includes the effect of refining the capped redshift moments.
+The first comparison measures the reconstruction choice, and the second
+measures numerical refinement alone. Distances far below
+$`\Delta\chi^2 = 0.2`$ show practical stability at the tested point.
+They do not identify the true sub-bin density or guarantee accuracy at
+other cosmologies.
 
-**Numerical check with the reconstruction held fixed.** Only the two accuracy
-settings change, from the defaults recorded in the
-[study record](../dev_scripts/nz_akima_manual_study.json) to boost 5 and
-level 7. The original n(z) interpretation and all physical inputs stay fixed.
-The DES cluster likelihood YAML `combo_6x2pt_N.yaml` sets
-`integration_accuracy: 2`; its recorded distance starts from level 1.
-
-**Table 6.** Distance $`\Delta\chi^2`$ between each recorded default and
-boost 5, level 7; the record keeps the full precision.
-
-| Project | Recorded boost / integration level | $`\Delta\chi^2`$, recorded default → refined |
-|---|---:|---:|
-| LSST Y1 | 1 / 0 | $`2.2\times10^{-3}`$ |
-| Roman real | 1 / 0 | 0.01 |
-| Roman Fourier | 2 / 0 | $`9.7\times10^{-3}`$ |
-| Roman KL | 1 / 0 | $`6.6\times10^{-3}`$ |
-| DES Y3 | 1 / 0 | $`5.6\times10^{-3}`$ |
-| DES × Planck | 1 / 0 | 0.02 |
-| DES cluster | 1 / 1 | 0.02 |
-
-These studies are **not collected by ordinary pytest**. Run each project's
-`tests/studies/study_nz_reconstruction.py` explicitly; its `tests/studies/README.md`
-provides commands, two-panel compiled-reader plots, area accounting and raw
-records. The first preparation factor stays fixed under numerical refinement.
-Synthetic reader checks and the stored-reference likelihood checks remain
-in the usual tests. DES Y6 has no `tests/studies/` reconstruction study;
-the saved record covers the seven projects of Tables 5 and 6. Covariance
-generation with Akima kernels requires its own line-of-sight integration
-checks.
+Each project's `tests/studies/README.md` guide runs both comparisons for
+its own survey and records the measured distances. Ordinary pytest
+discovery does not collect these studies: run each project's
+`tests/studies/study_nz_reconstruction.py` with the commands of that
+guide. Synthetic reader checks and the stored-reference likelihood
+checks remain in the usual tests.
 
 Figure 1 is reproducible with `dev_scripts/plot_nz_akima_preparation.py`;
 it uses uniform toy bins and is separate from the actual survey-reader figures.
@@ -279,7 +246,7 @@ positions. Their weights and inclusion depend on the observable and model.
 
 ## Galaxy and halo physics
 
-**Table 7.** Galaxy- and halo-physics sources.
+**Table 5.** Galaxy- and halo-physics sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -448,10 +415,9 @@ This matters for thin lens bins. Their clustering signal retains power
 from radial modes along the line of sight (modes the Limber
 approximation drops), and the split counts the small-scale part of
 those modes toward $`C_\ell^{\rm UV}`$ too. Including those radial
-modes changes the UV fraction rather than guaranteeing an ordering: on
-the thin-bin configurations measured so far the non-Limber cut removes
-more bands at the same $`k_{\rm max}`$, and each project measures the
-comparison for its own layout.
+modes changes the UV fraction without a fixed ordering between the
+Limber and non-Limber cuts, so each project measures the comparison for
+its own bin layout.
 
 For a fixed spectrum, the kept bands form a contiguous prefix in
 $`\ell`$: the UV fraction grows toward finer angular scales, and every
@@ -641,9 +607,9 @@ involved, and the Limber term subtracts their Limber limit: the loops
 cancel at high multipole exactly as the linear Kaiser terms do, and the
 engines' halofit hand-off on the redshift-space rows is untouched. With
 the default 0 the rows keep their linear spectra and the prediction is
-unchanged bit for bit. The cost of the flag is the extra rows per bin;
-the thinnest validated layout is 90 clustering bins at
-$`\Delta z = 0.02`$.
+unchanged bit for bit. The cost of the flag is the extra rows per bin.
+Each project that turns the flag on validates it for its own bin layout
+in its tests.
 The model specification is the collaborator description distributed
 with the project that uses the feature
 (`projects/lssty1xdesi/notes/Notes_Nonlinear_Kaiser.pdf`, Stage II,
@@ -656,7 +622,7 @@ them too, for the same reason.
 
 ## Shared numerical support
 
-**Table 8.** Shared numerical sources.
+**Table 6.** Shared numerical sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -684,7 +650,7 @@ workflow. It prepares the C state, assembles the requested prediction and
 evaluates the comparison with the supplied data. It calls the C physics
 functions directly, without going through the notebook `_wrapper` API.
 
-**Table 9.** Production-interface sources.
+**Table 7.** Production-interface sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -721,7 +687,7 @@ to Python, and **CARMA** converts between Armadillo and NumPy arrays.
 The wrappers arrange inputs and outputs around calls to the shared C
 calculations. Their purpose is to support notebook experimentation.
 
-**Table 10.** Notebook-wrapper sources and what they expose.
+**Table 8.** Notebook-wrapper sources and what they expose.
 
 | Source and header | Quantities available to inspect |
 | --- | --- |
@@ -752,7 +718,7 @@ different richness bins with different probabilities. Integrating those
 probabilities over the halo population determines the selected abundance
 and its clustering bias.
 
-**Table 11.** Cluster sources.
+**Table 9.** Cluster sources.
 
 | Source and header | Responsibility |
 | --- | --- |
@@ -822,7 +788,7 @@ MCMC, or Markov chain Monte Carlo, explores parameter values by repeatedly
 calling the likelihood. Those calls change the mean prediction while
 using the same supplied covariance.
 
-**Table 12.** How the data-vector and covariance calculations manage work.
+**Table 10.** How the data-vector and covariance calculations manage work.
 
 | Design question | Data-vector calculation | Covariance generation |
 | --- | --- | --- |
@@ -1008,7 +974,7 @@ by the C calculations. A direct halo or spectrum query can instead expect
 those internal units. The wrapper header specifies which convention its
 arguments use.
 
-**Table 13.** Unit and axis conventions to check.
+**Table 11.** Unit and axis conventions to check.
 
 | Quantity | Convention to check |
 | --- | --- |
