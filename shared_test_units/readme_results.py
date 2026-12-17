@@ -13,15 +13,17 @@ back). This module turns that folder into the two things a README shows:
 
 It writes them into one output folder: figures/ (the README's own
 paths) and README_results.md (every table under its key, ready to paste).
-With --install it also copies the figures into tests/data_vector/ and
-replaces each table of tests/data_vector/README.md that follows its
-marker line
+With --install it also copies the figures beside the README and
+replaces each table of the README (tests/data_vector/README.md, or
+tests/covariance/README.md for a covariance run) that follows its marker
+line
 
     <!-- results: KEY -->
 
 so that no number of the README is typed by hand. A project binds the
-module with a thin driver, tests/data_vector/update_readme_results.py,
-that lists its figures (Figure) and tables (Table):
+module with a thin driver per README (tests/data_vector/ or
+tests/covariance/update_readme_results.py) that lists its figures
+(Figure) and tables (Table):
 
     sys.exit(main(project_dir=..., figures=FIGURES, tables=TABLES))
 
@@ -31,8 +33,7 @@ Run from the Cocoa/ folder with start_cocoa.sh sourced:
         --run RUN.tar.xz [--install]
 
 A tar is extracted into projects/<project>/chains/data_vector_tests/
-(the folder publish_run.sh reads); an extracted run folder is used as it
-is.
+(or chains/covariance_tests/); an extracted run folder is used as it is.
 """
 
 import argparse
@@ -90,44 +91,60 @@ class Table:
 
 
 def extract_run(
-    archive,  # a RUN.tar.xz file
+    archive,  # a run tar (.tar.xz or .tar.gz)
     project_dir,  # the project folder
+    runs,  # the folder of runs inside chains/, e.g. "data_vector_tests"
 ):
-    """Extract a run tar into chains/data_vector_tests/ of the project.
+    """Extract a run tar into chains/<runs>/ of the project.
 
-    The tar holds one top folder, the run name (the job ID). An existing
-    folder of that name is used as it is, never overwritten.
+    The run is the folder of the tar that holds summary.txt: either the
+    top folder (RUN/...) or a deeper path (projects/<p>/chains/<runs>/RUN/...).
+    Its files go to chains/<runs>/RUN/; other members of the tar (a job's
+    Slurm logs) are listed and left out. An existing folder of that name
+    is used as it is, never overwritten.
 
     Arguments:
       archive     = the tar file.
       project_dir = the project folder.
+      runs        = the folder of runs inside chains/.
 
     Returns:
       the run folder (str).
 
     Raises:
-      ValueError when the tar has no single top folder.
+      ValueError when the tar holds no summary.txt.
     """
     with tarfile.open(archive, mode="r:*") as stream:
-        first = stream.next()
-        if first is None:
-            raise ValueError(f"{archive} is empty")
-        name = first.name.split("/")[0]
-        target = os.path.join(project_dir, "chains", "data_vector_tests")
-        run = os.path.join(target, name)
-        if os.path.isdir(run):
-            print(f"using the extracted run folder {run}", flush=True)
-            return run
-        os.makedirs(target, exist_ok=True)
-        print(f"extracting {archive} into {target} (a few minutes)", flush=True)
-    # a second pass, so the whole archive is read from its start; the
-    # data filter refuses absolute paths and links leaving the folder
+        prefix = None
+        for member in stream:
+            parts = member.name.split("/")
+            if "summary.txt" == parts[-1] and member.isfile():
+                candidate = "/".join(parts[:-1])
+                if prefix is None or len(candidate) < len(prefix):
+                    prefix = candidate
+        if prefix is None:
+            raise ValueError(f"{archive} holds no summary.txt: it is not a run")
+    name = prefix.split("/")[-1]
+    target = os.path.join(project_dir, "chains", runs)
+    run = os.path.join(target, name)
+    if os.path.isdir(run):
+        print(f"using the extracted run folder {run}", flush=True)
+        return run
+    os.makedirs(target, exist_ok=True)
+    print(f"extracting {archive} into {target} (a few minutes)", flush=True)
+    # a second pass from the start of the archive; each member under the
+    # run folder is renamed to start at RUN/, and the data filter refuses
+    # absolute paths and links leaving the folder
+    skipped = []
     with tarfile.open(archive, mode="r:*") as stream:
         for member in stream:
-            if member.name.split("/")[0] != name:
-                raise ValueError(f"{archive} holds {member.name} outside the top "
-                                 f"folder {name}")
-        stream.extractall(path=target, filter="data")
+            if member.name == prefix or member.name.startswith(prefix + "/"):
+                member.name = name + member.name[len(prefix):]
+                stream.extract(member, path=target, filter="data")
+            elif not member.isdir():
+                skipped.append(member.name)
+    for path in skipped:
+        print(f"left out (outside the run folder): {path}", flush=True)
     return run
 
 
@@ -160,6 +177,7 @@ def draw_figures(
     run,  # the run folder
     output,  # the output folder
     cocoa_root,  # the Cocoa folder
+    folder="tests/data_vector",  # the README's folder, relative to the project
 ):
     """Redraw (or copy) every figure into output/<figure path>.
 
@@ -171,6 +189,8 @@ def draw_figures(
       run        = the run folder.
       output     = the output folder.
       cocoa_root = the Cocoa folder (the producers' working folder).
+      folder     = the README's folder relative to the project; the run keeps
+                   its copy of that folder at RUN/<folder>.
 
     Returns:
       list of (figure path, "redrawn" / "copied" / failure text).
@@ -182,7 +202,7 @@ def draw_figures(
         target = os.path.join(output, figure.path)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if not figure.command:
-            source = os.path.join(run, "tests", "data_vector", figure.path)
+            source = os.path.join(run, folder, figure.path)
             if figure.source:
                 source = os.path.join(run, figure.source)
             if not os.path.isfile(source):
@@ -192,7 +212,7 @@ def draw_figures(
             results.append((figure.path, "copied from the run"))
             continue
         for relative in figure.inputs:
-            source = os.path.join(run, "tests", "data_vector", relative)
+            source = os.path.join(run, folder, relative)
             copy = os.path.join(output, relative)
             if os.path.isdir(source):
                 shutil.copytree(source, copy, dirs_exist_ok=True)
@@ -255,6 +275,7 @@ def write_tables(
 
 
 def results_text(
+    readme,  # the README, relative to the project
     run,  # the run folder
     texts,  # {key: table text}
     failures,  # {key: error text}
@@ -263,6 +284,7 @@ def results_text(
     """Return README_results.md: every table under its key, then the figures.
 
     Arguments:
+      readme         = the README, relative to the project.
       run            = the run folder.
       texts          = the written tables.
       failures       = the tables that could not be written.
@@ -275,11 +297,13 @@ def results_text(
         f"# README results of run {os.path.basename(os.path.normpath(run))}",
         "",
         "Each table below replaces the table that follows the line",
-        "`<!-- results: KEY -->` in tests/data_vector/README.md (or run this",
-        "script again with --install). The figures are in figures/, under the",
-        "paths the README uses.",
+        f"`<!-- results: KEY -->` in {readme} (or run this",
+        "script again with --install).",
         "",
     ]
+    if figure_results:
+        lines[4] = "script again with --install). The figures are in this folder,"
+        lines.insert(5, "under the paths the README uses.")
     for key, text in texts.items():
         lines.append(f"## {key}")
         lines.append("")
@@ -291,10 +315,11 @@ def results_text(
         for key, error in failures.items():
             lines.append(f"- {key}: {error}")
         lines.append("")
-    lines.append("## Figures")
-    lines.append("")
-    for path, status in figure_results:
-        lines.append(f"- {path}: {status}")
+    if figure_results:
+        lines.append("## Figures")
+        lines.append("")
+        for path, status in figure_results:
+            lines.append(f"- {path}: {status}")
     return "\n".join(lines) + "\n"
 
 
@@ -352,6 +377,8 @@ def main(
     figures,  # the project's Figure list
     tables,  # the project's Table list
     argv=None,  # the command-line arguments (None: sys.argv)
+    readme="tests/data_vector/README.md",  # the README, relative to the project
+    runs="data_vector_tests",  # the folder of runs inside chains/
 ):
     """Write (and with --install, install) a run's figures and tables.
 
@@ -360,6 +387,10 @@ def main(
       figures     = the project's Figure list.
       tables      = the project's Table list.
       argv        = the command-line arguments, None for sys.argv.
+      readme      = the README the tables and figures belong to, relative to
+                    the project; figure paths are relative to its folder.
+      runs        = the folder of runs inside chains/ (data_vector_tests,
+                    covariance_tests).
 
     Returns:
       0 when every figure and table was written, 1 otherwise.
@@ -372,8 +403,8 @@ def main(
                         help="output folder (default chains/readme_results/<run> "
                              "in the project)")
     parser.add_argument("--install", action="store_true",
-                        help="copy the figures into tests/data_vector/ and replace "
-                             "the marked tables of tests/data_vector/README.md")
+                        help=f"copy the figures beside {readme} and replace its "
+                             "marked tables")
     parser.add_argument("--tables-only", action="store_true",
                         help="write the tables, draw no figure")
     args = parser.parse_args(argv)
@@ -383,9 +414,9 @@ def main(
     # Step 1: the run folder.
     run = os.path.abspath(args.run)
     if os.path.isfile(run):
-        run = extract_run(archive=run, project_dir=project_dir)
-    if not os.path.isdir(os.path.join(run, "tests")):
-        raise ValueError(f"{run} is not a run folder: it has no tests/ folder")
+        run = extract_run(archive=run, project_dir=project_dir, runs=runs)
+    if not os.path.isfile(os.path.join(run, "summary.txt")):
+        raise ValueError(f"{run} is not a run folder: it has no summary.txt")
     name = os.path.basename(os.path.normpath(run))
     output = args.output or os.path.join(project_dir, "chains", "readme_results", name)
     output = os.path.abspath(output)
@@ -399,6 +430,7 @@ def main(
             run=run,
             output=output,
             cocoa_root=cocoa_root,
+            folder=os.path.dirname(readme),
         )
     texts, failures = write_tables(
         tables=tables,
@@ -407,6 +439,7 @@ def main(
     path = os.path.join(output, "README_results.md")
     with open(path, "w") as stream:
         stream.write(results_text(
+            readme=readme,
             run=run,
             texts=texts,
             failures=failures,
@@ -424,13 +457,13 @@ def main(
         if status.startswith("FAILED"):
             figure_failed = True
     if args.install:
-        data_vector = os.path.join(project_dir, "tests", "data_vector")
+        data_vector = os.path.join(project_dir, os.path.dirname(readme))
         for figure_path, status in figure_results:
             if not status.startswith("FAILED"):
                 shutil.copyfile(os.path.join(output, figure_path),
                                 os.path.join(data_vector, figure_path))
         changed, missing = install_tables(
-            readme=os.path.join(data_vector, "README.md"),
+            readme=os.path.join(project_dir, readme),
             texts=texts,
         )
         print(f"README tables changed: {', '.join(changed) or 'none'}", flush=True)
