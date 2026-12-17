@@ -333,6 +333,15 @@ def _load_matter_emulator_reference(directory):
     return result
 
 
+# The joint baryon-density cap the comparison accepts: Omega_b h^2 below
+# this bound, with h = H0/100.
+EMULATOR_OMEGABH2_BOUND = 0.035
+EMULATOR_OMEGABH2_CAP = (
+    f"lambda omegab, H0: 0.0 if omegab*(H0/100)**2 < {EMULATOR_OMEGABH2_BOUND} "
+    "else -np.inf"
+)
+
+
 # One-parameter emulator_* caps: {prior: (expression, parameter, box side, bound)}.
 EMULATOR_BOX_CAPS = {
     "emulator_ns_cap": (
@@ -441,7 +450,7 @@ def _matter_emulator_configuration(source):
     priors = info.get("prior", {})
     if "emulator_omegabh2_cap" in priors:
         # The same joint cut keeps Fisher stencils smooth across the boundary.
-        expression = "lambda omegab, H0: 0.0 if omegab*(H0/100)**2 < 0.035 else -np.inf"
+        expression = EMULATOR_OMEGABH2_CAP
         if priors["emulator_omegabh2_cap"] != expression:
             raise ValueError(
                 "Unknown emulator_omegabh2_cap expression in the comparison YAML.",

@@ -103,6 +103,28 @@ RECEIPT_RECORDS = (
     "bias_comparison.npz",
 )
 BOUNDED_BIAS_METHOD = "prior_bounded_joint_fisher_sobol"
+# The early-exit tolerances of every study configuration: 0 turns both
+# early exits off, so a distance measures the engines and not the
+# multipole where a spectrum switches to Limber.
+STUDY_TOLERANCES = {
+    "nonlimber_tolerance_gg": 0.,
+    "nonlimber_tolerance_gs": 0.,
+}
+# The SVD configurations a study can evaluate, by name, with the rank of
+# the low-rank decomposition (nonlimber_lowrank_rank); the comprehension
+# builds {"svd1": 1, "svd2": 2, ..., "svd16": 16}.
+SVD_RANKS = {f"svd{rank}": rank for rank in (1, 2, 3, 5, 8, 12, 16)}
+# The engines the compare stage evaluates at every cap, in order: FKEM,
+# then SVD at the rank of the likelihood yamls (5) and at the largest
+# rank they accept (16).
+COMPARE_MODES = ("fkem", "svd5", "svd16")
+# CosmoLike accuracyboost of the Fisher configuration of the point draw;
+# the project sets its integration_accuracy (BiasStudy.fisher_integration).
+FISHER_ACCURACYBOOST = 2.
+# The radial stage evaluates these engines at the example's radial boost,
+# then at RADIAL_FACTOR times that boost.
+RADIAL_MODES = ("fkem", "svd16")
+RADIAL_FACTOR = 2
 
 
 def quadratic_bias_center(linear):
@@ -940,19 +962,20 @@ class BiasStudy:
                 f"sampled parameters: missing {sorted(sampled - set(center))}, "
                 f"not sampled {sorted(set(center) - sampled)}.",
             )
-        svd_ranks = {f"svd{r}": r for r in (1, 2, 3, 5, 8, 12, 16)}
+        svd_ranks = SVD_RANKS
         if mode not in ("fisher", "fkem") and mode not in svd_ranks:
             raise ValueError(f"Unknown projection configuration {mode}.")
         likelihood.update(
             lmax_nonlimber=self.cap if gs_cap is None else gs_cap,
             nonlimber_lowrank_lmax=self.cap,
-            nonlimber_tolerance_gg=0.,
-            nonlimber_tolerance_gs=0.,
+            nonlimber_tolerance_gg=STUDY_TOLERANCES["nonlimber_tolerance_gg"],
+            nonlimber_tolerance_gs=STUDY_TOLERANCES["nonlimber_tolerance_gs"],
             nonlimber_lowrank_gg=int(mode in svd_ranks),
             nonlimber_lowrank_rank=svd_ranks.get(mode, 5),
         )
         if "fisher" == mode:
-            likelihood.update(accuracyboost=2., integration_accuracy=self.fisher_integration)
+            likelihood.update(accuracyboost=FISHER_ACCURACYBOOST,
+                              integration_accuracy=self.fisher_integration)
             if self.fisher_camb:
                 info["theory"]["camb"]["extra_args"].update(self.fisher_camb)
         # Rewrite the one max-over-bins amplitude prior as independent equivalent
@@ -1626,7 +1649,7 @@ class BiasStudy:
             values[:, zero_columns] = 0.
         predictions = {}
         precision = None
-        modes = ("fkem", "svd16") if paired_zero else ("fkem", "svd5", "svd16")
+        modes = ("fkem", "svd16") if paired_zero else COMPARE_MODES
         if rank_scan:
             modes = ("svd1", "svd2", "svd3", "svd8", "svd12")
         if mixed_caps:
@@ -1893,13 +1916,14 @@ class BiasStudy:
         rank = 0 if comm is None else comm.rank
         size = 1 if comm is None else comm.size
         base = self.radial_baseline(u)
-        high = 2 * base
-        jobs = (
-            (base, "fkem"),
-            (base, "svd16"),
-            (high, "fkem"),
-            (high, "svd16"),
-        )
+        high = RADIAL_FACTOR * base
+        # (boost, engine) pairs: every engine at the base boost, then at
+        # the higher one
+        jobs = []
+        for boost in (base, high):
+            for mode in RADIAL_MODES:
+                jobs.append((boost, mode))
+        jobs = tuple(jobs)
         local = {}
         error = None
         local_exception = None
@@ -2586,7 +2610,7 @@ class BiasStudy:
             fisher_details = None
             for cap in caps:
                 study = replace(self, cap=cap)
-                modes = ("fkem", "svd5", "svd16")
+                modes = COMPARE_MODES
                 if cap == self.cap:
                     modes = ("fisher", *modes)
                 if args.bias_study == "ranks":

@@ -4317,6 +4317,34 @@ def cache_ladder_suite(
 
 # ---- the setting-sequence checks --------------------------------------------
 
+# The likelihood settings of every endpoint sequence of
+# nonlimber_endpoint_suite. The sequence starts at the library default
+# endpoint, 4.0. Both clustering engines compute non-Limber up to the same
+# multipole (lmax_nonlimber = nonlimber_lowrank_lmax), the low-rank SVD
+# engine at rank 5, and both early exits are off, so the switch to Limber
+# cannot move between two evaluations. The suite adds the engine and, for
+# a likelihood with galaxy–galaxy lensing, NONLIMBER_ENDPOINT_GS_OVERRIDES.
+NONLIMBER_ENDPOINT_OVERRIDES = {
+    "nonlimber_zmax": 4.0,
+    "adopt_limber_gg": 0,
+    "nonlimber_lowrank_rank": 5,
+    "nonlimber_lowrank_lmax": 200,
+    "lmax_nonlimber": 200,
+    "nonlimber_tolerance_gg": 0.0,
+    "nonlimber_tolerance_gs": 0.0,
+}
+# Galaxy–galaxy lensing stays non-Limber below the cap as well.
+NONLIMBER_ENDPOINT_GS_OVERRIDES = {
+    "adopt_limber_gs": 0,
+}
+# The clustering engines of the sequences (nonlimber_lowrank_gg): FKEM (0)
+# and low-rank SVD (1).
+NONLIMBER_ENDPOINT_ENGINES = (0, 1)
+# The endpoints each sequence moves to after its start, in order: up, to an
+# interior value, then back to the start.
+NONLIMBER_ENDPOINT_STEPS = (5.0, 4.5, 4.0)
+
+
 def nonlimber_endpoint_suite(
     u,  # the project's cocoa_test_utils module
     name,  # name assigned to the returned unittest class
@@ -4354,31 +4382,20 @@ def nonlimber_endpoint_suite(
     if tatt:
         variants.append(True)
     for use_tatt in variants:
-        for engine in [0, 1]:
+        for engine in NONLIMBER_ENDPOINT_ENGINES:
             suffix = "tatt" if use_tatt else "nla"
-            overrides = {
-                "nonlimber_zmax": 4.0,
-                "adopt_limber_gg": 0,
-                "nonlimber_lowrank_gg": engine,
-                "nonlimber_lowrank_rank": 5,
-                "nonlimber_lowrank_lmax": 200,
-                "lmax_nonlimber": 200,
-                "nonlimber_tolerance_gg": 0.0,
-                "nonlimber_tolerance_gs": 0.0,
-            }
+            # a copy, so the engine and the probe switches stay per sequence
+            overrides = dict(NONLIMBER_ENDPOINT_OVERRIDES)
+            overrides["nonlimber_lowrank_gg"] = engine
             if galaxy_lensing:
-                overrides["adopt_limber_gs"] = 0
+                overrides.update(NONLIMBER_ENDPOINT_GS_OVERRIDES)
             evaluator = "masked"
             if cluster:
                 overrides["cluster_adopt_limber_cc"] = 0
                 overrides["cluster_adopt_limber_cg"] = 0
                 evaluator = "cluster"
             steps = []
-            for endpoint in [
-                5.0,
-                4.5,
-                4.0,
-            ]:
+            for endpoint in NONLIMBER_ENDPOINT_STEPS:
                 operation = ("call", {
                     "name": "init_nonlimber_zmax",
                     "zmax": endpoint,

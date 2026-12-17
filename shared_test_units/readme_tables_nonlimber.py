@@ -38,12 +38,22 @@ import re
 
 import numpy as np
 
+from shared_test_units.nonlimber_bias import COMPARE_MODES
+from shared_test_units.nonlimber_bias import FISHER_ACCURACYBOOST
+from shared_test_units.nonlimber_bias import RADIAL_FACTOR
+from shared_test_units.nonlimber_bias import RADIAL_MODES
+from shared_test_units.nonlimber_bias import STUDY_TOLERANCES
+from shared_test_units.nonlimber_bias import SVD_RANKS
 from shared_test_units.readme_records import read_example, read_json, read_text
 from shared_test_units.readme_format import setting_text
 from shared_test_units.readme_format import dchi2_text
 from shared_test_units.readme_format import markdown_table
 from shared_test_units.readme_format import row_text
 from shared_test_units.readme_format import with_count
+from shared_test_units.suites import NONLIMBER_ENDPOINT_ENGINES
+from shared_test_units.suites import NONLIMBER_ENDPOINT_GS_OVERRIDES
+from shared_test_units.suites import NONLIMBER_ENDPOINT_OVERRIDES
+from shared_test_units.suites import NONLIMBER_ENDPOINT_STEPS
 
 # The records, relative to the run's tests folder (records() also looks
 # under the run folder itself). The figures/ copies are the published ones.
@@ -73,7 +83,7 @@ JOINT_SETTING_KEYS = (
     "boost",
 )
 
-# The radial-node rule of the boost scan, as its record states it. Table 10
+# The radial-node rule of the boost scan, as its record states it. Table 11
 # computes the node counts with this rule, so a record that states another
 # rule must stop the table instead of giving wrong counts.
 RADIAL_NODES_RULE = ("NL_Nchi = 511 m + 1 with m = accuracyboost x boost rounded "
@@ -739,10 +749,196 @@ def table_recommended_nonlimber(records):
     )
 
 
-# ---- Table 4: Limber at every multipole -------------------------------------
+# ---- Table 4: the settings of the quadratic-bias study and the endpoint test
 
 
-# The observables of Table 4: (the likelihood switch, the README label),
+# The early-exit tolerances; a run that sets both to 0 reads "both early
+# exits off".
+EARLY_EXIT_KEYS = ("nonlimber_tolerance_gg", "nonlimber_tolerance_gs")
+
+
+def run_settings_text(settings):
+    """Return the settings of one run as README text.
+
+    Arguments:
+      settings = {likelihood key: value}, in the order the text gives them.
+
+    Returns:
+      the text, for example "`lmax_nonlimber` 250, both early exits off,
+      `nonlimber_lowrank_gg` 0": each key as "`key` value", except that
+      both tolerances at 0 read "both early exits off" at the place of the
+      first one.
+    """
+    exits_off = True
+    for key in EARLY_EXIT_KEYS:
+        if key not in settings or 0 != settings[key]:
+            exits_off = False
+    parts = []
+    for key, value in settings.items():
+        if exits_off and EARLY_EXIT_KEYS[0] == key:
+            parts.append("both early exits off")
+            continue
+        if exits_off and key in EARLY_EXIT_KEYS:
+            continue
+        parts.append(f"`{key}` {setting_text(value)}")
+    return ", ".join(parts)
+
+
+def study_settings(
+    cap,  # the non-Limber cap of the run
+    mode,  # the study configuration: "fisher", "fkem" or a key of SVD_RANKS
+):
+    """Return the non-Limber settings of one quadratic-bias study run.
+
+    The settings are those of BiasStudy.configuration: both caps at the
+    run's cap, the tolerances of STUDY_TOLERANCES, and the engine
+    int(mode in SVD_RANKS) with the SVD rank of the mode. FKEM ignores the
+    rank, so an FKEM run leaves it out.
+
+    Arguments:
+      cap  = the cap, an int.
+      mode = the configuration name.
+
+    Returns:
+      a dict {likelihood key: value} in README order.
+    """
+    settings = {
+        "lmax_nonlimber": cap,
+        "nonlimber_lowrank_lmax": cap,
+    }
+    for key, value in STUDY_TOLERANCES.items():
+        settings[key] = value
+    settings["nonlimber_lowrank_gg"] = int(mode in SVD_RANKS)
+    if mode in SVD_RANKS:
+        settings["nonlimber_lowrank_rank"] = SVD_RANKS[mode]
+    return settings
+
+
+def engine_label(mode):
+    """Return the README name of the engine of a study configuration.
+
+    Arguments:
+      mode = "fisher", "fkem" or a key of SVD_RANKS.
+
+    Returns:
+      "FKEM" or "low-rank SVD".
+    """
+    return CLUSTERING_ENGINES[int(mode in SVD_RANKS)]
+
+
+def table_check_settings(
+    records,  # lookup of the files in this run
+    *,
+    study,  # the project's BiasStudy (its nonlimber_bias.study)
+):
+    """Return Table 4, the settings of the quadratic-bias study and the endpoint test.
+
+    Rows, each one run of a check, in the order the check runs them:
+      1. the Fisher matrix of the study's point draw (mode "fisher"): FKEM
+         at the study cap, with accuracyboost FISHER_ACCURACYBOOST, the
+         project's integration_accuracy (study.fisher_integration) and its
+         CAMB settings (study.fisher_camb), when it sets any;
+      2. the comparison: every engine of COMPARE_MODES at the study cap,
+         then at each cap of study.compare_caps;
+      3. the radial stage: every engine of RADIAL_MODES at the study cap,
+         at the radial boost of the run's working 3×2pt example
+         (study.radial when the example does not set it), then at
+         RADIAL_FACTOR times that boost;
+      4. the endpoint sequence checks (suites.py, nonlimber_endpoint_suite):
+         one row per engine of NONLIMBER_ENDPOINT_ENGINES, with
+         NONLIMBER_ENDPOINT_OVERRIDES and NONLIMBER_ENDPOINT_GS_OVERRIDES
+         (Table 3 lists adopt_limber_gs, so the likelihood has galaxy–galaxy
+         lensing), and the endpoints of NONLIMBER_ENDPOINT_STEPS.
+    Columns: the check, the run, and the settings it sets.
+
+    Arguments:
+      records = function(relative) -> absolute path of an existing file;
+                relative is looked up under RUN/tests first, then under RUN.
+      study   = the project's BiasStudy.
+
+    Returns:
+      the markdown table text (header, separator, rows), no caption.
+
+    Raises:
+      ValueError or KeyError naming the record when the working example is
+      missing or holds an invalid radial boost.
+    """
+    name = "Quadratic-bias study"
+    rows = []
+
+    # Step 1: the Fisher matrix of the point draw
+    settings = study_settings(cap=study.cap, mode="fisher")
+    settings["accuracyboost"] = FISHER_ACCURACYBOOST
+    settings["integration_accuracy"] = study.fisher_integration
+    text = run_settings_text(settings)
+    if study.fisher_camb:
+        for key, value in study.fisher_camb.items():
+            text += f", CAMB `{key}` {setting_text(value)}"
+    run = f"Fisher matrix of the point draw, {engine_label('fisher')}"
+    rows.append([name, run, text])
+
+    # Step 2: the comparison, the study cap first
+    caps = [study.cap]
+    for cap in study.compare_caps:
+        caps.append(cap)
+    for cap in caps:
+        for mode in COMPARE_MODES:
+            settings = study_settings(cap=cap, mode=mode)
+            rows.append([name, f"comparison, {engine_label(mode)}",
+                         run_settings_text(settings)])
+
+    # Step 3: the radial stage, at the example's boost and at the higher one
+    data, path = read_example(
+        records=records,
+        probe="3x2pt",
+        likelihoods={"3x2pt": study.likelihood},
+    )
+    block = data["likelihood"][study.likelihood] or {}
+    base = block.get("nonlimber_accuracyboost", study.radial)
+    if isinstance(base, bool) or not isinstance(base, (int, float)) or base <= 0:
+        raise ValueError(f"{path}: nonlimber_accuracyboost = {base!r}; expected "
+                         "a positive number")
+    for boost in (base, RADIAL_FACTOR * base):
+        for mode in RADIAL_MODES:
+            settings = study_settings(cap=study.cap, mode=mode)
+            settings["nonlimber_accuracyboost"] = boost
+            rows.append([name, f"radial stage, {engine_label(mode)}",
+                         run_settings_text(settings)])
+
+    # Step 4: the endpoint sequences, one per engine; the endpoint itself
+    # moves through the steps, so it is written last as a sequence
+    for engine in NONLIMBER_ENDPOINT_ENGINES:
+        settings = {}
+        for key, value in NONLIMBER_ENDPOINT_OVERRIDES.items():
+            if "nonlimber_zmax" == key:
+                continue
+            # FKEM ignores the rank of the low-rank engine
+            if "nonlimber_lowrank_rank" == key and 0 == engine:
+                continue
+            settings[key] = value
+        for key, value in NONLIMBER_ENDPOINT_GS_OVERRIDES.items():
+            settings[key] = value
+        settings["nonlimber_lowrank_gg"] = engine
+        steps = []
+        for value in NONLIMBER_ENDPOINT_STEPS:
+            steps.append(setting_text(value))
+        start = setting_text(NONLIMBER_ENDPOINT_OVERRIDES["nonlimber_zmax"])
+        text = (f"{run_settings_text(settings)}, `nonlimber_zmax` {start}, "
+                f"then {', '.join(steps)} in turn")
+        rows.append(["Endpoint test", f"sequence check, {CLUSTERING_ENGINES[engine]}",
+                     text])
+
+    return markdown_table(
+        header=["Check", "Run", "Settings of the run"],
+        align=["left", "left", "left"],
+        rows=rows,
+    )
+
+
+# ---- Table 5: Limber at every multipole -------------------------------------
+
+
+# The observables of Table 5: (the likelihood switch, the README label),
 # in the README row order.
 LIMBER_OBSERVABLES = (
     ("adopt_limber_gs", "Galaxy–galaxy lensing"),
@@ -831,7 +1027,7 @@ def limber_results(
 
 
 def table_limber_everywhere(records):
-    """Return Table 4, Limber at every multipole for one observable.
+    """Return Table 5, Limber at every multipole for one observable.
 
     Records read: nonlimber_limber_scan_focused.txt (the MCMC decision)
     and nonlimber_limber_scan.txt (the post decision). Each lists the
@@ -894,7 +1090,7 @@ def table_limber_everywhere(records):
     )
 
 
-# ---- Table 5: the settings scan ---------------------------------------------
+# ---- Table 6: the settings scan ---------------------------------------------
 
 
 # The likelihood keys of one settings-scan setting, in the order of the
@@ -984,7 +1180,7 @@ def stability_row(
     path,  # the record path, for the error message
     label,  # the README name of the points
 ):
-    """Return the Table 5 row of the stability check of one record.
+    """Return the Table 6 row of the stability check of one record.
 
     The record line "reference stability: cap 600 against the reference
     cap 800 (both exits off): maximum delta chi2 0.0006121 over the 25
@@ -1030,7 +1226,7 @@ def table_settings_scan(
     *,
     focused_record=SETTINGS_FOCUSED,  # path of the focused selection
 ):
-    """Return Table 5, the settings scan of lmax_nonlimber and the early exits.
+    """Return Table 6, the settings scan of lmax_nonlimber and the early exits.
 
     Records read: nonlimber_settings_scan_focused.txt (the focused points,
     the MCMC selection) and nonlimber_settings_scan.txt (the broad and
@@ -1140,7 +1336,7 @@ def table_settings_scan(
     )
 
 
-# ---- Tables 6 and 7: the joint refinement -----------------------------------
+# ---- Tables 7 and 8: the joint refinement -----------------------------------
 
 
 def joint_setting(
@@ -1217,7 +1413,7 @@ def joint_groups(
 
 
 def table_joint_refinement(records):
-    """Return Table 6, the joint refinement of the cap and the integration level.
+    """Return Table 7, the joint refinement of the cap and the integration level.
 
     Record read: nonlimber_cap_reference.json (written by
     shared_test_units/nonlimber_joint.py, summarize). Its field
@@ -1335,7 +1531,7 @@ def table_joint_refinement(records):
 
 
 def table_joint_boundary(records):
-    """Return Table 7, the most sensitive boundary point of the joint refinement.
+    """Return Table 8, the most sensitive boundary point of the joint refinement.
 
     Record read: nonlimber_cap_reference.json. Its "points" list holds the
     detail rows (the broad point with the largest joint delta chi2, then
@@ -1454,10 +1650,10 @@ def table_joint_boundary(records):
     )
 
 
-# ---- Table 8: the clustering engines of the quadratic-bias study ------------
+# ---- Table 9: the clustering engines of the quadratic-bias study ------------
 
 
-# The fields of one pair of bias_comparison.json that Table 8 reads.
+# The fields of one pair of bias_comparison.json that Table 9 reads.
 BIAS_PAIR_KEYS = (
     "broad_max",
     "focused_max",
@@ -1526,7 +1722,7 @@ def table_bias_engines(
     *,
     bias_folder,  # name of the study folder under data_vector/figures
 ):
-    """Return Table 8, the clustering engines at each cap with free b_2.
+    """Return Table 9, the clustering engines at each cap with free b_2.
 
     Records read:
       - bias_comparison.json: per pair of predictions
@@ -1640,12 +1836,12 @@ def table_bias_engines(
     )
 
 
-# ---- Table 9: the radial endpoint checks -------------------------------------
+# ---- Table 10: the radial endpoint checks -------------------------------------
 
 
 # The pytest class of the endpoint checks (test_nonlimber_endpoint.py).
 ENDPOINT_CLASS = "test_nonlimber_endpoint.py::TestNonLimberEndpoint::"
-# The rows of Table 9: (check, engines, what it verifies, the pytest tests
+# The rows of Table 10: (check, engines, what it verifies, the pytest tests
 # of the row, the detail of a pass). The texts are the README's. The
 # details are definitions of the tests in shared_test_units/suites.py
 # (nonlimber_endpoint_suite), not results: each sequence test moves the
@@ -1752,7 +1948,7 @@ def pytest_outcomes(lines):
 
 
 def table_endpoint_checks(records):
-    """Return Table 9, the checks of the endpoint test and their results.
+    """Return Table 10, the checks of the endpoint test and their results.
 
     Record read: logs/fiducial_pytest.log, the pytest log of the run. The
     Result cell of a row is "pass" (with the detail of ENDPOINT_ROWS) when
@@ -1812,10 +2008,10 @@ def table_endpoint_checks(records):
     )
 
 
-# ---- Table 10: the radial grid density --------------------------------------
+# ---- Table 11: the radial grid density --------------------------------------
 
 
-# The boost-scan table columns Table 10 reads.
+# The boost-scan table columns Table 11 reads.
 BOOST_COLUMNS = (
     "boost",
     "role",
@@ -1960,7 +2156,7 @@ def boost_label(
 
 
 def table_radial_density(records):
-    """Return Table 10, the largest delta chi2 against boost 8 per radial boost.
+    """Return Table 11, the largest delta chi2 against boost 8 per radial boost.
 
     Records read: nonlimber_boost_scan_focused.txt (the focused points, the
     MCMC selection) and nonlimber_boost_scan.txt (the broad and held points,

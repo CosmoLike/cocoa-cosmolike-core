@@ -4,14 +4,14 @@ Each function below rebuilds one result table of the data-vector test README
 (tests/data_vector/README.md) from the record files of one finished test
 run, so no number of these tables is typed by hand:
 
-  table_pk_z_nodes             Table 12, redshift nodes of P(k, z)
-  table_pk_k_nodes             Table 13, wavenumber nodes of P(k, z)
-  table_lensing_efficiency     Table 14, scale-factor grid of the lensing
+  table_pk_z_nodes             Table 13, redshift nodes of P(k, z)
+  table_pk_k_nodes             Table 14, wavenumber nodes of P(k, z)
+  table_lensing_efficiency     Table 15, scale-factor grid of the lensing
                                efficiencies
-  table_fastpt_grids           Table 15, FAST-PT output and convolution grids
-  table_photoz_conventions     Table 29, photo-z reading conventions
-  table_hmcode2020_vs_ee2      Table 31, HMCode2020 against EuclidEmulator2
-  table_fastpt_grid_accuracy   Table 32, CFASTPT against the Python FAST-PT
+  table_fastpt_grids           Table 16, FAST-PT output and convolution grids
+  table_photoz_conventions     Table 31, photo-z reading conventions
+  table_hmcode2020_vs_ee2      Table 33, HMCode2020 against EuclidEmulator2
+  table_fastpt_grid_accuracy   Table 34, CFASTPT against the Python FAST-PT
 
 Every function takes one argument, records: a function that maps a path
 relative to the run's copy of the tests folder (RUN/tests, else RUN) to
@@ -80,7 +80,7 @@ GRID_SELECTED_PREFIX = {
 # candidate passes; the tables then show "none".
 GRID_NONE_SELECTED = "none"
 
-# The photo-z alternatives of Table 29, in the README's row order: the key
+# The photo-z alternatives of Table 31, in the README's row order: the key
 # in the record's delta_chi2 field and the row label.
 PHOTOZ_ALTERNATIVES = (
     ("linear", "linear"),
@@ -88,7 +88,7 @@ PHOTOZ_ALTERNATIVES = (
     ("Z_MID", "Z_MID"),
 )
 
-# The probes of Table 31, in the README's row order: the frozen example
+# The probes of Table 33, in the README's row order: the frozen example
 # whose record holds the probe (nonlinear_<example>.txt) and the row label.
 NONLINEAR_PROBES = (
     ("example1", "Cosmic shear"),
@@ -103,7 +103,7 @@ NONLINEAR_COLUMNS = (
     "delta_chi2_hmcode2020_feedback",
 )
 
-# The probes of Table 32, in the README's row order: the probe name the
+# The probes of Table 34, in the README's row order: the probe name the
 # FAST-PT record writes in each entry's description and the row label.
 FASTPT_PROBES = (
     ("cosmic shear", "Cosmic shear"),
@@ -372,7 +372,7 @@ def grid_table(
     records,  # function(relative) -> absolute path of a run record
     effect,  # the grid family: "pk_z", "pk_k", "lensing_efficiency" or "fastpt"
 ):
-    """Write the result table of one grid check (Tables 12 to 15).
+    """Write the result table of one grid check (Tables 13 to 16).
 
     The table has the columns MCMC, Postprocessing, Reference and Finer
     reference. Its first rows give the settings: one row per probe and
@@ -481,7 +481,7 @@ def grid_table(
 
 
 def table_pk_z_nodes(records):
-    """Write Table 12: the redshift nodes of P(k, z).
+    """Write Table 13: the redshift nodes of P(k, z).
 
     Records: RUN/accuracy_grid_scan/pk_z_{shear,3x2pt}_{focused,broad}
     .txt and .npz, written by accuracy_grid_scan.py --effect pk_z.
@@ -508,11 +508,11 @@ def table_pk_z_nodes(records):
 
 
 def table_pk_k_nodes(records):
-    """Write Table 13: the wavenumber nodes of P(k, z).
+    """Write Table 14: the wavenumber nodes of P(k, z).
 
     Records: RUN/accuracy_grid_scan/pk_k_{shear,3x2pt}_{focused,broad}
     .txt and .npz, written by accuracy_grid_scan.py --effect pk_k.
-    Rows and columns as Table 12, for the key pk_k_refinement (NLA
+    Rows and columns as Table 13, for the key pk_k_refinement (NLA
     likelihoods). See grid_table.
 
     Arguments:
@@ -532,11 +532,11 @@ def table_pk_k_nodes(records):
 
 
 def table_lensing_efficiency(records):
-    """Write Table 14: the scale-factor grid of the lensing efficiencies.
+    """Write Table 15: the scale-factor grid of the lensing efficiencies.
 
     Records: RUN/accuracy_grid_scan/lensing_efficiency_{shear,3x2pt}_
     {focused,broad}.txt and .npz, written by accuracy_grid_scan.py
-    --effect lensing_efficiency. Rows and columns as Table 12, for the key
+    --effect lensing_efficiency. Rows and columns as Table 13, for the key
     lensing_efficiency_refinement (NLA likelihoods). See grid_table.
 
     Arguments:
@@ -556,13 +556,13 @@ def table_lensing_efficiency(records):
 
 
 def table_fastpt_grids(records):
-    """Write Table 15: the FAST-PT output and convolution grids.
+    """Write Table 16: the FAST-PT output and convolution grids.
 
     Records: RUN/accuracy_grid_scan/fastpt_{shear,3x2pt}_{focused,broad}
     .txt and .npz, written by accuracy_grid_scan.py --effect fastpt.
     The check varies the pair (fastpt_refinement, internal_accuracyboost),
     so the setting rows give each key of the pair on its own row, per
-    probe. The Δχ² rows are those of Table 12, for the TATT likelihoods
+    probe. The Δχ² rows are those of Table 13, for the TATT likelihoods
     (the only ones that read the FAST-PT tables). See grid_table.
 
     Arguments:
@@ -582,7 +582,7 @@ def table_fastpt_grids(records):
 
 
 def table_photoz_conventions(records):
-    """Write Table 29: the fit χ² of the default photo-z convention and the
+    """Write Table 31: the fit χ² of the default photo-z convention and the
     Δχ² of each alternative from it.
 
     Record: data_vector/figures/photoz_conventions_example1.json, written
@@ -702,7 +702,7 @@ def read_nonlinear_record(
 
 
 def table_hmcode2020_vs_ee2(records):
-    """Write Table 31: the distance of each HMCode2020 prediction from EE2.
+    """Write Table 33: the distance of each HMCode2020 prediction from EE2.
 
     Records: data_vector/figures/nonlinear_example1.txt (cosmic shear) and
     nonlinear_example2.txt (3×2pt), written by test_matter_power.py
@@ -781,7 +781,7 @@ def fastpt_entry_probe(
 
 
 def table_fastpt_grid_accuracy(records):
-    """Write Table 32: the largest distance of the Python FAST-PT from CFASTPT.
+    """Write Table 34: the largest distance of the Python FAST-PT from CFASTPT.
 
     Record: data_vector/figures/fastpt_grid_comparison.json, written by
     test_fastpt.py (the CFASTPT versus FASTPT sweep) with the frozen

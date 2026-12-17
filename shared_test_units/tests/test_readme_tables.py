@@ -140,3 +140,107 @@ def test_survey_bias_prefixes():
     assert forecast.coordinate_title("OTHER_KL_B1_10") == "$`b_10`$"
     with pytest.raises(ValueError, match="no README title"):
         forecast.coordinate_title("survey_B2_8")
+
+
+def test_check_settings_follow_the_study_and_the_endpoint_suite(tmp_path):
+    """Each run of the two checks gets one row, with the values of their code."""
+    from shared_test_units.nonlimber_bias import (
+        COMPARE_MODES,
+        FISHER_ACCURACYBOOST,
+        RADIAL_FACTOR,
+        RADIAL_MODES,
+        BiasStudy,
+    )
+    from shared_test_units.suites import NONLIMBER_ENDPOINT_ENGINES
+
+    name = "survey.combo_3x2pt"
+    folder = tmp_path / "yamls"
+    folder.mkdir()
+    example = {"likelihood": {name: {"nonlimber_accuracyboost": 2}}}
+    (folder / "EXAMPLE_EVALUATE2.yaml").write_text(json.dumps(example))
+    study = BiasStudy(
+        likelihood=name,
+        linear_names=(),
+        bias_names=(),
+        dimension=1,
+        amplitude=1.,
+        cap=250,
+        radial=1,
+        fisher_integration=4,
+        sizes_getter="sizes",
+        compare_caps=(225,),
+    )
+    text = nonlimber.table_check_settings(records=record_finder(tmp_path), study=study)
+    rows = text.split("\n")[2:]
+    count = 1 + 2 * len(COMPARE_MODES) + 2 * len(RADIAL_MODES)
+    assert len(rows) == count + len(NONLIMBER_ENDPOINT_ENGINES)
+    boost = nonlimber.setting_text(FISHER_ACCURACYBOOST)
+    assert f"`accuracyboost` {boost}, `integration_accuracy` 4" in rows[0]
+    assert "`lmax_nonlimber` 225" in rows[1 + len(COMPARE_MODES)]
+    finer = nonlimber.setting_text(RADIAL_FACTOR * 2)
+    assert rows[count - 1].endswith(f"`nonlimber_accuracyboost` {finer} |")
+    assert "`nonlimber_zmax`" in rows[-1]
+
+    example["likelihood"][name]["nonlimber_accuracyboost"] = 0
+    (folder / "EXAMPLE_EVALUATE2.yaml").write_text(json.dumps(example))
+    with pytest.raises(ValueError, match="positive number"):
+        nonlimber.table_check_settings(records=record_finder(tmp_path), study=study)
+
+
+def test_emul2_caps_list_every_support_prior():
+    """Each support prior of the shared box appears with its bound."""
+    from shared_test_units.emulator import EMULATOR_BOX_CAPS, EMULATOR_OMEGABH2_BOUND
+
+    text = forecast.table_emul2_caps(records=None)
+    assert "`emulator_omegabh2_cap`" in text
+    assert forecast.setting_text(EMULATOR_OMEGABH2_BOUND) in text
+    for name, cap in EMULATOR_BOX_CAPS.items():
+        assert f"`{name}`" in text
+        assert forecast.setting_text(cap[3]) in text
+
+
+def test_reference_rows_need_the_mcmc_camb_and_k_range():
+    """A reference may raise CosmoLike settings, never CAMB or the k range."""
+    mcmc = {
+        "likelihood": {"accuracyboost": 1.0, "kmax_boltzmann": 5.0, "lmax": 50000,
+                       "integration_accuracy": 0},
+        "camb": {"AccuracyBoost": 1.05},
+    }
+    reference = {
+        "likelihood": {"accuracyboost": 2.0, "kmax_boltzmann": 2.5, "lmax": 200000,
+                       "integration_accuracy": 7},
+        "camb": {"AccuracyBoost": 1.05},
+    }
+    scan = {"mcmc_controls": mcmc, "reference_controls": reference,
+            "keys": ["integration_accuracy"]}
+    raised = forecast.raised_controls(scan=scan, name="reference_controls", path="scan")
+    assert raised == {"accuracyboost": 2.0, "lmax": 200000}
+    reference["likelihood"]["kmax_boltzmann"] = 5.0
+    with pytest.raises(ValueError, match="k up to"):
+        forecast.raised_controls(scan=scan, name="reference_controls", path="scan")
+    reference["likelihood"]["kmax_boltzmann"] = 2.5
+    reference["camb"] = {"AccuracyBoost": 2.0}
+    with pytest.raises(ValueError, match="changes CAMB"):
+        forecast.raised_controls(scan=scan, name="reference_controls", path="scan")
+
+
+def test_rung_settings_give_the_matter_power_range(tmp_path):
+    """The wavenumber column takes the larger of the request and the CAMB kmax."""
+    folder = tmp_path / "fom_shear" / "fisher"
+    (folder / "higher").mkdir(parents=True)
+    (folder / "fom_accuracy.tsv").write_text(
+        "# selected Fisher setting: Higher (higher)\n"
+        "target\tsetting\tnumerical_settings_file\n"
+        "A\tDefault\tnumerical_settings.txt\n"
+        "A\tHigher\thigher/numerical_settings.txt\n")
+    (folder / "numerical_settings.txt").write_text(
+        "likelihood={'accuracyboost': 1.0, 'kmax_boltzmann': 5.0}\nCAMB={'kmax': 10}\n")
+    (folder / "higher" / "numerical_settings.txt").write_text(
+        "likelihood={'accuracyboost': 3.0, 'kmax_boltzmann': 5.0}\nCAMB={'kmax': 10}\n")
+    rungs = forecast.fom_rung_settings(records=record_finder(tmp_path), probe="shear")
+    assert list(rungs) == ["Default", "Higher"]
+    assert forecast.power_limit(rung=rungs["Default"], where="Default") == 10
+    assert forecast.power_limit(rung=rungs["Higher"], where="Higher") == 15
+    (folder / "higher" / "numerical_settings.txt").write_text("CAMB={'kmax': 10}\n")
+    with pytest.raises(ValueError, match="no line likelihood="):
+        forecast.fom_rung_settings(records=record_finder(tmp_path), probe="shear")

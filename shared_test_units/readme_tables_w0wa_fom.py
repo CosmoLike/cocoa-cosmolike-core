@@ -22,9 +22,12 @@ A missing record or field raises an error that names the file and the
 field: a table is never filled with a guessed value.
 """
 
+import ast
 import math
 import re
 
+from shared_test_units.emulator import EMULATOR_BOX_CAPS
+from shared_test_units.emulator import EMULATOR_OMEGABH2_BOUND
 from shared_test_units.readme_format import dchi2_text, markdown_table, with_count
 from shared_test_units.readme_format import setting_text as decimal_setting_text
 from shared_test_units.readme_records import (
@@ -122,7 +125,7 @@ def bold(text):
 
 
 # ------------------------------------------------------------------------------
-# Table 18: native integration accuracy in w0waCDM
+# Table 19: native integration accuracy in w0waCDM
 # ------------------------------------------------------------------------------
 
 # The sections of cosmolike_postprocessing.json, in the order of the
@@ -263,8 +266,201 @@ def mcmc_grid_row(scan, path):
     return found, integration
 
 
-def table_native_w0wa(records):
-    """Table 18: the native integration check in w0waCDM (broad points).
+# The early-exit tolerances; a reference that sets both to 0 reads "with
+# both early exits off".
+EARLY_EXIT_KEYS = ("nonlimber_tolerance_gg", "nonlimber_tolerance_gs")
+
+
+def raised_controls(
+    scan,  # the content of cosmolike_postprocessing.json
+    name,  # "reference_controls" or "finer_controls"
+    path,  # the record, for errors
+):
+    """Return the likelihood controls a reference of the scan raises.
+
+    The reference keeps CAMB and every other control at the MCMC setting
+    of the w0wa example, so the function compares the record's controls
+    of the reference with its mcmc_controls, key by key. Two kinds of keys
+    are left out of the result: the integration keys (the record's
+    "keys"), which a row writes as one integration setting, and
+    kmax_boltzmann, which the reference lowers where it raises
+    accuracyboost so that the k range asked of CAMB, kmax_boltzmann x
+    accuracyboost, stays the MCMC one; the function checks that product.
+
+    Arguments:
+      scan = the content of cosmolike_postprocessing.json.
+      name = the controls of the reference: "reference_controls" or
+             "finer_controls".
+      path = the record, for errors.
+
+    Returns:
+      a dict {likelihood key: value} in the record's key order.
+
+    Raises:
+      KeyError when a field is missing; ValueError when the reference
+      changes CAMB or the k range asked of CAMB.
+    """
+    mcmc = field(scan, "mcmc_controls", path)
+    reference = field(scan, name, path)
+    if field(reference, "camb", f"{path} {name}") != field(mcmc, "camb",
+                                                          f"{path} mcmc_controls"):
+        raise ValueError(f"{path}: {name} changes CAMB; Table 19 states CAMB "
+                         "at the MCMC settings")
+    likelihood = field(reference, "likelihood", f"{path} {name}")
+    mcmc_likelihood = field(mcmc, "likelihood", f"{path} mcmc_controls")
+    k_range = (field(likelihood, "kmax_boltzmann", f"{path} {name}")
+               * field(likelihood, "accuracyboost", f"{path} {name}"))
+    mcmc_range = (field(mcmc_likelihood, "kmax_boltzmann", f"{path} mcmc_controls")
+                  * field(mcmc_likelihood, "accuracyboost", f"{path} mcmc_controls"))
+    if not math.isclose(k_range, mcmc_range, rel_tol=1e-12):
+        raise ValueError(f"{path}: {name} asks CAMB for k up to {k_range:g}, "
+                         f"the MCMC setting for {mcmc_range:g}; the table "
+                         "needs the same k range")
+    skipped = list(field(scan, "keys", path))
+    skipped.append("kmax_boltzmann")
+    raised = {}
+    for key, value in likelihood.items():
+        if key in skipped:
+            continue
+        if key not in mcmc_likelihood or mcmc_likelihood[key] != value:
+            raised[key] = value
+    return raised
+
+
+def controls_text(controls):
+    """Return raised controls as README text.
+
+    Arguments:
+      controls = {likelihood key: value}, for example
+                 {"lmax_nonlimber": 800, "nonlimber_tolerance_gg": 0.0,
+                 "nonlimber_tolerance_gs": 0.0}.
+
+    Returns:
+      the text, for example "`lmax_nonlimber` 800 with both early exits
+      off"; each other key is written "`key` value".
+    """
+    exits_off = True
+    for key in EARLY_EXIT_KEYS:
+        if key not in controls or 0 != controls[key]:
+            exits_off = False
+    parts = []
+    for key, value in controls.items():
+        if exits_off and key in EARLY_EXIT_KEYS:
+            continue
+        parts.append(f"`{key}` {setting_text(value)}")
+    text = ", ".join(parts)
+    if exits_off:
+        text += " with both early exits off"
+    return text
+
+
+def reference_label(
+    scans,  # {probe: content of cosmolike_postprocessing.json}
+    paths,  # {probe: its file}, for errors
+    name,  # "reference_controls" or "finer_controls"
+    integration_name,  # "reference_integration" or "finer_integration"
+    title,  # the start of the label
+):
+    """Describe one reference of the scan of both probes as a row label.
+
+    Arguments:
+      scans            = {probe: content of cosmolike_postprocessing.json}.
+      paths            = {probe: its file}, for errors.
+      name             = the controls: "reference_controls" or "finer_controls".
+      integration_name = the record's integration setting of that reference:
+                         "reference_integration" or "finer_integration".
+      title            = the start of the label, e.g. "Reference".
+
+    Returns:
+      the label, for example "Reference: integration (7, 2, 2, 2),
+      `accuracyboost` 3, ...; for 3×2pt also `lmax_nonlimber` 800 with
+      both early exits off".
+
+    Raises:
+      KeyError or ValueError naming the record when a field is missing or
+      the integration setting disagrees with the controls.
+    """
+    integrations = {}
+    raised = {}
+    for probe in PROBES:
+        scan = scans[probe]
+        path = paths[probe]
+        integration = field(scan, integration_name, path)
+        controls = field(field(scan, name, path), "likelihood", f"{path} {name}")
+        recorded = []
+        for key in field(scan, "keys", path):
+            recorded.append(field(controls, key, f"{path} {name}"))
+        if compact_integration(recorded) != compact_integration(integration):
+            raise ValueError(f"{path}: {integration_name} = {integration}, but "
+                             f"{name} holds {recorded}")
+        integrations[probe] = integration_text(integration)
+        raised[probe] = raised_controls(scan=scan, name=name, path=path)
+
+    # the keys both probes raise to the same value, then the 3×2pt extras
+    shared = {}
+    extra = {}
+    for key, value in raised["3x2pt"].items():
+        if key in raised["shear"] and raised["shear"][key] == value:
+            shared[key] = value
+        else:
+            extra[key] = value
+    shear_only = False
+    for key in raised["shear"]:
+        if key not in shared:
+            shear_only = True
+    if shear_only or integrations["shear"] != integrations["3x2pt"]:
+        return (f"{title}: cosmic shear integration {integrations['shear']}, "
+                f"{controls_text(raised['shear'])}; 3×2pt integration "
+                f"{integrations['3x2pt']}, {controls_text(raised['3x2pt'])}")
+    label = f"{title}: integration {integrations['shear']}"
+    if shared:
+        label += f", {controls_text(shared)}"
+    if extra:
+        label += f"; for 3×2pt also {controls_text(extra)}"
+    return label
+
+
+def finer_label(
+    scans,  # {probe: content of cosmolike_postprocessing.json}
+    paths,  # {probe: its file}, for errors
+):
+    """Describe the finer reference: its integration, the rest as the reference.
+
+    Arguments:
+      scans = {probe: content of cosmolike_postprocessing.json}.
+      paths = {probe: its file}, for errors.
+
+    Returns:
+      the label, for example "Finer reference: integration (7, 4, 4, 4),
+      the other settings of the reference".
+
+    Raises:
+      ValueError when the finer reference differs from the reference in a
+      control other than the integration keys, or between the probes.
+    """
+    texts = set()
+    for probe in PROBES:
+        scan = scans[probe]
+        path = paths[probe]
+        finer = raised_controls(scan=scan, name="finer_controls", path=path)
+        reference = raised_controls(scan=scan, name="reference_controls", path=path)
+        if finer != reference:
+            raise ValueError(f"{path}: the finer reference raises {finer}, the "
+                             f"reference {reference}; only the integration "
+                             "keys may differ")
+        texts.add(integration_text(field(scan, "finer_integration", path)))
+    if 1 != len(texts):
+        raise ValueError(f"the probes have different finer references: {sorted(texts)}")
+    return (f"Finer reference: integration {texts.pop()}, the other settings "
+            "of the reference")
+
+
+def table_native_w0wa(
+    records,  # lookup of the files in this run
+    *,
+    reference_rows=False,  # True adds the reference and finer-reference rows
+):
+    """Table 19: the native integration check in w0waCDM (broad points).
 
     Records (written by the run into RUN/tests):
       data_vector/w0wa_accuracy/shear/cosmolike_postprocessing.json
@@ -280,12 +476,20 @@ def table_native_w0wa(records):
          smaller median, then the earlier row);
       3. the rung that raises the three controls of the record's "three"
          field together, at its integration setting;
-      4. the selected row (the record's "post" and "post_label").
+      4. the selected row (the record's "post" and "post_label");
+    with reference_rows, two more rows:
+      5. the reference, its settings from the record's reference_controls
+         (reference_label); the cells are empty, the distance is not
+         defined;
+      6. the finer reference (finer_label), with the largest distance of
+         the reference from it, the record's reference_stability.
     Columns: cosmic shear and 3x2pt, both with NLA.
 
     Arguments:
-      records = function(relative) -> absolute path of an existing file;
-                relative is looked up under RUN/tests first, then under RUN.
+      records        = function(relative) -> absolute path of an existing
+                       file; relative is looked up under RUN/tests first,
+                       then under RUN.
+      reference_rows = True adds rows 5 and 6 (default: False).
 
     Returns:
       the markdown table text (header, separator, rows), no caption.
@@ -411,6 +615,24 @@ def table_native_w0wa(records):
                                     field(row, "failures", where)))
         rows.append(cells)
 
+    # Step 8: the two references, when the project shows them
+    if reference_rows:
+        rows.append([reference_label(scans=scans, paths=paths,
+                                     name="reference_controls",
+                                     integration_name="reference_integration",
+                                     title="Reference"), "", ""])
+        cells = [finer_label(scans=scans, paths=paths)]
+        for probe in PROBES:
+            path = paths[probe]
+            stability = field(scans[probe], "reference_stability", path)
+            threshold = field(scans[probe], "threshold", path)
+            failures = 0
+            for distance in stability:
+                if threshold <= distance:
+                    failures += 1
+            cells.append(with_count(max(stability), failures))
+        rows.append(cells)
+
     header = ["Settings (CAMB at the MCMC settings)", "Cosmic shear, NLA",
               "3×2pt, NLA"]
     return markdown_table(header=header, align=["left", "right", "right"],
@@ -418,11 +640,11 @@ def table_native_w0wa(records):
 
 
 # ------------------------------------------------------------------------------
-# Tables 19 and 20: the limited N-random-models check in w0waCDM
+# Tables 20 and 21: the limited N-random-models check in w0waCDM
 # ------------------------------------------------------------------------------
 
 # The candidates of the w0wa ladder (test_w0wa_accuracy.py candidates()),
-# in order, then the reference; each with its Table 19 column title. The
+# in order, then the reference; each with its Table 20 column title. The
 # reference is the record's finer_setting.
 LADDER = (("base", "ΛCDM setting"),
           ("zero_early_exit", "Non-Limber early exits off"),
@@ -431,7 +653,7 @@ LADDER = (("base", "ΛCDM setting"),
           ("high", "All raised"),
           ("finer", "Reference"))
 
-# The rows of Table 19: a section title, or (label, block, key, probes),
+# The rows of Table 20: a section title, or (label, block, key, probes),
 # block = "likelihood" or "camb" of a candidate setting, probes = the
 # probes whose values the row shows.
 SCAN_SETTING_ROWS = (
@@ -456,7 +678,7 @@ SCAN_SETTING_ROWS = (
 
 
 def ladder_settings(result, path):
-    """Return the setting of every Table 19 column for one probe.
+    """Return the setting of every Table 20 column for one probe.
 
     The cosmic-shear ladder has no zero_early_exit or cap400 candidate:
     those two only change 3x2pt keys (test_w0wa_accuracy.py
@@ -491,7 +713,7 @@ def ladder_settings(result, path):
 
 
 def table_w0wa_scan_settings(records):
-    """Table 19: the settings of the w0wa scan, one column per candidate.
+    """Table 20: the settings of the w0wa scan, one column per candidate.
 
     Records (written by the run into RUN/tests):
       data_vector/w0wa_accuracy/shear/results.json
@@ -803,7 +1025,67 @@ def table_cosmolike_postprocessing(records):
 
 
 # ------------------------------------------------------------------------------
-# Table 22: EMUL2 against CAMB
+# Table 23: the EMUL2 support bounds of the hybrid-emulator test
+# ------------------------------------------------------------------------------
+
+# README math of each parameter an EMUL2 support prior bounds.
+CAP_PARAMETERS = {
+    "ns": "n_s",
+    "w": "w_0",
+    "w0pwa": "w_0 + w_a",
+}
+# README math of each side of a bound.
+CAP_SIDES = {
+    "upper": "\\le",
+    "lower": "\\ge",
+}
+
+
+def table_emul2_caps(records):
+    """Table 23: the EMUL2 support priors the hybrid-emulator test adds to its box.
+
+    The values come from shared_test_units/emulator.py, which lists the
+    emulator_* priors the test accepts and refuses any other expression
+    under their names: the joint baryon-density cap
+    (EMULATOR_OMEGABH2_CAP, bound EMULATOR_OMEGABH2_BOUND), then the
+    one-parameter caps of EMULATOR_BOX_CAPS, whose bounds the test adds to
+    the box of allowed values. No run record holds them, so the function
+    reads none.
+
+    Rows: the baryon-density cap, then one per prior of EMULATOR_BOX_CAPS
+    in its order. Columns: the prior name and its bound in README math.
+
+    Arguments:
+      records = function(relative) -> absolute path; not read.
+
+    Returns:
+      the markdown table text (header, separator, rows), no caption.
+
+    Raises:
+      ValueError when a prior bounds a parameter or a side this table
+      cannot name.
+    """
+    # Omega_b h^2 = omegab (H0/100)^2, the expression of the cap
+    bound = setting_text(EMULATOR_OMEGABH2_BOUND)
+    rows = [["`emulator_omegabh2_cap`", f"$`\\Omega_b h^2 < {bound}`$"]]
+    for name, cap in EMULATOR_BOX_CAPS.items():
+        # each entry is (expression, parameter, box side, bound)
+        parameter = cap[1]
+        side = cap[2]
+        bound = cap[3]
+        if parameter not in CAP_PARAMETERS or side not in CAP_SIDES:
+            raise ValueError(f"EMULATOR_BOX_CAPS[{name!r}] bounds {parameter!r} on "
+                             f"the {side!r} side; add its README math to "
+                             "CAP_PARAMETERS and CAP_SIDES")
+        math_text = (f"{CAP_PARAMETERS[parameter]} {CAP_SIDES[side]} "
+                     f"{setting_text(bound)}")
+        rows.append([f"`{name}`", f"$`{math_text}`$"])
+    return markdown_table(header=["Prior", "Bound"], align=["left", "left"],
+                          rows=rows)
+
+
+# ------------------------------------------------------------------------------
+# Table 24: EMUL2 against CAMB
 # ------------------------------------------------------------------------------
 
 # The limits of the two count columns: definitions of the table, matched
@@ -854,7 +1136,7 @@ def emul2_summary(records, relative):
 
 
 def table_emul2_distances(records):
-    """Table 22: distance between the EMUL2 and CAMB predictions.
+    """Table 24: distance between the EMUL2 and CAMB predictions.
 
     Records (the run's own folders, RUN/e5_<probe>; RUN/tests holds only
     the copies published before the run, which publish_run.sh replaces
@@ -899,10 +1181,10 @@ def table_emul2_distances(records):
 
 
 # ------------------------------------------------------------------------------
-# Table 24: the FoM ladder
+# Table 26: the FoM ladder
 # ------------------------------------------------------------------------------
 
-# The columns of fom_accuracy.tsv that Table 24 reads.
+# The columns of fom_accuracy.tsv that Table 26 reads.
 FOM_COLUMNS = ("target", "setting", "stage", "likelihood_accuracyboost",
                "integration_accuracy", "CAMB_AccuracyBoost", "k_per_logint",
                "estimated_fractional_change_from_previous")
@@ -1002,8 +1284,107 @@ def read_fom_ladder(
             "largest": largest, "path": path, "radial": radial}
 
 
-def table_fom_ladder(records):
-    """Table 24: the FoM ladder, the Fisher setting in bold.
+# The blocks of a rung's numerical_settings.txt: the line "likelihood={...}"
+# and the line "CAMB={...}", each a Python dict literal.
+RUNG_BLOCKS = ("likelihood", "CAMB")
+
+
+def fom_rung_settings(
+    records,  # lookup of the ladder
+    probe,  # shear or 3x2pt
+):
+    """Read the numerical settings of every rung of one probe's FoM ladder.
+
+    Each row of fom_<probe>/fisher/fom_accuracy.tsv names the settings file
+    of its rung (column numerical_settings_file, relative to the fisher
+    folder). The file states the settings the rung computed with, in the
+    lines of RUNG_BLOCKS.
+
+    Arguments:
+      records = function(relative) -> absolute path.
+      probe   = shear or 3x2pt.
+
+    Returns:
+      a dict {setting name: {"likelihood": dict, "CAMB": dict}} in record
+      order.
+
+    Raises:
+      FileNotFoundError from records; ValueError naming the file when a
+      column or a line is missing, or one setting names two files.
+    """
+    folder = f"fom_{probe}/fisher"
+    lines, path = read_text(records, f"{folder}/fom_accuracy.tsv")
+    body = []
+    for line in lines:
+        if line.strip() and not line.startswith("#"):
+            body.append(line.split("\t"))
+    if not body:
+        raise ValueError(f"{path} has no header line")
+    header = body[0]
+    for name in ("setting", "numerical_settings_file"):
+        if name not in header:
+            raise ValueError(f"{path} has no column {name!r}")
+    setting_at = header.index("setting")
+    file_at = header.index("numerical_settings_file")
+
+    # Step 1: the settings file of each rung
+    files = {}
+    for cells in body[1:]:
+        if len(cells) <= max(setting_at, file_at):
+            raise ValueError(f"{path}: incomplete row {cells}")
+        setting = cells[setting_at]
+        name = cells[file_at]
+        if setting in files and files[setting] != name:
+            raise ValueError(f"{path}: setting {setting} names {files[setting]} "
+                             f"and {name}")
+        files[setting] = name
+
+    # Step 2: the blocks of each file; literal_eval reads a dict literal
+    # without running code
+    settings = {}
+    for setting, name in files.items():
+        settings_lines, settings_path = read_text(records, f"{folder}/{name}")
+        blocks = {}
+        for line in settings_lines:
+            for block in RUNG_BLOCKS:
+                if line.startswith(block + "="):
+                    blocks[block] = ast.literal_eval(line[len(block) + 1:])
+        for block in RUNG_BLOCKS:
+            if block not in blocks:
+                raise ValueError(f"{settings_path} has no line {block}=")
+        settings[setting] = blocks
+    return settings
+
+
+def power_limit(
+    rung,  # one entry of fom_rung_settings
+    where,  # the rung and its file, for errors
+):
+    """Return the largest wavenumber of the matter power at one rung.
+
+    The likelihood asks CAMB for the matter power up to accuracyboost x
+    kmax_boltzmann, and CAMB computes up to the larger of this request and
+    its own kmax.
+
+    Arguments:
+      rung  = one entry of fom_rung_settings.
+      where = the rung and its file, for errors.
+
+    Returns:
+      the wavenumber in 1/Mpc, a float.
+    """
+    likelihood = rung["likelihood"]
+    request = (field(likelihood, "accuracyboost", where)
+               * field(likelihood, "kmax_boltzmann", where))
+    return max(request, field(rung["CAMB"], "kmax", where))
+
+
+def table_fom_ladder(
+    records,  # lookup of the files in this run
+    *,
+    power_column=False,  # True adds the largest wavenumber of the matter power
+):
+    """Table 26: the FoM ladder, the Fisher setting in bold.
 
     Records (the run's own folders, RUN/fom_<probe>; RUN/tests holds only
     the copies published before the run, which publish_run.sh replaces
@@ -1016,11 +1397,15 @@ def table_fom_ladder(records):
     and per probe the largest absolute estimated FoM change from the
     previous setting over the three targets, in percent; the first
     setting has no previous one ("—"). The bold row is the "# selected
-    Fisher setting" of the records.
+    Fisher setting" of the records. With power_column, a column after the
+    CAMB one gives the largest wavenumber of the matter power of each
+    rung (power_limit), read from the rung's numerical_settings.txt.
 
     Arguments:
-      records = function(relative) -> absolute path of an existing file;
-                relative is looked up under RUN/tests first, then under RUN.
+      records      = function(relative) -> absolute path of an existing
+                     file; relative is looked up under RUN/tests first,
+                     then under RUN.
+      power_column = True adds the wavenumber column (default: False).
 
     Returns:
       the markdown table text (header, separator, rows), no caption.
@@ -1045,13 +1430,34 @@ def table_fom_ladder(records):
                          f"{shear['path']} {shear['selected']}, {combo['path']} "
                          f"{combo['selected']}")
 
-    # Step 2: one row per setting
+    # Step 2: the largest wavenumber of each rung; one column needs the
+    # same value for both probes
+    limits = {}
+    if power_column:
+        rungs = {}
+        for probe in PROBES:
+            rungs[probe] = fom_rung_settings(records=records, probe=probe)
+        for setting in shear["settings"]:
+            values = set()
+            for probe in PROBES:
+                if setting not in rungs[probe]:
+                    raise ValueError(f"fom_{probe}: no settings file for {setting}")
+                where = f"fom_{probe} rung {setting}"
+                values.add(power_limit(rung=rungs[probe][setting], where=where))
+            if 1 != len(values):
+                raise ValueError(f"the probes reach different wavenumbers at "
+                                 f"{setting}: {sorted(values)}")
+            limits[setting] = values.pop()
+
+    # Step 3: one row per setting
     rows = []
     first = shear["settings"][0]
     for setting in shear["settings"]:
         boost, level, camb_boost, per_logint = shear["columns"][setting]
         cells = [setting_text(boost), setting_text(level),
                  f"{setting_text(camb_boost)}/{setting_text(per_logint)}"]
+        if power_column:
+            cells.append(setting_text(limits[setting]))
         for probe in PROBES:
             if first == setting:
                 cells.append("—")
@@ -1064,13 +1470,15 @@ def table_fom_ladder(records):
             cells = bolded
         rows.append(cells)
 
-    header = ["CosmoLike `accuracyboost`", "Integration level", "CAMB",
-              "Shear, largest FoM change", "3×2pt, largest FoM change"]
-    return markdown_table(header=header, align=["right"] * 5, rows=rows)
+    header = ["CosmoLike `accuracyboost`", "Integration level", "CAMB"]
+    if power_column:
+        header.append("Matter power up to (Mpc⁻¹)")
+    header += ["Shear, largest FoM change", "3×2pt, largest FoM change"]
+    return markdown_table(header=header, align=["right"] * len(header), rows=rows)
 
 
 # ------------------------------------------------------------------------------
-# Table 26: non-Limber early exits inside a derivative stencil
+# Table 28: non-Limber early exits inside a derivative stencil
 # ------------------------------------------------------------------------------
 
 # README names of the stencil coordinates; a lens-bias name
@@ -1160,7 +1568,7 @@ def table_stencil_exits(records):
 
 
 # ------------------------------------------------------------------------------
-# Table 23: the controls of the LCDM examples and of the Fisher forecasts
+# Table 25: the controls of the LCDM examples and of the Fisher forecasts
 # ------------------------------------------------------------------------------
 
 # The 3×2pt column comes first when the probes have different controls.
@@ -1207,11 +1615,86 @@ def probes_text(controls, key):
     return f"3×2pt {texts['3x2pt']}; shear {texts['shear']}"
 
 
+# The settings no rung of the FoM ladder changes, in README order: (README
+# label, block of the example yaml, key). The example's "camb" block is the
+# "CAMB" block of a rung's numerical_settings.txt.
+LADDER_FIXED = (
+    ("CosmoLike `lmax_nonlimber`", "likelihood", "lmax_nonlimber"),
+    ("CosmoLike `integration_accuracy_ss`", "likelihood", "integration_accuracy_ss"),
+    ("CosmoLike `integration_accuracy_gs`", "likelihood", "integration_accuracy_gs"),
+    ("CosmoLike `integration_accuracy_gg`", "likelihood", "integration_accuracy_gg"),
+    ("CosmoLike `lmax`", "likelihood", "lmax"),
+    ("CosmoLike `kmax_boltzmann` (Mpc⁻¹)", "likelihood", "kmax_boltzmann"),
+    ("CAMB `kmax` (Mpc⁻¹)", "camb", "kmax"),
+)
+# The rung block of each example block.
+RUNG_BLOCK_OF = {
+    "likelihood": "likelihood",
+    "camb": "CAMB",
+}
+
+
+def ladder_fixed_rows(
+    records,  # lookup of the working examples and Fisher records
+    likelihoods,  # required component names
+):
+    """Return the rows of the settings every rung of the FoM ladder keeps.
+
+    For each setting of LADDER_FIXED, the MCMC cell comes from the run's
+    working example yaml and the Fisher cell from the numerical settings of
+    the ladder's rungs (fom_rung_settings), which must all hold the value
+    of the example.
+
+    Arguments:
+      records     = function(relative) -> absolute path.
+      likelihoods = {probe: likelihood name} of the examples.
+
+    Returns:
+      a list of rows [label, MCMC cell, Fisher cell].
+
+    Raises:
+      ValueError naming the record when a value is missing or a rung
+      sets a setting of LADDER_FIXED to another value than the example.
+    """
+    examples = {}
+    rungs = {}
+    for probe in FISHER_PROBES:
+        examples[probe] = example_settings(records=records, probe=probe,
+                                           likelihoods=likelihoods)
+        rungs[probe] = fom_rung_settings(records=records, probe=probe)
+    rows = []
+    for label, block, key in LADDER_FIXED:
+        # {probe: {key: value}}, the layout probes_text reads
+        mcmc = {}
+        kept = {}
+        for probe in FISHER_PROBES:
+            where = f"{EXAMPLE_YAMLS[probe]} {block}"
+            mcmc[probe] = {key: field(examples[probe][block], key, where)}
+            values = set()
+            for setting, rung in rungs[probe].items():
+                where = f"fom_{probe} rung {setting}"
+                values.add(field(rung[RUNG_BLOCK_OF[block]], key, where))
+            if 1 != len(values):
+                raise ValueError(f"fom_{probe}: the rungs of the FoM ladder set "
+                                 f"{key} to {sorted(values)}; LADDER_FIXED lists "
+                                 "only settings the ladder keeps")
+            value = values.pop()
+            # the ladder keeps the MCMC value of the run's working example
+            if float(value) != float(mcmc[probe][key]):
+                raise ValueError(f"fom_{probe}: the rungs of the FoM ladder set "
+                                 f"{key} to {value}, the working example "
+                                 f"{EXAMPLE_YAMLS[probe]} to {mcmc[probe][key]}")
+            kept[probe] = {key: value}
+        rows.append([label, probes_text(mcmc, key), probes_text(kept, key)])
+    return rows
+
+
 def table_fisher_controls(
     records,  # lookup of the working examples and Fisher records
     *,
     likelihoods,  # required component names
     radial_from_ladder=False,  # whether the Fisher scan refines this grid
+    ladder_fixed=False,  # True adds the settings every rung of the ladder keeps
 ):
     """Write the LCDM MCMC and Fisher forecast controls.
 
@@ -1226,9 +1709,17 @@ def table_fisher_controls(
     corresponding MCMC value for each probe. Every
     Fisher derivative turns both non-Limber early exits off.
 
+    With ladder_fixed, rows follow for the settings of LADDER_FIXED, which
+    every rung of the FoM ladder keeps (ladder_fixed_rows).
+
     Arguments:
-      records = function(relative) -> absolute path of an existing file;
-                relative is looked up under RUN/tests first, then under RUN.
+      records            = function(relative) -> absolute path of an
+                           existing file; relative is looked up under
+                           RUN/tests first, then under RUN.
+      likelihoods        = {probe: likelihood name} of the examples.
+      radial_from_ladder = True reads nonlimber_accuracyboost of the Fisher
+                           column from the ladder (default: False).
+      ladder_fixed       = True adds the rows of LADDER_FIXED (default: False).
 
     Returns:
       the markdown table text (header, separator, rows), no caption.
@@ -1281,5 +1772,7 @@ def table_fisher_controls(
         ["Non-Limber early exit (`nonlimber_tolerance_gg`, `_gs`)", "; ".join(exits),
          "off (0, 0)"],
     ]
+    if ladder_fixed:
+        rows += ladder_fixed_rows(records=records, likelihoods=likelihoods)
     header = ["Control", "ΛCDM examples (MCMC)", "Fisher"]
     return markdown_table(header=header, align=["left", "right", "right"], rows=rows)
