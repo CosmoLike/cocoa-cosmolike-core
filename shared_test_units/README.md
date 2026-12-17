@@ -5,14 +5,28 @@
 3. [Reading a prediction comparison](#comparison)
 4. [Testing a hybrid emulator](#emulator)
 5. [Checking a Fisher figure of merit](#fisher)
-6. [Finding the implementation](#files)
-7. [Checking the shared code itself](#core_tests)
-8. [Appendix](#appendix)
+6. [Covariance tests](#covariance)
+   1. [Running the covariance tests](#cov_running)
+   2. [Holding the data-vector derivatives fixed](#cov_derivatives)
+   3. [The three profiles and the halo refinements](#cov_profiles)
+   4. [Checking the covariance before solving](#cov_prechecks)
+   5. [Reading the FoM comparison](#cov_fom)
+   6. [The goodness-of-fit comparison](#cov_gof)
+   7. [Which errors can the component tests catch?](#cov_checks)
+   8. [Reading a run and resuming it](#cov_records)
+7. [Finding the implementation](#files)
+8. [Checking the shared code itself](#core_tests)
+
+### Common questions
+
+9. [Appendices about the data-vector checks](#appendix)
    1. [FAQ: What does a frozen reference contain?](#snapshot)
    2. [FAQ: When should a reference be refreshed?](#refresh)
    3. [FAQ: How can a new project use these checks?](#new_project)
    4. [FAQ: Where should users look when a check fails?](#debug)
    5. [FAQ: How much RAM should I allow for a data-vector run?](#memory)
+10. [Appendices about the covariance tests](#appendix_covariance)
+    1. [FAQ: How do I run the covariance tests on a cluster?](#cov_cluster)
 
 # Running a frozen data-vector check <a name="run"></a>
 
@@ -316,6 +330,387 @@ configured non-Limber multipole cap. Outside derivative stages, E5
 comparisons use the benchmark's production tolerances.
 [Fisher calculation](fisher.py)
 
+# Covariance tests <a name="covariance"></a>
+
+A predicted data vector gives the mean signal in each bin. The covariance
+gives how much the measurements fluctuate together. A small error in the
+correlation of two bins matters when their difference is measured
+precisely. The data-vector checks above measure errors in the mean; the
+covariance tests measure how numerical errors in the covariance change
+the constraints on cosmological parameters. Each project's
+`tests/covariance/README.md` gives its survey facts and its results.
+
+The covariance is the sum of three terms:
+
+- **G**, the Gaussian term: fluctuations set by the two-point spectra of
+  pairs of fields, including galaxy shot noise and galaxy shape noise;
+- **SSC**, the super-sample covariance: fluctuations of the background
+  density on scales larger than the survey footprint, which change every
+  structure measured inside it;
+- **cNG**, the connected non-Gaussian term: correlations of four fields
+  that cannot be reduced to products of pairs.
+
+The core guide's [Covariance calculations](../README.md#covariance)
+derives the three terms. The tests have two parts:
+
+1. The **component tests** check single terms on small test surveys
+   against a physical identity or an independent calculation
+   ([Table 4](#cov_checks)).
+2. The **forecast comparison** builds five covariances of the full
+   survey and measures how much each changes a Fisher forecast and a
+   goodness-of-fit test. The five are three numerical profiles (MCMC,
+   Midpoint and Postprocessing) and two finer halo integrals added to
+   Postprocessing. All five use one fixed set of data-vector derivatives
+   and the same simulated noise.
+
+The forecast comparison is advisory: no accuracy threshold selects a
+setting, and the run leaves the covariance used for inference unchanged.
+`test_forecast.py` runs the shorter
+[project forecast check](../README.md#cov_forecast_check) of the core
+guide. Its [FAQ on usable covariances](../README.md#positivity) explains
+why positivity alone does not establish convergence.
+
+## Running the covariance tests <a name="cov_running"></a>
+
+Assume Cocoa and the project were compiled with covariance support, the
+Cocoa Conda environment is active and the working directory is
+`cocoa/Cocoa`. Each project's covariance test guide links its build
+instructions. Without covariance support, pytest skips these tests.
+
+**Step :one:**: Choose the project, the MPI ranks and the OpenMP threads
+of each rank. The example uses ten cores.
+
+- Linux
+
+      export COCOA_PROJECT=lsst_y1
+      export COCOA_RANKS=2 OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+- macOS (arm)
+
+      export COCOA_PROJECT=lsst_y1
+      export COCOA_RANKS=2 OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+`COCOA_PROJECT` is the project's folder under `projects/`; no script
+reads it. The commands below write the project path as
+`projects/${COCOA_PROJECT:?}/...`, so bash stops with
+`COCOA_PROJECT: parameter null or not set` when the export was skipped.
+
+`COCOA_RANKS` sets the MPI ranks (2 when unset) and `OMP_NUM_THREADS` the
+threads of each rank; the runner stops when `OMP_NUM_THREADS` is unset.
+Every script below writes inside `projects/${COCOA_PROJECT}/chains/`;
+this section starts those paths at `chains/`.
+
+**Step :two:**: Check the installation and inputs without computing a
+full covariance.
+
+```bash
+source projects/${COCOA_PROJECT:?}/tests/covariance/check_end_to_end.sh
+```
+
+The check tests the shell syntax of the run scripts, resolves the
+settings of the five covariances, collects the tests and runs the FoM
+unit tests. It sets its own threads (four OpenMP, one BLAS) and prints one
+pass or fail line per check. Its logs go to
+`chains/covariance_tests/check-<time>/logs/`.
+
+**Step :three:**: Run one of the following.
+
+- The component tests and the complete forecast comparison:
+
+  ```bash
+  source projects/${COCOA_PROJECT:?}/tests/covariance/run_end_to_end.sh
+  ```
+
+- Only the component tests and the small numerical checks:
+
+  ```bash
+  python -m pytest projects/${COCOA_PROJECT:?}/tests/covariance
+  ```
+
+The full run gives BLAS one thread per process and enables the slower
+halo checks. To include those checks in the standalone pytest, run
+`export COCOA_HALO_SLOW=1` before it.
+
+**Table 3.** The steps of the full run, in order.
+
+| Stage | Step | What it does |
+| --- | --- | --- |
+| 0 | `worker_preflight` | Checks the cores of each MPI rank and the OpenMP threads of a fresh worker. |
+| 0 | `settings` | Resolves the numerical settings of the five covariances and checks them against their source records. |
+| 0 | `pytest` | Runs the component tests. |
+| 1 | `derivatives` | Computes the five-point data-vector derivatives once, on every rank. |
+| 2 | `matrix_preflight` | Checks the cores of the matrix ranks. |
+| 2 | `matrices` | Builds the five covariances, at most one rank per covariance. |
+| 2 | `fourier_caps` | Scans the non-Limber cap of the Gaussian term, in projects whose guide describes this scan. |
+| 3 | `compare` | Computes the forecasts and the goodness-of-fit statistics of every covariance and the changes between them. |
+
+The quick check of Step 2 computes no derivative and no matrix. In the
+full run the matrix ranks build their covariances at the same time, so
+the recorded times give the cost under that allocation. Measure the cost
+of one production covariance separately, on a quiet machine.
+
+## Holding the data-vector derivatives fixed <a name="cov_derivatives"></a>
+
+The run computes the derivative matrix $`J`$ once. Column $`i`$ of $`J`$
+is the change of the mean data vector for a small change of parameter
+$`i`$, cosmological or nuisance. Every column uses the full five-point
+stencil of [Checking a Fisher figure of merit](#fisher), at the project's
+**Highest** Fisher settings with both non-Limber early exits off. The
+run does not reuse the column subset that the data-vector FoM check
+refines.
+
+The run saves the columns, parameter names, retained rows,
+finite-difference steps and Gaussian prior widths in
+`derivatives/fisher.npz`. Every covariance meets the same derivatives, so
+a change between two covariances comes from the covariance alone.
+
+The derivatives and the covariance keep their own fiducials: the
+derivatives use the project's data-vector benchmark and the production
+covariance uses its own cosmology. Judge numerical accuracy by the
+**relative** FoM changes. The absolute FoMs mix two fiducials and are not
+a survey forecast.
+
+## The three profiles and the halo refinements <a name="cov_profiles"></a>
+
+The profiles take their names from the project's data-vector settings:
+
+- **MCMC**: the numerical settings of the project's MCMC yaml;
+- **Postprocessing**: the more accurate endpoint that the project's
+  data-vector record defines (its guide names the record);
+- **Midpoint**: an intermediate numerical experiment, with no data-vector
+  accuracy measurement of its own.
+
+The project's profile reader, `tests/covariance/accuracy_profiles.py`,
+builds the three profiles and checks the hashes of the records it reads.
+Table 1 of the project guide lists the settings. They act on these
+controls, from the CosmoLike part to the CAMB part of the table:
+
+- the **Gaussian radial rule** `integration_accuracy_limber`: 128, 256 or
+  512 Gauss–Legendre nodes per radial panel;
+- the **shared core table factor** `core_accuracyboost` of CosmoLike's
+  interpolation tables;
+- the **signal cutoff** `ell_max`;
+- the **non-Limber correction**: the last corrected multipole
+  `nonlimber_lmax` and the FFTLog distance samples;
+- **CAMB**: `AccuracyBoost`, `k_per_logint` and the input `kmax`.
+
+The covariance uses **one radial rule for every pair of fields**. With
+common positive weights and nonnegative power, the Limber field matrix is
+a sum of weighted outer products, so every linear combination of fields
+keeps a nonnegative variance. The likelihood's separate shear,
+galaxy–shear and clustering quadrature multipliers have no covariance
+counterpart.
+
+The global covariance `accuracy_boost` stays at 1: raising it would also
+change the survey mask cutoff, the power interpolation and the response
+step. When a profile changes the signal cutoff, the non-Gaussian grid
+keeps its production spacing in log multipole and gains or loses whole
+cells. The covariance uses its own FFTLog grid and distance limits, and
+its non-Limber correction runs to the last corrected multipole without
+the likelihood's early exits.
+
+CAMB computes the power spectrum up to the larger of its input `kmax` and
+the product of `kmax_boltzmann` and the data-vector table boost
+`accuracyboost`. Each run reads back from CAMB the transfer range,
+sampling, lensing accuracy, neutrino content and nonlinear prescription,
+and checks them. The effective range is applied once.
+
+**Halo refinements.** The three profiles use 96 halo nodes, so their
+agreement says little about the error of the integrals over halo mass.
+Two more covariances repeat Postprocessing with only
+`integration_accuracy_halo` raised: `halo_128` (level 1, 128 nodes) and
+`halo_256` (level 2, 256 nodes). This control refines together the
+radial projections of SSC and cNG, the halo-mass integrals and the
+tree-level angular integral. The Gaussian Limber rule stays at 512 nodes
+per panel, the angular bins or Fourier bands keep their 96-node rule, and
+CAMB, the non-Limber grid and the survey inputs stay fixed. The Gaussian
+matrices must agree entry by entry.
+
+Read the change from Postprocessing to `halo_256` as the error of the
+production halo rule, and the change from `halo_128` to `halo_256` as a
+sign of whether refining further still moves the forecast. With these
+two, the change from Postprocessing to `halo_128` shows whether the
+changes are monotonic. The test reports all three and chooses no level.
+
+## Checking the covariance before solving <a name="cov_prechecks"></a>
+
+Before any forecast the test checks the rows and the values of each
+covariance:
+
+1. It compares the pair identities and the angular bins or Fourier bands
+   of the covariance rows with the likelihood's mask.
+2. It applies the same retained indices to both axes of every component.
+3. It requires G, SSC and cNG to be finite and symmetric, and their sum
+   to reproduce the total.
+4. It requires a Cholesky factorization of the full total and of the
+   retained submatrix, each scaled to unit diagonal.
+
+A negative mode in cNG alone can be physical. A nonpositive mode in the
+total stops the test. The test clips no eigenvalue and adds no diagonal
+term to make the solve succeed; the core guide's
+[FAQ on usable covariances](../README.md#positivity) explains why.
+
+## Reading the FoM comparison <a name="cov_fom"></a>
+
+Write $`C`$ for the retained covariance, $`J`$ for the fixed derivative
+matrix and $`P`$ for the precision of the Gaussian priors. The
+calculation solves $`CX=J`$, which gives $`X=C^{-1}J`$ without forming
+the inverse, and builds the Fisher matrix $`F`$ and the figure of merit
+(FoM) of a parameter pair $`(a,b)`$:
+
+```math
+F = J^\mathsf{T} X + P, \qquad
+\mathrm{FoM}(a,b) = \frac{1}{\sqrt{\det[(F^{-1})_{a,b}]}} .
+```
+
+$`(F^{-1})_{a,b}`$ is the 2×2 block of $`F^{-1}`$ in the rows and columns
+of $`a`$ and $`b`$. Taking the block **after** the inversion marginalizes
+over the other parameters: they vary freely. Inverting only the 2×2 block
+of $`F`$ would hold the other parameters fixed (conditioning) and give a
+smaller ellipse. A smaller ellipse gives a larger FoM.
+
+The comparison reports three FoMs:
+
+- the dark-energy pair $`(w_0,w_a)`$;
+- the amplitude–matter pair $`(10^9A_s,\Omega_m)`$ with dark energy free;
+- the same pair in ΛCDM: the two dark-energy rows and columns leave $`F`$
+  before the inversion.
+
+For two covariances A and B the signed percentage change is
+$`100\,(\mathrm{FoM}_B/\mathrm{FoM}_A-1)`$, where 100 converts to
+percent. A positive change means a smaller forecast ellipse with B. The
+same area can describe different ellipse shapes, so the record also gives
+the change of each marginalized error, $`100\,(\sigma_B/\sigma_A-1)`$,
+and the two variance ratios along the principal directions of the change.
+A ratio of one means an unchanged variance in that direction.
+
+The comparison covers six pairs: MCMC to Midpoint, MCMC to
+Postprocessing, Midpoint to Postprocessing, Postprocessing to `halo_128`,
+`halo_128` to `halo_256` and Postprocessing to `halo_256`.
+
+## The goodness-of-fit comparison <a name="cov_gof"></a>
+
+The run draws Gaussian residuals $`r`$ from the retained Postprocessing
+covariance with a fixed seed; `convergence.json` records the count and the
+seed. Every candidate covariance $`C`$ scores the same residuals:
+
+```math
+\chi^2 = r^{\mathsf T} C^{-1} r .
+```
+
+The cosmology is known and held fixed, and no parameter is fitted to the
+residuals, so the reference $`\chi^2`$ distribution has one degree of
+freedom per retained row. The probability to exceed (PTE) is the fraction
+of that distribution above the observed $`\chi^2`$. Under the generating
+covariance the PTE is uniform. A covariance that understates the scatter
+gives larger $`\chi^2`$ values and smaller PTEs; one that overstates it
+gives the opposite.
+
+The report counts the mocks with a PTE below 0.05 and below 0.01, and the
+mocks whose verdict changes between the two covariances of a pair. These
+shares describe the mocks. They do not decide whether the code passes.
+
+**Component replacements.** A change of G and a change of SSC can cancel
+in the total. To look for this, the comparison replaces one term of
+Postprocessing by the same term of another covariance: G, SSC or cNG of
+MCMC and of Midpoint, and SSC or cNG of each halo refinement (their G is
+already identical). Each replacement reuses the saved arrays, derivatives
+and noise. If a mixed total is not positive definite, the record says
+why that replacement has no result. All five computed totals must still
+pass the matrix checks. A replacement that changes the FoM much more than
+the whole matrix does shows that the changes of the components cancel.
+
+## Which errors can the component tests catch? <a name="cov_checks"></a>
+
+The component tests use small cases in which a physical identity, a
+single option or an independent answer can be checked. Several kernel
+tests use the artificial two-bin surveys of `survey_inputs.py` and
+`halo_inputs.py`, which isolate single terms. Each project keeps the
+files of Table 4 in its `tests/covariance/` folder; its guide lists the
+tests it adds.
+
+**Table 4.** The component test files: each row pairs a wrong result with
+the comparison that catches it.
+
+| If the result looks wrong | What the test compares | Test file |
+| --- | --- | --- |
+| Changing a Gaussian setting shifts the halo terms | Separate Limber and halo refinements, including low multipoles and thread agreement | `test_gaussian_limber.py` |
+| A factor of two or a noise term appears twice | Gaussian field pairings, shape and shot noise, integer multipole weights and white-noise limits | `test_covariance_primitives.py` |
+| A broad angular bin changes at high multipoles | Full-sky bin averages against polynomial identities and an independent antiderivative | `test_covariance_operators.py` |
+| Changing the mask changes the noise unexpectedly | Full-sky and circular footprints, pair area and mask resolution | `test_covariance_mask.py` |
+| The lowest multipoles disagree | FFTLog transforms against analytic integrals | `test_covariance_fftlog.py` |
+| The lowest multipoles disagree | All-pairs non-Limber spectra against direct spherical-Bessel sums | `test_covariance_nonlimber.py` |
+| Switching the alignment model changes an unrelated term | The TATT limit at zero tidal torquing, B-mode signs, and invariance of SSC and cNG under Gaussian-only changes | `test_covariance_ia.py` |
+| A low-mass cutoff moves the prediction | Independently summed halo integrals | `test_covariance_halo.py` |
+| A low-mass cutoff moves the prediction | The low-mass extrapolation of the mass-weighted bias integral against a deeper finite integral | `test_wynn_cosmologies.py` |
+| A connected term has the wrong sign or units | Perturbative diagrams, exchanges of the two pairs and high-precision angular integrals | `test_covariance_perturbation.py` |
+| Off-diagonal correlations disappear | Footprint harmonics, background-density responses, mean subtraction and correlated redshift slices | `test_covariance_ssc.py` |
+| Moving between real and Fourier space changes the row order | Dense sums, band rebinning on both axes, packed input and scale cuts applied to the same rows of each component | `test_covariance_survey.py` |
+| Repeating a call changes the answer | Ownership of input and returned arrays, nested interpolation nodes and results across thread counts | `test_covariance_wrappers.py` |
+| A command-line setting seems to be ignored | Explicit YAML overrides, independent grid controls, Gaussian choices, and rejection of unsupported physics and misspelled options | `test_command_line.py` |
+| A notebook helper or plot gives a wrong value | The covariance functions and plots of the covariance notebook against direct NumPy sums, analytic polynomials and explicit Wick contractions | `test_notebook_tools.py` |
+| The project's covariance adapter builds a wrong survey | The [project forecast check](../README.md#cov_forecast_check): layout lengths, refinement, components, threads, positivity and the saved archive | `test_forecast.py` |
+| A retained likelihood row lacks a covariance measurement | The project's likelihood mask, excluded galaxy–shear pairs and row identities | `test_fom_mask.py` |
+| An apparently stable FoM hides a bad calculation | Permuted labels, wrong totals, indefinite covariances, incorrect marginalization and a change visible only after joint refinement | `test_fom_accuracy.py` |
+
+## Reading a run and resuming it <a name="cov_records"></a>
+
+The runner prints the folder of each run,
+`chains/covariance_tests/<run>`. The folder name is
+the Slurm job number or, outside Slurm, the start month, day, hour and
+minute. The run writes only inside this folder, with its own copy of
+the test yamls, so the covariance file that the likelihood reads stays
+unchanged.
+
+**Table 5.** The records of a run: each row names one file or folder
+inside the run folder and what to look for in it.
+
+| Record inside the run | What to look for |
+| --- | --- |
+| `summary.txt` | The project and core commits, then one line per step: stage, step, status and elapsed seconds. Status 0 means success. |
+| `progress.txt` | One line when a step starts (`<step> 0`) and one when it passes (`<step> 1`). |
+| `logs/<step>.log` | Complete output, including the failing test and assertion. |
+| `plan.json` | The derivative setting, input hashes and resolved grids for all five matrices. |
+| `derivatives/fisher.npz` | The fixed derivative matrix, parameter names, finite-difference steps and prior widths. |
+| `derivatives/inputs.json` | The parameter center, native controls, retained rows and derivative archive digest. |
+| `matrices/` | G, SSC, cNG, total, coordinates and controls for each covariance. |
+| `convergence.tsv` and `convergence.md` | FoMs, mean $`\chi^2`$, PTE fractions and separate setup and construction times. |
+| `convergence.json` | Signed changes and variance ratios for the six pairs, the paired noise tests and the ten component replacements. |
+
+An interrupted run continues in its own folder. A step whose last line in
+`progress.txt` ends in `1` is done. The runner skips a finished pytest
+step. The derivative and matrix steps reuse their saved work after
+checking the plan, the input hashes (dataset and mask included) and the
+contents of each saved matrix. A changed plan needs a fresh run.
+
+**Step :one:**: Choose the project, the MPI ranks and the OpenMP threads
+of each rank.
+
+- Linux
+
+      export COCOA_PROJECT=lsst_y1
+      export COCOA_RANKS=2 OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=close OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+- macOS (arm)
+
+      export COCOA_PROJECT=lsst_y1
+      export COCOA_RANKS=2 OMP_NUM_THREADS=5 OMP_DYNAMIC=FALSE \
+          OMP_PROC_BIND=disabled OMP_PLACES=cores OPENBLAS_NUM_THREADS=1 \
+          OPENBLAS_DEFAULT_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+
+**Step :two:**: Resume the run, with the printed run folder in place of
+`RUN_FOLDER`.
+
+```bash
+source projects/${COCOA_PROJECT:?}/tests/covariance/run_end_to_end.sh --resume RUN_FOLDER
+```
+
 # Finding the implementation <a name="files"></a>
 
 The project adapter uses `shared_test_units.CocoaTestHarness` and exposes the
@@ -324,7 +719,7 @@ classes call `u.example_suite`, which its adapter obtains from
 `shared_test_units.suites`. The following modules implement the checks
 and handle their saved outputs. [Package entry point](__init__.py)
 
-**Table 3.** The shared source files: each row names one file and the calculation to trace in it.
+**Table 6.** The shared source files: each row names one file and the calculation to trace in it.
 
 | Module | Open it to trace |
 | --- | --- |
@@ -421,7 +816,7 @@ cd external_modules/code/cosmolike_core
 python -m pytest shared_test_units/tests/test_*.py
 ```
 
-**Table 4.** The unit tests of the shared code: each row names one test module and what it exercises. The pytest command above collects every row.
+**Table 7.** The unit tests of the shared code: each row names one test module and what it exercises. The pytest command above collects every row.
 
 | Test module | What it exercises |
 | --- | --- |
@@ -494,7 +889,7 @@ The remaining native checks take explicit builds, inputs or output paths.
 Use the linked entry point or guide to select the relevant one. The pytest
 command above requires none of these specialist builds.
 
-**Table 5.** The standalone native checks: each row names one entry point and its calculation and inputs.
+**Table 8.** The standalone native checks: each row names one entry point and its calculation and inputs.
 
 | Standalone entry point | Calculation and inputs |
 | --- | --- |
@@ -512,7 +907,7 @@ under its own `tests/` folder. For a worked example, see
 Keep the inputs and build hashes together when comparing numerical runs.
 
 
-# Appendix <a name="appendix"></a>
+# Appendices about the data-vector checks <a name="appendix"></a>
 
 ## FAQ: What does a frozen reference contain? <a name="snapshot"></a>
 
@@ -541,7 +936,7 @@ Refresh after an intentional change in the physical inputs or reference
 definition. First review the changed inputs, settings and expected physical
 effect. Preserve a known-good revision before replacing the snapshot.
 
-**Table 6.** The reference generator options: each row names one option and the files it regenerates.
+**Table 9.** The reference generator options: each row names one option and the files it regenerates.
 
 | Project generator option | Files it regenerates |
 | --- | --- |
@@ -595,7 +990,7 @@ reporting code where the predictions have the same meaning.
 
 ## FAQ: Where should users look when a check fails? <a name="debug"></a>
 
-**Table 7.** First comparisons after a failure: each row pairs a symptom with the comparison to run first.
+**Table 10.** First comparisons after a failure: each row pairs a symptom with the comparison to run first.
 
 | First symptom | First comparison |
 | --- | --- |
@@ -642,3 +1037,53 @@ Fourier calculation touches only a subset of their rows.
 The estimator covers two-point survey accuracy ladders, including the
 Fourier cap test, and projects with the native integration and w0wa
 drivers. It reports unsupported test families explicitly.
+
+# Appendices about the covariance tests <a name="appendix_covariance"></a>
+
+## FAQ: How do I run the covariance tests on a cluster? <a name="cov_cluster"></a>
+
+Each project ships a Slurm example, `tests/covariance/run_uofa.sbatch`,
+for one node of the UofA cluster. Its partition, account and QOS lines
+belong to that site; change them for another one. The script sets the
+OpenMP threads from `--cpus-per-task`, the MPI ranks from `--ntasks` and
+one BLAS thread per process, and names the run folder after the job
+number. The project guide gives its example's ranks and threads.
+
+The allocation sizes the two parallel stages of the run:
+
+- **Derivatives** use every rank: `--ntasks` ranks with
+  `--cpus-per-task` threads each.
+- **Matrices** use at most one rank per covariance. The examples place
+  one rank on each of the node's two sockets, each with half of the
+  allocated cores (45 threads in the examples). Rank 0 builds
+  `halo_256`, the most expensive covariance. Rank 1 builds `halo_128`,
+  Postprocessing, Midpoint and MCMC in turn.
+
+A second preflight checks the placement of the matrix ranks before they
+start. Submit the job in two steps. The quick check of
+[Running the covariance tests](#cov_running) needs the covariance build
+but computes no covariance, so a long job never stops on a mistake that
+the check catches.
+
+**Step :one:**: Start a short interactive job on a compute node, with the
+partition and account lines of the project's Slurm example.
+
+```bash
+salloc --nodes=1 --ntasks=1 --cpus-per-task=4 --time=00:30:00
+```
+
+**Step :two:**: In that job, from the activated `Cocoa/` folder, choose
+the project. The quick check sets its own threads and the Slurm example
+sets the threads of the job, so no thread export is needed here.
+
+```bash
+export COCOA_PROJECT=lsst_y1
+```
+
+**Step :three:**: Run the quick checks and submit. `&&` submits the job
+only when every check passes.
+
+```bash
+source projects/${COCOA_PROJECT:?}/tests/covariance/check_end_to_end.sh &&
+sbatch projects/${COCOA_PROJECT:?}/tests/covariance/run_uofa.sbatch
+```
