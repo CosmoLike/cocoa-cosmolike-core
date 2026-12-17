@@ -66,6 +66,51 @@ def _load_sample(ci, filename):
         source_multihisto_file=str(filename), source_ntomo=2)
 
 
+def _write_ss_endpoint_histogram(tmp_path, terminal_bins, late_second=False):
+    """Write two compact source bins, optionally reaching the last sample.
+
+    The long zero tail after the second bin makes its natural-cubic
+    interpolation smaller than machine precision well before the final row.
+
+    Arguments:
+      tmp_path      = pytest temporary directory for the histogram.
+      terminal_bins = bin indices with a nonzero final density sample.
+      late_second   = whether bin 1 also has support near the final row.
+
+    Returns:
+      Path to the two-bin histogram on a uniform redshift grid.
+    """
+    z = .05 + np.arange(161, dtype=float) * .01
+    heights = np.zeros((z.size, 2))
+    heights[18:29, 0] = 1.
+    heights[42:53, 1] = 1.
+    if late_second:
+        heights[-9:-4, 1] = 1.
+    for tomo in terminal_bins:
+        heights[-1, tomo] = 1.
+    filename = tmp_path / "ss_endpoint.nz"
+    np.savetxt(fname=filename, X=np.column_stack((z, heights)))
+    return filename
+
+
+def _ss_endpoint_reader(ci):
+    """Resolve the shear and full-source endpoints from the loaded library.
+
+    Arguments:
+      ci = compiled project interface containing the shared C library.
+
+    Returns:
+      Two ctypes functions returning endpoints in redshift.
+    """
+    library = _compiled_readers(ci)
+    endpoint = library.zmax_ss_limber
+    endpoint.argtypes = []
+    endpoint.restype = ctypes.c_double
+    library.zmax_source_photoz.argtypes = []
+    library.zmax_source_photoz.restype = ctypes.c_double
+    return endpoint, library.zmax_source_photoz
+
+
 def _state(library):
     """Everything one n(z) selection owns: curves plus fiducial means.
 
@@ -226,9 +271,102 @@ def build_nz_cache_tests(ci):
         finally:
             ci.initial_setup()
 
+    @pytest.mark.parametrize("zmid", (0, 1))
+    def test_ss_terminal_endpoint(zmid, tmp_path):
+        """A terminal bin sets the shifted last-center endpoint for either z column."""
+        endpoint, full_endpoint = _ss_endpoint_reader(ci)
+        filename = _write_ss_endpoint_histogram(tmp_path, terminal_bins=(0,))
+        z_last = np.loadtxt(filename)[-1, 0]
+        # Z_LOW stores left cell edges; its density samples sit half a
+        # 0.01-wide cell above the input z value.
+        last_center = z_last + (.005 if 0 == zmid else 0.)
+        shifts = (
+            (.07, .30),   # earlier-completed bin has the larger positive shift
+            (-.06, .30),  # the terminal bin controls even with a negative shift
+            (-.06, -.12),  # all source shifts are negative
+        )
+        try:
+            ci.initial_setup()
+            ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)
+            ci.init_photoz_histogram_akima(enabled=0, preparation_factor=3)
+            ci.init_photoz_conventions(interpolation_type=0, zmid_convention=zmid)
+            _load_sample(ci, filename)
+            base = None
+            for terminal_shift, earlier_shift in shifts:
+                ci.set_nuisance_shear_photoz(bias=[terminal_shift, earlier_shift])
+                actual = endpoint()
+                expected = last_center + terminal_shift
+                np.testing.assert_allclose(actual, expected, rtol=0, atol=5e-13)
+                assert actual < full_endpoint()
+                if base is None:
+                    base = actual
+                else:
+                    ci.set_nuisance_shear_photoz(bias=list(shifts[0]))
+                    assert endpoint() == base
+
+            ci.init_photoz_conventions(interpolation_type=0,
+                                       zmid_convention=1 - zmid)
+            assert endpoint() != base
+            ci.init_photoz_conventions(interpolation_type=0,
+                                       zmid_convention=zmid)
+            assert endpoint() == base
+        finally:
+            ci.initial_setup()
+
+    @pytest.mark.parametrize("case", ("late_support", "akima", "no_terminal"))
+    def test_ss_endpoint_fallback(case, tmp_path):
+        """Keep the full range when a terminal shortcut could lose source support."""
+        endpoint, full_endpoint = _ss_endpoint_reader(ci)
+        terminal_bins = () if "no_terminal" == case else (0,)
+        late_second = "late_support" == case
+        filename = _write_ss_endpoint_histogram(
+            tmp_path, terminal_bins=terminal_bins, late_second=late_second)
+        try:
+            ci.initial_setup()
+            ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)
+            ci.init_photoz_conventions(interpolation_type=0, zmid_convention=1)
+            mode = 1 if "akima" == case else 0
+            ci.init_photoz_histogram_akima(enabled=mode, preparation_factor=3)
+            _load_sample(ci, filename)
+            ci.set_nuisance_shear_photoz(bias=[0., .4])
+            if "late_support" == case:
+                library = _compiled_readers(ci)
+                # Bin 1 has substantial density near its shifted last
+                # nonzero sample, beyond the terminal edge of bin 0.
+                assert library.nz_source_photoz(1.99, 1) > 0.
+            assert endpoint() == full_endpoint()
+            ci.set_nuisance_shear_photoz(bias=[0., 0.])
+            if late_second:
+                # Without the shift the last center covers both bins again.
+                np.testing.assert_allclose(endpoint(), 1.65, rtol=0, atol=5e-13)
+            else:
+                assert endpoint() == full_endpoint()
+            ci.set_nuisance_shear_photoz(bias=[0., .4])
+            assert endpoint() == full_endpoint()
+        finally:
+            ci.initial_setup()
+
+    def test_ss_multiple_terminal_bins(tmp_path):
+        """The shear endpoint retains the support of every terminal bin."""
+        endpoint, _ = _ss_endpoint_reader(ci)
+        filename = _write_ss_endpoint_histogram(tmp_path, terminal_bins=(0, 1))
+        try:
+            ci.initial_setup()
+            ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)
+            ci.init_photoz_conventions(interpolation_type=0, zmid_convention=1)
+            ci.init_photoz_histogram_akima(enabled=0, preparation_factor=3)
+            _load_sample(ci, filename)
+            ci.set_nuisance_shear_photoz(bias=[.02, .25])
+            np.testing.assert_allclose(endpoint(), 1.65 + .25, rtol=0, atol=5e-13)
+        finally:
+            ci.initial_setup()
+
     return {
         "zmid_convention": test_zmid_convention_round_trip,
         "sample_nodes": test_density_at_sample_nodes,
         "reconstruction": test_reconstruction_round_trip,
         "interpolant": test_interpolant_round_trip,
+        "ss_terminal_endpoint": test_ss_terminal_endpoint,
+        "ss_endpoint_fallback": test_ss_endpoint_fallback,
+        "ss_multiple_terminal_bins": test_ss_multiple_terminal_bins,
     }

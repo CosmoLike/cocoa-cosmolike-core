@@ -13,6 +13,8 @@ extern "C" {
 // upper edge (in z) of the shifted source support and of the shifted and
 // stretched lens support: the start of every line-of-sight integral
 double zmax_source_photoz(void);
+// Upper redshift of the shear-shear Limber quadrature only.
+double zmax_ss_limber(void);
 double zmax_lens_photoz(void);
 double amin_source(int i);
 

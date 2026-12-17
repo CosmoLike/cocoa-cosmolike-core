@@ -3541,7 +3541,7 @@ void C_ss_tomo_limber_nointerp_ells(
     cache[0] = Ntable.random;
   }
 
-  const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
+  const double amin = 1./(zmax_ss_limber() + 1.);
   const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
   cosmo_nodes cn = create_cosmo_nodes(amin, amax, w);
@@ -3758,7 +3758,10 @@ void dC_ss_dlnk_tomo_limber_work(
                          (6 == hdi) ? 4096 : 8192;
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
-    cn = create_cosmo_nodes(amin, amax, w);
+    // Only the normalizing C_ss uses the aligned quadrature. Keep the
+    // full source range for the individual (k, ell) samples below.
+    const double amin_ss = 1./(zmax_ss_limber() + 1.);
+    cn = create_cosmo_nodes(amin_ss, amax, w);
     WCq = (double***) malloc3d(5, redshift.shear_nbin, cn.npts);
     KIAq = (double***) malloc3d(11, nell, cn.npts);
     zero3d(KIAq, 11, nell, cn.npts);
@@ -4222,7 +4225,7 @@ double C_ss_tomo_limber(
       fdiff2(cache[6], nuisance.random_ia_halo) ||
       cache[7] != (uint64_t) tomo.shear_Npowerspectra)
   {
-    const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
+    const double amin = 1./(zmax_ss_limber() + 1.);
     const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
     
     cosmo_nodes cn = create_cosmo_nodes(amin, amax, w);

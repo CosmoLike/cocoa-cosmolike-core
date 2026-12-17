@@ -43,6 +43,7 @@
 // ---------------------------------------------------------------------------
 
 #include <assert.h>
+#include <float.h>
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_sf.h>
@@ -77,9 +78,8 @@
 //
 //   zmax = zmax_all + max(0, max_j dz_j)
 //
-// Every line-of-sight integral over the source sample (the lensing
-// efficiencies g_tomo, g2_tomo and the Limber ranges) must start at
-// a = 1/(1 + zmax); starting at 1/(1 + zmax_all) silently drops that
+// The lensing efficiencies and the general source bounds use
+// a = 1/(1 + zmax). Starting at 1/(1 + zmax_all) silently drops that
 // mass (for the DES Y6 source n(z), which reaches z = 3, a shift of
 // +0.034 drops 0.17% of bin 0 and lowers g(a) by 3% at z = 0.6 and 16%
 // at z = 2). With every dz_j <= 0, zmax = zmax_all exactly.
@@ -94,6 +94,62 @@ double zmax_source_photoz(void)
     max_shift = fmax(max_shift, nuisance.photoz[0][0][j]);
   }
   return redshift.shear_zdist_zall[RANGE_MAX] + max_shift;
+}
+
+// The unshifted bounds below belong to the fine splines in nz_source_photoz.
+// That function refreshes them on the same rebuild as the coefficients.
+static double source_spline_end;
+static double source_tail_end[MAX_SIZE_ARRAYS];
+
+// Last resolved interval of a normalized source spline. A zero at a knot
+// alone does not rule out a lobe between knots. On each interval the cubic
+// is a linear interpolation plus terms (t^3 - t) c dz^2 / 3 at t and
+// 1 - t, with c = half the second derivative and 0 <= t <= 1. Bound both
+// terms in absolute value. Only skip intervals below roundoff at the peak.
+static int last_source_interval(const double* y, const double* c,
+                                const int n, const double dz)
+{
+  double peak = 0.;
+  for (int k = 0; k < n; k++) {
+    peak = fmax(peak, fabs(y[k]));
+  }
+  for (int k = n - 1; k > 0; k--) {
+    const double bound = fmax(fabs(y[k-1]), fabs(y[k]))
+        + dz*dz/3. * (fabs(c[k-1]) + fabs(c[k]));
+    if (bound > DBL_EPSILON * peak) {
+      return k;
+    }
+  }
+  return 0;
+}
+
+// A nonzero final sample jumps to zero at the shifted spline endpoint.
+// Put that jump at the end of the shear quadrature, where Gauss-Legendre
+// nodes cluster. Use the latest such edge and keep the full range if
+// another bin has a resolved tail beyond it. Photo-z shifts can change
+// without rebuilding the splines, so apply them on every call.
+double zmax_ss_limber(void)
+{
+  const double full = zmax_source_photoz();
+  if (Ntable.photoz_histogram_akima || redshift.shear_nbin == 0) {
+    return full;
+  }
+
+  (void) nz_source_photoz(0., 0);
+  const int last = redshift.shear_nzbins - 1;
+  double edge = 0.;
+  double support = 0.;
+  for (int j = 0; j < redshift.shear_nbin; j++) {
+    const double shift = nuisance.photoz[0][0][j];
+    if (redshift.shear_zdist_table[j][last] != 0.) {
+      edge = fmax(edge, source_spline_end + shift);
+    }
+    support = fmax(support, source_tail_end[j] + shift);
+  }
+  if (edge <= redshift.shear_zdist_zall[RANGE_MIN] || support > edge) {
+    return full;
+  }
+  return edge;
 }
 
 // ---------------------------------------------------------------------------
@@ -1531,6 +1587,7 @@ double nz_source_photoz(double zz, const int nj)
     const double zmax_fine = table[ntomo+1][nzbins - 1] - eps;
     const double dz_fine = (zmax_fine - zmin_fine) / ((double) nzbins_fine - 1);
     inv_dz_fine = 1.0 / dz_fine;
+    source_spline_end = zmin_fine + (nzbins_fine - 1) / inv_dz_fine;
 
     if (NULL != fine) {
       free(fine);
@@ -1561,6 +1618,11 @@ double nz_source_photoz(double zz, const int nj)
         }
       }
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
+      if (i > 0) { // row 0 is the sum over bins
+        const int last = last_source_interval(fine[0][i], fine[1][i],
+                                              nzbins_fine, dz_fine);
+        source_tail_end[i-1] = zmin_fine + last / inv_dz_fine;
+      }
     }
     cache[0] = redshift.random_shear;
     // same packed encoding as the rebuild condition above
@@ -1582,9 +1644,8 @@ double nz_source_photoz(double zz, const int nj)
   // evaluating it here therefore queries the stored curve at z - delta-z.
   zz = zz - nuisance.photoz[0][0][nj];
 
-  // out-of-support test; the upper bound rebuilds the grid edge:
-  // zmin_fine + (nzbins_fine - 1)*dz_fine = zmax_fine
-  if (zz <= zmin_fine || zz >= zmin_fine + (nzbins_fine - 1) / inv_dz_fine) {
+  // Share the exact cutoff with the shear quadrature.
+  if (zz <= zmin_fine || zz >= source_spline_end) {
     return 0.0;
   }
   // -----------------------------------------------------------------------
