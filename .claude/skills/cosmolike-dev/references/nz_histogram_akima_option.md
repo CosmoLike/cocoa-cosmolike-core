@@ -126,7 +126,7 @@ capped at 8,192 points, including source/lens redshift moments. Native GSL
 allocation and the independence of quadrature from interpolation controls
 are described in [the integration reference](integration_accuracy_4096.md).
 
-The original-default numerical distances range from 0.0021653 to 0.0249203
+The original-default numerical distances range from 0.0021653 to 0.0288071
 across the seven supplied physical covariances. In these refined
 comparisons, every 5→7 distance is smaller than its 3→5 distance. The
 results support practical stability relative to a Δχ² scale of 0.2 at the
@@ -172,9 +172,15 @@ The shared plotter is `cosmolike_notebook_utils/plot_nz_reconstruction.py`;
 its command line redraws a saved result directory without importing CosmoLike.
 Explanations and settings belong in the guide, not in figure footers.
 
-The maintained numerical summary is `dev_scripts/nz_akima_manual_study.json`.
-`dev_scripts/nz_akima_prior_native_refinement.json` records independent
-boost/rule sensitivity. Earlier factor scans remain in the validation and
-raised-accuracy JSON records; they are configuration-specific evidence,
-not universal minimum integration levels. Composite-rule, clipped-input
-and native-GSL results must not be mixed as interchangeable references.
+Akima modes need a higher `integration_accuracy` than the original
+reconstruction. Against level 6, Δχ² < 0.1 is first reached at level 2 to 4,
+depending on the project; each project's
+`tests/studies/results/nz_akima_factor.json` adopts one level above its
+highest factor (3 to 5). A run that switches Akima on must raise
+`integration_accuracy` to that level and check `accuracyboost` too: from
+the default boost to 2, Akima vectors moved by Δχ² 0.06 to 0.86, the
+original reconstruction by at most 0.007. The level scans used one point
+at each project's default `accuracyboost` and predate the native
+2048/4096-point rules; both studies used Halofit Takahashi. Composite-rule,
+clipped-input and native-GSL results must not be mixed as interchangeable
+references.

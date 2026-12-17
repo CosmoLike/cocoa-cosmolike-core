@@ -50,8 +50,7 @@ Covariance convergence requires its own matrix and inference diagnostics.
 Native-rule and targeted covariance-sector checks pass, together with six
 histogram-reader cases and 17 frozen-default checks. Seven explicit
 reconstruction studies preserve the original default vectors bitwise and
-check exact restoration after changing reconstruction. Their maintained
-summary is `dev_scripts/nz_akima_manual_study.json`; DES Y6 is excluded from
+check exact restoration after changing reconstruction. DES Y6 is excluded from
 statistical distances because its identity metric is not a survey covariance.
 
 Detailed native-rule measurements and test outputs are in the external
