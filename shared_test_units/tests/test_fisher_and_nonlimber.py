@@ -65,10 +65,13 @@ from shared_test_units.nonlimber_checks import (
     REFERENCE_CAP,
     REFERENCE_LEVEL,
     RECORD_NAME,
+    apply_joint_setting,
     block_masks,
     build_settings_joint,
     changed_blocks,
     check_record,
+    check_camb_applied,
+    check_camb_physics,
     check_unsplit_blocks,
     detail_pairs,
     edge_points,
@@ -81,6 +84,7 @@ from shared_test_units.nonlimber_checks import (
     sha256_of_file,
     split_score,
     stored_names,
+    point_text,
 )
 from shared_test_units.nonlimber_scans import (
     BoostScan,
@@ -825,6 +829,7 @@ MCMC = {
     "nonlimber_tolerance_gg": 0.001,
     "nonlimber_tolerance_gs": 0.0002,
     "nonlimber_accuracyboost": 4.0,
+    "nonlimber_lowrank_gg": 0,
 }
 
 
@@ -870,6 +875,104 @@ class SettingsTest(unittest.TestCase):
         mcmc = dict(MCMC, lmax_nonlimber=DETAIL_CAPS[0])
         with self.assertRaises(ValueError):
             resolve_settings(mcmc=mcmc)
+
+    def test_svd_cap_uses_its_own_selected_multipole(self):
+        """The SVD path refines its own cap while FKEM retains its cap."""
+        mcmc = dict(MCMC)
+        mcmc["nonlimber_lowrank_gg"] = 1
+        mcmc["nonlimber_lowrank_lmax"] = 180
+        mcmc["adopt_limber_gg"] = 0
+        mcmc["adopt_limber_gs"] = 1
+        names = setting_names(mcmc=mcmc, refine_svd_cap=True)
+        settings = resolve_settings(mcmc=mcmc, refine_svd_cap=True)
+        self.assertEqual(names["candidate"], "b1_c180")
+        self.assertEqual(settings["b1_c180"]["cap"], 180)
+        self.assertEqual(settings["b1_c180"]["gs_cap"], 225)
+        self.assertEqual(settings[names["reference"]]["cap"], REFERENCE_CAP)
+
+    def test_other_projects_preserve_svd_cap(self):
+        """The default ladder changes FKEM gs and leaves SVD gg at 4000."""
+        mcmc = dict(MCMC)
+        mcmc["nonlimber_lowrank_gg"] = 1
+        mcmc["nonlimber_lowrank_lmax"] = 4000
+        mcmc["adopt_limber_gg"] = 0
+        mcmc["adopt_limber_gs"] = 0
+        names = setting_names(mcmc=mcmc)
+        settings = resolve_settings(mcmc=mcmc)
+        self.assertEqual(names["candidate"], "b1_c225")
+        self.assertEqual(names["reference"], "l7_b1_c400")
+        self.assertNotIn("gg_cap", settings[names["candidate"]])
+
+    def test_selected_cap_400_uses_adaptive_reference(self):
+        """Y6's selected cap 400 receives a strictly higher reference."""
+        mcmc = dict(MCMC)
+        mcmc["lmax_nonlimber"] = 400
+        mcmc["adopt_limber_gg"] = 0
+        mcmc["adopt_limber_gs"] = 0
+        names = setting_names(mcmc=mcmc, adaptive_caps=True)
+        settings = resolve_settings(mcmc=mcmc, adaptive_caps=True)
+        self.assertEqual(names["reference"], "l7_b1_c800")
+        self.assertEqual(settings[names["reference"]]["cap"], 800)
+        self.assertEqual(list(settings)[1:4], ["b1_c800", "b1_c900", "b1_c1000"])
+
+    def test_svd_setter_receives_refined_cap(self):
+        """Changing the SVD cap reaches its distinct native setter."""
+        class Interface:
+            """Record the three native setters used by this check."""
+
+            def __init__(self):
+                """Start with no setter calls."""
+                self.calls = []
+
+            def init_accuracy_boost(self, **values):
+                """Record the integration level and probe multipliers."""
+                self.calls.append(("accuracy", values))
+
+            def init_nonlimber_accuracy_boost(self, **values):
+                """Record the radial boost."""
+                self.calls.append(("boost", values))
+
+            def init_nonlimber_tolerance(self, **values):
+                """Record both early exits."""
+                self.calls.append(("tolerance", values))
+
+            def init_lmax_nonlimber(self, **values):
+                """Record the FKEM transition."""
+                self.calls.append(("fkem", values))
+
+            def init_lowrank_nonlimber_gg(self, **values):
+                """Record the SVD transition and rank."""
+                self.calls.append(("svd", values))
+
+        interface = Interface()
+        like = SimpleNamespace(
+            accuracyboost=1.0,
+            nonlimber_lowrank_gg=1,
+            nonlimber_lowrank_rank=16,
+        )
+        setting = {
+            "level": 7,
+            "cap": 400,
+            "gg_cap": 400,
+            "gs_cap": 225,
+            "gg_tol": 0.0,
+            "gs_tol": 0.0,
+            "boost": 2.0,
+        }
+        apply_joint_setting(ci=interface, like=like, setting=setting)
+        self.assertEqual(interface.calls[-1], (
+            "svd", {"flag": 1, "nrank": 16, "lmax": 400}
+        ))
+
+    def test_joint_bank_text_keeps_focused_and_broad_distinct(self):
+        """The run receipt names both joint groups without calling them held rows."""
+        inputs = {"archive": "points.json", "archive_sha256": "abc"}
+        text, label = point_text(
+            inputs=inputs,
+            groups=["focused", "broad", "targeted"],
+        )
+        self.assertIn("1 focused and 1 broad", text)
+        self.assertEqual(label, "1 focused + 1 broad")
 
 
 class BoundaryTest(unittest.TestCase):
@@ -1046,7 +1149,7 @@ def _identity(study, inputs, points, groups, cocoa_root):
     )
 
 
-def _record(tmp_path, expected, camb):
+def _record(tmp_path, expected, camb, groups=("drawn", "held", "targeted")):
     """Write a minimal valid triple of joint records under tmp_path.
 
     Arguments:
@@ -1067,7 +1170,7 @@ def _record(tmp_path, expected, camb):
     evaluated = resolve_settings(mcmc=controls)
     names = setting_names(mcmc=controls)
     scores = []
-    for index, group in enumerate(("drawn", "held", "targeted"), start=1):
+    for index, group in enumerate(groups, start=1):
         scores.append({
             "row": index,
             "group": group,
@@ -1091,6 +1194,153 @@ def _record(tmp_path, expected, camb):
     json_path = base.with_suffix(".json")
     json_path.write_text(json.dumps(record), encoding="utf-8")
     return json_path, record
+
+
+def test_y6_record_focused_gate_rejects_failed_or_negative_scores(tmp_path):
+    """A saved focused failure cannot pass Y6's publication check."""
+    study, inputs, points, groups, cocoa_root = _experiment(tmp_path)
+    groups = ["broad", "focused", "targeted"]
+    expected = _identity(study, inputs, points, groups, cocoa_root)
+    camb = inputs["info"]["theory"]["camb"]["extra_args"]
+    path, record = _record(tmp_path, expected, camb, groups=groups)
+    policy = SimpleNamespace(focused_gate=True)
+    check_record(output_dir=tmp_path, expected=expected, camb=camb, study=policy)
+    for score, message in (
+        (0.2, "focused joint score"),
+        (-0.01, "negative joint"),
+        (np.nan, "nonfinite joint"),
+    ):
+        record["joint_quadrature_and_cap"]["scores"][1]["scores"]["joint"] = score
+        path.write_text(json.dumps(record), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            check_record(
+                output_dir=tmp_path,
+                expected=expected,
+                camb=camb,
+                study=policy,
+            )
+
+
+def test_y6_camb_controls_require_angular_and_match_actual_transfer(tmp_path):
+    """The selected CAMB accuracy and effective k range are checked live."""
+    study, inputs, unused_points, unused_groups, unused_root = _experiment(tmp_path)
+    info = inputs["info"]
+    extra = info["theory"]["camb"]["extra_args"]
+    with pytest.raises(ValueError, match="lAccuracyBoost"):
+        check_camb_physics(
+            u=None,
+            info=info,
+            configuration="synthetic",
+            verify_angular=True,
+        )
+    extra["lAccuracyBoost"] = 1.0
+    requested = check_camb_physics(
+        u=None,
+        info=info,
+        configuration="synthetic",
+        verify_angular=True,
+    )
+    effective_kmax = max(5 * requested["AccuracyBoost"], requested["kmax"], 5.0)
+    params = SimpleNamespace(
+        N_eff=requested["nnu"],
+        NonLinearModel=SimpleNamespace(
+            halofit_version=requested["halofit_version"],
+        ),
+        Accuracy=SimpleNamespace(
+            AccuracyBoost=requested["AccuracyBoost"],
+            lAccuracyBoost=requested["lAccuracyBoost"],
+        ),
+        Transfer=SimpleNamespace(
+            k_per_logint=requested["k_per_logint"],
+            kmax=effective_kmax,
+        ),
+    )
+
+    class Transfers:
+        """Expose one synthetic CAMB transfer parameter object."""
+
+        def get_CAMB_transfers(self):
+            """Return the same pair that Cobaya's CAMB theory supplies."""
+            return None, SimpleNamespace(Params=params)
+
+    model = SimpleNamespace(theory={"camb.transfers": Transfers()})
+    like = SimpleNamespace(kmax_boltzmann=5.0, accuracyboost=1.0)
+    applied = check_camb_applied(model=model, like=like, requested=requested)
+    assert applied["effective kmax applied"] == effective_kmax
+    for owner, name, bad in (
+        (params.Accuracy, "AccuracyBoost", 2.0),
+        (params.Accuracy, "lAccuracyBoost", 2.0),
+        (params.Transfer, "k_per_logint", 21),
+        (params.Transfer, "kmax", effective_kmax + 1),
+    ):
+        original = getattr(owner, name)
+        setattr(owner, name, bad)
+        with pytest.raises(ValueError, match="differs from selected"):
+            check_camb_applied(model=model, like=like, requested=requested)
+        setattr(owner, name, original)
+
+
+def test_case_specific_camb_physics_overrides_legacy_standard(tmp_path):
+    """The observed Y6 case keeps its declared feedback and neutrino model."""
+    unused_study, inputs, unused_points, unused_groups, unused_root = _experiment(
+        tmp_path
+    )
+    info = inputs["info"]
+    extra = info["theory"]["camb"]["extra_args"]
+    requested = {
+        "halofit_version": "mead2020_feedback",
+        "HMCode_logT_AGN": 7.7,
+        "nnu": 3.044,
+        "standard_neutrino_neff": 3.044,
+        "num_massive_neutrinos": 3,
+        "num_nu_massless": 0,
+    }
+    extra.update(requested)
+    extra["lAccuracyBoost"] = 1.0
+    checked = check_camb_physics(
+        u=None,
+        info=info,
+        configuration="synthetic Y6",
+        verify_angular=True,
+        required_physics=requested,
+    )
+    assert checked["HMCode_logT_AGN"] == 7.7
+    assert checked["lAccuracyBoost"] == 1.0
+    extra["nnu"] = 3.046
+    with pytest.raises(ValueError, match="CAMB nnu"):
+        check_camb_physics(
+            u=None,
+            info=info,
+            configuration="synthetic Y6",
+            verify_angular=True,
+            required_physics=requested,
+        )
+
+
+def test_y6_record_requires_applied_camb_readbacks(tmp_path):
+    """A stored Y6 result must retain the actual angular and transfer settings."""
+    study, inputs, points, groups, cocoa_root = _experiment(tmp_path)
+    native = inputs["info"]["likelihood"][inputs["likelihood"]]
+    native["kmax_boltzmann"] = 5.0
+    camb = inputs["info"]["theory"]["camb"]["extra_args"]
+    camb["lAccuracyBoost"] = 1.0
+    expected = _identity(study, inputs, points, groups, cocoa_root)
+    path, record = _record(tmp_path, expected, camb)
+    applied = record["settings"]["camb"]
+    applied.update({
+        "AccuracyBoost applied": camb["AccuracyBoost"],
+        "lAccuracyBoost applied": camb["lAccuracyBoost"],
+        "k_per_logint applied": camb["k_per_logint"],
+        "effective kmax applied": 10.0,
+        "halofit_version applied": camb["halofit_version"],
+    })
+    path.write_text(json.dumps(record), encoding="utf-8")
+    policy = SimpleNamespace(verify_camb_controls=True)
+    check_record(output_dir=tmp_path, expected=expected, camb=camb, study=policy)
+    applied["lAccuracyBoost applied"] = 2.0
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="lAccuracyBoost applied"):
+        check_record(output_dir=tmp_path, expected=expected, camb=camb, study=policy)
 
 
 def test_joint_identity_tracks_final_numerical_inputs(tmp_path):
@@ -1537,6 +1787,27 @@ def test_joint_follows_final_mcmc_selections(
                 for probe in ("shear", "3x2pt"):
                     required.append(f"2 grid_default_{effect}_{probe}")
             required.extend(["2 grid_install", "2 grid_plot"])
+        elif "des_y6" == project.name:
+            required = []
+            for case in (
+                "shear_tatt",
+                "shear_nla",
+                "3x2pt_tatt",
+                "3x2pt_nla",
+                "2x2pt_tatt",
+                "3x2pt_tatt_pm",
+                "2x2pt_nla",
+                "4x2pt_N",
+                "y6_shear",
+                "y6_3x2pt",
+                "y6_2x2pt",
+                "y6_4x2pt_N",
+                "sim_3x2pt",
+                "sim_4x2pt_N",
+                "sim_6x2pt_N",
+            ):
+                required.append(f"2 accuracy_{case}")
+            required.append("2 apply_ordinary")
         else:
             required = ["2 accuracy_shear", "2 accuracy_3x2pt", "2 apply_ordinary"]
 

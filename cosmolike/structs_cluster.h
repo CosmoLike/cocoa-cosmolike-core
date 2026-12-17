@@ -33,6 +33,11 @@ extern "C" {
 #define CLUSTER_KERNEL_VOLUME 0   // q_i(z) ~ dV/dz <phi_i|z> (Y1 eq 15)
 #define CLUSTER_KERNEL_ABUNDANCE 1 // q_iA(z) ~ dV/dz <phi_i|z> n_A(z)
 
+// Intrinsic shapes in the two-halo cluster-lensing term.
+#define CLUSTER_IA_NONE 0
+#define CLUSTER_IA_MATCH 1   // require the optical model to reduce to A1
+#define CLUSTER_IA_A1_ONLY 2 // explicitly use A1 even with optical TATT
+
 // selection-bias models (cluster.selection_model)
 #define CLUSTER_SELECTION_NONE 0
 #define CLUSTER_SELECTION_Y1 1     // b_s0 (M/M_piv)^b_s1 ((1+z)/1.45)^b_s2
@@ -100,8 +105,7 @@ typedef struct
   int hmf_alpha_mode;        // CLUSTER_HMF_ALPHA_*
   int ytransform;          // 1: cluster lensing is Sigma = Y gamma_t
                              //    (eq 15, Park+2021); 0: gamma_t (Y1)
-  int include_ia;            // 1: intrinsic alignments of the sources in
-                             //    the 2-halo cluster-lensing term
+  int include_ia;            // CLUSTER_IA_*
   double magnification;      // cluster magnification coefficient C_c
                              //    (eq 28: -2); 0 switches it off
   double mor_pivot_mass;     // M_piv of eq (19), Msun/h

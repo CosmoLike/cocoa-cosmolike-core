@@ -301,7 +301,8 @@ void init_cluster_model(
     critical(errorns2, fname, "ytransform", ytransform);
     exit(1);
   }
-  if (!(0 == include_ia || 1 == include_ia)) [[unlikely]] {
+  if (CLUSTER_IA_NONE != include_ia && CLUSTER_IA_MATCH != include_ia &&
+      CLUSTER_IA_A1_ONLY != include_ia) [[unlikely]] {
     critical(errorns2, fname, "include_ia", include_ia);
     exit(1);
   }

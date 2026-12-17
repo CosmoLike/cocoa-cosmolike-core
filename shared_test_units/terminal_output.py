@@ -180,7 +180,7 @@ def show_initial_checks(
                     "- CosmoLike accuracy boosts, integration levels and grid refinements",
                     "- Non-Limber controls, multipole and wavenumber limits",
                     "- CAMB AccuracyBoost, lAccuracyBoost, k_per_logint and kmax",
-                    "- CAMB HMCode2020 and N_eff = 3.046",
+                    "- Standard CAMB model with HMCode2020 and N_eff = 3.046",
                 ]
                 continue
             if line.startswith("baseline report: "):

@@ -1322,8 +1322,9 @@ static void check_cluster_setup_cs(void)
   // the source alignment of cluster lensing is the NLA term alone (the
   // alignment amplitude A_1 times the source kernel): a TATT model with
   // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA, so it is refused instead
-  if (1 == cluster.include_ia &&
+  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
+  // that combination explicitly. The optical spectra still use TATT.
+  if (CLUSTER_IA_MATCH == cluster.include_ia &&
       IA_MODEL_TATT == nuisance.IA_MODEL) {
     // only the slots that hold amplitudes decide. In the power-law
     // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
@@ -1379,7 +1380,7 @@ static void C_cs_tomo_limber_work(
   const int nbin_source   = redshift.shear_nbin;
   const int npairs        = cluster.cs_npowerspectra;
   const int nrows         = npairs*nbin_richness;
-  const int include_ia    = cluster.include_ia;
+  const int include_ia    = CLUSTER_IA_NONE != cluster.include_ia;
 
   // --- 1. WARM-UP (single-threaded, before any parallel region) ---
   warmup_cluster_leg(cn_all, lx);

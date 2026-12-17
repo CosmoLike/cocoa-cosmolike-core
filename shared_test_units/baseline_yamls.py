@@ -113,6 +113,11 @@ REQUIRED_CAMB_KEYS = (
     "k_per_logint",
     "kmax",
 )
+STANDARD_CAMB = (
+    ("halofit_version", "mead2020"),
+    ("nnu", 3.046),
+    ("standard_neutrino_neff", 3.046),
+)
 
 
 def chains_root(project):
@@ -736,14 +741,16 @@ def write_baseline_yamls(
 
 def check_baseline_yamls(
     u,  # the project's cocoa_test_utils module
+    case_physics=None,  # additional analysis settings keyed by their exact YAML paths
 ):
     """List the problems of the copies that make a test unreliable.
 
     A copy must exist, must state every option of its likelihood's class
     yaml (otherwise a class default would still set a test result), and
     a copy with a CAMB block must state the extra_args of
-    REQUIRED_CAMB_KEYS with HMCode2020 (halofit_version mead2020) and
-    N_eff = 3.046. The angular accuracy multiplier lAccuracyBoost must
+    REQUIRED_CAMB_KEYS. A survey case can declare its analysis physics
+    separately from the standard HMCode2020 and N_eff = 3.046 settings.
+    The angular accuracy multiplier lAccuracyBoost must
     also be a finite positive number. No model is built.
 
     Arguments:
@@ -802,15 +809,15 @@ def check_baseline_yamls(
                 if key not in arguments:
                     reasons.append(f"Missing explicit CAMB setting: {key}; "
                                    "add it to extra_args")
-            if ("halofit_version" in arguments
-                    and "mead2020" != arguments["halofit_version"]):
-                reasons.append(f"CAMB halofit_version = "
-                               f"{arguments['halofit_version']!r}, expected 'mead2020'; "
-                               "set it in extra_args")
-            for key in ("nnu", "standard_neutrino_neff"):
-                if key in arguments and 3.046 != arguments[key]:
-                    reasons.append(f"CAMB {key} = {arguments[key]!r}, expected 3.046; "
-                                   "set it in extra_args")
+            expected = dict(STANDARD_CAMB)
+            if case_physics is not None:
+                expected.update(case_physics.get(relative, ()))
+            for key, value in expected.items():
+                if key not in arguments and key in REQUIRED_CAMB_KEYS:
+                    continue  # Already reported above.
+                if arguments.get(key) != value:
+                    reasons.append(f"CAMB {key} = {arguments.get(key)!r}, expected "
+                                   f"{value!r}; set it in extra_args")
             if "lAccuracyBoost" in arguments:
                 angular_boost = arguments["lAccuracyBoost"]
                 # CAMB reads a double. Test the type first so YAML booleans

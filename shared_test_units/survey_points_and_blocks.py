@@ -1109,7 +1109,7 @@ def _check_prior_row(
     use_emulator,  # apply the tighter dark-energy range
 ):
     """Accept only joint rows inside the Cobaya prior and test region."""
-    if not _inside_test_region(fixed | point, use_emulator):
+    if not _inside_test_region(fixed | point, use_emulator, vary_mnu="mnu" in prior_names):
         return "test_region"
     prior_row = np.asarray([point[name] for name in prior_names])
     log_priors = prior.logps(x=prior_row)
@@ -1556,6 +1556,7 @@ def verify_reference(
 
 def check_ranks(
     comm,  # optional communicator
+    case,  # supplies the physical model of this joint forecast
     model,  # live CAMB model
     likelihood,  # survey likelihood
     info,  # resolved settings and priors
@@ -1564,7 +1565,7 @@ def check_ranks(
 ):
     """Check the native state before combining columns from different ranks."""
     # A common Fisher column set is meaningful only under identical rank-local state.
-    from .survey_driver import digest
+    from .survey_driver import digest, _check_camb, controls
 
     prediction = fisher._FisherPrediction(
         model=model,
@@ -1574,6 +1575,13 @@ def check_ranks(
         selected=slice(None),
     )
     vector = prediction(center)
+    # Verify the same physics and numerical controls before differentiating
+    # the ordinary and free-bias joint models on each MPI rank.
+    _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
+    _check_camb(
+        params=transfer.Params, like=likelihood, camb=controls(info)["camb"],
+        name=case.probe, physics=case.camb_physics,
+    )
     if comm is not None:
         identity = (
             digest(info),
@@ -1616,6 +1624,7 @@ def fit(
         with _fisher_derivative_mode(likelihood=likelihood, project=project):
             check_ranks(
                 comm=comm,
+                case=case,
                 model=model,
                 likelihood=likelihood,
                 info=info,
@@ -2782,7 +2791,7 @@ def point_source(info, reference_dir, *, recenter=False, bounded=False):
     )[-1]
 
 
-def _inside_test_region(point, use_emulator):
+def _inside_test_region(point, use_emulator, vary_mnu=False):
     """Check a joint point against the numerical tests' cosmology region.
 
     The project prior handles survey cuts. This additional common region
@@ -2791,6 +2800,7 @@ def _inside_test_region(point, use_emulator):
     Arguments:
       point        = sampled and fixed cosmological coordinates as a dictionary.
       use_emulator = whether the example uses the tighter hybrid route.
+      vary_mnu     = a CAMB-only run samples the neutrino mass from its prior.
 
     Returns:
       bool: whether all present coordinates lie in the test region.
@@ -2811,7 +2821,9 @@ def _inside_test_region(point, use_emulator):
     if "omegab" in point and "H0" in point:
         if not point["omegab"] * (point["H0"] / 100.0)**2 < 0.035:
             return False
-    if "mnu" in point and point["mnu"] != 0.06:
+    # Cobaya checks sampled masses against the full analysis prior. Hybrid
+    # models and fixed-mass reference tests still require exactly 0.06 eV.
+    if "mnu" in point and (use_emulator or not vary_mnu) and point["mnu"] != 0.06:
         return False
 
     # Dark-energy combinations have their own joint support limits.

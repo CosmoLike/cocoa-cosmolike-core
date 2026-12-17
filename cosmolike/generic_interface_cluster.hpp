@@ -265,7 +265,7 @@ void init_cluster_model(
     const int kernel_mode,       // CLUSTER_KERNEL_*
     const int selection_model,   // CLUSTER_SELECTION_*
     const int ytransform,        // 1: Sigma = T gamma_t (eq 15)
-    const int include_ia,        // 1: source IA in the 2-halo lensing term
+    const int include_ia,        // CLUSTER_IA_* in the 2-halo lensing term
     const double magnification   // cluster magnification C_c (eq 28: -2)
   );
 

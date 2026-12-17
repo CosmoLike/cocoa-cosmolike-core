@@ -22,7 +22,7 @@ import numpy as np
 from shared_test_units.worker_process import omp_max_threads
 import argparse
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import sys
 import traceback
@@ -1606,6 +1606,11 @@ REFERENCE_CAP = 400
 # setting_names and detail_pairs need three caps with REFERENCE_CAP first
 # (resolve_settings checks it); every cap must exceed the MCMC cap.
 DETAIL_CAPS = (400, 500, 600)
+# A selected cap of 400 needs a higher comparison target. The survey
+# accuracy reference already computes non-Limber spectra through 800;
+# two higher caps check whether the 800-vector is stable.
+ADAPTIVE_REFERENCE_CAP = 800
+ADAPTIVE_DETAIL_CAPS = (800, 900, 1000)
 
 # The physics every configuration this run reads must have (golden rule 13
 # of the Cocoa maintenance rules): HMCode2020 nonlinear power and N_eff =
@@ -1671,6 +1676,16 @@ class JointRefinement:
                      points; None takes edge_points.
       boundary_text = how the boundary points are made, for the records.
       notes        = lines the records add about the project's projection.
+      inputs_loader = optional zero-argument loader of a verified run-local
+                      configuration and joint points; None uses load_inputs.
+      split_loader = optional function of resolved likelihood controls that
+                     chooses active detail blocks after selection.
+      adaptive_caps = choose an 800 reference when the selected cap is 400
+                      or higher; False keeps the established 400 ladder.
+      refine_svd_cap = vary SVD clustering's own cap with the FKEM cap;
+                       False preserves the selected SVD cap.
+      focused_gate = require focused joint scores below 0.2 in saved records.
+      verify_camb_controls = read back the requested CAMB accuracy and k range.
     """
 
     project: str
@@ -1684,6 +1699,12 @@ class JointRefinement:
     boundary: object = None
     boundary_text: str = ""
     notes: tuple = ()
+    inputs_loader: object = None
+    split_loader: object = None
+    adaptive_caps: bool = False
+    refine_svd_cap: bool = False
+    focused_gate: bool = False
+    verify_camb_controls: bool = False
 
 
 # ---- the project bindings ---------------------------------------------------
@@ -1903,10 +1924,30 @@ def joint_inputs(
     }
 
 
+def _check_joint_score(
+    value,  # full masked prediction distance, never a signed cross term
+    label,  # pair of numerical settings
+    row,  # one-based point number
+):
+    """Reject invalid Δχ² before saving or reusing the joint comparison.
+
+    Arguments: value = Δχ² for the named comparison and point.
+    Returns: None for a finite, nonnegative distance.
+    Raises: ValueError if the prediction or inverse covariance is inconsistent.
+    """
+    if not np.isfinite(value) or value < 0:
+        reason = "negative" if value < 0 else "nonfinite"
+        raise ValueError(
+            f"{reason} {label} score at joint row {row}: {value}. "
+            "Expected finite Δχ² ≥ 0. Check the vectors and masked covariance."
+        )
+
+
 def check_record(
     output_dir,  # directory of the three saved records
     expected,  # identity computed from the current run's resolved inputs
     camb,  # required CAMB settings from the final working example
+    study=None,  # optional joint projection policy
 ):
     """Check the saved comparison without evaluating the model.
 
@@ -1914,6 +1955,7 @@ def check_record(
       output_dir = folder containing the joint JSON, text and vector files.
       expected   = joint_inputs for the current working copies.
       camb       = checked CAMB physics and numerical controls.
+      study      = optional project policy for the cap ladder and SVD cap.
 
     Returns:
       None when the inputs, instantiated CAMB and likelihood controls
@@ -1947,13 +1989,25 @@ def check_record(
         if row["row"] != index:
             raise ValueError("joint scores are out of order")
         for label, _, _ in JOINT_ROWS:
-            if not np.isfinite(row["scores"][label]):
-                raise ValueError(f"nonfinite {label} score at joint row {index}")
+            value = row["scores"][label]
+            _check_joint_score(value=value, label=label, row=index)
+        if (getattr(study, "focused_gate", False) and "focused" == row["group"]
+                and row["scores"]["joint"] >= 0.2):
+            raise ValueError(
+                f"focused joint score at row {index} is "
+                f"{row['scores']['joint']}; it must be below 0.2"
+            )
 
     # Readback settings must equal the requested candidate and reference controls.
     controls = expected["controls"]
-    evaluated = resolve_settings(mcmc=controls)
-    names = setting_names(mcmc=controls)
+    adaptive = getattr(study, "adaptive_caps", False)
+    refine_svd = getattr(study, "refine_svd_cap", False)
+    evaluated = resolve_settings(
+        mcmc=controls, adaptive_caps=adaptive, refine_svd_cap=refine_svd,
+    )
+    names = setting_names(
+        mcmc=controls, adaptive_caps=adaptive, refine_svd_cap=refine_svd,
+    )
     settings = record["settings"]
     if settings["likelihood_read_back"] != controls:
         raise ValueError("joint likelihood readback differs from the final working YAML")
@@ -1966,6 +2020,29 @@ def check_record(
             raise ValueError(f"joint CAMB setting {key} differs from the final working YAML")
     if settings["camb"].get("N_eff applied") != camb["nnu"]:
         raise ValueError("joint CAMB neutrino readback differs from the requested value")
+    if getattr(study, "verify_camb_controls", False):
+        effective_kmax = max(
+            5 * camb["AccuracyBoost"],
+            camb["kmax"],
+            controls["kmax_boltzmann"] * controls["accuracyboost"],
+        )
+        readbacks = {
+            "AccuracyBoost applied": camb["AccuracyBoost"],
+            "lAccuracyBoost applied": camb["lAccuracyBoost"],
+            "k_per_logint applied": camb["k_per_logint"],
+            "effective kmax applied": effective_kmax,
+            "halofit_version applied": camb["halofit_version"],
+        }
+        for key in (
+            "HMCode_logT_AGN",
+            "num_massive_neutrinos",
+            "num_nu_massless",
+        ):
+            if key in camb:
+                readbacks[key + " applied"] = camb[key]
+        for key, value in readbacks.items():
+            if settings["camb"].get(key) != value:
+                raise ValueError(f"joint CAMB readback {key} differs from the selected YAML")
     if record["score_vectors"]["sha256"] != sha256_of_file(base + ".npz"):
         raise ValueError("joint score vectors changed")
     if record["sources"]["table_sha256"] != sha256_of_file(base + ".txt"):
@@ -2041,17 +2118,21 @@ def check_camb_physics(
     u,  # the project's cocoa_test_utils module
     info,  # the Cobaya input dictionary the model is built from
     configuration,  # its file name, for the error message
+    verify_angular=False,  # require and record CAMB's angular boost
+    required_physics=None,  # case-specific CAMB physics, or the legacy standard
 ):
-    """Refuse a configuration off the current physics standard.
+    """Refuse a configuration off the selected analysis physics.
 
     Golden rule 13: every configuration a long run reads is checked before
-    the run starts. The CAMB block must state HMCode2020 and N_eff = 3.046
-    explicitly; a missing key is an error, never replaced by CAMB's default.
+    the run starts. The default requires HMCode2020 and N_eff = 3.046;
+    a case may supply its own physical model. A missing key is an error.
 
     Arguments:
       u             = the project's cocoa_test_utils module.
       info          = the Cobaya input dictionary the model is built from.
       configuration = its file name, for the error message.
+      verify_angular = also require CAMB's angular boost in the record.
+      required_physics = case-specific physical controls, or the default.
 
     Returns:
       dict {key: value} of the checked CAMB settings, for the record.
@@ -2065,7 +2146,9 @@ def check_camb_physics(
     checked = {}
 
     # Every required physics value must match before accuracy knobs are inspected.
-    for key, required in REQUIRED_CAMB_PHYSICS.items():
+    if required_physics is None:
+        required_physics = REQUIRED_CAMB_PHYSICS
+    for key, required in required_physics.items():
         if key not in extra_args:
             raise ValueError(
                 f"{configuration}: the CAMB extra_args do not state {key}; "
@@ -2080,7 +2163,10 @@ def check_camb_physics(
         checked[key] = extra_args[key]
 
     # Accuracy controls can vary, but their resolved values must be recorded.
-    for key in ("AccuracyBoost", "k_per_logint", "kmax"):
+    keys = ["AccuracyBoost", "k_per_logint", "kmax"]
+    if verify_angular:
+        keys.append("lAccuracyBoost")
+    for key in keys:
         value = extra_args.get(key)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not np.isfinite(value) or value < 0
@@ -2189,7 +2275,61 @@ def edge_points_text():
 # ---- the settings ------------------------------------------------------------
 
 
-def setting_names(mcmc):
+def effective_nonlimber_cap(mcmc, *, refine_svd_cap=False):
+    """Return the cap used by the selected clustering projection.
+
+    Arguments:
+      mcmc           = resolved likelihood controls, including the projection flag.
+      refine_svd_cap = whether this study also refines SVD clustering.
+
+    Returns:
+      The FKEM or SVD clustering transition multipole.
+    """
+    cap = int(mcmc["lmax_nonlimber"])
+    if not refine_svd_cap:
+        return cap
+    if 1 == int(mcmc["adopt_limber_gg"]):
+        return cap
+    if 1 == int(mcmc["nonlimber_lowrank_gg"]):
+        lowrank_cap = int(mcmc["nonlimber_lowrank_lmax"])
+        if 0 == int(mcmc["adopt_limber_gs"]):
+            return max(cap, lowrank_cap)
+        return lowrank_cap
+    return cap
+
+
+def joint_cap_plan(mcmc, *, adaptive_caps=False, refine_svd_cap=False):
+    """Choose a strict cap ladder above the selected active projection.
+
+    Arguments:
+      mcmc           = resolved MCMC controls, including both Limber flags.
+      adaptive_caps  = allow the 800 reference when the selected cap reaches 400.
+      refine_svd_cap = include SVD clustering's cap in the plan.
+
+    Returns:
+      (reference cap, three increasing detail caps).
+
+    Raises:
+      ValueError when no non-Limber block is active or the selected cap
+      reaches the supported 800-multipole reference.
+    """
+    if not adaptive_caps:
+        return REFERENCE_CAP, DETAIL_CAPS
+    if (1 == int(mcmc["adopt_limber_gg"])
+            and 1 == int(mcmc["adopt_limber_gs"])):
+        raise ValueError("gg and gs both use Limber; a non-Limber cap has no effect")
+    cap = effective_nonlimber_cap(mcmc=mcmc, refine_svd_cap=refine_svd_cap)
+    if cap < REFERENCE_CAP:
+        return REFERENCE_CAP, DETAIL_CAPS
+    if cap < ADAPTIVE_REFERENCE_CAP:
+        return ADAPTIVE_REFERENCE_CAP, ADAPTIVE_DETAIL_CAPS
+    raise ValueError(
+        f"selected non-Limber cap {cap} needs a verified reference above "
+        f"{ADAPTIVE_REFERENCE_CAP}"
+    )
+
+
+def setting_names(mcmc, *, adaptive_caps=False, refine_svd_cap=False):
     """Return the names of the evaluated settings, by role.
 
     The names give the vector keys of the npz (row<N>_<name>): bB_cL is
@@ -2197,22 +2337,27 @@ def setting_names(mcmc):
     MCMC level; l7_ adds level 7.
 
     Arguments:
-      mcmc = the read-back MCMC values (the keys of MCMC_KEYS).
+      mcmc           = the read-back MCMC values (the keys of MCMC_KEYS).
+      adaptive_caps  = allow the 800 reference when the selected cap reaches 400.
+      refine_svd_cap = also refine the separate SVD clustering cap.
 
     Returns:
       {role: name} with roles "candidate", "reference", "level7_mcmc_cap",
       "mcmc_level_reference_cap".
     """
-    cap = int(mcmc["lmax_nonlimber"])
+    cap = effective_nonlimber_cap(mcmc=mcmc, refine_svd_cap=refine_svd_cap)
+    reference_cap, unused_detail_caps = joint_cap_plan(
+        mcmc=mcmc, adaptive_caps=adaptive_caps, refine_svd_cap=refine_svd_cap,
+    )
     return {
         "candidate": f"b1_c{cap}",
-        "reference": f"l{REFERENCE_LEVEL}_b1_c{REFERENCE_CAP}",
+        "reference": f"l{REFERENCE_LEVEL}_b1_c{reference_cap}",
         "level7_mcmc_cap": f"l{REFERENCE_LEVEL}_b1_c{cap}",
-        "mcmc_level_reference_cap": f"b1_c{REFERENCE_CAP}",
+        "mcmc_level_reference_cap": f"b1_c{reference_cap}",
     }
 
 
-def resolve_settings(mcmc):
+def resolve_settings(mcmc, *, adaptive_caps=False, refine_svd_cap=False):
     """Build every evaluated setting from the read-back MCMC values.
 
     The settings, in order: the MCMC setting (the candidate); the caps of
@@ -2223,7 +2368,9 @@ def resolve_settings(mcmc):
     keeps the MCMC radial boost but the two doubled ones.
 
     Arguments:
-      mcmc = the read-back MCMC values (the keys of MCMC_KEYS).
+      mcmc           = the read-back MCMC values (the keys of MCMC_KEYS).
+      adaptive_caps  = allow the 800 reference when the selected cap reaches 400.
+      refine_svd_cap = also refine the separate SVD clustering cap.
 
     Returns:
       {name: {"level", "cap", "gg_tol", "gs_tol", "boost"}} in that order.
@@ -2234,17 +2381,20 @@ def resolve_settings(mcmc):
 
     # Use the read-back MCMC controls as the baseline for every comparison.
     level = int(mcmc["integration_accuracy"])
-    cap = int(mcmc["lmax_nonlimber"])
+    cap = effective_nonlimber_cap(mcmc=mcmc, refine_svd_cap=refine_svd_cap)
+    reference_cap, detail_caps = joint_cap_plan(
+        mcmc=mcmc, adaptive_caps=adaptive_caps, refine_svd_cap=refine_svd_cap,
+    )
     gg_tol = float(mcmc["nonlimber_tolerance_gg"])
     gs_tol = float(mcmc["nonlimber_tolerance_gs"])
     boost = float(mcmc["nonlimber_accuracyboost"])
 
     # The detail cap list must match the names used by the saved scan records.
-    if 3 != len(DETAIL_CAPS) or REFERENCE_CAP != DETAIL_CAPS[0]:
+    if 3 != len(detail_caps) or reference_cap != detail_caps[0]:
         raise ValueError(f"DETAIL_CAPS {DETAIL_CAPS} must hold three caps, the first "
                          f"REFERENCE_CAP {REFERENCE_CAP}: setting_names and "
                          "detail_pairs name the settings that way")
-    for higher in DETAIL_CAPS:
+    for higher in detail_caps:
         if higher <= cap:
             raise ValueError(f"detail cap {higher} does not exceed the MCMC cap {cap}")
 
@@ -2259,7 +2409,7 @@ def resolve_settings(mcmc):
     }
 
     # Disable both early exits when testing larger non-Limber caps.
-    for higher in DETAIL_CAPS:
+    for higher in detail_caps:
         settings[f"b1_c{higher}"] = {
             "level": level,
             "cap": higher,
@@ -2269,7 +2419,7 @@ def resolve_settings(mcmc):
         }
 
     # Double only the radial boost for the two designated cap checks.
-    for higher in (DETAIL_CAPS[0], DETAIL_CAPS[-1]):
+    for higher in (detail_caps[0], detail_caps[-1]):
         settings[f"b2_c{higher}"] = {
             "level": level,
             "cap": higher,
@@ -2288,17 +2438,26 @@ def resolve_settings(mcmc):
     }
 
     # The final setting is the strict reference for every measured vector.
-    settings[f"l{REFERENCE_LEVEL}_b1_c{REFERENCE_CAP}"] = {
+    settings[f"l{REFERENCE_LEVEL}_b1_c{reference_cap}"] = {
         "level": REFERENCE_LEVEL,
-        "cap": REFERENCE_CAP,
+        "cap": reference_cap,
         "gg_tol": 0.0,
         "gs_tol": 0.0,
         "boost": boost,
     }
+    if refine_svd_cap and 1 == int(mcmc["nonlimber_lowrank_gg"]):
+        selected_names = (f"b1_c{cap}", f"l{REFERENCE_LEVEL}_b1_c{cap}")
+        for name, setting in settings.items():
+            if name in selected_names:
+                setting["gg_cap"] = int(mcmc["nonlimber_lowrank_lmax"])
+                setting["gs_cap"] = int(mcmc["lmax_nonlimber"])
+            else:
+                setting["gg_cap"] = setting["cap"]
+                setting["gs_cap"] = setting["cap"]
     return settings
 
 
-def detail_pairs(mcmc):
+def detail_pairs(mcmc, *, adaptive_caps=False, refine_svd_cap=False):
     """Return the pairs of the detail rows, all at the MCMC level.
 
     The MCMC setting against each higher cap, consecutive higher caps,
@@ -2306,17 +2465,20 @@ def detail_pairs(mcmc):
     its own cap and against the MCMC setting.
 
     Arguments:
-      mcmc = the read-back MCMC values.
+      mcmc           = the read-back MCMC values.
+      adaptive_caps  = allow the 800 reference when the selected cap reaches 400.
+      refine_svd_cap = also refine the separate SVD clustering cap.
 
     Returns:
       tuple of (setting a, setting b) names.
     """
     # Detail pairs isolate cap changes from radial-grid changes while retaining the
     # production anchor.
-    cap = int(mcmc["lmax_nonlimber"])
-    first = DETAIL_CAPS[0]
-    middle = DETAIL_CAPS[1]
-    last = DETAIL_CAPS[-1]
+    cap = effective_nonlimber_cap(mcmc=mcmc, refine_svd_cap=refine_svd_cap)
+    unused_reference_cap, caps = joint_cap_plan(
+        mcmc=mcmc, adaptive_caps=adaptive_caps, refine_svd_cap=refine_svd_cap,
+    )
+    first, middle, last = caps
     return (
         (f"b1_c{cap}", f"b1_c{first}"),
         (f"b1_c{cap}", f"b1_c{middle}"),
@@ -2331,16 +2493,20 @@ def detail_pairs(mcmc):
     )
 
 
-def stored_names(mcmc):
+def stored_names(mcmc, *, adaptive_caps=False, refine_svd_cap=False):
     """Return the settings kept in the reference store: the two at level 7.
 
     Arguments:
-      mcmc = the read-back MCMC values.
+      mcmc           = the read-back MCMC values.
+      adaptive_caps  = allow the 800 reference when the selected cap reaches 400.
+      refine_svd_cap = also refine the separate SVD clustering cap.
 
     Returns:
       (level 7 at the MCMC cap, the reference), two setting names.
     """
-    names = setting_names(mcmc=mcmc)
+    names = setting_names(
+        mcmc=mcmc, adaptive_caps=adaptive_caps, refine_svd_cap=refine_svd_cap,
+    )
     return (names["level7_mcmc_cap"], names["reference"])
 
 
@@ -2384,7 +2550,13 @@ def apply_joint_setting(
         gg_tol=setting["gg_tol"],
         gs_tol=setting["gs_tol"],
     )
-    ci.init_lmax_nonlimber(lmax=setting["cap"])
+    ci.init_lmax_nonlimber(lmax=setting.get("gs_cap", setting["cap"]))
+    if "gg_cap" in setting:
+        ci.init_lowrank_nonlimber_gg(
+            flag=1,
+            nrank=int(like.nonlimber_lowrank_rank),
+            lmax=setting["gg_cap"],
+        )
 
 
 def vector_of(
@@ -2542,6 +2714,73 @@ def applied_physics(
     return round(float(transfer.Params.N_eff), 6)
 
 
+def check_camb_applied(
+    model,  # evaluated Cobaya model with CAMB transfers
+    like,  # initialized survey likelihood requesting a k range
+    requested,  # selected CAMB accuracy and transfer controls
+):
+    """Check the CAMB controls and effective transfer range used by Y6.
+
+    CAMB raises transfer kmax when the likelihood or global accuracy needs
+    more modes. The effective value must match that resolved request, so a
+    changed solver or likelihood range cannot pass with the YAML alone.
+
+    Arguments:
+      model     = evaluated model exposing CAMB's transfer parameters.
+      like      = likelihood with kmax_boltzmann and accuracyboost.
+      requested = checked selected CAMB controls from check_camb_physics.
+
+    Returns:
+      Actual CAMB readbacks for the saved joint record.
+
+    Raises:
+      ValueError when an actual control differs from its selected value.
+    Side effects: none.
+    """
+    unused_results, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
+    params = transfer.Params
+    accuracy = params.Accuracy
+    transfer_controls = params.Transfer
+    effective_kmax = max(
+        5 * requested["AccuracyBoost"],
+        requested["kmax"],
+        like.kmax_boltzmann * like.accuracyboost,
+    )
+    actual = {
+        "AccuracyBoost applied": float(accuracy.AccuracyBoost),
+        "lAccuracyBoost applied": float(accuracy.lAccuracyBoost),
+        "k_per_logint applied": int(transfer_controls.k_per_logint),
+        "effective kmax applied": float(transfer_controls.kmax),
+        "halofit_version applied": str(params.NonLinearModel.halofit_version),
+    }
+    expected = {
+        "AccuracyBoost applied": requested["AccuracyBoost"],
+        "lAccuracyBoost applied": requested["lAccuracyBoost"],
+        "k_per_logint applied": requested["k_per_logint"],
+        "effective kmax applied": effective_kmax,
+        "halofit_version applied": requested["halofit_version"],
+    }
+    if not np.isclose(params.N_eff, requested["nnu"], atol=1e-12, rtol=0.0):
+        raise ValueError(
+            f"CAMB N_eff={params.N_eff} differs from selected {requested['nnu']}"
+        )
+    if "HMCode_logT_AGN" in requested:
+        actual["HMCode_logT_AGN applied"] = float(
+            params.NonLinearModel.HMCode_logT_AGN
+        )
+        actual["num_massive_neutrinos applied"] = int(params.num_nu_massive)
+        actual["num_nu_massless applied"] = int(params.num_nu_massless)
+        expected["HMCode_logT_AGN applied"] = requested["HMCode_logT_AGN"]
+        expected["num_massive_neutrinos applied"] = requested["num_massive_neutrinos"]
+        expected["num_nu_massless applied"] = requested["num_nu_massless"]
+    for key, value in expected.items():
+        if actual[key] != value:
+            raise ValueError(
+                f"CAMB {key}={actual[key]} differs from selected {value}"
+            )
+    return actual
+
+
 def scan_joint_point(
     u,  # the project's cocoa_test_utils module
     model,  # the Cobaya model of the example
@@ -2648,7 +2887,9 @@ def reference_key(
     resolved = update_info(deepcopy(inputs["info"]))
     block = resolved["likelihood"][inputs["likelihood"]]
     block["integration_accuracy"] = setting["level"]
-    block["lmax_nonlimber"] = setting["cap"]
+    block["lmax_nonlimber"] = setting.get("gs_cap", setting["cap"])
+    if "gg_cap" in setting:
+        block["nonlimber_lowrank_lmax"] = setting["gg_cap"]
     block["nonlimber_tolerance_gg"] = setting["gg_tol"]
     block["nonlimber_tolerance_gs"] = setting["gs_tol"]
     block["nonlimber_accuracyboost"] = setting["boost"]
@@ -2929,7 +3170,7 @@ def statistics(
 
 def point_text(
     inputs,  # the return value of load_inputs
-    groups,  # "drawn", "held" or "targeted" per point
+    groups,  # sample group or "targeted" per point
 ):
     """Return the record text of the evaluated points.
 
@@ -2941,6 +3182,8 @@ def point_text(
       (broad, sample_label): the sentence naming the broad points and the
       table header of their column.
     """
+    focused = groups.count("focused")
+    survey_broad = groups.count("broad")
     drawn = groups.count("drawn")
     held = groups.count("held")
     boundary = groups.count("targeted")
@@ -2949,6 +3192,10 @@ def point_text(
     if inputs["archive"] is None:
         source = ("seeded draws from the example prior "
                   "(shared_test_units.common.draw_nmodels_prior_rows)")
+    if focused or survey_broad:
+        text = (f"{source}, {focused} focused and {survey_broad} broad joint "
+                f"points + {boundary} boundary points")
+        return text, f"{focused} focused + {survey_broad} broad"
     text = (f"{source}, {broad} broad points ({drawn} drawn, {held} held) + "
             f"{boundary} boundary points")
     label = f"{broad} broad"
@@ -3006,14 +3253,22 @@ def summarize(
         for index in range(n_points):
             difference = (results[index][0][names[role_a]]
                           - results[index][0][names[role_b]])
-            scores[label].append(float(difference @ precision @ difference))
+            value = float(difference @ precision @ difference)
+            _check_joint_score(value=value, label=label, row=index + 1)
+            scores[label].append(value)
     sample = []
     boundary = []
+    focused = []
+    broad = []
     for index in range(n_points):
         if "targeted" == groups[index]:
             boundary.append(index)
         else:
             sample.append(index)
+            if "focused" == groups[index]:
+                focused.append(index)
+            elif "broad" == groups[index]:
+                broad.append(index)
 
     # Step 2: the stored references computed in this run enter the store.
     mask = reference_store.mask_from_precision(precision=precision)
@@ -3116,6 +3371,8 @@ def summarize(
         })
     sample_statistics = {}
     boundary_statistics = {}
+    focused_statistics = {}
+    broad_statistics = {}
     for label, unused_a, unused_b in JOINT_ROWS:
         sample_statistics[label] = statistics(
             values=scores[label],
@@ -3125,6 +3382,16 @@ def summarize(
             values=scores[label],
             rows=boundary,
         )
+        if focused:
+            focused_statistics[label] = statistics(
+                values=scores[label],
+                rows=focused,
+            )
+        if broad:
+            broad_statistics[label] = statistics(
+                values=scores[label],
+                rows=broad,
+            )
     precision_digest = hashlib.sha256(
         np.ascontiguousarray(precision).tobytes()).hexdigest()
     others = []
@@ -3142,11 +3409,14 @@ def summarize(
         inputs=inputs,
         groups=groups,
     )
+    sample_kind = "broad N-models"
+    if focused:
+        sample_kind = "joint sample"
     record = {
         "description": (
             f"Joint refinement of the non-Limber cap and the integration level of "
             f"the {study.project} {study.probe} MCMC setting. Rows 1-{len(sample)} "
-            f"are the broad N-models points; rows {len(sample) + 1}-{n_points} are "
+            f"are the {sample_kind} points; rows {len(sample) + 1}-{n_points} are "
             "boundary points near the upper edge of the Omega_m prior, excluded "
             f"from the {len(sample)}-row statistics."),
         "units": (
@@ -3207,6 +3477,9 @@ def summarize(
             "scores": rows,
         },
     }
+    if focused:
+        record["joint_quadrature_and_cap"]["focused"] = focused_statistics
+        record["joint_quadrature_and_cap"]["broad"] = broad_statistics
     json_path = os.path.join(output_dir, RECORD_NAME + ".json")
 
     # Step 5: the text record (the joint table and the detail rows).
@@ -3240,6 +3513,19 @@ def summarize(
         edge = boundary_statistics[label]
         lines.append(f"| {label} | {top['max']:.3g} ({top['row']}) / "
                      f"{top['median']:.3g} | {edge['max']:.3g} ({edge['row']}) |")
+    if focused:
+        lines.append("")
+        lines.append("| row | focused: max (row) / median | broad: max (row) / median |")
+        lines.append("|---|---|---|")
+        for label, unused_a, unused_b in JOINT_ROWS:
+            focused_score = focused_statistics[label]
+            broad_score = broad_statistics[label]
+            lines.append(
+                f"| {label} | {focused_score['max']:.3g} "
+                f"({focused_score['row']}) / {focused_score['median']:.3g} | "
+                f"{broad_score['max']:.3g} ({broad_score['row']}) / "
+                f"{broad_score['median']:.3g} |"
+            )
     lines.append("")
     header = "| detail row | pair | full | " + " | ".join(study.split) + " | cross |"
     lines.append(header)
@@ -3260,6 +3546,11 @@ def summarize(
         stream.write(json.dumps(record, indent=1) + "\n")
     print("\n".join(lines), flush=True)
     print(f"records written: {json_path}, {npz_path}, {text_path}", flush=True)
+    if focused and focused_statistics["joint"]["max"] >= 0.2:
+        raise AssertionError(
+            "the MCMC non-Limber setting exceeds delta chi2 0.2 against "
+            "the joint refinement at a focused point; inspect the saved scores"
+        )
 
 
 # ---- the dry run and the driver ----------------------------------------------
@@ -3279,6 +3570,7 @@ def dry_run(
     stored_settings,  # the names of stored_names
     n_points,  # number of points of the full run
     threads,  # OpenMP threads per process
+    camb_physics=None,  # checked selected CAMB values, for the Y6 readback
 ):
     """Run the checks and time every setting at the first point; write nothing.
 
@@ -3292,6 +3584,7 @@ def dry_run(
       stored_settings = the names of the settings the store keeps.
       n_points  = number of points of the full run.
       threads   = the OpenMP thread count of the run.
+      camb_physics = selected CAMB controls checked before model setup.
 
     Returns:
       nothing; prints the checks, the block layout, the blocks each
@@ -3316,6 +3609,13 @@ def dry_run(
         threads=threads,
     )
     print(f"N_eff applied by CAMB: {n_eff}", flush=True)
+    if study.verify_camb_controls:
+        applied = check_camb_applied(
+            model=model,
+            like=like,
+            requested=camb_physics,
+        )
+        print(f"CAMB accuracy and effective kmax applied: {applied}", flush=True)
     print(check_leftover_state(
         ci=ci,
         like=like,
@@ -3447,11 +3747,19 @@ def main(
     # Step 1: the configuration, the broad points, the boundary points and
     # the CAMB physics check (golden rule 13).
     u.require_cocoa_environment()
-    inputs = load_inputs(u)
+    if study.inputs_loader is None:
+        inputs = load_inputs(u)
+    else:
+        inputs = study.inputs_loader()
+    if study.split_loader is not None:
+        native = inputs["info"]["likelihood"][inputs["likelihood"]]
+        study = replace(study, split=study.split_loader(native))
     camb_physics = check_camb_physics(
         u=u,
         info=inputs["info"],
         configuration=inputs["configuration"],
+        verify_angular=study.verify_camb_controls,
+        required_physics=inputs.get("camb_physics"),
     )
     # plain floats, so the record and the store keys hold JSON numbers
     points = []
@@ -3461,11 +3769,19 @@ def main(
             values[name] = float(value)
         points.append(values)
     groups = []
-    for held in inputs["held"]:
-        if held:
-            groups.append("held")
-        else:
-            groups.append("drawn")
+    if "groups" in inputs:
+        groups = list(inputs["groups"])
+        if len(groups) != len(points):
+            raise ValueError("joint point groups must match the point count")
+        if any(group not in ("focused", "broad", "held", "drawn")
+               for group in groups):
+            raise ValueError("joint point groups contain an unknown sample kind")
+    else:
+        for held in inputs["held"]:
+            if held:
+                groups.append("held")
+            else:
+                groups.append("drawn")
     broad = list(points)
     names_sorted = sorted(points[0])
     for boundary in boundary_rule(info=inputs["info"], points=broad,
@@ -3490,6 +3806,7 @@ def main(
                 output_dir=args.output_dir,
                 expected=expected,
                 camb=camb_physics,
+                study=study,
             )
         except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
             print(f"Joint refinement needs refreshing: {error}", file=sys.stderr)
@@ -3506,10 +3823,26 @@ def main(
                 raise ValueError(
                     f"Initialized {key}={recorded[key]} differs from the selected {value}"
                 )
-        settings = resolve_settings(mcmc=recorded)
-        names = setting_names(mcmc=recorded)
-        pairs = detail_pairs(mcmc=recorded)
-        stored_settings = stored_names(mcmc=recorded)
+        settings = resolve_settings(
+            mcmc=recorded,
+            adaptive_caps=study.adaptive_caps,
+            refine_svd_cap=study.refine_svd_cap,
+        )
+        names = setting_names(
+            mcmc=recorded,
+            adaptive_caps=study.adaptive_caps,
+            refine_svd_cap=study.refine_svd_cap,
+        )
+        pairs = detail_pairs(
+            mcmc=recorded,
+            adaptive_caps=study.adaptive_caps,
+            refine_svd_cap=study.refine_svd_cap,
+        )
+        stored_settings = stored_names(
+            mcmc=recorded,
+            adaptive_caps=study.adaptive_caps,
+            refine_svd_cap=study.refine_svd_cap,
+        )
         (
             ci,
             read_vector,
@@ -3616,6 +3949,7 @@ def main(
                 stored_settings=stored_settings,
                 n_points=len(points),
                 threads=threads,
+                camb_physics=camb_physics,
             )
             return 0
 
@@ -3647,6 +3981,12 @@ def main(
                         ci=ci,
                         threads=threads,
                     )
+                    if study.verify_camb_controls:
+                        camb_physics.update(check_camb_applied(
+                            model=model,
+                            like=like,
+                            requested=camb_physics,
+                        ))
                     checks.append(check_leftover_state(
                         ci=ci,
                         like=like,

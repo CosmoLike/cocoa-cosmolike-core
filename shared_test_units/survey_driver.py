@@ -123,6 +123,8 @@ class Case:
     tatt: bool = False
     extend_shear_quadrature: bool = False
     refined_camb_reference: bool = False
+    retained_blocks: tuple = ()  # masks of a common vector can retain different probes
+    analysis_physics: tuple = ()  # physics of a separately specified analysis
 
     @property
     def active(self):
@@ -130,7 +132,19 @@ class Case:
 
         Returns: block names in native data-vector order.
         """
-        return BLOCKS[self.probe]
+        return self.retained_blocks or BLOCKS[self.probe]
+
+    @property
+    def cluster_vector(self):
+        """A masked optical subset still reads the full joint precision matrix."""
+        return "N" in BLOCKS[self.probe]
+
+    @property
+    def camb_physics(self):
+        """Return the requested physical model, independent of numerical accuracy."""
+        physics = dict(baseline_yamls.STANDARD_CAMB)
+        physics.update(self.analysis_physics)
+        return physics
 
 
 def digest(value):
@@ -189,9 +203,9 @@ def configuration(
     if block["use_emulator"] != 0 or block["non_linear_emul"] != 2:
         raise ValueError(f"{name} requires the ordinary CAMB route")
     extra = info["theory"]["camb"]["extra_args"]
-    physics = (extra["halofit_version"], extra["nnu"], extra["standard_neutrino_neff"])
-    if physics != ("mead2020", 3.046, 3.046):
-        raise ValueError(f"{source} has inconsistent nonlinear or neutrino settings")
+    for key, expected in case.camb_physics.items():
+        if extra.get(key) != expected:
+            raise ValueError(f"{source}: CAMB {key}={extra.get(key)!r}, expected {expected!r}")
     resolved = update_info(info)
     if case.tatt:
         # These are the TATT variants of each project's frozen optical checks.
@@ -665,7 +679,7 @@ def survey(
 
     Returns: four getters for the same masked data-vector layout.
     """
-    if "N" in case.active:
+    if case.cluster_vector:
         return (ci.compute_data_vector_cluster_masked, ci.get_mask_cluster,
                 ci.get_inv_cov_masked_cluster, ci.get_dv_masked_cluster)
     read = _masked_vector_fn(u=None, ci=ci)
@@ -751,7 +765,7 @@ def physical_inputs(
     return digest([physical, _code_digest(project)])
 
 
-def _check_camb(params, like, camb, name):
+def _check_camb(params, like, camb, name, physics):
     """Check the live CAMB calculation after warming up the survey model.
 
     params is CAMB's actual parameter object. Compare it with the trial
@@ -764,9 +778,14 @@ def _check_camb(params, like, camb, name):
             or accuracy.lAccuracyBoost != camb["lAccuracyBoost"]
             or transfer.k_per_logint != camb["k_per_logint"]
             or not transfer.kmax >= camb["kmax"]
-            or not np.isclose(params.N_eff, 3.046, atol=1.e-12, rtol=0.)
-            or params.NonLinearModel.halofit_version != "mead2020"):
+            or not np.isclose(params.N_eff, physics["nnu"], atol=1.e-12, rtol=0.)
+            or params.NonLinearModel.halofit_version != physics["halofit_version"]):
         raise ValueError(f"CAMB did not adopt the requested controls for {name}: {camb}")
+    if "HMCode_logT_AGN" in physics:
+        if (params.NonLinearModel.HMCode_logT_AGN != physics["HMCode_logT_AGN"]
+                or params.num_nu_massive != physics["num_massive_neutrinos"]
+                or params.num_nu_massless != physics["num_nu_massless"]):
+            raise ValueError(f"CAMB did not reproduce the requested feedback or neutrinos for {name}")
     if "Accuracy.IntTolBoost" not in camb:
         return
 
@@ -828,7 +847,8 @@ def evaluate(
             raise ValueError(f"{name} has a nonfinite warm-up posterior")
         _check_native_threads(ci=ci, expected=threads)
         _, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
-        _check_camb(params=transfer.Params, like=like, camb=setting["camb"], name=name)
+        _check_camb(params=transfer.Params, like=like, camb=setting["camb"], name=name,
+                    physics=case.camb_physics)
         # Freeze the survey metric after warm-up; later trials must use identical rows.
         mask = np.asarray(read_mask()).reshape(-1).copy()
         precision = np.array(read_precision(), dtype=np.float64)
@@ -846,11 +866,18 @@ def evaluate(
                 identity_hash.update(Path(path).read_bytes())
         identity = identity_hash.hexdigest()
         layout = None
+        if mode in ("blocks", "scores", "projections"):
+            probe = declarations["block_probe_overrides"].get(case.probe, case.probe)
+            blocks = declarations["block_cases"].get(probe)
+            if blocks is not None:
+                names, active = blocks
+                if case.retained_blocks:
+                    active = case.retained_blocks
         if declarations.get("block_diagnostics") and mode in ("scores", "projections"):
             from .survey_points_and_blocks import block_layout, layout_getters
 
-            probe = declarations["block_probe_overrides"].get(case.probe, case.probe)
-            names, active = declarations["block_cases"][probe]
+            if blocks is None:
+                raise ValueError(f"Missing block layout for {probe}")
             if tuple(active) != tuple(case.active):
                 raise ValueError(f"{probe}: active blocks {active} differ from {case.active}")
             sizes, starts, _ = layout_getters(ci=ci, names=tuple(names))
@@ -911,17 +938,13 @@ def evaluate(
                 if mode == "blocks":
                     from .survey_points_and_blocks import check_blocks
 
-                    probe = case.probe
-                    probe = declarations["block_probe_overrides"].get(probe, probe)
-                    block_cases = declarations["block_cases"]
-                    if probe in block_cases:
-                        block_names, expected_active = block_cases[probe]
+                    if blocks is not None:
                         row["response"] = check_blocks(
                             like=like,
                             ci=ci,
                             read_vector=read,
-                            block_names=block_names,
-                            expected_active=expected_active,
+                            block_names=names,
+                            expected_active=active,
                         )
                     row["retained"] = int(mask.sum())
                     row["length"] = int(mask.size)
@@ -2141,9 +2164,18 @@ def main(
                 expected.add(f"mcmc/EXAMPLE_MCMC{case.sampler}.yaml")
         paths = sorted(set(paths) | expected)
         inputs = SimpleNamespace(TESTS_DIR=str(tests), BASELINE_YAMLS=paths)
-        problems = baseline_yamls.check_baseline_yamls(u=inputs)
+        physics = {}
+        for case in cases.values():
+            if case.analysis_physics:
+                physics[f"EXAMPLE_EVALUATE{case.example}.yaml"] = case.analysis_physics
+        problems = baseline_yamls.check_baseline_yamls(u=inputs, case_physics=physics)
         print(f"Baseline YAMLs    {len(paths)} checked, {len(paths) - len(problems)} "
               f"passed, {len(problems)} failed")
+        for profile in sorted(set(physics.values())):
+            options = dict(profile)
+            print(f"Additional CAMB model: {options['halofit_version']}, "
+                  f"N_eff = {options['nnu']}, "
+                  f"{options['num_massive_neutrinos']} massive neutrinos")
         for problem in problems:
             print(f"FAIL  {problem}")
         return int(bool(problems))
@@ -3171,7 +3203,7 @@ def run_bias_case(
         combined = np.concatenate([part[1][name] for part in gathered])
         vectors[name] = combined[order]
     ci = importlib.import_module(f"cosmolike_{project.name}_interface")
-    if "N" in case.active:
+    if case.cluster_vector:
         sizes = list(ci.compute_data_vector_cluster_sizes())
         if len(sizes) != 7 or sum(sizes) != vectors["fkem"].shape[1]:
             raise ValueError(f"{label} cluster block sizes disagree with its vector")
