@@ -302,14 +302,6 @@ class BaryonScenario
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
-void init_ntable_lmax(
-    const int lmax
-  );
-
-void init_ntable_ell_internal(const int nell_internal);
-
-void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal);
-
 
 void init_ntable_halo_ia_lmax(const int halo_ia_lmax);
 
@@ -378,14 +370,6 @@ void init_nonlimber_tolerance(
 
 // the effective galaxy (gg, gs) tolerances after the boost division
 std::tuple<double, double> get_nonlimber_tolerance();
-
-void init_adopt_limber_gs(
-    const int adopt_limber_gs
-  );
-
-void init_adopt_limber_gg(
-    const int adopt_limber_gg
-  );
 
 void init_include_HOD_GX(
     const int include_HOD_GX
@@ -614,4 +598,5 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 
 } // namespace cosmolike_interface
 #include "cosmolike/cosmo3D_interface.hpp"
+#include "cosmolike/cosmo2D_interface.hpp"
 #endif
