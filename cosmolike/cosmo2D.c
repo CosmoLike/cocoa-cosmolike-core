@@ -584,7 +584,7 @@ double w_pixel(
 //   1 if one-loop galaxy bias corrections should be computed (at least
 //   one bin has nuisance.gb[1][i] != 0), 0 otherwise
 // ---------------------------------------------------------------------------
-static int has_b2_galaxies(void) {
+int has_b2_galaxies(void) {
   int res = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) 
     if (nuisance.gb[1][i])
@@ -2700,26 +2700,7 @@ double w_ks_tomo(
 // is padded to a 64-byte cache-line boundary, so consecutive rows are
 // not strictly back to back).
 // ---------------------------------------------------------------------------
-typedef struct {
-  int npts;       // number of Gauss-Legendre quadrature points (= w->n;
-                  // 2 w->n for a lens bin split by create_cosmo_nodes_lens)
-  double** data;  // data[param][p]: cosmological quantities at each node
-} cosmo_nodes;
 
-// ---------------------------------------------------------------------------
-// Column indices into cosmo_nodes.data[param][p].
-// CN_NPARAMS is not a real parameter - it exploits enum auto-increment to
-// give the total number of columns, used to size the malloc2d allocation.
-// ---------------------------------------------------------------------------
-enum {
-  CN_A = 0,     // scale factor a (quadrature abscissa in [amin, amax])
-  CN_WT,        // Gauss-Legendre quadrature weight
-  CN_FK,        // comoving distance chi(a) (= f_K for flat cosmology)
-  CN_GROWFAC,   // linear growth factor D(a) = growfac(a)
-  CN_HOVERH0,   // H(a)/H0 computed via hoverh0v2(a, dchi/da)
-  CN_DCHIDA,    // dchi/da from chi_all(a) - used in the Limber prefactor dchi/da / fK^2
-  CN_NPARAMS    // total number of columns (auto-set by enum)
-};
 
 // ---------------------------------------------------------------------------
 // Create cosmo_nodes by evaluating cosmological functions at all Gauss-Legendre
@@ -2878,7 +2859,7 @@ static double amax_lens_nz(const int ni)
 // Returns:
 //   a cosmo_nodes the caller releases with free_cosmo_nodes
 // ---------------------------------------------------------------------------
-static cosmo_nodes create_cosmo_nodes_lens(
+cosmo_nodes create_cosmo_nodes_lens(
     const int ni,                            // lens tomographic bin
     const gsl_integration_glfixed_table* w   // Gauss-Legendre rule per panel
   )

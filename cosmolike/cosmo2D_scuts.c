@@ -292,7 +292,7 @@ typedef simde__m256d v4d; // 4 doubles, AVX2-width (as in cosmo2D.c)
 // Returns:
 //   void (out filled)
 // ---------------------------------------------------------------------------
-static void limber_krow_blend(
+void limber_krow_blend(
     const int ntab,               // number of planes (1 or 2)
     const double** restrict row0, // left k-row per plane [ntab][nell]
     const double** restrict row1, // right k-row per plane [ntab][nell]
@@ -1200,7 +1200,7 @@ double dlnC_ks_dlnk_tomo_limber(
 // expensive approximation of a function whose integral has a closed
 // form; that is why no quadrature rule appears in the RF workers.
 // ---------------------------------------------------------------------------
-static inline double scuts_abs_lin_full(
+double scuts_abs_lin_full(
     const double va, // v at the interval's left node
     const double vb, // v at the interval's right node
     const double dx  // interval width (the uniform ln k spacing)
@@ -1216,7 +1216,7 @@ static inline double scuts_abs_lin_full(
   return 0.5*fabs(va)*ts + 0.5*fabs(vb)*(dx - ts);
 }
 
-static inline double scuts_abs_lin_part(
+double scuts_abs_lin_part(
     const double va, // v at the interval's left node
     const double vb, // v at the interval's right node
     const double dx, // interval width (the uniform ln k spacing)

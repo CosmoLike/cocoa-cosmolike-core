@@ -10,6 +10,35 @@ extern "C" {
   #define RESTRICT restrict
 #endif
 
+#include <gsl/gsl_integration.h>
+typedef struct {
+  int npts;       // number of Gauss-Legendre quadrature points (= w->n;
+                  // 2 w->n for a lens bin split by create_cosmo_nodes_lens)
+  double** data;  // data[param][p]: cosmological quantities at each node
+} cosmo_nodes;
+
+// ---------------------------------------------------------------------------
+// Column indices into cosmo_nodes.data[param][p].
+// CN_NPARAMS is not a real parameter - it exploits enum auto-increment to
+// give the total number of columns, used to size the malloc2d allocation.
+// ---------------------------------------------------------------------------
+enum {
+  CN_A = 0,     // scale factor a (quadrature abscissa in [amin, amax])
+  CN_WT,        // Gauss-Legendre quadrature weight
+  CN_FK,        // comoving distance chi(a) (= f_K for flat cosmology)
+  CN_GROWFAC,   // linear growth factor D(a) = growfac(a)
+  CN_HOVERH0,   // H(a)/H0 computed via hoverh0v2(a, dchi/da)
+  CN_DCHIDA,    // dchi/da from chi_all(a) - used in the Limber prefactor dchi/da / fK^2
+  CN_NPARAMS    // total number of columns (auto-set by enum)
+};
+
+cosmo_nodes create_cosmo_nodes(const double amin, const double amax,
+                               const gsl_integration_glfixed_table* w);
+void free_cosmo_nodes(cosmo_nodes* cn);
+cosmo_nodes create_cosmo_nodes_lens(const int ni,
+                                   const gsl_integration_glfixed_table* w);
+int has_b2_galaxies(void);
+
 // ----------------------------------------------------------------------------
 // Naming convention:
 // ----------------------------------------------------------------------------

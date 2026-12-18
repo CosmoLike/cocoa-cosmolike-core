@@ -388,13 +388,13 @@ static inline __attribute__((always_inline)) void limber_load_pairs4(
 
 
 // ============================================================================
-// [SECTION] QUADRATURE NODES (PRIVATE COPY OF cosmo2D.c's cosmo_nodes)
+// [SECTION] QUADRATURE NODES (PRIVATE COPY OF cosmo2D.c's cosmo_nodes_cluster)
 // ============================================================================
 //
 // The Limber integrals run over Gauss-Legendre nodes in the scale factor.
 // Everything that depends on the node alone (a, weight, f_K, D, H/H0,
 // dchi/da) is computed once per node and reused for every (row, l). This
-// is cosmo2D.c's cosmo_nodes, copied here so the core exports nothing for
+// is cosmo2D.c's cosmo_nodes_cluster, copied here so the core exports nothing for
 // clusters.
 //
 // Two panels per cluster bin ni, concatenated into one node list:
@@ -419,16 +419,16 @@ typedef struct {
   int npts;       // number of nodes (support + foreground)
   int nsupport;   // nodes 0 .. nsupport-1 lie on the cluster-bin support
   double** data;  // data[CN_*][p]: node quantities (malloc2d)
-} cosmo_nodes;
+} cosmo_nodes_cluster;
 
 enum {
-  CN_A = 0,     // scale factor a
-  CN_WT,        // Gauss-Legendre weight of the node's panel
-  CN_FK,        // comoving distance chi(a) (= f_K, flat cosmology)
-  CN_GROWFAC,   // linear growth factor D(a)
-  CN_HOVERH0,   // H(a)/H0
-  CN_DCHIDA,    // dchi/da (the Limber measure dchi/da / f_K^2)
-  CN_NPARAMS    // number of columns
+  CN_CLUSTER_A = 0,     // scale factor a
+  CN_CLUSTER_WT,        // Gauss-Legendre weight of the node's panel
+  CN_CLUSTER_FK,        // comoving distance chi(a) (= f_K, flat cosmology)
+  CN_CLUSTER_GROWFAC,   // linear growth factor D(a)
+  CN_CLUSTER_HOVERH0,   // H(a)/H0
+  CN_CLUSTER_DCHIDA,    // dchi/da (the Limber measure dchi/da / f_K^2)
+  CN_CLUSTER_NPARAMS    // number of columns
 };
 
 
@@ -438,7 +438,7 @@ enum {
 // initialization of the chi_all, growfac and hoverh0v2 tables.
 // ---------------------------------------------------------------------------
 static void fill_cosmo_nodes_panel(
-    cosmo_nodes* cn,                         // nodes being filled
+    cosmo_nodes_cluster* cn,                         // nodes being filled
     const int offset,                        // index of the panel's first node
     const double amin,                       // panel lower bound in a
     const double amax,                       // panel upper bound in a
@@ -453,17 +453,17 @@ static void fill_cosmo_nodes_panel(
     gsl_integration_glfixed_point(amin,
                                   amax,
                                   q,
-                                  &cn->data[CN_A][p],
-                                  &cn->data[CN_WT][p],
+                                  &cn->data[CN_CLUSTER_A][p],
+                                  &cn->data[CN_CLUSTER_WT][p],
                                   w);
 
-    const double a         = cn->data[CN_A][p];
+    const double a         = cn->data[CN_CLUSTER_A][p];
     const struct chis cdca = chi_all(a);
 
-    cn->data[CN_FK][p]      = cdca.chi;
-    cn->data[CN_GROWFAC][p] = growfac(a);
-    cn->data[CN_HOVERH0][p] = hoverh0v2(a, cdca.dchida);
-    cn->data[CN_DCHIDA][p]  = cdca.dchida;
+    cn->data[CN_CLUSTER_FK][p]      = cdca.chi;
+    cn->data[CN_CLUSTER_GROWFAC][p] = growfac(a);
+    cn->data[CN_CLUSTER_HOVERH0][p] = hoverh0v2(a, cdca.dchida);
+    cn->data[CN_CLUSTER_DCHIDA][p]  = cdca.dchida;
   }
 }
 
@@ -475,7 +475,7 @@ static void fill_cosmo_nodes_panel(
 //
 // Returns: the nodes; the caller releases them (free_cosmo_nodes_cluster_all)
 // ---------------------------------------------------------------------------
-static cosmo_nodes create_cosmo_nodes_cluster(
+static cosmo_nodes_cluster create_cosmo_nodes_cluster(
     const int ni,                            // cluster redshift bin
     const int with_foreground,               // 1: add the foreground panel
     const gsl_integration_glfixed_table* w   // Gauss-Legendre rule per panel
@@ -501,13 +501,13 @@ static cosmo_nodes create_cosmo_nodes_cluster(
 
   const int nodes_per_panel = (int) w->n;
 
-  cosmo_nodes cn;
+  cosmo_nodes_cluster cn;
   cn.nsupport = nodes_per_panel;
   cn.npts     = nodes_per_panel;
   if (1 == use_foreground) {
     cn.npts = 2*nodes_per_panel;
   }
-  cn.data = (double**) malloc2d(CN_NPARAMS, cn.npts);
+  cn.data = (double**) malloc2d(CN_CLUSTER_NPARAMS, cn.npts);
 
   fill_cosmo_nodes_panel(&cn, 0, a_far, a_near, w);
 
@@ -527,7 +527,7 @@ static cosmo_nodes create_cosmo_nodes_cluster(
 // per-node array of the work functions)
 // ---------------------------------------------------------------------------
 static int create_cosmo_nodes_cluster_all(
-    cosmo_nodes* cn_all,         // output [cluster.zdist_nbin]
+    cosmo_nodes_cluster* cn_all,         // output [cluster.zdist_nbin]
     const int with_foreground,   // 1: add the foreground (magnification) panel
     const int stat               // CLUSTER_CC, CLUSTER_CG or CLUSTER_CS
   )
@@ -545,7 +545,7 @@ static int create_cosmo_nodes_cluster_all(
 }
 
 
-static void free_cosmo_nodes_cluster_all(cosmo_nodes* cn_all)
+static void free_cosmo_nodes_cluster_all(cosmo_nodes_cluster* cn_all)
 {
   for (int ni = 0; ni < cluster.zdist_nbin; ni++) {
     free(cn_all[ni].data);
@@ -1057,7 +1057,7 @@ static double limber_table_cluster_read(
 // the arrays, so padding nodes (p >= cn->npts) and switched-off terms stay 0.
 // ---------------------------------------------------------------------------
 static void cluster_leg_at_nodes(
-    const cosmo_nodes* cn_all,       // nodes per cluster bin
+    const cosmo_nodes_cluster* cn_all,       // nodes per cluster bin
     const int nbin_cluster,          // cluster bins 0 .. nbin_cluster-1
     const int npts_max,              // padded node count
     double** limber_weight,          // out [nbin_cluster][npts_max]
@@ -1072,16 +1072,16 @@ static void cluster_leg_at_nodes(
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int p = 0; p < npts_max; p++) {
-      const cosmo_nodes* cn = &cn_all[ni];
+      const cosmo_nodes_cluster* cn = &cn_all[ni];
       if (p >= cn->npts) {
         continue; // padding node: every array stays 0 there
       }
 
-      const double a       = cn->data[CN_A][p];
-      const double wt      = cn->data[CN_WT][p];
-      const double fK      = cn->data[CN_FK][p];
-      const double hoverh0 = cn->data[CN_HOVERH0][p];
-      const double dchida  = cn->data[CN_DCHIDA][p];
+      const double a       = cn->data[CN_CLUSTER_A][p];
+      const double wt      = cn->data[CN_CLUSTER_WT][p];
+      const double fK      = cn->data[CN_CLUSTER_FK][p];
+      const double hoverh0 = cn->data[CN_CLUSTER_HOVERH0][p];
+      const double dchida  = cn->data[CN_CLUSTER_DCHIDA][p];
 
       limber_weight[ni][p] = wt*dchida/(fK*fK);
 
@@ -1138,7 +1138,7 @@ static void cluster_leg_at_nodes(
 // lookup the galaxy spectra of cosmo2D.c read.
 // ---------------------------------------------------------------------------
 static void nonlinear_power_at_nodes(
-    const cosmo_nodes* cn_all,   // nodes per cluster bin
+    const cosmo_nodes_cluster* cn_all,   // nodes per cluster bin
     const int nbin_cluster,      // cluster bins 0 .. nbin_cluster-1
     const int npts_max,          // padded node count
     const double* lx,            // multipoles (length nell)
@@ -1158,12 +1158,12 @@ static void nonlinear_power_at_nodes(
     #pragma omp for collapse(2) schedule(static)
     for (int ni = 0; ni < nbin_cluster; ni++) {
       for (int p = 0; p < npts_max; p++) {
-        const cosmo_nodes* cn = &cn_all[ni];
+        const cosmo_nodes_cluster* cn = &cn_all[ni];
         if (p >= cn->npts) {
           continue; // padding node
         }
-        const double a  = cn->data[CN_A][p];
-        const double fK = cn->data[CN_FK][p];
+        const double a  = cn->data[CN_CLUSTER_A][p];
+        const double fK = cn->data[CN_CLUSTER_FK][p];
         for (int i = 0; i < nell; i++) {
           kn[i] = (lx[i] + 0.5)/fK;
         }
@@ -1189,7 +1189,7 @@ static void nonlinear_power_at_nodes(
 // section NON-LIMBER below). D from growfac_all, as in the radial rows.
 // ---------------------------------------------------------------------------
 static void linear_power_at_nodes(
-    const cosmo_nodes* cn_all,   // nodes per cluster bin
+    const cosmo_nodes_cluster* cn_all,   // nodes per cluster bin
     const int nbin_cluster,      // cluster bins 0 .. nbin_cluster-1
     const int npts_max,          // padded node count
     const double* lx,            // multipoles (length nell)
@@ -1208,12 +1208,12 @@ static void linear_power_at_nodes(
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int p = 0; p < npts_max; p++) {
-      const cosmo_nodes* cn = &cn_all[ni];
+      const cosmo_nodes_cluster* cn = &cn_all[ni];
       if (p >= cn->npts) {
         continue; // padding node
       }
-      const double a  = cn->data[CN_A][p];
-      const double fK = cn->data[CN_FK][p];
+      const double a  = cn->data[CN_CLUSTER_A][p];
+      const double fK = cn->data[CN_CLUSTER_FK][p];
       const double D  = growfac_all(a).D;
       const double growth2 = D*D*inv_dpiv2[ni];
       for (int i = 0; i < nell; i++) {
@@ -1234,15 +1234,15 @@ static void linear_power_at_nodes(
 // and risks an OpenMP race on their first build.
 // ---------------------------------------------------------------------------
 static void warmup_cluster_leg(
-    const cosmo_nodes* cn_all,  // nodes per cluster bin
+    const cosmo_nodes_cluster* cn_all,  // nodes per cluster bin
     const double* lx            // multipoles (at least one)
   )
 {
-  const cosmo_nodes* cn = &cn_all[0];
+  const cosmo_nodes_cluster* cn = &cn_all[0];
 
-  const double a       = cn->data[CN_A][0];
-  const double fK      = cn->data[CN_FK][0];
-  const double hoverh0 = cn->data[CN_HOVERH0][0];
+  const double a       = cn->data[CN_CLUSTER_A][0];
+  const double fK      = cn->data[CN_CLUSTER_FK][0];
+  const double hoverh0 = cn->data[CN_CLUSTER_HOVERH0][0];
   const double k       = (lx[0] + 0.5)/fK;
 
   (void) W_cluster(a, 0, 0, hoverh0);
@@ -1348,7 +1348,7 @@ static void check_cluster_setup_cs(void)
 // ZS_cs(n)), richness bin nl, multipole lx[i].
 // ---------------------------------------------------------------------------
 static void C_cs_tomo_limber_work(
-    const cosmo_nodes* cn_all,   // nodes per cluster bin [zdist_nbin]
+    const cosmo_nodes_cluster* cn_all,   // nodes per cluster bin [zdist_nbin]
     const int npts_max,          // largest node count over the bins
     const double* lx,            // multipoles (length nell)
     const double* ep_mag,        // l(l+1)/(l+1/2)^2 per multipole
@@ -1367,12 +1367,12 @@ static void C_cs_tomo_limber_work(
   // --- 1. WARM-UP (single-threaded, before any parallel region) ---
   warmup_cluster_leg(cn_all, lx);
   {
-    const cosmo_nodes* cn = &cn_all[0];
+    const cosmo_nodes_cluster* cn = &cn_all[0];
 
-    const double a         = cn->data[CN_A][0];
-    const double fK        = cn->data[CN_FK][0];
-    const double hoverh0   = cn->data[CN_HOVERH0][0];
-    const double growfac_a = cn->data[CN_GROWFAC][0];
+    const double a         = cn->data[CN_CLUSTER_A][0];
+    const double fK        = cn->data[CN_CLUSTER_FK][0];
+    const double hoverh0   = cn->data[CN_CLUSTER_HOVERH0][0];
+    const double growfac_a = cn->data[CN_CLUSTER_GROWFAC][0];
     const double k         = (lx[0] + 0.5)/fK;
 
     (void) pcm_1h_richness(k, a, 0);
@@ -1440,15 +1440,15 @@ static void C_cs_tomo_limber_work(
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int p = 0; p < npts_max; p++) {
-      const cosmo_nodes* cn = &cn_all[ni];
+      const cosmo_nodes_cluster* cn = &cn_all[ni];
       if (p >= cn->npts) {
         continue; // padding node
       }
 
-      const double a         = cn->data[CN_A][p];
-      const double fK        = cn->data[CN_FK][p];
-      const double hoverh0   = cn->data[CN_HOVERH0][p];
-      const double growfac_a = cn->data[CN_GROWFAC][p];
+      const double a         = cn->data[CN_CLUSTER_A][p];
+      const double fK        = cn->data[CN_CLUSTER_FK][p];
+      const double hoverh0   = cn->data[CN_CLUSTER_HOVERH0][p];
+      const double growfac_a = cn->data[CN_CLUSTER_GROWFAC][p];
 
       for (int ns = 0; ns < nbin_source; ns++) {
         source_kappa[ni][ns][p] = W_kappa(a, fK, ns);
@@ -1477,7 +1477,7 @@ static void C_cs_tomo_limber_work(
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int i = 0; i < nell; i++) {
-      const cosmo_nodes* cn = &cn_all[ni];
+      const cosmo_nodes_cluster* cn = &cn_all[ni];
 
       // the one-halo term lives where W_c does: the support panel
       const int nsupport = cn->nsupport;
@@ -1486,8 +1486,8 @@ static void C_cs_tomo_limber_work(
       // reached through pointer-to-pointer indirection inside a
       // collapse(2) region, and without them the compiler reloads the
       // row addresses at every node
-      const double* restrict a_node  = cn->data[CN_A];
-      const double* restrict fK_node = cn->data[CN_FK];
+      const double* restrict a_node  = cn->data[CN_CLUSTER_A];
+      const double* restrict fK_node = cn->data[CN_CLUSTER_FK];
 
       // Limber wavenumbers of the row, k = (l + 1/2)/f_K
       double* k_node = K_NODE[omp_get_thread_num()];
@@ -1579,7 +1579,7 @@ static void C_cs_tomo_limber_batch_rows(
 
   const int with_foreground = (0.0 != cluster.magnification);
 
-  cosmo_nodes cn_all[cluster.zdist_nbin];
+  cosmo_nodes_cluster cn_all[cluster.zdist_nbin];
   const int npts_max = create_cosmo_nodes_cluster_all(
       cn_all, with_foreground, CLUSTER_CS);
 
@@ -1737,7 +1737,7 @@ static void check_cluster_setup_cc(void)
 // pair n = (NL1_cc(n), NL2_cc(n)), multipole lx[i].
 // ---------------------------------------------------------------------------
 static void C_cc_tomo_limber_work(
-    const cosmo_nodes* cn_all,   // nodes per cluster bin [zdist_nbin]
+    const cosmo_nodes_cluster* cn_all,   // nodes per cluster bin [zdist_nbin]
     const int npts_max,          // largest node count over the bins
     const double* lx,            // multipoles (length nell)
     const double* ep_mag,        // l(l+1)/(l+1/2)^2 per multipole
@@ -1864,7 +1864,7 @@ static void C_cc_tomo_limber_batch_rows(
 
   const int with_foreground = (0.0 != cluster.magnification);
 
-  cosmo_nodes cn_all[cluster.zdist_nbin];
+  cosmo_nodes_cluster cn_all[cluster.zdist_nbin];
   const int npts_max = create_cosmo_nodes_cluster_all(
       cn_all, with_foreground, CLUSTER_CC);
 
@@ -2042,7 +2042,7 @@ static void check_cluster_setup_cg(void)
 // ZG_cg(n)), richness bin nl, multipole lx[i].
 // ---------------------------------------------------------------------------
 static void C_cg_tomo_limber_work(
-    const cosmo_nodes* cn_all,   // nodes per cluster bin [zdist_nbin]
+    const cosmo_nodes_cluster* cn_all,   // nodes per cluster bin [zdist_nbin]
     const int npts_max,          // largest node count over the bins
     const double* lx,            // multipoles (length nell)
     const double* ep_mag,        // l(l+1)/(l+1/2)^2 per multipole
@@ -2061,11 +2061,11 @@ static void C_cg_tomo_limber_work(
   // --- 1. WARM-UP (single-threaded) ---
   warmup_cluster_leg(cn_all, lx);
   {
-    const cosmo_nodes* cn = &cn_all[0];
+    const cosmo_nodes_cluster* cn = &cn_all[0];
 
-    const double a       = cn->data[CN_A][0];
-    const double fK      = cn->data[CN_FK][0];
-    const double hoverh0 = cn->data[CN_HOVERH0][0];
+    const double a       = cn->data[CN_CLUSTER_A][0];
+    const double fK      = cn->data[CN_CLUSTER_FK][0];
+    const double hoverh0 = cn->data[CN_CLUSTER_HOVERH0][0];
 
     (void) W_gal(a, 0, hoverh0);
     (void) W_mag(a, fK, 0);
@@ -2128,15 +2128,15 @@ static void C_cg_tomo_limber_work(
       const int ni = cluster_bin_of_pair[n];
       const int ng = lens_bin_of_pair[n];
 
-      const cosmo_nodes* cn = &cn_all[ni];
+      const cosmo_nodes_cluster* cn = &cn_all[ni];
       if (p >= cn->npts) {
         continue; // padding node
       }
 
-      const double a       = cn->data[CN_A][p];
+      const double a       = cn->data[CN_CLUSTER_A][p];
       const double z       = 1.0/a - 1.0;
-      const double fK      = cn->data[CN_FK][p];
-      const double hoverh0 = cn->data[CN_HOVERH0][p];
+      const double fK      = cn->data[CN_CLUSTER_FK][p];
+      const double hoverh0 = cn->data[CN_CLUSTER_HOVERH0][p];
 
       galaxy_density[n][p]       = W_gal(a, ng, hoverh0)*gb1(z, ng);
       galaxy_magnification[n][p] = W_mag(a, fK, ng)*gbmag(z, ng);
@@ -2211,7 +2211,7 @@ static void C_cg_tomo_limber_batch_rows(
 
   const int with_foreground = (0.0 != cluster.magnification);
 
-  cosmo_nodes cn_all[cluster.zdist_nbin];
+  cosmo_nodes_cluster cn_all[cluster.zdist_nbin];
   const int npts_max = create_cosmo_nodes_cluster_all(
       cn_all, with_foreground, CLUSTER_CG);
 
@@ -2574,7 +2574,7 @@ static void cluster_limber_split_rows(
 
   const int with_foreground = (0.0 != cluster.magnification);
 
-  cosmo_nodes cn_all[cluster.zdist_nbin];
+  cosmo_nodes_cluster cn_all[cluster.zdist_nbin];
   const int npts_max = create_cosmo_nodes_cluster_all(
       cn_all, with_foreground, stat);
 
