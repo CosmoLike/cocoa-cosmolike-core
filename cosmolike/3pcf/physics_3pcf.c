@@ -1,3 +1,4 @@
+#include "physics_grid_3pcf.h"
 #include <float.h>
 #include <limits.h>
 #include <math.h>

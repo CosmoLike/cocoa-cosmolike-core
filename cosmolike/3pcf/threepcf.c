@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "threepcf.h"
+#include "physics_grid_3pcf.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
 #include "cosmolike/IA.h"

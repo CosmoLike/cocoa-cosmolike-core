@@ -1,3 +1,4 @@
+#include "physics_grid_3pcf.h"
 #include <climits>
 #include <cmath>
 #include <cstdint>

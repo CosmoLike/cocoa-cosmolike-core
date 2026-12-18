@@ -7,6 +7,56 @@
 extern "C" {
 #endif
 
+typedef struct feedback_3pcf feedback_3pcf;
+
+// Build the immutable response object from one loaded input pair. A
+// NULL input returns NULL, which the query functions accept whenever
+// the amplitude is zero.
+feedback_3pcf* feedback_create_3pcf(
+  const feedback_input_3pcf* input // borrowed loaded tables; NULL returns NULL
+);
+
+// Release a response object; a NULL response does nothing.
+void feedback_destroy_3pcf(
+  feedback_3pcf* response // owned response object; NULL does nothing
+);
+
+// Multiplicative hydro-to-DMO power ratio exp(A ln R_P), which the
+// caller applies to its DMO power spectrum.
+double feedback_power_3pcf(
+  const feedback_3pcf* response, // prepared tables; NULL only when A = 0
+  double k,                      // comoving wavenumber in h/Mpc
+  double z,                      // redshift
+  double amplitude               // feedback amplitude A; 0 returns 1
+);
+
+// Multiplicative hydro-to-DMO bispectrum ratio exp(A ln R_B), which
+// the caller applies to its DMO bispectrum.
+double feedback_bispectrum_3pcf(
+  const feedback_3pcf* response, // prepared tables; NULL only when A = 0
+  const double* sides,           // triangle wavenumbers in h/Mpc [3]
+  double z,                      // redshift
+  double amplitude               // feedback amplitude A; 0 returns 1
+);
+
+typedef struct baseline_3pcf baseline_3pcf;
+
+// Validate axes and finite logarithms without allocating or upsampling.
+void baseline_validate_3pcf(
+  const baseline_input_3pcf* input // required input table
+);
+baseline_3pcf* baseline_create_3pcf(
+  const baseline_input_3pcf* input // borrowed arrays; NULL returns NULL
+);
+void baseline_destroy_3pcf(
+  baseline_3pcf* baseline // owned object; NULL does nothing
+);
+double baseline_bispectrum_3pcf(
+  const baseline_3pcf* baseline, // prepared physical B table
+  const double* sides, // validated triangle sides [3], h/Mpc, any order
+  double z // redshift inside the declared domain
+);
+
 // Every setting contributes to a prepared table's identity. The object is
 // immutable: changing any setting, source bin, model or IA value requires
 // a new object. Counts specify nodes, except that a log portion hands its

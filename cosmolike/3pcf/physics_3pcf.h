@@ -1,12 +1,71 @@
 #ifndef COSMOLIKE_PHYSICS_3PCF_H
 #define COSMOLIKE_PHYSICS_3PCF_H
 
-#include "feedback_3pcf.h"
-#include "baseline_3pcf.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Baryonic feedback changes matter clustering relative to a
+// dark-matter-only (DMO) simulation. A paired response describes that
+// change for two statistics independently: the power spectrum ratio
+// R_P = P_hydro/P_DMO and the bispectrum ratio R_B = B_hydro/B_DMO. A
+// single amplitude A scales both as R_X(A) = exp(A ln R_X), so A = 0
+// is the DMO limit and A = 1 reproduces the loaded pair.
+//
+// The same z and log(k) axes serve the power spectrum and the middle
+// bispectrum triangle side. With the triangle sides sorted
+// a <= b <= c, the shape coordinates are r = b, u = a/b and
+// v = (c - b)/a. Symmetry under side exchange belongs to the matter
+// bispectrum, not to the ordered intrinsic-shape legs of a projected
+// signal.
+//
+// The creation call borrows the input arrays and never keeps them.
+// Each axis must be uniform. Creation resamples both tables onto a
+// denser uniform grid with a natural cubic spline, so the linear
+// interpolation of later queries follows the cubic shape.
+typedef struct {
+  int nz; // redshift nodes, at least four
+  int nk; // log(k/[h/Mpc]) nodes, at least four
+  int nu; // log(u) nodes, at least four
+  int nv; // v nodes, at least four
+  const double* z; // redshift coordinates [nz], uniform, z >= 0
+  const double* logk; // log(k/[h/Mpc]) coordinates [nk], uniform
+  const double* logu; // log(u) coordinates [nu], uniform, log(u) <= 0
+  const double* v; // v coordinates [nv], uniform, 0 <= v <= 1
+  const double* log_power; // [nz,nk], natural logarithm of positive R_P
+  const double* log_bispectrum; // [nz,nk,nu,nv], last axis contiguous
+  int boost; // dense intervals per loaded interval; 1 keeps the loaded grid
+  int clamp; // 0 refuses out-of-domain queries; 1 holds each boundary value
+} feedback_input_3pcf;
+
+// A supplied matter bispectrum B. The caller tabulates ln B, where B is
+// the positive numerical value in (Mpc/h)^6, and the table must describe
+// the same matter definition and cosmology as the power and background
+// tables of the physical model. This is an absolute baseline rather than
+// a feedback ratio: it stores B itself, not B relative to another model.
+// The coordinates follow the sorted-triangle convention: with the sides
+// sorted as a <= b <= c, the table is indexed by k = b, u = a/b and
+// v = (c - b)/a. Every axis is uniform and carries at least four nodes.
+// Preparation copies all arrays, upsamples them once with natural cubics
+// and afterwards reads them by linear arithmetic-index lookups, so every
+// query returns interpolated input and nothing else: no fitting formula
+// enters the table, and the code infers neither a background nor an
+// extrapolation from it. The one explicit boundary choice is clamp = 1,
+// which holds each boundary value constant outside the declared domain.
+typedef struct {
+  int nz; // redshift count
+  int nk; // log(k/[h/Mpc]) count
+  int nu; // log(u) count
+  int nv; // v count
+  const double* z; // redshift axis [nz], z>=0
+  const double* logk; // natural log wavenumber axis [nk]
+  const double* logu; // natural log side-ratio axis [nu], <=0
+  const double* v; // shape axis [nv], between zero and one
+  const double* log_bispectrum; // ln B [nz,nk,nu,nv], last axis contiguous
+  int boost; // dense intervals per input interval, >=1
+  int clamp; // 0 rejects queries outside the table; 1 holds each boundary
+} baseline_input_3pcf;
 
 // Interface of the three-point (3PCF) physics model: supplied matter
 // and intrinsic alignment (IA) bispectra and their flat-sky Limber
