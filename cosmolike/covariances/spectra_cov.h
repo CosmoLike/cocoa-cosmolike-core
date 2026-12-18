@@ -68,7 +68,7 @@ void power_rows_cov(
     double* const* power            // caller-owned output rows
   );
 
-// Read LINEAR power for rows of base-10 log wavenumbers plus one scalar
+// Read linear power for rows of base-10 log wavenumbers plus one scalar
 // shift: the physical wavenumber of sample m is 10^(log10k[m]+shift) in
 // (c/H0)^-1. Built for the connected-covariance angle grid, whose log
 // wavenumbers are shared by every radial shell up to the per-shell shift
@@ -172,7 +172,7 @@ void nonlimber_spectra_cov(
 // nonlimber_spectra_cov on snapshots the caller builds: radial (the Limber
 // quadrature) and logarithmic (the same fields at chi_min*exp(i*dlnchi),
 // i = 0..nchi-1, up to chi(amin)), which may hold more lens-type fields
-// than the core catalogs (nonlimber_cluster_cov.c inserts the clusters).
+// than the core catalogs (cluster_cov.c inserts the clusters).
 // rsd = NULL leaves out redshift-space distortions; otherwise rsd[f][i]
 // is the unbiased density per unit distance of lens-type field f < nlens
 // at logarithmic node i, and each lens-type transfer gains the Kaiser
@@ -235,7 +235,7 @@ void apply_svd_gg_cov(
 
 // An opaque workspace: callers hold only a pointer. It owns the FFTW
 // plans, the saved forward transform of every radial input and one
-// scratch row per OpenMP worker (members documented in fftlog_cov.c).
+// scratch row per OpenMP worker (members documented in spectra_cov.c).
 struct fftlog_workspace_cov;
 
 // The inverse_power value of a redshift-space input: its kernel is the
@@ -304,7 +304,7 @@ void fftlog_free_cov(struct fftlog_workspace_cov* work);
 // ee must come from limber_spectra_cov on the same snapshot, built with
 // include_ia = 1 and without RSD. B modes enter the real-space estimators
 // with opposite signs: xi+ measures EE+BB and xi- measures EE-BB
-// (assembly_cov.c applies the signs). Call outside an OpenMP region.
+// (gaussian_cov.c applies the signs). Call outside an OpenMP region.
 void tatt_spectra_cov(
     const struct radial_cov* radial, // NLA windows and common quadrature
     const int nell,                 // requested multipole count

@@ -7,7 +7,7 @@ extern "C" {
 
 // Real-space estimators. Source ellipticity dispersions are per component.
 // The values 0..3 also select the operator row block probe*nbin+bin built
-// by operators_cov.c, so their order is part of the interface.
+// by gaussian_cov.c, so their order is part of the interface.
 enum probe_cov {
   XI_PLUS_COV = 0,  // <gamma_t gamma_t + gamma_x gamma_x>
   XI_MINUS_COV = 1, // <gamma_t gamma_t - gamma_x gamma_x>
@@ -67,7 +67,7 @@ double gaussian_noise_pair_cov(
 // Both interfaces call these C assemblers. Rows are caller-owned and may
 // have padding; the last physical axis is always contiguous. Output rows
 // do not overlap inputs. Wrappers check shapes and finite values first.
-// See assembly_cov.c for the physical sums and parallel work ownership.
+// See gaussian_cov.c for the physical sums and parallel work ownership.
 // Covariance rows and columns are indexed observable*nbin + bin.
 //
 // Gaussian: Cov[(r,i),(s,j)] = sum_ell K_(p_r,i)(ell) G_rs(ell)
@@ -107,7 +107,7 @@ void connected_matrix_cov(
 
 // Stateless geometry builders. The caller owns each padded output row.
 // Real-space rows use enum probe_cov: xi+, xi-, gamma_t, w, then bin.
-// See operators_cov.c for spin conventions, quadrature and mode removal.
+// See gaussian_cov.c for spin conventions, quadrature and mode removal.
 //
 // kernel[probe*nbin+bin][ell] is (2 ell+1)/(4 pi) times the area average
 // over the bin of the probe's Wigner kernel d^ell (d22, d2-2, d20, d00),
@@ -139,9 +139,9 @@ void bandpower_operator_cov(
 // Integrate the two-position survey footprint over each angular annulus:
 //   pair_area[b] = 8 pi^2 Delta_x,b sum_L C_L^W scalar_kernel[b][L],
 // in sr^2, with Delta_x,b = cos(theta_low,b) - cos(theta_high,b). A
-// full-sky mask gives 8 pi^2 Delta_x,b; mask_cov.c has the derivation.
+// full-sky mask gives 8 pi^2 Delta_x,b; gaussian_cov.c has the derivation.
 // The raw mask has C_0=area_sr^2/(4 pi); retain its monopole and dipole.
-// scalar_kernel is the bin-averaged w operator from operators_cov.c,
+// scalar_kernel is the bin-averaged w operator from gaussian_cov.c,
 // including (2L+1)/(4 pi). No density or ellipticity factor is inserted:
 // pass pair_area[b] unchanged to gaussian_noise_pair_cov, which supplies
 // the catalog and shear-component factors.

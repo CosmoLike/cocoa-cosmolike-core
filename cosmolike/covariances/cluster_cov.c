@@ -265,7 +265,7 @@ void counts_shell_cluster_cov(
 //   nu = 1.686/sigma_cb(M,a).
 //
 // A matter-density leg contributes p(k|M)=(M/rho_m) u_NFW(k|M), the
-// halo's mass-weighted Fourier profile (p in moments_cluster_cov.c).
+// halo's mass-weighted Fourier profile (p in cluster_cov.c).
 // Multiplying dn_selected by p, b_h*p or several p factors gives the
 // selected moments used by cluster lensing, count cross covariance and
 // SSC. For example, an overdensity changes the abundance by b_h times
@@ -1016,7 +1016,7 @@ void moments_cluster_cov(
 //   P_cm  = b_c P_NL + P_cm^1h.
 // P_cm^1h is the matter of the selected halos themselves: the mean of
 // (M/rho_m) u(k|M) over the halos selected into one richness category,
-// J01/n in moments_cluster_cov.c. It is the cluster's own mass, not
+// J01/n in cluster_cov.c. It is the cluster's own mass, not
 // matter correlated with it through large-scale structure, so it carries
 // no halo bias. See To et al. (2021), arXiv:2008.10757, Secs.
 // 4.1.2--4.1.3 and Eqs. 20--21.
@@ -1424,8 +1424,10 @@ static struct radial_cov* insert_clusters(
   joint->nsource = base->nsource;
   const int nfield = joint->nlens+joint->nsource;
   joint->geometry = (double**) malloc2d(4, nnode);
-  joint->window = (double***) malloc3d(3, nfield, nnode);
-  zero3d(joint->window, 3, nfield, nnode);
+  // Keep all five radial roles. The two bias windows are not part of
+  // the linear correction and stay zero in the joint snapshot.
+  joint->window = (double***) malloc3d(5, nfield, nnode);
+  zero3d(joint->window, 5, nfield, nnode);
 
   // Geometry rows a, chi, f_K, dchi are shared. Galaxy fields keep their
   // positions; source s moves from base->nlens+s to joint->nlens+s.
@@ -1561,7 +1563,8 @@ void cluster_nonlimber_cov(
              *fk*fk*radial->geometry[3][node];
     }
     if (!(sum > 0.0)) {
-      log_fatal("cluster_nonlimber_cov: cluster category %d is empty", category);
+      log_fatal("cluster_nonlimber_cov: cluster category %d is empty",
+                category);
       exit(1);
     }
     number_per_sr[category] = sum;

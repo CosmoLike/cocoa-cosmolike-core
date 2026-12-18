@@ -1655,7 +1655,7 @@ void halo_response_cov(
 // power, bispectrum and trispectrum averages with the exact
 // zero-internal-momentum SSC channels already excluded.
 //
-// The moments follow halo_cov.h: rows I02, I12, I13(K,Q,Q), I13(K,K,Q),
+// The moments follow nongaussian_cov.h: rows I02, I12, I13(K,Q,Q), I13(K,K,Q),
 // I04. I02 is not used here; keeping the same row layout avoids a second
 // moment-table convention. pk and i11 have K and Q rows. tree has AvgP,
 // AvgB, AvgT rows. All inputs are finite and use the same density field,

@@ -57,7 +57,7 @@ void halo_moments_cov(
 //                           + 12 F3bar(Q,K) P_Q^2 P_K + 8 <P_s G^2>,
 //
 // in units of length^3, length^6 and length^9. G (the combined F2 bracket)
-// and F3bar (the planar F3 average) are defined in perturbation_cov.c.
+// and F3bar (the planar F3 average) are defined in nongaussian_cov.c.
 // Zero-internal-momentum SSC channels are excluded analytically.
 void tree_averages_cov(
     const int npair,                 // number of supplied K,Q combinations
@@ -91,7 +91,7 @@ void halo_response_cov(
 
 // Assemble the five halo contributions to the angle-averaged cNG trispectrum.
 // pk[2][point], i11[2][point] refer to K,Q. moments uses the five roles in
-// halo_cov.h; tree uses the three roles in perturbation_cov.h. All refer
+// nongaussian_cov.h; tree uses the three roles in nongaussian_cov.h. All refer
 // to the same field, scale factor and (K,Q). No survey factors are added.
 // terms[5][point] = 1h, 2h(1+3), 2h(2+2), 3h, 4h, each in length^9:
 // I04, 2[P_K I11(K) I13(K,Q,Q) + P_Q I11(Q) I13(K,K,Q)], 2 I12^2 AvgP,

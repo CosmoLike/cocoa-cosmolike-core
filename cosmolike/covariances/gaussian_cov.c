@@ -1,5 +1,7 @@
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stddef.h>
 #include <stdlib.h>
 #include "gaussian_cov.h"
@@ -198,7 +200,7 @@ void gaussian_wick_cov(
 // Then each matrix element is one dot product of two contiguous rows.
 //
 // The contraction needs only a shared index and a diagonal weight, so it
-// serves other terms too: connected_matrix_cov (assembly_cov.c) passes
+// serves other terms too: connected_matrix_cov (gaussian_cov.c) passes
 // radial shells in place of ell, catalog pair windows as the operators
 // and the projected trispectrum times its radial measure as the weight.
 // "ell" and "multipole" below then mean that shared node index.
@@ -663,7 +665,7 @@ double gaussian_noise_pair_cov(
 // the helpers distribute multipoles and bins themselves. No kernel,
 // covariance formula or task loop lives in the interfaces.
 //
-// Inputs use the units and row shapes in assembly_cov.h. The output has
+// Inputs use the units and row shapes in gaussian_cov.h. The output has
 // observable first, bin second (row r*nbin + i), and is overwritten in
 // full. Both triangles receive the same number, without averaging or
 // repairing eigenvalues.
@@ -701,6 +703,10 @@ void gaussian_matrix_cov(
   // blocks; a loop over triangular rows would be unbalanced.
   const int ntask = nobs*(nobs+1)/2; // distinct observable pairs
   int* tasks = malloc(2*(size_t) ntask*sizeof(int)); // two row IDs per task
+  if (tasks == NULL) {
+    log_fatal("Gaussian covariance: cannot allocate observable pairs");
+    exit(1);
+  }
   int task = 0; // next unfilled task
 
   for (int first=0; first<nobs; first++) {
@@ -900,7 +906,7 @@ void gaussian_matrix_cov(
 // and retains the C kernel's order. With a single task the region is
 // inactive and the helper parallelizes itself. Signed trispectra remain
 // signed. Inputs are read-only and output is fully overwritten, with the
-// row shapes and physical units in assembly_cov.h.
+// row shapes and physical units in gaussian_cov.h.
 // ---------------------------------------------------------------------------
 void connected_matrix_cov(
     const int nobs,                       // measured catalog pairs
@@ -930,6 +936,10 @@ void connected_matrix_cov(
   int counts[4] = {0}; // number of catalog pairs in each probe
   int* groups = malloc(4*(size_t) nobs*sizeof(int)); // IDs within groups
   const double** windows = malloc(4*(size_t) nobs*sizeof(double*));
+  if (groups == NULL || windows == NULL) {
+    log_fatal("Connected covariance: cannot allocate probe groups");
+    exit(1);
+  }
   int largest = 0; // maximum number of catalog pairs in one group
 
   for (int row=0; row<nobs; row++) {
@@ -953,6 +963,10 @@ void connected_matrix_cov(
   // At most 10 probe pairs times nbin*nbin bin pairs, four ints each,
   // bound the allocation. Probes without catalogs produce no tasks.
   int* tasks = malloc(40*(size_t) nbin*nbin*sizeof(int)); // p,q,i,j per task
+  if (tasks == NULL) {
+    log_fatal("Connected covariance: cannot allocate bin pairs");
+    exit(1);
+  }
   int ntask = 0; // filled entries of this upper-bound allocation
   for (int left=0; left<4; left++) {
     if (counts[left] == 0) continue;
@@ -985,6 +999,10 @@ void connected_matrix_cov(
   #pragma omp parallel if(ntask > 1)
   {
     double* weight = malloc((size_t) nnode*sizeof(double)); // measure*T
+    if (weight == NULL) {
+      log_fatal("Connected covariance: cannot allocate radial weights");
+      exit(1);
+    }
     double** weighted = (double**) malloc2d(largest, nnode); // weighted W
     double** block = (double**) malloc2d(largest, largest); // catalog block
 
@@ -1427,7 +1445,11 @@ void realspace_operator_cov(
   //                    prefactor, which does not change with degree.
   // Every worker reuses its rows for the next bin; no allocation occurs
   // inside OpenMP.
+#ifdef _OPENMP
   const int nthreads = omp_get_max_threads();
+#else
+  const int nthreads = 1;
+#endif
   double*** work = (double***) malloc3d(nthreads, 3, max_nodes);
 
   // A measured angular bin averages correlations over an annulus, rather
@@ -1445,7 +1467,11 @@ void realspace_operator_cov(
     // For this probe, use each bin's own geometry to fill its ell row.
     // The two SIMD lanes always refer to two angles inside that same bin.
     for (int bin=0; bin<nbin; bin++) {
+#ifdef _OPENMP
       const int thread = omp_get_thread_num();
+#else
+      const int thread = 0;
+#endif
       const int first_ell = probe == W_THETA_COV ? 0 : 2;
 
       // Local restrict pointers. The three scratch rows are distinct padded

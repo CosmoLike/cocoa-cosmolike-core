@@ -55,7 +55,7 @@ typedef simde__m128d v2d;
 // Units follow the core: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3 and radial windows in (c/H0)^-1, so the spectra are
 // dimensionless. Higher-order intrinsic-alignment (TATT) spectra are added
-// by ia_cov.c on top of these.
+// by spectra_cov.c on top of these.
 // ============================================================================
 
 
@@ -830,7 +830,7 @@ static void fill_radial_cov(
         radial->window[4][field][node] = gbs2(z, field)*density;
       } else {
         // Store the source density n_s H/H0 (the radial weight of the TATT
-        // terms in ia_cov.c, also exported for audits), the lensing window
+        // terms in spectra_cov.c, also exported for audits), the lensing window
         // W_kappa, and the signed NLA term -C1 n_s H/H0 in its own role.
         const int source = field-radial->nlens;
         radial->window[0][field][node] = W_source(a, source, hubble);
@@ -875,12 +875,11 @@ static void fill_radial_cov(
 // Separate window contributions have distinct multipole dependence:
 //   lens:   window[0] = b1 n_l(z) H/H0; window[1] = b_mag W_mag;
 //   source: window[1] = W_kappa; window[2] = -C1 n_s(z) H/H0.
-// Source window[0] stores the unbiased source density n_s(z) H/H0. It does
-// not enter the Limber shear spectrum, whose NLA part already carries it in
-// window[2]; ia_cov.c uses it as the radial weight of the higher-order TATT
-// terms, and the interfaces export it for audits. All windows have units
-// of inverse distance. This builder supplies the linear/NLA part of IA;
-// higher-order TATT correlations are added separately by ia_cov.c. They
+// Source window[0] stores the unbiased source density n_s(z) H/H0.
+// The NLA contribution already includes that density in window[2].
+// Higher-order TATT terms use window[0] directly as their radial weight.
+// All windows have units of inverse distance. This builder supplies
+// the linear IA terms. The extra terms added by tatt_spectra_cov
 // are quadratic in the tidal and density fields, so a single deterministic
 // field window cannot represent them. The galaxy windows here are linear
 // in the matter density; the one-loop galaxy-bias terms are added
@@ -1572,7 +1571,7 @@ void limber_spectra_cov(
 // linear reader in ln k (interpol1d), the same sigma4 subtractions and
 // zero outside the table's k range. get_FPT_bias builds the tables for
 // the current cosmology, or reuses them while the cosmology and settings
-// are unchanged. Like the TATT reader of ia_cov.c, this function does not
+// are unchanged. Like the TATT reader of spectra_cov.c, this function does not
 // test nuisance.IA_code: a table installed from Python is replaced by the
 // C-FAST-PT one.
 //
@@ -2123,7 +2122,7 @@ void nonlimber_spectra_cov(
 // radial is the Limber quadrature snapshot and logarithmic the same fields
 // on the ln(chi) grid chi_min*exp(i*dlnchi), i = 0..nchi-1, up to
 // chi(amin): radial_inputs_cov and radial_logchi_cov, or extensions of
-// them with more lens-type fields (nonlimber_cluster_cov.c inserts the
+// them with more lens-type fields (cluster_cov.c inserts the
 // selected cluster catalogs). A lens-type field is any field with index
 // below nlens: a density window[0] (bias included) and a magnification
 // window[1], which may be zero.
@@ -3013,12 +3012,12 @@ struct fftlog_workspace_cov {
 // layout and the same alignment, and the grouped allocations give every
 // row the 64-byte alignment of row 0, on which the plans were made.
 //
-// Parameters (see fftlog_cov.h for the grid contract):
+// Parameters (see spectra_cov.h for the grid contract):
 //   nchi, chi_min, dlnchi - physical samples chi_min*exp(i*dlnchi)
 //   padding, nfft         - zero guard below chi_min; padded FFT length
 //   extra                 - reciprocal samples read beyond each end
 //   nfield, inverse_power - number of inputs; kernel selector 0, 2 or
-//                           FFTLOG_RSD_COV each (fftlog_cov.h)
+//                           FFTLOG_RSD_COV each (spectra_cov.h)
 //   radial                - [field][nchi] values f = chi*W, copied
 // Returns a heap-owned workspace; release it with fftlog_free_cov.
 // -----------------------------------------------------------------------
@@ -3134,7 +3133,8 @@ struct fftlog_workspace_cov* fftlog_create_cov(
     if (inverse_power[field] != 0
         && inverse_power[field] != 2
         && inverse_power[field] != FFTLOG_RSD_COV) {
-      log_fatal("fftlog_create_cov: kernel must be power 0, 2 or FFTLOG_RSD_COV");
+      log_fatal(
+          "fftlog_create_cov: kernel must be power 0, 2 or FFTLOG_RSD_COV");
       exit(1);
     }
     work->inverse_power[field] = inverse_power[field];
@@ -3251,7 +3251,7 @@ struct fftlog_workspace_cov* fftlog_create_cov(
 //    N, and 1/k = k^(-Re s) is the non-oscillating factor of k^(-s); its
 //    oscillating factor k^(-i eta) went into the phase of step 4.
 //
-// Parameters (see fftlog_cov.h): work, the prepared workspace, of which
+// Parameters (see spectra_cov.h): work, the prepared workspace, of which
 // only the worker rows and the kernel table are written; the block
 // first, ..., first+nell-1; outputs wave[nell][nk] and
 // transfer[nell][field][nk], nk = nchi+2*extra.
@@ -3473,7 +3473,7 @@ void fftlog_execute_cov(
       }
 
       // Scalar remainder: the last node when nk is odd (always so for the
-      // nonlimber_cov.c grid, nk = nchi+2*extra with nchi odd).
+      // spectra_cov.c grid, nk = nchi+2*extra with nchi odd).
       if (node < nk) {
         output[node] = input[node]/(work->nfft*wave[index][node]);
       }
