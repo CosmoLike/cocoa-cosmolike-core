@@ -1338,6 +1338,22 @@ def build_ia(
         actual = ci.covariance_gaussian_real(**kwargs, b_spectra=spectra_b)
         production = ci.covariance.covariance_gaussian_real(**kwargs, b_spectra=spectra_b)
         np.testing.assert_array_equal(production, actual)
+        production_empty = ci.covariance.covariance_gaussian_real(**kwargs)
+        production_none = ci.covariance.covariance_gaussian_real(
+            **kwargs, b_spectra=None,
+        )
+        production_zero = ci.covariance.covariance_gaussian_real(
+            **kwargs, b_spectra=np.zeros_like(spectra_b),
+        )
+        np.testing.assert_array_equal(production_empty, baseline)
+        np.testing.assert_array_equal(production_none, baseline)
+        np.testing.assert_array_equal(production_zero, baseline)
+        for bad_b in (
+            spectra_b.astype(np.float32),
+            spectra_b[:, ::-1, :],
+        ):
+            with pytest.raises(TypeError, match="b_spectra"):
+                ci.covariance.covariance_gaussian_real(**kwargs, b_spectra=bad_b)
         b = spectra_b[:, 1, 1]
         harmonic = 2*(b*b+2*b*noise[1])/((2*ell+1)*area/(4*np.pi))
         expected = np.zeros_like(actual)

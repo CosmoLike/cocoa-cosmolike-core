@@ -366,9 +366,9 @@ static matrix_array_cov connected_matrix_cpp(
 
 // Register the connected projection and the two Gaussian assemblers on the
 // production submodule. The real-space lambda selects the pair-count pure
-// noise and optional BB spectra; the default b_spectra is an empty array,
-// meaning E modes only. The Fourier lambda passes empty arrays for the
-// unused pair areas and B modes. Every array argument is noconvert().
+// noise and optional BB spectra. None selects E modes only. The Fourier
+// lambda passes empty arrays for the unused pair areas and B modes.
+// All supplied arrays must have the required dtype and C storage order.
 void bind_production_matrices_cov(py::module_& module)
 {
   module.def("covariance_project_connected", &connected_matrix_cpp,
@@ -396,9 +396,18 @@ sum order. No input or cosmology/likelihood state is changed.
          const index_array_cov& rows, const matrix_array_cov& operators,
          const int ell_min, const double area_sr,
          const matrix_array_cov& pair_area_sr2,
-         const matrix_array_cov& b_spectra) {
+         const py::object& b_spectra) {
+        // Borrow a supplied BB spectrum without copying or casting it.
+        if (!b_spectra.is_none()
+            && !matrix_array_cov::check_(b_spectra)) {
+          throw py::type_error(
+            "b_spectra must be None or a C-contiguous float64 array");
+        }
+        const matrix_array_cov bb = b_spectra.is_none()
+            ? matrix_array_cov(0)
+            : py::reinterpret_borrow<matrix_array_cov>(b_spectra);
         return gaussian_matrix_cpp(spectra, noise, rows, operators, ell_min,
-                                   area_sr, pair_area_sr2, true, b_spectra);
+                                   area_sr, pair_area_sr2, true, bb);
       },
       R"doc(Compute a real-space Gaussian matrix from supplied field spectra.
 
@@ -425,7 +434,7 @@ calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
       py::arg("rows").noconvert(), py::arg("operators").noconvert(),
       py::arg("ell_min"), py::arg("area_sr"),
       py::arg("pair_area_sr2").noconvert(),
-      py::arg("b_spectra").noconvert() = matrix_array_cov(0));
+      py::arg("b_spectra") = py::none());
 
   module.def("covariance_gaussian_fourier",
       [](const matrix_array_cov& spectra, const matrix_array_cov& noise,

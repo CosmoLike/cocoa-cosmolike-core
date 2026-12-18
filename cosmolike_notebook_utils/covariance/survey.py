@@ -957,11 +957,6 @@ def _survey_covariance(
     # absent from the data vector. The snapshot retains that full matrix.
     tick = time.perf_counter()
     if "real" == space:
-        # **b_options passes b_spectra=... only when TATT B modes exist; an
-        # empty dict adds no keyword, so the call then omits b_spectra.
-        b_options = {}
-        if b_signal is not None:
-            b_options["b_spectra"] = np.ascontiguousarray(b_signal)
         gaussian = interface.covariance_gaussian_real(
             spectra=signal,
             noise=np.ascontiguousarray(noise),
@@ -970,7 +965,9 @@ def _survey_covariance(
             ell_min=2,
             area_sr=settings["area_sr"],
             pair_area_sr2=pair_area,
-            **b_options,
+            b_spectra=(
+                None if b_signal is None else np.ascontiguousarray(b_signal)
+            ),
         )
     else:
         # Every Fourier observable uses the same band operator, so each row
