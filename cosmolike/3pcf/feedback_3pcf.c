@@ -592,11 +592,7 @@ double feedback_bispectrum_3pcf(
   const double large = fmax(sides[0], fmax(sides[1], sides[2]));
 
   // The middle side comes from comparisons alone, so it is one of the
-  // three stored values exactly. Subtracting the two extremes from the
-  // sum of the sides (as physics_grid_3pcf.c does) is also accurate for
-  // a valid triangle - the middle side is at least half the largest, so
-  // only a few ulps are lost - but it would not reproduce the stored
-  // value bit for bit.
+  // three stored values exactly, as in physics_grid_3pcf.c.
   const double middle = fmax(fmin(sides[0], sides[1]),
     fmin(fmax(sides[0], sides[1]), sides[2]));
 

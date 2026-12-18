@@ -890,7 +890,8 @@ double physics_grid_projected_3pcf(
   double residual = 0.0;
 
   if (2 != component) {
-    const double middle = perimeter - maximum - minimum;
+    const double middle = fmax(fmin(ell1, ell2),
+      fmin(fmax(ell1, ell2), ell3));
     const double ratio = minimum/middle;
     const double difference = fmax(0.0, fmin(1.0, (maximum - middle)/minimum));
     baseline = exp(trilinear_grid(grid->log_baseline,
