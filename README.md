@@ -1378,6 +1378,8 @@ transfer that paper's validation to an arbitrary survey configuration.
 
 Table 16 lists the cluster C and C++ sources. They and their headers
 live in [cosmolike/cluster_data_vector/](cosmolike/cluster_data_vector/).
+The [cluster guide](cosmolike/cluster_data_vector/README.md) explains
+their physics, call order and tests.
 
 **Table 16.** The cluster C and C++ sources.
 

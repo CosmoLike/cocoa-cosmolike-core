@@ -22,12 +22,13 @@
 
 This directory holds CosmoLike's theory code. The C and C++ files at its
 top level, described on this page, predict the two-point **mean data
-vector** used by Cocoa's CosmoLike likelihoods. The subdirectory
-[cluster_data_vector/](cluster_data_vector/) holds the cluster sources,
-which this page also describes ([Cluster observables](#clusters)).
+vector** used by Cocoa's CosmoLike likelihoods.
 
-Three other subdirectories have their own guides:
+Four subdirectories have their own guides:
 
+- [cluster_data_vector/](cluster_data_vector/README.md): the counts,
+  clustering and lensing of galaxy clusters and their joint data vector
+  with the galaxy and shear correlations ([Cluster observables](#clusters)).
 - [covariances/](covariances/README.md): the covariance of the two-point
   data vector, which describes how the measurements fluctuate around
   the mean prediction.
@@ -772,14 +773,15 @@ The `_interface` layer serves the normal Python likelihood and command-line
 workflow. It prepares the C state, assembles the requested prediction and
 evaluates the comparison with the supplied data. It calls the C physics
 functions directly, without going through the notebook `_wrapper` API.
-Table 7 lists its two sources.
+Table 7 lists its source. The cluster interface,
+`generic_interface_cluster.cpp`, is described in the
+[cluster guide](cluster_data_vector/README.md#contract).
 
 **Table 7.** Production-interface sources.
 
 | Source and header | Responsibility |
 | --- | --- |
 | [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | Cosmology/survey setters, numerical configuration, prediction assembly, supplied data and covariance handling, and likelihood evaluation. |
-| [generic_interface_cluster.cpp](cluster_data_vector/generic_interface_cluster.cpp), [header](cluster_data_vector/generic_interface_cluster.hpp) | Cluster-model setters, joint block ordering, cluster-lensing transformation, selection factors and joint likelihood data handling. |
 
 Each Cocoa project has its own `interface/interface.cpp`. It uses
 **pybind11**, the library that exposes C++ functions to Python, to register
@@ -810,7 +812,9 @@ C++ is a thin connecting layer here. **pybind11** exposes the functions
 to Python, and **CARMA** converts between Armadillo and NumPy arrays.
 The wrappers arrange inputs and outputs around calls to the shared C
 calculations. Their purpose is to support notebook experimentation.
-Table 8 lists the wrapper sources and what each exposes.
+Table 8 lists the wrapper sources and what each exposes; the
+[cluster guide](cluster_data_vector/README.md#files) lists the cluster
+wrappers.
 
 **Table 8.** Notebook-wrapper sources and what they expose.
 
@@ -819,8 +823,6 @@ Table 8 lists the wrapper sources and what each exposes.
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
 | [halo_wrapper.cpp](halo_wrapper.cpp), [header](halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
 | [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the shear and CMB-lensing–shear observables, and the IR/UV split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
-| [cosmo2D_wrapper_cluster.cpp](cluster_data_vector/cosmo2D_wrapper_cluster.cpp), [header](cluster_data_vector/cosmo2D_wrapper_cluster.hpp) | Cluster counts, spectra, correlations and cluster-lensing outputs before or after the likelihood's transformation. |
-| [halo_wrapper_cluster.cpp](cluster_data_vector/halo_wrapper_cluster.cpp), [header](cluster_data_vector/halo_wrapper_cluster.hpp) | Richness-selection probabilities, selected abundance and bias, the selected one-halo cluster-matter power, and the cluster redshift selection and radial weights. |
 
 For example, `ci.p_gm(k, a, ni)` is registered by the project, enters
 `p_gm_cpp` in `halo_wrapper.cpp`, and calls `p_gm` in `halo.c`.
@@ -831,90 +833,20 @@ galaxy–matter power model.
 Read the matching wrapper header before interpreting an array. The
 ordinary angular wrappers expose selected tomographic pairs; unused
 entries in a rectangular output can be zero because no pair was selected.
-Such a zero is not a computed covariance cross spectrum. Cluster outputs
-with four physical axes use explicitly documented NumPy arrays, since an
-Armadillo cube has only three axes.
+Such a zero is not a computed covariance cross spectrum.
 
 # Cluster observables <a name="clusters"></a>
 
-Cluster counts and correlations require a selection by observed
-**richness**, a proxy for halo mass. A halo of a given mass can enter
-different richness bins with different probabilities. Integrating those
-probabilities over the halo population determines the selected abundance
-and its clustering bias.
+The subdirectory [cluster_data_vector/](cluster_data_vector/README.md)
+predicts the counts of galaxy clusters selected by observed richness, a
+proxy for halo mass, and their correlations with galaxy positions (cg),
+with each other (cc) and with background galaxy shapes (cs). Its
+interface joins them with the galaxy and shear correlations of this page
+in one data vector and evaluates its likelihood.
 
-Table 9 lists the cluster C sources. They live in
-[cluster_data_vector/](cluster_data_vector/) with the cluster interface
-(Table 7) and the cluster notebook wrappers (Table 8).
-
-**Table 9.** Cluster sources.
-
-| Source and header | Responsibility |
-| --- | --- |
-| [halo_cluster.c](cluster_data_vector/halo_cluster.c), [header](cluster_data_vector/halo_cluster.h) | Mass-richness probabilities, richness-bin abundance and bias, and the selected one-halo cluster-matter power. |
-| [redshift_spline_cluster.c](cluster_data_vector/redshift_spline_cluster.c), [header](cluster_data_vector/redshift_spline_cluster.h) | Cluster redshift selection, normalized distributions, lensing efficiencies and cluster/source/galaxy pair maps. |
-| [radial_weights_cluster.c](cluster_data_vector/radial_weights_cluster.c), [header](cluster_data_vector/radial_weights_cluster.h) | Cluster-density and magnification weights for angular projection. |
-| [cosmo2D_cluster.c](cluster_data_vector/cosmo2D_cluster.c), [header](cluster_data_vector/cosmo2D_cluster.h) | Expected counts, cluster-shear, cluster-galaxy and cluster-cluster spectra and correlations. |
-| [structs_cluster.c](cluster_data_vector/structs_cluster.c), [header](cluster_data_vector/structs_cluster.h) | Cluster sample, model and nuisance state. |
-
-The cluster C++ interface combines these observables with the ordinary
-galaxy/shear vector. It also applies the configured cluster-lensing
-transformation and selection factors. A raw tangential-shear prediction
-and the transformed cluster-lensing quantity used by a likelihood can
-therefore differ; the notebook wrappers expose both stages.
-
-The transformation is the **Y localization** of
-[Park, Rozo & Krause](https://arxiv.org/abs/2004.07504). Around a
-cluster, the tangential shear at radius $`R`$ responds to the mean
-surface density enclosed within $`R`$, including the small inner radii
-the model does not trust.
-
-The combination
-$`Y(R)=\Sigma(R)-\Sigma(R_{\max})`$, where $`\Sigma`$ is the projected
-surface density, removes the enclosed-mass contribution: $`Y`$ depends
-only on the profile between $`R`$ and the outermost analysis radius
-$`R_{\max}`$.
-
-Because $`\gamma_t`$ is $`\Delta\Sigma/\Sigma_{\rm crit}`$, the same
-combination of integral and derivative can act on the shear directly:
-the code applies a dimensionless linear matrix $`T`$ to the $`\gamma_t`$
-angular bins.
-
-In the illustrative single-lens-plane limit, where one constant
-$`\Sigma_{\rm crit}`$ serves a bin pair, the result equals
-$`Y(R)/\Sigma_{\rm crit}`$: the critical surface density is not removed
-by the angular matrix; it stays in the normalization exactly as it does
-in $`\gamma_t`$ itself. The transformed statistic is dimensionless like
-$`\gamma_t`$ because no conversion to a physical surface density is
-applied, despite the symbol $`\Sigma`$ some outputs carry.
-
-A broad source distribution alone does not spoil that limit: at a
-fixed lens redshift $`z_l`$, radius-independent normalized source
-weights $`w(z_s)`$ still give one effective factor,
-$`\Sigma_{\rm eff}^{-1}=\int dz_s\,w(z_s)\,\Sigma_{\rm crit}^{-1}(z_l,z_s)`$,
-so $`\gamma_t(R)=\Delta\Sigma(R)\,\Sigma_{\rm eff}^{-1}`$: the geometric
-factor is averaged, not removed.
-
-For the broad lens/source stack of the
-actual cluster prediction, which integrates over lens redshift as well,
-the geometric factor need not separate into one common constant, and
-the supplied angular operator acts directly on the predicted shear.
-
-Two consequences matter when reading a transformed vector. The last
-angular bin of every transformed row is identically zero because
-$`Y(R_{\max})=0`$ by construction. The transform has no value there;
-it is not a measured absence of lensing.
-
-Second, $`Y`$ at one angular bin reads the shear at neighboring bins out
-to $`R_{\max}`$, so the transformation needs the full unmasked
-$`\gamma_t`$ prediction: apply the transform first, select scales
-afterwards.
-
-A linear transformation also carries the covariance with it,
-$`C_\Sigma=TC_\gamma T^{\mathsf T}`$, with $`C_\gamma`$ the covariance of
-the $`\gamma_t`$ bins and $`C_\Sigma`$ that of the transformed vector,
-with the same calibration and selection factors; relabeling raw-shear
-errors is not equivalent.
+The DES cluster and DES Y6 projects compile the module. The
+[cluster guide](cluster_data_vector/README.md) explains its physics, its
+call order from Python and its tests.
 
 # Why data vectors and covariances manage work differently <a name="ownership"></a>
 
@@ -927,10 +859,10 @@ In this workflow, a covariance is generated before inference and supplied
 to the likelihood. **Covariance generation never runs inside MCMC.**
 MCMC, or Markov chain Monte Carlo, explores parameter values by repeatedly
 calling the likelihood. Those calls change the mean prediction while
-using the same supplied covariance. Table 10 compares how the two
+using the same supplied covariance. Table 9 compares how the two
 calculations manage work.
 
-**Table 10.** How the data-vector and covariance calculations manage work.
+**Table 9.** How the data-vector and covariance calculations manage work.
 
 | Design question | Data-vector calculation | Covariance generation |
 | --- | --- | --- |
@@ -1115,9 +1047,9 @@ intermediate predictions interactively.
 The cosmology setter converts astronomical input units to the units used
 by the C calculations. A direct halo or spectrum query can instead expect
 those internal units. The wrapper header specifies which convention its
-arguments use. Table 11 lists the conventions to check.
+arguments use. Table 10 lists the conventions to check.
 
-**Table 11.** Unit and axis conventions to check.
+**Table 10.** Unit and axis conventions to check.
 
 | Quantity | Convention to check |
 | --- | --- |
