@@ -72,49 +72,49 @@ void peakaverage_rept(int n,
   // The release's EH continuum uses cold matter plus baryons in omega_m.
   // The fitting formula for the drag scale here controls T_EH(k); the
   // independently supplied sound horizon dilates the fiducial BAO extrema.
-  const double om = omega_cb * h * h;
-  const double ob = omega_b * h * h;
-  const double fb = ob / om;
+  const double omega_cb_h2 = omega_cb * h * h;
+  const double omega_b_h2 = omega_b * h * h;
+  const double baryon_fraction = omega_b_h2 / omega_cb_h2;
   const double theta2 = (2.7255 / 2.7) * (2.7255 / 2.7);
   const double theta4 = theta2 * theta2;
-  const double z1eq = 2.5e4 * om / theta4;
-  const double keq = 0.0746 * om / theta2;
-  const double b1 = 0.313 * pow(om, -0.419) * (1 + 0.607 * pow(om, 0.674));
-  const double b2 = 0.238 * pow(om, 0.223);
-  const double zd = 1345 * pow(om, 0.251) / (1 + 0.659 * pow(om, 0.828))
-                    * (1 + b1 * pow(ob, b2));
-  const double rd = 31500.0 * ob / (theta4 * (1 + zd));
-  const double req = 31500.0 * ob / (theta4 * z1eq);
-  const double sound = 2.0 / (3 * keq) * sqrt(6 / req)
+  const double one_plus_z_eq = 2.5e4 * omega_cb_h2 / theta4;
+  const double k_eq = 0.0746 * omega_cb_h2 / theta2;
+  const double b1 = 0.313 * pow(omega_cb_h2, -0.419) * (1 + 0.607 * pow(omega_cb_h2, 0.674));
+  const double b2 = 0.238 * pow(omega_cb_h2, 0.223);
+  const double z_drag = 1345 * pow(omega_cb_h2, 0.251) / (1 + 0.659 * pow(omega_cb_h2, 0.828))
+                    * (1 + b1 * pow(omega_b_h2, b2));
+  const double rd = 31500.0 * omega_b_h2 / (theta4 * (1 + z_drag));
+  const double req = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
+  const double sound = 2.0 / (3 * k_eq) * sqrt(6 / req)
                        * log((sqrt(1 + rd) + sqrt(rd + req)) / (1 + sqrt(req)));
   const double alpha =
-      1 - 0.328 * log(431 * om) * fb + 0.38 * log(22.3 * om) * fb * fb;
+      1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction + 0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
   const double dilation = rdrag_mpc * h / 99.08067011054665;
   double* data[5];
   pk_scratch_rows(data, 5, n);
-  double* x = data[0];
-  double* logratio = data[1];
-  double* eh = data[2];
+  double* lnk = data[0];
+  double* lnratio = data[1];
+  double* continuum = data[2];
   double* upper = data[3];
   double* lower = data[4];
   for (int i = 0; i < n; i++) {
-    const double kh = k[i] * h;
-    const double g =
-        om * (alpha + (1 - alpha) / (1 + pow(0.43 * kh * sound, 4)));
-    const double q = kh * theta2 / g;
-    const double l0 = log(2 * exp(1.0) + 1.8 * q);
-    const double t = l0 / (l0 + (14.2 + 731 / (1 + 62.5 * q)) * q * q);
+    const double k_mpc = k[i] * h;
+    const double shape =
+        omega_cb_h2 * (alpha + (1 - alpha) / (1 + pow(0.43 * k_mpc * sound, 4)));
+    const double q = k_mpc * theta2 / shape;
+    const double ln_eh_L0 = log(2 * exp(1.0) + 1.8 * q);
+    const double transfer = ln_eh_L0 / (ln_eh_L0 + (14.2 + 731 / (1 + 62.5 * q)) * q * q);
     // An overall normalization of P_EH cancels in both envelopes.
-    eh[i] = pow(k[i], ns) * t * t;
-    x[i] = log(k[i]);
-    logratio[i] = log(power[i] / eh[i]);
+    continuum[i] = pow(k[i], ns) * transfer * transfer;
+    lnk[i] = log(k[i]);
+    lnratio[i] = log(power[i] / continuum[i]);
   }
   for (int side = 0; side < 2; side++) {
     const int* peaks = side ? minima : maxima;
     const int npeak = side ? 9 : 8;
     const int nodes = 455 + npeak + 229;
-    double* xp = malloc1d(nodes);
-    double* yp = malloc1d(nodes);
+    double* lnk_knots = malloc1d(nodes);
+    double* lnratio_knots = malloc1d(nodes);
     for (int i = 0; i < nodes; i++) {
       int index;
       double scale;
@@ -129,20 +129,20 @@ void peakaverage_rept(int n,
         index = 795 + j;
         scale = dilation + (1 - dilation) * j / 228;
       }
-      xp[i] = log(10.) * (-7. + 9. * index / 1023.) - log(scale);
-      if (i && !(xp[i] > xp[i - 1])) {
+      lnk_knots[i] = log(10.) * (-7. + 9. * index / 1023.) - log(scale);
+      if (i && !(lnk_knots[i] > lnk_knots[i - 1])) {
         log_fatal("peakaverage_rept: acoustic dilation %g reverses knots",
                   dilation);
         exit(EXIT_FAILURE);
       }
     }
-    interpolate_rept_spline(n, x, logratio, nodes, xp, yp);
-    interpolate_rept_spline(nodes, xp, yp, n, x, side ? lower : upper);
-    free(yp);
-    free(xp);
+    interpolate_rept_spline(n, lnk, lnratio, nodes, lnk_knots, lnratio_knots);
+    interpolate_rept_spline(nodes, lnk_knots, lnratio_knots, n, lnk, side ? lower : upper);
+    free(lnratio_knots);
+    free(lnk_knots);
   }
   for (int i = 0; i < n; i++) {
-    smooth[i] = 0.5 * (exp(upper[i]) + exp(lower[i])) * eh[i];
+    smooth[i] = 0.5 * (exp(upper[i]) + exp(lower[i])) * continuum[i];
     if (!(smooth[i] > 0) || !isfinite(smooth[i])) {
       log_fatal("peakaverage_rept: invalid smooth power at k=%g", k[i]);
       exit(EXIT_FAILURE);
@@ -167,30 +167,30 @@ void continue_rept_power(int n,
 
   // A natural cubic in P(ln k) gives the logarithmic slopes at each
   // endpoint. These same slopes define the exterior power-law continuation.
-  double* x = malloc1d(n);
+  double* lnk = malloc1d(n);
   for (int i = 0; i < n; i++) {
-    x[i] = log(k[i]);
+    lnk[i] = log(k[i]);
   }
   gsl_spline* spline = gsl_spline_alloc(gsl_interp_cspline, n);
   gsl_interp_accel* lookup = gsl_interp_accel_alloc();
-  if (!spline || !lookup || gsl_spline_init(spline, x, p, n)) {
+  if (!spline || !lookup || gsl_spline_init(spline, lnk, p, n)) {
     log_fatal("continue_rept_power: cannot prepare GSL spline for %d nodes", n);
     exit(EXIT_FAILURE);
   }
-  const double lo = gsl_spline_eval_deriv(spline, x[0], lookup) / p[0];
-  const double hi = gsl_spline_eval_deriv(spline, x[n - 1], lookup) / p[n - 1];
+  const double low_slope = gsl_spline_eval_deriv(spline, lnk[0], lookup) / p[0];
+  const double high_slope = gsl_spline_eval_deriv(spline, lnk[n - 1], lookup) / p[n - 1];
   for (int i = 0; i < nout; i++) {
     if (kout[i] <= k[0]) {
-      out[i] = p[0] * pow(kout[i] / k[0], lo);
+      out[i] = p[0] * pow(kout[i] / k[0], low_slope);
     } else if (kout[i] >= k[n - 1]) {
-      out[i] = p[n - 1] * pow(kout[i] / k[n - 1], hi);
+      out[i] = p[n - 1] * pow(kout[i] / k[n - 1], high_slope);
     } else {
       out[i] = gsl_spline_eval(spline, log(kout[i]), lookup);
     }
   }
   gsl_interp_accel_free(lookup);
   gsl_spline_free(spline);
-  free(x);
+  free(lnk);
 }
 
 static struct {
@@ -227,17 +227,17 @@ static double complex tophat_mellin(double w)
 {
   // Mellin transform of [3 j1(x)/x]^2 at z=3/2+i*w.
   const double complex z = 1.5 + I * w;
-  gsl_sf_result a;
-  gsl_sf_result pa;
-  gsl_sf_result b;
-  gsl_sf_result pb;
-  if (gsl_sf_lngamma_complex_e(-1.25, 0.5 * w, &a, &pa)
-      || gsl_sf_lngamma_complex_e(1.75, -0.5 * w, &b, &pb)) {
+  gsl_sf_result ln_abs_num;
+  gsl_sf_result arg_num;
+  gsl_sf_result ln_abs_den;
+  gsl_sf_result arg_den;
+  if (gsl_sf_lngamma_complex_e(-1.25, 0.5 * w, &ln_abs_num, &arg_num)
+      || gsl_sf_lngamma_complex_e(1.75, -0.5 * w, &ln_abs_den, &arg_den)) {
     log_fatal("sigma8_rept: failed top-hat Mellin coefficient at %g", w);
     exit(EXIT_FAILURE);
   }
   return 2.25 * sqrt(M_PI) * (z - 2.) / (z - 6.)
-         * cexp(a.val - b.val + I * (pa.val - pb.val));
+         * cexp(ln_abs_num.val - ln_abs_den.val + I * (arg_num.val - arg_den.val));
 }
 
 double sigma8_rept(int n, const double* power)
@@ -560,18 +560,18 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   for (int from_k = 0; from_k < 2; from_k++) {
     const double* axis = from_k ? rept.k : rept.q;
     const double* dual = from_k ? rept.q : rept.k;
-    const double norm =
+    const double normalization =
         (from_k ? 1.0 / (2.0 * M_PI * M_PI) : 4.0 * M_PI) / padded;
     for (int ell = 0; ell < 3; ell++) {
-      double* in = rept.weights + (size_t)(from_k * 3 + ell) * 2 * row_stride;
-      double* out = in + row_stride;
+      double* weight_in = rept.weights + (size_t)(from_k * 3 + ell) * 2 * row_stride;
+      double* weight_out = weight_in + row_stride;
       for (int i = 0; i < n; i++) {
         const double x = axis[i];
         const double y = dual[i] * rept.shift[ell];
-        in[i] =
+        weight_in[i] =
             ell == 0 ? x * sqrt(x) : (ell == 1 ? x * x * sqrt(x) : x * x * x);
-        out[i] = ell == 0 ? norm / (y * sqrt(y))
-                          : (ell == 1 ? norm / sqrt(y) : norm);
+        weight_out[i] = ell == 0 ? normalization / (y * sqrt(y))
+                          : (ell == 1 ? normalization / sqrt(y) : normalization);
       }
     }
   }
@@ -587,12 +587,12 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   const size_t row_stride = rept.row_stride;
   const int padded = rept.padded;
 #ifdef _OPENMP
-  const int t = omp_get_thread_num();
+  const int worker = omp_get_thread_num();
 #else
-  const int t = 0;
+  const int worker = 0;
 #endif
-  double* real = rept.real + (size_t)t * padded;
-  fftw_complex* freq = rept.freq + (size_t)t * rept.complex_stride;
+  double* real = rept.real + (size_t)worker * padded;
+  fftw_complex* freq = rept.freq + (size_t)worker * rept.complex_stride;
   const fftw_complex* kernel = rept.kernel + (size_t)ell * rept.complex_stride;
   const int tilt_row = ell < 2 ? ell : 2;
   const double* restrict in_weight =
@@ -619,10 +619,10 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
     physical[i] *= out_weight[i];
   }
   const int offset = rept.offset[ell];
-  const double w = rept.fraction[ell];
+  const double fraction = rept.fraction[ell];
   for (int i = 0; i < n; i++) {
     const int j = i + offset;
-    output[i] = j < n - 1 ? physical[j] + w * (physical[j + 1] - physical[j])
+    output[i] = j < n - 1 ? physical[j] + fraction * (physical[j + 1] - physical[j])
                           : physical[n - 1];
   }
 }

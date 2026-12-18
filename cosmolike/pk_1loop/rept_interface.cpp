@@ -200,30 +200,30 @@ static arma::vec log_power(const arma::vec& k,
   }
   // Log bases cancel from cubic interpolation and logarithmic slopes.
   const auto n = k.n_elem;
-  arma::vec x = arma::log(k);
-  arma::vec y = arma::log(p);
+  arma::vec lnk = arma::log(k);
+  arma::vec lnp = arma::log(p);
   if (pad) {
-    arma::vec px(n + 4);
-    arma::vec py(n + 4);
-    px.subvec(2, n + 1) = x;
-    py.subvec(2, n + 1) = y;
-    px[0] = std::min(std::log(1e-7), x[0] + std::log1p(-1e-9));
-    px[1] = 0.1 * x[0] + 0.9 * px[0];
-    px[n + 3] = std::max(std::log(100.), x[n - 1] + std::log1p(1e-9));
-    px[n + 2] = 0.1 * x[n - 1] + 0.9 * px[n + 3];
-    const double left = (y[1] - y[0]) / (x[1] - x[0]);
-    const double right = (y[n - 1] - y[n - 2]) / (x[n - 1] - x[n - 2]);
+    arma::vec padded_lnk(n + 4);
+    arma::vec padded_lnp(n + 4);
+    padded_lnk.subvec(2, n + 1) = lnk;
+    padded_lnp.subvec(2, n + 1) = lnp;
+    padded_lnk[0] = std::min(std::log(1e-7), lnk[0] + std::log1p(-1e-9));
+    padded_lnk[1] = 0.1 * lnk[0] + 0.9 * padded_lnk[0];
+    padded_lnk[n + 3] = std::max(std::log(100.), lnk[n - 1] + std::log1p(1e-9));
+    padded_lnk[n + 2] = 0.1 * lnk[n - 1] + 0.9 * padded_lnk[n + 3];
+    const double left = (lnp[1] - lnp[0]) / (lnk[1] - lnk[0]);
+    const double right = (lnp[n - 1] - lnp[n - 2]) / (lnk[n - 1] - lnk[n - 2]);
     for (int j = 0; j < 2; j++) {
-      py[j] = y[0] + left * (px[j] - x[0]);
-      py[n + 2 + j] = y[n - 1] + right * (px[n + 2 + j] - x[n - 1]);
+      padded_lnp[j] = lnp[0] + left * (padded_lnk[j] - lnk[0]);
+      padded_lnp[n + 2 + j] = lnp[n - 1] + right * (padded_lnk[n + 2 + j] - lnk[n - 1]);
     }
-    x = std::move(px);
-    y = std::move(py);
+    lnk = std::move(padded_lnk);
+    lnp = std::move(padded_lnp);
   }
-  const arma::vec lx = arma::log(kout);
+  const arma::vec lnk_out = arma::log(kout);
   arma::vec value(kout.n_elem);
-  interpolate_rept_spline(x.n_elem, x.memptr(), y.memptr(), lx.n_elem,
-                          lx.memptr(), value.memptr());
+  interpolate_rept_spline(lnk.n_elem, lnk.memptr(), lnp.memptr(), lnk_out.n_elem,
+                          lnk_out.memptr(), value.memptr());
   return arma::exp(value);
 }
 
@@ -248,14 +248,14 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
         "REPT requires finite positive AP dilation bounds in order");
   }
   const double h = cosmology.h0;
-  const double ocb = cosmology.Omega_m - cosmology.Omega_nu;
-  const double ob = cosmology.Omega_b;
+  const double omega_cb = cosmology.Omega_m - cosmology.Omega_nu;
+  const double omega_b = cosmology.Omega_b;
   const arma::uword nz = redshifts.n_elem;
   if (!nz || !redshifts.is_finite() || !redshifts.is_sorted("strictascend")
       || redshifts[0] < 0. || !std::isfinite(spectral_index)
       || !std::isfinite(rdrag_mpc) || !(rdrag_mpc > 0)
-      || !std::isfinite(h) || !std::isfinite(ocb) || !std::isfinite(ob)
-      || !(h > 0 && ob > 0 && ocb > ob)) {
+      || !std::isfinite(h) || !std::isfinite(omega_cb) || !std::isfinite(omega_b)
+      || !(h > 0 && omega_b > 0 && omega_cb > omega_b)) {
     throw std::invalid_argument(
         "REPT requires ordered tracer redshifts, positive densities "
         "and sound horizon");
@@ -270,30 +270,30 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   }
   // Both installed matter spectra share the log10(k) and z axes. Read
   // P_cb through the same core function used by the other Cocoa projects.
-  const int nd = cosmology.lnPL_nk;
+  const int density_count = cosmology.lnPL_nk;
   const int nzgrid = cosmology.lnPL_nz;
-  const double* zgrid = cosmology.lnPL[nd];
+  const double* zgrid = cosmology.lnPL[density_count];
   if (redshifts[0] < zgrid[0] || redshifts[nz - 1] > zgrid[nzgrid - 1]) {
     throw std::invalid_argument(
         "REPT tracer redshift outside installed density grid");
   }
-  arma::vec kd(nd);
-  for (int i = 0; i < nd; i++) {
-    kd[i] = std::pow(10., cosmology.lnPL[i][nzgrid]);
+  arma::vec k_density(density_count);
+  for (int i = 0; i < density_count; i++) {
+    k_density[i] = std::pow(10., cosmology.lnPL[i][nzgrid]);
   }
-  const int nf = get_pk_smooth_size();
-  const int nvar = get_pk_norm_size();
-  const int ni = get_pk_input_size();
-  const int nl = get_pk_loop_size();
+  const int filter_count = get_pk_smooth_size();
+  const int norm_count = get_pk_norm_size();
+  const int input_count = get_pk_input_size();
+  const int loop_count = get_pk_loop_size();
   const int nobs = get_pk_table_size();
   // Use the fixed DESI fiducial k limits for the filter and top-hat.
   // The intermediate power grid covers the release band and a margin for
   // remapping the observed modes under an AP distortion.
-  const arma::vec kfilter = log_grid(1e-7, 100., nf);
-  const arma::vec knorm = log_grid(1e-7, 100., nvar);
+  const arma::vec kfilter = log_grid(1e-7, 100., filter_count);
+  const arma::vec knorm = log_grid(1e-7, 100., norm_count);
   const double low = k_observed_h[0];
   const double high = k_observed_h[k_observed_h.n_elem - 1];
-  const arma::vec kloop = log_grid(1e-4, 1e3, nl);
+  const arma::vec kloop = log_grid(1e-4, 1e3, loop_count);
   const arma::vec kunit = {1.};
   const double units = std::pow(cosmology.coverH0, 3);
   ReptAnchor data;
@@ -311,8 +311,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   }
   data.first_observed = static_cast<int>(left);
   data.n_observed = nobs;
-  const int nt = nobs + data.first_observed + static_cast<int>(right);
-  data.k.set_size(nt);
+  const int true_count = nobs + data.first_observed + static_cast<int>(right);
+  data.k.set_size(true_count);
   data.k.subvec(data.first_observed, data.first_observed + nobs - 1) = observed;
   for (int j = 1; j <= data.first_observed; j++) {
     data.k[data.first_observed - j] = low * std::exp(-j * step);
@@ -320,62 +320,62 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   for (int j = 1; j <= static_cast<int>(right); j++) {
     data.k[data.first_observed + nobs - 1 + j] = high * std::exp(j * step);
   }
-  if (data.k[0] < kloop[0] || data.k[nt - 1] > kloop[nl - 3]) {
+  if (data.k[0] < kloop[0] || data.k[true_count - 1] > kloop[loop_count - 3]) {
     throw std::invalid_argument("REPT AP grid exceeds the FFTLog domain");
   }
   const arma::vec kin = log_grid(std::min({5e-4, low / 2, data.k[0]}),
-                                 std::max({1., 2 * high, data.k[nt - 1]}), ni);
-  data.pcb.set_size(nt, nz);
-  data.smooth.set_size(nt, nz);
-  data.growth_rate.set_size(nt, nz);
+                                 std::max({1., 2 * high, data.k[true_count - 1]}), input_count);
+  data.pcb.set_size(true_count, nz);
+  data.smooth.set_size(true_count, nz);
+  data.growth_rate.set_size(true_count, nz);
   data.growth_squared.set_size(nz);
   data.sigma8.set_size(nz);
   data.fsigma8.set_size(nz);
   for (arma::uword iz = 0; iz < nz; iz++) {
     const double a = 1. / (1. + redshifts[iz]);
-    arma::vec pd(nd);
-    for (int i = 0; i < nd; i++) {
-      pd[i] = p_lin_cb(kd[i] * cosmology.coverH0, a) * units;
+    arma::vec density(density_count);
+    for (int i = 0; i < density_count; i++) {
+      density[i] = p_lin_cb(k_density[i] * cosmology.coverH0, a) * units;
     }
     // The release combines CDM and baryon velocity transfer functions
     // before interpolating their auto spectrum. That P_theta_theta is the
     // input here; all raw spectra are expressed in (Mpc/h)^3.
-    const arma::vec pt = p_velocity.row(iz).t();
-    const arma::vec pf = log_power(kd, pd, kfilter, true);
-    arma::vec smooth(nf);
-    peakaverage_rept(nf, kfilter.memptr(), pf.memptr(), h, ocb, ob,
+    const arma::vec velocity = p_velocity.row(iz).t();
+    const arma::vec filter_power = log_power(k_density, density, kfilter, true);
+    arma::vec smooth(filter_count);
+    peakaverage_rept(filter_count, kfilter.memptr(), filter_power.memptr(), h, omega_cb, omega_b,
                      spectral_index, rdrag_mpc, smooth.memptr());
-    const arma::vec pn = log_power(kfilter, smooth, kin, true);
-    const arma::vec pi = log_power(kd, pd, kin, true);
-    const arma::vec vi = log_power(k_velocity_h, pt, kin, true);
-    data.pcb.col(iz) = log_power(kin, pi, data.k, false);
-    data.smooth.col(iz) = log_power(kin, pn, data.k, false);
+    const arma::vec smooth_input = log_power(kfilter, smooth, kin, true);
+    const arma::vec full_input = log_power(k_density, density, kin, true);
+    const arma::vec velocity_input = log_power(k_velocity_h, velocity, kin, true);
+    data.pcb.col(iz) = log_power(kin, full_input, data.k, false);
+    data.smooth.col(iz) = log_power(kin, smooth_input, data.k, false);
     data.growth_rate.col(iz) =
-        arma::sqrt(log_power(kin, vi, data.k, false) / data.pcb.col(iz));
-    data.growth_squared[iz] = log_power(kin, pi, kunit, false)[0];
-    const arma::vec dn = (nvar == nf) ? pf : log_power(kd, pd, knorm, true);
-    const arma::vec vn = log_power(k_velocity_h, pt, knorm, true);
-    data.sigma8[iz] = sigma8_rept(nvar, dn.memptr());
-    data.fsigma8[iz] = sigma8_rept(nvar, vn.memptr());
+        arma::sqrt(log_power(kin, velocity_input, data.k, false) / data.pcb.col(iz));
+    data.growth_squared[iz] = log_power(kin, full_input, kunit, false)[0];
+    const arma::vec norm_density = (norm_count == filter_count) ? filter_power : log_power(k_density, density, knorm, true);
+    const arma::vec norm_velocity = log_power(k_velocity_h, velocity, knorm, true);
+    data.sigma8[iz] = sigma8_rept(norm_count, norm_density.memptr());
+    data.fsigma8[iz] = sigma8_rept(norm_count, norm_velocity.memptr());
     if (iz == 0) {
       // EPT uses a natural P(ln k) spline for the exterior tree subtraction
       // and loop continuation. Projection uses the separate log-log cubic.
-      arma::vec pl(nl);
-      arma::vec sn(nl);
-      arma::vec pe(nt);
-      arma::vec se(nt);
-      continue_rept_power(ni, kin.memptr(), pi.memptr(), nl, kloop.memptr(),
-                          pl.memptr());
-      continue_rept_power(ni, kin.memptr(), pn.memptr(), nl, kloop.memptr(),
-                          sn.memptr());
-      continue_rept_power(ni, kin.memptr(), pi.memptr(), nt, data.k.memptr(),
-                          pe.memptr());
-      continue_rept_power(ni, kin.memptr(), pn.memptr(), nt, data.k.memptr(),
-                          se.memptr());
-      data.full_moments.set_size(nt, REPT_LOOP_MOMENTS);
-      data.smooth_moments.set_size(nt, REPT_LOOP_MOMENTS);
-      pt_rept_moments(nl, kloop[0], kloop[nl - 1], pl.memptr(), sn.memptr(), nt,
-                      data.k.memptr(), pe.memptr(), se.memptr(), 20., 110.,
+      arma::vec full_loop(loop_count);
+      arma::vec smooth_loop(loop_count);
+      arma::vec full_tree(true_count);
+      arma::vec smooth_tree(true_count);
+      continue_rept_power(input_count, kin.memptr(), full_input.memptr(), loop_count, kloop.memptr(),
+                          full_loop.memptr());
+      continue_rept_power(input_count, kin.memptr(), smooth_input.memptr(), loop_count, kloop.memptr(),
+                          smooth_loop.memptr());
+      continue_rept_power(input_count, kin.memptr(), full_input.memptr(), true_count, data.k.memptr(),
+                          full_tree.memptr());
+      continue_rept_power(input_count, kin.memptr(), smooth_input.memptr(), true_count, data.k.memptr(),
+                          smooth_tree.memptr());
+      data.full_moments.set_size(true_count, REPT_LOOP_MOMENTS);
+      data.smooth_moments.set_size(true_count, REPT_LOOP_MOMENTS);
+      pt_rept_moments(loop_count, kloop[0], kloop[loop_count - 1], full_loop.memptr(), smooth_loop.memptr(), true_count,
+                      data.k.memptr(), full_tree.memptr(), smooth_tree.memptr(), 20., 110.,
                       data.full_moments.memptr(), data.smooth_moments.memptr(),
                       &data.displacement);
     }
