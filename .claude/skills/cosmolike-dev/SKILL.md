@@ -1001,16 +1001,18 @@ factorization, what a radix is, why the selected small factors help FFTW,
 and what the returned padded length changes. Two lines naming the
 algorithm are not sufficient documentation for a student.
 
-Before any complex mathematical loop or physics derivation, insert a
-comment block titled `/* PHYSICAL DERIVATION & LOGIC FLOW */` mapping
-the code's math back to the textbook formulas:
+Before any complex mathematical loop or physics derivation, insert `//`
+lines headed `// PHYSICAL DERIVATION & LOGIC FLOW` that map the code's
+math back to the textbook formulas. Use `//` here even where a file has
+`/* */` derivation blocks: code regions are commented out with `/* */`,
+and an inner `*/` ends that outer comment early.
 
 ```c
-/* PHYSICAL DERIVATION & LOGIC FLOW
-   1. Calculate halo mass m from log-mass space: m = exp(lnM)
-   2. Compute peak height: nu = delta_c / (sigma(m) D(a))
-   3. Compute the HOD expected number: <N> = fc Nc + Ns
-   4. Integrate the weighted bias contribution over the mass function. */
+// PHYSICAL DERIVATION & LOGIC FLOW
+// 1. Calculate halo mass m from log-mass space: m = exp(lnM)
+// 2. Compute peak height: nu = delta_c / (sigma(m) D(a))
+// 3. Compute the HOD expected number: <N> = fc Nc + Ns
+// 4. Integrate the weighted bias contribution over the mass function.
 ```
 
 ### Cognitive Complexity Limits (the "physics student" standard)

@@ -148,13 +148,16 @@ the matrix and retain the defined Y null-row map.
 
 ## Optional covariance build
 
-Each project's `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE` installation key
-defaults to 1. Its Makefile omits `_cov` sources and objects and defines
+Each project's `export IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE=1` line
+ships commented out in `set_installation_options.sh`, so the default
+build compiles covariance. With the key exported (any non-empty value,
+0 included), the Makefile omits `_cov` sources and objects and defines
 `COSMOLIKE_NO_COVARIANCE` so the project interface omits covariance
 bindings. Keep ordinary data-vector evaluation and supplied-covariance
-inversion usable in that build. Document activation/recompilation in each
-project's `covariance/README.md`, linked from its main README; test both
-build modes and do not add covariance dependencies to data-vector C files.
+inversion usable in the data-vector-only build. Document
+activation/recompilation in each project's `covariance/README.md`, linked
+from its main README; test the default and the data-vector-only builds
+and do not add covariance dependencies to data-vector C files.
 The module's `has_covariance` attribute reports the compiled mode.
 
 ## Production interfaces and notebook wrappers are separate layers
