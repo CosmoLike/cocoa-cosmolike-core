@@ -19,21 +19,8 @@ using namespace std::literals; // enables "sv" literal
 // check away at run time, so the NaN guards below need builds without
 // it; see stackoverflow.com/a/47703550/2472169
 
-static constexpr std::string_view errbegins = "Begins Execution"sv;
-static constexpr std::string_view errends = "Ends Execution"sv;
-static constexpr std::string_view erriiwz =
-  "incompatible input vector with size = "sv;
-static constexpr std::string_view errnance =
-  "common error if `params_values.get(p, None)` return None"sv;
-static constexpr std::string_view errnance2 =
+static constexpr std::string_view errnance2_cluster =
   "{}: Nonfinite value at index {} ({})."sv;
-static constexpr std::string_view errorns =
-  "{}: {}={} not supported (max={})"sv;
-static constexpr std::string_view errorns2 = "{}: {} = {} not supported"sv;
-static constexpr std::string_view debugsel = "{}: {} = {} selected."sv;
-static constexpr std::string_view errornset =
-  "{}: {} not set (?ill-defined) prior to this function call"sv;
-static constexpr std::string_view errorsz1d = "{}: {} {} (!= {})"sv;
 
 using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
@@ -490,7 +477,7 @@ void init_cluster_richness_bins(
   for (int nl=0; nl<nbin; nl++) {
     if (!std::isfinite(lambda_min(nl)) ||
         !std::isfinite(lambda_max(nl))) [[unlikely]] {
-      critical(errnance2, fname, nl, errnance);
+      critical(errnance2_cluster, fname, nl, errnance);
       exit(1);
     }
     if (!(lambda_min(nl) > 0.0) ||
@@ -949,7 +936,7 @@ void set_nuisance_cluster_mor(vector MOR)
   int cache_update = 0;
   for (int i=0; i<nmor; i++) {
     if (!std::isfinite(MOR(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(errnance2_cluster, fname, i, errnance);
       exit(1);
     }
   }
@@ -999,7 +986,7 @@ void set_nuisance_cluster_selection(vector SEL)
   }
   for (int i=0; i<cluster_nselection; i++) {
     if (!std::isfinite(SEL(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(errnance2_cluster, fname, i, errnance);
       exit(1);
     }
   }

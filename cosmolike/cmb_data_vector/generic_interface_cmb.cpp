@@ -18,10 +18,7 @@ namespace cosmolike_interface
 using matrix = arma::Mat<double>;
 using vector = arma::Col<double>;
 
-static constexpr std::string_view errbegins = "Begins Execution"sv;
-static constexpr std::string_view errends = "Ends Execution"sv;
-static constexpr std::string_view errorns2 = "{}: {}={} not supported"sv;
-static constexpr std::string_view erroric0 = "{}: {} incompatible input"sv;
+static constexpr std::string_view errorns2_cmb = "{}: {}={} not supported"sv;
 
 IPCMB& IPCMB::get_instance()
 {
@@ -505,13 +502,13 @@ void IPCMB::set_kk_binning_bandpower (
   static constexpr std::string_view fname = "IPCMB::set_kk_binning_bandpower"sv;
   debug("{}: {}", fname, errbegins);
   if (!(nb > 0)) [[unlikely]] {
-    critical(errorns2, fname, "nbins", nb); exit(1);
+    critical(errorns2_cmb, fname, "nbins", nb); exit(1);
   }
   if (!(lmin > 0)) [[unlikely]] {
-    critical(errorns2, fname, "lmin", lmin); exit(1);
+    critical(errorns2_cmb, fname, "lmin", lmin); exit(1);
   }
   if (lmax < lmin) [[unlikely]] {
-    critical(errorns2, fname, "lmax", lmax); exit(1);
+    critical(errorns2_cmb, fname, "lmax", lmax); exit(1);
   }
   debug("{}: {} = {} selected.", fname, "nbins", nb);
   debug("{}: {} = {} selected.", fname, "lmin", lmin);

@@ -5,7 +5,6 @@
 #include <numeric>
 #include <algorithm>
 #include <iostream>
-#include <fstream>
 #include <stdio.h>
 #include <cmath>
 #include <stdexcept>
@@ -16,7 +15,6 @@
 #include <string_view>
 #include <optional>
 #include <tuple>
-using namespace std::literals; // enables "sv" literal
 
 // SPDLOG
 //#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
@@ -32,6 +30,7 @@ using namespace std::literals; // enables "sv" literal
 #endif
 
 // cosmolike
+#include "cosmolike/basics_interface.hpp"
 #include "cosmolike/basics.h"
 #include "cosmolike/bias.h"
 #include "cosmolike/baryons.h"
@@ -55,92 +54,6 @@ using namespace std::literals; // enables "sv" literal
 
 namespace cosmolike_interface
 {
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Struct ScopedSerialAlgebra
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Run one scope's dense Armadillo algebra on a single OpenMP thread.
-//
-// set_blas_single_threaded caps a pthreads OpenBLAS once and for all,
-// but the OpenMP build (the one Cocoa's macOS environment pins) resizes
-// its team from omp_get_max_threads() on every BLAS call made outside a
-// parallel region, and its threaded factorization has produced
-// incorrect inverses that only the residual guards catch (one caught
-// instance: max |R R^-1 - I| = 1.7e-4 on a matrix the same build
-// inverts correctly on one thread). An instance of this struct caps
-// omp_get_max_threads() at one for its scope and restores the entering
-// team when the scope ends, so CosmoLike's own parallel loops after it
-// keep their requested width. Declare one right before a factorization,
-// inversion or decomposition, in a scope that closes before the next
-// omp parallel region.
-// ---------------------------------------------------------------------------
-struct ScopedSerialAlgebra
-{
-#ifdef _OPENMP
-  const int team = omp_get_max_threads();
-  ScopedSerialAlgebra() { omp_set_num_threads(1); }
-  ~ScopedSerialAlgebra() { omp_set_num_threads(team); }
-#endif
-  // without OpenMP the struct is empty and the guard is a no-op
-};
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Class RandomNumber
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Source of the cache nonces that drive every C-side table rebuild.
-//
-// Cosmolike caches its expensive tables in C static variables keyed on
-// the .random members of the global structs (cosmology.random,
-// Ntable.random, nuisance.random_*, redshift.random_*, tomo.random_ggl,
-// cmb.random, and cluster.random_* in the cluster interface). Each
-// cached function stores the nonce its table was built with and starts
-// by comparing (fdiff2) that copy against the current struct member:
-// equal = reuse the table, different = rebuild.
-//
-// The set_ functions in generic_interface.cpp write a fresh draw into
-// the relevant member only when an input actually changed (most init_
-// functions, called once at setup, draw on every call), so one draw
-// invalidates exactly the tables keyed on that member:
-//
-//   set_* sees a changed input -> X.random = RandomNumber::get()
-//     -> next C call finds fdiff2(cache, X.random) -> table rebuilt
-//
-// A Mersenne-Twister-64 singleton seeded from std::random_device;
-// draws are uniform on [1, 2^64), so a nonce is never 0 (the value of
-// a zero-initialized static cache) and repeated draws collide with
-// negligible probability.
-// ---------------------------------------------------------------------------
-class RandomNumber
-{ // Singleton Class that holds a random number generator
-  public:
-    static RandomNumber& get_instance() {
-      static RandomNumber instance;
-      return instance;
-    }
-    uint64_t get() {
-      return dist_(mt_);
-    }
-  protected:
-    std::random_device rd_;
-    std::mt19937_64 mt_;
-    std::uniform_int_distribution<uint64_t> dist_;
-  private:
-    RandomNumber() :
-      rd_(),
-      mt_(rd_()),
-      dist_(1, std::numeric_limits<uint64_t>::max()) {
-      };
-    RandomNumber(RandomNumber const&) = delete;
-};
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -301,7 +214,7 @@ class BaryonScenario
     void reset();
 
     int nscenarios() const {
-      static constexpr std::string_view fn = "BaryonScenario::nscenarios"sv;
+      static constexpr std::string_view fn = "BaryonScenario::nscenarios";
       if (!this->is_scenarios_set_) [[unlikely]] {
         spdlog::critical("{}: {} not set",fn,"Baryon Scenarios");
         exit(1);
@@ -337,7 +250,7 @@ class BaryonScenario
 
     
     std::string get_scenario(const int i) const {
-      static constexpr std::string_view fn = "BaryonScenario::get_scenario"sv;
+      static constexpr std::string_view fn = "BaryonScenario::get_scenario";
       if (!this->is_scenarios_set_) [[unlikely]] {
         spdlog::critical("{}: {} not set", fn, "Baryon Scenarios");
         exit(1);
@@ -346,7 +259,7 @@ class BaryonScenario
     }
     
     arma::Mat<double> get_pcs() const {
-      static constexpr std::string_view fn = "BaryonScenario::get_pcs"sv;
+      static constexpr std::string_view fn = "BaryonScenario::get_pcs";
       if (!this->is_pcs_set_) [[unlikely]] {
         spdlog::critical("{}: {} not set",fn,"PC eigenvectors");
         exit(1);
@@ -355,7 +268,7 @@ class BaryonScenario
     }
     
     double get_pcs(const int ci, const int cj) const {
-      static constexpr std::string_view fn = "BaryonScenario::get_pcs"sv;
+      static constexpr std::string_view fn = "BaryonScenario::get_pcs";
       if (!this->is_pcs_set_) [[unlikely]] {
         spdlog::critical("{}: {} not set",fn,"PC eigenvectors");
         exit(1);
@@ -364,7 +277,7 @@ class BaryonScenario
     }
 
     std::string get_allsims_file() const {
-      static constexpr std::string_view fn = "BaryonScenario::get_allsims_file"sv;
+      static constexpr std::string_view fn = "BaryonScenario::get_allsims_file";
       if (!this->is_allsims_file_set_) [[unlikely]] {
         spdlog::critical("{}: {} not set", fn, "all sims HDF5 file");
         exit(1);
@@ -388,20 +301,6 @@ class BaryonScenario
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-
-arma::Mat<double> read_table(const std::string file_name);
-
-// https://en.cppreference.com/w/cpp/types/numeric_limits/epsilon
-template<class T>
-typename std::enable_if<!std::numeric_limits<T>::is_integer, bool>::type 
-almost_equal(T x, T y, int ulp = 100)
-{
-  // the machine epsilon has to be scaled to the magnitude of the values used
-  // and multiplied by the desired precision in ULPs (units in the last place)
-  return std::fabs(x-y) <= std::numeric_limits<T>::epsilon() * std::fabs(x+y) * ulp
-      // unless the result is subnormal
-      || std::fabs(x-y) < std::numeric_limits<T>::min();
-}
 
 void init_ntable_lmax(
     const int lmax
@@ -577,15 +476,6 @@ void init_probes(
   );
 
 void initial_setup();
-
-// Ask the linked OpenBLAS for one thread. Explicit CosmoLike OpenMP
-// loops own parallelism; this setting is not restored after inversion.
-// A pthreads OpenBLAS keeps the limit; an OpenMP OpenBLAS resizes its
-// team from omp_get_max_threads() at its next call (generic_interface.cpp),
-// which is why the dense-algebra call sites also hold a
-// ScopedSerialAlgebra guard for the factorizations themselves.
-// Has no effect when the linked BLAS does not export the OpenBLAS API.
-void set_blas_single_threaded();
 
 py::tuple read_redshift_distributions_from_files(
     std::string lens_multihisto_file, 
