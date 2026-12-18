@@ -78,35 +78,22 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 
 // ============================================================================
 // ============================================================================
-// ============================================================================
-// ============================================================================
-// ============================================================================
-// ============================================================================
-//
 // [SECTION] LOW-RANK THIN-BIN NON-LIMBER GALAXY CLUSTERING
-//
-// ============================================================================
-// ============================================================================
-// ============================================================================
-// ============================================================================
-// ============================================================================
 // ============================================================================
 // The low-rank density-density method for thin spectroscopic lens
 // bins (use_lowrank_DD_GG = 1).
 //
-// Everything specific to the method lives here, at the end of the
-// file, so the classic ordering of cosmo2D.c above stays as human
-// readers know it.
+// Reading order in this file = dependency order:
 //
-// Reading order = dependency order:
+//   C_gg_lowrank_decomp_work      the per-bin SVD factor tables
+//   C_cl_tomo_lowrank_core        the four-term non-Limber assembly
+//   C_cl_tomo_lowrank             the real-space entry (w_gg_tomo)
+//   C_gg_tomo_lowrank_ells        the Fourier entry (C_gg_tomo_ells)
+//   C_gg_kwindow_white_noise_ells the k-window white-noise projection
 //
-//   C_gg_lowrank_decomp_work   the per-bin SVD factor tables
-//   cfftlog_ells_p2_lowrank    this path's own transform scheduler
-//   C_cl_tomo_lowrank_core     the four-term non-Limber assembly
-//   C_cl_tomo_lowrank          the real-space entry (w_gg_tomo)
-//   ggx_stash_store            the pair-correction hand-off to the
-//                              Fourier cross entry
-//   C_gg_tomo_lowrank_ells     the Fourier entry (C_gg_tomo_ells)
+// Two pieces this method uses live in cosmo2D_nonlimber.c: its
+// transform scheduler cfftlog_ells_p2_lowrank, and ggx_stash_store,
+// the pair-correction hand-off to the Fourier cross entry.
 // ============================================================================
 
 // number of redshift nodes per lens bin in the low-rank decomposition

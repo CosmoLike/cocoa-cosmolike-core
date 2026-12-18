@@ -46,11 +46,10 @@ static void halo_IA_unsupported(const char* where)
 // defined after its worker C_cl_tomo_core (whose header follows this one).
 //
 // At low multipoles (l < LMAX_NOLIMBER), the Limber approximation breaks
-// down for galaxy clustering because the lens galaxy redshift distributions
-// are narrow and the radial kernels oscillate on scales comparable to the
-// kernel width. This function computes the exact (non-Limber) projection
-// integral using FFTLog, which recasts the double-Bessel integral as a
-// convolution evaluable via FFT.
+// down for galaxy clustering: the lens redshift distributions are narrow
+// and the radial kernels oscillate on scales comparable to the kernel
+// width. FFTLog computes the exact (non-Limber) projection integral by
+// recasting the double-Bessel integral as a convolution evaluable via FFT.
 //
 // The result is combined with the Limber C_l. With N[X] the FFTLog
 // (non-Limber) projection of a contribution X and L[X] its Limber
@@ -58,18 +57,16 @@ static void halo_IA_unsupported(const char* where)
 //
 //   Cl[i][l] = N[lin] + L[halofit] - L[lin].
 //
-// The last two terms correct for the difference between the linear
-// power spectrum used in FFTLog and the nonlinear power spectrum used
-// in the Limber integral; the subtracted L[lin] cancels N[lin] at high
-// l, leaving the nonlinear Limber value. With the nonlinear Kaiser
-// flag on, the FFTLog term also carries the one-loop velocity rows and
-// the subtracted linear term their Limber limit, so the combination
-// becomes N[lin + loop] + L[halofit] - L[lin + loop]
-// (nl_kaiser_limber derives it) while the inherited L[halofit]
-// baseline stays - the specified velocity-spectrum extension, not a
-// full nonlinear redshift-space model. Both Limber terms come from one
-// batched call (C_gg_tomo_limber_nl_lin_nointerp_ells at
-// l = 0..LMAX_NOLIMBER-1).
+// The last two terms replace the linear spectrum of FFTLog by the
+// nonlinear one of Limber: L[lin] cancels N[lin] at high l, leaving the
+// nonlinear Limber value. Both Limber terms come from one batched call
+// (C_gg_tomo_limber_nl_lin_nointerp_ells at l = 0..LMAX_NOLIMBER-1).
+//
+// With the nonlinear Kaiser flag on, the FFTLog term also carries the
+// one-loop velocity rows and the subtracted linear term their Limber
+// limit: N[lin + loop] + L[halofit] - L[lin + loop] (nl_kaiser_limber
+// derives it). The inherited L[halofit] baseline stays - the specified
+// velocity-spectrum extension, not a full nonlinear redshift-space model.
 //
 // The FFTLog term needs separable growth, P(k; z1, z2) = D(z1)*D(z2)*
 // P_lin(k, a_piv)/D(a_piv)^2 anchored per lens bin at
@@ -79,9 +76,8 @@ static void halo_IA_unsupported(const char* where)
 // is carried by the Limber P_delta term.
 //
 // Size of the non-separability: CAMB's P_lin(k, a) has scale-dependent
-// growth (massive neutrinos), and D^2 ratios differ from
-// P_lin(k, a)/P_lin(k, a_piv) by 0.7% to 1.6% at z = 0.3 to 1 for the
-// wavenumbers of l ~ 100.
+// growth (massive neutrinos); at the wavenumbers of l ~ 100 and z = 0.3
+// to 1, D^2 ratios differ from P_lin(k, a)/P_lin(k, a_piv) by 0.7% to 1.6%.
 //
 // Algorithm overview:
 //   1. Build the log-spaced chi grid (chi_min..chi_max, in Mpc)
@@ -102,8 +98,7 @@ static void halo_IA_unsupported(const char* where)
 //      miss the foreground magnification x magnification power that the
 //      linear Limber term keeps, and the pair would not cancel at high l
 //      (C_gs_tomo uses the same range for its lens rows).
-//   3. Phase 1 (cfftlog_ells_p1): forward FFT of the radial functions
-//      (ell-independent, done once)
+//   3. Phase 1 (cfftlog_ells_p1): forward FFT, ell-independent, done once
 //   4. Phase 2 (cfftlog_ells_p2): ell-dependent inverse transform,
 //      called in blocks of BLOCK=16 multipoles with early termination
 //   5. For each block, assemble the integrand:
@@ -111,32 +106,28 @@ static void halo_IA_unsupported(const char* where)
 //      and integrate:
 //        Cl_fftlog = (2/pi) * dlnk * sum_q[ F^2 * (k*c/H0)^3
 //                                           * P_lin(k, a_piv) / D(a_piv)^2 ]
-//      with a_piv the bin's pivot scale factor (1/(1 + zmean), or 1
-//      when the separable anchor is off): the kernels carry D(a), so
-//      the separable linear spectrum is anchored at a_piv and divided
-//      by D(a_piv)^2.
+//      with a_piv = 1/(1 + zmean) per bin (1 with the separable anchor
+//      off); the kernels carry D(a), hence the 1/D(a_piv)^2.
 //      With a nonzero redshift-space counterterm alpha_2, F^2 gains
 //      alpha_2 k^2 (Fy_density + Fy_RSD) Fy_RSD (has_alpha2_galaxies).
 //      With the nonlinear Kaiser flag on, the sum also gains the loop
 //      velocity terms of nl_kaiser_loop, built from the extra D^2 and
 //      D^3 rows of nl_kaiser_rows.
 //   6. Combine: Cl = Cl_fftlog + Cl_limber(P_NL) - Cl_limber(P_lin),
-//      the flag-dependent combination written above (with the flag on,
-//      steps 5 and 6 carry the loop rows and their Limber limit).
+//      the flag-dependent combination written above.
 //   7. Early exit: after each block, check |Cl_nolimber/Cl_limber - 1| < tol
-//      at the block's last multipole. tol tests agreement with the
-//      Limber continuation at that one multipole; it is not a
-//      quadrature error estimate. Once a bin agrees, fill its
-//      remaining multipoles below LMAX_NOLIMBER with the Limber values
-//      (the batch below LMIN_tab, the table C_gg_tomo_limber above).
-//      The Fourier entry C_gg_tomo_ells disables this exit (tol = 0).
+//      at the block's last multipole (agreement with the Limber
+//      continuation there, not a quadrature error estimate). Once a bin
+//      agrees, its remaining multipoles below LMAX_NOLIMBER take the
+//      Limber values (the batch below LMIN_tab, the table
+//      C_gg_tomo_limber above). C_gg_tomo_ells disables this exit (tol = 0).
 //
 // Only auto-correlations (ni = nj) are supported.
 //
-// Cache invalidation:
-// the static work arrays of C_cl_tomo_core (x, fx, y, Fy, vres,
-// CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when any of
-// them is NULL or Ntable.random changes. Kernels and transforms are
+// Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx, y,
+// Fy, vres, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
+// x, y, Fy or fx is NULL, when Ntable.random changes, or when the number
+// of lens bins (nbins) or of radial rows (SIZE1) changes. Kernels and transforms are
 // recomputed at every call (the caller caches the output instead).
 //
 // Parameters:
@@ -148,16 +139,14 @@ static void halo_IA_unsupported(const char* where)
 // Returns:
 //   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // The FFTLog machinery of C_cl_tomo on runs of integer multipoles: run r
 // covers l = runs[2r] .. runs[2r+1] - 1, the runs ascend, and none is longer
 // than the block of 16. The early-exit test runs at the last multipole of
 // each run, per lens bin, and the loop stops once every bin has converged.
 //
-// C_cl_tomo hands it blocks of 16 from 0 to LMAX_NOLIMBER - 1; the
-// Fourier-space C_gg_tomo_ells only the integers next to its band centers,
-// so the Limber terms, the inverse transforms and the y-sums run at those
-// few multipoles instead of all of them.
+// C_cl_tomo hands it blocks of 16 from 0 to LMAX_NOLIMBER - 1; the Fourier
+// C_gg_tomo_ells only the integers next to its band centers, so the Limber
+// terms, inverse transforms and y-sums run at those few multipoles only.
 //
 // Parameters:
 //   Cl    - output [clustering_nbin][>= LMAX_NOLIMBER]: the non-Limber C_l
@@ -194,9 +183,8 @@ static double** C_cl_tomo_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
-  // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is
-  // nbins + i, its D^3 row 2 nbins + i; they need the RSD row, so they
-  // follow its gate (below)
+  // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is nbins + i,
+  // its D^3 row 2 nbins + i; they need the RSD row, so follow its gate (below)
   const int nlk = (1 == use_nonlinear_kaiser_GG &&
                    1 == include_RSD_GG &&
                    0 == include_HOD_GX) ? 1 : 0;
@@ -259,12 +247,11 @@ static double** C_cl_tomo_core(
     cache[1] = (uint64_t) nbins;
     cache[2] = (uint64_t) SIZE1;
   }
-  // chi() returns comoving distance in c/H0 units and real_coverH0 =
-  // coverH0/h0 = 2997.92458/h0 is c/H0 in Mpc, so chi_min/chi_max are
-  // in Mpc (matching the [Mpc^-2] kernels below). The configured
-  // z = 0.002..NL_zmax window defines the log-spaced FFTLog chi grid; it
-  // covers the radial kernels' support from z ~ 0 up to the highest
-  // lens redshifts.
+  // chi() returns comoving distance in c/H0 units, and real_coverH0 =
+  // coverH0/h0 = 2997.92458/h0 is c/H0 in Mpc, so chi_min/chi_max are in
+  // Mpc (matching the [Mpc^-2] kernels below). The z = 0.002..NL_zmax
+  // window defines the log-spaced FFTLog chi grid; it covers the radial
+  // kernels' support from z ~ 0 up to the highest lens redshifts.
   const double real_coverH0 = cosmology.coverH0/cosmology.h0;
   const double chi_min = chi(1./(1.0 + 0.002))*real_coverH0; // Mpc
   const double chi_max =
@@ -304,8 +291,7 @@ static double** C_cl_tomo_core(
   // model (P_delta) and the linear counterpart of the FFTLog term. They
   // share the nodes, the radial weights and the RSD kernel (the a_chi and
   // W_RSD lookups that dominate the cost), which one call computes once
-  // for both. Indexed CLnl[i][l], CLlin[i][l] (entries of other l are not
-  // written).
+  // for both. Indexed CLnl[i][l], CLlin[i][l] (other l are not written).
   int nlx = 0;
   for (int r=0; r<nruns; r++) {
     for (int l=runs[2*r]; l<runs[2*r+1]; l++) {
@@ -339,8 +325,7 @@ static double** C_cl_tomo_core(
   // with (C_gg_tomo_limber_linpsopt_nointerp_ells: include_RSD_GG and no
   // HOD); an RSD row the Limber terms lack would not cancel at high l
   const int rsd = (1 == include_RSD_GG && 0 == include_HOD_GX) ? 1 : 0;
-  // the redshift-space counterterm and each bin's alpha_2
-  // (has_alpha2_galaxies)
+  // the redshift-space counterterm, each bin's alpha_2 (has_alpha2_galaxies)
   const int alpha2 = has_alpha2_galaxies();
   double alpha2_bin[nbins];
   for (int i=0; i<nbins; i++) {
@@ -404,17 +389,16 @@ static double** C_cl_tomo_core(
   for(int j=0; j<SIZE2; j++) {
     N[j][0] = cfg[j].N_pad;
     N[j][1] = nchi;
-    // -------------------------------------------------------------------------
     // Round up to the next FFT-friendly even size whose only prime factors
-    // are 2, 3, 5, or 7.  The extra elements are zero-padded in cfftlog_ells_p1
-    // and do not affect the convolution result; the selection story lives
-    // with next_even_fft_size_radix7 in basics.c. The selected length
-    // must fit the int slot N[j][2], so reject a size beyond INT_MAX
-    // instead of truncating it in the cast. The 2L keeps the request
-    // arithmetic in long: N[j][0] and N[j][1] are int, and an int
-    // product would overflow - undefined behavior - before the
-    // widening assignment and before the INT_MAX guard could run.
-    // -------------------------------------------------------------------------
+    // are 2, 3, 5 or 7. The extra elements are zero-padded in
+    // cfftlog_ells_p1 and do not affect the convolution result; the
+    // selection story lives with next_even_fft_size_radix7 in basics.c.
+    //
+    // The length must fit the int slot N[j][2], so a size beyond INT_MAX
+    // is rejected instead of truncated in the cast. The 2L keeps the
+    // request arithmetic in long: N[j][0] and N[j][1] are int, and an int
+    // product would overflow (undefined behavior) before the widening
+    // assignment and before the INT_MAX guard could run.
     long raw = 2L*N[j][0] + N[j][1];
     long nfft = next_even_fft_size_radix7(raw);
     if (nfft > INT_MAX) {
@@ -509,12 +493,11 @@ static double** C_cl_tomo_core(
     if (1 == nlk) {
       nl_kaiser_templates_block(y[0], ks, ke, nchi, real_coverH0, tmpl);
     }
-    // With SIZE2 = 2 (every |gbmag| below the 1e-12 threshold) p2
-    // never writes the magnification slot, so the static Fy[i][2]
-    // still holds a previous SIZE2 = 3 call's values or
-    // fresh-allocation garbage. The assembly below reads Fy[i][2]
-    // unconditionally, and bmag can be tiny but nonzero, so the slot
-    // is zeroed explicitly.
+    // With SIZE2 = 2 (every |gbmag| below the 1e-12 threshold) p2 never
+    // writes the magnification slot, so the static Fy[i][2] holds a
+    // previous SIZE2 = 3 call's values or fresh-allocation garbage. The
+    // assembly below reads Fy[i][2] unconditionally, and bmag can be tiny
+    // but nonzero, so the slot is zeroed explicitly.
     if (0 != is_bmag_zero) {
       for (int i=0; i<nbins; i++) {
         const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
@@ -536,18 +519,17 @@ static double** C_cl_tomo_core(
           const double ell_prefactor = k * (k + 1.);
           const double ty    = y[i][k][q];
           const double k1cH0 = ty*real_coverH0;
-          // bmag is per-bin only (BMAG_PER_BIN is the one supported
-          // model, and gbmag ignores its z argument there), so the
-          // z = 0 evaluation is exact at every chi node
+          // bmag is per-bin only (BMAG_PER_BIN is the one supported model,
+          // where gbmag ignores z), so z = 0 is exact at every chi node
           const double bmag = gbmag(0.,i);
           const double F = Fy[i][0][k][q] + Fy[i][1][k][q] +
                            bmag*ell_prefactor*Fy[i][2][k][q]/(ty*ty);
           const double plin = p_lin(k1cH0, apiv[i]);
           vres[i][k][q] = F*F*(k1cH0*k1cH0*k1cH0)*plin*invgf2piv[i];
           if (1 == alpha2) {
-            // the counterterm (has_alpha2_galaxies): alpha_2 k^2 times
-            // the linear transfer Delta1 (density + RSD rows) times the
-            // RSD row R, on the same separable spectrum
+            // the counterterm (has_alpha2_galaxies): alpha_2 k^2 Delta1 R,
+            // with the linear transfer Delta1 = density + RSD rows and R the
+            // RSD row, on the same separable spectrum
             const double R = Fy[i][1][k][q];
             const double delta1 = Fy[i][0][k][q] + R;
             const double ct = alpha2_bin[i]*k1cH0*k1cH0*delta1*R;
@@ -647,8 +629,9 @@ static void C_gg_tomo_fkem_pairs_ells(const double* ells, const int nell,
 // like.adopt_limber[LIMBER_GG] = 0): their multipoles like.ell are band
 // centers, not integers. The gg counterpart of C_gs_tomo_ells.
 //
-// The function dispatches first - the low-rank twin, or the FKEM twin
-// with cross pairs, both at the end of the file - and the twins document
+// The function dispatches first - the low-rank twin (in
+// cosmo2D_nonlimber_svd.c), or the FKEM twin with cross pairs (the FKEM
+// WITH CROSS PAIRS section below) - and the twins document
 // only their differences. The protocol all three share: at a band center
 // l the result is the exact Limber value at l plus the non-Limber
 // correction interpolated linearly between the two integers around l,
@@ -656,27 +639,23 @@ static void C_gg_tomo_fkem_pairs_ells(const double* ells, const int nell,
 //   C(l)  = C^limber(l) + (1 - t)*dC(l0) + t*dC(l0 + 1)
 //   dC(n) = C^nonlimber(n) - C^limber(n),   l0 = floor(l),  t = l - l0.
 //
-// Everything is computed at the multipoles it is needed, never
-// tabulated: C^limber at the band centers
-// (C_gg_tomo_limber_nointerp_ells), and C^nonlimber and C^limber at the
-// integers l0, l0 + 1 only, through the non-Limber core (its Limber
-// P_delta values there are exact too).
+// Everything is computed at the multipoles it is needed, never tabulated:
+// C^limber at the band centers (C_gg_tomo_limber_nointerp_ells), and
+// C^nonlimber and C^limber at the integers l0, l0 + 1 only, through the
+// non-Limber core (its Limber P_delta values there are exact too).
 //
 // No early exit: the core runs with tol = 0, so every bin gets its exact
-// dC at every needed integer. The real-space early exit (freeze a bin
-// once |dC/C^limber| < tol and take Limber from there) is a truncation
-// error of that size, and at the band centers it is visible: with
-// tol = 0.01 it moved the roman_kl 3x2pt chi2 by 1.9 and roman_fourier's
-// by 0.10 (delta^T C^-1 delta). With ~2 integers per band center below
-// the cap, computing them all costs little.
+// dC at every needed integer. The real-space early exit (freeze a bin once
+// |dC/C^limber| < tol, then take Limber) is a truncation error of that size,
+// and the band centers see it: with tol = 0.01 it shifted the roman_kl
+// 3x2pt chi2 by 1.9 and roman_fourier's by 0.10 (delta^T C^-1 delta). With
+// ~2 integers per band center below the cap, computing them all costs little.
 //
-// Band centers with l < 1 or l >= cap - 1 keep the Limber value (the
-// cap: limits.LMAX_NOLIMBER here, lowrank_DD_GG_lmax in the low-rank
-// twin).
+// Band centers with l < 1 or l >= cap - 1 keep the Limber value (the cap:
+// limits.LMAX_NOLIMBER here, lowrank_DD_GG_lmax in the low-rank twin).
 //
 // Parameters:
-//   ells  - multipole values, length nell (band centers; need not be
-//           integers)
+//   ells  - multipole values, length nell (band centers; need not be integers)
 //   nell  - number of multipole values
 //   NSIZE - number of gg power spectra (= clustering_nbin)
 //   out   - output [NSIZE][nell], indexed out[nz][i]
@@ -692,13 +671,13 @@ void C_gg_tomo_ells(
   )
 {
   // the low-rank DD path, with its own cap (the twin lives
-  // in the LOW-RANK THIN-BIN section at the end of the file)
+  // in cosmo2D_nonlimber_svd.c)
   if (1 == use_lowrank_DD_GG) {
     C_gg_tomo_lowrank_ells(ells, nell, NSIZE, out);
     return;
   }
   // installed cross pairs: the FKEM twin that also computes the pairs,
-  // in the CROSS-BIN section (a project without pairs never leaves
+  // in the FKEM WITH CROSS PAIRS section below (a project without pairs never leaves
   // this function)
   if (get_gg_cross_npairs() > 0) {
     C_gg_tomo_fkem_pairs_ells(ells, nell, NSIZE, out);
@@ -780,9 +759,8 @@ void C_gg_tomo_ells(
 // P_lin(k, z_piv) anchored per lens bin at z_piv = zmean(bin). The last two
 // terms add in Limber what linear theory misses (nonlinear P_delta, one-loop
 // galaxy bias, TATT terms beyond the linear amplitude C1). The third term
-// uses the same separable spectrum as the first, so at high l the two
-// converge to the same number and cancel, and C_l returns to the Limber
-// C_l^limber(P_delta).
+// uses the same separable spectrum as the first, so the two cancel at
+// high l and C_l returns to the Limber C_l^limber(P_delta).
 //
 // EXACT (FFTLOG) TERM:
 //
@@ -812,11 +790,10 @@ void C_gg_tomo_ells(
 //   sqrt((l-1) l (l+1) (l+2))/(l + 1/2)^2.
 //
 // ALGORITHM:
-//   1. Radial kernels on a log-spaced chi grid (z = 0.002 to
-//      Ntable.NL_zmax, Ntable.NL_Nchi
-//      points). Rows 0..nlens-1 are the lens bins (slots density, RSD,
-//      magnification, as in C_cl_tomo); rows nlens..nlens+nsrc-1 are the
-//      source bins (slot 2 only; slots 0 and 1 stay zero).
+//   1. Radial kernels on a log-spaced chi grid (z = 0.002 to Ntable.NL_zmax,
+//      Ntable.NL_Nchi points). Rows 0..nlens-1 are the lens bins (slots
+//      density, RSD, magnification, as in C_cl_tomo); the source bins are
+//      rows nlens..nlens+nsrc-1 (slot 2 only; slots 0 and 1 stay zero).
 //   2. The two Limber terms at l = 0..LMAX_NOLIMBER-1 with the batched
 //      integrator of the Limber path, one pass for both
 //      (C_gs_tomo_limber_nl_lin_nointerp_ells: P_delta and the separable
@@ -824,8 +801,10 @@ void C_gg_tomo_ells(
 //      w_gammat_tomo uses when like.adopt_limber[LIMBER_GS] = 1.
 //   3. cfftlog_ells_p1: forward FFT of every row (independent of l, done once).
 //   4. Blocks of BLOCK = 16 multipoles: cfftlog_ells_p2 computes the Hankel
-//      transforms of every active row; k^3 P_lin(k) and 1/y^2 are tabulated
-//      once per (l, y) and shared by all pairs (y is the same for every row);
+//      transforms of every active row; k^3 P_lin(k) is tabulated per lens
+//      bin and (l, y), since each lens bin has its own FKEM pivot, and
+//      shared by that bin's pairs; 1/y^2 is tabulated once per (l, y)
+//      (y is the same for every row);
 //      each pair sums F_lens*F_src*k^3*P_lin over the y grid.
 //   5. Early exit: at the last multipole L of each block, a pair with
 //      |C_L / C_L^limber(P_delta) - 1| < tol is frozen. A radial row is
@@ -841,17 +820,13 @@ void C_gg_tomo_ells(
 //
 //   Example (lsst_y1 3x2pt fiducial, 25 pairs, tol = 0.01): the 10 pairs with
 //   the lens bin in front of the source bin freeze at l = 16 or 32; the 5
-//   pairs with lens bin = source bin freeze between l = 32 and l = 128; 8 of
-//   the 10 pairs with the source bin in front never freeze and run to
-//   l = 149.
+//   pairs with lens bin = source bin between l = 32 and l = 128; 8 of the 10
+//   pairs with the source bin in front never freeze and run to l = 149.
 //
 // DIFFERENCES FROM C_cl_tomo (the galaxy clustering counterpart):
 //   - Lens rows are nonzero on the Limber integration range of the lens bin,
-//     z in [1/amax_lens - 1, 1/amin_lens - 1], as in C_cl_tomo. With
-//     bmag != 0 this range reaches down to the lowest source redshift. On
-//     the n(z) support alone the magnification row would miss the
-//     foreground that the Limber terms keep, and the pair would never
-//     cancel.
+//     z in [1/amax_lens - 1, 1/amin_lens - 1], as in C_cl_tomo (its step 2:
+//     with bmag != 0 the magnification row needs the foreground to cancel).
 //   - Convergence is tested per lens-source pair, not per bin.
 //   - SIZE2 = 3 always: the broad source kernel uses slot 2, which has the
 //     wide N_pad guard band. When C_cl_tomo runs in the same evaluation with
@@ -862,12 +837,10 @@ void C_gg_tomo_ells(
 // test_nonlimber.py in des_y6) compare the data vectors with and without
 // this function.
 //
-// Cache invalidation:
-// the chi grid, work arrays and FFT configuration are
+// Cache invalidation: the chi grid, work arrays and FFT configuration are
 // static and rebuilt when Ntable.random, the number of radial rows
 // (nlens + nsrc), or tomo.ggl_Npowerspectra change. Kernels and transforms
-// are recomputed at every call (the caller, w_gammat_tomo, caches its
-// output instead).
+// are recomputed at every call (the caller, w_gammat_tomo, caches output).
 //
 // Parameters:
 //   Cl  - output [ggl_Npowerspectra][>= LMAX_NOLIMBER], indexed Cl[nz][l];
@@ -880,17 +853,14 @@ void C_gg_tomo_ells(
 // Returns:
 //   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // The FFTLog machinery of C_gs_tomo (steps 1-5 of its header) on runs of
 // integer multipoles: run r covers l = runs[2r] .. runs[2r+1] - 1, the runs
 // ascend, and none is longer than the block of 16 the per-block arrays
 // hold. The early-exit test runs at the last multipole of each run, and the
 // loop stops once every pair has converged.
 //
-// C_gs_tomo hands it blocks of 16 from 0 to LMAX_NOLIMBER - 1; the
-// Fourier-space C_gs_tomo_ells only the integers next to its band centers,
-// so the Limber terms, the inverse transforms and the y-sums run at those
-// few multipoles instead of all of them.
+// With C_gs_tomo_ells (only the integers next to its band centers) the
+// Limber terms, inverse transforms and y-sums run at those few multipoles.
 //
 // Parameters:
 //   Cl    - output [ggl_Npowerspectra][>= LMAX_NOLIMBER]: the non-Limber C_l
@@ -962,14 +932,9 @@ static double** C_gs_tomo_core(
     if (lx != NULL) free((void*) lx);
     lx = (double*) malloc1d(LNL);
     // The same three configurations as C_cl_tomo, so the p1/p2 plan
-    // caches are shared with the gg calls. N_pad scales with nchi because
-    // the circular FFT is periodic and the zero-padded guard band absorbs
-    // its wrap-around leakage; what protects the integral is the band's
-    // log-length N_pad*dlnchi. The chi range is fixed, so dlnchi shrinks
-    // like 1/nchi when the accuracy boost raises nchi = Ntable.NL_Nchi,
-    // and a constant N_pad would shrink the band until the long low-ell
-    // kernel tails wrap into the output. These constants reproduce the
-    // guard band of the unboosted grid, nchi = 512.
+    // caches are shared with the gg calls. N_pad scales with nchi so the
+    // guard band keeps the log-length N_pad*dlnchi of the unboosted grid,
+    // nchi = 512 (C_cl_tomo_core explains the wrap-around aliasing).
     cfg[0].nu = 1.;
     cfg[0].c_window_width = 0.25;
     cfg[0].derivative = 0;
@@ -988,9 +953,8 @@ static double** C_gs_tomo_core(
     cache[1] = (uint64_t) SIZE1;
     cache[2] = (uint64_t) NSIZE;
   }
-  // chi in c/H0 units times real_coverH0 = c/H0 in Mpc gives Mpc; the
-  // z = 0.002..NL_zmax window is the same FFTLog chi grid as C_cl_tomo
-  // (the units note lives there).
+  // The FFTLog chi grid of C_cl_tomo (z = 0.002..NL_zmax; chi in c/H0
+  // units times real_coverH0 = c/H0 in Mpc; the units note lives there).
   const double real_coverH0 = cosmology.coverH0/cosmology.h0;
   const double chi_min = chi(1./(1.0 + 0.002))*real_coverH0; // Mpc
   const double chi_max =
@@ -1031,10 +995,10 @@ static double** C_gs_tomo_core(
     }
   }
 
-  // Limber terms at the multipoles of the runs, in one pass: full model
-  // (P_delta) and the linear counterpart of the FFTLog term (P_lin), which
-  // share the nodes, the weights and the RSD kernel. Indexed CLnl[nz][l],
-  // CLlin[nz][l] (entries of other l are not written).
+  // Limber terms at the run multipoles in one pass: full model (P_delta)
+  // and the linear counterpart of the FFTLog term (P_lin), sharing nodes,
+  // weights and RSD kernel. Indexed CLnl[nz][l], CLlin[nz][l] (other l are
+  // not written).
   int nlx = 0;
   for (int r=0; r<nruns; r++) {
     for (int l=runs[2*r]; l<runs[2*r+1]; l++) {
@@ -1112,11 +1076,10 @@ static double** C_gs_tomo_core(
   for(int j=0; j<SIZE2; j++) {
     N[j][0] = cfg[j].N_pad;
     N[j][1] = nchi;
-    // FFT-friendly even size: only prime factors 2, 3, 5, 7, so FFTW
-    // uses its fast small-radix codelets; the extra elements are
-    // zero-padded in cfftlog_ells_p1 and do not affect the result.
-    // Reject a length beyond INT_MAX instead of truncating it in the
-    // int slot N[j][2]; C_cl_tomo_core tells the story
+    // FFT-friendly even size (only prime factors 2, 3, 5, 7: FFTW's fast
+    // small-radix codelets), zero-padded in cfftlog_ells_p1 without
+    // affecting the result; a length beyond INT_MAX is rejected, not
+    // truncated in the int slot N[j][2] (C_cl_tomo_core tells the story)
     long raw = 2L*N[j][0] + N[j][1];
     long nfft = next_even_fft_size_radix7(raw);
     if (nfft > INT_MAX) {
@@ -1129,11 +1092,10 @@ static double** C_gs_tomo_core(
   }
 
   // Per-(row, slot) activity mask: most slots hold identically zero
-  // kernels (see the fx assembly above), and cfftlog would transform
-  // zeros. Lens rows: density always; RSD only when include_RSD_GS;
-  // magnification only when some gbmag != 0 (the kernel is nonzero
-  // either way, but the Cl sum multiplies it by bmag). Source rows:
-  // the combined lensing + IA kernel lives in slot 2 alone.
+  // kernels (see the fx assembly above), which cfftlog would transform.
+  // Lens rows: density always; RSD only when include_RSD_GS; magnification
+  // only when some gbmag != 0 (the kernel is nonzero either way, but the Cl
+  // sum multiplies it by bmag). Source rows: slot 2 (lensing + IA) alone.
   int gs_bmag_zero = 1;
   for (int i=0; i<nlens; i++) {
     if (gbmag(0., i) != 0) {
@@ -1224,9 +1186,8 @@ static double** C_gs_tomo_core(
                      SIZE1,
                      SIZE2);
 
-    // y does not depend on the row, so P_lin is evaluated once per
-    // (lens bin, l, q) and shared by every source pair of that lens bin
-    // (the pivot spectrum differs per lens bin).
+    // y does not depend on the row, so P_lin(k, a_piv) is evaluated once
+    // per (lens bin, l, q) and shared by the source pairs of that lens bin
     #pragma omp parallel for collapse(2) schedule(static)
     for (int k=ks; k<ke; k++) {
       for (int q=0; q<nchi; q++) {
@@ -1324,8 +1285,7 @@ void C_gs_tomo(
   )
 {
   // the k window serves the Fourier scale cuts only; the real-space
-  // projection continues converged pairs from the shared gs table and
-  // never runs under it
+  // projection (converged pairs continue from the gs table) never runs under it
   if (1 == gg_kwin.active) {
     log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
     exit(1);
@@ -1352,10 +1312,9 @@ void C_gs_tomo(
   int LMAX[NSIZE];
   double** CLnl = C_gs_tomo_core(Cl, LMAX, tol, runs, nruns);
 
-  // Limber continuation of converged pairs: the same values the Limber path
-  // of w_gammat_tomo writes (batch below LMIN_tab, table above). The
-  // table is built here, single-threaded, before the parallel region reads
-  // it.
+  // Limber continuation of converged pairs: the values the Limber path of
+  // w_gammat_tomo writes (batch below LMIN_tab, table above). The table is
+  // built here, single-threaded, before the parallel region reads it.
   (void) C_gs_tomo_limber((double) limits.LMIN_tab + 1, ZL(0), ZS(0));
   #pragma omp parallel for schedule(static)
   for (int nz=0; nz<NSIZE; nz++) {
@@ -1375,9 +1334,8 @@ void C_gs_tomo(
 // it (generic_interface.hpp, like.adopt_limber[LIMBER_GS] = 0): their
 // multipoles like.ell are band centers, not integers.
 //
-// At a band center l this function returns the exact Limber value at l plus
-// the non-Limber correction interpolated linearly between the two integers
-// around l:
+// At a band center l: the exact Limber value at l plus the non-Limber
+// correction interpolated linearly between the two integers around l:
 //
 //   C(l)  = C^limber(l) + (1 - t)*dC(l0) + t*dC(l0 + 1)
 //   dC(n) = C^nonlimber(n) - C^limber(n),   l0 = floor(l),  t = l - l0
@@ -1388,9 +1346,8 @@ void C_gs_tomo(
 // C_gs_tomo_core (its Limber P_delta values there are exact too).
 //
 // No early exit: the core runs with tol = 0, so every pair gets its exact
-// dC at every needed integer (see C_gg_tomo_ells's protocol header for
-// why: the real-space early exit is a truncation error that the band
-// centers see).
+// dC at every needed integer (the real-space early exit is a truncation
+// error the band centers see; C_gg_tomo_ells's protocol header).
 //
 // Example: l = 35.4 gives l0 = 35, t = 0.4 and
 //   C(35.4) = C^limber(35.4) + 0.6*dC(35) + 0.4*dC(36).
@@ -1481,7 +1438,8 @@ void C_gs_tomo_ells(
 //
 // Why a twin rather than an extension of C_cl_tomo_core: every project
 // without pairs keeps its exact code path and array sizes, and the
-// thin-bin needs live next to the low-rank engine that shares them.
+// thin-bin pieces stay together (the low-rank engine that shares them
+// is in cosmo2D_nonlimber_svd.c).
 //
 // What differs from C_cl_tomo_core (its header documents the rest):
 //
@@ -1509,8 +1467,7 @@ void C_gs_tomo_ells(
 // ============================================================================
 
 // ---------------------------------------------------------------------------
-// The twin core (the section comment above says what differs from
-// C_cl_tomo_core).
+// The twin core (the section comment above says what differs).
 //
 // Parameters:
 //   Cl    - output [clustering_nbin][>= LMAX_NOLIMBER]: the FKEM C_l of
@@ -1551,11 +1508,9 @@ static double** C_cl_tomo_fkem_pairs_core(
   const int npairs = gg_cross_npairs;
   const int nchi   = Ntable.NL_Nchi;
   const int LNL    = limits.LMAX_NOLIMBER;
-  const int BLOCK  = 16; // multipoles per block: the l extent of the pools
-                         // and the longest run the caller may pass
-  // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is
-  // nbins + i, its D^3 row 2 nbins + i; they need the RSD row, so they
-  // follow its gate
+  const int BLOCK  = 16; // the pools' l extent, the longest run allowed
+  // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is nbins + i,
+  // its D^3 row 2 nbins + i; they need the RSD row, so follow its gate
   const int nlk = (1 == use_nonlinear_kaiser_GG &&
                    1 == include_RSD_GG &&
                    0 == include_HOD_GX) ? 1 : 0;
@@ -1652,8 +1607,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     }
   }
 
-  // the run multipoles, validated first: ascending, inside the cap, none
-  // longer than the pools
+  // the run multipoles, validated: ascending, inside the cap, none > BLOCK
   int nlx = 0;
   for (int r=0; r<nruns; r++) {
     if (runs[2*r] < 0 ||
@@ -1717,8 +1671,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     free(cnx);
   }
 
-  // The radial kernels of C_cl_tomo_core (its header defines the three
-  // slots and the Limber lens range they live on).
+  // The radial kernels of C_cl_tomo_core (its header defines slots and range).
   double zlo[nbins];
   double zhi[nbins];
   for (int i=0; i<nbins; i++) {
@@ -1726,8 +1679,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     zhi[i] = 1./amin_lens(i) - 1.;
   }
   const int rsd = (1 == include_RSD_GG && 0 == include_HOD_GX) ? 1 : 0;
-  // the redshift-space counterterm and each bin's alpha_2
-  // (has_alpha2_galaxies)
+  // the redshift-space counterterm, each bin's alpha_2 (has_alpha2_galaxies)
   const int alpha2 = has_alpha2_galaxies();
   double alpha2_bin[nbins];
   for (int i=0; i<nbins; i++) {
@@ -1785,10 +1737,8 @@ static double** C_cl_tomo_fkem_pairs_core(
     }
   }
 
-  // FFT sizes per slot, as in C_cl_tomo_core: padded length rounded up
-  // to an even size with only the prime factors 2, 3, 5 and 7, with a
-  // length beyond INT_MAX rejected instead of truncated in the int
-  // slot; C_cl_tomo_core tells the story
+  // FFT sizes per slot as in C_cl_tomo_core (even, prime factors 2, 3, 5
+  // and 7 only; a length beyond INT_MAX is rejected, not truncated)
   const int SIZE2 = (is_bmag_zero == 0) ? 3 : 2;
   int Nmax = 0;
   int N[SIZE2][3];
@@ -1811,9 +1761,8 @@ static double** C_cl_tomo_fkem_pairs_core(
                                                            Nmax/2+1);
   double** eta_m = (double**) malloc2d(SIZE2, Nmax/2+1);
 
-  // the FKEM pivots: per bin at its mean redshift (C_cl_tomo_core), per
-  // pair at the midpoint of the two means (the pair Limber batch's
-  // formula; keep the two in step)
+  // the FKEM pivots: per bin at its mean redshift (C_cl_tomo_core), per pair
+  // at the midpoint of the two means (the pair Limber batch's; keep in step)
   double apiv[nbins];
   double invgf2piv[nbins];
   for (int i=0; i<nbins; i++) {
@@ -2054,9 +2003,8 @@ static void C_gg_tomo_fkem_pairs_ells(
   const int npairs = gg_cross_npairs;
   C_gg_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
 
-  // the integers next to every corrected band center, packed into runs of
-  // consecutive multipoles no longer than a block (C_gg_tomo_ells's
-  // packing)
+  // the integers next to every corrected band center, as runs of at most a
+  // block of consecutive multipoles (C_gg_tomo_ells's packing)
   int need[LNL];
   for (int l=0; l<LNL; l++) {
     need[l] = 0;

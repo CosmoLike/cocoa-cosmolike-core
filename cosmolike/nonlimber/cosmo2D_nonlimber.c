@@ -84,11 +84,9 @@ typedef cfftlog_config config;
 //     None of this depends on multipole l, so it is done once.
 //
 //   Phase 2 (cfftlog_ells_p2): ell-dependent inverse transform.
-//     For each multipole l, computes the Gamma-function kernel g_l(z),
-//     multiplies it against the forward-transformed data, and inverse-FFTs
-//     to obtain the projected functions Fy[i][j][k][q]. This is called
-//     repeatedly in blocks of BLOCK ells with early termination when the
-//     non-Limber result converges to the Limber result.
+//     Per multipole, the Gamma-function kernel g_l(z) times the forward
+//     data, inverse-transformed to Fy[i][j][k][q]; called in blocks of
+//     BLOCK ells, with early termination once non-Limber converges to Limber.
 //
 // The split saves ~30-50% of total FFTLog time because the forward FFT
 // (dominated by FFTW + windowing) is O(nbins * SIZE2 * N*logN), while
@@ -103,23 +101,17 @@ typedef cfftlog_config config;
 //                optional; real_coverH0 = c/H0 in Mpc)
 //     (rows are lens bins in C_cl_tomo; C_gs_tomo appends source rows
 //     whose slot 2 carries the lensing + IA kernel instead)
-//   toutfwd[SIZE1*SIZE2][Nmax/2+1]: output forward FFT coefficients
-//     indexed as toutfwd[i*SIZE2+j] for bin i, component j
-//   eta_m[SIZE2][Nmax/2+1]: output Fourier-space frequencies
-//     eta_m[j][q] = 2*pi*q / (dlnx * N[j][2])
+//   toutfwd[i*SIZE2+j]: forward FFT coefficients of bin i, component j
+//   eta_m[j][q] = 2*pi*q / (dlnx * N[j][2]): Fourier-space frequencies
 //
-// The c-window - a C^1 smoothed-step taper in Fourier space,
-// W(t) = t - sin(2 pi t)/(2 pi), the normalized integral of a raised
-// cosine - is applied after the forward FFT to suppress ringing from
-// the finite chi range (the formula and its properties are derived at
-// the taper table below). The width of the tapered band is controlled
-// by cfg[j].c_window_width (typically 0.25).
+// The c-window, a C^1 smoothed-step taper in Fourier space (derived at
+// the taper table below), is applied after the forward FFT to suppress
+// ringing from the finite chi range. The width of the tapered band is
+// cfg[j].c_window_width (typically 0.25).
 //
-// Cache invalidation:
-// the static FFTW forward plans (planf) and the
+// Cache invalidation: the static FFTW forward plans (planf) and the
 // c-window tables (W_table, W_kmax) rebuild only when SIZE2 or any
-// N[j][2] changes (i.e., when Ntable settings change, not on every
-// cosmology evaluation).
+// N[j][2] changes (Ntable settings), not on every cosmology evaluation.
 //
 // Parameters:
 //   x       - chi grid values, length Nx (log-spaced)
@@ -224,11 +216,8 @@ void cfftlog_ells_p1(
     //   W(t) = t - sin(2 pi t)/(2 pi)
     //
     // is the normalized integral of the raised cosine 1 - cos(2 pi t):
-    // W(0) = 0, W(1) = 1, and W'(0) = W'(1) = 0, so the taper joins
-    // both ends with continuous slope (C^1) and adds no ringing of its
-    // own. It is applied below from the Nyquist entry downward over
-    // the top c_window_width fraction of the stored spectrum, running
-    // from W = 1 (interior untouched) to W = 0 at Nyquist.
+    // W(0) = 0, W(1) = 1 and W'(0) = W'(1) = 0, so the taper joins both
+    // ends with continuous slope (C^1) and adds no ringing of its own.
     const double inv_2pi = 1.0 / (2.0 * M_PI);
     for (int j=0; j<SIZE2; j++) {
       const double cww = cfg[j].c_window_width;
@@ -257,12 +246,12 @@ void cfftlog_ells_p1(
         continue;
       }
       fftw_execute_dft_r2c(planf[j], fb[i][j], toutfwd[i*SIZE2+j]);
-      // Apply the c-window taper: entry halfN - k is scaled by W[k],
-      // so the highest |m| modes - the ones carrying the finite-range
-      // ringing - are suppressed down to zero at Nyquist, while the
-      // low-|m| modes, which hold the smooth physical kernel, pass
-      // untouched. The r2c layout stores only m = 0..N/2 of the real
-      // input, so this top-of-spectrum sweep is the whole taper.
+      // The c-window over the top c_window_width fraction of the stored
+      // spectrum: entry halfN - k is scaled by W[k], from W = 1 down to
+      // W = 0 at Nyquist. The highest |m| modes carry the finite-range
+      // ringing and are suppressed; the low-|m| modes, which hold the
+      // smooth physical kernel, pass untouched. The r2c layout stores only
+      // m = 0..N/2 of the real input, so this sweep is the whole taper.
       const int halfN = N[j][2]/2;
       const int kmax = W_kmax[j];
       const double* const W = W_table[j];
@@ -311,16 +300,14 @@ void cfftlog_ells_p1(
 //        case 2: gl = (z-1)(z-2) * exp((z-2)*ln2) * Gamma((k+z-2)/2) / Gamma((5+k-z)/2)
 //      where z = nu + i*eta_m[j][q] is the complex biasing parameter.
 //
-//      Optimization: only the first two ells (ks, ks+1) are computed from
-//      the full Lanczos formula. Subsequent ells use the Gamma recurrence
-//      relation Gamma(a+1) = a*Gamma(a), which gives:
+//      Optimization: only the first two ells (ks, ks+1) use the full
+//      Lanczos formula; later ells use Gamma(a+1) = a*Gamma(a):
 //        gl[k+2] = gl[k] * (k + z - d) / (k + 3 - z + d)
 //      with d = cfg[j].derivative (the case blocks below spell out each).
-//      This reduces O(BLOCK * N/2) Lanczos evaluations to O(2 * N/2)
-//      plus O(BLOCK * N/2) complex multiplies - a major speedup since
-//      each lnGamma costs 8 complex divisions and 2 clog (plus a csin and
-//      a clog on the reflection branch), and each gl two lnGamma and a
-//      cexp.
+//      This turns O(BLOCK * N/2) Lanczos evaluations into O(2 * N/2) plus
+//      O(BLOCK * N/2) complex multiplies - a major speedup: each lnGamma
+//      costs 8 complex divisions and 2 clog (plus a csin and a clog on the
+//      reflection branch), and each gl two lnGamma and a cexp.
 //
 //   3. Inverse FFT: for each (bin i, component j, multipole k):
 //      - Multiply forward FFT coefficients (from p1) by the phase shift
@@ -330,9 +317,8 @@ void cfftlog_ells_p1(
 //      - Extract the unpadded region and normalize:
 //        Fy[i][j][k][q] = outbcw[N_pad + q] * sqrt(pi) / (4*N * y^nu)
 //
-//      Phase rotation optimization: instead of computing
-//      cos/sin per q, uses a rotating phasor (complex multiply per step)
-//      with periodic exact recomputation every 1024 steps to prevent drift.
+//      Phase rotation: a rotating phasor (one complex multiply per q)
+//      replaces cos/sin per q, recomputed exactly every 1024 steps.
 //
 //      SIMD optimization for Fy normalization: the y^(-nu) factor is
 //      rewritten using y = (k+1)/x[Nx-1-q], precomputing x^nu once in
@@ -343,13 +329,12 @@ void cfftlog_ells_p1(
 // buffers with fftw_execute_dft_c2r (new-array interface), avoiding races
 // on shared FFTW arrays.
 //
-// Cache invalidation:
-// the static FFTW inverse plans (planb), the gl
+// Cache invalidation: the static FFTW inverse plans (planb), the gl
 // kernel array, the per-thread outfwd/outbcw buffers and base_j rebuild
 // when NTHREADS, Nmax or SIZE2 change, when any N[j][2] changes, or when
 // the block size ke - ks exceeds the cached one - not on every cosmology
-// evaluation (the base_j values themselves are recomputed every call:
-// x depends on the cosmology through chi_min/chi_max).
+// evaluation. The base_j values are recomputed every call: x depends on
+// the cosmology through chi_min/chi_max.
 //
 // Parameters:
 //   x         - chi grid values, length Nx (log-spaced, as passed to p1)
@@ -488,33 +473,30 @@ void cfftlog_ells_p2(
   // phase exp(-i * eta_m * ln(base_j * y0)) applied to the forward
   // coefficients below, which rotates the circular convolution so the
   // physical (unpadded) window of the output lands at indices
-  // N_pad..N_pad+Nx-1, where Fy is read. Recomputed every call: x
-  // depends on the cosmology through chi_min/chi_max.
+  // N_pad..N_pad+Nx-1, where Fy is read.
   for(int j=0; j<SIZE2; j++) {
     base_j[j] = x0 / exp(2 * N[j][0] * dlnx); // x depends on cosmo (chi_min/max)
   }
 
   // Output wavenumber grid, log-spaced like x but reversed relative to
-  // it: y[i][k][q] = (k+1)/x[Nx-1-q], so q runs from
-  // (k+1)/x_max up to (k+1)/x_min. The FFTLog convolution naturally
-  // produces the transform on this reciprocal grid; (k+1) rescales it
-  // per multipole.
+  // it: y[i][k][q] = (k+1)/x[Nx-1-q], so q runs from (k+1)/x_max up to
+  // (k+1)/x_min. The FFTLog convolution naturally produces the transform
+  // on this reciprocal grid; (k+1) rescales it per multipole.
   //
-  // The grid depends only on (k, q), never on the row i: every row
-  // holds the same numbers. A caller may therefore alias every y[i] to
-  // one shared row table instead of storing SIZE1 identical copies
-  // (C_cl_tomo_lowrank_core does: at its 456 rows and a boosted chi
-  // grid, distinct copies would be tens of GB and every copy a
-  // duplicate write; that caller enters through the engine's lowrank
-  // twin, cfftlog_ells_p2_lowrank, which keeps this guard identical).
-  // The aliasing is detected by pointer identity of the first two
-  // rows, and the shared table is then filled once, through row 0, so
-  // no two threads ever write the same entry. Only two layouts are
-  // supported - every row aliased to row 0's table, or every row
-  // distinct - so the y[1] == y[0] test decides completely; a
-  // partially aliased y would be a caller bug this guard cannot see.
-  // A caller with distinct rows has y[1] != y[0] and takes
-  // n_y_rows = SIZE1: every row is filled independently.
+  // The grid depends only on (k, q), never on the row i, so a caller may
+  // alias every y[i] to one shared row table instead of storing SIZE1
+  // identical copies. C_cl_tomo_lowrank_core does: at its 456 rows and a
+  // boosted chi grid, distinct copies would be tens of GB of duplicate
+  // writes. That caller enters through the lowrank twin,
+  // cfftlog_ells_p2_lowrank, which keeps this guard identical.
+  //
+  // The aliasing is detected by pointer identity of the first two rows,
+  // and the shared table is then filled once, through row 0, so no two
+  // threads ever write the same entry. Only two layouts are supported -
+  // every row aliased to row 0's table, or every row distinct
+  // (n_y_rows = SIZE1, each row filled independently) - so the
+  // y[1] == y[0] test decides completely; a partially aliased y would be
+  // a caller bug this guard cannot see.
   const int n_y_rows = (SIZE1 > 1 && y[1] == y[0]) ? 1 : SIZE1;
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<n_y_rows; i++) {
@@ -565,9 +547,8 @@ void cfftlog_ells_p2(
               // Re(a) >= 1/2: direct Lanczos,
               //   lnGamma(a) = ln sqrt(2 pi) + (a-1/2)*ln(t) - t
               //                + ln(series), t = (a-1) + 7.5
-              // (the coefficient set is documented at pfac above; the
-              // same two branches repeat for every part1/part2 pair in
-              // the cases below).
+              // (coefficients at pfac; every part1/part2 pair in the
+              // cases below repeats these two branches).
               else {
                 double complex tmp = pfac[0];
                 for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
@@ -648,9 +629,8 @@ void cfftlog_ells_p2(
             gl[j][k-ks][q] = -(z-1)*cexp((z-1)*ln2 + part1 - part2);
           }
         }
-        // the case-0 kernel with z -> z-1, so the same
-        // Gamma(a+1) = a*Gamma(a) step gives
-        // gl[k]/gl[k-2] = (k-3+z)/(k+2-z)
+        // the case-0 kernel with z -> z-1, so Gamma(a+1) = a*Gamma(a)
+        // gives gl[k]/gl[k-2] = (k-3+z)/(k+2-z)
         #pragma omp parallel for schedule(static)
         for (int q = 0; q < N[j][2]/2+1; q++) {
           for (int k = ks + 2; k < ke; k++) {
@@ -704,9 +684,8 @@ void cfftlog_ells_p2(
             gl[j][k-ks][q] = (z-1)*(z-2)*cexp((z-2)*ln2+part1-part2);
           }
         }
-        // the case-0 kernel with z -> z-2, so the same
-        // Gamma(a+1) = a*Gamma(a) step gives
-        // gl[k]/gl[k-2] = (k-4+z)/(k+3-z)
+        // the case-0 kernel with z -> z-2, so Gamma(a+1) = a*Gamma(a)
+        // gives gl[k]/gl[k-2] = (k-4+z)/(k+3-z)
         #pragma omp parallel for schedule(static)
         for (int q = 0; q < N[j][2]/2+1; q++) {
           for (int k = ks + 2; k < ke; k++) {
@@ -796,7 +775,6 @@ void cfftlog_ells_p2(
         // 1/N[j][2] normalizes FFTW's unnormalized c2r, and y^-nu
         // undoes the x^nu bias applied in p1. The output is read at
         // offset N[j][0], past the front guard band (see base_j).
-        // Using the fact that y[i][k][q] = (k + 1.) / x[Nx -1 -q];
         const double prefactor =
                     sqrtpi / (4.0 * N[j][2] * pow((double)(k + 1), cfg[j].nu));
 
@@ -869,11 +847,11 @@ void set_nonlinear_kaiser_GG(const int flag)
 // of init_nonlimber_tolerance (Ntable.NL_tol_gg for w_gg_tomo,
 // Ntable.NL_tol_gs for w_gammat_tomo), divided by 1 + 2 (AB - 1) when the
 // global accuracy boost AB = Ntable.accuracy_boost of init_accuracy_boost
-// exceeds 1: AB = 2 gives a third, AB = 3 a fifth. A higher boost then
-// also shrinks the switching step the early exit leaves in the model. At
-// AB <= 1 the setting is used unchanged, and a setting of 0 (no early
-// exit) stays 0 at every boost. Both callers key their caches on the
-// value returned here; init_accuracy_boost also bumps Ntable.random.
+// exceeds 1: AB = 2 gives a third, AB = 3 a fifth, so a higher boost also
+// shrinks the switching step the early exit leaves in the model. At
+// AB <= 1 the setting is used as is; a setting of 0 (no early exit) stays
+// 0 at every boost. Both callers key their caches on the value returned
+// here; init_accuracy_boost also bumps Ntable.random.
 // ---------------------------------------------------------------------------
 static double nonlimber_tolerance_boosted(const double tolerance)
 {
@@ -894,8 +872,8 @@ double nonlimber_tolerance_gs(void)
 }
 
 // The four FPTkaiser templates at the FFTLog wavenumbers of one block
-// of multipoles. Axes of the output, with ell the multipole (the loop
-// index k below) and q the node of the reciprocal (wavenumber) grid:
+// of multipoles, with ell the multipole (the loop index k below) and q
+// the node of the reciprocal (wavenumber) grid:
 //
 //   tmpl[m][ell - ks][q],  m one of {P22_dt, P22_tt, A_d, A_t},
 //
@@ -903,9 +881,8 @@ double nonlimber_tolerance_gs(void)
 // times real_coverH0 = c/H0 in Mpc becomes the dimensionless internal
 // wavenumber of the table's ln k axis. The templates keep the table's
 // power-spectrum units, (c/H0)^3 at a = 1, and are zero outside its k
-// range. The wavenumber grid does not depend on the bin, so one block
-// serves all. get_FPT_kaiser must have run (serially) for this
-// cosmology.
+// range. The grid does not depend on the bin, so one block serves all.
+// get_FPT_kaiser must have run (serially) for this cosmology.
 void nl_kaiser_templates_block(
     double* const* const yk,    // wavenumbers [k][q] in 1/Mpc
     const int ks,               // first multipole of the block
@@ -937,28 +914,23 @@ void nl_kaiser_templates_block(
 // cross pairs).
 //
 // The mathematics, the per-(row, slot, multipole) arithmetic and
-// therefore the outputs are identical to the shared engine's.
-//
-// What changes is the parallel layout. With narrow bins the radial rows
-// (nbins in the FKEM twin, nbins*(1+nrank) in the low-rank engine) can
-// reach the hundreds, and there the serial per-row loop with one small
-// parallel region each wastes threads; it becomes one flattened
-// worklist region per block (the scheduling banner in the body). With
+// therefore the outputs are identical to the shared engine's. Only the
+// parallel layout differs: the per-row parallel regions become one
+// flattened worklist region per block (the scheduling banner below).
+// With narrow bins the radial rows (nbins in the FKEM twin,
+// nbins*(1+nrank) in the low-rank engine) can reach the hundreds; with
 // the handful of wide bins of a photometric survey the layout matters
 // little either way.
 //
-// The shared engine stays untouched, so every other project keeps its
+// The separate copy keeps every other project on the shared engine's
 // exact code path. Keep the two bodies in sync when the transform
 // mathematics changes.
 //
-// Everything else - the wavenumber grid, the Bessel kernel and its
-// Gamma recurrence, the inverse FFT and its normalization, the
-// thread safety, the cache invalidation and the full parameter
-// list - is documented at cfftlog_ells_p2, which this copy matches
-// argument for argument. The shared aliased-y fill (the y-grid
-// comment below) is in both bodies; the one difference documented
-// here is the per-row parallel regions becoming one flattened
-// worklist region per block (the scheduling banner below).
+// Everything else - the wavenumber grid and its aliased-y fill, the
+// Bessel kernel and its Gamma recurrence, the inverse FFT and its
+// normalization, the thread safety, the cache invalidation and the full
+// parameter list - is documented at cfftlog_ells_p2, which this copy
+// matches argument for argument.
 // ---------------------------------------------------------------------------
 void cfftlog_ells_p2_lowrank(
     double* const x,                        // chi grid, length Nx, from p1
@@ -1062,33 +1034,21 @@ void cfftlog_ells_p2_lowrank(
     base_j[j] = x0 / exp(2 * N[j][0] * dlnx); // x depends on cosmo (chi_min/max)
   }
 
-  // Output wavenumber grid, log-spaced like x but reversed relative
-  // to it: y[i][k][q] = (k+1)/x[Nx-1-q], so q runs from (k+1)/x_max
-  // up to (k+1)/x_min.
+  // Output wavenumber grid y[i][k][q] = (k+1)/x[Nx-1-q], as in
+  // cfftlog_ells_p2 (the reciprocal grid; (k+1) rescales it per multipole).
   //
-  // The FFTLog convolution naturally produces the transform on this
-  // reciprocal grid; (k+1) rescales it per multipole.
-  //
-  // The grid depends only on (k, q), never on the row i: every row
-  // holds the same numbers. A caller may therefore alias every y[i]
-  // to one shared row table instead of storing SIZE1 identical
-  // copies.
-  //
-  // Both thin-bin gg cores do exactly that: with many rows the distinct
-  // copies would multiply one table by the row count, and every copy
-  // would be a duplicate write.
+  // The grid does not depend on the row i, and both thin-bin gg cores
+  // alias every y[i] to one shared row table: with many rows, distinct
+  // copies would multiply one table by the row count, each copy a
+  // duplicate write.
   //
   // The aliasing is detected by pointer identity of the first two
   // rows, and the shared table is then filled once, through row 0, so
-  // no two threads ever write the same entry.
-  //
-  // Only two layouts are supported - every row aliased to row 0's
-  // table, or every row distinct - so the y[1] == y[0] test decides
-  // completely. A partially aliased y would be a caller bug this
-  // guard cannot see.
-  //
-  // A caller with distinct rows has y[1] != y[0], takes
-  // n_y_rows = SIZE1, and this loop is unchanged.
+  // no two threads ever write the same entry. Only two layouts are
+  // supported - every row aliased to row 0's table, or every row
+  // distinct (n_y_rows = SIZE1) - so the y[1] == y[0] test decides
+  // completely; a partially aliased y would be a caller bug this guard
+  // cannot see.
   const int n_y_rows = (SIZE1 > 1 && y[1] == y[0]) ? 1 : SIZE1;
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<n_y_rows; i++) {
@@ -1290,9 +1250,7 @@ void cfftlog_ells_p2_lowrank(
   // thousands of tiny regions per evaluation, whose static chunks mix
   // inverse FFTs of two different lengths with skipped slots.
   // Profiles of that layout show threads parked at each region's
-  // barrier, waiting behind its slowest chunk. (With the handful of
-  // wide bins of a photometric survey the row count is small and this
-  // rescheduling buys little - it exists for the thin-bin regime.)
+  // barrier, waiting behind its slowest chunk.
   //
   // Here every (row, slot) pair that has transforms to run becomes
   // one work item first, and one parallel region per block executes
@@ -1345,9 +1303,6 @@ void cfftlog_ells_p2_lowrank(
   // w's forward coefficients by the base phase, apply the Bessel
   // kernel gl, inverse-FFT through this thread's own buffers, and
   // normalize the unpadded window into Fy[i][j][k].
-  //
-  // Every pair writes only that row, so the dynamic schedule changes
-  // which thread computes a pair, never its value.
   //
   // Chunk size 1: one inverse FFT dwarfs the scheduling overhead, and
   // the pairs cost unevenly (the slots mix two FFT lengths), which is
@@ -1421,8 +1376,7 @@ void cfftlog_ells_p2_lowrank(
 // double the dominant cost. So the Fourier auto fill (the low-rank
 // C_gg_tomo_lowrank_ells or the FKEM C_gg_tomo_fkem_pairs_ells,
 // whichever path is active; the data-vector assembly calls it first)
-// leaves the band-center corrections here, and C_gg_cross_tomo_ells
-// consumes them.
+// leaves the band-center corrections here for C_gg_cross_tomo_ells.
 //
 // The supported sequence is a caller obligation: the auto entry
 // first, then the pair entry, in the same evaluation, with identical
@@ -1445,9 +1399,6 @@ static int ggx_stash_fresh = 0;     // 1 = filled and not yet consumed
 //
 // Clx = NULL stores zeros: no band center fell below the cap, so every
 // pair stays Limber.
-//
-// Both engines with pairs call it: the low-rank C_gg_tomo_lowrank_ells
-// and the FKEM twin C_gg_tomo_fkem_pairs_ells.
 void ggx_stash_store(
     const double* ells,           // band centers (length nell)
     const int nell,               // number of band centers
@@ -1520,21 +1471,17 @@ void C_gg_cross_tomo_ells(
     exit(1);
   }
   // the Limber value of every pair at every band center: the base the
-  // non-Limber correction (when the low-rank path is on) sits on
+  // non-Limber correction (FKEM or low-rank, below) sits on
   C_gg_cross_tomo_limber_nointerp_ells(ells, nell, out);
 
   // The correction exists whenever the autos ran a non-Limber core this
   // evaluation (FKEM or low-rank); with Limber autos the Limber base
   // alone is the consistent prediction.
   if (0 == like.adopt_limber[LIMBER_GG]) {
-    // The corrections were computed in the same core run as the auto
-    // spectra and stashed by the Fourier auto entry (the low-rank or the
-    // FKEM twin; the contract at ggx_stash). A missing or out-of-date
-    // stash is a call order this path does not support - stopped, never
-    // papered over with a silent recomputation. The keys compare the
-    // recorded nonces, sizes and flags, not the band-center values:
-    // passing the same ells as the auto call is the caller's
-    // obligation (ggx_stash).
+    // The Fourier auto entry stashed these corrections in the same core
+    // run (the contract at ggx_stash). A missing or out-of-date stash is
+    // a call order this path does not support - stopped, never papered
+    // over with a silent recomputation.
     if (0 == ggx_stash_fresh ||
         fdiff2(ggx_stash_key[0], cosmology.random) ||
         fdiff2(ggx_stash_key[1], Ntable.random) ||

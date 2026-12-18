@@ -196,14 +196,6 @@ void set_include_halo_IA(const int flag)
 }
 
 
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-
-
-
 // The Limber limit of the nonlinear Kaiser loop parts at one node: equal
 // times, so every growth ordering of get_FPT_kaiser's spectra is D^4,
 //
@@ -6205,13 +6197,6 @@ void C_gg_tomo_limber_fill(
 
 
 
-// ---------------------------------------------------------------------------
-// The thin-bin machinery lives in its own sections at the end of this
-// file (search for LOW-RANK THIN-BIN and CROSS-BIN), so the long-standing
-// ordering of cosmo2D_nonlimber_fkem.c stays familiar. C_gg_tomo_ells below dispatches
-// into two of its twins - the low-rank engine, and FKEM with cross
-// pairs - hence these forward declarations.
-// ---------------------------------------------------------------------------
 
 
 
