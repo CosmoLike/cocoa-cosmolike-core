@@ -30,7 +30,7 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 
 // Count shells (counts_shell_cluster_cov). Dict of arma::Mat [ncount,nnode]
-// in L^-1: shell_density S_i = area_sr f_K^2 n_i = dN_i/dchi and
+// in L^-1: shell_density = area_sr f_K^2 n_i = dN_i/dchi and
 // shell_response Phi_i = area_sr f_K^2 dn_i/d(delta_b).
 pybind11::dict covariance_counts_shell_cpp(
     const arma::Col<double>& distance, // [nnode], f_K in L

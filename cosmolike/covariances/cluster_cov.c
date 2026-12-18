@@ -72,10 +72,10 @@ typedef simde__m128d v2d;
 //
 // The two returned shell quantities are
 //
-//   S_i(chi)   = dN_i/dchi = Omega_s f_K^2 n_i,
+//   dN_i/dchi = Omega_s f_K^2 n_i,
 //   Phi_i(chi) = Omega_s f_K^2 B_i.
 //
-// Mean counts follow from integral dchi S_i. Their super-sample
+// Mean counts follow from integral dchi (dN_i/dchi). Their super-sample
 // covariance (SSC), the covariance caused by density modes longer than
 // the survey, is integral dchi sigma_b^2 Phi_i Phi_j in the long-mode
 // Limber model. That model replaces the background correlation between
@@ -84,9 +84,9 @@ typedef simde__m128d v2d;
 //   <delta_b(chi) delta_b(chi')> = delta_D(chi-chi') sigma_b^2(chi).
 //
 // The Dirac delta has units 1/length, so sigma_b^2 has units of length;
-// it is not the dimensionless variance of a finite shell. Both S and Phi
-// have units 1/length, so this covariance has the units of a squared
-// count, as required.
+// it is not the dimensionless variance of a finite shell. Both
+// dN_i/dchi and Phi_i have units 1/length, so this covariance has
+// the units of a squared count, as required.
 //
 // Counts are absolute numbers, not density contrasts divided by an
 // observed catalog mean. Phi_i therefore contains no observed-mean
@@ -145,7 +145,7 @@ typedef simde__m128d v2d;
 //   density_response - [ncount][nnode] B_i(chi_j) in L^-3, either sign
 //
 // Outputs (every entry is written):
-//   shell            - [ncount][nnode] S_i(chi_j) = dN_i/dchi, in L^-1
+//   shell            - [ncount][nnode] dN_i/dchi at chi_j, in L^-1
 //   response         - [ncount][nnode] Phi_i(chi_j), in L^-1 per unit
 //                      delta_b
 //
@@ -255,7 +255,7 @@ void counts_shell_cluster_cov(
         const v2d vchange = simde_mm_loadu_pd(change+node);
 
         // mul_pd: dV/dchi times n_i in each lane, the shell's expected
-        // count per unit distance S_i = dN_i/dchi.
+        // count per unit distance dN_i/dchi.
         const v2d vcount = simde_mm_mul_pd(vvolume, vnumber);
 
         // mul_pd: dV/dchi times B_i in each lane, the shell's count

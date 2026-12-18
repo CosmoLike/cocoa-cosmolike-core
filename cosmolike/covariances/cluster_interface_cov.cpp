@@ -68,7 +68,7 @@ using cluster_cov_array = py::array_t<double, py::array::c_style>;
 // A shell of thickness dchi at transverse comoving distance f_K subtends
 // the volume area_sr f_K^2 dchi, so
 //
-//   shell_density  S_i(chi)   = area_sr f_K^2 n_i         (dN_i/dchi),
+//   shell_density  dN_i/dchi = area_sr f_K^2 n_i,
 //   shell_response Phi_i(chi) = area_sr f_K^2 dn_i/d(delta_b).
 //
 // Arrays: distance[nnode] f_K in one length unit L; density and

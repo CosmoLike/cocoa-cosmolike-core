@@ -15,7 +15,8 @@ Arguments:
     nquad, nwindow: Gauss-Legendre nodes per panel and uniform-a
         efficiency samples, as for those Limber spectra.
     include_rsd: add the linear redshift-space (Kaiser) term to every
-        lens and cluster field.
+        lens and cluster field. When enabled, every galaxy lens bin
+        must have alpha_2 = 0 because this correction omits that term.
     nonlimber_lmax: last corrected multipole (>= 2).
     nonlimber_nchi, nonlimber_chi_min: FFTLog samples (2^n+1 >= 65,
         default 4097) and near distance in c/H0 (default 1e-6), the

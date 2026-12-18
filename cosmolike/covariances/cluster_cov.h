@@ -11,7 +11,7 @@ extern "C" {
 // For observed bin i and radial node j, with shell volume per unit
 // distance Omega_s f_K^2 (area_sr times distance[j] squared):
 //
-//   shell[i][j]    = S_i   = dN_i/dchi = Omega_s f_K^2 n_i,
+//   shell[i][j]    = dN_i/dchi = Omega_s f_K^2 n_i,
 //   response[i][j] = Phi_i = Omega_s f_K^2 B_i,
 //
 // where n_i = density[i][j] and B_i = density_response[i][j] =

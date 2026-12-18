@@ -64,16 +64,17 @@ namespace cosmolike_interface {
 // B_i = dn_i/d(delta_b), a shell of thickness dchi holds the volume
 // area_sr f_K^2 dchi, so counts_shell_cluster_cov returns
 //
-//   S_i(chi)   = dN_i/dchi = area_sr f_K^2 n_i,
+//   dN_i/dchi = area_sr f_K^2 n_i,
 //   Phi_i(chi) = area_sr f_K^2 B_i,
 //
-// both in L^-1. integral dchi S_i gives the mean counts, and
-// integral dchi sigma_b^2 Phi_i Phi_j their super-sample covariance
-// (SSC), with sigma_b^2 the variance of delta_b in each shell.
+// both in L^-1. Integrating dN_i/dchi gives the mean count. Its
+// super-sample covariance with bin j is integral dchi sigma_b^2 Phi_i Phi_j.
+// In the Limber approximation sigma_b^2 multiplies a radial Dirac delta,
+// so it has units of length (see counts_shell_cluster_cov).
 //
 // Inputs: distance arma::Col [nnode] (f_K in L); density and derivative
 // arma::Mat [ncount,nnode] in L^-3. Returns a dict of arma::Mat
-// [ncount,nnode]: shell_density (S_i) and shell_response (Phi_i).
+// [ncount,nnode]: shell_density (dN_i/dchi) and shell_response (Phi_i).
 // ---------------------------------------------------------------------------
 py::dict covariance_counts_shell_cpp(
     const arma::Col<double>& distance, // [nnode], f_K in L
@@ -130,7 +131,8 @@ py::dict covariance_counts_shell_cpp(
 
   // Abundance and its response share the same catalog and radial axes.
   // C consumes contiguous shell rows; the notebook retains matrix axes.
-  // Planes 0 and 1 hold n_i and B_i; planes 2 and 3 receive S_i and Phi_i.
+  // Planes 0 and 1 hold n_i and B_i; planes 2 and 3 receive
+  // dN_i/dchi and Phi_i.
   for (arma::uword bin=0; bin<ncount; bin++) {
     for (arma::uword node=0; node<nnode; node++) {
       work[0][bin][node] = density(bin, node);
