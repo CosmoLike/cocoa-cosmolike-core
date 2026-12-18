@@ -1,6 +1,5 @@
 #include "accuracy_pk.hpp"
-#include "prepare_pk.h"
-#include "pt_rept.h"
+#include "rept.h"
 #include "cosmolike/structs.h"
 #include <algorithm>
 #include <cmath>

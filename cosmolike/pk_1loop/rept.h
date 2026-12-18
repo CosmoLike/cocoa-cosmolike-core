@@ -1,5 +1,5 @@
-#ifndef COSMOLIKE_MULTIPOLES_PK_H
-#define COSMOLIKE_MULTIPOLES_PK_H
+#ifndef COSMOLIKE_REPT_H
+#define COSMOLIKE_REPT_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -10,6 +10,61 @@ enum {
   REPT_POWER_COLUMNS = 19,
   REPT_MULTIPOLES = 3
 };
+
+// Power and smooth share n >= 4 log-spaced k in [1e-7, 100] h/Mpc. The
+// DESI fiducial acoustic extrema stay fixed as the evaluation grid refines.
+void peakaverage_rept(int n,
+                      const double* k,
+                      const double* power,
+                      double h,
+                      double omega_cb,
+                      double omega_b,
+                      double ns,
+                      double rdrag_mpc,
+                      double* smooth);
+
+// Use n >= 3 increasing positive k with positive endpoint power and
+// nout >= 1 positive targets kout, all wavenumbers in h/Mpc.
+// P versus ln(k) with natural cubic end conditions and power-law tails.
+void continue_rept_power(int n,
+                         const double* k,
+                         const double* p,
+                         int nout,
+                         const double* kout,
+                         double* out);
+
+// Release top-hat rms at R = 8 Mpc/h. Input samples are logarithmically
+// spaced between 1e-7 and 100 h/Mpc. Calls and reset are serial.
+double sigma8_rept(int n, const double* power);
+void reset_rept_sigma8(void);
+
+// Compute the full and smooth one-loop EPT moments at one anchor redshift.
+// The spectra are in (Mpc/h)^3. The caller supplies the smooth spectrum and
+// the exterior linear interpolation used to subtract the four tree terms.
+// Rows in each output are contiguous on the requested k grid, in the order
+// density(7), velocity(7), s0(5), s2(5), g1(2), g3(2), kappa(3).
+//
+// The likelihood serializes compute and reset. FFT geometry and aligned
+// scratch persist between calls. All physics rows are refilled on every call.
+void pt_rept_moments(
+    int n,                         // number of uniformly spaced ln(k) samples
+    double kmin,                   // first input k [h/Mpc]
+    double kmax,                   // last input k [h/Mpc]
+    const double* p_full,          // nonnegative full input power [n]
+    const double* p_smooth,        // nonnegative smooth input power [n]
+    int nk,                        // number of requested moment-table nodes
+    const double* kout,            // increasing output k [nk], in h/Mpc
+    const double* plin_full_out,   // full linear power evaluated at kout
+    const double* plin_smooth_out, // smooth linear power evaluated at kout
+    double cutoff,                 // exp[-(k/cutoff)^2] regulator scale [h/Mpc]
+    double rbao,                   // BAO separation at the anchor [Mpc/h]
+    double* out_full,              // full loop-only moments [31][nk]
+    double* out_smooth,            // smooth loop-only moments [31][nk]
+    double* sigma2_bao             // X(rbao) + Y(rbao)/3 [(Mpc/h)^2]
+);
+
+// Release FFTW plans, aligned scratch and the saved FFT geometry.
+void reset_pt_rept(void);
 
 // Not-a-knot cubic on n >= 4 strictly increasing x nodes. The nout >= 1
 // targets xout must be sorted since the cell search moves only forward.

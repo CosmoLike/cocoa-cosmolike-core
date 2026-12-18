@@ -1,9 +1,7 @@
 #include "cosmolike/generic_interface.hpp"
 #include "accuracy_pk.hpp"
 #include "rept_interface.hpp"
-#include "multipoles_pk.h"
-#include "prepare_pk.h"
-#include "pt_rept.h"
+#include "rept.h"
 #include <cmath>
 #include <stdexcept>
 #include <limits>

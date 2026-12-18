@@ -1,6 +1,6 @@
 #include "cosmolike/generic_interface.hpp"
 #include "likelihood_interface.hpp"
-#include "cosmolike/pk_1loop/multipoles_pk.h"
+#include "cosmolike/pk_1loop/rept.h"
 #include <cmath>
 #include <stdexcept>
 #include <utility>
