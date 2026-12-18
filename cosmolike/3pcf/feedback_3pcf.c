@@ -557,6 +557,36 @@ double feedback_power_3pcf(
 }
 
 
+// Both table readers use the same sorted triangle. Follow the rounding
+// allowance of triangle_physics for a side constructed from an angle.
+static void sorted_triangle_3pcf(
+  const double* sides, // three input wave numbers [h/Mpc]
+  double* small,       // shortest side
+  double* middle,      // median side
+  double* large        // longest side
+)
+{
+  if (!sides) {
+    log_fatal("3pcf triangle query: missing sides");
+    exit(1);
+  }
+  for (int leg=0; leg<3; leg++) {
+    if (!isfinite(sides[leg]) || sides[leg] <= 0.0) {
+      log_fatal("3pcf triangle query: sides must be positive and finite");
+      exit(1);
+    }
+  }
+  *small = fmin(sides[0], fmin(sides[1], sides[2]));
+  *large = fmax(sides[0], fmax(sides[1], sides[2]));
+  *middle = fmax(fmin(sides[0], sides[1]),
+    fmin(fmax(sides[0], sides[1]), sides[2]));
+  const double sum = sides[0] + sides[1] + sides[2];
+  if (!isfinite(sum) || 2.0*(*large) > sum*(1.0 + 32.0*DBL_EPSILON)) {
+    log_fatal("3pcf triangle query: sides violate the triangle inequality");
+    exit(1);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Bispectrum feedback ratio for one triangle of wavenumbers.
 //
@@ -588,13 +618,8 @@ double feedback_bispectrum_3pcf(
     return 1.0;
   }
 
-  const double small = fmin(sides[0], fmin(sides[1], sides[2]));
-  const double large = fmax(sides[0], fmax(sides[1], sides[2]));
-
-  // The middle side comes from comparisons alone, so it is one of the
-  // three stored values exactly, as in physics_grid_3pcf.c.
-  const double middle = fmax(fmin(sides[0], sides[1]),
-    fmin(fmax(sides[0], sides[1]), sides[2]));
+  double small, middle, large;
+  sorted_triangle_3pcf(sides, &small, &middle, &large);
 
   // Purpose of this clip: a valid physical triangle that is nearly
   // degenerate can round to a v a few machine epsilons above 1. The
@@ -780,9 +805,8 @@ void baseline_destroy_3pcf(
 //   baseline - the prepared table; a supplied B has no amplitude, so
 //              unlike the response reads a NULL is always refused
 //   sides    - the three triangle wavenumbers in h/Mpc [3], any order.
-//              The caller has already validated the triangle itself;
-//              this read checks only its table coordinates, through
-//              the domain policy of read_log_table
+//              This read validates the triangle and table coordinates
+//              through the domain policy of read_log_table
 //   z        - redshift inside the declared domain
 // Returns: the interpolated matter bispectrum B in (Mpc/h)^6, finite
 // and strictly positive, or the program stops.
@@ -796,12 +820,8 @@ double baseline_bispectrum_3pcf(
   if (!(NULL != baseline)) { log_fatal(
     "baseline_3pcf: missing prepared B table"); exit(1); }
 
-  // Sort the sides by comparisons alone, as in feedback_bispectrum_3pcf
-  // above, so the middle side is exactly one of the stored values.
-  const double small = fmin(sides[0], fmin(sides[1], sides[2]));
-  const double large = fmax(sides[0], fmax(sides[1], sides[2]));
-  const double middle = fmax(fmin(sides[0], sides[1]),
-    fmin(fmax(sides[0], sides[1]), sides[2]));
+  double small, middle, large;
+  sorted_triangle_3pcf(sides, &small, &middle, &large);
 
   // The fmin clips the roundoff of a nearly degenerate triangle, which
   // can push v a few machine epsilons above its mathematical upper
