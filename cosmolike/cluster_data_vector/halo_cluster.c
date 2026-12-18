@@ -269,6 +269,10 @@ static inline double richness_bin_probability(
 // richness bin a valid interval.
 static void mor_check(void)
 {
+  if (cluster.richness_nbin < 1 || cluster.richness_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("invalid number of richness bins = %d", cluster.richness_nbin);
+    exit(1);
+  }
   if (cluster.mor_model != CLUSTER_MOR_LOGNORMAL) {
     log_fatal("cluster.mor_model = %d not supported", cluster.mor_model);
     exit(1);
@@ -280,8 +284,9 @@ static void mor_check(void)
       exit(1);
     }
   }
-  if (!(cluster.mor[2] > 0.0)) {
-    log_fatal("MOR scatter sigma_int = cluster.mor[2] = %g must be > 0",
+  const double variance = cluster.mor[2]*cluster.mor[2];
+  if (!(cluster.mor[2] > 0.0) || !(variance > 0.0) || !isfinite(variance)) {
+    log_fatal("MOR scatter %g needs a finite positive variance",
               cluster.mor[2]);
     exit(1);
   }

@@ -254,11 +254,13 @@ static inline double fine_z_read(
   )
 {
   const double r = (z - phi_.zmin[ni])*phi_.inv_dz[ni];
-
-  int k = (int) r;
-  if (k > phi_.n[ni] - 2) {
-    k = phi_.n[ni] - 2;
+  // The exact support edge is the last stored value. Rounding the index
+  // past that node could extrapolate a zero selection to a negative one.
+  const int last = phi_.n[ni] - 1;
+  if (z == phi_.zmax[ni] || r >= last) {
+    return table[last];
   }
+  int k = (int) r;
   if (k < 0) {
     k = 0;
   }

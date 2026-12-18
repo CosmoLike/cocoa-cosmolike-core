@@ -931,12 +931,19 @@ void set_nuisance_cluster_mor(vector MOR)
       exit(1);
     }
   }
-  if (!(MOR(2) > 0.0)) [[unlikely]] {
-    critical("{}: sigma_int = {} must be positive", fname, MOR(2));
+  const double variance = MOR(2)*MOR(2);
+  if (!(MOR(2) > 0.0) || !(variance > 0.0) ||
+      !std::isfinite(variance)) [[unlikely]] {
+    critical("{}: sigma_int = {} needs a finite positive variance",
+      fname, MOR(2));
     exit(1);
   }
   for (int i=0; i<nmor; i++) {
-    if (fdiff(cluster.mor[i], MOR(i))) {
+    // fdiff's absolute tolerance can equate a valid small scatter to
+    // the initial zero. The scatter sets a denominator, so keep it exact.
+    const bool changed = (2 == i) ? cluster.mor[i] != MOR(i) :
+                                    fdiff(cluster.mor[i], MOR(i));
+    if (changed) {
       cache_update = 1;
       cluster.mor[i] = MOR(i);
     }
