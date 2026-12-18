@@ -44,15 +44,13 @@ namespace cosmolike_interface {
 //      physics_wrapper.cpp. This route trades the cost of a copy for
 //      convenience in interactive work.
 //
-// The layout conversions here are hand-written as owned copies with
-// explicit loops, by design: the student can see exactly which values
-// cross the Python/C boundary and who owns each buffer. CARMA remains
-// the NumPy/Armadillo conversion library elsewhere in the core.
+// CARMA transfers each owned result to NumPy. The physics_array type
+// requests C order so the public axes and strides match the production
+// arrays even when Armadillo computed the result in column-major order.
 //
 // Storage orders. NumPy arrays and the C tables are row-major: the
 // last index runs fastest in memory. Armadillo is column-major: the
-// first index runs fastest. Each copy loop below says which order its
-// two sides use.
+// first index runs fastest. The conversion preserves each physical index.
 //
 // This file computes no interpolation, normalization, projection or
 // cosmology; its routines check shapes, arrange storage and manage
@@ -1404,22 +1402,14 @@ static physics_array points_notebook_physics(
     redshift = copy_column_physics(redshifts);
   }
 
-  const arma::Mat<double> result = physics_points_cpp_3pcf(owner, triangles,
+  arma::Mat<double> result = physics_points_cpp_3pcf(owner, triangles,
     redshift, bin, parameters, operation, component, remove_alignment);
 
-  physics_array output = 1 == operation || 3 == operation
-    ? physics_array({static_cast<py::ssize_t>(result.n_rows),
-      static_cast<py::ssize_t>(result.n_cols)})
-    : physics_array(result.n_rows);
-
-  // copy out: Armadillo column-major (row index fastest) to the NumPy
-  // row-major output, where the column index runs fastest
-  for (arma::uword row=0; row<result.n_rows; row++) {
-    for (arma::uword column=0; column<result.n_cols; column++) {
-      output.mutable_data()[row*result.n_cols + column] = result(row, column);
-    }
+  physics_array output(carma::mat_to_arr(std::move(result)));
+  // Only the IA decomposition carries a second axis of coefficients.
+  if (operation != 1 && operation != 3) {
+    output = output.reshape({output.size()});
   }
-
   finite_physics(output);
 
   return output;
@@ -1516,24 +1506,10 @@ static physics_array multipoles_notebook_physics(
   const arma::Col<int> bin = copy_column_physics(bins);
   const physics_ia_3pcf ia = parameters_physics(parameters);
 
-  const arma::Cube<double> result = physics_multipoles_cpp_3pcf(owner,
+  arma::Cube<double> result = physics_multipoles_cpp_3pcf(owner,
     multipole, bin, ia, lmax, nmu, component);
 
-  physics_array output({static_cast<py::ssize_t>(result.n_rows),
-    static_cast<py::ssize_t>(result.n_cols),
-    static_cast<py::ssize_t>(result.n_slices)});
-
-  // copy out: the Armadillo cube is column-major inside each slice;
-  // the NumPy output is row-major [L,ell1,ell2], ell2 running fastest
-  for (arma::uword order=0; order<result.n_rows; order++) {
-    for (arma::uword first=0; first<result.n_cols; first++) {
-      for (arma::uword second=0; second<result.n_slices; second++) {
-        output.mutable_data()[(order*result.n_cols + first)*result.n_slices
-          + second] = result(order, first, second);
-      }
-    }
-  }
-
+  physics_array output(carma::cube_to_arr(std::move(result)));
   finite_physics(output);
 
   return output;
@@ -1640,14 +1616,12 @@ static physics_array aperture_full_notebook_physics(
   const arma::Col<int> source_bins = copy_column_physics(bins);
   const physics_ia_3pcf ia = parameters_physics(parameters);
 
-  const arma::Col<double> result = physics_aperture_full_cpp_3pcf(owner,
+  arma::Col<double> result = physics_aperture_full_cpp_3pcf(owner,
     multipole, multipole_weights, angles, angle_weights, radii,
     source_bins, ia);
 
-  physics_array output(result.n_elem);
-  std::memcpy(output.mutable_data(), result.memptr(),
-    static_cast<size_t>(result.n_elem)*sizeof(double));
-
+  physics_array output(carma::col_to_arr(std::move(result)));
+  output = output.reshape({output.size()});
   finite_physics(output);
 
   return output;
@@ -1898,12 +1872,10 @@ void bind_threepcf_physics(
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
     const arma::Mat<double> triangles = copy_matrix_physics(sides);
-    const arma::Col<double> values = physics_grid_projected_cpp_3pcf(owner,
+    arma::Col<double> values = physics_grid_projected_cpp_3pcf(owner,
       triangles, component);
-    physics_array output(values.n_elem);
-    // one memcpy suffices: both vectors are one-dimensional
-    std::memcpy(output.mutable_data(), values.memptr(),
-      static_cast<size_t>(values.n_elem)*sizeof(double));
+    physics_array output(carma::col_to_arr(std::move(values)));
+    output = output.reshape({output.size()});
     finite_physics(output);
     return output;
   }, py::arg("sides"), py::arg("component") = 0,
@@ -1917,21 +1889,9 @@ void bind_threepcf_physics(
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
     const arma::Col<double> nodes = copy_column_physics(ell);
-    const arma::Cube<double> values = physics_grid_multipoles_cpp_3pcf(owner,
+    arma::Cube<double> values = physics_grid_multipoles_cpp_3pcf(owner,
       nodes, component);
-    physics_array output({static_cast<py::ssize_t>(values.n_rows),
-      static_cast<py::ssize_t>(values.n_cols),
-      static_cast<py::ssize_t>(values.n_slices)});
-    // copy out: the Armadillo cube is column-major inside each slice;
-    // the NumPy output is row-major [L,ell1,ell2], ell2 running fastest
-    for (arma::uword order=0; order<values.n_rows; order++) {
-      for (arma::uword first=0; first<values.n_cols; first++) {
-        for (arma::uword second=0; second<values.n_slices; second++) {
-          output.mutable_data()[(order*values.n_cols + first)*values.n_slices
-            + second] = values(order, first, second);
-        }
-      }
-    }
+    physics_array output(carma::cube_to_arr(std::move(values)));
     finite_physics(output);
     return output;
   }, py::arg("ell"), py::arg("component") = 0,
@@ -1959,13 +1919,12 @@ void bind_threepcf_physics(
     // aperture radii [filter,3], in radians
     const physics_notebook_array& filters
   ) {
-    const arma::Col<double> values = physics_grid_aperture_cpp_3pcf(owner,
+    arma::Col<double> values = physics_grid_aperture_cpp_3pcf(owner,
       copy_column_physics(ell), copy_column_physics(dell),
       copy_column_physics(phi), copy_column_physics(dphi),
       copy_matrix_physics(filters));
-    physics_array output(values.n_elem);
-    std::memcpy(output.mutable_data(), values.memptr(),
-      static_cast<size_t>(values.n_elem)*sizeof(double));
+    physics_array output(carma::col_to_arr(std::move(values)));
+    output = output.reshape({output.size()});
     finite_physics(output);
     return output;
   }, py::arg("ell"), py::arg("dell"), py::arg("phi"), py::arg("dphi"),
