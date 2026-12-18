@@ -798,6 +798,7 @@ static py::tuple physical_covariance_binding(
       }
     }
   } else {
+    covariance_nfw_warmup_3pcf();
     double* mean_data = mean.mutable_data();
     double* terms_data = terms.mutable_data();
     {
@@ -905,6 +906,7 @@ static py::tuple halos_binding(
         static_cast<size_t>(result[index].size())*sizeof(double));
     }
   } else {
+    covariance_nfw_warmup_3pcf();
     const int nz = static_cast<int>(z.size());
     const int nk = static_cast<int>(k.size());
     const double* z_data = z.data();

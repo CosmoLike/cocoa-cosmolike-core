@@ -151,6 +151,7 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   arma::Col<double> mean(n);
   arma::Col<double> packed(6*n*n);
 
+  covariance_nfw_warmup_3pcf();
   double* mean_data = mean.memptr();
   double* packed_data = packed.memptr();
   {
@@ -204,6 +205,7 @@ std::vector<arma::Col<double>> covariance_halos_cpp_3pcf(
   }
   result.emplace_back(count*k_profile.n_elem);
 
+  covariance_nfw_warmup_3pcf();
   const int nz = (int)z.n_elem;
   const int nk = (int)k_profile.n_elem;
   const double* z_data = z.memptr();

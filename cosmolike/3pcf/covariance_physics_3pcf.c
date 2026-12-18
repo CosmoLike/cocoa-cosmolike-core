@@ -326,6 +326,12 @@ static void covariance_nfw_table_3pcf(void)
 }
 
 
+void covariance_nfw_warmup_3pcf(void)
+{
+  covariance_nfw_table_3pcf();
+}
+
+
 // Fourier transform u(k) of an NFW halo density profile truncated at
 // the comoving radius r200. The NFW profile falls as
 // 1/[(r/r_s)(1 + r/r_s)^2], where the scale radius r_s = r200/c marks

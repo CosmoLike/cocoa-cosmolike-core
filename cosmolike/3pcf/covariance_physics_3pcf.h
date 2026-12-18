@@ -101,6 +101,9 @@ void covariance_physical_3pcf(
   double* terms                // output [6,nrow,nrow]
 );
 
+// Build the shared NFW table serially before a caller releases the GIL.
+void covariance_nfw_warmup_3pcf(void);
+
 // Independent halo-table entry point; the covariance engine calls it
 // too. sigma2, dndm, bias and concentration have shape [nz,nmass].
 // profile has shape [nz,nmass,nk_profile] and holds the normalized
