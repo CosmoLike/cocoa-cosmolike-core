@@ -7,6 +7,9 @@
 #include <gsl/gsl_spline.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "cosmolike/basics.h"
@@ -195,8 +198,14 @@ static double complex tophat_mellin(double w)
 
 double sigma8_rept(int n, const double* power)
 {
-  if (n < 4 || n > INT_MAX / 4) {
-    log_fatal("sigma8_rept: invalid grid count %d", n);
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("sigma8_rept: shared FFT plans require a serial caller");
+    exit(EXIT_FAILURE);
+  }
+#endif
+  if (power == NULL || n < 4 || n > INT_MAX / 4) {
+    log_fatal("sigma8_rept: missing power or invalid grid count %d", n);
     exit(EXIT_FAILURE);
   }
   if (norm.count != n) {
