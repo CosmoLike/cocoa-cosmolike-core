@@ -16,57 +16,69 @@ typedef simde__m128d v2d;
 
 // SIMD (single instruction, multiple data) applies one operation to
 // several numbers at once. A v2d holds two doubles, in positions called
-// lanes 0 and 1. In this file each lane owns one complete mass integral:
-// in the I11 sums the lanes are two wavenumbers of one scale factor, and
-// in the pair sums they are two different (K,Q) pairs. Lanes are never
-// added to each other, because they belong to different outputs.
+// lanes 0 and 1. This note serves every SIMD loop of the file; each
+// function's comment says what its two lanes hold (two wavenumbers, two
+// (K,Q) pairs, two (k,a) points or two radial nodes). In every function
+// the lanes belong to different outputs and are never added together.
 //
 // SIMDe turns each simde_mm_* call into the vector instructions of the
-// build machine (SSE2 or AVX on x86, NEON on arm64). set_pd(x1, x0) puts
-// x0 in lane 0 and x1 in lane 1: the high lane is written first.
-// set1_pd(x) copies one number into both lanes; setzero_pd() gives [0,0].
-// A fused multiply-add (FMA) evaluates a*b+c with the product kept exact
-// and a single rounding of the sum. SIMDe emits one fused instruction on
-// arm64 and on x86 builds with FMA enabled (the optimized -march=native
-// build on FMA hardware); its portable fallback for other x86 builds
-// rounds a*b first and then adds c. The two can differ in the last bit.
-// Unaligned stores (storeu) accept addresses that are not multiples of
-// 16 bytes. They still require two valid adjacent doubles in the array.
+// build machine (SSE2/FMA on x86, NEON on arm64), or into plain C where
+// neither exists. set_pd(x1, x0) puts x0 in lane 0 and x1 in lane 1: the
+// high lane is written first. set1_pd(x) copies one number into both
+// lanes; setzero_pd() gives [0, 0].
+//
+// A fused multiply-add evaluates the product exactly and rounds once; a
+// separate multiply and add rounds twice, so the last bit can differ.
+// The three fused calls of this file round as follows:
+//
+//   fmadd_pd(a, b, c) = a*b + c and fnmadd_pd(a, b, c) = c - a*b: one
+//     rounding on arm64 and on x86 builds with FMA enabled (the optimized
+//     -march=native build on FMA hardware); other x86 builds round a*b
+//     first.
+//   fmsub_pd(a, b, c) = a*b - c: one rounding only on x86 with FMA.
+//     Elsewhere, arm64 included, SIMDe evaluates sub_pd(mul_pd(a, b), c):
+//     the product is rounded, then the difference.
+//
+// loadu/storeu (u for unaligned) accept addresses that are not multiples
+// of 16 bytes. They still require two valid adjacent doubles in the array.
 
 // ---------------------------------------------------------------------------
 // Estimate the limit of eleven integrals with progressively smaller M_min.
 //
 // The integrals omit a slowly decreasing low-mass remainder. Wynn's epsilon
-// algorithm removes successive geometric parts of that remainder without
-// changing the halo abundance or bias. Its recurrence is
+// algorithm, a sequence accelerator, removes successive geometric parts of
+// that remainder without changing the halo abundance or bias. Its
+// recurrence is
 //
 //   epsilon[-1,n] = 0, epsilon[0,n] = partial[n],
 //   epsilon[p+1,n] = epsilon[p-1,n+1]
 //                    + 1/(epsilon[p,n+1]-epsilon[p,n]).
 //
 // Even columns estimate the integral; odd columns are auxiliary reciprocal
-// differences. Eleven partial sums permit five extrapolation steps. Here
-// the lower mass bounds are 1, 10^-4, ..., 10^-40 M_sun/h. They are equally
-// spaced in lnM, the integration coordinate used to construct the sequence.
-// partial[n] integrates from the lower bound M_n = 10^(-4n) M_sun/h upward.
+// differences. Eleven partial sums permit five extrapolation steps.
+// partial[n] integrates from the lower bound M_n = 10^(-4n) M_sun/h
+// upward, so the bounds 1, 10^-4, ..., 10^-40 M_sun/h are equally spaced
+// in lnM, the integration coordinate.
 //
 // Why the remainder is geometric: suppose the integrand below these bounds
 // is a power law, dI/dlnM = c M^alpha with alpha > 0. The part still
 // missing below M_n is then (c/alpha) M_n^alpha = (c/alpha) r^n, with the
-// ratio r = 10^(-4 alpha). Equal steps in lnM make the remainder shrink by
-// the same factor from one partial sum to the next. Column 2p of the
-// epsilon table equals Shanks' transform of the sequence, which is exact
-// when the remainder is a sum of p such geometric terms.
+// ratio r = 10^(-4 alpha), so equal steps in lnM shrink the remainder by
+// the same factor each time.
 //
-// A zero difference gives no further information. Stop at the last finite
-// even column in that case, rather than dividing by zero. This guard is
-// needed for already-converged sequences, not a substitute for checking
-// convergence with more accurate halo tables and quadrature rules.
-// Increasing extrapolation order is useful only while its corrections
-// shrink. A growing correction can signal a pole in the extrapolation:
-// then a tiny change in a partial sum produces a large change in I11.
-// Keep the previous estimate when this occurs, instead of always taking
-// the highest finite order. This does not rescale any halo mass or bias.
+// Column 2p of the epsilon table equals Shanks' transform of order p, an
+// extrapolation that is exact when the remainder is a sum of p such
+// geometric terms.
+//
+// Stopping rules:
+//   - A zero difference gives no further information: stop at the last
+//     finite even column rather than divide by zero. This guards
+//     already-converged sequences; it does not replace convergence checks
+//     with more accurate halo tables and quadrature rules.
+//   - A growing correction can signal a pole in the extrapolation, where
+//     a tiny change in a partial sum produces a large change in I11. Keep
+//     the previous estimate then, instead of always taking the highest
+//     finite order. No halo mass or bias is rescaled.
 // ---------------------------------------------------------------------------
 static double halo_wynn_cov(
     const double* partial // eleven integrals with decreasing lower mass
@@ -116,14 +128,18 @@ static double halo_wynn_cov(
 }
 
 // ---------------------------------------------------------------------------
-// Build the mass moments shared by halo-model SSC and connected covariance.
+// Build the mass moments shared by halo-model super-sample covariance
+// (SSC, the response to density modes larger than the survey) and the
+// connected non-Gaussian (cNG) covariance.
 //
-// A halo of mass M contributes its normalized Fourier profile u(k|M).
-// Correlating mu density legs in the same halo gives one profile per leg:
+// A halo of mass M contributes its normalized Fourier profile u(k|M), the
+// NFW (Navarro-Frenk-White) density profile. Correlating mu density legs
+// in the same halo gives one profile per leg:
 //
 //   I_mu^beta(k1,...,kmu;a) = integral dlnM (dn/dlnM)
 //                            b_beta(M,a) (M/rho_cb)^mu product_i u(ki|M),
-//   b_0 = 1, b_1 = linear halo bias.
+//   b_0 = 1, b_1 = linear halo bias,
+//   rho_cb = mean density of cold dark matter plus baryons (cb).
 //
 // Array names write beta first and mu second: I11 = I_1^1 (one profile,
 // one bias), I02 = I_2^0, I12 = I_2^1, I13 = I_3^1 and I04 = I_4^0.
@@ -139,71 +155,86 @@ static double halo_wynn_cov(
 //   dn/dlnM = (rho_cb/M) f(nu,a) nu dlnnu/dlnM.
 //
 // 1.686 is delta_c, the linear density contrast at which a spherical
-// overdensity collapses (the value halo.c uses). The multiplicity f
-// obeys (M/rho_cb) dn = f(nu) dnu: f(nu) dnu is the mass density in halos
-// with peak heights between nu and nu+dnu, divided by the mean cb density.
-// The core normalizes the fitted f by integral b f dnu = 1 over all nu
-// (matter is unbiased with respect to itself), not by integral f dnu = 1.
+// overdensity collapses (the value halo.c uses).
+//
+// The multiplicity f obeys (M/rho_cb) dn = f(nu) dnu: f(nu) dnu is the
+// mass density in halos with peak heights between nu and nu+dnu, divided
+// by the mean cb density. The core normalizes the fitted f by
+// integral b f dnu = 1 over all nu (matter is unbiased with respect to
+// itself), not by integral f dnu = 1.
 //
 // See Ichiki & Takada (2012), arXiv:1108.4688, and Castorina et al.
 // (2014), arXiv:1311.1212, for the cold-field mass-function prescription.
-// There is no total-matter halo-statistics switch. sigma2, fnu, hb1nu,
-// conc and u_nfw_c are the public core readers. Concentration inherits
-// D_cb(M,a)=sigma_cb(M,a)/sigma_cb(M,1); the M200m radius still uses the
-// core's 200*rho_m mass definition. Reusing readers does not change them.
+// There is no total-matter halo-statistics switch.
+//
+// sigma2, fnu, hb1nu, conc and u_nfw_c are the public core readers.
+// Concentration inherits D_cb(M,a) = sigma_cb(M,a)/sigma_cb(M,1); the
+// M200m radius still uses the core's 200*rho_m mass definition. Reusing
+// readers does not change them.
 //
 // The moment's M/rho_cb factor makes this a cb-density moment. A later
 // total-matter observable needs its cb fractions and neutrino cross terms;
 // do not silently interpret this as a full massive-neutrino matter model.
 // For the pinned massless test configuration cb and total matter coincide.
 //
-// With ordinary finite mass panels only I11 receives a completion. By the
-// normalization above, integral dn b M/rho_cb = 1 over all masses, so
-// I11(k=0) should be one: the 2-halo power then tends to P_lin at large
-// scales. A finite lower cutoff M_min misses part of that integral. Define
-// A = 1 - sum_mass dlnM (dn/dlnM) b M/rho_cb on this same quadrature,
-// and add A*u(k|M_min) to I11: the missing biased mass is assigned to
-// halos of mass exactly M_min (Mead et al. 2020, arXiv:2005.00009,
-// Appendix A). Thus I11(0)=1 at every a, independent of the finite lower
-// mass cutoff. Higher moments are left uncorrected, as in the core
-// halo-model convention; Mead et al. note that halos below M_min add very
-// little to the one-halo integral, which carries an extra mass factor.
-// No division by a bias-normalization table is applied.
+// Low-mass completion. With ordinary finite mass panels only I11
+// receives a completion. By the normalization above,
+// integral dn b M/rho_cb = 1 over all masses, so I11(k=0) should be one:
+// the 2-halo power then tends to P_lin at large scales. A finite lower
+// cutoff M_min misses part of that integral. Define
+//
+//   A = 1 - sum_mass dlnM (dn/dlnM) b M/rho_cb
+//
+// on this same quadrature, and add A*u(k|M_min) to I11: the missing
+// biased mass is assigned to halos of mass exactly M_min (Mead et al.
+// 2020, arXiv:2005.00009, Appendix A). Thus I11(0) = 1 at every a,
+// independent of the finite lower mass cutoff.
+//
+// Higher moments are left uncorrected, as in the core halo-model
+// convention; Mead et al. note that halos below M_min add very little to
+// the one-halo integral, which carries an extra mass factor. No division
+// by a bias-normalization table is applied.
 //
 // The default panels extend to 10^-40 with eleven four-decade intervals
 // below 10^4. For these panels, extrapolate the raw I11 partial integrals
-// with Wynn first. Extrapolate their zero-k bias weights by the same rule
-// and add only [1-Wynn(I11(0))]*u(k|M_min). This retains the exact large-
-// scale normalization while reducing the weight assigned to that profile.
-// In one formula, I11(k) = E(k) + [1-E(0)] u(k|M_min), where E(k) is the
-// Wynn limit of the I11 partial integrals at k (with other panel layouts,
-// E is the finite integral itself).
-// Higher moments converge quickly because of their extra mass factors;
-// they use the finite integrals without extrapolation or completion.
+// with Wynn's algorithm first. Extrapolate their zero-k bias weights by
+// the same rule and add only [1-Wynn(I11(0))]*u(k|M_min). This keeps the
+// exact large-scale normalization while reducing the weight assigned to
+// that profile. In one formula,
+//
+//   I11(k) = E(k) + [1-E(0)] u(k|M_min),
+//
+// where E(k) is the Wynn limit of the I11 partial integrals at k (with
+// other panel layouts, E is the finite integral itself). Higher moments
+// converge quickly because of their extra mass factors; they use the
+// finite integrals without extrapolation or completion.
 //
 // Computation proceeds in four visible stages:
-// 1. Build one mass rule shared by all a and k, with covariance-owned
-//    panels and node counts. The core Ntable settings are never modified.
-// 2. Compute each mass/scale-factor abundance, bias and concentration once.
-//    Store the five mass weights needed by all later sums together.
-// 3. Compute u(k|M) once per (a,k,M), shared by every pair involving k.
-// 4. Sum I11 and the five pair moments. In the I11 sums, SIMDe lanes 0
-//    and 1 hold the mass integrals at two wavenumbers, k[row][index] and
-//    k[row][next]; in the pair sums, they hold the five moments of two
-//    different (K,Q) pairs. Each lane adds its mass nodes in a fixed
-//    order (I11: nodes above 10^4 first, then the tail panels downward;
-//    pairs: increasing mass). No sum is split between threads.
+//   1. Build one mass rule shared by all a and k, with covariance-owned
+//      panels and node counts. The core Ntable settings are never modified.
+//   2. Compute each mass/scale-factor abundance, bias and concentration
+//      once. Store the five mass weights needed by all later sums together.
+//   3. Compute u(k|M) once per (a,k,M), shared by every pair involving k.
+//   4. Sum I11 and the five pair moments. SIMDe lanes 0 and 1 hold the
+//      I11 mass integrals at two wavenumbers, k[row][index] and
+//      k[row][next], or the five moments of two different (K,Q) pairs.
+//      Each lane adds its mass nodes in a fixed order (I11: nodes above
+//      10^4 first, then the tail panels downward; pairs: increasing mass).
+//      No sum is split between threads.
 //
-// Code map: mass[0..2][node] hold M, V = M/rho_cb and dlnM/V at each
-// quadrature node; weights[0..4][row][node] hold dn b V, dn V^2,
-// dn b V^2, dn b V^3 and dn V^4 with dn = (dn/dlnM) dlnM at a[row];
-// profile[row][index][node] is u(k[row][index]|M), and its extra slot
-// node = nmass belongs to the M_min completion halo, whose weight
-// 1 - E(0) is completion[row].
+// Code map:
+//   mass[0..2][node]          - M, V = M/rho_cb and dlnM/V at each
+//                               quadrature node
+//   weights[0..4][row][node]  - dn b V, dn V^2, dn b V^2, dn b V^3 and
+//                               dn V^4, with dn = (dn/dlnM) dlnM at a[row]
+//   profile[row][index][node] - u(k[row][index]|M); the extra slot
+//                               node = nmass is the M_min completion halo
+//   completion[row]           - that halo's weight, 1 - E(0)
 //
 // Parameters:
 //   a[na], k[na][nk] - current scale factors and their wavenumber grids
-//   lnm_edges[npanel+1], nquad - mass panels and GL nodes per panel
+//   lnm_edges[npanel+1], nquad - mass panels and Gauss-Legendre (GL)
+//                                nodes per panel
 //   i11 - caller-owned [na][nk], dimensionless
 //   moments - caller-owned [5][na][npair], npair=nk*(nk+1)/2
 // Pair order is (0,0),(0,1),...,(1,1),... in the supplied k grid: pair
@@ -211,18 +242,21 @@ static double halo_wynn_cov(
 // Q = k[row][second].
 // Roles are I02(K,Q), I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q).
 // Their dimensions are L^3,L^3,L^6,L^6,L^9 with L=c/H0.
+//
 // Passing NULL for moments requests I11 alone. The SSC logarithmic
 // slope needs I11 at two nearby wavenumbers, but its higher moments
 // are already known at the central wavenumber. In that case no pair
 // table is allocated and no two-, three- or four-profile sum is done.
 //
-// Calls are serial at the entry point: one thread enters this function.
-// Lazy core tables are warmed before workers read them (stage 2). There
-// is no covariance static cache; grouped scratch is released before
-// return. Writable rows cannot alias inputs or each other. Public reader
-// table precision is part of the supplied core state: an accuracy scan
-// of this covariance has to vary it together with the covariance's own
-// controls.
+// Thread safety: calls are serial at the entry point (one thread enters
+// this function). Lazy core tables are warmed before workers read them
+// (stage 2). There is no covariance static cache; grouped scratch is
+// released before return. Writable rows cannot share memory with inputs
+// or with each other.
+//
+// Public reader table precision is part of the supplied core state: an
+// accuracy scan of this covariance has to vary it together with the
+// covariance's own controls.
 // ---------------------------------------------------------------------------
 void halo_moments_cov(
     const int na,                  // scale-factor count
@@ -388,12 +422,14 @@ void halo_moments_cov(
   // Public readers may build tables on their first call. Complete that
   // setup here so the parallel loops below only read initialized tables.
   // No table depends on the a or M of the call that builds it, so one
-  // serial call per reader suffices: sigma2 builds the shared (lnM,a)
-  // variance and mass-slope tables (matter and cb), which dlognudlogm and
-  // conc also read; fnu builds the table of its normalization alpha(a);
-  // u_nfw_c builds the NFW transform table. hb1nu reads fixed Tinker
-  // coefficients and is called so that every reader used below has run
-  // once serially. (void) discards the values: only the setup matters.
+  // serial call per reader suffices.
+  //
+  // sigma2 builds the shared (lnM,a) variance and mass-slope tables
+  // (matter and cb), which dlognudlogm and conc also read; fnu builds the
+  // table of its normalization alpha(a); u_nfw_c builds the NFW transform
+  // table. hb1nu reads fixed coefficients of the Tinker bias fit and is
+  // called so that every reader used below has run once serially. (void)
+  // discards the values: only the setup matters.
   (void) sigma2(mass_min, a[0]);
   (void) dlognudlogm(mass_min, a[0]);
   (void) fnu(1.0, a[0]);
@@ -418,6 +454,7 @@ void halo_moments_cov(
   // interval contributes its expected number density times profile, volume
   // and bias factors. The abundance, volume and bias do not depend on k,
   // so prepare their products once for all later profile integrals.
+  //
   // Every (scale factor, mass) weight is independent. Distribute both
   // indices so a call with only one scale factor still has enough work
   // for eight or ten threads. The completion sum below is separate:
@@ -471,6 +508,7 @@ void halo_moments_cov(
     // to obtain bounds 1, 10^-4, ..., 10^-40. Extrapolation estimates the
     // unintegrated tail; any small remaining normalization error is kept
     // explicit in completion, rather than rescaling the fitted bias.
+    //
     // partial[n] is the integral down to 10^(-4n), the Wynn sequence. The
     // I11 loop of stage 4a adds the same nodes in this same order, so at
     // k=0, where u=1, its partial sums equal these exactly.
@@ -549,6 +587,7 @@ void halo_moments_cov(
   // its mass fraction and bias; integrating over mass gives I11(k).
   // The default low-mass panels give a sequence of partial integrals.
   // Extrapolate that sequence and add only its residual zero-k completion.
+  //
   // For one scale factor, each worker computes two such integrals. SIMD
   // shares their mass weights, but each lane keeps a different k and its
   // complete mass sum. Adding lanes would mix different physical scales.
@@ -574,6 +613,7 @@ void halo_moments_cov(
       // interval, (dn/dlnM) dlnM M/rho_cb, times their bias. Multiplying
       // by u(k_j|M) gives those halos' share of I11(k_j), the factor that
       // a density leg in a separate halo brings to the two-halo terms.
+      //
       // Tail panels are appended to these sums below, before extrapolation
       // and completion. The SIMD loop runs the two scalar loops side by
       // side, one per lane, never adding the lanes.
@@ -585,18 +625,16 @@ void halo_moments_cov(
       // For each mass, update both k-specific sums with u(k|M)*weight.
       // SIMD shares the scalar weight but keeps the two integrals separate.
       for (int node=tail_nodes; node<nmass; node++) {
-        // set_pd takes the high lane first: lane 0 receives u0[node] =
-        // u(k[row][index]|M) and lane 1 receives u1[node] =
-        // u(k[row][next]|M), both at this common mass node.
+        // set_pd (lane 1 first): lane 0 = u0[node] = u(k[row][index]|M),
+        // lane 1 = u1[node] = u(k[row][next]|M), at this mass node.
         const v2d vu = simde_mm_set_pd(u1[node], u0[node]);
 
-        // set1_pd copies weight[node] = (dn/dlnM)*dlnM*b*M/rho_cb into
-        // both lanes: the two wavenumbers see the same halos.
+        // set1_pd: weight[node] = (dn/dlnM)*dlnM*b*M/rho_cb in both lanes;
+        // the two wavenumbers see the same halos.
         const v2d vw = simde_mm_set1_pd(weight[node]);
 
-        // fmadd: in each lane l, vsum[l] = fma(vu[l], vw[l], vsum[l]),
-        // i.e. sum += u(k_l|M)*weight with the product kept exact and the
-        // sum rounded once where SIMDe emits a fused instruction (header).
+        // fmadd: vsum[l] = fma(vu[l], vw[l], vsum[l]) in each lane l, one
+        // rounding where SIMDe emits a fused instruction (file SIMD note).
         vsum = simde_mm_fmadd_pd(vu, vw, vsum);
       }
 
@@ -631,18 +669,15 @@ void halo_moments_cov(
         for (int panel=ntail-1; panel>=0; panel--) {
           for (int node=panel*tail_nquad;
                node<(panel+1)*tail_nquad; node++) {
-            // set_pd takes the high lane first: lane 0 receives u0[node]
-            // (wavenumber index) and lane 1 u1[node] (wavenumber next) at
-            // this tail mass, the same lane order as above the tail.
+            // set_pd (lane 1 first): u0[node] in lane 0 and u1[node] in
+            // lane 1 at this tail mass, the lane order used above the tail.
             const v2d vu = simde_mm_set_pd(u1[node], u0[node]);
 
-            // set1_pd copies this tail node's I11 weight
-            // (dn/dlnM)*dlnM*b*M/rho_cb into both lanes.
+            // set1_pd: this tail node's I11 weight in both lanes.
             const v2d vw = simde_mm_set1_pd(weight[node]);
 
             // fmadd: vsum[l] = fma(vu[l], vw[l], vsum[l]) in each lane,
-            // sum += u*weight, rounded once where SIMDe emits a fused
-            // instruction (file header).
+            // rounded as above.
             vsum = simde_mm_fmadd_pd(vu, vw, vsum);
           }
 
@@ -678,6 +713,7 @@ void halo_moments_cov(
   // their product over the halo abundance, with bias when required. For a
   // fixed (K,Q), the five moments reuse the same two profiles but combine
   // them in different powers. Compute them together to reuse those reads.
+  //
   // Each worker handles two pairs at one scale factor. SIMD lane 0 owns
   // the first pair's mass integrals and lane 1 the second pair's; they
   // remain separate because they describe different covariance entries.
@@ -726,14 +762,12 @@ void halo_moments_cov(
       for (int node=0; node<nmass; node++) {
         // --- PROFILES AT THIS MASS, WITH PAIRS KEPT IN SEPARATE LANES ---
 
-        // set_pd takes lane 1 first: lane 0 receives uk0[node], the
-        // profile u(K|M) of pair index, and lane 1 uk1[node], u(K|M) of
-        // pair next.
+        // set_pd (lane 1 first): lane 0 = uk0[node] = u(K|M) of pair
+        // index, lane 1 = uk1[node] = u(K|M) of pair next.
         const v2d vk = simde_mm_set_pd(uk1[node], uk0[node]);
 
-        // Pack the matching Q-profiles in the same index/next lane order:
-        // lane 0 uq0[node] = u(Q|M) of pair index, lane 1 uq1[node] of
-        // pair next. set_pd again receives the high-lane value first.
+        // set_pd: the matching Q profiles, uq0[node] (pair index) in lane
+        // 0 and uq1[node] (pair next) in lane 1.
         const v2d vq = simde_mm_set_pd(uq1[node], uq0[node]);
 
         // mul_pd multiplies matching lanes: product = u(K)*u(Q) for each
@@ -771,11 +805,9 @@ void halo_moments_cov(
         // --- ADD THIS MASS NODE TO EACH OF THE FIVE MOMENTS ---
 
         // Each fmadd below computes, in each pair lane l,
-        // vsums[role][l] = fma(legs[l], weight, vsums[role][l]): the
-        // product of the profile legs and the mass weight is kept exact
-        // and the running sum is rounded once where SIMDe emits a fused
-        // instruction (file header). Mass nodes are added in increasing
-        // order.
+        // vsums[role][l] = fma(legs[l], weight, vsums[role][l]), with one
+        // rounding where SIMDe emits a fused instruction (file SIMD note).
+        // Mass nodes are added in increasing order.
 
         // I02(K,Q): vsums[0] = fma(vproduct, vw02, vsums[0]), that is
         // sum += u(K)*u(Q)*dn*V^2, two legs in one unbiased halo.
@@ -826,36 +858,29 @@ void halo_moments_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one operation to two
-// doubles at once. The two positions, called lanes, hold independent (K,Q)
-// pairs, each with its own complete angle sum; no instruction combines
-// numbers from different pairs. v2d stores the two doubles, lane 0 and
-// lane 1. SIMDe is a header-only portability library: each simde_mm_* call
-// compiles to the matching native instruction (SSE2/FMA on x86, NEON on
-// ARM processors such as Apple Silicon), or to plain C where none exists.
-//
-// A fused multiply-add (FMA) evaluates a*b+c with one rounding when
-// supported directly by the processor. This differs from rounding a*b
-// first and then adding c; the calls below retain the chosen operations.
-// fmadd (a*b+c) and fnmadd (c-a*b) are single-rounding instructions on
-// ARM64 NEON and on x86 with FMA enabled. fmsub (a*b-c) is one fused
-// instruction only on x86 with FMA: elsewhere SIMDe writes it as a
-// multiply followed by a subtraction, and clang on ARM64 (Apple Silicon)
-// rounds the two separately.
-// Unaligned loads/stores accept addresses that are not multiples of 16
-// bytes. They still require two valid adjacent doubles in the array.
+// SIMD in tree_averages_cov below (conventions in the SIMD note at the
+// top of this file): the two lanes hold independent (K,Q) pairs, each
+// with its own complete angle sum; no instruction combines numbers from
+// different pairs.
 
 // ---------------------------------------------------------------------------
 // Analytic planar average of the EdS kernel F3(k,-k,q).
 //
-// F3 is the cubic density response to three linear modes. Starting from
-// the n=3 recursion of Bernardeau et al. (2002), astro-ph/0112551,
-// Eqs. 43-45, symmetrize over all six argument orders. The result is a
-// sum of three cyclic terms; each singles out one leg and pairs the other
-// two. In F3(k,-k,q) the term that pairs (k,-k) contributes zero: if the
-// pair's sum e tends to zero, its quadratic kernels F2 and G2 vanish like
-// e^2 while the mode-coupling factors diverge at most like 1/e, so the
-// term vanishes like e. The other two cyclic terms remain.
+// F3 is the cubic density response to three linear modes in standard
+// perturbation theory. EdS (Einstein-de Sitter: a flat, matter-only
+// universe) means the kernels are derived for that background; they are
+// the standard approximation in other cosmologies too.
+//
+// Start from the n=3 recursion of Bernardeau et al. (2002),
+// astro-ph/0112551, Eqs. 43-45, and symmetrize over all six argument
+// orders. The result is a sum of three cyclic terms; each singles out one
+// leg and pairs the other two.
+//
+// In F3(k,-k,q) the term that pairs (k,-k) contributes zero: if the
+// pair's sum e tends to zero, its quadratic density and velocity kernels
+// F2 and G2 vanish like e^2 while the mode-coupling factors diverge at
+// most like 1/e, so the term vanishes like e. The other two cyclic terms
+// remain.
 //
 // Put k = K(1,0), q = Q(cos theta, sin theta) and r = Q/K. The remaining
 // terms are rational functions of cos theta. After partial fractions,
@@ -896,17 +921,21 @@ static double paired_f3_cov(
 
 
 // ---------------------------------------------------------------------------
-// Integrate the three perturbative averages used by the halo trispectrum.
+// Integrate the three perturbative averages used by the halo trispectrum,
+// the connected four-point function of the density in Fourier space.
 //
 // Let K=|k|, Q=|q|, mu=cos(theta), s=|k+q| and P_X=P_lin(X,a), at one
 // common scale factor. The 3D EdS kernels are averaged in the transverse
-// plane, using <F> = integral_0^pi dtheta F / pi. Under Limber every 3D
-// wavevector lies in the plane perpendicular to the line of sight
-// (k = ell/f_K, with ell the 2D multipole vector), and the covariance of
-// two narrow ell bins averages over the angle between them in that plane.
-// The integrand depends on cos(theta) only, so the half circle 0..pi gives
-// the full-circle average. This is not the 3D solid-angle measure dmu/2.
-// In particular <F2(k,q)> = 6/7, not 17/21.
+// plane, using <F> = integral_0^pi dtheta F / pi.
+//
+// Under the Limber approximation every 3D wavevector lies in the plane
+// perpendicular to the line of sight (k = ell/f_K, with ell the 2D
+// multipole vector), and the covariance of two narrow ell bins averages
+// over the angle between them in that plane. The integrand depends on
+// cos(theta) only, so the half circle 0..pi gives the full-circle average.
+//
+// This is not the 3D solid-angle measure dmu/2: in particular
+// <F2(k,q)> = 6/7, not 17/21.
 //
 // Combining the two F2 terms with the shared internal momentum gives
 //
@@ -922,14 +951,19 @@ static double paired_f3_cov(
 //
 // Near theta = pi, 1+cos(theta) computed from cos(theta) loses its
 // relative accuracy, so the caller supplies c = 1+mu = 2 sin^2((pi-theta)/2)
-// directly. Then s^2=(K-Q)^2+2 K Q c, Q+K mu=(Q-K)+K c, and K+Q mu =
-// Q c-(Q-K). None subtracts two nearly equal squared magnitudes; Q-K
-// itself is exact in floating point when K and Q are within a factor of
-// two (Sterbenz lemma). On the exact diagonal (K=Q, P_K=P_Q) G approaches
-// 13 P_K/14 as c tends to zero.
-// Quadrature nodes exclude c=0, so no zero denominator is evaluated.
+// directly. Then
 //
-// The Wick contractions reduce to
+//   s^2    = (K-Q)^2 + 2 K Q c,
+//   Q+K mu = (Q-K) + K c,
+//   K+Q mu = Q c - (Q-K).
+//
+// None subtracts two nearly equal squared magnitudes; Q-K itself is exact
+// in floating point when K and Q are within a factor of two (Sterbenz
+// lemma). On the exact diagonal (K=Q, P_K=P_Q) G approaches 13 P_K/14 as c
+// tends to zero. Quadrature nodes exclude c=0, so no zero denominator is
+// evaluated.
+//
+// The Wick contractions (pairings of the Gaussian linear modes) reduce to
 //
 //   AvgP = <P_s>,
 //   AvgB = (12/7) P_K P_Q + 2 <P_s G>,
@@ -939,15 +973,18 @@ static double paired_f3_cov(
 // In AvgB, 12/7 = 2 <F2(k,q)>. In AvgT, the four choices of the cubic leg
 // times its 3! contractions give 24 terms: the cubic leg q or -q gives
 // F3(k,-k,q) P_K^2 P_Q (equal by parity) and the leg k or -k gives
-// F3(q,-q,k) P_Q^2 P_K, hence 12 each. The 8 combines the two nonzero
-// exchange channels, with internal momenta k+q and k-q, each contributing
-// 4 P G^2; the planar average makes them equal, because k-q is k+q at the
-// angle pi-theta. The exactly zero internal-momentum channel k+(-k)=0
-// becomes the super-sample (beat-coupling) term once the survey window is
-// kept, so it is reserved for SSC, not evaluated and then repaired. See
-// Takada & Hu (2013), arXiv:1302.6994, Section III; the independent
-// reference enumerates all Wick diagrams and uses the Bernardeau
-// recursion rather than these reduced formulas.
+// F3(q,-q,k) P_Q^2 P_K, hence 12 each.
+//
+// The 8 combines the two nonzero exchange channels, with internal momenta
+// k+q and k-q, each contributing 4 P G^2; the planar average makes them
+// equal, because k-q is k+q at the angle pi-theta.
+//
+// The exactly zero internal-momentum channel k+(-k)=0 becomes the
+// super-sample (beat-coupling) term once the survey window is kept, so it
+// is reserved for SSC, not evaluated and then repaired. See Takada & Hu
+// (2013), arXiv:1302.6994, Section III; the independent reference
+// enumerates all Wick diagrams and uses the Bernardeau recursion rather
+// than these reduced formulas.
 //
 // Inputs and units:
 //   k[0/1] - positive K,Q, both in the same inverse-length unit
@@ -956,7 +993,7 @@ static double paired_f3_cov(
 //   weight - positive dtheta/pi weights, summing to one
 //   ps - finite, nonnegative P_s, from the same P_lin and scale factor
 //   average - caller-owned rows AvgP,AvgB,AvgT, in length^3,^6,^9
-// npair and nangle describe the physical sizes; row strides may be padded.
+// npair and nangle describe the physical sizes; rows may be padded.
 // Power samples, angle nodes and halo moments are prepared by the caller.
 // A graded angular rule is needed when P_s is sharply peaked near pi;
 // this integrator does not silently choose or increase its resolution.
@@ -1022,11 +1059,12 @@ void tree_averages_cov(
   // over that angle. All nontrivial angular dependence enters through
   // P_s, P_s*G and P_s*G^2, so accumulate those three integrals together.
   // The remaining F2/F3 contributions are analytic and are added afterward.
+  //
   // Each worker treats two (K,Q) pairs. SIMD shares the angle samples but
   // keeps one pair's complete integrals in each lane; adding lanes would
-  // mix two different choices of the external wavenumbers.
-  // One iteration of this loop handles pairs pair and pair+1; the static
-  // schedule gives each thread a contiguous block of such pairs.
+  // mix two different choices of the external wavenumbers. One iteration
+  // handles pairs pair and pair+1; the static schedule gives each thread a
+  // contiguous block of such pairs.
   #pragma omp parallel for schedule(static)
   for (int pair=0; pair<npair; pair+=2) {
     // --- 1. PACK TWO INDEPENDENT WAVENUMBER PAIRS ---
@@ -1038,24 +1076,17 @@ void tree_averages_cov(
     // pair's result is written in the output loop below.
     const int next = pair+1 < npair ? pair+1 : pair;
 
-    // vk = [k[0][pair], k[0][next]] = [K of pair, K of next]. set_pd takes
-    // the high lane first: lane 0 gets K for pair and lane 1 gets K for
-    // next. A lane is a whole pair, not one of K and Q.
+    // set_pd (lane 1 first): vk = [K of pair, K of next]. A lane is a
+    // whole pair, not one of K and Q.
     const v2d vk = simde_mm_set_pd(k[0][next], k[0][pair]);
 
-    // vq = [k[1][pair], k[1][next]]: Q for pair/next in lanes 0/1. The
-    // reversed set_pd argument order keeps these Q values matched to the
-    // K values above.
+    // set_pd: vq = [Q of pair, Q of next], matched to vk.
     const v2d vq = simde_mm_set_pd(k[1][next], k[1][pair]);
 
-    // vpk = [pk[0][pair], pk[0][next]]: P_K in pair/next order; set_pd
-    // assigns its last argument to lane 0. These are powers, with units of
-    // length cubed.
+    // set_pd: vpk = [P_K of pair, P_K of next], in length^3.
     const v2d vpk = simde_mm_set_pd(pk[0][next], pk[0][pair]);
 
-    // vpq = [pk[1][pair], pk[1][next]]: P_Q with pair in lane 0 and next in
-    // lane 1, again supplying the high-lane value as the first set_pd
-    // argument.
+    // set_pd: vpq = [P_Q of pair, P_Q of next].
     const v2d vpq = simde_mm_set_pd(pk[1][next], pk[1][pair]);
 
     // Rows of P_s = P_lin(|k+q|) over the angular nodes, one per pair.
@@ -1182,11 +1213,10 @@ void tree_averages_cov(
     //   sumB = fma(weightedP, G, sumB);
     //   sumT = fma(weightedP, G*G, sumT);
     // The numerator line is one fused fma(2.0/7.0, ..., -correction) on
-    // x86 with FMA; on ARM64 the product is rounded before the subtraction
-    // (see fmsub below). These updates integrate three powers of the
-    // coupling kernel, 1, G and G^2, weighted by P_s. SIMD follows the
-    // same angular order for two pairs; no term multiplies values from
-    // different pairs.
+    // x86 with FMA; on arm64 the product is rounded before the subtraction
+    // (fmsub in the file's SIMD note). These updates integrate 1, G and G^2
+    // weighted by P_s. SIMD follows the same angular order for two pairs;
+    // no term multiplies values from different pairs.
 
     // vsum_p = [0, 0]: both pairs' P_s integrals start at zero (setzero
     // sets every lane to 0.0).
@@ -1202,10 +1232,11 @@ void tree_averages_cov(
     // magnitude s. Compute s^2 from (K-Q)^2+2*K*Q*(1+cos(theta)) to avoid
     // subtracting large, nearly equal squared magnitudes. The combined G
     // below likewise cancels its large terms algebraically before division.
+    //
     // At each angle, its quadrature weight turns P_s, P_s*G and P_s*G^2
-    // into contributions to the three averages. SIMD updates both pairs,
-    // each in its own lane, visiting the angles in the same fixed order.
-    // One iteration is one angle theta_n, shared by the two pairs.
+    // into contributions to the three averages. One iteration is one angle
+    // theta_n, shared by the two pairs; SIMD updates both pairs, each in its
+    // own lane, visiting the angles in the same fixed order.
     for (int node=0; node<nangle; node++) {
       // vc = [c, c] with c = corner[node] = 1+cos(theta): both pairs use
       // this same angle, so set1 copies c to both lanes.
@@ -1257,11 +1288,9 @@ void tree_averages_cov(
       const v2d vprojection_sum = simde_mm_add_pd(vterm_q, vterm_k);
 
       // scalar: numerator = (2.0/7.0)*projection_sum-correction
-      // fmsub computes vtwo_sevenths*vprojection_sum - vcorrection, product
-      // minus its third argument, in each lane. On x86 with FMA this is
-      // one fused rounding, fma(2.0/7.0, projection_sum, -correction). On
-      // ARM64 SIMDe's portable form is a multiply then a subtraction, which
-      // clang rounds separately: the product is rounded first.
+      // fmsub: vtwo_sevenths*vprojection_sum - vcorrection per lane; one
+      // rounding on x86 with FMA, while on arm64 the product is rounded
+      // before the subtraction (file SIMD note).
       const v2d vnumerator = simde_mm_fmsub_pd(vtwo_sevenths,
                                              vprojection_sum, vcorrection);
 
@@ -1281,11 +1310,9 @@ void tree_averages_cov(
 
       // scalar: weightedP = weight[n]*ps[j][n]
 
-      // One read of P_s serves all three averages. The two vector lanes
-      // are different K,Q pairs; no horizontal reduction is needed.
-      // vps = [power0[node], power1[node]] = [P_s(pair), P_s(next)]:
-      // set_pd takes lane 1 first. The internal magnitude |k+q| differs
-      // between pairs, so the two lanes read different rows.
+      // One read of P_s serves all three averages. set_pd (lane 1 first):
+      // vps = [power0[node], power1[node]] = [P_s(pair), P_s(next)]; |k+q|
+      // differs between the pairs, so the lanes read different rows.
       const v2d vps = simde_mm_set_pd(power1[node], power0[node]);
 
       // vw = [weight[node], weight[node]]: set1 copies this node's
@@ -1366,24 +1393,11 @@ void tree_averages_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one operation to
-// several numbers at once. A v2d holds two doubles, in positions called
-// lanes 0 and 1. Every operation below acts separately on two (k,a)
-// points (the response) or two (K,Q,a) configurations (the trispectrum):
-// lane 0 holds the whole calculation for one of them, lane 1 for the
-// other, and the two lanes are never combined.
-//
-// SIMDe turns each simde_mm_* call into the vector instructions of the
-// build machine (SSE2 or AVX on x86, NEON on arm64). set_pd(x1, x0) puts
-// x0 in lane 0 and x1 in lane 1: the high lane is written first.
-// set1_pd(x) copies one number into both lanes. A fused multiply-add
-// (FMA) evaluates a*b+c with the product kept exact and a single rounding
-// of the result. SIMDe emits one fused instruction on arm64 and on x86
-// builds with FMA enabled (the optimized -march=native build on FMA
-// hardware); its portable fallback for other x86 builds rounds a*b first
-// and then adds c. The two can differ in the last bit.
-// Unaligned stores (storeu) accept addresses that are not multiples of
-// 16 bytes. They still require two valid adjacent doubles in the array.
+// SIMD in halo_response_cov and halo_trispectrum_cov below (conventions in
+// the SIMD note at the top of this file): every operation acts separately
+// on two (k,a) points (the response) or two (K,Q,a) configurations (the
+// trispectrum); lane 0 holds the whole calculation for one of them, lane 1
+// for the other, and the two lanes are never combined.
 
 // ---------------------------------------------------------------------------
 // Assemble a dimensional halo-model response with explicit model choices.
@@ -1399,14 +1413,19 @@ void tree_averages_cov(
 //            + I12.
 //
 // I02 and I12 are pair moments at K = Q = k. The supplied slope is
-// dlnP_X/dlnk, without the k^3 factor. Published isotropic halo response:
-// growth=47/21, dilation=1/3, P_X=P_2h. This is Takada & Hu (2013),
-// arXiv:1302.6994v3, corrected Eq. 44 (in the note added after the
-// acknowledgments), derived in Li, Hu & Takada (2014), arXiv:1401.0385,
-// Section II C:
-// 68/21 - (1/3) dln(k^3 P_2h)/dlnk = 47/21 - (1/3) dlnP_2h/dlnk.
+// dlnP_X/dlnk, without the k^3 factor.
+//
+// Published isotropic halo response: growth=47/21, dilation=1/3,
+// P_X=P_2h. This is Takada & Hu (2013), arXiv:1302.6994v3, corrected
+// Eq. 44 (in the note added after the acknowledgments), derived in Li, Hu
+// & Takada (2014), arXiv:1401.0385, Section II C:
+//
+//   68/21 - (1/3) dln(k^3 P_2h)/dlnk = 47/21 - (1/3) dlnP_2h/dlnk.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW (separate universe, linear regime)
+// The separate-universe picture treats a region inside the long mode
+// delta_b as its own homogeneous universe with a slightly different mean
+// density; its local growth and expansion give the response.
 //   1. Growth: structure grows faster inside the long mode; the local
 //      linear power gains a factor 1 + (26/21) delta_b.
 //   2. Reference density: contrasts are measured against the global
@@ -1416,24 +1435,34 @@ void tree_averages_cov(
 //      leaves the dimensionless k^3 P unchanged; for the two-halo power
 //      this adds -(1/3) dln(k^3 P_2h)/dlnk = -1 - (1/3) dlnP_2h/dlnk.
 //   4. Sum: 26/21 + 2 - 1 = 47/21 multiplies P_2h, 1/3 multiplies its
-//      slope. One halo: the number density of halos of mass M changes by
-//      the fraction b(M) delta_b, so dI02/d(delta_b) = I12; the Eulerian
-//      bias b already contains the dilation of the halo positions.
+//      slope.
+//   5. One halo: the number density of halos of mass M changes by the
+//      fraction b(M) delta_b, so dI02/d(delta_b) = I12. The Eulerian bias
+//      b (bias relative to the evolved matter field, one plus the
+//      Lagrangian bias of the initial positions) already contains the
+//      dilation of the halo positions.
 //
-// A planar squeezed-tree construction instead uses growth=17/7,
+// A planar squeezed-tree construction (tree-level perturbation theory
+// with the long mode much longer than 1/k) instead uses growth=17/7,
 // dilation=1/2 and P_X=P_lin. At tree level, the response of P_lin(k) to
 // a long mode whose direction makes cosine mu with k is
-// dP_lin/d(delta_b) = [R1 + RK (mu^2 - 1/3)] P_lin, with isotropic part
-// R1 = 47/21 - n/3, tidal part RK = 8/7 - n and n = dlnP_lin/dlnk. A 3D
-// average over directions, <mu^2> = 1/3, leaves R1. Under flat-sky Limber
-// projection both modes lie in the plane of the sky, where
-// <mu^2> = <cos^2 theta> = 1/2, giving R1 + RK/6 = 17/7 - n/2.
+//
+//   dP_lin/d(delta_b) = [R1 + RK (mu^2 - 1/3)] P_lin,
+//   R1 = 47/21 - n/3,   RK = 8/7 - n,   n = dlnP_lin/dlnk,
+//
+// with R1 the isotropic part and RK the tidal part. A 3D average over
+// directions, <mu^2> = 1/3, leaves R1. Under flat-sky Limber projection
+// both modes lie in the plane of the sky, where <mu^2> = <cos^2 theta> =
+// 1/2, giving
+//
+//   R1 + RK/6 = 17/7 - n/2.
+//
 // In the linear limit (I11 -> 1, I12 -> 0) the planar halo response is
-// this R1+RK/6 with tree-level responses, as in Barreira, Krause &
-// Schmidt (2018), arXiv:1711.07467, Sections 2 and 4.1. This is not a
-// calibrated nonlinear tidal response. These choices are deliberately
-// explicit inputs; the code does not present the planar form as a paper
-// erratum or silently replace the published two-halo slope.
+// this R1+RK/6 with tree-level responses, as in Barreira, Krause & Schmidt
+// (2018), arXiv:1711.07467, Sections 2 and 4.1. This is not a calibrated
+// nonlinear tidal response. These choices are deliberately explicit
+// inputs; the code does not present the planar form as a paper erratum or
+// silently replace the published two-halo slope.
 //
 // If fractional=1, preserve the halo model's fractional response but use
 // a supplied target power (for example Halofit): D=(D_halo/P_halo) P_target.
@@ -1499,9 +1528,11 @@ void halo_response_cov(
   // their clustering. I12 supplies the one-halo change; growth and the
   // rescaling of k supply the two-halo change. Their sum is D_halo.
   // When requested, D_halo/P_halo transfers the fractional change to the
-  // supplied target spectrum. Each worker evaluates two independent (k,a)
-  // points: SIMD applies the same formula in both lanes, retaining each
-  // point's own power, slope and response. There is no sum between points.
+  // supplied target spectrum.
+  //
+  // Each worker evaluates two independent (k,a) points: SIMD applies the
+  // same formula in both lanes, keeping each point's own power, slope and
+  // response. There is no sum between points.
   #pragma omp parallel for schedule(static)
   for (int point=0; point<npoint; point+=2) {
     // An odd final point is repeated in lane 1 to keep reads valid.
@@ -1563,6 +1594,7 @@ void halo_response_cov(
     // for shifting k along a nonconstant spectrum; the constant term
     // collects faster growth, the reference density and the k^3 part of
     // the dilation. I12 adds the response of the one-halo contribution.
+    //
     // The optional rescaling keeps D_halo/P_halo while replacing the power
     // amplitude by P_target. This is a model choice, not another halo term.
 
@@ -1622,7 +1654,10 @@ void halo_response_cov(
 //
 // Here K=|k| and Q=|q| are wavenumber magnitudes; a is the scale factor.
 // A density "leg" means one of the four Fourier factors delta(k),
-// delta(-k), delta(q), delta(-q) in the power-spectrum covariance.
+// delta(-k), delta(q), delta(-q) in the power-spectrum covariance. Their
+// connected four-point function, the trispectrum, sets the connected
+// non-Gaussian (cNG) covariance.
+//
 // Four density legs can occupy one, two, three or four halos. Two halos
 // have two different partitions: one leg plus three, or two plus two.
 // For the covariance parallelogram (k,-k,q,-q), averaging over the angle
@@ -1639,21 +1674,27 @@ void halo_response_cov(
 // angle averages of the linear power at |k+q|, the tree bispectrum and
 // the tree trispectrum that correlate the positions of separate halos.
 //
-// In T_13 the isolated leg can be k, -k, q or -q: four choices. The
-// first two have the same magnitudes, as do the last two. Thus each
-// displayed term has coefficient two, not one. This follows directly
-// from the four set partitions ("+3 perm.") of T^2h_13 in Takada & Hu
-// (2013), Eqs. 28-29, arXiv:1302.6994. CosmoCov's tri_2h_13_cov keeps
-// one copy of each product, half of this term.
-// T_22: of the three ways to split the legs into two pairs, (k,-k)(q,-q)
-// exchanges zero momentum, a super-sample (SSC) channel excluded here;
-// (k,q)(-k,-q) and (k,-q)(-k,q) exchange |k+q| and |k-q|, whose angle
-// averages are equal, hence the factor two. T_3h: of the six choices of
-// the two legs that share a halo, (k,-k) and (q,-q) again exchange zero
-// momentum and belong to SSC; the four others pair one K leg with one Q
-// leg, hence the factor four. tree_averages_cov supplies the linear
-// power, bispectrum and trispectrum averages with the exact
-// zero-internal-momentum SSC channels already excluded.
+// Multiplicities, from counting which legs share a halo:
+//
+// - T_13 (factor 2): the isolated leg can be k, -k, q or -q. The first
+//   two have the same magnitudes, as do the last two, so each displayed
+//   term has coefficient two. This follows from the four set partitions
+//   ("+3 perm.") of T^2h_13 in Takada & Hu (2013), Eqs. 28-29,
+//   arXiv:1302.6994. The CosmoCov code's tri_2h_13_cov keeps one copy of
+//   each product, half of this term.
+//
+// - T_22 (factor 2): of the three ways to split the legs into two pairs,
+//   (k,-k)(q,-q) exchanges zero momentum, an SSC channel excluded here;
+//   (k,q)(-k,-q) and (k,-q)(-k,q) exchange |k+q| and |k-q|, whose angle
+//   averages are equal.
+//
+// - T_3h (factor 4): of the six choices of the two legs that share a halo,
+//   (k,-k) and (q,-q) again exchange zero momentum and belong to SSC; the
+//   four others pair one K leg with one Q leg.
+//
+// tree_averages_cov supplies the linear power, bispectrum and trispectrum
+// averages with the exact zero-internal-momentum SSC channels already
+// excluded.
 //
 // The moments follow nongaussian_cov.h: rows I02, I12, I13(K,Q,Q), I13(K,K,Q),
 // I04. I02 is not used here; keeping the same row layout avoids a second
@@ -1701,9 +1742,11 @@ void halo_trispectrum_cov(
   // in one, two, three or four halos. The two-halo case splits again into
   // 1+3 and 2+2 factors, giving the five terms assembled below. Mass moments
   // describe factors in the same halo; the supplied power and tree averages
-  // connect different halos. Each worker combines them for two (K,Q,a)
-  // points. SIMD keeps one complete point per lane, and each term has its
-  // own output row so its contribution can be examined before summation.
+  // connect different halos.
+  //
+  // Each worker combines them for two (K,Q,a) points. SIMD keeps one
+  // complete point per lane, and each term has its own output row so its
+  // contribution can be examined before summation.
   #pragma omp parallel for schedule(static)
   for (int point=0; point<npoint; point+=2) {
     // Lane 0 owns point; lane 1 owns next. Repeat an odd final point
@@ -1730,26 +1773,24 @@ void halo_trispectrum_cov(
     // --- 1. PACK THE INPUTS WITHOUT MIXING K AND Q ---
 
     // One trispectrum value combines two physical scales, K and Q, at the
-    // same time a. Both scales must stay inside one SIMD lane. Lane 0 holds
-    // the whole configuration at point; lane 1 holds the one at next.
-    // For example, vp[0] contains [P_K(point), P_K(next)], while vp[1]
-    // contains [P_Q(point), P_Q(next)]; K and Q are not the two lanes.
-    // This arrangement evaluates the same physics twice without coupling
-    // unrelated configurations. The three loops collect its ingredients:
-    // single-leg factors, shared-halo moments, and correlations among halos.
+    // same time a. Both scales must stay inside one SIMD lane: lane 0 holds
+    // the whole configuration at point, lane 1 the one at next. For
+    // example, vp[0] = [P_K(point), P_K(next)] and vp[1] = [P_Q(point),
+    // P_Q(next)]; K and Q are not the two lanes.
+    //
+    // The three loops below collect the ingredients: single-leg factors,
+    // shared-halo moments, and correlations among halos.
 
     // P_lin describes the correlation linking two halo positions. I11 adds
     // a halo's bias-weighted density profile for one leg. Read both at K,
     // then both at Q, so the 1+3 terms can attach the correct isolated leg.
     for (int role=0; role<2; role++) {
-      // set_pd takes lane 1 first, so lane 0 gets pk[role][point] and
-      // lane 1 pk[role][next]: P_lin at K (role 0) or Q (role 1). role
-      // selects K or Q; the lanes select the configurations point, next.
+      // set_pd (lane 1 first): vp[role] = [pk[role][point],
+      // pk[role][next]], P_lin at K (role 0) or Q (role 1).
       vp[role] = simde_mm_set_pd(pk[role][next], pk[role][point]);
 
-      // Pack I11 at the same magnitude, i11[role][point] in lane 0 and
-      // i11[role][next] in lane 1. The reversed argument order of set_pd
-      // keeps it aligned with the powers above.
+      // set_pd: vi[role] = [i11[role][point], i11[role][next]], I11 at the
+      // same magnitude as vp[role].
       vi[role] = simde_mm_set_pd(i11[role][next], i11[role][point]);
     }
 
@@ -1759,8 +1800,7 @@ void halo_trispectrum_cov(
     // I13 rows differ because the halo can contain two Q legs or two K legs.
     // vm[0] (I02) is packed with the others, but no term below reads it.
     for (int role=0; role<5; role++) {
-      // Pack one halo-moment role for both points. set_pd puts its last
-      // argument in lane 0; vm[role] is [moment(point), moment(next)].
+      // set_pd: vm[role] = [moment(point), moment(next)].
       vm[role] = simde_mm_set_pd(moments[role][next], moments[role][point]);
     }
 
@@ -1770,8 +1810,7 @@ void halo_trispectrum_cov(
     // This loop aligns each average with its own K,Q configuration; it
     // performs no new angular integral and never averages the SIMD lanes.
     for (int role=0; role<3; role++) {
-      // Pack AvgP, AvgB or AvgT in point/next lane order. set_pd receives
-      // the next-point value first because it fills the high lane first.
+      // set_pd: vt[role] = [average(point), average(next)].
       vt[role] = simde_mm_set_pd(tree[role][next], tree[role][point]);
     }
 
@@ -1780,10 +1819,11 @@ void halo_trispectrum_cov(
     // If all four legs share a halo, I04 already contains the full term.
     // For two halos with one leg in one and three in the other, a linear
     // power links I11 for the isolated leg to I13 for the remaining legs.
+    //
     // Isolating k leaves magnitudes K,Q,Q; isolating q leaves K,K,Q.
-    // Isolating -k or -q gives the same respective contribution, explaining
-    // the factor two on each group. Thus there are four partitions, grouped
-    // into two products. Every product stays within its configuration's lane.
+    // Isolating -k or -q gives the same respective contribution, hence the
+    // factor two on each group: four partitions grouped into two products.
+    // Every product stays within its configuration's lane.
 
     // mul_pd forms product = I11(K)*I11(Q) within each configuration's
     // lane, for the later 3h and 4h terms.
@@ -1843,8 +1883,10 @@ void halo_trispectrum_cov(
     // Their mass weights are I12*I11(K)*I11(Q); AvgB correlates the three
     // halo positions. Four surviving choices of the paired legs give the
     // multiplicity four: the pairs (k,-k) and (q,-q) carry zero momentum
-    // and belong to SSC. With four halos, every leg has its own I11 factor,
-    // giving I11(K)^2*I11(Q)^2. AvgT then supplies the connected correlation
+    // and belong to SSC.
+    //
+    // With four halos, every leg has its own I11 factor, giving
+    // I11(K)^2*I11(Q)^2. AvgT then supplies the connected correlation
     // between those four halos. Neither step mixes different SIMD points.
 
     // mul_pd joins the two-leg halo I12 to the two single-leg I11
@@ -1891,22 +1933,10 @@ void halo_trispectrum_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one arithmetic
-// instruction to several numbers at once; each number occupies a position
-// called a lane. v2d stores two doubles, lane 0 and lane 1. SIMDe is a
-// header-only portability library: each simde_mm_* call compiles to the
-// matching native instruction (SSE2/FMA on x86, NEON on ARM processors
-// such as Apple Silicon), or to plain C where no such instruction exists.
-// In both functions below the two lanes hold two independent radial
-// samples; no instruction combines numbers from different lanes.
-//
-// A fused multiply-add (FMA) evaluates a*b+c with one rounding when
-// supported directly by the processor. This differs from rounding a*b
-// first and then adding c; the calls below retain the chosen operations.
-// The two fused calls used here, fmadd (a*b+c) and fnmadd (c-a*b), are
-// single-rounding instructions on ARM64 NEON and on x86 with FMA enabled.
-// Unaligned loads/stores accept addresses that are not multiples of 16
-// bytes. They still require two valid adjacent doubles in the array.
+// SIMD in ssc_mask_variance_cov and ssc_shell_response_cov below
+// (conventions in the SIMD note at the top of this file): the two lanes
+// hold two independent radial samples; no instruction combines numbers
+// from different lanes.
 
 // ---------------------------------------------------------------------------
 // Average the long-wavelength density field over the angular survey mask.
@@ -2028,12 +2058,13 @@ void ssc_mask_variance_cov(
   // its angular modes by the mask power. At each distance, the Limber
   // approximation converts mode L into k=(L+1/2)/f_K, so its contribution
   // uses that distance's linear P(k,a) and the geometric factor 1/f_K^2.
-  // Sum those contributions to obtain sigma_b^2 at each distance. A worker
-  // owns two distances; SIMD shares their mask weights but keeps one
-  // complete angular sum per lane. A later stage integrates over distance.
-  // One iteration of this loop handles nodes node and node+1; the static
-  // schedule gives each thread a contiguous block of such pairs, and no
-  // thread writes another thread's outputs.
+  // Sum those contributions to obtain sigma_b^2 at each distance; a later
+  // stage integrates over distance.
+  //
+  // A worker owns two distances; SIMD shares their mask weights but keeps
+  // one complete angular sum per lane. One iteration handles nodes node
+  // and node+1; the static schedule gives each thread a contiguous block
+  // of such pairs, and no thread writes another thread's outputs.
   #pragma omp parallel for schedule(static)
   for (int node=0; node<nnode; node+=2) {
     // Each lane owns a complete sum over mask multipoles at one distance.
@@ -2119,12 +2150,14 @@ void ssc_mask_variance_cov(
 // 1/length and C_AB is dimensionless. Both terms are 1/length.
 //
 // U_A describes how the survey mean used to normalize catalog A changes:
-// mean_A = mean_A,0 [1 + integral dchi U_A(chi) delta_b(chi)]. Dividing
-// the two observed fields by their perturbed means multiplies C_AB by
-// 1 - integral dchi (U_A+U_B) delta_b. This derives the minus sign and
-// explains why the complete C_AB appears, not just its local integrand.
-// Set U=0 for a field whose estimator does not divide by a catalog mean,
-// such as cosmic shear.
+//
+//   mean_A = mean_A,0 [1 + integral dchi U_A(chi) delta_b(chi)].
+//
+// Dividing the two observed fields by their perturbed means multiplies
+// C_AB by 1 - integral dchi (U_A+U_B) delta_b. This derives the minus sign
+// and explains why the complete C_AB appears, not just its local
+// integrand. Set U=0 for a field whose estimator does not divide by a
+// catalog mean, such as cosmic shear.
 //
 // Example: a narrow galaxy slice of width Delta chi, linear bias b and no
 // magnification has U = W = b n_chi with n_chi = 1/Delta chi inside the
@@ -2135,9 +2168,9 @@ void ssc_mask_variance_cov(
 // The local-mean correction is Takada & Hu (2013), Eq. 23: for a density
 // measured against the survey mean, dP_W/d delta_b = dP/d delta_b - 2P.
 // Its radial form here follows by differentiating the projected
-// estimator. U for a
-// general counts/RSD/magnification estimator must be supplied explicitly.
-// It is not automatically the short-mode, ell-dependent window W_A.
+// estimator. U for a general estimator (counts, redshift-space
+// distortions, magnification) must be supplied explicitly. It is not
+// automatically the short-mode, ell-dependent window W_A.
 //
 // Parameters:
 //   pair_window - product W_A W_B including the chosen spin convention
@@ -2145,9 +2178,10 @@ void ssc_mask_variance_cov(
 //   power_response - dimensional D, not its dimensionless ratio D/P
 //   signal - full C_AB(ell) of the mean model whose survey-mean
 //            normalization the estimator adopts. The shared survey
-//            assembly deliberately supplies zero-IA Limber spectra here,
-//            even when its Gaussian signal adds non-Limber or IA terms;
-//            the covariance README states that approximation.
+//            assembly deliberately supplies Limber spectra without
+//            intrinsic alignments (IA) here, even when its Gaussian
+//            signal adds non-Limber or IA terms; the covariance README
+//            states that approximation.
 //   distance - positive f_K; response - output Phi, in inverse length
 // nrow counts independent pair/multipole combinations; nnode is common.
 // No dchi weight, mask variance, noise or halo-model choice is inserted.
@@ -2186,11 +2220,12 @@ void ssc_shell_response_cov(
   // the catalog means used to normalize the observed fields. The first
   // effect adds W_A*W_B*D/f_K^2. Dividing by the perturbed means reduces
   // the signal by (U_A+U_B)*C_AB to first order, explaining the subtraction.
-  // Each worker obtains this net response for one spectrum at every shell.
-  // SIMD evaluates two shells together, one per lane. Their responses stay
-  // separate because the subsequent SSC integral supplies the radial weights.
-  // One iteration of this loop is one row, a field pair at one multipole;
-  // the static schedule gives each thread a block of whole rows.
+  //
+  // Each worker obtains this net response for one spectrum at every shell:
+  // one iteration is one row, a field pair at one multipole, and the static
+  // schedule gives each thread a block of whole rows. SIMD evaluates two
+  // shells together, one per lane; their responses stay separate because
+  // the subsequent SSC integral supplies the radial weights.
   #pragma omp parallel for schedule(static)
   for (int row=0; row<nrow; row++) {
     // This spectrum's rows of W_A W_B, U_A+U_B and D, and its output row.

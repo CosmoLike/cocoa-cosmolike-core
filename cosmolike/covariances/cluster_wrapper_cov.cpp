@@ -25,34 +25,40 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Armadillo notebook wrappers of the cluster covariance components.
 //
-// The notebook binding below copies each NumPy argument into an
-// owning arma::Col, arma::Mat or arma::Cube with notebook_input_cov, so
-// C-order, Fortran-order, sliced and read-only arrays are all accepted and
-// never modified. Each wrapper below checks shapes and physical domains,
-// copies its inputs into padded malloc2d/malloc3d C workspaces with
-// contiguous rows, and calls one shared cluster_cov.c routine. Every
-// integral, SIMD loop and OpenMP team stays in C, in the same routines
-// that the production interface (cluster_interface_cov.cpp) calls. The
-// results return to Armadillo by physical indices and leave as a Python
-// dict of NumPy arrays whose storage Python capsules keep alive.
+// The notebook binding below copies each NumPy argument into an owning
+// arma::Col, arma::Mat or arma::Cube (Armadillo vector, matrix and
+// rank-3 array) with notebook_input_cov. C-order, Fortran-order, sliced
+// and read-only arrays are all accepted and never modified.
+//
+// Each wrapper below checks shapes and physical domains, copies its
+// inputs into malloc2d/malloc3d C workspaces with contiguous rows, and
+// calls one shared cluster_cov.c routine. Every integral, SIMD loop and
+// OpenMP team stays in C, in the same routines that the production
+// interface (cluster_interface_cov.cpp) calls.
+//
+// The results return to Armadillo by physical indices. CARMA, a small
+// library that converts Armadillo containers to NumPy arrays, exports
+// them as a Python dict of self-contained NumPy arrays whose memory stays
+// valid across later calls (gaussian_wrapper_cov.cpp gives the details).
 //
 // Checks print through the shared logger and end the process (critical
 // and exit, the data-vector layer's pattern); the C routines trust the
-// sizes these checks establish.
-// L denotes one consistent length unit, c/H0 in the survey workflow.
+// sizes these checks establish. L denotes one consistent length unit,
+// c/H0 in the survey workflow.
 // ---------------------------------------------------------------------------
 
 
 // ---------------------------------------------------------------------------
 // Expose count-shell quantities without assigning a mass-selection model.
 //
-// NumPy supplies selected abundances and their background-density
-// derivatives. C converts them to counts per radial distance, using the
-// shell volume. Shape and value checks precede C; a malformed notebook
-// input stops the process (critical + exit) with a message naming it,
-// before any partial C computation.
-// A Python capsule keeps each result alive across later calls.
-// No likelihood, nuisance parameter or cosmology state is read or changed.
+// NumPy supplies selected abundances and their derivatives with respect
+// to delta_b, the background density mode averaged over the survey. C
+// converts them to counts per radial distance, using the shell volume.
+//
+// Shape and value checks precede C; a malformed notebook input stops the
+// process (critical + exit) with a message naming it, before any partial
+// C computation. Each result stays valid across later calls. No
+// likelihood, nuisance parameter or cosmology state is read or changed.
 //
 // With n_i the selected comoving abundance of count bin i and
 // B_i = dn_i/d(delta_b), a shell of thickness dchi holds the volume
@@ -62,10 +68,12 @@ namespace cosmolike_interface {
 //   Phi_i(chi) = area_sr f_K^2 B_i,
 //
 // both in L^-1. integral dchi S_i gives the mean counts, and
-// integral dchi sigma_b^2 Phi_i Phi_j their SSC. Inputs: distance
-// arma::Col [nnode] (f_K in L); density and derivative arma::Mat
-// [ncount,nnode] in L^-3. Returns a dict of arma::Mat [ncount,nnode]:
-// shell_density (S_i) and shell_response (Phi_i).
+// integral dchi sigma_b^2 Phi_i Phi_j their super-sample covariance
+// (SSC), with sigma_b^2 the variance of delta_b in each shell.
+//
+// Inputs: distance arma::Col [nnode] (f_K in L); density and derivative
+// arma::Mat [ncount,nnode] in L^-3. Returns a dict of arma::Mat
+// [ncount,nnode]: shell_density (S_i) and shell_response (Phi_i).
 // ---------------------------------------------------------------------------
 py::dict covariance_counts_shell_cpp(
     const arma::Col<double>& distance, // [nnode], f_K in L
@@ -152,8 +160,8 @@ py::dict covariance_counts_shell_cpp(
 // All arrays share the same radial nodes. The caller obtains normalized
 // cluster windows, selected biases and one-halo profiles from its model.
 // This wrapper checks shapes before copying the C workspace. Each
-// returned spectrum has a Python capsule that keeps its buffer alive.
-// The ordinary covariance calculation supplies the galaxy/shear block.
+// returned spectrum stays valid across later calls. The ordinary
+// covariance calculation supplies the galaxy/shear block.
 //
 // With q_c the normalized cluster window (integral q_c dchi = 1), b_c its
 // selected bias and F_ell the core harmonic shear spin factor, the C
@@ -163,17 +171,25 @@ py::dict covariance_counts_shell_cpp(
 //   C_cg  = sum_node dchi q_c b_c W_g P_NL / f_K^2,
 //   C_cs  = F_ell sum_node dchi q_c W_s (b_c P_NL + P_cm^1h) / f_K^2.
 //
-// W_g already contains the galaxy bias. Only cluster-source spectra see
-// the selected halo's own mass profile P_cm^1h. No noise, IA,
-// magnification or RSD enters.
+// P_NL is the nonlinear matter power and W_g, W_s the galaxy and source
+// lensing windows; W_g already contains the galaxy bias. Only
+// cluster-source spectra see the selected halo's own mass profile, the
+// one-halo cluster-matter power P_cm^1h. No noise, intrinsic alignment,
+// magnification or redshift-space distortion enters.
 //
-// Inputs: ell arma::Col [nell]; distance and dchi arma::Col [nnode] in L;
-// base arma::Mat [nbase,nnode] (nlens galaxy windows, then lensing
-// windows) and window arma::Mat [ncluster,nnode], both in L^-1; bias
-// arma::Mat [ncluster,nnode]; power arma::Mat [nell,nnode] (P_NL at
-// k=(ell+1/2)/f_K) and profile arma::Cube [nrichness,nell,nnode], both in
-// L^3; richness arma::Col<int> [ncluster], the profile row of each
-// category. Returns a dict of dimensionless arma::Cube: cluster_base
+// Inputs (one length unit L):
+//   ell        arma::Col [nell]
+//   distance   arma::Col [nnode], f_K in L
+//   dchi       arma::Col [nnode], radial weights in L
+//   base       arma::Mat [nbase,nnode], nlens galaxy windows, then lensing
+//              windows, in L^-1
+//   window     arma::Mat [ncluster,nnode], q_c in L^-1
+//   bias       arma::Mat [ncluster,nnode], b_c
+//   power      arma::Mat [nell,nnode], P_NL at k=(ell+1/2)/f_K, in L^3
+//   profile    arma::Cube [nrichness,nell,nnode], P_cm^1h in L^3
+//   richness   arma::Col<int> [ncluster], the profile row of each category
+//
+// Returns a dict of dimensionless arma::Cube: cluster_base
 // [nell,ncluster,nbase] and cluster_cluster [nell,ncluster,ncluster].
 // ---------------------------------------------------------------------------
 py::dict covariance_cluster_spectra_cpp(
@@ -350,7 +366,7 @@ py::dict covariance_cluster_spectra_cpp(
 // nquad and nwindow as the caller's Limber spectra, so the matched term
 // uses their windows and nodes. Input checks stop the process (critical +
 // exit) before any allocation. Returns ell [nell] = 2..nonlimber_lmax and
-// correction [nell,nfield,nfield], both backed by Python capsules.
+// correction [nell,nfield,nfield], both valid across later calls.
 // ---------------------------------------------------------------------------
 py::dict covariance_cluster_nonlimber_cpp(
     const arma::Col<double>& a_edges, // [npanel+1] scale-factor panel edges
@@ -455,6 +471,7 @@ py::dict covariance_cluster_nonlimber_cpp(
   free(triangular);
 
   py::dict result;
+
   // CARMA returns a column as [n,1]; reshape(-1) gives the 1D vector.
   result["ell"] = carma::col_to_arr(ell).attr("reshape")(-1);
   result["correction"] = carma::cube_to_arr(correction);
@@ -601,7 +618,7 @@ py::dict covariance_cluster_moments_cpp(
 // This is separate from the supplied-weight moment integrator: notebooks
 // can inspect the abundance/profile samples or pass an independent model
 // to that integrator. All state and shape guards precede lazy core reads,
-// allocation and parallel work. Python capsules retain the output buffers.
+// allocation and parallel work. The outputs stay valid across later calls.
 //
 // For every state a, richness bin and mass node the C routine
 // halo_samples_cluster_cov evaluates the selected abundance measure
@@ -609,9 +626,13 @@ py::dict covariance_cluster_moments_cpp(
 //   weight = dlnM (rho_cb/M) f(nu,a) nu (dlnnu/dlnM) S_lambda(M,z),
 //   nu     = 1.686/sigma_cb(M,a),
 //
-// with the initialized multiplicity f of HMF_TINKER_2010 and lognormal
-// richness selection S_lambda, the linear halo bias b_h(M,a) and the profile
-// (M/rho_m) u_NFW(k|M). Massless neutrinos give rho_cb = rho_m.
+// with the initialized multiplicity f of HMF_TINKER_2010, the halo mass
+// function of Tinker et al. (2010), arXiv:1001.3162, and the lognormal
+// richness selection S_lambda. The other outputs are the linear halo bias
+// b_h(M,a) and the profile (M/rho_m) u_NFW(k|M), with u_NFW the
+// normalized Fourier profile of a Navarro-Frenk-White (NFW) halo.
+// Massless neutrinos give rho_cb = rho_m.
+//
 // Inputs: a arma::Col [state]; k arma::Mat [state,k] in (c/H0)^-1; lnm
 // and dlnm arma::Col [mass], ln(M/[Msun/h]) and positive dlnM weights.
 // Returns a dict: weight arma::Cube [state,richness,mass] in (c/H0)^-3,
@@ -738,7 +759,8 @@ py::dict covariance_cluster_halo_samples_cpp(
 
 // --- Notebook registration ------------------------------------------------
 // Copy NumPy values into Armadillo before calling the typed wrappers.
-// CARMA keeps each returned allocation alive through a Python capsule.
+// CARMA hands each returned allocation to its NumPy array, which keeps it
+// valid across later calls.
 void bind_covariance_cluster_notebook(py::module_& module)
 {
   module.def("covariance_cluster_halo_samples",
@@ -767,16 +789,18 @@ Arguments (float64):
     lnm: [mass], ln(M/[Msun/h]) inside the core sigma mass range.
     dlnm: [mass], positive quadrature weights for dlnM.
 Returns:
-    Python capsules keep the three output buffers alive.
+    A dict of new, self-contained NumPy arrays whose memory stays valid
+    across later calls:
     weight[state,richness,mass], selected dn in (c/H0)^-3;
     bias[state,mass], dimensionless linear halo bias;
     profile[state,k,mass], (M/rho_m)*u_NFW in (c/H0)^3.
     Pass these arrays to covariance_cluster_moments for mass integration.
 Scope:
-    Requires initialized massless cosmology, NFW, lognormal richness
-    selection and selection_model=0. The HMF amplitude follows the
-    initialized cluster hmf_alpha_mode. No redshift-bin selection, low-mass
-    completion, catalog normalization or environmental response is added.
+    Requires initialized massless cosmology, NFW (Navarro-Frenk-White)
+    halo profiles, lognormal richness selection and selection_model=0. The
+    HMF (halo mass function) amplitude follows the initialized cluster
+    hmf_alpha_mode. No redshift-bin selection, low-mass completion,
+    catalog normalization or environmental response is added.
     Core reader tables are warmed serially; model settings are not changed.
 )doc",
       py::arg("a"), py::arg("k"),
@@ -805,13 +829,14 @@ Arguments (float64; one consistent length unit L):
     bias: [state,mass], finite linear halo bias, dimensionless.
     profile: [state,k,mass], finite (M/rho)*u(k|M), in L^3.
 Returns:
+    A dict of new, self-contained NumPy arrays whose memory stays valid
+    across later calls:
     density[state,selection]: n_i; biased_density[state,selection]:
         integral dn S_i b. Both have units L^-3.
     J01[state,selection,k] and J11[state,selection,k], dimensionless.
     J02[state,selection,kpair], J03_KKQ[state,selection,kpair] and
-        J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6.
-        Each named array uses capsule-backed storage. Pair order is the k-grid's
-        upper triangle: (0,0),(0,1),...,(1,1),... .
+        J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6. Pair
+        order is the k-grid's upper triangle: (0,0),(0,1),...,(1,1),... .
     J_beta_mu = integral dn S_i b_beta product(profile), b_0=1, b_1=b.
 Scope:
     These are unnormalized ingredients, not a covariance. No mass function,
@@ -874,13 +899,16 @@ Units:
     One length unit L for distance/dchi; windows L^-1; power/profile L^3.
     Bias and the returned angular spectra are dimensionless.
 Returns:
-    Capsule-backed arrays cluster_base[nell,ncluster,nbase] and
-    cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric.
+    New, self-contained NumPy arrays cluster_base[nell,ncluster,nbase] and
+    cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric;
+    their memory stays valid across later calls.
 Model:
-    cc and cg use biased nonlinear matter power. Only cluster lensing
-    adds the selected halo's own mass profile. Source spectra include the
-    core harmonic spin factor. No noise, IA, magnification, RSD, non-Limber
-    correction or estimator transform is included. No global state changes.
+    Cluster-cluster (cc) and cluster-galaxy (cg) spectra use biased
+    nonlinear matter power. Only cluster lensing adds the selected halo's
+    own mass profile. Source spectra include the core harmonic spin factor.
+    No noise, intrinsic alignment (IA), magnification, redshift-space
+    distortion (RSD), non-Limber correction or estimator transform is
+    included. No global state changes.
     Validate field positivity with catalog noise before Gaussian assembly.
 )doc",
       py::arg("ell"), py::arg("distance"),
@@ -930,15 +958,18 @@ Arguments (float64 arrays):
     distance: float64 [nnode], positive f_K in one chosen length unit L.
     density: float64 [ncount,nnode], selected abundance in L^-3,
         including richness probability, completeness and redshift selection.
-    derivative: same shape, d(density)/d(delta_b), in L^-3. For a fixed
+    derivative: same shape, d(density)/d(delta_b), in L^-3, with delta_b
+        the background density mode averaged over the survey. For a fixed
         selection this is the selected, bias-weighted halo abundance.
     area_sr: angular area, in steradians, inside (0,4*pi].
 Returns:
-    Dict with capsule-backed shell_density and shell_response arrays, both
-    [ncount,nnode] in L^-1. Neither contains radial quadrature weights.
-    Integrating shell_density over dchi gives the expected counts.
-    Use shell_response with the same background kernel and two-point
-    responses to assemble count-count and count-two-point SSC.
+    Dict with shell_density and shell_response, both [ncount,nnode] in
+    L^-1, as new, self-contained NumPy arrays whose memory stays valid
+    across later calls. Neither contains radial quadrature weights.
+    Integrating shell_density over dchi gives the expected counts. Use
+    shell_response with the same background kernel and two-point
+    responses to assemble the count-count and count-two-point
+    super-sample covariance (SSC).
 Scope:
     No mass-selection model, Poisson noise, non-SSC cross term or radial
     integration is added. No global interface state is changed.

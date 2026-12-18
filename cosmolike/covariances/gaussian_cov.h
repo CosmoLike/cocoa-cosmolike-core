@@ -70,10 +70,14 @@ double gaussian_noise_pair_cov(
 // See gaussian_cov.c for the physical sums and parallel work ownership.
 // Covariance rows and columns are indexed observable*nbin + bin.
 //
-// Gaussian: Cov[(r,i),(s,j)] = sum_ell K_(p_r,i)(ell) G_rs(ell)
-// K_(p_s,j)(ell), plus exact pair-count pure noise on equal real-space
-// bins. realspace = 1 selects that real-space split; 0 means Fourier
-// bands, which keep all noise in the harmonic sum. fsky = area_sr/(4 pi).
+// Gaussian, with K the bin-operator rows, p_r the probe of observable r
+// and G_rs(ell) the harmonic Wick covariance of observables r and s:
+//
+//   Cov[(r,i),(s,j)] = sum_ell K_(p_r,i)(ell) G_rs(ell) K_(p_s,j)(ell),
+//
+// plus exact pair-count pure noise on equal real-space bins. realspace = 1
+// selects that real-space split; 0 means Fourier bands, which keep all
+// noise in the harmonic sum. fsky = area_sr/(4 pi).
 void gaussian_matrix_cov(
     const int nell,                       // consecutive integer multipoles
     const int nfield,                     // lens plus source catalogs
@@ -91,9 +95,13 @@ void gaussian_matrix_cov(
     double* const* output                 // [nobs*nbin,nobs*nbin]
   );
 
-// Connected: C[(r,i),(s,j)] = sum_node W_r W_s T[p_r*nbin+i][p_s*nbin+j]
-// measure, with W_r = W_A*W_B of observable r and T the angularly projected
-// matter trispectrum, read only where p_r <= p_s (i <= j if p_r = p_s).
+// Connected (non-Gaussian) term, with W_r = W_A*W_B the radial window of
+// observable r and T the matter trispectrum (the connected four-point
+// function of the density) already transformed to the angular bins:
+//
+//   C[(r,i),(s,j)] = sum_node W_r W_s T[p_r*nbin+i][p_s*nbin+j] measure.
+//
+// T is read only where p_r <= p_s (i <= j if p_r = p_s).
 void connected_matrix_cov(
     const int nobs,                       // measured catalog pairs
     const int nbin,                       // bins for each observable
@@ -112,14 +120,16 @@ void connected_matrix_cov(
 // kernel[probe*nbin+bin][ell] is (2 ell+1)/(4 pi) times the area average
 // over the bin of the probe's Wigner kernel d^ell (d22, d2-2, d20, d00),
 // so a binned correlation is sum_ell kernel[row][ell] C_ell. Spin rows are
-// zero at ell = 0, 1. A wide bin is split into panels: nquad counts the
-// Gauss-Legendre nodes of each panel (a supported stored/generated rule), not
-// of the whole bin.
+// zero at ell = 0, 1.
+//
+// A wide bin is split into panels: nquad counts the Gauss-Legendre (GL)
+// nodes of each panel (a supported stored/generated rule), not of the
+// whole bin.
 void realspace_operator_cov(
     const int nbin,            // number of angular bins
     const double* edges_rad,   // [nbin+1], strictly increasing in [0, pi]
     const int ell_max,         // highest included integer multipole, >= 2
-    const int nquad,           // tabulated GL rule per bin; caller refines
+    const int nquad,           // GL nodes per panel; caller refines
     double* const* kernel      // [4*nbin][ell_max+1], overwritten
   );
 
@@ -137,15 +147,18 @@ void bandpower_operator_cov(
   );
 
 // Integrate the two-position survey footprint over each angular annulus:
+//
 //   pair_area[b] = 8 pi^2 Delta_x,b sum_L C_L^W scalar_kernel[b][L],
+//
 // in sr^2, with Delta_x,b = cos(theta_low,b) - cos(theta_high,b). A
 // full-sky mask gives 8 pi^2 Delta_x,b; gaussian_cov.c has the derivation.
-// The raw mask has C_0=area_sr^2/(4 pi); retain its monopole and dipole.
-// scalar_kernel is the bin-averaged w operator from gaussian_cov.c,
+//
+// The raw mask has C_0=area_sr^2/(4 pi); keep its monopole and dipole.
+// scalar_kernel holds the bin-averaged w rows of realspace_operator_cov,
 // including (2L+1)/(4 pi). No density or ellipticity factor is inserted:
 // pass pair_area[b] unchanged to gaussian_noise_pair_cov, which supplies
-// the catalog and shear-component factors.
-// Inputs stay read-only. The caller owns the overwritten output array.
+// the catalog and shear-component factors. Inputs stay read-only; the
+// caller owns the overwritten output array.
 void mask_pair_area_cov(
     const int nbin,                     // number of angular bins
     const int nmask,                    // mask multipoles 0..nmask-1

@@ -26,33 +26,30 @@ namespace py = pybind11;
 namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
-// Armadillo notebook wrappers of the covariance components.
+// Armadillo notebook wrappers of the non-Gaussian covariance components:
+// super-sample covariance (SSC, from density modes larger than the
+// survey), halo-model moments and trispectra, and the connected
+// non-Gaussian (cNG) matrix.
 //
-// Each function below exposes one step of the covariance calculation:
+// They follow the boundary path described at the top of
+// gaussian_wrapper_cov.cpp. The binding copies each NumPy argument into
+// an owning Armadillo container (notebook_input_cov); the wrapper checks
+// it and copies it into contiguous C rows; the shared C routine does
+// every integral; CARMA exports the result as a self-contained NumPy
+// array. Checks print through the shared logger and end the process.
 //
-//   NumPy argument (C order, Fortran order, a sliced view or read-only)
-//     -> notebook_input_cov, called by the binding: a private copy in an
-//        owning arma::Col, arma::Mat or arma::Cube; the caller's array is
-//        never written or aliased
-//     -> wrapper here: shape and physical-domain checks, then a short copy
-//        into a padded malloc2d/malloc3d C workspace with contiguous rows
-//     -> shared C routine: every integral, SIMD loop and OpenMP team, the
-//        same routine that the production interface calls
-//     -> copy back into Armadillo; CARMA exports the result to NumPy.
-//        A Python capsule keeps its storage alive across later calls.
-//
-// Checks print through the shared logger and end the process (critical
-// and exit), exactly as the C routines do on the inputs they check
-// themselves; the wrappers test shapes, physical domains and
-// initialization first, so the C routines can trust the rest. Core
-// units: distances
-// in c/H0, wavenumbers in (c/H0)^-1, matter power in (c/H0)^3 and white
-// noise in steradians.
+// Several wrappers read the initialized linear power, growth and halo
+// tables, and check first that those tables exist. Core units: distances
+// in c/H0, wavenumbers in (c/H0)^-1 and matter power in (c/H0)^3.
 // ---------------------------------------------------------------------------
 
 
 // ---------------------------------------------------------------------------
 // Long-mode background strength of each radial shell for SSC.
+//
+// delta_b is the density mode averaged over the survey footprint, and
+// sigma_b^2 its variance; C_L^W is the angular power spectrum of the mask
+// and f_K the transverse comoving distance of the shell.
 //
 // The output describes the background power of a radial shell in the
 // long-mode Limber approximation. It has units of length; the radial
@@ -115,13 +112,18 @@ arma::Col<double> covariance_ssc_mask_variance_cpp(
 //
 //   Phi(row,chi) = W_A W_B D((ell+1/2)/f_K)/f_K^2 - (U_A+U_B) C_AB(ell),
 //
-// so that delta C_AB = integral dchi Phi delta_b(chi). Inputs: distance
-// arma::Col [nnode] (f_K, c/H0); signal arma::Col [nrow], the full C_AB
-// of each row; pair_window, mean_window and power_response arma::Mat
-// [nrow,nnode] in (c/H0)^-2, (c/H0)^-1 and (c/H0)^3. pair_window includes
-// the spin convention of the spectra; mean_window is zero for a field not
-// normalized by its catalog mean. The result is an arma::Mat [nrow,nnode]
-// in (c/H0)^-1.
+// so that delta C_AB = integral dchi Phi delta_b(chi).
+//
+// Inputs:
+//   distance        arma::Col [nnode], f_K in c/H0
+//   signal          arma::Col [nrow], the full C_AB of each row
+//   pair_window     arma::Mat [nrow,nnode], W_A W_B in (c/H0)^-2, with the
+//                   spin convention of the spectra
+//   mean_window     arma::Mat [nrow,nnode], U_A+U_B in (c/H0)^-1; zero for
+//                   a field not normalized by its catalog mean
+//   power_response  arma::Mat [nrow,nnode], D in (c/H0)^3
+//
+// The result is an arma::Mat [nrow,nnode] in (c/H0)^-1.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_ssc_shell_response_cpp(
     const arma::Col<double>& distance,       // [nnode], transverse distances
@@ -222,9 +224,10 @@ py::tuple covariance_halo_moments_cpp(
   }
 
   // The C routine reads the linear power, growth, sigma(M) and NFW
-  // profile tables: a must lie in their initialized range [a_min,1), k is
-  // nonnegative (k=0 is the large-scale limit, u=1), and the mass panels
-  // increase inside [halo_sigma_min, halo_m[RANGE_MAX]].
+  // (Navarro-Frenk-White) halo profile tables. a must lie in their
+  // initialized range [a_min,1), k is nonnegative (k=0 is the large-scale
+  // limit, u=1), and the mass panels increase inside
+  // [halo_sigma_min, halo_m[RANGE_MAX]].
   if (cosmology.lnPL == nullptr
       || cosmology.G == nullptr
       || like.halo_model[3] != HALO_PROFILE_NFW) {
@@ -311,6 +314,7 @@ py::tuple covariance_halo_moments_cpp(
 // Read one vector or a matrix of physical wavenumbers at a shared a.
 // Matrix rows are independent integration batches distributed by C over
 // OpenMP workers; a vector is a single row, read in order by one worker.
+//
 // The C routine power_rows_cov calls the core readers: linear selects the
 // linear total-matter p_lin(k,a), otherwise the configured nonlinear
 // Pdelta(k,a). k is an arma::Mat in (c/H0)^-1; the result is an arma::Mat
@@ -384,10 +388,12 @@ arma::Col<double> covariance_power_vector_cpp(
 // every radial shell; only the scalar shift -log10(f_K) changes with the
 // shell. This wrapper reaches linear_power_logk_rows_cov, which skips the
 // per-sample log10 of the standard reader (spectra_cov.h documents the
-// mechanism). The result is not bitwise the standard reader at
-// k = 10^(log10k+shift): the shifted sum rounds differently in the last
-// bits. log10k is an arma::Mat of finite values of either sign; the
-// result has its shape, in (c/H0)^3.
+// mechanism).
+//
+// The result is not bitwise the standard reader at k = 10^(log10k+shift):
+// the shifted sum rounds differently in the last bits. log10k is an
+// arma::Mat of finite values of either sign; the result has its shape, in
+// (c/H0)^3.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_power_logk_cpp(
     const double a,                   // scale factor
@@ -434,9 +440,11 @@ arma::Mat<double> covariance_power_logk_cpp(
 // covariance_tree_averages_cpp, but the npair x nangle power table never
 // exists in full: tree_averages_logk_cov (spectra_cov.c, whose header
 // carries the full argument) evaluates one even block of pairs at a time
-// into a cache-resident buffer. log10s is the run-constant [npair,nangle]
-// base-10 log of the internal momenta and shift is -log10(f_K); the
-// result is an arma::Mat [3,npair] with rows AvgP, AvgB, AvgT.
+// into a cache-resident buffer.
+//
+// log10s is the run-constant [npair,nangle] base-10 log of the internal
+// momenta and shift is -log10(f_K); the result is an arma::Mat [3,npair]
+// with rows AvgP, AvgB, AvgT.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_tree_averages_logk_cpp(
     const arma::Mat<double>& k,      // [2,npair], positive K and Q
@@ -537,11 +545,13 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
 // For each pair of wavenumber magnitudes K and Q, the C routine
 // tree_averages_cov averages over the angle theta between k and q, with
 // weights for integral dtheta/pi, the tree-level quantities
-// AvgP = <P_lin(|k+q|)>, AvgB and AvgT built from the F2 and F3 kernels.
-// corner = 1+cos(theta) avoids cancellation near theta = pi.
-// The angular rule and its power samples are supplied together. The
-// arrays must describe the same K,Q pairs and the same angular nodes;
-// otherwise the cancellations between perturbation diagrams are lost.
+// AvgP = <P_lin(|k+q|)>, AvgB and AvgT. AvgB and AvgT are built from F2
+// and F3, the second- and third-order perturbation-theory kernels.
+//
+// corner = 1+cos(theta) avoids cancellation near theta = pi. The angular
+// rule and its power samples are supplied together. The arrays must
+// describe the same K,Q pairs and the same angular nodes; otherwise the
+// cancellations between perturbation diagrams are lost.
 //
 // Arrays: k and pk arma::Mat [2,npair] (K,Q in (c/H0)^-1; P_lin(K),
 // P_lin(Q) in (c/H0)^3); corner and weight arma::Col [nangle]; ps
@@ -633,8 +643,10 @@ arma::Mat<double> covariance_tree_averages_cpp(
 // ---------------------------------------------------------------------------
 // The five halo-model contributions to the angle-averaged trispectrum.
 //
-// Four density legs k,-k,q,-q can sit in one to four halos. The C routine
-// halo_trispectrum_cov returns, at each point (K,Q,a),
+// The trispectrum T is the connected four-point function of the density
+// in Fourier space. Its four density legs k,-k,q,-q can sit in one to
+// four halos. The C routine halo_trispectrum_cov returns, at each point
+// (K,Q,a),
 //
 //   T_1h = I04(K,K,Q,Q),
 //   T_13 = 2 [P_K I11(K) I13(K,Q,Q) + P_Q I11(Q) I13(K,K,Q)],
@@ -645,6 +657,7 @@ arma::Mat<double> covariance_tree_averages_cpp(
 // Keep the five halo contributions separate in the returned array so
 // callers can examine their scale dependence before projecting their sum.
 // All supplied moments and powers must refer to the same density field.
+//
 // Inputs: pk and i11 arma::Mat [2,npoint] (K and Q rows), moments
 // arma::Mat [5,npoint] in the roles of covariance_halo_moments_cpp, tree
 // arma::Mat [3,npoint]. The result is an arma::Mat [5,npoint] with rows
@@ -712,6 +725,7 @@ arma::Mat<double> covariance_halo_trispectrum_cpp(
 //
 // where slope = dlnP_X/dlnk of the spectrum the caller chose. fractional
 // returns D = (D_halo/P_halo) P_target instead of D_halo.
+//
 // The two coefficients and the differentiated spectrum are explicit:
 // the Python workflow selects a response prescription, not the binding.
 // Row 0 returns halo power; row 1 returns its dimensional response or
@@ -795,10 +809,10 @@ arma::Mat<double> covariance_halo_response_cpp(
 // Inputs are const Armadillo copies; the caller's arrays are untouched.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_project_connected_cpp(
-    const arma::Col<int>& probes,        // (observable), xi+,xi-,gamma_t,w
-    const arma::Mat<double>& pair_window,// (observable,node), W_A W_B
-    const arma::Cube<double>& projected, // (4*bin,4*bin,node), transformed T
-    const arma::Col<double>& measure     // (node), dchi/(area*f_K^6)
+    const arma::Col<int>& probes,        // [nobs], xi+,xi-,gamma_t,w = 0..3
+    const arma::Mat<double>& pair_window,// [nobs,nnode], W_A W_B
+    const arma::Cube<double>& projected, // [4*nbin,4*nbin,nnode], T
+    const arma::Col<double>& measure     // [nnode], dchi/(area*f_K^6)
   )
 {
   if (probes.is_empty()
@@ -866,8 +880,9 @@ arma::Mat<double> covariance_project_connected_cpp(
 
 // --- Notebook registration ------------------------------------------------
 // Copy NumPy values into Armadillo before calling the typed wrappers.
-// CARMA keeps each returned allocation alive through a Python capsule.
-// A column has shape [n,1]. reshape(-1) exposes the same data as [n].
+// CARMA hands each returned allocation to its NumPy array, which keeps it
+// valid across later calls. carma::col_to_arr returns a column with
+// shape [n,1]; reshape(-1) exposes the same data as [n].
 void bind_covariance_nongaussian_notebook(py::module_& module)
 {
   // mask_cl [nmask], distance [nnode], power [nnode,nmask] -> [nnode].
@@ -1063,6 +1078,8 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
       py::arg("inputs"), py::arg("growth_coefficient"),
       py::arg("dilation_coefficient"), py::arg("fractional") = true);
 
+  // probes [nobs] int32, pair_window [nobs,nnode], projected
+  // [4*nbin,4*nbin,nnode] and measure [nnode] -> [nobs*nbin,nobs*nbin].
   module.def("covariance_project_connected", [](
           const py::object& probes,
           const py::object& pair_window,
@@ -1092,9 +1109,10 @@ are float64 and share their radial nodes. Signed inputs are
 retained. The common matter model and its approximations belong to the
 caller; this operation does not compute halo physics or add SSC/noise.
 
-Returns a capsule-backed symmetric [nobservable*nbin,nobservable*nbin] matrix,
-with bin inside observable. Every entry retains increasing radial-node
-sum order. No input or cosmology/likelihood state is changed.
+Returns a symmetric [nobservable*nbin,nobservable*nbin] matrix, with bin
+inside observable, as a new, self-contained NumPy array whose memory stays
+valid across later calls. Every entry retains increasing radial-node sum
+order. No input or cosmology/likelihood state is changed.
 )doc",
       py::arg("probes"), py::arg("pair_window"),
       py::arg("projected"), py::arg("measure"));

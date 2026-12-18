@@ -8,9 +8,7 @@ extern "C" {
 // A snapshot of the radial inputs to a covariance calculation. Distances
 // and the dchi quadrature weights are in c/H0; every window is in
 // (c/H0)^-1. Field order is lenses, then sources. No data-vector exclusion
-// or scale cut is applied to these fields. Window roles a field does not
-// use stay zero: lens window[2] always, source window[2] without IA, and
-// source window[3] and window[4] always.
+// or scale cut is applied to these fields.
 //
 // The five window roles, with n_l H/H0 the lens density per unit distance:
 //   0  density: b1 n_l H/H0 (lens), n_s H/H0 (source)
@@ -18,8 +16,14 @@ extern "C" {
 //   2  signed NLA: -C1 n_s H/H0 (source only)
 //   3  quadratic-bias density b2 n_l H/H0 (lens only)
 //   4  tidal-bias density bs2 n_l H/H0 (lens only)
-// Roles 3 and 4 feed only oneloop_bias_spectra_cov; the interfaces export
-// roles 0 to 2.
+//
+// IA is the intrinsic alignment of galaxy shapes; NLA is the nonlinear
+// alignment model of IA, with amplitude C1 (IA.c).
+//
+// Window roles a field does not use stay zero: lens window[2] always,
+// source window[2] without IA, and source windows 3 and 4 always. Roles 3
+// and 4 feed only oneloop_bias_spectra_cov; the interfaces export roles 0
+// to 2.
 struct radial_cov {
   int nnode;            // number of common radial samples (nodes)
   int nlens;            // number of lens fields
@@ -70,15 +74,18 @@ void power_rows_cov(
 
 // Read linear power for rows of base-10 log wavenumbers plus one scalar
 // shift: the physical wavenumber of sample m is 10^(log10k[m]+shift) in
-// (c/H0)^-1. Built for the connected-covariance angle grid, whose log
-// wavenumbers are shared by every radial shell up to the per-shell shift
-// -log10(f_K); taking the logarithms once removes the per-sample log10
-// from the standard reader's critical path (it computes the table index,
-// so every load waits on it), and the call-constant z half of the
-// bilinear read collapses into a small per-call slice. Neither is
-// bitwise the standard reader: the shifted sum and the regrouped
-// bilinear differ from power_rows_cov with linear=1 in the last bits.
-// Shapes, units, ownership and the OpenMP contract match power_rows_cov.
+// (c/H0)^-1. Shapes, units, ownership and the OpenMP contract match
+// power_rows_cov.
+//
+// Built for the connected-covariance angle grid, whose log wavenumbers are
+// shared by every radial shell up to the per-shell shift -log10(f_K).
+// Taking the logarithms once removes the per-sample log10 from the
+// critical path, and the call-constant z half of the bilinear read
+// collapses into a small per-call slice.
+//
+// Results differ from power_rows_cov with linear=1 in the last bits: the
+// shifted sum and the regrouped bilinear are not bitwise the standard
+// reader.
 void linear_power_logk_rows_cov(
     const double a,                  // shared scale factor
     const int nrow,                  // independent log-wavenumber rows
@@ -92,6 +99,7 @@ void linear_power_logk_rows_cov(
 // pairs at a time, so the npair x nangle power table never exists in
 // full: its 127 MB write and re-read per shell become one cache-resident
 // 2 MB buffer, and only the log-wavenumber table streams from memory.
+//
 // Results are bit-for-bit those of the two separate stages (the .c
 // header gives the argument). Shapes follow the two stages; log10s is
 // [npair][nangle] and shift is -log10(f_K). Call serially.
@@ -111,12 +119,18 @@ void tree_averages_logk_cov(
 // Evaluate every field pair on one common radial rule. This is a Limber
 // spectrum builder, not a non-Limber approximation at small multipoles.
 // Output rows use i-major triangular order: (0,0),(0,1),...,(1,1),...
+//
 // Spectra are in the core harmonic convention, before the extra spin
 // conversion in the real-space data-vector kernels. Noise is not included.
 // No cache: the caller owns the ell grid and output, and calls serially.
-// linear selects the power: 0 = the core's run-mode Pdelta(k,a),
-// 1 = p_lin(k,a), 2 = D(a)^2 p_lin(k,1), the separable linear field that
-// the non-Limber correction subtracts.
+//
+// linear selects the power:
+//   0 = the core's run-mode Pdelta(k,a),
+//   1 = p_lin(k,a),
+//   2 = D(a)^2 p_lin(k,1), the separable linear field that the non-Limber
+//       correction subtracts.
+// include_rsd = 1 adds the redshift-space distortion (RSD) window to every
+// lens field.
 void limber_spectra_cov(
     const struct radial_cov* radial, // immutable snapshot
     const int nell,                 // number of supplied ell nodes
@@ -129,12 +143,17 @@ void limber_spectra_cov(
 // Add the one-loop galaxy-bias terms (quadratic bias b2 and tidal bias bs2)
 // to the Limber spectra of every pair with a lens field, in place. spectra
 // holds the rows of limber_spectra_cov on the same snapshot (linear = 0),
-// in the same i-major order. The loop templates are the core C-FAST-PT
-// tables of get_FPT_bias (pt_cfastpt.c), read at k = (ell+1/2)/f_K with
-// the data vector's normalization and D(a)^4 growth. Lens-lens rows gain
-// the two bins' bilinear one-loop spectrum, lens-source rows the one-loop
-// galaxy-matter term on the source's complete Limber window. Requires
-// b3 = 0 and bK = 0 in every lens bin. Call serially, outside OpenMP.
+// in the same i-major order.
+//
+// The loop templates are the tables of get_FPT_bias (pt_cfastpt.c),
+// computed by C-FAST-PT, the C version of the FAST-PT one-loop integrator.
+// They are read at k = (ell+1/2)/f_K with the data vector's normalization
+// and D(a)^4 growth.
+//
+// Lens-lens rows gain the two bins' bilinear one-loop spectrum, lens-source
+// rows the one-loop galaxy-matter term on the source's complete Limber
+// window. Requires b3 = 0 and bK = 0 in every lens bin. Call serially,
+// outside OpenMP.
 void oneloop_bias_spectra_cov(
     const struct radial_cov* radial, // immutable snapshot
     const int nell,                 // number of supplied ell nodes
@@ -145,12 +164,16 @@ void oneloop_bias_spectra_cov(
 // Return the exact separable-linear spectrum and its matching Limber
 // approximation for all pairs, including unmeasured crosses. Subtract
 // the latter from the former before adding a nonlinear Limber spectrum.
-// Field order and units match spectra_cov.h. No shot/shape noise is added.
+// Field order and units match limber_spectra_cov. No shot/shape noise is
+// added.
 //
 // Both describe the same linear field D(a) delta(k,1): for l = 2..lmax,
+//
 //   exact[p][l-2]   = (2/pi) integral dlnk k^3 P_lin(k,1) F_A F_B,
 //   matched[p][l-2] = the Limber projection of D(a)^2 P_lin(k,1),
+//
 // with F the spherical-Bessel transfer of each field of pair p.
+//
 // include_rsd adds the lens redshift-distortion transfer (the j_l''
 // kernel) to the exact term and the matching distortion window to the
 // Limber term. amin, nwindow and include_ia must equal the values used
@@ -173,14 +196,20 @@ void nonlimber_spectra_cov(
 // quadrature) and logarithmic (the same fields at chi_min*exp(i*dlnchi),
 // i = 0..nchi-1, up to chi(amin)), which may hold more lens-type fields
 // than the core catalogs (cluster_cov.c inserts the clusters).
-// rsd = NULL leaves out redshift-space distortions; otherwise rsd[f][i]
+//
+// rsd = NULL leaves out redshift-space distortions. Otherwise rsd[f][i]
 // is the unbiased density per unit distance of lens-type field f < nlens
 // at logarithmic node i, and each lens-type transfer gains the Kaiser
-// term -integral dchi rsd_f f(a) D(a) j_l''(k chi). limber_rsd = 1 gives
-// the matched term the Limber distortion window (the galaxy forecasts,
-// whose Limber spectra carry it); 0 leaves it without RSD (the cluster
-// forecast). The caller validates the model as nonlimber_spectra_cov
-// does and keeps ownership of both snapshots.
+// term (the linear redshift-space distortion)
+//
+//   -integral dchi rsd_f f(a) D(a) j_l''(k chi),
+//
+// with f(a) = dln D/dln a the linear growth rate.
+//
+// limber_rsd = 1 gives the matched term the Limber distortion window (the
+// galaxy forecasts, whose Limber spectra carry it); 0 leaves it without
+// RSD (the cluster forecast). The caller validates the model as
+// nonlimber_spectra_cov does and keeps ownership of both snapshots.
 void nonlimber_pairs_cov(
     const struct radial_cov* radial,      // Limber quadrature snapshot
     const struct radial_cov* logarithmic, // same fields on ln(chi) nodes
@@ -197,7 +226,9 @@ void nonlimber_pairs_cov(
 // Add exact-minus-matched only to galaxy-containing rows at integer ell.
 // Multipoles outside [2,lmax] and all source-source rows remain unchanged.
 // The result is the hybrid spectrum
+//
 //   nonlinear Limber + exact separable linear - matched linear Limber.
+//
 // Every ell inside [2,lmax] must be an integer (the C++ entry points
 // reject fractional values there); amin, nwindow and include_ia must
 // match radial, as for nonlimber_spectra_cov.
@@ -218,8 +249,11 @@ void apply_nonlimber_cov(
 // Replace just the galaxy-density pairs through lmax (inclusive) by the
 // nonlinear geometric-mean projection. The caller has already checked
 // flat geometry, massless neutrinos, linear galaxy bias, no magnification
-// or RSD and integer multipoles inside the cap. The other pairs retain
-// the FKEM or Limber values already stored in spectra.
+// or RSD and integer multipoles inside the cap.
+//
+// The other pairs retain the values already stored in spectra: Limber, or
+// the FKEM hybrid of apply_nonlimber_cov (Fang, Krause, Eifler & MacCrann,
+// arXiv:1911.11947).
 void apply_svd_gg_cov(
     const struct radial_cov* radial, // shared quadrature and field order
     const double amin,              // far boundary in scale factor
@@ -233,24 +267,29 @@ void apply_svd_gg_cov(
     double* const* spectra          // [triangular pair][nell], in/out
   );
 
-// An opaque workspace: callers hold only a pointer. It owns the FFTW
-// plans, the saved forward transform of every radial input and one
-// scratch row per OpenMP worker (members documented in spectra_cov.c).
+// The FFTLog workspace. FFTLog evaluates the spherical-Bessel integrals
+// below with a fast Fourier transform (FFTW) in ln(chi). The workspace is
+// opaque: callers hold only a pointer. It owns the FFTW plans, the saved
+// forward transform of every radial input and one scratch row per OpenMP
+// worker (members documented in spectra_cov.c).
 struct fftlog_workspace_cov;
 
 // The inverse_power value of a redshift-space input: its kernel is the
 // second derivative j_l''(t) instead of a power of j_l(t).
 #define FFTLOG_RSD_COV 4
 
-// Prepare F_l(k) = integral dlnchi f(chi) j_l(k chi)/(k chi)^p.
-// chi[i] = chi_min*exp(i*dlnchi); p is 0 (density) or 2 (lensing).
+// Prepare F_l(k) = integral dlnchi f(chi) j_l(k chi)/(k chi)^p, with
+// chi[i] = chi_min*exp(i*dlnchi) and p = 0 (density) or 2 (lensing).
+//
 // f already includes the dchi -> dlnchi Jacobian: f = chi*W for a radial
 // weight W per unit distance (growth included), so
-// F = integral dchi W j_l(k chi)/(k chi)^p.
-// p = FFTLOG_RSD_COV selects F = integral dchi W j_l''(k chi), the
-// Kaiser term of a density field in redshift space.
-// No spin factor is supplied here; the caller multiplies F by its angular
-// factor. Distances and inverse wavenumbers use the same units.
+//
+//   F = integral dchi W j_l(k chi)/(k chi)^p.
+//
+// p = FFTLOG_RSD_COV selects F = integral dchi W j_l''(k chi), the Kaiser
+// term of a density field in redshift space. No spin factor is supplied
+// here; the caller multiplies F by its angular factor. Distances and
+// inverse wavenumbers use the same units.
 //
 // Grid contract: nchi >= 3; padding >= 1 zero samples below chi_min;
 // nfft >= 8 and nfft >= nchi+2*padding, even, with no prime factor
@@ -279,14 +318,20 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   );
 
 // Return F_l(k) for the consecutive integer multipoles
-// l = first, ..., first+nell-1, with first >= 2.
-// nell <= 16 bounds the temporary Mellin kernels. The output k grid has
-// nk=nchi+2*extra nodes and is shared by every field at a given ell:
+// l = first, ..., first+nell-1, with first >= 2. nell <= 16 bounds the
+// temporary Mellin kernels (the analytic Bessel integral of each power of
+// chi).
+//
+// The output k grid has nk = nchi+2*extra nodes and is shared by every
+// field at a given ell:
+//
 //   wave[index][q] = k0*exp((q-extra)*dlnchi),  k0 = (l+1)/chi_max,
+//
 // with chi_max the last radial sample. Its logarithmic step equals
 // dlnchi, so a later k integral uses dlnk = dlnchi.
-// transfer[index][field][q] is that field's F_l at wave[index][q].
-// All output entries are overwritten; arrays must not overlap.
+//
+// transfer[index][field][q] is that field's F_l at wave[index][q]. All
+// output entries are overwritten; arrays must not overlap.
 void fftlog_execute_cov(
     struct fftlog_workspace_cov* work, // prepared radial transforms
     const int first,                  // first integer ell, >= 2
@@ -299,12 +344,15 @@ void fftlog_execute_cov(
 // after the last execution; returned transfers stay valid.
 void fftlog_free_cov(struct fftlog_workspace_cov* work);
 
-// Add the TATT terms beyond NLA to supplied E spectra. Fill B spectra
-// from zero. Both outputs use triangular all-field pairs as in spectra_cov.
-// ee must come from limber_spectra_cov on the same snapshot, built with
-// include_ia = 1 and without RSD. B modes enter the real-space estimators
-// with opposite signs: xi+ measures EE+BB and xi- measures EE-BB
-// (gaussian_cov.c applies the signs). Call outside an OpenMP region.
+// Add the TATT (tidal alignment and tidal torquing) terms beyond NLA to
+// supplied E spectra, and fill B spectra from zero. Both outputs use the
+// triangular all-field pairs of limber_spectra_cov. ee must come from
+// limber_spectra_cov on the same snapshot, built with include_ia = 1 and
+// without RSD.
+//
+// B modes enter the real-space estimators with opposite signs: xi+
+// measures EE+BB and xi- measures EE-BB (gaussian_cov.c applies the
+// signs). Call outside an OpenMP region.
 void tatt_spectra_cov(
     const struct radial_cov* radial, // NLA windows and common quadrature
     const int nell,                 // requested multipole count

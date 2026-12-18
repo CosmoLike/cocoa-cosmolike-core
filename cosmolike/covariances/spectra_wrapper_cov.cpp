@@ -25,28 +25,18 @@ namespace py = pybind11;
 namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
-// Armadillo notebook wrappers of the covariance components.
+// Armadillo notebook wrapper of the covariance spectra.
 //
-// Each function below exposes one step of the covariance calculation:
+// It follows the boundary path described at the top of
+// gaussian_wrapper_cov.cpp. The binding copies ell and a_edges into
+// owning Armadillo vectors (notebook_input_cov). The wrapper checks them
+// and the initialized state, then calls the shared C spectrum routines,
+// the same ones that the production interface calls.
 //
-//   NumPy argument (C order, Fortran order, a sliced view or read-only)
-//     -> notebook_input_cov, called by the binding: a private copy in an
-//        owning arma::Col, arma::Mat or arma::Cube; the caller's array is
-//        never written or aliased
-//     -> wrapper here: shape and physical-domain checks, then a short copy
-//        into a padded malloc2d/malloc3d C workspace with contiguous rows
-//     -> shared C routine: every integral, SIMD loop and OpenMP team, the
-//        same routine that the production interface calls
-//     -> copy back into Armadillo; CARMA exports the result to NumPy,
-//        where it owns its memory independently of later calls.
-//
-// Checks print through the shared logger and end the process (critical
-// and exit), exactly as the C routines do on the inputs they check
-// themselves; the wrappers test shapes, physical domains and
-// initialization first, so the C routines can trust the rest. Core
-// units: distances
-// in c/H0, wavenumbers in (c/H0)^-1, matter power in (c/H0)^3 and white
-// noise in steradians.
+// CARMA exports each result as a self-contained NumPy array whose memory
+// stays valid across later calls. Checks print through the shared logger
+// and end the process. Core units: distances in c/H0, wavenumbers in
+// (c/H0)^-1 and matter power in (c/H0)^3.
 // ---------------------------------------------------------------------------
 
 
@@ -62,17 +52,25 @@ namespace cosmolike_interface {
 //   C_AB(ell) = integral dchi W_A W_B P((ell+1/2)/f_K, a) / f_K^2,
 //
 // evaluated on one common Gauss-Legendre rule over the supplied panels in
-// scale factor (radial_inputs_cov, limber_spectra_cov). include_rsd adds
-// one common RSD window to each lens wherever it appears. include_ia adds
-// the signed NLA window or, for TATT, its further E terms and B spectra
-// (tatt_spectra_cov). include_oneloop adds the one-loop galaxy-bias terms
-// of the core's b2 and bs2 to every pair with a lens field
-// (oneloop_bias_spectra_cov). nonlimber_lmax > 0 adds the
-// exact-minus-matched separable linear spectra to every row containing a
-// lens field, at integer ell in [2,nonlimber_lmax] (apply_nonlimber_cov).
-// A positive nonlimber_lowrank_rank then replaces gg with the nonlinear
-// SVD projection while gs keeps FKEM.
-// The fields are the lens samples followed by the source samples.
+// scale factor (radial_inputs_cov, limber_spectra_cov). W_A is the radial
+// window of field A and f_K the transverse comoving distance. The fields
+// are the lens samples followed by the source samples.
+//
+// Optional terms:
+// - include_rsd adds one common redshift-space distortion (RSD) window,
+//   the linear Kaiser term, to each lens wherever it appears;
+// - include_ia adds the signed intrinsic-alignment window of the NLA
+//   (nonlinear alignment) model or, for TATT (tidal alignment and tidal
+//   torquing), its further E terms and B spectra (tatt_spectra_cov);
+// - include_oneloop adds the one-loop galaxy-bias terms of the core's b2
+//   and bs2 to every pair with a lens field (oneloop_bias_spectra_cov);
+// - nonlimber_lmax > 0 adds the exact-minus-matched separable linear
+//   spectra to every row containing a lens field, at integer ell in
+//   [2,nonlimber_lmax] (apply_nonlimber_cov). This is FKEM, the
+//   non-Limber method of Fang et al. (2020), arXiv:1911.11947;
+// - a positive nonlimber_lowrank_rank then replaces galaxy-galaxy (gg)
+//   with the nonlinear SVD (singular value decomposition) projection,
+//   while galaxy-shear (gs) keeps FKEM.
 //
 // RETURNED DICT
 //   spectra    arma::Cube [nell,nfield,nfield], dimensionless E spectra
@@ -87,13 +85,14 @@ namespace cosmolike_interface {
 // OWNERSHIP AND STATE
 // Armadillo vectors describe the requested grids. CARMA converts the
 // resulting matrices and cubes at the Python boundary. A later call or
-// cosmology change cannot alter an earlier result. The C snapshot is
-// temporary and its unique_ptr releases it even if Python allocation fails.
-// No Ntable field, data-vector mask, covariance or likelihood state changes;
-// only lazily built core tables are filled.
+// cosmology change cannot alter an earlier result.
+//
+// The C snapshot is temporary and its unique_ptr releases it even if
+// Python allocation fails. No Ntable field, data-vector mask, covariance
+// or likelihood state changes; only lazily built core tables are filled.
 //
 // The C routine stores one row per unordered field pair. Python receives
-// a full symmetric [ell][field][field] array, plus copies of the radial
+// a full symmetric [nell,nfield,nfield] array, plus copies of the radial
 // geometry and window tables so it can audit the integration inputs.
 // ---------------------------------------------------------------------------
 
@@ -280,6 +279,7 @@ py::dict covariance_limber_spectra_cpp(
   // Keep this temporary C workspace separate from the public Armadillo
   // cube, whose axes are (multipole, first field, second field).
   arma::Cube<double> spectra(nell, nfield, nfield);
+
   // A default-constructed b_spectra is empty; without TATT it stays empty
   // and is returned as None below.
   arma::Cube<double> b_spectra;
@@ -387,7 +387,9 @@ py::dict covariance_limber_spectra_cpp(
 
   // Results no longer depend on the C state. These non-const Armadillo
   // objects let CARMA move their storage into a Python capsule without
-  // copying the elements; the NumPy arrays use that capsule as their base.
+  // copying the elements. A capsule is a small Python object that frees
+  // the C++ storage when the last NumPy array using it is deleted; each
+  // array uses its capsule as its base.
   py::dict result;
   result["spectra"] = carma::cube_to_arr(spectra);
   result["b_spectra"] = py::none();
@@ -402,8 +404,9 @@ py::dict covariance_limber_spectra_cpp(
 }
 
 // --- Notebook registration ------------------------------------------------
-// Copy NumPy values into Armadillo before calling the typed wrappers.
-// CARMA keeps each returned allocation alive through a Python capsule.
+// Copy NumPy values into Armadillo before calling the typed wrapper.
+// CARMA hands each returned allocation to its NumPy array, which keeps it
+// valid across later calls.
 void bind_covariance_spectra_notebook(py::module_& module)
 {
   // Notebook covariance_limber_spectra: the lambda converts the Python
@@ -441,14 +444,17 @@ Arguments:
         full source/lens support and the foreground to a close to 1.
     nquad: nodes per panel from 64,96,128,256,512,1024,2048,4096,8192.
     nwindow: uniform-a nodes for covariance-owned lensing efficiencies.
-    include_ia: include the configured NLA or TATT Gaussian spectra.
+    include_ia: include the intrinsic-alignment (IA) spectra of the
+        configured model, NLA (nonlinear alignment) or TATT (tidal
+        alignment and tidal torquing).
     include_rsd: use the same lens RSD window in every spectrum: the
         linear redshift-space (Kaiser) term, in which infall toward
         overdensities shifts observed redshifts. The core's alpha_2 k^2
         counterterm (galpha2, bias.c) is not part of these spectra.
     linear: use linear total-matter P instead of the current Pdelta mode.
-    nonlimber_lmax: 0 keeps Limber; >=2 corrects all gg/gs pairs through
-        that integer multipole. Shear-shear remains Limber.
+    nonlimber_lmax: 0 keeps Limber; >=2 corrects all galaxy-galaxy (gg)
+        and galaxy-shear (gs) pairs through that integer multipole.
+        Shear-shear remains Limber.
     nonlimber_nchi: 2^n+1 log-distance samples, default 4097.
     nonlimber_chi_min: positive near distance in c/H0, default 1e-6.
         The far edge is a_edges[0]. Refine support and resolution separately.
@@ -457,13 +463,15 @@ Arguments:
     include_oneloop: add the Limber one-loop galaxy-bias terms (b2, bs2;
         b3 and bK must be zero) to every pair with a lens field. Requires
         linear=False. The non-Limber correction stays linear.
-    nonlimber_lowrank_rank: 0 keeps FKEM for gg; 1..16 uses a rank-limited
+    nonlimber_lowrank_rank: 0 keeps FKEM for gg, the non-Limber method of
+        Fang et al. (2020), arXiv:1911.11947; 1..16 uses a rank-limited
         nonlinear SVD projection for every lens-lens pair at integer ell
         from 2 through nonlimber_lmax. Requires nonlinear power, positive
         nonlimber_lmax, and zero one-loop bias, RSD and lens magnification.
         Galaxy-shear and source-source spectra retain their existing models.
 
-Returns a dict of capsule-backed arrays:
+Returns a dict of new, self-contained NumPy arrays whose memory stays
+valid across later calls:
     spectra [nell,nfield,nfield], dimensionless E, core C_ell convention;
     b_spectra: same axes for TATT B; None for NLA or disabled IA;
     geometry [4,nnode]: a, chi, f_K, positive dchi quadrature weights;
@@ -477,8 +485,9 @@ and node count belong to covariance and do not modify the data-vector
 accuracy settings.
 The non-Limber correction adds exact separable linear minus its matched
 Limber approximation. Both use D(a)^2*P(k,1). Nonlinear residuals remain
-Limber. covariance_spectra is the preferred name; covariance_limber_spectra
-is retained for existing callers. This function does not compute SSC/cNG.
+Limber. covariance_spectra and covariance_limber_spectra name the same
+function; covariance_spectra is preferred. This function does not compute
+the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
 )doc",
       py::arg("ell"),
       py::arg("a_edges"),

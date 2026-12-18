@@ -23,15 +23,17 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Production bindings to the individual covariance components.
 //
-// NumPy owns all arrays. A C-style array has adjacent elements within each
-// row, so its rows can be passed directly to the existing C components.
-// The small pointer vectors below describe those rows; they copy no data.
+// NumPy owns all arrays. A C-contiguous (C-order) array stores each row
+// as one unbroken block of adjacent elements, so the C components can
+// read its rows in place. The small pointer vectors below hold only the
+// row addresses; they copy no data.
 //
-// Inputs are borrowed: every array argument is registered with noconvert(),
-// so pybind11 accepts only C-contiguous float64 (cov_array) or int32
-// (cov_int_array) arrays and never makes a converted copy. C reads them
-// and never writes to them. Each output is a cov_array allocated in its
-// binding and owned by Python once returned.
+// Inputs are borrowed: C reads the caller's NumPy memory directly, without
+// a copy, and never writes to it. Every array argument is registered with
+// noconvert(), which tells pybind11 (the C++/Python binding library) to
+// accept only C-contiguous float64 (cov_array) or int32 (cov_int_array)
+// arrays and never make a converted copy. Each output is a new cov_array
+// allocated in its binding and owned by Python once returned.
 //
 // Units are the core ones: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3, angles in radians and areas in steradians.
@@ -145,9 +147,13 @@ static void angles_cov(const cov_array& edges)
 // Supply the same GSL Gauss-Legendre rule to Python-prepared integrals as to
 // the C radial, mass and angular kernels. Row 0 contains nodes on [-1,1];
 // row 1 contains positive weights for integration over that interval.
+// The supported sizes all have at least 64 nodes.
+//
 // Python maps these onto its physical panels without generating another
-// rule: on [lo,hi] a node x becomes (lo+hi)/2 + (hi-lo)/2 x and a weight w
-// becomes w (hi-lo)/2. The supported sizes all have at least 64 nodes.
+// rule. On a panel [lo,hi] each node x and weight w become
+//
+//   x -> (lo+hi)/2 + (hi-lo)/2 x,   w -> w (hi-lo)/2.
+//
 // NumPy owns the output [2,nquad], so releasing GSL's descriptor cannot
 // invalidate the returned data. Only nquad is validated; the GSL calls
 // are serial and read no cosmology state.
@@ -172,20 +178,25 @@ static cov_array covariance_integration_rule(
 // ---------------------------------------------------------------------------
 // Project supplied rows through a shared weighted sum.
 //
-// Every output is sum_node left[i,node]*weight[node]*right[j,node].
-// For Gaussian covariance the nodes are multipoles. For density SSC they
-// can instead be radial shells. In the latter case, using the same
-// responses on both sides and positive weights preserves nonnegative
-// variance. The caller can request a rectangular matrix subblock without
-// changing the summation order. All parallel work remains in the C code.
+// Every output entry is
+//
+//   output[i,j] = sum_node left[i,node] weight[node] right[j,node].
+//
+// For Gaussian covariance the nodes are multipoles. For the super-sample
+// covariance (SSC) of densities they can instead be radial shells; using
+// the same responses on both sides and positive weights then preserves a
+// nonnegative variance. The caller can request a rectangular matrix
+// subblock without changing the summation order.
 //
 // Arrays: left[nleft,nnode], right[nright,nnode] and weight[nnode] in,
-// output[nleft,nright] out; the units are those of the caller's rows.
+// output[nleft,nright] out, in the product of the three inputs' units.
 // Validation: both matrices and the weights are finite and nonempty, and
-// share the node count. gaussian_project_cov first forms the weighted
-// left rows in the scratch array (allocated here, discarded at return),
-// then one ordered dot product per entry. A standalone call distributes
-// output tiles over the OpenMP team; no core table is read.
+// share the node count.
+//
+// gaussian_project_cov first forms the weighted left rows in the scratch
+// array (allocated here, discarded at return), then one ordered dot
+// product per entry. All parallel work remains in C: a standalone call
+// distributes output tiles over the OpenMP team. No core table is read.
 // ---------------------------------------------------------------------------
 static cov_array covariance_project(
     const cov_array& left,   // [nleft,nnode], left response/operator rows
@@ -227,12 +238,20 @@ static cov_array covariance_project(
 //   G(ell) = [(C_AC+N_AC)(C_BD+N_BD) + (C_AD+N_AD)(C_BC+N_BC)]
 //            / [(2 ell+1) fsky],
 //
-// with the pure noise products N*N omitted unless include_noise_noise.
-// Arrays: cross_spectra[4,nell] signal spectra, cross_noise[4] white
-// noise 1/n or sigma_component^2/n with n per steradian (zero unless the
-// two catalogs coincide), output G[nell]. Validation: finite inputs, four
-// rows, ell_min >= 0 and 0 < fsky <= 1. gaussian_wick_cov distributes
-// the multipoles over the OpenMP team; it reads no global state.
+// where fsky is the observed fraction of the sky. The pure noise products
+// N*N are omitted unless include_noise_noise.
+//
+// Arrays:
+//   cross_spectra[4,nell]  signal spectra of the AC, BD, AD, BC pairings
+//   cross_noise[4]         white noise 1/n or sigma_component^2/n, with n
+//                          per steradian and sigma_component the shape
+//                          dispersion per ellipticity component; zero
+//                          unless the two catalogs coincide
+//   output[nell]           G(ell)
+//
+// Validation: finite inputs, four rows, ell_min >= 0 and 0 < fsky <= 1.
+// gaussian_wick_cov distributes the multipoles over the OpenMP team; it
+// reads no global state.
 // ---------------------------------------------------------------------------
 static cov_array covariance_gaussian_wick(
     const cov_array& cross_spectra, // [4,nell], signal only
@@ -264,20 +283,28 @@ static cov_array covariance_gaussian_wick(
 
 // ---------------------------------------------------------------------------
 // Full-sky operators K[probe,bin,ell] that turn a harmonic spectrum into
-// an angular-bin average: X_bin = sum_ell K[probe,bin,ell] C_ell.
+// an angular-bin average:
 //
-// Build all four estimator operators together. The flattened C row order
-// is probe*nbin+bin; reshape on return without copying the owned data.
-// Probes are xi+, xi-, gamma_t and w (0..3), and each row already holds
-// the (2 ell+1)/(4 pi) factor and the area average over its bin. The
-// output [4,nbin,ell_max+1] is dimensionless and covers ell = 0..ell_max;
-// spin rows are zero below ell=2. The shear rows act on unit-normalized
-// observed-shear spectra; gaussian_cov.c gives the factor that converts
-// each source leg of a core-convention spectrum. Validation:
-// edges_rad[nbin+1] finite, strictly increasing inside [0,pi]; tabulated
-// nquad; ell_max >= 2.
-// realspace_operator_cov gives each OpenMP worker one (probe,bin) row;
-// it reads no cosmology, so the result can be kept across cosmologies.
+//   X_bin = sum_ell K[probe,bin,ell] C_ell.
+//
+// Probes 0..3 are xi+ and xi- (shear-shear), gamma_t (galaxy-shear) and
+// w (galaxy-galaxy). Each row already holds the (2 ell+1)/(4 pi) factor
+// and the area average over its bin. The output [4,nbin,ell_max+1] is
+// dimensionless and covers ell = 0..ell_max; spin rows are zero below
+// ell = 2.
+//
+// The shear rows act on unit-normalized observed-shear spectra;
+// gaussian_cov.c gives the factor that converts each source leg of a
+// core-convention spectrum.
+//
+// All four estimator operators are built together. The flattened C row
+// order is probe*nbin+bin; the return reshapes it without copying the
+// owned data.
+//
+// Validation: edges_rad[nbin+1] finite and strictly increasing inside
+// [0,pi]; a supported nquad; ell_max >= 2. realspace_operator_cov gives
+// each OpenMP worker one (probe,bin) row; it reads no cosmology, so the
+// result can be kept across cosmologies.
 // ---------------------------------------------------------------------------
 static cov_array covariance_realspace_operator(
     const cov_array& edges_rad, // angular-bin boundaries in radians
@@ -305,11 +332,14 @@ static cov_array covariance_realspace_operator(
 //
 // Each ell carries 2 ell+1 independent modes, so a band average weights
 // it by (2 ell+1)/N_band, where N_band = sum over the band of (2 ell+1).
-// Arrays: first[nband] and last[nband], int32 inclusive absolute
-// multipoles; output [nband,nell] dimensionless, column j at ell_min+j,
-// zero outside each band. Validation: equal nonempty 1D bounds, ell_min
-// >= 0, nell >= 1 and every band inside the grid. bandpower_operator_cov
-// gives each OpenMP worker one band; no cosmology state is read.
+//
+// Arrays: first[nband] and last[nband] are int32 inclusive absolute
+// multipoles; the output [nband,nell] is dimensionless, with column j at
+// ell_min+j and zeros outside each band.
+//
+// Validation: equal nonempty 1D bounds, ell_min >= 0, nell >= 1 and every
+// band inside the grid. bandpower_operator_cov gives each OpenMP worker
+// one band; no cosmology state is read.
 // ---------------------------------------------------------------------------
 static cov_array covariance_bandpower_operator(
     const cov_int_array& first, // inclusive lower multipole of each band
@@ -352,13 +382,20 @@ static cov_array covariance_bandpower_operator(
 // Pure shot/shape-noise covariance of two estimators in one angular bin.
 //
 // For w_AB and w_CD the noise pairings give
+//
 //   (delta_AC delta_BD + delta_AD delta_BC) N_A N_B / pair_area,
-// where delta compares catalog IDs and N = 1/n or sigma_component^2/n,
-// with n per steradian. gamma_t keeps only the direct pairing; xi+ and
-// xi- double the w expression; different estimators give zero.
+//
+// where delta_AC is 1 when A and C are the same catalog and 0 otherwise,
+// and N = 1/n or sigma_component^2/n, with n per steradian.
+//
+// - gamma_t with gamma_t keeps only the direct pairing delta_AC delta_BD;
+// - xi+ with xi+, or xi- with xi-, doubles the w expression;
+// - different estimators, including xi+ with xi-, give zero.
+//
 // Inputs: two probe IDs (0 xi+, 1 xi-, 2 gamma_t, 3 w), fields[4] int32
 // catalog IDs A,B,C,D (one unique ID per catalog across lenses and
 // sources), noise_ab[2] = N_A, N_B, and the ordered-pair area in sr^2.
+//
 // Validation: probe IDs in 0..3, four nonnegative IDs, two finite
 // nonnegative noise powers, finite positive pair area. The scalar result
 // comes from gaussian_noise_pair_cov; there is no threading or state.
@@ -434,13 +471,18 @@ void raw_mask_cov(const cov_array& mask, const double area)
 // the bin, give n_A n_B A_pair expected ordered pairs. With the raw mask
 // power C_L^W and the scalar-bin operator K[bin,L] of w (including its
 // (2L+1)/(4 pi) factor and bin average), mask_pair_area_cov evaluates
-//   A_pair = 8 pi^2 Delta_x sum_L C_L^W K[bin,L],
-// Delta_x = cos(theta_low)-cos(theta_high). The result feeds the pure
-// noise term of covariance_noise_pair. Arrays: edges_rad[nbin+1] radians,
-// mask_cl[nmask] raw C_L^W from L=0, scalar_kernel[nbin,nmask]; output
-// [nbin] in sr^2. Validation: edges, raw-mask convention and shapes.
-// C stops the process if a reconstructed area is not positive (check the
-// footprint and its band limit). Each OpenMP worker owns two bins.
+//
+//   A_pair  = 8 pi^2 Delta_x sum_L C_L^W K[bin,L],
+//   Delta_x = cos(theta_low) - cos(theta_high).
+//
+// The result feeds the pure noise term of covariance_noise_pair.
+//
+// Arrays: edges_rad[nbin+1] in radians, mask_cl[nmask] raw C_L^W from
+// L=0, scalar_kernel[nbin,nmask]; output [nbin] in sr^2.
+//
+// Validation: edges, raw-mask convention and shapes. C stops the process
+// if a reconstructed area is not positive (check the footprint and its
+// band limit). Each OpenMP worker owns two bins.
 // ---------------------------------------------------------------------------
 static cov_array covariance_mask_pair_area(
     const cov_array& edges_rad,    // angular-bin edges in radians
@@ -481,7 +523,7 @@ void bind_production_gaussian_cov(py::module_& module)
       py::arg("area_sr"), py::arg("scalar_kernel").noconvert());
 
   module.def("covariance_project", &covariance_project,
-      "Contract rows through common weights; return an owned matrix.",
+      "Contract rows through common weights into a new [nleft,nright] array.",
       py::arg("left").noconvert(), py::arg("right").noconvert(),
       py::arg("weight").noconvert());
 
@@ -515,17 +557,23 @@ void bind_production_gaussian_cov(py::module_& module)
 // ---------------------------------------------------------------------------
 // Assemble a Gaussian matrix from supplied field spectra and bin operators.
 //
-// An observable AB fluctuates with CD through the Wick pairings AC*BD and
-// AD*BC. Each pairing needs the internal crossed field spectrum, including
-// pairs absent from the observable list. The input therefore contains the
+// For Gaussian fields, Wick's theorem writes a four-field average as a
+// sum over products of two-field averages. An observable AB therefore
+// fluctuates with CD through the Wick pairings AC*BD and AD*BC.
+//
+// Each pairing needs the internal crossed field spectrum, including pairs
+// absent from the observable list. The input therefore contains the
 // complete field matrix at every consecutive integer multipole.
 //
 // Real-space white noise has an infinite multipole tail. The harmonic sum
 // keeps signal and mixed noise, while the exact pair-area expression adds
 // pure noise. Fourier bandpowers instead retain noise in the harmonic sum.
+//
 // The existing C primitives perform both calculations, including their
-// SIMDe contractions. The shared C assembler distributes observable blocks
-// across OpenMP workers; each worker retains the same ordered ell sums.
+// SIMD contractions (SIMDe, a portable library of vector instructions
+// that apply one operation to several numbers at once). The shared C
+// assembler distributes observable blocks across OpenMP workers; each
+// worker retains the same ordered ell sums.
 //
 // This boundary validates the inputs once and transposes the spectra once
 // into contiguous field-pair rows. gaussian_matrix_cov then allocates its
@@ -558,15 +606,15 @@ void bind_production_gaussian_cov(py::module_& module)
 // ---------------------------------------------------------------------------
 
 static cov_array gaussian_matrix_cpp(
-    const cov_array& spectra,   // [ell][field][field], signal (above)
-    const cov_array& noise,     // [field], nonnegative white powers
-    const cov_int_array& rows,       // real: [probe,A,B]; Fourier: [A,B]
-    const cov_array& operators, // real [4,bin,ell], Fourier [bin,ell]
+    const cov_array& spectra,   // [nell,nfield,nfield], signal (above)
+    const cov_array& noise,     // [nfield], nonnegative white powers
+    const cov_int_array& rows,       // real: (probe,A,B); Fourier: (A,B)
+    const cov_array& operators, // real [4,nbin,nell], Fourier [nbin,nell]
     const int ell_min,                 // first consecutive input multipole
     const double area_sr,              // common footprint area, steradians
-    const cov_array& pair_area, // real: [bin], ordered-pair area in sr^2
+    const cov_array& pair_area, // real: [nbin], ordered-pair area in sr^2
     const bool realspace,              // selects the stated noise convention
-    const cov_array& b_spectra   // empty or [ell,field,field] BB
+    const cov_array& b_spectra   // empty or [nell,nfield,nfield] BB
   )
 {
   // --- 1. CHECK THE ARRAY CONTRACT BEFORE ALLOCATION OR C CALLS ---
@@ -619,10 +667,9 @@ static cov_array gaussian_matrix_cpp(
   const int ndata = nobs*nbin;      // dimension of the returned covariance
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
-  // here, before a C primitive runs (critical + exit, like every check
-  // in this file). The outer loop visits each array once; the inner
-  // loop scans its
-  // flat C-order storage.
+  // here, before a C primitive runs (critical + exit, like the other
+  // value checks). The outer loop visits each array once; the inner loop
+  // scans its flat C-order storage.
   for (const auto* array : {&spectra, &noise, &operators, &pair_area}) {
     for (py::ssize_t index=0; index<array->size(); index++) {
       if (!std::isfinite(array->data()[index])) {
@@ -691,11 +738,12 @@ static cov_array gaussian_matrix_cpp(
   // C integrates along ell. In the input, adjacent values instead belong
   // to different fields. This one transpose gives each Wick input a full
   // contiguous ell row, reused by every observable that needs that pair.
-  // The transposed copies are temporary vectors owned by this call; row
-  // A*nfield+B of power holds C_AB(ell) for every ell (B modes likewise).
-  // Multiply the row number by nell to skip that many whole rows.
-  // Casting the first index to size_t widens the offset arithmetic
-  // before the products are formed.
+  //
+  // The transposed copies are temporary vectors owned by this call. Row
+  // A*nfield+B of power holds C_AB(ell) for every ell (B modes likewise),
+  // so it starts nell*(A*nfield+B) elements into the vector. Casting the
+  // first index to size_t widens that offset arithmetic before the
+  // products are formed.
   std::vector<double> power((size_t) nfield*nfield*nell);
   std::vector<double> b_power;
   std::vector<const double*> b_rows;
@@ -789,11 +837,13 @@ kernels and positive ordered-pair areas pair_area_sr2[bin]. area_sr is
 survey area in steradians. All numeric arrays are contiguous float64;
 rows is contiguous int32. Every internal crossed field pair is required.
 
-Returns an owned symmetric [nobservable*nbin,nobservable*nbin] matrix,
-with bins inside each observable. Pure noise is added analytically;
-the multipole sum contains signal and mixed noise only. No likelihood
-state is changed and no input is modified. This is a Gaussian fsky
-calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
+Returns a symmetric [nobservable*nbin,nobservable*nbin] matrix, with bins
+inside each observable, as a new, self-contained NumPy array whose memory
+stays valid across later calls. Pure noise is added analytically; the
+multipole sum contains signal and mixed noise only. No likelihood state is
+changed and no input is modified. This Gaussian calculation scales with
+the observed sky fraction fsky; it omits exact cut-sky mode coupling and
+non-Gaussian covariance.
 )doc",
       py::arg("spectra").noconvert(), py::arg("noise").noconvert(),
       py::arg("rows").noconvert(), py::arg("operators").noconvert(),
@@ -813,17 +863,20 @@ calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
 
 spectra[ell,field,field] contains signal (the core-convention C_ell of
 the measured bandpowers) on consecutive integer multipoles starting at
-ell_min>=0. noise[field] is independent white
-shot/shape power. pairs[observable,2] contains field IDs (A,B).
+ell_min>=0. noise[field] is independent white shot/shape power.
+pairs[observable,2] contains field IDs (A,B).
 operators[band,ell] supplies normalized band weights; the supplied bands
 may overlap. area_sr is the common survey area in steradians.
 Use contiguous float64 arrays and int32 pairs. Internal crossed spectra
 are required even when excluded from the measured bandpower vector.
 
-Returns an owned symmetric [nobservable*nband,nobservable*nband] matrix,
-with bands inside each observable. The harmonic Wick sum includes pure
-noise. No state or input is changed. This fsky Gaussian calculation does
-not include SSC, cNG or exact cut-sky mode coupling.
+Returns a symmetric [nobservable*nband,nobservable*nband] matrix, with
+bands inside each observable, as a new, self-contained NumPy array whose
+memory stays valid across later calls. The harmonic Wick sum includes pure
+noise. No state or input is changed. This Gaussian calculation scales with
+the observed sky fraction fsky; it omits super-sample covariance (SSC),
+the connected non-Gaussian covariance (cNG, from the matter trispectrum)
+and exact cut-sky mode coupling.
 )doc",
       py::arg("spectra").noconvert(), py::arg("noise").noconvert(),
       py::arg("pairs").noconvert(), py::arg("operators").noconvert(),

@@ -25,12 +25,12 @@
 typedef simde__m128d v2d;
 
 // ============================================================================
-// Radial inputs and all-pairs Limber spectra for the covariance
+// Radial inputs and all-pairs angular spectra for the covariance
 // ============================================================================
 //
 // A covariance needs the angular power spectrum of every pair of catalog
 // fields, including pairs that the data vector never measures. This file
-// prepares the radial ingredients of those spectra and the Limber spectra
+// prepares the radial ingredients of those spectra and the spectra
 // themselves. Reading order:
 //
 //   1. power_rows_cov, linear_power_logk_rows_cov
@@ -48,35 +48,86 @@ typedef simde__m128d v2d;
 //   5. oneloop_bias_spectra_cov
 //                         - the one-loop galaxy-bias terms (b2, bs2) added
 //                           to every spectrum with a lens field
+//   6. nonlimber_spectra_cov, nonlimber_pairs_cov, apply_nonlimber_cov
+//                         - the exact projection of the linear field at
+//                           low multipoles, and the hybrid spectrum
+//   7. apply_svd_gg_cov   - an unequal-time galaxy-galaxy projection
+//                           through a low-rank (SVD) fit of P(k,z)
+//   8. fftlog_create_cov, fftlog_execute_cov, fftlog_free_cov
+//                         - the spherical-Bessel FFTLog engine of 6 and 7
+//   9. tatt_spectra_cov   - the intrinsic-alignment terms beyond NLA
 //   also public: tree_averages_logk_cov (angle-averaged tree-level
-//                F2/G2 kernels on log-k rows) and free_radial_cov (the
-//                release call for every heap radial snapshot)
+//                F2/G2 kernels on log-k rows; F2 and G2 are the
+//                second-order perturbation-theory kernels of density and
+//                velocity) and free_radial_cov (the release call for
+//                every heap radial snapshot)
 //
 // Units follow the core: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3 and radial windows in (c/H0)^-1, so the spectra are
-// dimensionless. Higher-order intrinsic-alignment (TATT) spectra are added
-// by spectra_cov.c on top of these.
+// dimensionless.
+//
+// Terms used throughout this file:
+//
+//   Limber   - the approximation that a projected spectrum at multipole
+//              ell samples the 3D power only at k = (ell+1/2)/f_K(chi)
+//   IA       - intrinsic alignment: galaxy shapes correlated with the
+//              local tidal field, in addition to lensing
+//   NLA      - the nonlinear alignment model of IA: linear tidal
+//              alignment evaluated with the nonlinear matter power
+//              (Bridle & King 2007, arXiv:0705.0166)
+//   TATT     - tidal alignment and tidal torquing: the IA model extended
+//              to second order in the tidal field (Blazek et al.,
+//              arXiv:1708.09247)
+//   FFTLog   - a fast transform for integrals of a function sampled
+//              uniformly in ln(chi) against a Bessel function; its Mellin
+//              kernel is the analytic Bessel integral of one power of chi
+//   FAST-PT  - the FFT evaluation of one-loop perturbation-theory
+//              integrals (McEwen et al., arXiv:1603.04826)
+//   RSD      - redshift-space distortions: peculiar velocities move
+//              galaxies along the line of sight in redshift space
+//   E, B     - the gradient (E) and curl (B) modes of a spin-2 field such
+//              as shear, which changes sign under a 90-degree rotation
+//   photo-z  - photometric redshift, estimated from galaxy colors
+//   SSC, cNG - the super-sample and the connected non-Gaussian covariance
+//              terms (nongaussian_cov.c), which reuse the radial snapshot
 // ============================================================================
 
 
 // ---------------------------------------------------------------------------
-// SIMD vocabulary for the vector loops below.
+// SIMD vocabulary for every vector loop of this file.
 //
 // SIMD (single instruction, multiple data) applies one operation to several
 // numbers at once. A v2d holds two doubles side by side; each position is a
-// lane, numbered 0 and 1. Every call below acts on lane 0 and on lane 1
-// separately: no call in this file moves a value from one lane to the
-// other. The efficiency loop puts the two cumulative integrals A and B in
-// the lanes; the spectrum loop puts two independent field-pair spectra
-// there. Vector variables carry a v prefix.
+// lane, numbered 0 and 1 (one SSE2 register on x86-64, one NEON register on
+// arm64). SIMDe translates the x86-named simde_mm_* calls to either
+// instruction set.
 //
-// simde_mm_setzero_pd() sets both lanes to 0.0; simde_mm_set1_pd(x) copies
-// x into both lanes; simde_mm_set_pd(high, low) puts its last argument in
-// lane 0 and its first in lane 1. simde_mm_add_pd and simde_mm_mul_pd add
-// or multiply lane by lane, rounding each result once.
-// simde_mm_storeu_pd(p, v) writes lane 0 to p[0] and lane 1 to p[1]; the
-// u (unaligned) form accepts any address, not only multiples of 16 bytes,
-// but p[0] and p[1] must both exist.
+// No SIMD call in this file moves a value from one lane to the other. What
+// the two lanes hold differs from loop to loop:
+//
+//   lensing_efficiency_cov   - the two cumulative integrals A and B
+//   limber_spectra_cov       - two independent field-pair spectra
+//   oneloop_bias_spectra_cov - the even and the odd radial nodes of one sum
+//   nonlimber_pairs_cov      - two independent field-pair spectra
+//   apply_svd_gg_cov         - the even and the odd k samples of one sum
+//   fftlog_execute_cov       - two adjacent output wavenumbers
+//   tatt_spectra_cov         - the E-mode and B-mode integrals of one pair
+//
+// Where the two lanes hold parts of one sum, ordinary scalar code adds
+// them after the store.
+//
+// The calls used here, without their simde_mm_ prefix:
+//
+//   setzero_pd()      - both lanes = 0.0
+//   set1_pd(x)        - both lanes = x
+//   set_pd(high, low) - lane 0 = low, lane 1 = high (the high lane first)
+//   loadu_pd(p)       - lane 0 = p[0], lane 1 = p[1]
+//   add/mul/div_pd    - lane-by-lane arithmetic, each result rounded once
+//   fmadd_pd(a, b, c) - a*b + c in each lane (see below)
+//   storeu_pd(p, v)   - p[0] = lane 0, p[1] = lane 1
+//
+// The u (unaligned) of loadu and storeu means p may be any address, not
+// only a multiple of 16 bytes; p[0] and p[1] must both exist.
 //
 // simde_mm_fmadd_pd(a, b, c) returns a*b + c in each lane. On arm64 (NEON)
 // and on x86 builds with FMA enabled it is one fused instruction: the exact
@@ -94,13 +145,15 @@ typedef simde__m128d v2d;
 // ---------------------------------------------------------------------------
 // Read matter power for independent rows of wavenumbers at one scale factor.
 //
-// In a trispectrum integral, each row represents a pair K,Q. Its columns
-// contain |K+Q| at the sampled relative angles. Every sample has the same
-// redshift, so the core reader (p_lin_at_a or Pdelta_at_a) locates the
-// redshift interpolation bracket once per row and repeats only the
-// wavenumber half of its bilinear interpolation for each sample. Different
-// rows only read the initialized cosmology tables and write separate
-// outputs; they can therefore be assigned to different workers.
+// In a trispectrum integral (the trispectrum is the connected four-point
+// function of the density in Fourier space), each row represents a pair
+// K,Q. Its columns contain |K+Q| at the sampled relative angles.
+//
+// Every sample has the same redshift, so the core reader (p_lin_at_a or
+// Pdelta_at_a) locates the redshift interpolation bracket once per row.
+// It then repeats only the wavenumber half of its bilinear interpolation
+// for each sample. Different rows only read the initialized cosmology
+// tables and write separate outputs, so different workers can own them.
 //
 // The existing reader still performs every interpolation. This changes
 // neither the power model nor its arithmetic, and introduces no cache or
@@ -164,11 +217,15 @@ void power_rows_cov(
 //
 // The connected-covariance angle integrals read P_lin at the internal
 // momentum |K+Q| for every (pair, angle) sample. Under Limber that grid is
-// the same at every radial shell up to one overall factor: the wavenumber
+// the same at every radial shell up to one overall factor. The wavenumber
 // of sample m at a shell with transverse distance f_K is
-// k[m] = magnitude[m]/f_K, with magnitude fixed in multipole units. The
-// standard reader (p_lin_at_a, cosmo3D.c) computes log10(k/coverH0) for
-// every sample, and that logarithm heads each sample's dependency chain:
+//
+//   k[m] = magnitude[m]/f_K,
+//
+// with magnitude fixed in multipole units.
+//
+// The standard reader (p_lin_at_a, cosmo3D.c) computes log10(k/coverH0)
+// for every sample. That logarithm heads each sample's dependency chain:
 // its result is the table index, so the four table loads and everything
 // after them wait on it. On the shared grid the logarithm is
 // shift-invariant,
@@ -183,26 +240,34 @@ void power_rows_cov(
 // table loads, so removing it buys about one percent.
 //
 // The z half of the bilinear read is also a call constant: one bracket j
-// and one weight dy serve every sample. Collapsing it once per call into
-// a slice, lnP_a[i] = (1-dy) lnPL[i][j] + dy lnPL[i][j+1], turns each
-// sample's read from six loads spread over two rows of the large lnPL
-// table (four lnP corners plus the two stored axis values) into four
-// loads of 32 contiguous bytes of a small array: the slice interleaves
-// each column's axis value and z-interpolated lnP, holds
-// 2 * lnPL_nk doubles (about 190 KB at the production refinement), and
-// stays cache resident across the millions of samples of one call.
+// and one weight dy serve every sample. Collapsing it once per call gives
+// a slice,
+//
+//   lnP_a[i] = (1-dy) lnPL[i][j] + dy lnPL[i][j+1].
+//
+// Each sample's read then needs four loads of 32 contiguous bytes of a
+// small array, instead of six loads spread over two rows of the large
+// lnPL table (four lnP corners plus the two stored axis values).
+//
+// The slice interleaves each column's axis value and z-interpolated lnP.
+// It holds 2 * lnPL_nk doubles, about 190 KB at the production refinement,
+// and stays cache resident across the millions of samples of one call.
 //
 // Two deviations from p_lin_at_a's arithmetic, neither bitwise:
-// 1. the sum log10k + shift is not the single rounded log10(k/coverH0),
-//    so the weight dx (and, within one ulp of a cell edge, the index i)
-//    can differ in the last bits;
-// 2. the slice regroups the bilinear combination,
-//    (1-dx)[(1-dy) t00 + dy t01] + dx[(1-dy) t10 + dy t11] instead of
-//    the four-term sum, which rounds differently in the last bits.
+//
+//   1. the sum log10k + shift is not the single rounded log10(k/coverH0),
+//      so the weight dx (and, within one ulp of a cell edge, the index i)
+//      can differ in the last bits; an ulp (unit in the last place) is
+//      the spacing between adjacent doubles;
+//   2. the slice regroups the bilinear combination,
+//        (1-dx)[(1-dy) t00 + dy t01] + dx[(1-dy) t10 + dy t11],
+//      instead of the four-term sum, which rounds differently in the last
+//      bits.
+//
 // A caller that requires bitwise agreement with p_lin_at_a keeps the
 // standard reader. The clamp, the exp and the unit factor are
-// p_lin_at_a's. The linear table is stateless (no lazy first-call
-// build), so the parallel rows only read initialized memory.
+// p_lin_at_a's. The linear table is stateless (no lazy first-call build),
+// so the parallel rows only read initialized memory.
 //
 // Parameters:
 //   a      - scale factor shared by every sample
@@ -300,53 +365,59 @@ void linear_power_logk_rows_cov(
 // Tree-level averages fed by the log-domain reader, one block at a time.
 //
 // WHY THIS FUNCTION EXISTS - THE MEMORY-TRAFFIC ARGUMENT
+//
 // The cNG angle integrals need P_lin(|K+Q|) at every (pair, angle)
 // sample: npair*nangle values, about 127 MB per radial shell at the
-// production grids (8256 pairs x 1920 angles x 8 bytes). Computed as two
-// separate stages, that table is written once by the power reader and
-// read once by tree_averages_cov, and the reader also reads the equally
-// large log-wavenumber table: three full passes over main memory per
-// shell, roughly 380 MB, repeated for more than a thousand shells.
+// production grids (8256 pairs x 1920 angles x 8 bytes).
+//
+// Computed as two separate stages, that table is written once by the
+// power reader and read once by tree_averages_cov, and the reader also
+// reads the equally large log-wavenumber table. That is three full passes
+// over main memory per shell, roughly 380 MB, for more than a thousand
+// shells.
+//
 // tree_averages_cov itself is limited by that stream, not by arithmetic:
 // adding workers speeds it little, because every worker waits on the
 // same memory bus.
 //
-// The two stages do not need the whole table at once. Each pair's angle
+// The two stages do not need the whole table at once: each pair's angle
 // integral uses only its own row. So this driver walks the pairs in
-// blocks: it evaluates the power for one block of rows into a small
+// blocks. It evaluates the power for one block of rows into a small
 // buffer, hands that block straight to the kernel, and reuses the buffer
-// for the next block. A block of 128 pairs is 128 x nangle doubles,
-// about 2 MB at the production angle rule - small enough to still sit in
-// the processor's cache when the kernel reads back what the reader just
-// wrote. The buffer is "hot": its second pass costs almost nothing. The
-// only full pass over main memory that remains is the one unavoidable
+// for the next block.
+//
+// A block of 128 pairs is 128 x nangle doubles, about 2 MB at the
+// production angle rule: small enough to still sit in the processor's
+// cache when the kernel reads back what the reader just wrote. The
+// buffer's second pass therefore costs almost nothing.
+//
+// The only full pass over main memory that remains is the one unavoidable
 // read of the log-wavenumber table. Three passes become one, and the
 // 127 MB intermediate never exists.
 //
 // WHY THE RESULTS ARE BIT-FOR-BIT UNCHANGED
+//
 // Nothing here computes: both stages run unmodified.
 //
-// 1. The power values are produced by the same linear_power_logk_rows_cov
-//    call as before, just for count rows at a time instead of npair. That
-//    function treats every row independently, so splitting the rows into
-//    calls cannot change any value. (Its small z slice is rebuilt per
-//    block - about 12,000 multiply-adds against ten million per block -
-//    and is identical every time, because it depends only on a.)
+// 1. The power values come from the same linear_power_logk_rows_cov
+//    call, for count rows at a time instead of npair. That function
+//    treats every row independently, so splitting the rows into calls
+//    cannot change any value. Its small z slice is rebuilt per block
+//    (about 12,000 multiply-adds against ten million per block) and is
+//    identical every time, because it depends only on a.
 //
-// 2. tree_averages_cov is lane safe under any split of the pair list,
-//    because of how its SIMD lanes work. A v2d register holds two
-//    doubles, called lanes 0 and 1, and the kernel gives each lane one
-//    complete (K,Q) pair: at every angle node it broadcasts the shared
-//    node values to both lanes (set1_pd), packs the two pairs' own
-//    values side by side (set_pd), and updates two separate running
-//    sums with one fused multiply-add,
+// 2. tree_averages_cov gives each SIMD lane one complete (K,Q) pair, so
+//    any split of the pair list returns the same doubles. At every angle
+//    node it broadcasts the shared node values to both lanes (set1_pd),
+//    packs the two pairs' own values side by side (set_pd), and updates
+//    two separate running sums with one fused multiply-add:
 //
 //        lane 0:  sum_A = fma(P_A(node) * weight(node), G_A, sum_A)
 //        lane 1:  sum_B = fma(P_B(node) * weight(node), G_B, sum_B)
 //
 //    No instruction ever adds lane 0 to lane 1, so a pair's angle sum
-//    depends only on its own row - never on which pair happens to ride
-//    in the neighboring lane. Worked example with six pairs, 0..5:
+//    depends only on its own row, never on the pair in the other lane.
+//    Worked example with six pairs, 0..5:
 //
 //        one whole call:        registers carry (0,1) (2,3) (4,5)
 //        blocks of four:        call A carries (0,1) (2,3)
@@ -355,13 +426,13 @@ void linear_power_logk_rows_cov(
 //                               call B carries (3,4) (5,5*)
 //
 //    The starred lane duplicates the block's last pair so the register
-//    reads stay valid; the kernel computes it and throws it away. In
-//    all three layouts pair 2's sum adds the same numbers in the same
-//    order, so every layout returns identical doubles. The even block
-//    size below is therefore not a correctness requirement but an
-//    efficiency one: with an odd size every block would pay one wasted
-//    duplicate lane, with an even size only an odd npair's final block
-//    can.
+//    reads stay valid; the kernel computes it and throws it away. In all
+//    three layouts pair 2's sum adds the same numbers in the same order.
+//
+//    The even block size below is therefore an efficiency choice, not a
+//    correctness requirement. With an odd size every block would pay one
+//    wasted duplicate lane; with an even size only an odd npair's final
+//    block can.
 //
 // The kernel also keeps its charter: tree_averages_cov still reads no
 // core table and allocates nothing; every table read stays in this file.
@@ -450,20 +521,24 @@ void tree_averages_logk_cov(
 //
 // Here n_chi dchi' = n_z dz' and |dz'/da'| = 1/a'^2. A source behind the
 // shell (chi' > chi) has a' < a, so "behind" becomes the interval from the
-// far end amin up to the shell's own a. The two cumulative integrals
-// avoid a separate nested integral for every foreground shell. This is the
-// same factorization as g_tomo/g_lens in redshift_spline.c, with a
-// covariance-owned grid and no foreground cut. Sources beyond amin are not
-// counted, so amin must enclose every catalog's redshift support.
+// far end amin up to the shell's own a.
+//
+// The two cumulative integrals avoid a separate nested integral for every
+// foreground shell. This is the same factorization as g_tomo/g_lens in
+// redshift_spline.c, with a covariance-owned grid and no foreground cut.
+// Sources beyond amin are not counted, so amin must enclose every
+// catalog's redshift support.
 //
 // The upper endpoint is the observer, a=1, where chi=0 and the B integrand
 // n_z/(a^2 chi) is undefined. This implementation assumes n_z/chi tends to
 // zero at the observer, as for a catalog with a positive lower-redshift
-// cutoff. It assigns that limit explicitly. Checking n_z(0)=0 below is a
-// necessary endpoint check; it does not establish the limiting behavior.
-// Assigning a finite value avoids the NaN that 0/0 would produce. That
-// value enters only B at the final node, where B is multiplied by chi=0,
-// so g at the observer is A(a=1) whatever finite value is assigned.
+// cutoff, and assigns that limit explicitly.
+//
+// Checking n_z(0)=0 below is a necessary endpoint check; it does not
+// establish the limiting behavior. Assigning a finite value avoids the NaN
+// that 0/0 would produce. That value enters only B at the final node,
+// where B is multiplied by chi=0, so g at the observer is A(a=1) whatever
+// finite value is assigned.
 //
 // Parameters:
 //   amin    - far end of the integration volume, 0 < amin < 1
@@ -514,11 +589,12 @@ static double** lensing_efficiency_cov(
   // The grid begins at the far boundary and moves toward the observer as a
   // increases. Each step includes another slice of galaxies in A and B.
   // Keeping the accumulated values avoids reintegrating all the farther
-  // slices at every distance. One loop iteration constructs this whole g
-  // row for one catalog, so different OpenMP workers can own different
-  // catalogs independently. SIMD lane 0 accumulates A and lane 1
-  // accumulates B: both use the same integration steps, but their
-  // integrands differ by the factor 1/chi'.
+  // slices at every distance.
+  //
+  // One loop iteration constructs this whole g row for one catalog, so
+  // different OpenMP workers can own different catalogs independently.
+  // SIMD lane 0 accumulates A and lane 1 accumulates B: both use the same
+  // integration steps, but their integrands differ by the factor 1/chi'.
   #pragma omp parallel for schedule(static)
   for (int field=0; field<nfield; field++) {
     // row is this catalog's output. restrict promises the compiler that no
@@ -566,12 +642,14 @@ static double** lensing_efficiency_cov(
     // density per unit redshift into a density per unit scale factor.
     //
     // Each integrand is approximated as a straight line between its two
-    // endpoint samples. The area below that line is the interval width da
-    // times the mean endpoint value: da*(previous+current)/2. This is the
-    // trapezoidal rule. The first node has no preceding interval, so both
-    // integrals remain zero there. Later nodes add one such area per lane.
-    // SIMD applies this same rule to A and B together without mixing them.
-    // At each node, A-chi*B then gives g for matter at that node's distance.
+    // endpoint samples. The area below that line is the trapezoidal rule:
+    //
+    //   da*(previous+current)/2.
+    //
+    // The first node has no preceding interval, so both integrals remain
+    // zero there. Later nodes add one such area per lane; SIMD applies the
+    // same rule to A and B together without mixing them. At each node,
+    // A-chi*B then gives g for matter at that node's distance.
     for (int node=0; node<nwindow; node++) {
       const double a = geometry[0][node];
       const double distance = geometry[1][node];
@@ -671,9 +749,16 @@ static double** lensing_efficiency_cov(
 //
 // H/H0 = dz/dchi in these units converts a density per unit redshift into
 // a density per unit distance, and g is the efficiency of
-// lensing_efficiency_cov. C1 = IA_A1_Z1 = A1(z) Omega_m c1rhocrit_ia/D(a)
-// is positive for a positive alignment amplitude; with the minus sign in
-// the window, a positive amplitude gives a negative GI correlation.
+// lensing_efficiency_cov. The NLA amplitude is
+//
+//   C1 = IA_A1_Z1 = A1(z) Omega_m c1rhocrit_ia/D(a),
+//
+// with A1 the alignment amplitude, c1rhocrit_ia the conventional
+// alignment normalization constant and D the linear growth factor.
+//
+// C1 is positive for a positive A1. With the minus sign in the window, a
+// positive amplitude gives a negative GI correlation (the lensing shear G
+// of one source correlated with the intrinsic alignment I of another).
 // Source window[2] stays zero unless include_ia is 1; lens window[2] is
 // always zero.
 //
@@ -710,12 +795,11 @@ static void fill_radial_cov(
   // --- 1. WARM THE CORE READERS BEFORE PARALLEL SAMPLING ---
 
   // Some core readers build lazy tables on their first call (the photo-z
-  // n(z) readers, for example). Call each one once here, serially, before
-  // OpenMP workers read them. This is setup work, so an explicit serial
-  // pass is preferable to locks around individual table reads in the
-  // integration loops. The first sample's distance, H/H0 and growth only
-  // supply arguments for those calls: chi_all, hoverh0v2 and growfac keep
-  // no static state.
+  // n(z) readers, for example). Call each one once here, serially, so the
+  // OpenMP workers below only read finished tables.
+  //
+  // The first sample's distance, H/H0 and growth only supply arguments for
+  // those calls: chi_all, hoverh0v2 and growfac keep no static state.
   const double a_first = radial->geometry[0][0];
   const struct chis distance = chi_all(a_first);
   const double hubble_first = hoverh0v2(a_first, distance.dchida);
@@ -756,10 +840,11 @@ static void fill_radial_cov(
   // --- 3. CONVERT THE MEASURE AND SAMPLE EACH FIELD WINDOW ---
 
   // Projected correlations add contributions along the line of sight,
-  // weighted by how strongly each catalog responds at that distance.
-  // These windows include local galaxy density, lensing by foreground
-  // matter, and intrinsic alignment. They must refer to the same shells
-  // so their products later describe correlations of the same matter.
+  // weighted by how strongly each catalog responds at that distance. These
+  // windows include local galaxy density, lensing by foreground matter, and
+  // intrinsic alignment. They must refer to the same shells so their
+  // products later describe correlations of the same matter.
+  //
   // One iteration is one radial sample: its worker fills the geometry and
   // every catalog's windows there, so no two workers write the same entry.
   // Convert the sample's da weight with |dchi/da|: increasing a moves
@@ -798,7 +883,8 @@ static void fill_radial_cov(
     // Direct indexing on the uniform efficiency grid: position counts grid
     // steps from amin, its integer part selects the left grid point and the
     // fraction blends the two neighbours. Rounding can place the last
-    // query at nwindow-1. Use the last cell and its right endpoint there.
+    // query at nwindow-1; use the last cell and its right endpoint there.
+    //
     // prefactor = 1.5 Omega_m f_K/a is the lensing-kernel factor
     // (3/2) Omega_m (H0/c)^2 f_K/a in c/H0 units; times g it gives a
     // lensing window in (c/H0)^-1.
@@ -830,8 +916,9 @@ static void fill_radial_cov(
         radial->window[4][field][node] = gbs2(z, field)*density;
       } else {
         // Store the source density n_s H/H0 (the radial weight of the TATT
-        // terms in spectra_cov.c, also exported for audits), the lensing window
-        // W_kappa, and the signed NLA term -C1 n_s H/H0 in its own role.
+        // terms in tatt_spectra_cov, also exported for audits), the lensing
+        // window W_kappa, and the signed NLA term -C1 n_s H/H0 in its own
+        // role.
         const int source = field-radial->nlens;
         radial->window[0][field][node] = W_source(a, source, hubble);
         radial->window[1][field][node] = prefactor*g;
@@ -855,11 +942,11 @@ static void fill_radial_cov(
 //
 //   C_AB(ell) = integral dchi W_A W_B P((ell+1/2)/f_K, a)/f_K^2.
 //
-// See Krause & Eifler, arXiv:1601.05779, Eqs. 4-7. Their flat-sky
-// expression uses k = ell/chi; the core and this file use the extended
-// Limber wavenumber (ell+1/2)/f_K (LoVerde & Afshordi, arXiv:0809.5112),
-// and limber_spectra_cov below adds the core's spin and magnification
-// transfer factors.
+// See the Limber projection of Krause & Eifler, arXiv:1601.05779. Their
+// flat-sky expression uses k = ell/chi; the core and this file use the
+// extended Limber wavenumber (ell+1/2)/f_K (LoVerde & Afshordi,
+// arXiv:0809.5112), and limber_spectra_cov below adds the core's spin and
+// magnification transfer factors.
 //
 // Use the same chi nodes for every pair, including pairs absent from the
 // measured data vector. At each node W_A W_B is an outer product. With
@@ -873,17 +960,23 @@ static void fill_radial_cov(
 // distance powers and reuse this same geometry.
 //
 // Separate window contributions have distinct multipole dependence:
+//
 //   lens:   window[0] = b1 n_l(z) H/H0; window[1] = b_mag W_mag;
-//   source: window[1] = W_kappa; window[2] = -C1 n_s(z) H/H0.
-// Source window[0] stores the unbiased source density n_s(z) H/H0.
-// The NLA contribution already includes that density in window[2].
+//   source: window[0] = n_s(z) H/H0, the unbiased source density;
+//           window[1] = W_kappa; window[2] = -C1 n_s(z) H/H0.
+//
+// The NLA contribution already includes the source density in window[2].
 // Higher-order TATT terms use window[0] directly as their radial weight.
-// All windows have units of inverse distance. This builder supplies
-// the linear IA terms. The extra terms added by tatt_spectra_cov
-// are quadratic in the tidal and density fields, so a single deterministic
-// field window cannot represent them. The galaxy windows here are linear
-// in the matter density; the one-loop galaxy-bias terms are added
-// separately by oneloop_bias_spectra_cov, from the bias windows 3 and 4.
+// All windows have units of inverse distance.
+//
+// The field windows here are linear in the matter density. Two other
+// contributions are added later:
+//
+//   - TATT terms beyond NLA are quadratic in the tidal and density fields,
+//     so a single deterministic field window cannot represent them;
+//     tatt_spectra_cov adds them;
+//   - one-loop galaxy-bias terms are added by oneloop_bias_spectra_cov,
+//     from the bias windows 3 and 4.
 //
 // Parameters and ownership:
 //   npanel, a_edges - common integration intervals, strictly inside (0,1)
@@ -963,9 +1056,10 @@ struct radial_cov* radial_inputs_cov(
   // --- 1. ALLOCATE THE SHARED RADIAL SNAPSHOT ---
 
   // Allocate by physical role, rather than one allocation per field.
-  // malloc2d/malloc3d (basics.c) return one block whose rows are padded to
-  // 64-byte boundaries: free each parent once, and never treat the block
-  // as one flat array for memset or memcpy (zero3d skips the padding).
+  // malloc2d/malloc3d (basics.c) return one block whose rows each start at
+  // a 64-byte boundary, so a few unused padding doubles can sit between
+  // rows. Free each parent once, and never treat the block as one flat
+  // array for memset or memcpy (zero3d skips the padding).
   struct radial_cov* radial = malloc(sizeof(*radial));
   if (radial == NULL) {
     log_fatal("radial_inputs_cov: cannot allocate the snapshot");
@@ -1033,8 +1127,9 @@ struct radial_cov* radial_inputs_cov(
 //
 // with chi_max = chi(amin) and n = 0..nchi-1. The lower distance is
 // positive because ln(0) is undefined. Its omitted foreground must be
-// tested by lowering chi_min; it is not the zero guard of the FFT. The far
-// distance corresponds to amin, which must enclose every catalog.
+// tested by lowering chi_min; it is not the zero padding of the FFT. The
+// far distance corresponds to amin, which must enclose every catalog.
+//
 // Multiplying the number of intervals nchi-1 by an integer keeps every
 // old node. The shared fill keeps the Limber and non-Limber window models
 // identical.
@@ -1156,16 +1251,19 @@ void free_radial_cov(struct radial_cov* radial)
 // Magnification and shear come from angular derivatives of the lensing
 // potential. W_kappa assumes the flat-sky value (k f_K)^2 = (ell+1/2)^2
 // for those derivatives, which cancels the 1/k^2 of the Poisson equation.
+//
 // On the sphere the convergence that magnifies lens counts carries the
 // Laplacian eigenvalue ell(ell+1), and the shear carries the spin-2 factor
-// sqrt((ell+2)!/(ell-2)!); the ratios above restore them and tend to 1 at
+// sqrt((ell+2)!/(ell-2)!). The ratios above restore them and tend to 1 at
 // high ell. The core applies the shear factor to the NLA term too, since
 // the alignment is also a spin-2 field.
 //
 // If requested, the same RSD window is added to each lens wherever that
-// field appears, including lens-source pairs. Using RSD for gg but not
-// gs would describe two different random fields with the same name and
-// would lose the positive-semidefinite construction.
+// field appears, including lens-source pairs. Using RSD for gg
+// (galaxy-galaxy) but not gs (galaxy-shear) would describe two different
+// random fields with the same name and would lose the positive-semidefinite
+// construction.
+//
 // These are the core C_ell conventions. Converting to observed shear
 // spectra for unit-normalized spin kernels is a separate per-field
 // rescaling; never apply that signal rescaling to white shape noise.
@@ -1234,10 +1332,14 @@ void limber_spectra_cov(
 
   // --- 1. ENUMERATE ALL FIELD PAIRS AND PREPARE SHARED READERS ---
 
-  // Include pairs excluded from the data vector: the Wick contractions
-  // of retained observables can still need those cross spectra. pairs[0]
-  // and pairs[1] hold the two field indices of each output row, in the
-  // i-major order (0,0),(0,1),...,(0,n-1),(1,1),... of the header.
+  // Include pairs excluded from the data vector: the Wick contractions of
+  // retained observables can still need those cross spectra. Wick's
+  // theorem writes a Gaussian four-point function as the sum, over the
+  // three ways to pair the four fields, of products of two-point functions.
+  //
+  // pairs[0] and pairs[1] hold the two field indices of each output row,
+  // in the i-major order (0,0),(0,1),...,(0,n-1),(1,1),... of
+  // spectra_cov.h.
   int** pairs = (int**) malloc2d_int(2, npair);
   int pair = 0;
 
@@ -1284,6 +1386,7 @@ void limber_spectra_cov(
   // k=(ell+1/2)/f_K. At a fixed distance this P(k,a) is common to every
   // catalog pair; only their windows differ. Read all these powers once
   // per distance, and attach the projection weight dchi/f_K^2.
+  //
   // The spin, magnification and RSD factors then turn the base windows
   // into complete fields at each ell. One iteration is one distance
   // (node): it writes only that node's power and window entries, and the
@@ -1382,11 +1485,12 @@ void limber_spectra_cov(
   // respond; summing over shells gives their projected cross spectrum.
   // Use the same positive integration rule for every pair so this remains
   // a consistent matrix of field correlations, including unmeasured pairs
-  // needed by the covariance. collapse(2) lets OpenMP divide the combined
-  // (ell, pair-group) iterations among workers; one iteration is one ell
-  // and two pairs. SIMD shares the matter power and radial weight, but
-  // each lane keeps its own pair of windows and its own complete spectrum
-  // through storage.
+  // needed by the covariance.
+  //
+  // collapse(2) lets OpenMP divide the combined (ell, pair-group)
+  // iterations among workers; one iteration is one ell and two pairs.
+  // SIMD shares the matter power and radial weight, but each lane keeps
+  // its own pair of windows and its own complete spectrum through storage.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int index=0; index<nell; index++) {
     // At this ell, process two catalog pairs together using the prepared
@@ -1486,30 +1590,37 @@ void limber_spectra_cov(
 // Add the one-loop galaxy-bias terms to every spectrum with a lens field.
 //
 // PHYSICAL MODEL
+//
 // Beyond linear order a galaxy sample responds to the matter density
 // delta through more than its linear bias b1. The real-space expansion of
 // the data vector (cosmo2D.c), in the normalization of Saito et al.,
 // arXiv:1405.1447, is
 //
-//   delta_g = b1 delta + (b2/2) delta^2 + (bs2/2) s^2.
+//   delta_g = b1 delta + (b2/2) delta^2 + (bs2/2) s^2,
 //
-// b2 is the quadratic bias, bs2 the tidal bias, and s^2 = s_ij s_ij is the
-// square of the trace-free tidal field, s_ij = (k_i k_j/k^2 - delta_ij/3)
-// delta in Fourier space. The third-order bias b3 and the k^2 counterterm
-// bK are not included here; the function stops if either is nonzero.
+// with these symbols:
+//
+//   b2    = quadratic bias
+//   bs2   = tidal bias
+//   s_ij  = (k_i k_j/k^2 - delta_ij/3) delta, the trace-free tidal field
+//           in Fourier space
+//   s^2   = s_ij s_ij, its square
+//
+// The third-order bias b3 and the k^2 counterterm bK are not included
+// here; the function stops if either is nonzero.
 //
 // Two such fields correlate through b1 b1 P, already in the spectra of
 // limber_spectra_cov, and through one-loop correlators of the operators.
-// FAST-PT computes those at a = 1 from the linear power (McEwen et al.,
-// arXiv:1603.04826):
+// FAST-PT computes those at a = 1 from the linear power:
 //
 //   P_d1d2 = <delta delta^2>,      P_d2d2 = <delta^2 delta^2>,
 //   P_d1s2 = <delta s^2>,          P_d2s2 = <delta^2 s^2>,
 //   P_s2s2 = <s^2 s^2>.
 //
 // Each correlator contains two linear spectra, so at scale factor a it is
-// D(a)^4 times the a = 1 table; D is the linear growth with D(1) = 1. The
-// three quadratic correlators tend to constants as k -> 0. The core
+// D(a)^4 times the a = 1 table; D is the linear growth with D(1) = 1.
+//
+// The three quadratic correlators tend to constants as k -> 0. The core
 // subtracts those limits, 2 sigma4, (4/3) sigma4 and (8/9) sigma4 with
 // sigma4 = P_d2d2(k_min)/2, so that the bias operators add no constant,
 // shot-noise-like power on large scales (cosmo2D.c explains the limits).
@@ -1532,11 +1643,16 @@ void limber_spectra_cov(
 // the one-loop galaxy term of the data vector's galaxy-shear integrand.
 //
 // LIMBER PROJECTION
-// Write the lens windows of the snapshot as u1 = b1 n_l H/H0 (window 0),
-// u2 = b2 n_l H/H0 (window 3) and u3 = bs2 n_l H/H0 (window 4), with n_l
-// the lens redshift distribution and H/H0 = dz/dchi. At one radial node
-// the gg one-loop integrand is then the quadratic form u_i^T Q u_j, with
-// the symmetric matrix
+//
+// Write the lens windows of the snapshot as
+//
+//   u1 = b1 n_l H/H0    (window 0),
+//   u2 = b2 n_l H/H0    (window 3),
+//   u3 = bs2 n_l H/H0   (window 4),
+//
+// with n_l the lens redshift distribution and H/H0 = dz/dchi. At one
+// radial node the gg one-loop integrand is then the quadratic form
+// u_i^T Q u_j, with the symmetric matrix
 //
 //   Q = w |    0        P_d1d2/2   P_d1s2/2 |
 //         | P_d1d2/2    P_d2d2/4   P_d2s2/4 |,    w = D^4 dchi/f_K^2,
@@ -1550,30 +1666,37 @@ void limber_spectra_cov(
 //   lens-lens:    dC_ij = sum_p u_i^T Q u_j,
 //   lens-source:  dC_ij = shear(ell) sum_p (Q_12 u2_i + Q_13 u3_i) S_j,
 //
-// where S_j = W_kappa - C1 n_s H/H0 (windows 1 + 2) is the complete source
-// window and shear(ell) = sqrt((ell-1) ell (ell+1) (ell+2))/(ell+1/2)^2
-// the spin-2 factor of limber_spectra_cov. The loop terms multiply only
-// the lens density windows u2 and u3: the magnification and RSD parts
-// of a lens field retain the baseline matter-spectrum and linear-bias
-// prescription of the input spectra (linear = 0 selects the run-mode
-// P_delta, which can be nonlinear - linear bias and linear power are
-// separate statements), without these additional galaxy-bias loop
-// correlators; the data vector makes the same choice. That restriction
-// is a modeling choice, not an identity -
-// density operators do correlate with lensing and velocity fields, and
-// the one-loop corrections to those legs are of the same order in
-// P_lin - but this routine does not evaluate them. Source-source
-// spectra are unchanged.
+// with the complete source window (windows 1 + 2) and the spin-2 factor
+// of limber_spectra_cov,
+//
+//   S_j        = W_kappa - C1 n_s H/H0,
+//   shear(ell) = sqrt((ell-1) ell (ell+1) (ell+2))/(ell+1/2)^2.
+//
+// The loop terms multiply only the lens density windows u2 and u3. The
+// magnification and RSD parts of a lens field keep the matter spectrum
+// and linear bias of the input spectra, without these galaxy-bias loop
+// correlators; the data vector makes the same choice. Linear bias does
+// not imply linear power: linear = 0 selects the run-mode P_delta, which
+// can be nonlinear.
+//
+// That restriction is a modeling choice, not an identity: density
+// operators do correlate with lensing and velocity fields, and the
+// one-loop corrections to those legs are of the same order in P_lin.
+// This routine does not evaluate them. Source-source spectra are
+// unchanged.
 //
 // NUMERICAL CHOICES
-// The five templates are the core C-FAST-PT tables of get_FPT_bias
-// (pt_cfastpt.c), which the data vector reads: the same table, the same
-// linear reader in ln k (interpol1d), the same sigma4 subtractions and
-// zero outside the table's k range. get_FPT_bias builds the tables for
-// the current cosmology, or reuses them while the cosmology and settings
-// are unchanged. Like the TATT reader of spectra_cov.c, this function does not
-// test nuisance.IA_code: a table installed from Python is replaced by the
-// C-FAST-PT one.
+//
+// The five templates are the tables of get_FPT_bias (pt_cfastpt.c),
+// computed by C-FAST-PT, the C version of FAST-PT. They match the data
+// vector in every numerical choice: the same table, the same linear
+// reader in ln k (interpol1d), the same sigma4 subtractions and zero
+// outside the table's k range.
+//
+// get_FPT_bias builds the tables for the current cosmology, or reuses them
+// while the cosmology and settings are unchanged. Like tatt_spectra_cov
+// below, this function does not test nuisance.IA_code: a table installed
+// from Python is replaced by the C-FAST-PT one.
 //
 // Step 2 below tabulates the five independent entries of Q, including w,
 // at every (ell, node). Step 4 integrates each pair; one OpenMP iteration
@@ -1770,11 +1893,12 @@ void oneloop_bias_spectra_cov(
   // the one-loop increment of a pair is a sum over nodes of the bilinear
   // form of the header. collapse(2) lets OpenMP divide the combined
   // (ell, pair) iterations among workers; one iteration is one multipole
-  // and one pair, a complete output that only this worker writes. The two
-  // SIMD lanes hold two adjacent radial nodes of that one sum: lane 0 adds
-  // the even nodes 0, 2, 4, ... and lane 1 the odd nodes 1, 3, 5, ...; the
-  // two partial sums are added at the end. That order is fixed by nnode,
-  // so the result does not depend on the thread count.
+  // and one pair, a complete output that only this worker writes.
+  //
+  // The two SIMD lanes hold two adjacent radial nodes of that one sum:
+  // lane 0 adds the even nodes 0, 2, 4, ... and lane 1 the odd nodes
+  // 1, 3, 5, ...; the two partial sums are added at the end. That order is
+  // fixed by nnode, so the result does not depend on the thread count.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int index=0; index<nell; index++) {
     for (int loop=0; loop<nloop; loop++) {
@@ -1945,26 +2069,34 @@ void oneloop_bias_spectra_cov(
 }
 
 
-// SIMD applies one operation to several numbers at once; each number sits
-// in a vector position called a lane. A v2d holds two doubles, lanes 0
-// and 1 (one SSE2 register on x86-64, one NEON register on arm64). SIMDe
-// translates the x86-named simde_mm_* calls to either instruction set.
+// ============================================================================
+// [SECTION] NON-LIMBER PROJECTION OF THE LINEAR FIELD
+// ============================================================================
 
 // -----------------------------------------------------------------------
 // Project one common separable linear field without the Limber shortcut.
 //
-// Write delta(k,a)=D(a)*delta(k,1), with D(1)=1 (growfac). Every catalog
+// Write delta(k,a) = D(a) delta(k,1), with D(1)=1 (growfac). Every catalog
 // then has a transfer F, and its cross spectrum is
-//   C_AB(l) = (2/pi) integral dlnk k^3 P(k,1) F_A(l,k) F_B(l,k).
-// A density transfer integrates chi*W_density*D against j_l(k*chi) in
-// dlnchi, i.e. integral dchi W_density D j_l(k*chi).
-// A lensing/IA transfer integrates chi*(W_lensing+W_IA)*D against
-// j_l(k*chi)/(k*chi)^2 and receives an angular derivative factor.
-// For galaxy magnification this factor is l(l+1); for shear it is
-// sqrt((l-1)l(l+1)(l+2)). Windows include all bias and IA amplitudes.
 //
-// The caller forms the hybrid of Fang et al. (arXiv:1911.11947, Sec. 2.2):
+//   C_AB(l) = (2/pi) integral dlnk k^3 P(k,1) F_A(l,k) F_B(l,k).
+//
+// Two kinds of transfer enter, with j_l the spherical Bessel function:
+//
+//   - density: integrate chi W_density D against j_l(k chi) in dlnchi,
+//     that is integral dchi W_density D j_l(k chi);
+//   - lensing/IA: integrate chi (W_lensing + W_IA) D against
+//     j_l(k chi)/(k chi)^2, then multiply by an angular derivative
+//     factor: l(l+1) for galaxy magnification and sqrt((l-1)l(l+1)(l+2))
+//     for shear.
+//
+// Windows include all bias and IA amplitudes.
+//
+// The caller forms the hybrid spectrum of Fang, Krause, Eifler & MacCrann
+// (arXiv:1911.11947), called FKEM after its authors:
+//
 //   nonlinear Limber + exact separable linear - matched linear Limber.
+//
 // Both linear terms must use P(k,1) and the same D(a). Using the supplied
 // p_lin(k,a) only in the subtraction would spoil cancellation whenever
 // those tables have scale-dependent growth. This prescription does not
@@ -2002,20 +2134,32 @@ void oneloop_bias_spectra_cov(
 //    caller   spectra += exact - matched (apply_nonlimber_cov)
 //
 // One common k measure keeps every exact linear pair part of a Gram
-// matrix. It includes crossed bins absent from the measured data vector.
+// matrix: a matrix whose entries are weighted dot products,
+//
+//   G_AB = sum_k w_k F_A(k) F_B(k),  w_k >= 0,
+//
+// which is positive semidefinite for any set of vectors F. The matrix
+// includes crossed bins absent from the measured data vector.
+//
 // Positivity of this linear matrix does not prove positivity of a hybrid
 // matrix; the latter must be checked after its Limber residual is added.
 //
-// The routine supports flat geometry, zero massive neutrinos, density,
-// magnification, linear/NLA alignment and, with include_rsd, the lens
-// redshift-distortion transfer (the j_l'' kernel): the linear term
-// f mu^2 delta of the redshift-space density alone, with no counterpart
-// of the core's alpha_2 counterterm (galpha2, bias.c). The cluster
-// forecast adds the same transfer to its lenses and clusters through
-// nonlimber_pairs_cov below.
-// It returns ss as a diagnostic too; callers choosing gg/gs corrections
-// may leave their shear-shear model Limber. SSC and cNG never call this
-// routine.
+// Supported model: flat geometry, zero massive neutrinos, and these
+// fields:
+//
+//   - lens density and magnification;
+//   - source lensing with the linear (NLA) alignment;
+//   - with include_rsd, the lens redshift-distortion transfer (the j_l''
+//     kernel): the linear term f mu^2 delta of the redshift-space density
+//     alone, with f the growth rate dln D/dln a and mu the cosine of the
+//     angle to the line of sight. There is no counterpart of the core's
+//     alpha_2 counterterm (galpha2, bias.c).
+//
+// The cluster forecast adds the same transfer to its lenses and clusters
+// through nonlimber_pairs_cov below. This routine also returns the
+// shear-shear (ss) spectra as a diagnostic; callers choosing gg/gs
+// corrections may leave their shear-shear model Limber. SSC and cNG never
+// call this routine.
 //
 // Parameters:
 //   radial     - quadrature snapshot from radial_inputs_cov; supplies the
@@ -2053,13 +2197,16 @@ void nonlimber_spectra_cov(
   )
 {
   // Supported model only; anything else stops instead of being
-  // approximated. Flat geometry: f_K(chi) = chi, and j_l(k chi) are the
-  // radial modes of flat space (curved space needs hyperspherical
-  // Bessel functions). Massless neutrinos: massive ones make the linear
-  // growth scale dependent, which D(a) delta(k,1) cannot represent.
-  // intervals = nchi-1 a power of two, at least 64: doubling it keeps
-  // the old nodes, the FFT length 4*intervals has only the factor 2, and
-  // the reciprocal extension intervals/4 is a whole number of samples.
+  // approximated.
+  //
+  //   - Flat geometry: f_K(chi) = chi, and j_l(k chi) are the radial modes
+  //     of flat space (curved space needs hyperspherical Bessel functions).
+  //   - Massless neutrinos: massive ones make the linear growth scale
+  //     dependent, which D(a) delta(k,1) cannot represent.
+  //   - intervals = nchi-1 a power of two, at least 64: doubling it keeps
+  //     the old nodes, the FFT length 4*intervals has only the factor 2,
+  //     and the reciprocal extension intervals/4 is a whole number of
+  //     samples.
   const int intervals = nchi-1;
   if (lmax < 2
       || intervals < 64
@@ -2091,13 +2238,15 @@ void nonlimber_spectra_cov(
       amin, chi_min, nchi, nwindow, include_ia);
 
   // With distortions, the redshift-space input of lens f is the unbiased
-  // galaxy weight W_gal per unit distance (no b1 - the velocity field
-  // traces matter) at each logarithmic node; nonlimber_pairs_cov
-  // multiplies it by f(a) D(a) and subtracts its j_l'' transfer, the
-  // plane-parallel delta_s = (b + f mu^2) delta. The galaxy forecast's
-  // Limber spectra carry the Limber distortion window, so the matched
-  // term receives it too (limber_rsd = include_rsd). Filled serially:
-  // W_gal's photo-z reader builds a lazy table on first use.
+  // galaxy weight W_gal per unit distance at each logarithmic node: no b1,
+  // because the velocity field traces matter. nonlimber_pairs_cov
+  // multiplies it by f(a) D(a) and subtracts its j_l'' transfer, from the
+  // plane-parallel delta_s = (b + f mu^2) delta.
+  //
+  // The galaxy forecast's Limber spectra carry the Limber distortion
+  // window, so the matched term receives it too (limber_rsd = include_rsd).
+  // Filled serially: W_gal's photo-z reader builds a lazy table on first
+  // use.
   double** rsd = NULL;
   if (include_rsd) {
     rsd = (double**) malloc2d(radial->nlens, nchi);
@@ -2121,28 +2270,35 @@ void nonlimber_spectra_cov(
 //
 // radial is the Limber quadrature snapshot and logarithmic the same fields
 // on the ln(chi) grid chi_min*exp(i*dlnchi), i = 0..nchi-1, up to
-// chi(amin): radial_inputs_cov and radial_logchi_cov, or extensions of
-// them with more lens-type fields (cluster_cov.c inserts the
-// selected cluster catalogs). A lens-type field is any field with index
-// below nlens: a density window[0] (bias included) and a magnification
-// window[1], which may be zero.
+// chi(amin). They come from radial_inputs_cov and radial_logchi_cov, or
+// from extensions of them with more lens-type fields (cluster_cov.c
+// inserts the selected cluster catalogs).
+//
+// A lens-type field is any field with index below nlens: a density
+// window[0] (bias included) and a magnification window[1], which may be
+// zero.
 //
 // rsd = NULL leaves out redshift-space distortions. Otherwise rsd[f][i]
 // is the unbiased density per unit distance of lens-type field f at
 // logarithmic node i, and each lens-type transfer gains the Kaiser term
-// of linear theory,
+// (the linear redshift-space distortion of a density field),
+//
 //   F_f += -integral dchi rsd_f f(a) D(a) j_l''(k chi),
+//
 // with f(a) = dln D/dln a (f_growth). Each field keeps one transfer in
 // every pair, so the exact spectra remain a Gram matrix.
 //
-// limber_rsd selects the matched Limber term, which must project the
-// same field as the caller's Limber spectra. 1 (the galaxy forecasts with
-// include_rsd): the matched term carries the Limber distortion window of
-// limber_spectra_cov, as their Limber spectra do. 0 (the cluster forecast,
-// and every call without rsd): the matched term stays without RSD, so
-// below lmax the hybrid spectrum contains the exact RSD contribution and
-// above it none, as the likelihood's non-Limber clustering spectra
-// (cosmo2D_cluster.c, section NON-LIMBER).
+// limber_rsd selects the matched Limber term, which must project the same
+// field as the caller's Limber spectra:
+//
+//   1 - the galaxy forecasts with include_rsd: the matched term carries
+//       the Limber distortion window of limber_spectra_cov, as their
+//       Limber spectra do;
+//   0 - the cluster forecast, and every call without rsd: the matched
+//       term stays without RSD, so below lmax the hybrid spectrum contains
+//       the exact RSD contribution and above it none, as in the
+//       likelihood's non-Limber clustering spectra (cosmo2D_cluster.c,
+//       section NON-LIMBER).
 //
 // The caller has validated the model (nonlimber_spectra_cov's checks).
 // Call outside OpenMP regions; outputs as in nonlimber_spectra_cov.
@@ -2173,10 +2329,12 @@ void nonlimber_pairs_cov(
   // The quadrature grid supplies the Limber subtraction. FFTLog samples
   // the same physical windows on log distance, independently of that
   // integration rule. Forward transforms are computed only once below.
-  // nfield observed fields, lenses then sources; ncomponent radial
-  // inputs, one density per lens plus one spin input per field, plus one
-  // redshift-space input per lens with rsd, appended after the spin
-  // inputs; npair unordered field pairs, crosses included.
+  //
+  //   nfield     = observed fields, lenses then sources
+  //   ncomponent = radial inputs: one density per lens, one spin input per
+  //                field and, with rsd, one redshift-space input per lens
+  //                appended after the spin inputs
+  //   npair      = unordered field pairs, crosses included
   const int nfield = radial->nlens+radial->nsource;
   const int nrsd = rsd == NULL ? 0 : radial->nlens;
   const int ncomponent = radial->nlens+nfield+nrsd;
@@ -2207,16 +2365,18 @@ void nonlimber_pairs_cov(
   // call is a safeguard rather than a required initialization.
   (void) p_lin(1.0, 1.0);
 
-  // Components are lens densities first, then one spin kernel per field,
-  // then (with rsd) one redshift-space input per lens. A spin kernel means
-  // magnification for a lens and lensing+IA for a source. Multiplying by
-  // chi converts dchi to FFTLog's dlnchi measure. D(a) carries the time
-  // dependence of the separable field, so the k integral later needs only
-  // the a=1 power. Component c < nlens is the density of lens c;
-  // component nlens+f is the spin input of field f; component
-  // nlens+nfield+f is the redshift-space input of lens f, rsd_f f(a).
-  // One iteration fills one component's radial input; components are
-  // independent.
+  // Radial inputs, by component index c:
+  //
+  //   c < nlens              - density of lens c, window[0]
+  //   c = nlens + f          - spin input of field f: magnification for a
+  //                            lens, lensing+IA for a source
+  //   c = nlens + nfield + f - with rsd, the redshift-space input of lens
+  //                            f, rsd_f f(a)
+  //
+  // Multiplying by chi converts dchi to FFTLog's dlnchi measure. D(a)
+  // carries the time dependence of the separable field, so the k integral
+  // later needs only the a=1 power. One iteration fills one component's
+  // radial input; components are independent.
   #pragma omp parallel for schedule(static)
   for (int component=0; component<ncomponent; component++) {
     const int density = component < radial->nlens;
@@ -2246,17 +2406,20 @@ void nonlimber_pairs_cov(
     }
   }
 
-  // The zero guard below chi_min is as wide in ln(chi) as the physical
-  // interval (padding = intervals samples). The FFT length 4*intervals
-  // leaves 2*intervals-1 zero samples above chi_max, so each guard spans
-  // at least that width. Reading extra = intervals/4 samples, a quarter
-  // of the physical log width, at each reciprocal end retains low-k power
-  // that a grid beginning at (ell+1)/chi_max would otherwise miss, and
-  // part of the high-k tail beyond (ell+1)/chi_min.
-  // These physical widths stay fixed when the interval count doubles,
-  // and so does the Fourier period 4*intervals*dlnchi =
-  // 4 ln(chi_max/chi_min): refinement adds nodes without moving the old
-  // ones.
+  // A zero guard is a run of zero samples that keeps apart the periodic
+  // copies of the input implied by the FFT. The guard below chi_min is as
+  // wide in ln(chi) as the physical interval (padding = intervals samples).
+  // The FFT length 4*intervals leaves 2*intervals-1 zero samples above
+  // chi_max, so each guard spans at least that width.
+  //
+  // Reading extra = intervals/4 samples, a quarter of the physical log
+  // width, at each reciprocal end retains low-k power that a grid
+  // beginning at (ell+1)/chi_max would otherwise miss, and part of the
+  // high-k tail beyond (ell+1)/chi_min.
+  //
+  // These physical widths stay fixed when the interval count doubles, and
+  // so does the Fourier period 4*intervals*dlnchi = 4 ln(chi_max/chi_min):
+  // refinement adds nodes without moving the old ones.
   const int padding = intervals;
   const int extra = intervals/4;
   const int nk = nchi+2*extra;
@@ -2319,9 +2482,10 @@ void nonlimber_pairs_cov(
       // reciprocal nodes themselves. Their log step equals dlnchi, so the
       // trapezoid rule weights node q by dlnchi, halved at the two ends
       // (the area under a straight line between neighbouring samples).
+      //
       // waves[1] holds P(k,1) times that complete weight, shared by every
-      // pair at this multipole. P is the a=1 anchor of the separable
-      // field; the growth D(a) already sits in the transfers.
+      // pair at this multipole. P is the a=1 anchor of the separable field;
+      // the growth D(a) already sits in the transfers.
       p_lin_at_a(1.0, waves[0][index], nk, waves[1][index]);
       for (int node=0; node<nk; node++) {
         const double k = waves[0][index][node];
@@ -2333,18 +2497,25 @@ void nonlimber_pairs_cov(
         waves[1][index][node] *= measure;
       }
 
-      // Combine the parts of each observed field before pairing fields:
+      // Combine the parts of each observed field before pairing fields, so
+      // density-magnification and lensing-IA cross terms are kept:
+      //
       //   lens f:   F = F_density + l(l+1) F_magnification [- F_rsd],
-      //   source f: F = sqrt((l-1)l(l+1)(l+2)) F_lensing+IA,
-      // so density-magnification and lensing-IA cross terms are kept.
-      // Field f's result overwrites row f. Row f < nlens is lens f's own
-      // density, read and replaced node by node. Row f >= nlens is the
-      // spin input of field f-nlens, already used at iteration
-      // f-nlens < f. The spin input read now, row nlens+f > f, has not
-      // been overwritten yet; the redshift-space rows, nlens+nfield+f,
-      // are never overwritten. (The strict inequalities assume
-      // nlens >= 1; with nlens = 0, row f is field f's own spin input,
-      // read and replaced node by node like a lens density row.)
+      //   source f: F = sqrt((l-1)l(l+1)(l+2)) F_lensing+IA.
+      //
+      // Field f's result overwrites row f, which is safe in every case:
+      //
+      //   - row f < nlens is lens f's own density, read and replaced node
+      //     by node;
+      //   - row f >= nlens is the spin input of field f-nlens, already
+      //     used at iteration f-nlens < f;
+      //   - the spin input read at this step, row nlens+f > f, is not
+      //     overwritten yet, and the redshift-space rows, nlens+nfield+f,
+      //     never are.
+      //
+      // The strict inequalities assume nlens >= 1. With nlens = 0, row f is
+      // field f's own spin input, read and replaced node by node like a
+      // lens density row.
       for (int field=0; field<nfield; field++) {
         const double* spin = transfer[index][radial->nlens+field];
         double* output = transfer[index][field];
@@ -2356,11 +2527,12 @@ void nonlimber_pairs_cov(
         // With rsd, a lens field also receives its j_l'' transfer, at
         // unit weight: that kernel already carries every angular factor.
         // The minus sign follows the plane-parallel expansion
-        // delta_s = (b + f mu^2) delta, whose mu^2 projection brings
-        // -j_l''. This loop overwrites only rows 0..nfield-1, and every
+        // delta_s = (b + f mu^2) delta, whose mu^2 projection brings -j_l''.
+        //
+        // This loop overwrites only rows 0..nfield-1, and every
         // redshift-space row index nlens+nfield+field is at least
-        // nlens+nfield, so the row read here is still intact. Without
-        // rsd a field keeps the two-part density-plus-spin sum.
+        // nlens+nfield, so the row read here is still intact. Without rsd
+        // a field keeps the two-part density-plus-spin sum.
         if (nrsd > 0
             && field < radial->nlens) {
           const double* redshift = transfer[index][radial->nlens+nfield+field];
@@ -2382,11 +2554,12 @@ void nonlimber_pairs_cov(
     // transfers, C = sum_k measure[k]*F_A[k]*F_B[k], where measure[k] =
     // (2/pi) dlnk k^3 P(k,1) is the same for every pair. Since it is
     // non-negative and common, the spectra at one l form F W F^T, a Gram
-    // matrix: positive semidefinite, crossed bins included. One task is
-    // one multipole and two consecutive pairs. Two SIMD lanes accumulate
-    // different pairs, in the same k order: lane 0 carries pair and lane 1
-    // next, and the lanes are never added together. Collapsing ell and
-    // pair tasks keeps small-bin surveys parallel too.
+    // matrix: positive semidefinite, crossed bins included.
+    //
+    // One task is one multipole and two consecutive pairs. Two SIMD lanes
+    // accumulate different pairs, in the same k order: lane 0 carries pair
+    // and lane 1 next, and the lanes are never added together. Collapsing
+    // ell and pair tasks keeps small-bin surveys parallel too.
     //
     // scalar, for one pair p with fields A = pairs[0][p], B = pairs[1][p]:
     //   double sum = 0.0;
@@ -2432,12 +2605,10 @@ void nonlimber_pairs_cov(
           // each product rounded once; no product crosses lanes.
           const v2d product = simde_mm_mul_pd(left, right);
 
-          // fmadd accumulates each weighted product, without mixing pairs:
+          // fmadd accumulates each weighted product without mixing pairs:
           // total = weight*product + total in each lane, the scalar
-          // sum = fma(weight, product, sum). It is fused (one rounding)
-          // where FMA is native: arm64 NEON, or x86 built with FMA.
-          // SIMDe's fallback without FMA rounds the product and the sum
-          // separately.
+          // sum = fma(weight, product, sum), fused where FMA is native
+          // (see the SIMD note at the top of this file).
           total = simde_mm_fmadd_pd(weight, product, total);
         }
 
@@ -2531,9 +2702,10 @@ void apply_nonlimber_cov(
 }
 
 
-// ---------------------------------------------------------------------------
-// Nonlinear density projection for a Gaussian covariance
-// ---------------------------------------------------------------------------
+// ============================================================================
+// [SECTION] NONLINEAR GALAXY CLUSTERING AT UNEQUAL TIMES (LOW-RANK FIT)
+// ============================================================================
+//
 // The galaxy window already carries the signed linear bias b_i(z).
 // Approximate the unequal-time power by sqrt(P(k,z) P(k,z')). For each
 // lens bin, fit the square root of nonlinear matter power in the form
@@ -2543,14 +2715,16 @@ void apply_nonlimber_cov(
 // z_i is a fixed pivot inside the bin. Factoring out its spectrum keeps
 // the high-amplitude part of P from dominating the fit. The remaining
 // matrix has one column per redshift, weighted by sqrt(n_i/max n_i).
-// The weights divide back out of Z. They never replace the physical
+//
+// The weights divide back out of Z; they never replace the physical
 // density in the projection. With scale-independent growth this ratio
 // separates exactly at rank one.
 //
-// The baseline FKEM correction stays in every galaxy-shear spectrum.
-// All galaxy pairs, including unobserved cross-bin pairs, get the same
-// low-rank treatment. This is a model for unequal times. Increasing the
-// rank tests the numerical factorization, not the geometric-mean model.
+// The baseline FKEM correction (the hybrid of nonlimber_spectra_cov)
+// stays in every galaxy-shear spectrum. All galaxy pairs, including
+// unobserved cross-bin pairs, get the same low-rank treatment. This is a
+// model for unequal times. Increasing the rank tests the numerical
+// factorization, not the geometric-mean model.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 // 1. For lens bin i, let z_i be the peak of its redshift density n_i(z).
@@ -2937,25 +3111,26 @@ void apply_svd_gg_cov(
 }
 
 
-// <complex.h> precedes <fftw3.h> on purpose: FFTW then defines
-// fftw_complex as the C99 double complex type, so the Fourier
-// coefficients below are multiplied, divided and conjugated with
-// ordinary complex arithmetic (*=, conj) instead of re/im array pairs.
-
-
-// SIMD applies one operation to several numbers at once; each number sits
-// in a vector position called a lane. A v2d holds two doubles, lanes 0
-// and 1 (one SSE2 register on x86-64, one NEON register on arm64). SIMDe
-// translates the x86-named simde_mm_* calls to either instruction set.
+// ============================================================================
+// [SECTION] SPHERICAL-BESSEL FFTLOG ENGINE
+// ============================================================================
+//
+// At the top of this file <complex.h> is included before <fftw3.h> on
+// purpose: FFTW then defines fftw_complex as the C99 double complex type,
+// so the Fourier coefficients below are multiplied, divided and conjugated
+// with ordinary complex arithmetic (*=, conj) instead of re/im array pairs.
 
 // A recipe is an FFTW plan: FFTW's precomputed sequence of steps for one
 // transform length and memory layout. Executing an existing plan on new
 // arrays is thread safe; creating or destroying one is not.
+//
 // The caller owns one recipe and one set of radial Fourier coefficients.
 // Workers borrow that recipe, but only write their own scratch rows,
-// indexed by OpenMP thread number. A real input of length nfft has
-// nfreq = nfft/2+1 independent Fourier coefficients, frequencies
-// 0..nfft/2; the negative frequencies are their complex conjugates.
+// indexed by OpenMP thread number.
+//
+// A real input of length nfft has nfreq = nfft/2+1 independent Fourier
+// coefficients, frequencies 0..nfft/2; the negative frequencies are their
+// complex conjugates.
 struct fftlog_workspace_cov {
   int nchi;                    // number of physical distance samples
   int padding;                 // zero guard before the physical interval
@@ -2984,19 +3159,29 @@ struct fftlog_workspace_cov {
 // transform in ln(chi): on a uniform ln(chi) grid the Fourier mode
 // exp(i eta ln chi) is the power chi^(i eta).
 //
-// We use bias nu=1: Fourier transform f(chi)/chi, so each mode of f is
-// chi^(1+i eta), then restore the removed power through the Mellin kernel
-// and 1/k (fftlog_execute_cov). The Mellin integrals converge for
-// -l < Re(s) < 2 (density, j_l), 2-l < Re(s) < 4 (lensing, j_l(t)/t^2)
-// and 2-l < Re(s) < 2 (redshift distortions, j_l'', whose tail falls
-// only as 1/t); Re(s) = nu = 1 lies inside all three for every l >= 2.
-// This is the single-Bessel construction of Fang et al. (1911.11947).
+// The FFTLog bias nu = 1 is a power-law tilt, unrelated to galaxy bias:
+// the code Fourier transforms f(chi)/chi, so each mode of f is
+// chi^(1+i eta), and restores the removed power through the Mellin kernel
+// and 1/k (fftlog_execute_cov). This is the single-Bessel construction of
+// Fang et al. (arXiv:1911.11947).
+//
+// A Mellin integral is the integral over t > 0 of t^(s-1) times the
+// kernel. Those of the three kernels converge in these strips:
+//
+//   density, j_l                -l  < Re(s) < 2
+//   lensing, j_l(t)/t^2         2-l < Re(s) < 4
+//   redshift distortions, j_l'' 2-l < Re(s) < 2 (its tail falls as 1/t)
+//
+// Re(s) = nu = 1 lies inside all three for every l >= 2.
 //
 // Array layout: real[m] = f(chi_m)/chi_m, with
+//
 //   chi_m = chi_min*exp((m-padding)*dlnchi),  m = 0..nfft-1.
+//
 // The physical interval occupies indices padding..padding+nchi-1.
 // Everything else is zero: those empty samples separate periodic copies
 // of the input, rather than extrapolating the survey to other distances.
+//
 // A frequency taper suppresses the highest quarter of Fourier modes to
 // reduce ringing at interval edges. Radial support and taper accuracy
 // must still be tested against direct integrals for each survey.
@@ -3004,13 +3189,16 @@ struct fftlog_workspace_cov {
 // Only two plans are made, serially, because FFTW's planner is not thread
 // safe. FFTW_ESTIMATE picks each recipe by heuristics, without trial
 // transforms, so planning neither overwrites the arrays nor depends on
-// timing measurements. Every field uses the same forward recipe with new
-// arrays; it is destroyed after the coefficients are saved. The inverse
-// recipe survives for every later multipole block.
-// Dimensions and alignment are identical for the worker scratch rows:
-// new-array execution needs the planned length, the same out-of-place
-// layout and the same alignment, and the grouped allocations give every
-// row the 64-byte alignment of row 0, on which the plans were made.
+// timing measurements.
+//
+// Every field uses the same forward recipe with new arrays; it is
+// destroyed after the coefficients are saved. The inverse recipe survives
+// for every later multipole block.
+//
+// The worker scratch rows match row 0, on which the plans were made, in
+// dimensions and alignment. New-array execution needs the planned length,
+// the same out-of-place layout and the same alignment, and the grouped
+// allocations give every row the 64-byte alignment of row 0.
 //
 // Parameters (see spectra_cov.h for the grid contract):
 //   nchi, chi_min, dlnchi - physical samples chi_min*exp(i*dlnchi)
@@ -3050,14 +3238,15 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   }
 
   // FFTW splits these lengths into short transforms of 2, 3, 5 or 7
-  // samples. A length with a large prime factor needs a different, more
-  // expensive decomposition. The caller rounds its base size once and
-  // doubles it with refinement so the Fourier period remains fixed.
-  // The factor of a short transform is called its radix: a length
-  // N = 2^a 3^b 5^c 7^d is a chain of radix-2, 3, 5 and 7 steps, each
-  // done by a small, hard-coded FFTW kernel. The loop below divides out
-  // each allowed factor as often as it divides; any remainder above 1 is
-  // a larger prime factor, which is rejected.
+  // samples. The factor of a short transform is called its radix: a length
+  // N = 2^a 3^b 5^c 7^d is a chain of radix-2, 3, 5 and 7 steps, each done
+  // by a small, hard-coded FFTW kernel. A length with a large prime factor
+  // needs a different, more expensive decomposition.
+  //
+  // The caller rounds its base size once and doubles it with refinement so
+  // the Fourier period remains fixed. The loop below divides out each
+  // allowed factor as often as it divides; any remainder above 1 is a
+  // larger prime factor, which is rejected.
   int remaining = nfft;
   const int factors[4] = {2, 3, 5, 7};
   for (int factor=0; factor<4; factor++) {
@@ -3118,12 +3307,13 @@ struct fftlog_workspace_cov* fftlog_create_cov(
 
   // Each field has its own radial selection. Save its forward transform
   // once: changing ell later changes only the Bessel integration kernel.
+  //
   // One iteration prepares one field on one worker: it lays out f/chi on
   // the padded ln(chi) array, expands it in Fourier modes (the powers of
   // chi of the header) and tapers the highest frequencies. Fields are
-  // independent, and each writes only its own coefficient row.
-  // A worker fully clears its row before inserting the physical samples,
-  // including the unused tail left by rounding the FFT size upward.
+  // independent, and each writes only its own coefficient row. A worker
+  // fully clears its row before inserting the physical samples, including
+  // the unused tail left by rounding the FFT size upward.
   #pragma omp parallel for schedule(static)
   for (int field=0; field<nfield; field++) {
     int id = 0;
@@ -3143,7 +3333,8 @@ struct fftlog_workspace_cov* fftlog_create_cov(
     }
 
     // Physical sample node sits at chi = chi_min*exp(node*dlnchi), array
-    // index padding+node. Dividing f by chi applies the bias nu = 1.
+    // index padding+node. Dividing f by chi applies the FFTLog bias nu = 1
+    // (the power-law tilt, not a galaxy bias).
     for (int node=0; node<nchi; node++) {
       if (!isfinite(radial[field][node])) {
         log_fatal("fftlog_create_cov: radial input must be finite");
@@ -3162,10 +3353,12 @@ struct fftlog_workspace_cov* fftlog_create_cov(
 
     // Taper the top quarter of the stored frequencies: width = nfft/8 of
     // the nfft/2 frequency steps (the FAST-PT window of McEwen et al.,
-    // arXiv:1603.04826, appendix on edge effects). x = position falls
-    // from 1 at the first tapered node to 0 at the Nyquist frequency
-    // nfft/2, and the taper is
+    // arXiv:1603.04826, appendix on edge effects). x = position falls from
+    // 1 at the first tapered node to 0 at the Nyquist frequency nfft/2, the
+    // highest frequency the grid represents. The taper is
+    //
     //   W(x) = x - sin(2 pi x)/(2 pi),  W' = 1 - cos(2 pi x).
+    //
     // W, W' and W'' join the untouched modes (W = 1) continuously and all
     // vanish at the Nyquist end. W = 0 there also removes the Nyquist
     // coefficient, whose frequency +nfft/2 is the same discrete mode as
@@ -3195,30 +3388,40 @@ struct fftlog_workspace_cov* fftlog_create_cov(
 // its coefficient by a Mellin kernel), and add the integrated powers at
 // every output k (one inverse FFT per field and multipole).
 //
-// A Fourier mode of f/chi becomes chi^s in f, where s=1+i eta.
-// Substitution t=k chi gives k^-s times the Mellin integral
+// A Fourier mode of f/chi becomes chi^s in f, where s = 1 + i eta.
+// Substitution t = k chi gives k^-s times the Mellin integral
+//
 //   M_l(s) = integral_0^infinity dt t^(s-1) j_l(t)
 //          = sqrt(pi) 2^(s-2) Gamma((l+s)/2)/Gamma((l+3-s)/2).
+//
 // Multiplying the Fourier coefficients by M_l performs this integral
 // for all modes; the inverse FFT adds their contributions at each k.
 //
 // Compute gamma ratios for the first even and odd ell only. The identity
-// Gamma(z+1)=z Gamma(z) advances each sequence by two multipoles:
+// Gamma(z+1) = z Gamma(z) advances each sequence by two multipoles:
+//
 //   M_(l+2)(s) = (l+s)/(l+3-s) M_l(s).
+//
 // For lensing, the radial input stays f = chi*W, as for density: the
 // 1/(k chi)^2 stays inside the Bessel kernel, j_l(t)/t^2, instead of an
 // external k^-2 with the input divided by chi^2. Its Mellin kernel is
-// M_l(s-2) = M_l(s)/[(l+s-2)(l+3-s)], again from Gamma(z+1)=z Gamma(z).
-// This avoids amplifying the observer endpoint by chi^-2 (N5K,
-// arXiv:2212.04291, Eq. 24).
+//
+//   M_l(s-2) = M_l(s)/[(l+s-2)(l+3-s)],
+//
+// again from Gamma(z+1) = z Gamma(z). This avoids amplifying the observer
+// endpoint by chi^-2, as in the N5K non-Limber comparison of Leonard et
+// al., arXiv:2212.04291.
+//
 // For redshift space the kernel is j_l''(t). Integrating by parts twice
 // (both boundary terms vanish inside the convergence strip),
+//
 //   integral dt t^(s-1) j_l''(t) = (s-1)(s-2) integral dt t^(s-3) j_l(t)
 //                                = (s-1)(s-2) M_l(s-2),
+//
 // the lensing kernel times (s-1)(s-2). The radial input is again f = chi*W.
 //
 // The two padded origins set the Fourier phase. FFT index padding is
-// anchored at k0=(ell+1)/chi_max; reading extra earlier/later indices
+// anchored at k0 = (ell+1)/chi_max; reading extra earlier/later indices
 // extends the integration range without changing that phase anchor.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
@@ -3300,9 +3503,11 @@ void fftlog_execute_cov(
   // shares them. At one frequency the even and the odd multipoles form two
   // independent recurrences, so one task is a (parity, frequency) pair: it
   // evaluates M_l exactly for the first multipole of its parity and steps
-  // up by two. Distribute frequencies as well as parity so the table
-  // uses the whole team: 2*nfreq tasks, whatever the field count.
-  // Workers store disjoint kernels; no Fourier sum is split among them.
+  // up by two.
+  //
+  // Distributing frequencies as well as parity lets the table use the
+  // whole team: 2*nfreq tasks, whatever the field count. Workers store
+  // disjoint kernels; no Fourier sum is split among them.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int parity=0; parity<2; parity++) {
     for (int node=0; node<nfreq; node++) {
@@ -3394,10 +3599,12 @@ void fftlog_execute_cov(
         // Redshift distortions (FFTLOG_RSD_COV) need the second-derivative
         // kernel. Integrating by parts twice, with boundary terms that
         // vanish inside the Mellin convergence strip,
+        //
         //   integral dt t^(s-1) j_l''(t) = (s-1)(s-2) M_l(s-2),
+        //
         // so the distortion kernel is the lensing kernel times
-        // (s-1)(s-2) - the same factors the data-vector FFTLog carries
-        // in its derivative-2 configuration.
+        // (s-1)(s-2), the same factors the data-vector FFTLog carries in
+        // its derivative-2 configuration.
         double complex kernel = work->kernel[index][node];
         if (work->inverse_power[field] != 0) {
           const double complex s = 1.0+I*(2.0*M_PI*node/period);
@@ -3424,8 +3631,10 @@ void fftlog_execute_cov(
       //
       // The transfer at output node q is the inverse sum at index
       // padding-extra+q divided by N*k_q. N supplies the 1/N that FFTW's
-      // unnormalized inverse omits; 1/k is the k^(-1) left by the bias
-      // nu=1. Output node extra is inverse index padding, the anchor k0.
+      // unnormalized inverse omits; 1/k is the k^(-1) left by the FFTLog
+      // bias nu=1. Output node extra is inverse index padding, the anchor
+      // k0.
+      //
       // The two lanes hold two adjacent output nodes, q and q+1, of the
       // same field and multipole. Nothing is summed across lanes, and each
       // lane performs the scalar operations below (one multiply and one
@@ -3473,7 +3682,7 @@ void fftlog_execute_cov(
       }
 
       // Scalar remainder: the last node when nk is odd (always so for the
-      // spectra_cov.c grid, nk = nchi+2*extra with nchi odd).
+      // grids of this file, nk = nchi+2*extra with nchi odd).
       if (node < nk) {
         output[node] = input[node]/(work->nfft*wave[index][node]);
       }
@@ -3498,16 +3707,9 @@ void fftlog_free_cov(struct fftlog_workspace_cov* work)
 }
 
 
-// SIMD vocabulary. A v2d holds two doubles side by side, in positions
-// called lanes 0 and 1, and every call below acts on each lane separately.
-// Here lane 0 carries the E-mode integral of one field pair and lane 1 its
-// B-mode integral. simde_mm_setzero_pd() sets both lanes to 0.0;
-// simde_mm_set1_pd(x) copies x into both; simde_mm_set_pd(high, low) puts
-// low in lane 0 and high in lane 1. simde_mm_fmadd_pd(a, b, c) returns
-// a*b + c in each lane, rounded once where the processor has a fused
-// instruction (NEON on arm64, FMA-enabled x86) and twice otherwise.
-// simde_mm_storeu_pd(p, v) writes lane 0 to p[0] and lane 1 to p[1]; the
-// address p need not be a multiple of 16 bytes.
+// ============================================================================
+// [SECTION] TIDAL ALIGNMENT AND TIDAL TORQUING SPECTRA
+// ============================================================================
 
 // ---------------------------------------------------------------------------
 // Complete the Gaussian spectra with tidal alignment and tidal torquing.
@@ -3533,12 +3735,18 @@ void fftlog_free_cov(struct fftlog_workspace_cov* work)
 // explicitly below (25 where two quadratic fields meet).
 //
 // NLA already contributes GG, GI+IG and II through the signed source
-// window W_kappa - C1 n_s H/H0 of spectra_cov.c. Here add only the
-// higher-order pieces, using the core FAST-PT kernels and amplitude
-// convention also used in cosmo2D.c. Their auto/cross powers create both
-// E and B modes. Parity forbids gB and EB, so only source-source pairs
-// have nonzero BB. Shot/shape noise is not part of these spectra and must
-// not receive an IA or spin factor.
+// window W_kappa - C1 n_s H/H0 of fill_radial_cov. Here G is the lensing
+// shear and I the intrinsic alignment, so GI is lensing-alignment and II
+// alignment-alignment.
+//
+// This function adds only the higher-order pieces, using the core FAST-PT
+// kernels and amplitude convention also used in cosmo2D.c. Their auto and
+// cross powers create both E modes (the gradient part of the shape field)
+// and B modes (its curl part).
+//
+// Parity forbids gB and EB, so only source-source pairs have nonzero BB.
+// Shot/shape noise is not part of these spectra and must not receive an
+// IA or spin factor.
 //
 // FAST-PT one-loop rows (FPTIA.tab at z=0, in (c/H0)^3):
 //   0/1: (s s) auto power, E/B        2+3: delta with (delta s), E
@@ -3548,16 +3756,19 @@ void fftlog_free_cov(struct fftlog_workspace_cov* work)
 // Fourier space, so rows 2+3 and 6+7 also give the s x (delta s) and
 // s x (s s) terms of II.
 //
-// Limber associates k=(ell+1/2)/f_K with a radial shell; f_K = chi in the
-// flat geometry the radial builder requires. Compute the ten one-loop
-// kernels once per (ell,shell), then reuse them for all pairs. By default
-// the core fills its table by cubic-spline upsampling from a coarser
-// convolution grid (pt_cfastpt.c, fpt_regrid); the hot lookup here is
-// direct-index linear interpolation in ln k on that table, as in
-// cosmo2D.c. Its z=0 kernels evolve with D^4, because each loop contains
-// two linear powers. The growth growfac(a), with D(1)=1, is the one used
-// for the amplitudes and by the data-vector TATT path. Outside the table's
-// k support the one-loop terms are zero, as in the core; the NLA matter
+// Limber associates k = (ell+1/2)/f_K with a radial shell; f_K = chi in
+// the flat geometry the radial builder requires. Compute the ten one-loop
+// kernels once per (ell, shell), then reuse them for all pairs.
+//
+// By default the core fills its table by cubic-spline upsampling from a
+// coarser convolution grid (pt_cfastpt.c, fpt_regrid); the hot lookup
+// here is direct-index linear interpolation in ln k on that table, as in
+// cosmo2D.c.
+//
+// The z=0 kernels evolve with D^4, because each loop contains two linear
+// powers. The growth growfac(a), with D(1)=1, is the one used for the
+// amplitudes and by the data-vector TATT path. Outside the table's k
+// support the one-loop terms are zero, as in the core; the NLA matter
 // power remains.
 //
 // Parameters:
@@ -3711,9 +3922,9 @@ void tatt_spectra_cov(
   //      a source B mode is I alone, since lensing makes no B mode here.
   //   2. At one shell a Limber spectrum adds W_X W_Y P_XY dchi/f_K^2. Lens
   //      and lensing windows respond to delta; the alignment of a source
-  //      enters through its density window n_s - shorthand, in the
-  //      formulas below, for the radial window n_s(z) H/H0, the same
-  //      factor the file header writes out - and its amplitudes. With
+  //      enters through its density window n_s and its amplitudes. In the
+  //      formulas below n_s is shorthand for the radial window
+  //      n_s(z) H/H0 of the function header. With
   //      gi = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7), the delta-I power
   //      beyond NLA is -gi.
   //   3. Corrections beyond NLA at one shell, before dchi/f_K^2:

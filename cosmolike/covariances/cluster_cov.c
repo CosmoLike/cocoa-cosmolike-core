@@ -17,12 +17,36 @@
 
 typedef simde__m128d v2d;
 
+// ---------------------------------------------------------------------------
+// SIMD vocabulary for every vector loop of this file.
+//
 // SIMD (single instruction, multiple data) applies one arithmetic
 // instruction to several numbers at once. A v2d, SIMDe's simde__m128d,
 // holds two doubles; each position is called a lane, lane 0 the low and
-// lane 1 the high double. Below, lane 0 holds radial shell node and lane
-// 1 shell node+1. No instruction combines the two lanes, so each shell
-// is converted exactly as in the scalar code.
+// lane 1 the high double. No SIMD call here moves a value between lanes.
+//
+// What the two lanes hold in each function:
+//
+//   counts_shell_cluster_cov - two adjacent radial shells, node and node+1
+//   halo_samples_cluster_cov - two adjacent mass nodes, node and node+1
+//   moments_cluster_cov      - two separate integrals: n_i and its
+//                              response, two wavenumbers, or two (K,Q)
+//                              pairs
+//   limber_cluster_cov       - two adjacent shells (the q_c b_c loop),
+//                              then two different field pairs (the
+//                              projection loop)
+//
+// Where the lanes hold adjacent shells or masses, only multiplications
+// occur, so each lane equals its scalar result bitwise. Where they hold
+// separate integrals, each lane adds its masses or shells in increasing
+// order, so the OpenMP thread count cannot change that order.
+//
+// simde_mm_fmadd_pd(a, b, c) returns a*b + c in each lane. With an FMA
+// instruction (x86 built with FMA support, or arm64 NEON) the product is
+// kept exact and only the sum is rounded, like the C function
+// fma(a, b, c). Without one, SIMDe's portable code rounds the product and
+// the sum separately. mul_pd and add_pd round each lane's result once.
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Construct the mean count density and its long-mode response.
@@ -39,19 +63,23 @@ typedef simde__m128d v2d;
 // Now place the shell in a coherent background overdensity delta_b.
 // Write its selected abundance as n_i + B_i delta_b to first order.
 // For a fixed selection, B_i is the mass integral of abundance times
-// halo bias times selection probability. A selection that itself responds
-// to environment needs that extra derivative in B_i as well. Therefore
-// this routine accepts B_i explicitly instead of guessing it from a bias
-// fitted to a different observable, such as cluster lensing.
+// halo bias times selection probability.
+//
+// A selection that itself responds to environment needs that extra
+// derivative in B_i as well. Therefore this routine accepts B_i
+// explicitly instead of guessing it from a bias fitted to a different
+// observable, such as cluster lensing.
 //
 // The two returned shell quantities are
 //
 //   S_i(chi)   = dN_i/dchi = Omega_s f_K^2 n_i,
 //   Phi_i(chi) = Omega_s f_K^2 B_i.
 //
-// Mean counts follow from integral dchi S_i. Their SSC is
-// integral dchi sigma_b^2 Phi_i Phi_j in the long-mode Limber model,
-// which replaces the background correlation between two shells by
+// Mean counts follow from integral dchi S_i. Their super-sample
+// covariance (SSC), the covariance caused by density modes longer than
+// the survey, is integral dchi sigma_b^2 Phi_i Phi_j in the long-mode
+// Limber model. That model replaces the background correlation between
+// two shells by
 //
 //   <delta_b(chi) delta_b(chi')> = delta_D(chi-chi') sigma_b^2(chi).
 //
@@ -69,8 +97,10 @@ typedef simde__m128d v2d;
 // redshift. Splitting a Poisson population by independent labels gives
 // independent Poisson populations, so the shot-noise covariance is
 // diagonal, delta_ij N_i, even when two bins overlap in true mass or true
-// redshift. Their SSC term is still nonzero: both bins respond to the
-// same delta_b at every shell where both have halos.
+// redshift.
+//
+// Their SSC term is still nonzero: both bins respond to the same delta_b
+// at every shell where both have halos.
 //
 // Use this same Phi with the two-point shell response for count-spectrum
 // SSC. Its local term contains W_A W_B/f_K^2 times D = dP/d(delta_b).
@@ -83,22 +113,27 @@ typedef simde__m128d v2d;
 // response keeps its own observed-mean term, -(U_A+U_B) C_AB; only the
 // count response lacks one. Angular transforms add no radial factors.
 //
-// References. Takada & Spergel (2014), arXiv:1307.4399, Sec. 4.1, derive
-// the light-cone count covariance and its cross-covariance with lensing.
-// Schaan, Takada & Spergel (2014), arXiv:1406.3330, Eq. 33 is the count
-// covariance, a diagonal Poisson term plus
+// References:
 //
-//   Omega_s^2 integral dchi n_i n_j b_i b_j chi^4 dsigma^2(chi),
+//   - Takada & Spergel (2014), arXiv:1307.4399, derive the light-cone
+//     count covariance and its cross-covariance with lensing.
+//   - Schaan, Takada & Spergel (2014), arXiv:1406.3330, write the count
+//     covariance as a diagonal Poisson term plus
 //
-// that is integral dchi sigma_b^2 Phi_i Phi_j with B = b n. The last term
-// of their Eq. 35, Omega_s integral dchi q^2 (sum_i n_i b_i) D dsigma^2,
-// is the count-lensing SSC: q^2 appears with no power of distance, the
-// cancellation above. Their dsigma^2 is the sigma_b^2 used here. Both
-// papers take a flat universe, chi = f_K.
+//       Omega_s^2 integral dchi n_i n_j b_i b_j chi^4 dsigma^2(chi),
+//
+//     that is integral dchi sigma_b^2 Phi_i Phi_j with B = b n.
+//   - The last term of their count-lensing covariance,
+//     Omega_s integral dchi q^2 (sum_i n_i b_i) D dsigma^2, with q their
+//     lensing weight, is the count-lensing SSC: q^2 appears with no power
+//     of distance, the cancellation above.
+//
+// Their dsigma^2 is the sigma_b^2 used here. Both papers take a flat
+// universe, chi = f_K.
 //
 // This function supplies responses only. The Poisson count term and the
-// non-SSC count-spectrum correlation (the first line of Eq. 35) must be
-// assembled separately.
+// non-SSC count-spectrum correlation (the first line of that
+// count-lensing covariance) must be assembled separately.
 //
 // Parameters:
 //   ncount           - number of observed count bins i, >= 1
@@ -248,13 +283,6 @@ void counts_shell_cluster_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one instruction to
-// several numbers at once. A v2d, SIMDe's simde__m128d, holds two
-// doubles; each position is called a lane, lane 0 the low and lane 1 the
-// high double. Here lane 0 holds mass node and lane 1 mass node+1:
-// adjacent mass samples, never two parts of the same sum. Only
-// multiplications occur, so each lane equals its scalar product bitwise.
-
 // ---------------------------------------------------------------------------
 // Prepare selected halo measures for cluster covariance mass integrals.
 //
@@ -262,45 +290,69 @@ void counts_shell_cluster_cov(
 // Its expected abundance in a logarithmic mass interval is
 //
 //   dn_selected = dlnM (rho_cb/M) f(nu,a) nu (dlnnu/dlnM) S_lambda,
-//   nu = 1.686/sigma_cb(M,a).
+//   nu = 1.686/sigma_cb(M,a),
 //
-// A matter-density leg contributes p(k|M)=(M/rho_m) u_NFW(k|M), the
-// halo's mass-weighted Fourier profile (p in cluster_cov.c).
+// where nu is the peak height, sigma_cb(M,a) the rms linear density
+// contrast of cold matter (CDM plus baryons) in a sphere of mass M, and
+// f(nu,a) the multiplicity function of the halo mass function (HMF).
+//
+// A matter-density leg contributes the halo's mass-weighted Fourier
+// profile,
+//
+//   p(k|M) = (M/rho_m) u_NFW(k|M),
+//
+// with u_NFW the Fourier transform of the Navarro-Frenk-White (NFW)
+// density profile, normalized to 1 at k = 0. p is the profile output
+// below.
+//
 // Multiplying dn_selected by p, b_h*p or several p factors gives the
 // selected moments used by cluster lensing, count cross covariance and
-// SSC. For example, an overdensity changes the abundance by b_h times
-// that overdensity. Its one-profile response therefore contains
-// integral dn_selected b_h p, whereas the mean uses integral dn_selected p.
-// The downstream moment integrator forms both from these same samples.
+// SSC; b_h is the linear halo bias.
 //
-// This entry point requires massless neutrinos, so rho_cb=rho_m. It reads
-// sigma_cb, the linear halo bias, concentration and NFW profile through
-// public core functions. The initialized lognormal richness relation
-// supplies S_lambda; no new fit or mass-observable convention is chosen.
-// The selection is fixed at given M,z under a background perturbation.
-// An environmental selection response needs extra physics, not a change
-// to the quadrature weights. Photo-z membership is also a separate input.
-// See Tinker et al. (2010), arXiv:1001.3162, Eq. 6 (bias), Eq. 7
-// (normalization) and Eqs. 8--12 (multiplicity), and To et al. (2021),
-// arXiv:2008.10757, Eqs. 20--21.
+// For example, an overdensity changes the abundance by b_h times that
+// overdensity. Its one-profile response therefore contains
+// integral dn_selected b_h p, whereas the mean uses integral dn_selected p.
+// moments_cluster_cov forms both from these same samples.
+//
+// This entry point requires massless neutrinos, so rho_cb = rho_m. It
+// reads sigma_cb, the linear halo bias, concentration and NFW profile
+// through public core functions. The initialized lognormal richness
+// relation supplies S_lambda; no new fit or mass-observable convention is
+// chosen.
+//
+// The selection is fixed at given M,z under a background perturbation. An
+// environmental selection response needs extra physics, not a change to
+// the quadrature weights. Photo-z membership is also a separate input.
+//
+// References: Tinker et al. (2010), arXiv:1001.3162, for the halo bias,
+// the normalization of the multiplicity and its redshift evolution; To et
+// al. (2021), arXiv:2008.10757, for the selected one-halo cluster-matter
+// power.
 //
 // The HMF amplitude alpha follows the initialized cluster convention
 // (cluster.hmf_alpha_mode). The Tinker multiplicity is
 //
 //   f(nu) = alpha [1 + (beta nu)^(-2 phi)] nu^(2 eta) exp(-gamma nu^2/2).
 //
-// In fixed mode (CLUSTER_HMF_ALPHA_FIXED, the DES convention) alpha =
-// 0.368, the z = 0 value of Table 4, at every redshift. In normalized mode
-// (CLUSTER_HMF_ALPHA_NORMALIZED) alpha(a) is the value that halo.c's fnu
-// uses, set at each redshift by Eq. 7, integral b(nu) f(nu) dnu = 1
-// (0.3684 at z = 0, falling with z). Both modes share beta, gamma, phi and
-// eta, so the two f(nu) differ only by the constant factor 0.368/alpha(a)
-// at each scale factor. That factor is evaluated once per scale factor at
-// nu=1, and every mass then uses the public fnu reader times it. No
-// duplicate mass-dependent fit is needed. This identity holds only for
-// the Tinker et al. (2010) fit in halo.c's fnu; the binding requires
-// HMF_TINKER_2010. The amplitude changes the abundance and its moments,
-// but not abundance-weighted averages such as the selected bias.
+// The two modes differ only in alpha:
+//
+//   - fixed (CLUSTER_HMF_ALPHA_FIXED, the DES convention): alpha = 0.368,
+//     the z = 0 value tabulated by Tinker et al. for Delta = 200, at every
+//     redshift;
+//   - normalized (CLUSTER_HMF_ALPHA_NORMALIZED): alpha(a) is the value
+//     that halo.c's fnu uses, set at each redshift by the normalization
+//     integral b(nu) f(nu) dnu = 1 (0.3684 at z = 0, falling with z).
+//
+// Both modes share beta, gamma, phi and eta, so the two f(nu) differ only
+// by the constant factor 0.368/alpha(a) at each scale factor. That factor
+// is evaluated once per scale factor at nu = 1, and every mass then uses
+// the public fnu reader times it; no duplicate mass-dependent fit is
+// needed.
+//
+// This identity holds only for the Tinker et al. (2010) fit in halo.c's
+// fnu; the binding requires HMF_TINKER_2010. The amplitude changes the
+// abundance and its moments, but not abundance-weighted averages such as
+// the selected bias.
 //
 // There is no low-mass completion for an observed cluster catalog.
 // The caller supplies the mass quadrature, keeping covariance resolution
@@ -366,7 +418,7 @@ void halo_samples_cluster_cov(
   //               sigma2, dlognudlogm and conc (conc reads it at a and at
   //               a = 1);
   //   dlognudlogm reads that same table;
-  //   fnu         builds the alpha(a) table of Tinker Eq. 7;
+  //   fnu         builds the alpha(a) table of the Tinker normalization;
   //   hb1nu       has no table; the call checks the halo-bias model once;
   //   u_nfw_c     builds the NFW f, G table, which depends on neither mass
   //               nor concentration; its argument conc(first_mass, a[0])
@@ -391,15 +443,17 @@ void halo_samples_cluster_cov(
   }
 
   // Only the fixed-amplitude convention needs a correction to fnu. At
-  // nu=1 every power of nu is one, so eta drops out and
+  // nu = 1 every power of nu is one, so eta drops out and
   //
   //   f(1) = alpha [1 + beta^(-2 phi)] exp(-gamma/2).
   //
-  // beta, gamma and phi follow Tinker's redshift evolution (Eqs. 9--12)
-  // at aa = max(a, 0.25): the fit is held at its z = 3 values beyond its
-  // fitted range, as in halo.c. fixed is f(1) with alpha = 0.368, and
-  // fnu(1, a) is f(1) with halo.c's alpha(a), so their ratio is
-  // 0.368/alpha(a). In normalized mode the factor stays 1.
+  // beta, gamma and phi follow Tinker's redshift evolution at
+  // aa = max(a, 0.25): the fit is held at its z = 3 values beyond its
+  // fitted range, as in halo.c.
+  //
+  // fixed is f(1) with alpha = 0.368, and fnu(1, a) is f(1) with halo.c's
+  // alpha(a), so their ratio is 0.368/alpha(a). In normalized mode the
+  // factor stays 1.
   double* amplitude = (double*) malloc1d(na);
   for (int state=0; state<na; state++) {
     amplitude[state] = 1.0;
@@ -416,14 +470,18 @@ void halo_samples_cluster_cov(
   // --- 2. SELECTED ABUNDANCE, BIAS AND CONCENTRATION ---
 
   // The expensive halo quantities depend on a and M but not k. Every
-  // richness category reuses them. One iteration handles two adjacent
-  // mass nodes, node and node+1, at one scale factor: it reads their
-  // unselected abundance, bias and concentration, then multiplies the
-  // abundance by each richness category's probability, with SIMD lane 0
-  // holding node and lane 1 node+1. node advances by two; when nmass is
-  // odd the last iteration has count = 1 and uses the scalar branch.
-  // Every iteration writes distinct entries, so collapsing state and mass
-  // pairs keeps (nmass+1)/2 independent items per state even when na=1.
+  // richness category reuses them.
+  //
+  // One iteration handles two adjacent mass nodes, node and node+1, at one
+  // scale factor: it reads their unselected abundance, bias and
+  // concentration, then multiplies the abundance by each richness
+  // category's probability, with SIMD lane 0 holding node and lane 1
+  // node+1.
+  //
+  // node advances by two; when nmass is odd the last iteration has
+  // count = 1 and uses the scalar branch. Every iteration writes distinct
+  // entries, so collapsing state and mass pairs keeps (nmass+1)/2
+  // independent items per state even when na=1.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int state=0; state<na; state++) {
     for (int node=0; node<nmass; node+=2) {
@@ -436,9 +494,11 @@ void halo_samples_cluster_cov(
 
       // Scalar public readers supply each mass's fit values. They read
       // already-warmed tables; the independent weights use SIMD below.
-      // nu = delta_c/sigma_cb(M,a) with delta_c = 1.686, and the
-      // unselected abundance of this mass node is
+      // With nu = delta_c/sigma_cb(M,a), delta_c = 1.686 the linear
+      // collapse threshold, the unselected abundance of this mass node is
+      //
       //   number = dlnM (rho_m/M) f(nu) amplitude nu dln nu/dln M,
+      //
       // where fnu(nu, a)*amplitude is f(nu) in the chosen alpha mode.
       // hb1nu gives the linear bias b_h(nu) and conc the concentration,
       // stored for the profile stage.
@@ -471,6 +531,7 @@ void halo_samples_cluster_cov(
           // Each membership probability selects objects from its own mass
           // interval. SIMD performs these two multiplications together;
           // it does not combine probabilities from different masses.
+          //
           // loadu puts number[0], the unselected dn of mass node, in lane
           // 0 and number[1], that of node+1, in lane 1. The two-element
           // stack array needs no alignment.
@@ -502,12 +563,13 @@ void halo_samples_cluster_cov(
 
   // A profile sample depends on a, k and M. The matter leg of one halo is
   // p(k|M) = (M/rho_m) u(k|M): its mass in units of the mean density (a
-  // volume) times its normalized Fourier profile. One iteration fills two
-  // adjacent mass nodes, node (SIMD lane 0) and node+1 (lane 1), at one
-  // (a, k); an odd final node uses the scalar branch. Distribute all
-  // three axes so small batches can use eight or ten workers, while
-  // retaining contiguous pairs of masses. No integration or
-  // thread-dependent summation occurs.
+  // volume) times its normalized Fourier profile.
+  //
+  // One iteration fills two adjacent mass nodes, node (SIMD lane 0) and
+  // node+1 (lane 1), at one (a, k); an odd final node uses the scalar
+  // branch. Distribute all three axes so small batches can use eight or
+  // ten workers, while retaining contiguous pairs of masses. No
+  // integration or thread-dependent summation occurs.
   #pragma omp parallel for collapse(3) schedule(static)
   for (int state=0; state<na; state++) {
     for (int mode=0; mode<nk; mode++) {
@@ -544,6 +606,7 @@ void halo_samples_cluster_cov(
           // Here volume=M/rho and first/second are normalized NFW profiles
           // at those masses. Each product is one halo's density factor.
           // SIMD evaluates both products with one mass in each lane.
+          //
           // loadu puts volume[node] = M_node/rho_m in lane 0 and
           // volume[node+1] in lane 1. These halo volumes convert the
           // normalized u into a density leg. No alignment is required, and
@@ -577,19 +640,6 @@ void halo_samples_cluster_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one instruction to
-// several numbers at once. A v2d, SIMDe's simde__m128d, holds two
-// doubles; each position is called a lane, lane 0 the low and lane 1 the
-// high double. Here the two lanes always carry separate integrals, never
-// two halves of one mass sum. Each integral adds its masses in increasing
-// order, so changing the OpenMP thread count cannot change that order.
-//
-// simde_mm_fmadd_pd(a, b, c) returns a*b + c in each lane. With an FMA
-// instruction (x86 built with FMA support, or arm64 NEON) the product is
-// kept exact and only the sum is rounded, like the C function fma(a, b,
-// c). Without one, SIMDe's portable code rounds the product and the sum
-// separately.
-
 // ---------------------------------------------------------------------------
 // Integrate the halo population selected into an observed cluster category.
 //
@@ -597,6 +647,7 @@ void halo_samples_cluster_cov(
 // Let S_i(M,a) be the probability that a halo enters observed category i.
 // The caller supplies weight = dn*S_i at each quadrature node, including
 // richness scatter, completeness and any redshift selection being used.
+//
 // Summing weight gives the selected abundance n_i. Multiplying by the
 // linear halo bias b before summing gives dn_i/d(delta_b), provided S_i
 // itself is held fixed in the background overdensity delta_b.
@@ -615,29 +666,32 @@ void halo_samples_cluster_cov(
 //   J03(K,Q,Q) = integral dn S_i p(K) p(Q)^2.
 //
 // Their uses explain why these moments share one profile table:
-// * J01/n_i is the one-halo cluster-matter power in To et al. (2021),
-//   arXiv:2008.10757, Eqs. 20--21. J11/n_i supplies its abundance response,
-//   before any observed-mean subtraction for a measured two-point function.
-//   This is the abundance contribution only: a changing halo profile or
-//   the growth/dilation of different-halo clustering needs separate terms.
-// * J02(K,K) + 2 P_lin(K) I11(K) J11(K) is the non-SSC count-matter-power
-//   kernel of Schaan, Takada & Spergel (2014), arXiv:1406.3330, Eq. 35:
-//   their one-halo sum n_i p_i^1h is J02(K,K), and their two-halo sum
-//   2 n_i n_j p_ij^2h, with i selected and j any halo, is the second term.
-//   I11(K) = integral dn b p(K) runs over all halos, without S_i; it is
+// - J01/n_i is the one-halo cluster-matter power of To et al. (2021),
+//   arXiv:2008.10757. J11/n_i supplies its abundance response, before any
+//   observed-mean subtraction for a measured two-point function. This is
+//   the abundance contribution only: a changing halo profile or the
+//   growth/dilation of different-halo clustering needs separate terms.
+// - J02(K,K) + 2 P_lin(K) I11(K) J11(K) is the non-SSC count-matter-power
+//   kernel of the count-lensing covariance of Schaan, Takada & Spergel
+//   (2014), arXiv:1406.3330. Their one-halo sum n_i p_i^1h is J02(K,K),
+//   and their two-halo sum 2 n_i n_j p_ij^2h, with i selected and j any
+//   halo, is the second term.
+// - I11(K) = integral dn b p(K) runs over all halos, without S_i; it is
 //   not a selected J11.
-// * J02 and J03 supply same-halo terms with respectively two or one
+// - J02 and J03 supply same-halo terms with respectively two or one
 //   cluster legs in the connected cluster-lensing covariance. Each cluster
 //   leg's abundance normalization belongs to the later assembly.
 //
 // An observed cluster is assigned to one category. Its membership
-// indicator obeys I_i^2=I_i, so the same-halo expectation contains S_i
-// once, not S_i^2. Two different exclusive categories cannot receive the
-// same halo even if their true-mass distributions overlap (I_i I_j = 0
-// for i != j). Do not multiply their selection probabilities to construct
-// that same-halo cross term. Correlations of different halos and their
-// SSC are not excluded by this rule. Those cross-category contributions
-// must be retained separately.
+// indicator obeys I_i^2 = I_i, so the same-halo expectation contains S_i
+// once, not S_i^2.
+//
+// Two different exclusive categories cannot receive the same halo even if
+// their true-mass distributions overlap (I_i I_j = 0 for i != j). Do not
+// multiply their selection probabilities to construct that same-halo cross
+// term. Correlations of different halos and their SSC are not excluded by
+// this rule; those cross-category contributions must be retained
+// separately.
 //
 // This routine chooses no abundance, bias, profile or selection model.
 // There is no low-mass completion: an unresolved matter contribution does
@@ -716,6 +770,7 @@ void moments_cluster_cov(
       // one lane to number and one to response, not to different masses.
       // fma(x, 1.0, s) is s + x rounded once, an ordinary addition,
       // because x*1.0 is exact.
+      //
       // setzero sets both lanes to 0.0: lane 0 starts n_i and lane 1
       // dn_i/d(delta_b); no mass node has contributed yet.
       v2d sum = simde_mm_setzero_pd();
@@ -732,10 +787,9 @@ void moments_cluster_cov(
         // which weights them by their response.
         const v2d factor = simde_mm_set_pd(halo_bias[mass], 1.0);
 
-        // fmadd_pd(a, b, c) = a*b + c: lane 0 becomes fma(measure[mass],
-        // 1.0, number) and lane 1 fma(measure[mass], halo_bias[mass],
-        // response). Each lane is rounded once with an FMA instruction
-        // (see the note at v2d).
+        // fmadd: lane 0 becomes fma(measure[mass], 1.0, number) and lane 1
+        // fma(measure[mass], halo_bias[mass], response), each rounded once
+        // with an FMA instruction (see the note at v2d).
         sum = simde_mm_fmadd_pd(vweight, factor, sum);
       }
       double result[2]; // n_i and its abundance response, both in L^-3
@@ -755,11 +809,12 @@ void moments_cluster_cov(
   // Integrate it once with the abundance weight and once with the biased
   // abundance weight. Each SIMD lane owns a different k; the two moments
   // use separate accumulators so a response never mixes with a mean.
+  //
   // One iteration integrates the wavenumbers mode (lane 0) and next
-  // (lane 1) of one population over all masses in increasing order.
-  // mode advances by two. When nk is odd, the last iteration repeats mode
-  // in lane 1 (next = mode), and that duplicate is discarded when
-  // storing. Every iteration writes distinct output entries.
+  // (lane 1) of one population over all masses in increasing order. mode
+  // advances by two. When nk is odd, the last iteration repeats mode in
+  // lane 1 (next = mode), and that duplicate is discarded when storing.
+  // Every iteration writes distinct output entries.
   #pragma omp parallel for collapse(3) schedule(static)
   for (int state=0; state<na; state++) {
     for (int bin=0; bin<nselection; bin++) {
@@ -783,6 +838,7 @@ void moments_cluster_cov(
         // bias weights the change in their abundance. SIMD keeps one mode
         // per lane and separate accumulators for the mean and its response.
         // In the response line, measure*halo_bias is rounded before the fma.
+        //
         // setzero sets both lanes of mean to 0.0: lane 0 will hold J01 at
         // K = k_mode and lane 1 at Q = k_next; neither has a mass yet.
         v2d mean = simde_mm_setzero_pd();
@@ -808,10 +864,9 @@ void moments_cluster_cov(
           // the linear abundance response, shared by both k.
           const v2d wb = simde_mm_set1_pd(measure[mass]*halo_bias[mass]);
 
-          // fmadd_pd(a, b, c) = a*b + c: lane s becomes
-          // fma(measure[mass], p_s, mean_s), adding this mass node's
-          // selected matter contribution to J01 at its own wavenumber;
-          // one rounding with an FMA instruction (see the note at v2d).
+          // fmadd: lane s becomes fma(measure[mass], p_s, mean_s), adding
+          // this mass node's selected matter contribution to J01 at its
+          // own wavenumber; one rounding with an FMA instruction.
           mean = simde_mm_fmadd_pd(w, p, mean);
 
           // fmadd_pd: lane s becomes fma(measure[mass]*halo_bias[mass],
@@ -861,13 +916,13 @@ void moments_cluster_cov(
 
   // Same-halo correlations contain products of its profiles at K and Q.
   // Evaluate three products with shared reads: pK*pQ, pK^2*pQ, pK*pQ^2.
-  // The lanes own different (K,Q) pairs. Every population and pair can
-  // therefore be assigned to a worker without changing a mass-sum order.
+  // The lanes own different (K,Q) pairs, so every population and pair can
+  // be assigned to a worker without changing a mass-sum order.
+  //
   // One iteration integrates the wavenumber pairs item (lane 0) and next
   // (lane 1) of one population over all masses in increasing order. item
   // advances by two. When npair is odd, the last iteration repeats item
-  // in lane 1 (next = item), and that duplicate is discarded when
-  // storing.
+  // in lane 1 (next = item), and that duplicate is discarded when storing.
   #pragma omp parallel for collapse(3) schedule(static)
   for (int state=0; state<na; state++) {
     for (int bin=0; bin<nselection; bin++) {
@@ -889,9 +944,11 @@ void moments_cluster_cov(
         //   sum3q = fma(measure[m], product*q, sum3q);
         // Start these three sums at zero and integrate all masses in order.
         // Each product is rounded once before its fma.
+        //
         // The profiles describe several matter legs in one selected halo,
         // so its membership probability appears only once in measure[m].
         // SIMD evaluates two complete pairs without mixing their profiles.
+        //
         // setzero sets both lanes of sum2 to 0.0: lane 0 will hold J02 of
         // pair item and lane 1 of pair next; no mass has contributed yet.
         v2d sum2 = simde_mm_setzero_pd();
@@ -929,10 +986,9 @@ void moments_cluster_cov(
 
           // scalar: sum2 = fma(measure[m], product, sum2)
 
-          // fmadd_pd(a, b, c) = a*b + c: lane s becomes
-          // fma(measure[mass], product_s, sum2_s), adding dn S_i p(K)
-          // p(Q) to that pair's J02; one rounding with an FMA
-          // instruction (see the note at v2d).
+          // fmadd: lane s becomes fma(measure[mass], product_s, sum2_s),
+          // adding dn S_i p(K) p(Q) to that pair's J02; one rounding with
+          // an FMA instruction.
           sum2 = simde_mm_fmadd_pd(w, product2, sum2);
 
           // scalar: sum3k = fma(measure[m], product*k, sum3k)
@@ -987,19 +1043,6 @@ void moments_cluster_cov(
 }
 
 
-// SIMD (single instruction, multiple data) applies one instruction to
-// several numbers at once. A v2d, SIMDe's simde__m128d, holds two
-// doubles; each position is called a lane, lane 0 the low and lane 1 the
-// high double. In the q_c b_c loop the lanes hold two adjacent radial
-// shells. In the projection loop they hold two different field pairs:
-// each lane is a complete radial sum, visiting the nodes in order.
-//
-// simde_mm_fmadd_pd(a, b, c) returns a*b + c in each lane. With an FMA
-// instruction (x86 built with FMA support, or arm64 NEON) the product is
-// kept exact and only the sum is rounded, like the C function fma(a, b,
-// c). Without one, SIMDe's portable code rounds the product and the sum
-// separately.
-
 // ---------------------------------------------------------------------------
 // Add all cluster spectra to a galaxy/shear covariance calculation.
 //
@@ -1011,15 +1054,20 @@ void moments_cluster_cov(
 // multiplied by its large-scale bias.
 //
 // The supported three-dimensional mean model is
+//
 //   P_cc' = b_c b_c' P_NL,
 //   P_cg  = b_c b_g P_NL,
-//   P_cm  = b_c P_NL + P_cm^1h.
+//   P_cm  = b_c P_NL + P_cm^1h,
+//
+// with c, c' cluster categories, g a galaxy sample, m the matter, b_g the
+// galaxy bias and P_NL the nonlinear matter power.
+//
 // P_cm^1h is the matter of the selected halos themselves: the mean of
 // (M/rho_m) u(k|M) over the halos selected into one richness category,
-// J01/n in cluster_cov.c. It is the cluster's own mass, not
+// J01/n of moments_cluster_cov above. It is the cluster's own mass, not
 // matter correlated with it through large-scale structure, so it carries
-// no halo bias. See To et al. (2021), arXiv:2008.10757, Secs.
-// 4.1.2--4.1.3 and Eqs. 20--21.
+// no halo bias (To et al. (2021), arXiv:2008.10757).
+//
 // The galaxy model is linear bias on these scales; it has no additional
 // cluster-galaxy one-halo term. No claim of a complete joint halo model
 // follows from using this mean-spectrum approximation.
@@ -1027,29 +1075,38 @@ void moments_cluster_cov(
 // Limber projection converts these spectra into angular correlations.
 // Only structures at the same distance correlate, and the shell at chi
 // supplies each P at k = (ell+1/2)/f_K(chi) and that shell's redshift:
+//
 //   C_cc' = integral dchi q_c q_c' b_c b_c' P_NL / f_K^2,
 //   C_cg  = integral dchi q_c b_c W_g P_NL / f_K^2,
 //   C_cs  = F_ell integral dchi q_c W_s (b_c P_NL + P_cm^1h)/f_K^2.
-// Here W_g already contains galaxy bias, W_s is the lensing window,
-// and F_ell = sqrt[(ell-1)ell(ell+1)(ell+2)]/(ell+1/2)^2 is the core
-// harmonic shear convention: the spin-2 factor that turns the lensing
-// potential into shear, divided by the (ell+1/2)^2 with which the Limber
-// window W_s turns that potential into convergence. F_ell tends to 1 at
-// large ell. Real-space operators need the same extra source conversion
-// as the galaxy/shear covariance. Noise is separate.
+//
+// Here W_g already contains galaxy bias and W_s is the lensing window.
+// F_ell is the core harmonic shear convention,
+//
+//   F_ell = sqrt[(ell-1) ell (ell+1) (ell+2)]/(ell+1/2)^2:
+//
+// the spin-2 factor that turns the lensing potential into shear, divided
+// by the (ell+1/2)^2 with which the Limber window W_s turns that potential
+// into convergence. F_ell tends to 1 at large ell.
+//
+// Real-space operators need the same extra source conversion as the
+// galaxy/shear covariance. Noise is separate.
 //
 // This boundary takes supplied arrays so selection and numerical tables
-// are explicit. It assumes zero IA, magnification and RSD; adding any
-// of them requires separate field contributions, not merely changing W_s.
+// are explicit. It assumes zero intrinsic alignment (IA), magnification
+// and redshift-space distortions (RSD); adding any of them requires
+// separate field contributions, not merely changing W_s.
+//
 // No data-vector pair cut is imposed. Gaussian covariance can require
 // cross-redshift and crossed cluster-source spectra absent from the mean.
 // Two exclusive observed categories c != c' still have a nonzero signal
 // C_cc' wherever their true-redshift windows overlap, because both trace
-// the same matter. Their catalog noise, added elsewhere, is diagonal:
-// 1/nbar_c per steradian for c = c' only, since no cluster carries two
-// labels. The caller must check the noise-inclusive field matrix and
-// final total covariance for positivity; this routine never repairs a
-// negative mode.
+// the same matter.
+//
+// Their catalog noise, added elsewhere, is diagonal: 1/nbar_c per
+// steradian for c = c' only, since no cluster carries two labels. The
+// caller must check the noise-inclusive field matrix and final total
+// covariance for positivity; this routine never repairs a negative mode.
 //
 // The calculation has two stages. First enumerate pairs and combine
 // q_c with b_c once per shell. Then distribute (ell,pair-group) outputs
@@ -1127,11 +1184,13 @@ void limber_cluster_cov(
   // A matter perturbation delta_m changes the selected cluster density
   // by b_c delta_m, so the large-scale cluster window is q_c b_c.
   // Precompute it because every multipole and every partner field reuses
-  // it. One iteration forms q_c b_c of one category at two adjacent
-  // shells: SIMD lane 0 holds node and lane 1 node+1, never added. node
-  // advances by two; an odd final node takes the scalar branch. Every
-  // (cluster, node pair) writes its own entries, so the work is
-  // independent across workers.
+  // it.
+  //
+  // One iteration forms q_c b_c of one category at two adjacent shells:
+  // SIMD lane 0 holds node and lane 1 node+1, never added. node advances
+  // by two; an odd final node takes the scalar branch. Every (cluster,
+  // node pair) writes its own entries, so the work is independent across
+  // workers.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int cluster=0; cluster<ncluster; cluster++) {
     for (int node=0; node<nnode; node+=2) {
@@ -1202,13 +1261,15 @@ void limber_cluster_cov(
   //
   // One iteration computes the spectra of two consecutive pairs at one
   // multipole: first_pair in SIMD lane 0 and next_pair in lane 1. Each
-  // lane is a complete radial sum over all nodes in increasing order;
-  // the two lanes are never added. first_pair advances by two. When npair
-  // is odd, the last iteration repeats pair npair-1 in lane 1, and that
-  // duplicate is discarded when storing. Collapse both output indices so
-  // a short multipole array still offers enough independent spectra for
-  // eight workers. Neither threads nor lanes share a reduction, so the
-  // result does not depend on the thread count.
+  // lane is a complete radial sum over all nodes in increasing order; the
+  // two lanes are never added.
+  //
+  // first_pair advances by two. When npair is odd, the last iteration
+  // repeats pair npair-1 in lane 1, and that duplicate is discarded when
+  // storing. Collapse both output indices so a short multipole array still
+  // offers enough independent spectra for eight workers. Neither threads
+  // nor lanes share a reduction, so the result does not depend on the
+  // thread count.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int index=0; index<nell; index++) {
     for (int first_pair=0; first_pair<npair; first_pair+=2) {
@@ -1275,10 +1336,12 @@ void limber_cluster_cov(
       //     total = fma(product, measure[node], total);
       //   }
       //   spectra[pair_id[s]][index] = factor[s]*total;
+      //
       // The halo's own mass contributes only for source partners. Its
       // weight is q, while the correlated matter term has weight q*b.
       // SIMD carries the two projected spectra in distinct lanes; the
       // shear conversion factor is applied when storing the results.
+      //
       // setzero sets both lanes to 0.0: lane 0 starts the integral of
       // first_pair and lane 1 that of next_pair. It does not mix lanes.
       v2d vtotal = simde_mm_setzero_pd();
@@ -1350,11 +1413,10 @@ void limber_cluster_cov(
         // lanes; the two pairs share this positive Limber measure.
         const v2d vmeasure = simde_mm_set1_pd(measure[node]);
 
-        // fmadd_pd(a, b, c) = a*b + c: lane s becomes total_s =
-        // fma(product_s, measure[node], total_s). Each lane adds this
-        // shell to its own pair's integral, rounded once with an FMA
-        // instruction (see the note at v2d). Radial summation order is
-        // unchanged.
+        // fmadd: lane s becomes total_s = fma(product_s, measure[node],
+        // total_s). Each lane adds this shell to its own pair's integral,
+        // rounded once with an FMA instruction (see the note at v2d).
+        // Radial summation order is unchanged.
         vtotal = simde_mm_fmadd_pd(vproduct, vmeasure, vtotal);
       }
 
@@ -1467,15 +1529,20 @@ static struct radial_cov* insert_clusters(
 //
 // The selected clusters are density tracers like the lens galaxies, so
 // they enter the separable linear projection of nonlimber_pairs_cov as
-// further lens-type fields: an exact spherical-Bessel transfer
+// further lens-type fields, with the exact spherical-Bessel transfer
+//
 //   F_c(l,k) = integral dchi q_c b_c D j_l(k chi)
 //              [- integral dchi q_c f D j_l''(k chi), with include_rsd],
-// and the matched Limber term of the same windows. The galaxy fields get
-// the same Kaiser term with their unbiased n(z) when include_rsd is 1.
-// The correction exact - matched is added by the caller to the nonlinear
-// Limber spectra below lmax (the FKEM split, Fang et al.
-// arXiv:1911.11947), as the likelihood does for w_gg, w_cc and w_cg
-// (cosmo2D.c C_cl_tomo; cosmo2D_cluster.c, section NON-LIMBER).
+//
+// and the matched Limber term of the same windows. Here D is the linear
+// growth, f = dln D/dln a its rate, and j_l the spherical Bessel function.
+// The galaxy fields get the same Kaiser term (the linear redshift-space
+// distortion) with their unbiased n(z) when include_rsd is 1.
+//
+// The caller adds the correction exact - matched to the nonlinear Limber
+// spectra below lmax. This is the FKEM split of Fang, Krause, Eifler &
+// MacCrann (arXiv:1911.11947), as the likelihood does for w_gg, w_cc and
+// w_cg (cosmo2D.c C_cl_tomo; cosmo2D_cluster.c, section NON-LIMBER).
 //
 // Steps:
 //   1. nbar_c = sum_nodes f_K^2 n_c dchi on the quadrature snapshot, the

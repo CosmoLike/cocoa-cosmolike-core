@@ -22,27 +22,35 @@ namespace py = pybind11;
 namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
-// Production bindings to the individual covariance components.
+// Production bindings to the non-Gaussian covariance components:
+// super-sample covariance (SSC, from density modes larger than the
+// survey), halo-model moments and trispectra, and the connected
+// non-Gaussian (cNG) matrix.
 //
-// NumPy owns all arrays. A C-style array has adjacent elements within each
-// row, so its rows can be passed directly to the existing C components.
-// The small pointer vectors below describe those rows; they copy no data.
+// NumPy owns all arrays. A C-contiguous (C-order) array stores each row
+// as one unbroken block of adjacent elements, so the C components can
+// read its rows in place. The small pointer vectors below hold only the
+// row addresses; they copy no data.
 //
-// Inputs are borrowed: every array argument is registered with noconvert(),
-// so pybind11 accepts only C-contiguous float64 (cov_array) or int32
-// (cov_int_array) arrays and never makes a converted copy. C reads them
-// and never writes to them. Each output is a cov_array allocated in its
-// binding and owned by Python once returned.
+// Inputs are borrowed: C reads the caller's NumPy memory directly, without
+// a copy, and never writes to it. Every array argument is registered with
+// noconvert(), which tells pybind11 (the C++/Python binding library) to
+// accept only C-contiguous float64 (cov_array) or int32 (cov_int_array)
+// arrays and never make a converted copy. Each output is a new cov_array
+// allocated in its binding and owned by Python once returned.
 //
 // Units are the core ones: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3, angles in radians and areas in steradians.
 //
 // Threads: these conversions open no OpenMP region and call no BLAS
 // routine. Each C component distributes its own loop over the OpenMP
-// team. Only covariance_halo_moments and covariance_power read core state
-// that is initialized on first use (lazy halo tables; the Pdelta run-mode
-// latch). Their C routines initialize it serially before any worker reads
-// it, and the vector power path is serial throughout.
+// team.
+//
+// Only covariance_halo_moments and covariance_power read core state that
+// is initialized on first use: lazy halo tables, and the Pdelta run-mode
+// latch (a static value that the first nonlinear power call writes).
+// Their C routines initialize it serially before any worker reads it, and
+// the vector power path is serial throughout.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -53,7 +61,10 @@ namespace cosmolike_interface {
 // quadrature weight is applied later when the observable responses meet:
 //
 //   sigma_b^2(chi) = sum_L (2L+1) C_L^W P_lin((L+1/2)/f_K, a)
-//                    / [area_sr^2 f_K^2].
+//                    / [area_sr^2 f_K^2],
+//
+// where C_L^W is the angular power spectrum of the survey mask and f_K
+// the transverse comoving distance of the shell.
 //
 // Arrays: mask_cl[nmask] raw mask power, distance[nnode] f_K in c/H0,
 // power[nnode,nmask] = P_lin((L+1/2)/f_K, a) in (c/H0)^3 at each node and
@@ -102,11 +113,17 @@ static cov_array covariance_ssc_mask_variance(
 //   Phi(chi) = W_A W_B D((ell+1/2)/f_K, chi)/f_K^2 - (U_A+U_B) C_AB(ell),
 //
 // where D = dP/d(delta_b) and U describes the catalog-mean response.
-// SSC is then sum_node dchi sigma_b^2 Phi_i Phi_j. Arrays: distance[nnode]
-// f_K, signal[nrow] dimensionless C_AB, pair_window[nrow,nnode] W_A W_B in
-// (c/H0)^-2, mean_window[nrow,nnode] U_A+U_B in (c/H0)^-1 (zero without a
-// catalog-mean normalization), power_response[nrow,nnode] in (c/H0)^3;
-// output Phi[nrow,nnode] in (c/H0)^-1, without the dchi weight.
+// SSC is then sum_node dchi sigma_b^2 Phi_i Phi_j.
+//
+// Arrays:
+//   distance[nnode]              f_K in c/H0
+//   signal[nrow]                 dimensionless C_AB
+//   pair_window[nrow,nnode]      W_A W_B in (c/H0)^-2
+//   mean_window[nrow,nnode]      U_A+U_B in (c/H0)^-1, zero without a
+//                                catalog-mean normalization
+//   power_response[nrow,nnode]   D in (c/H0)^3
+//   output Phi[nrow,nnode]       in (c/H0)^-1, without the dchi weight
+//
 // Validation: finite values, matching shapes, positive distances.
 // ssc_shell_response_cov gives each OpenMP worker one row; no core table.
 // ---------------------------------------------------------------------------
@@ -164,22 +181,37 @@ static cov_array covariance_ssc_shell_response(
 // A response slope can request I11 alone: its other moments are already
 // available at the central k. Return None for the omitted pair array.
 //
+// The moments are the mass integrals
+//
 //   I_mu^beta = integral dlnM (dn/dlnM) b_beta (M/rho_cb)^mu
 //               product_i u(k_i|M),
-// with b_0 = 1 and b_1 the linear halo bias; array names write beta first
-// (I11, I02, ...). I11 receives the completion that restores I11(k->0)=1
-// for halos below the lowest mass edge.
-// Arrays: a[na]; k[na,nk] in (c/H0)^-1; lnm_edges[npanel+1] = ln(M/[Msun/h]).
-// Outputs: i11[na,nk], dimensionless; moments[5,na,nk*(nk+1)/2] for the
-// roles I02(K,Q), I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q), in
-// (c/H0)^3,^3,^6,^6,^9, pairs in (0,0),(0,1),...,(1,1),... order of k.
-// Validation: linear power and growth tables set; NFW profiles; finite
-// inputs; limits.a_min <= a < 1; k >= 0; edges increasing inside
-// [ln halo_sigma_min, ln halo_m[max]]; tabulated nquad. The default
-// eleven four-decade panels from 10^-40 to 10^4 Msun/h switch on the
-// C routine's Wynn extrapolation of I11; other layouts are finite sums.
-// halo_moments_cov warms its lazy core tables serially at entry, then
-// runs its OpenMP loops over (a,mass), (a,k) and (a,k-pair) work.
+//
+// with dn/dlnM the halo mass function, u(k|M) the normalized Fourier
+// profile of a halo, b_0 = 1 and b_1 the linear halo bias. Array names
+// write beta first (I11, I02, ...). I11 receives the completion that
+// restores I11(k->0) = 1 for halos below the lowest mass edge.
+//
+// Arrays:
+//   a[na]                      scale factors
+//   k[na,nk]                   wavenumbers in (c/H0)^-1
+//   lnm_edges[npanel+1]        ln(M/[Msun/h]) mass-panel edges
+//   i11[na,nk]                 output, dimensionless
+//   moments[5,na,nk*(nk+1)/2]  output roles I02(K,Q), I12(K,Q),
+//                              I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q) in
+//                              (c/H0)^3, ^3, ^6, ^6, ^9; k pairs in the
+//                              order (0,0),(0,1),...,(1,1),... of k
+//
+// Validation: linear power and growth tables set; NFW (Navarro-Frenk-
+// White) profiles; finite inputs; limits.a_min <= a < 1; k >= 0; edges
+// increasing inside [ln halo_sigma_min, ln halo_m[max]]; a supported
+// nquad.
+//
+// The default eleven four-decade panels from 10^-40 to 10^4 Msun/h switch
+// on the C routine's Wynn extrapolation of I11: Wynn's epsilon algorithm
+// estimates the limit of the partial integrals as the lowest mass goes
+// to zero. Other layouts are finite sums. halo_moments_cov warms its lazy
+// core tables serially at entry, then runs its OpenMP loops over
+// (a,mass), (a,k) and (a,k-pair) work.
 // ---------------------------------------------------------------------------
 static py::tuple covariance_halo_moments(
     const cov_array& a,         // scale factors
@@ -271,12 +303,15 @@ static py::tuple covariance_halo_moments(
 // Read one vector or a matrix of physical wavenumbers at a shared a.
 // Matrix rows are independent batches of table reads, distributed by C
 // (power_rows_cov) over OpenMP workers after it touches the Pdelta
-// run-mode latch serially. A vector retains the original serial
-// core-reader path (p_lin_at_a or Pdelta_at_a). The output has the
-// input's shape; the caller chooses the k grid and no core grid changes.
-// k is in (c/H0)^-1 and P in (c/H0)^3. linear selects p_lin(k,a); else
-// the run-mode Pdelta. Validation: finite k > 0, 1D or 2D and nonempty;
-// limits.a_min <= a < 1; linear (and, if needed, nonlinear) tables set.
+// run-mode latch serially. A vector uses the serial core readers
+// p_lin_at_a or Pdelta_at_a.
+//
+// The output has the input's shape; the caller chooses the k grid and no
+// core grid changes. k is in (c/H0)^-1 and P in (c/H0)^3. linear selects
+// p_lin(k,a); else the run-mode Pdelta.
+//
+// Validation: finite k > 0, 1D or 2D and nonempty; limits.a_min <= a < 1;
+// linear (and, if needed, nonlinear) tables set.
 // ---------------------------------------------------------------------------
 static cov_array covariance_power(
     const double a,      // scale factor inside the initialized range
@@ -299,6 +334,7 @@ static cov_array covariance_power(
       "covariance_power");
     exit(1);
   }
+
   // size() multiplies the array dimensions; do it once before the scan.
   const py::ssize_t count = k.size(); // number of wavenumbers to check
   const double* data = k.data(); // borrowed contiguous wavenumber storage
@@ -329,13 +365,15 @@ static cov_array covariance_power(
 // Linear power for base-10 log wavenumbers plus one scalar shift.
 //
 // Same lnPL table read as covariance_power with linear=true, minus the
-// per-sample log10: the caller supplies the log wavenumbers once and
-// moves the shell dependence into the scalar shift (the
+// per-sample log10. The caller supplies the log wavenumbers once and
+// moves the shell dependence into the scalar shift: the
 // connected-covariance angle grid is shared by every radial shell up to
-// -log10(f_K)). The physical wavenumber of each sample is
-// 10^(log10k+shift) in (c/H0)^-1. Not bitwise the physical-k reader: the
-// shifted sum rounds differently in the last bits (spectra_cov.h). log10k
-// is a 2D array; rows are distributed over OpenMP workers by C.
+// -log10(f_K).
+//
+// The physical wavenumber of each sample is 10^(log10k+shift) in
+// (c/H0)^-1. Not bitwise the physical-k reader: the shifted sum rounds
+// differently in the last bits (spectra_cov.h). log10k is a 2D array;
+// rows are distributed over OpenMP workers by C.
 // ---------------------------------------------------------------------------
 static cov_array covariance_power_logk(
     const double a,          // scale factor inside the initialized range
@@ -365,17 +403,27 @@ static cov_array covariance_power_logk(
 // ---------------------------------------------------------------------------
 // Planar angular averages of tree-level P, B and T for the covariance.
 //
+// P, B and T are the power spectrum, bispectrum and trispectrum at tree
+// level, the lowest order of perturbation theory. The average over the
+// angle theta between k and q uses the measure dtheta/pi.
+//
 // The angular rule and its power samples are supplied together. The
 // arrays must describe the same K,Q pairs and the same angular nodes;
 // otherwise the cancellations between perturbation diagrams are lost.
-// The average over the angle theta between k and q uses the measure
-// dtheta/pi. Arrays: k[2,npair] = K,Q in (c/H0)^-1; pk[2,npair] linear
-// P(K), P(Q) in (c/H0)^3; corner[nangle] = 1+cos(theta), computed as
-// 2 sin^2((pi-theta)/2) near pi; weight[nangle]; ps[npair,nangle] linear
-// P(|k+q|). Output [3,npair]: <P>, <B_tree>, <T_tree> in (c/H0)^3,^6,^9.
-// Validation: finite values and matching shapes; K,Q > 0; 0 < corner
-// <= 2; positive weights summing to one within 1e-10. tree_averages_cov
-// gives each OpenMP worker two (K,Q) pairs; it reads no core table.
+//
+// Arrays:
+//   k[2,npair]        K, Q in (c/H0)^-1
+//   pk[2,npair]       linear P(K), P(Q) in (c/H0)^3
+//   corner[nangle]    1+cos(theta), computed as 2 sin^2((pi-theta)/2)
+//                     near pi
+//   weight[nangle]    angular weights of the dtheta/pi average
+//   ps[npair,nangle]  linear P(|k+q|)
+//   output[3,npair]   <P>, <B_tree>, <T_tree> in (c/H0)^3, ^6, ^9
+//
+// Validation: finite values and matching shapes; K,Q > 0;
+// 0 < corner <= 2; positive weights summing to one within 1e-10.
+// tree_averages_cov gives each OpenMP worker two (K,Q) pairs; it reads no
+// core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_tree_averages(
     const cov_array& k,      // [2,npair], positive K and Q
@@ -447,10 +495,12 @@ static cov_array covariance_tree_averages(
 // followed by covariance_tree_averages, but the npair x nangle power
 // table never exists in full: tree_averages_logk_cov evaluates one even
 // block of pairs at a time into a cache-resident buffer (the C header
-// carries the full argument). log10s is the run-constant [npair,nangle]
-// base-10 log of the internal momenta; shift is -log10(f_K) for the
-// shell. Validation covers the shapes, the a and shift ranges, K,Q > 0
-// and the normalized angle rule, as in the two separate entry points.
+// carries the full argument).
+//
+// log10s is the run-constant [npair,nangle] base-10 log of the internal
+// momenta; shift is -log10(f_K) for the shell. Validation covers the
+// shapes, the a and shift ranges, K,Q > 0 and the normalized angle rule,
+// as in the two separate entry points.
 // ---------------------------------------------------------------------------
 static cov_array covariance_tree_averages_logk(
     const cov_array& k,      // [2,npair], positive K and Q
@@ -524,16 +574,26 @@ static cov_array covariance_tree_averages_logk(
 // ---------------------------------------------------------------------------
 // Angle-averaged halo-model trispectrum T(K,Q) of the connected covariance.
 //
+// The trispectrum is the connected four-point function of the density in
+// Fourier space. Its four density legs can sit in one to four halos: the
+// terms 1h, 2h, 3h and 4h count those halos, and 2h(1+3), 2h(2+2) split
+// the two-halo term by how the legs divide between the halos.
+//
 // Keep the five halo contributions separate in the returned array so
 // callers can examine their scale dependence before projecting their sum.
 // All supplied moments and powers must refer to the same density field.
-// Arrays (one column per (K,Q,a) point): pk[2,npoint] linear P(K), P(Q);
-// i11[2,npoint] I11(K), I11(Q); moments[5,npoint] in nongaussian_cov.h order
-// I02, I12, I13(K,Q,Q), I13(K,K,Q), I04 (I02 unused); tree[3,npoint]
-// <P>, <B>, <T> from covariance_tree_averages. Output [5,npoint]: 1h,
-// 2h(1+3), 2h(2+2), 3h, 4h, each in (c/H0)^9. Validation: finite values
-// and the 2,2,5,3 row counts with a common point count; signs are kept.
-// halo_trispectrum_cov splits points over the OpenMP team; no core table.
+//
+// Arrays (one column per (K,Q,a) point):
+//   pk[2,npoint]       linear P(K), P(Q)
+//   i11[2,npoint]      I11(K), I11(Q)
+//   moments[5,npoint]  nongaussian_cov.h order I02, I12, I13(K,Q,Q),
+//                      I13(K,K,Q), I04 (I02 unused)
+//   tree[3,npoint]     <P>, <B>, <T> from covariance_tree_averages
+//   output[5,npoint]   1h, 2h(1+3), 2h(2+2), 3h, 4h, each in (c/H0)^9
+//
+// Validation: finite values and the 2,2,5,3 row counts with a common
+// point count; signs are kept. halo_trispectrum_cov splits points over
+// the OpenMP team; no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_halo_trispectrum(
     const cov_array& pk,      // [2,npoint], linear power at K,Q
@@ -812,9 +872,10 @@ are contiguous float64 and share their radial nodes. Signed inputs are
 retained. The common matter model and its approximations belong to the
 caller; this operation does not compute halo physics or add SSC/noise.
 
-Returns an owned symmetric [nobservable*nbin,nobservable*nbin] matrix,
-with bin inside observable. Every entry retains increasing radial-node
-sum order. No input or cosmology/likelihood state is changed.
+Returns a symmetric [nobservable*nbin,nobservable*nbin] matrix, with bin
+inside observable, as a new, self-contained NumPy array whose memory stays
+valid across later calls. Every entry retains increasing radial-node sum
+order. No input or cosmology/likelihood state is changed.
 )doc",
       py::arg("probes").noconvert(), py::arg("pair_window").noconvert(),
       py::arg("projected").noconvert(), py::arg("measure").noconvert());

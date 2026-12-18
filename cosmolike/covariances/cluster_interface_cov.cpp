@@ -35,42 +35,50 @@ void bind_covariance_cluster(py::module_& module)
 // Production bindings for the cluster parts of the joint covariance.
 //
 // Inputs are borrowed: every array argument is noconvert(), so pybind11
-// accepts only C-contiguous float64 arrays (int32 for richness indices)
-// and C reads the caller's memory without copying or modifying it. Every
-// output is a new NumPy array owned by Python.
+// (the C++/Python binding library) accepts only C-contiguous float64
+// arrays (int32 for richness indices), whose rows are unbroken blocks of
+// adjacent elements. C reads the caller's memory without copying or
+// modifying it. Every output is a new NumPy array owned by Python.
 //
 // Threads and lazy tables. The conversions open no OpenMP region and call
 // no BLAS routine. counts_shell_cluster_cov, limber_cluster_cov and
 // moments_cluster_cov read only their arguments and run their own OpenMP
-// loops. halo_samples_cluster_cov warms the core readers it needs on the
-// calling thread before its OpenMP loops. The catalog readers at the end
-// of this file use serial loops; ncl_richness, bcl_richness and
-// pcm_1h_richness call cluster_warmup() first.
+// loops.
+//
+// halo_samples_cluster_cov warms the core readers it needs on the calling
+// thread before its OpenMP loops. The catalog readers at the end of this
+// file use serial loops; ncl_richness, bcl_richness and pcm_1h_richness
+// call cluster_warmup() first.
 // ---------------------------------------------------------------------------
 using cluster_cov_array = py::array_t<double, py::array::c_style>;
 
 // ---------------------------------------------------------------------------
 // Expose count-shell quantities without assigning a mass-selection model.
 //
-// NumPy supplies selected abundances and their background-density
-// derivatives. C converts them to counts per radial distance, using the
-// shell volume. Shape and value checks precede C; a malformed input
-// stops the process (critical + exit) with a message naming it, before
-// any partial C computation.
-// Returned arrays own their data and remain valid after subsequent calls.
-// No likelihood, nuisance parameter or cosmology state is read or changed.
+// NumPy supplies selected abundances and their derivatives with respect
+// to delta_b, the background density mode averaged over the survey. C
+// converts them to counts per radial distance, using the shell volume.
 //
-// A shell of thickness dchi subtends the volume area_sr f_K^2 dchi, so
+// Shape and value checks precede C; a malformed input stops the process
+// (critical + exit) with a message naming it, before any partial C
+// computation. Returned arrays own their data and remain valid after
+// subsequent calls. No likelihood, nuisance parameter or cosmology state
+// is read or changed.
+//
+// A shell of thickness dchi at transverse comoving distance f_K subtends
+// the volume area_sr f_K^2 dchi, so
 //
 //   shell_density  S_i(chi)   = area_sr f_K^2 n_i         (dN_i/dchi),
 //   shell_response Phi_i(chi) = area_sr f_K^2 dn_i/d(delta_b).
 //
 // Arrays: distance[nnode] f_K in one length unit L; density and
 // derivative [ncount,nnode] in L^-3; outputs [ncount,nnode] in L^-1,
-// without a dchi weight. Validation: shapes, 0 < area_sr <= 4 pi, finite
-// positive distances, finite nonnegative densities, finite derivatives
-// of either sign. counts_shell_cluster_cov collapses (bin, node pair)
-// over the OpenMP team.
+// without a dchi weight.
+//
+// Validation: shapes, 0 < area_sr <= 4 pi, finite positive distances,
+// finite nonnegative densities, finite derivatives of either sign.
+// counts_shell_cluster_cov collapses (bin, node pair) over the OpenMP
+// team.
 // ---------------------------------------------------------------------------
 static py::dict covariance_counts_shell(
     const cluster_cov_array& distance, // [nnode], transverse distances
@@ -169,13 +177,22 @@ static py::dict covariance_counts_shell(
 //   C_cs(ell)  = F_ell integral dchi q_c W_s (b_c P_NL + P_cm^1h) / f_K^2,
 //
 // at k=(ell+1/2)/f_K, with the core shear factor F_ell for source fields.
-// Arrays (one length unit L): ell[nell] >= 2; distance, dchi [nnode] in L;
-// base[nbase,nnode] = nlens biased galaxy windows then source lensing
-// windows, in L^-1; window[ncluster,nnode] in L^-1 (integral q_c dchi =
-// 1); bias[ncluster,nnode] dimensionless; power[nell,nnode] and
-// profile[nrichness,nell,nnode] in L^3; richness[ncluster] int32 rows of
-// profile. Outputs: cluster_base[nell,ncluster,nbase] and
-// cluster_cluster[nell,ncluster,ncluster], dimensionless.
+// P_NL is the nonlinear matter power, W_g and W_s the galaxy and source
+// lensing windows, and P_cm^1h the one-halo cluster-matter power.
+//
+// Arrays (one length unit L):
+//   ell[nell]                       multipoles >= 2
+//   distance, dchi[nnode]           f_K and radial weights, in L
+//   base[nbase,nnode]               nlens biased galaxy windows, then
+//                                   source lensing windows, in L^-1
+//   window[ncluster,nnode]          q_c in L^-1, integral q_c dchi = 1
+//   bias[ncluster,nnode]            b_c, dimensionless
+//   power[nell,nnode]               P_NL in L^3
+//   profile[nrichness,nell,nnode]   P_cm^1h in L^3
+//   richness[ncluster]              int32 row of profile for each q_c
+//   cluster_base[nell,ncluster,nbase], cluster_cluster
+//   [nell,ncluster,ncluster]        dimensionless outputs
+//
 // Validation: ranks and shapes, finite values, ell >= 2, positive distance
 // and dchi, 0 <= nlens <= nbase, richness indices in [0,nrichness).
 // limber_cluster_cov reads no global state or lazy table and spreads
@@ -276,10 +293,12 @@ static py::dict covariance_cluster_spectra(
 
   // Row-pointer vectors describe the supplied contiguous arrays without
   // copying their values. They remain alive until C finishes reading them.
-  // The profile cube needs two levels: profile_planes[bin] points at the
-  // nell row addresses of that richness bin, stored in profile_rows.
-  // The two const qualifiers prevent C from changing either values or
-  // row addresses; the NumPy input remains alive for the synchronous call.
+  //
+  // The profile cube needs two levels of addresses. profile_rows holds
+  // the address of every radial row, and profile_planes[bin] points at
+  // the nell row addresses of that richness bin, so C can index
+  // profile[bin][index][node]. The two const qualifiers prevent C from
+  // changing either values or row addresses.
   std::vector<const double*> base_rows(nbase);
   std::vector<const double*> window_rows(ncluster);
   std::vector<const double*> bias_rows(ncluster);
@@ -367,11 +386,17 @@ static py::dict covariance_cluster_spectra(
 //   J02(K,Q) = sum dn S_i p(K) p(Q),
 //   J03_KKQ = sum dn S_i p(K)^2 p(Q),  J03_KQQ = sum dn S_i p(K) p(Q)^2.
 //
-// Arrays (one length unit L): weight[state,selection,mass] in L^-3,
-// bias[state,mass], profile[state,k,mass] in L^3. Outputs: density and
-// biased_density [state,selection] in L^-3; J01, J11 [state,selection,k],
-// dimensionless; J02, J03_KKQ, J03_KQQ [state,selection,kpair] in
-// L^3, L^6, L^6, with kpair in (0,0),(0,1),...,(1,1),... order of k.
+// Arrays (one length unit L):
+//   weight[state,selection,mass]   dn S_i in L^-3
+//   bias[state,mass]               linear halo bias b
+//   profile[state,k,mass]          p(k) in L^3
+//   density, biased_density        outputs [state,selection] in L^-3
+//   J01, J11                       outputs [state,selection,k],
+//                                  dimensionless
+//   J02, J03_KKQ, J03_KQQ          outputs [state,selection,kpair] in
+//                                  L^3, L^6, L^6, with kpair in the order
+//                                  (0,0),(0,1),...,(1,1),... of k
+//
 // Validation: ranks, positive counts, shared state and mass axes, finite
 // values, weight >= 0. C collapses (state, selection, k or pair) over the
 // OpenMP team and keeps each mass sum in increasing node order.
@@ -425,13 +450,20 @@ static py::dict covariance_cluster_moments(
     }
   }
 
-  // Pointer maps retain the original mass rows without copying numerical
-  // inputs. Their vectors own the maps until the synchronous C call ends.
-  // One iteration of the state loop builds that state's plane views:
-  // weight_planes[state][bin] and profile_planes[state][mode] are mass rows.
-  // In const double* const*, the first const protects the samples and
-  // the second protects each row pointer. Allocate all rows first.
-  // Growing weight_rows later could move it and invalidate every plane.
+  // C reads a rank-3 array through two levels of addresses: planes[state]
+  // points at a list of row addresses, and planes[state][bin] points at
+  // the first mass sample of one row. C can then index
+  // weight[state][bin][mass] directly in NumPy's memory, with no copy of
+  // the numbers.
+  //
+  // weight_rows and profile_rows hold every row address; one iteration of
+  // the state loop points weight_planes[state] and profile_planes[state]
+  // at that state's block of them. In const double* const*, the first
+  // const protects the samples and the second protects each row address.
+  //
+  // Allocate all rows first: growing weight_rows later could move its
+  // storage and invalidate every plane address. The vectors own these
+  // address maps until the synchronous C call ends.
   const py::ssize_t nrow = na*nselection; // flattened populations
   const py::ssize_t npair = nk*(nk+1)/2; // triangular k-pair count
   std::vector<const double*> weight_rows(nrow);
@@ -519,19 +551,29 @@ static py::dict covariance_cluster_moments(
 //   bias[state,mass]           = linear halo bias b_h(M,a),
 //   profile[state,k,mass]      = (M/rho_m) u_NFW(k|M,a),
 //
-// with the Tinker mass function, its initialized amplitude convention and
-// the lognormal richness selection S_lambda of each richness bin. Units:
-// a dimensionless; k in (c/H0)^-1; lnm = ln(M/[Msun/h]); weight in
-// (c/H0)^-3; bias dimensionless; profile in (c/H0)^3. No redshift-bin
-// selection or catalog normalization is included.
-// Validation: shapes and finite values; massless neutrinos, Omega_m > 0,
-// Tinker 2010 mass function and NFW profiles; at least one richness bin,
-// a lognormal mass-observable relation with positive scatter and pivots,
-// selection_model 0 and hmf_alpha_mode 0 or 1; limits.a_min <= a < 1;
-// k >= 0; lnm inside [ln halo_m[RANGE_MIN], ln halo_m[RANGE_MAX]], the
-// halo.c mass range; dlnm > 0. halo_samples_cluster_cov warms the core
-// readers it uses on the calling thread, then distributes (state, mass)
-// and (state, k, mass) work over the OpenMP team.
+// with the halo mass function dn/dlnM of Tinker et al. (2010),
+// arXiv:1001.3162, in its initialized amplitude convention, and the
+// lognormal richness selection S_lambda of each richness bin. u_NFW is
+// the normalized Fourier profile of a Navarro-Frenk-White (NFW) halo. No
+// redshift-bin selection or catalog normalization is included.
+//
+// Units: a dimensionless; k in (c/H0)^-1; lnm = ln(M/[Msun/h]); weight in
+// (c/H0)^-3; bias dimensionless; profile in (c/H0)^3.
+//
+// Validation:
+// - shapes and finite values;
+// - massless neutrinos, Omega_m > 0, the Tinker 2010 mass function and
+//   NFW profiles;
+// - at least one richness bin, a lognormal mass-observable relation
+//   (MOR) with positive scatter and pivots, selection_model 0 and
+//   hmf_alpha_mode 0 or 1;
+// - limits.a_min <= a < 1; k >= 0; dlnm > 0;
+// - lnm inside [ln halo_m[RANGE_MIN], ln halo_m[RANGE_MAX]], the halo.c
+//   mass range.
+//
+// halo_samples_cluster_cov warms the core readers it uses on the calling
+// thread, then distributes (state, mass) and (state, k, mass) work over
+// the OpenMP team.
 // ---------------------------------------------------------------------------
 static py::dict covariance_cluster_halo_samples(
     const cluster_cov_array& a,       // scale factors [state]
@@ -653,16 +695,20 @@ static py::dict covariance_cluster_halo_samples(
 // Sample existing catalog tables directly into production-owned arrays.
 //
 // These loops only call the public C readers; the halo integrals and
-// interpolation remain in the original C implementations. Every loop here
-// is serial. ncl_richness, bcl_richness and pcm_1h_richness first call
+// interpolation stay in the C implementations. Every loop here is
+// serial. Inputs are borrowed C-contiguous float64 vectors; outputs are
+// new arrays owned by Python.
+//
+// ncl_richness, bcl_richness and pcm_1h_richness first call
 // cluster_warmup(), which builds the lazy cluster tables on this thread,
 // as the data-vector path does before its threaded loops. phi_cluster
 // calls no warm-up: its first read builds the selection table on this
-// same thread. A table that cluster_warmup skips (the one-halo table when
-// cluster lensing is off) is likewise built by its first serial read.
-// The readers return zero outside their tables: phi outside a bin's
-// redshift support, abundance, bias and P1h outside the cluster a grid.
-// Inputs are borrowed C-contiguous float64 vectors; outputs are owned.
+// same thread.
+//
+// A table that cluster_warmup skips (the one-halo table when cluster
+// lensing is off) is likewise built by its first serial read. The readers
+// return zero outside their tables: phi outside a bin's redshift support,
+// abundance, bias and P1h outside the cluster a grid.
 // ---------------------------------------------------------------------------
 static void bind_production_catalog_cov(py::module_& module)
 {
@@ -802,15 +848,18 @@ Arguments (contiguous float64):
     lnm: [mass], ln(M/[Msun/h]) inside the core sigma mass range.
     dlnm: [mass], positive quadrature weights for dlnM.
 Returns:
-    Owned weight[state,richness,mass], selected dn in (c/H0)^-3;
+    A dict of new, self-contained NumPy arrays whose memory stays valid
+    across later calls:
+    weight[state,richness,mass], selected dn in (c/H0)^-3;
     bias[state,mass], dimensionless linear halo bias;
     profile[state,k,mass], (M/rho_m)*u_NFW in (c/H0)^3.
     Pass these arrays to covariance_cluster_moments for mass integration.
 Scope:
-    Requires initialized massless cosmology, NFW, lognormal richness
-    selection and selection_model=0. The HMF amplitude follows the
-    initialized cluster hmf_alpha_mode. No redshift-bin selection, low-mass
-    completion, catalog normalization or environmental response is added.
+    Requires initialized massless cosmology, NFW (Navarro-Frenk-White)
+    halo profiles, lognormal richness selection and selection_model=0. The
+    HMF (halo mass function) amplitude follows the initialized cluster
+    hmf_alpha_mode. No redshift-bin selection, low-mass completion,
+    catalog normalization or environmental response is added.
     Core reader tables are warmed serially; model settings are not changed.
 )doc",
       py::arg("a").noconvert(), py::arg("k").noconvert(),
@@ -826,13 +875,14 @@ Arguments (contiguous float64; one consistent length unit L):
     bias: [state,mass], finite linear halo bias, dimensionless.
     profile: [state,k,mass], finite (M/rho)*u(k|M), in L^3.
 Returns:
+    A dict of new, self-contained NumPy arrays whose memory stays valid
+    across later calls:
     density[state,selection]: n_i; biased_density[state,selection]:
         integral dn S_i b. Both have units L^-3.
     J01[state,selection,k] and J11[state,selection,k], dimensionless.
     J02[state,selection,kpair], J03_KKQ[state,selection,kpair] and
-        J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6.
-        Each named array owns its values. Pair order is the k-grid's
-        upper triangle: (0,0),(0,1),...,(1,1),... .
+        J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6. Pair
+        order is the k-grid's upper triangle: (0,0),(0,1),...,(1,1),... .
     J_beta_mu = integral dn S_i b_beta product(profile), b_0=1, b_1=b.
 Scope:
     These are unnormalized ingredients, not a covariance. No mass function,
@@ -862,13 +912,16 @@ Units:
     One length unit L for distance/dchi; windows L^-1; power/profile L^3.
     Bias and the returned angular spectra are dimensionless.
 Returns:
-    Owned arrays cluster_base[nell,ncluster,nbase] and
-    cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric.
+    New, self-contained NumPy arrays cluster_base[nell,ncluster,nbase] and
+    cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric;
+    their memory stays valid across later calls.
 Model:
-    cc and cg use biased nonlinear matter power. Only cluster lensing
-    adds the selected halo's own mass profile. Source spectra include the
-    core harmonic spin factor. No noise, IA, magnification, RSD, non-Limber
-    correction or estimator transform is included. No global state changes.
+    Cluster-cluster (cc) and cluster-galaxy (cg) spectra use biased
+    nonlinear matter power. Only cluster lensing adds the selected halo's
+    own mass profile. Source spectra include the core harmonic spin factor.
+    No noise, intrinsic alignment (IA), magnification, redshift-space
+    distortion (RSD), non-Limber correction or estimator transform is
+    included. No global state changes.
     Validate field positivity with catalog noise before Gaussian assembly.
 )doc",
       py::arg("ell").noconvert(), py::arg("distance").noconvert(),
@@ -973,15 +1026,18 @@ Arguments (contiguous float64 arrays):
     distance: float64 [nnode], positive f_K in one chosen length unit L.
     density: float64 [ncount,nnode], selected abundance in L^-3,
         including richness probability, completeness and redshift selection.
-    derivative: same shape, d(density)/d(delta_b), in L^-3. For a fixed
+    derivative: same shape, d(density)/d(delta_b), in L^-3, with delta_b
+        the background density mode averaged over the survey. For a fixed
         selection this is the selected, bias-weighted halo abundance.
     area_sr: angular area, in steradians, inside (0,4*pi].
 Returns:
-    Dict with owned shell_density and shell_response arrays, both
-    [ncount,nnode] in L^-1. Neither contains radial quadrature weights.
-    Integrating shell_density over dchi gives the expected counts.
-    Use shell_response with the same background kernel and two-point
-    responses to assemble count-count and count-two-point SSC.
+    Dict with shell_density and shell_response, both [ncount,nnode] in
+    L^-1, as new, self-contained NumPy arrays whose memory stays valid
+    across later calls. Neither contains radial quadrature weights.
+    Integrating shell_density over dchi gives the expected counts. Use
+    shell_response with the same background kernel and two-point
+    responses to assemble the count-count and count-two-point
+    super-sample covariance (SSC).
 Scope:
     No mass-selection model, Poisson noise, non-SSC cross term or radial
     integration is added. No global interface state is changed.

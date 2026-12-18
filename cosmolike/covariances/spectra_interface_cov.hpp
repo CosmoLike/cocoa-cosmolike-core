@@ -16,10 +16,11 @@ void bind_covariance(pybind11::module_& module);
 // submodule `covariance` of a project's Python module.
 //
 // Array contract shared by every binding:
-// - Inputs are borrowed. Each array argument must already be C-contiguous
-//   float64 (int32 for integer maps). noconvert() enforces this rule.
-//   The optional B spectrum has the same check unless it is None. C
-//   reads the caller's memory and never writes to it.
+// - Inputs are borrowed: C reads the caller's memory in place, without a
+//   copy, and never writes to it. Each array argument must already be
+//   C-contiguous (row-major, each row one unbroken block) float64, or
+//   int32 for integer maps; noconvert() enforces this rule. The optional
+//   B spectrum has the same check unless it is None.
 // - Outputs are new NumPy arrays that own their memory. A later call or a
 //   cosmology change cannot modify an earlier result.
 // - A type or layout mismatch raises TypeError. The bindings check

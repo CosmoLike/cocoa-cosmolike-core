@@ -14,11 +14,14 @@ namespace cosmolike_interface {
 // accepted, and the caller's array is never modified. The wrappers in
 // cluster_wrapper_cov.cpp check shapes and domains, copy into C row
 // workspaces and call the shared cluster_cov.c routines, which perform
-// every integral and OpenMP loop. Each result is an Armadillo matrix or
-// cube exported by CARMA into a Python dict. A capsule keeps the storage
-// alive independently of later calls. The production interface
-// (cluster_interface_cov.cpp) calls the same C routines directly on
-// borrowed contiguous NumPy arrays.
+// every integral and OpenMP loop.
+//
+// Each result is an Armadillo matrix or cube that CARMA (an
+// Armadillo-to-NumPy converter) exports into a Python dict as a
+// self-contained NumPy array, valid across later calls. The production
+// interface (cluster_interface_cov.cpp) calls the same C routines
+// directly on borrowed (read in place, not copied) contiguous NumPy
+// arrays.
 //
 // Axes are listed [first,second,third] in Armadillo index order, which is
 // also the NumPy shape. L is one consistent length unit (c/H0 in the
@@ -56,13 +59,15 @@ pybind11::dict covariance_cluster_spectra_cpp(
   );
 
 // Non-Limber correction of the joint cluster forecast fields
-// (cluster_nonlimber_cov): radial_inputs_cov without IA on a_edges, then
-// exact minus matched separable linear spectra of every pair of lenses,
-// clusters (redshift bin major) and sources at l = 2..nonlimber_lmax,
-// with the Kaiser term on every density field when include_rsd is true;
-// zero for source-source pairs. Dict: ell arma::Col [nell] and correction
-// arma::Cube [nell,nfield,nfield], dimensionless, exactly symmetric.
-// Production reads the same C kernel directly into NumPy arrays.
+// (cluster_nonlimber_cov): radial_inputs_cov without intrinsic alignment
+// on a_edges, then exact minus matched separable linear spectra of every
+// pair of lenses, clusters (redshift bin major) and sources at
+// l = 2..nonlimber_lmax, with the Kaiser term on every density field when
+// include_rsd is true; zero for source-source pairs.
+//
+// Dict: ell arma::Col [nell] and correction arma::Cube
+// [nell,nfield,nfield], dimensionless, exactly symmetric. Production
+// reads the same C kernel directly into NumPy arrays.
 pybind11::dict covariance_cluster_nonlimber_cpp(
     const arma::Col<double>& a_edges, // [npanel+1], increasing inside (0,1)
     const int nquad,                  // Gauss-Legendre nodes per panel

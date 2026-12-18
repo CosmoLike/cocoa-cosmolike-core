@@ -27,26 +27,40 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Armadillo notebook wrappers of the covariance components.
 //
+// Armadillo is the C++ linear-algebra library whose arma::Col (vector),
+// arma::Mat (matrix) and arma::Cube (rank-3 array) hold the notebook
+// arrays. CARMA is a small library that converts Armadillo containers to
+// NumPy arrays. This header describes the boundary path shared by the
+// gaussian_, nongaussian_ and spectra_wrapper_cov.cpp files.
+//
 // Each function below exposes one step of the covariance calculation:
 //
 //   NumPy argument (C order, Fortran order, a sliced view or read-only)
 //     -> notebook_input_cov, called by the binding: a private copy in an
 //        owning arma::Col, arma::Mat or arma::Cube; the caller's array is
-//        never written or aliased
+//        never written, and no result shares its memory (no aliasing)
 //     -> wrapper here: shape and physical-domain checks, then a short copy
-//        into a padded malloc2d/malloc3d C workspace with contiguous rows
-//     -> shared C routine: every integral, SIMD loop and OpenMP team, the
-//        same routine that the production interface calls
+//        into a malloc2d/malloc3d C workspace: one block holding the row
+//        addresses and the contiguous rows, each row padded to start on a
+//        64-byte boundary for vector loads
+//     -> shared C routine: every integral, SIMD loop (one instruction on
+//        several numbers at once) and OpenMP team, the same routine that
+//        the production interface calls
 //     -> copy back into Armadillo; CARMA exports the result to NumPy.
-//        A Python capsule keeps its storage alive across later calls.
+//
+// CARMA moves or copies the result into a heap-allocated Armadillo object
+// and attaches it to the exported NumPy array through a Python capsule, a
+// small Python object that frees a C++ allocation when the last array
+// using it is deleted. Each result therefore stays valid across later
+// calls.
 //
 // Checks print through the shared logger and end the process (critical
 // and exit), exactly as the C routines do on the inputs they check
-// themselves; the wrappers test shapes, physical domains and
-// initialization first, so the C routines can trust the rest. Core
-// units: distances
-// in c/H0, wavenumbers in (c/H0)^-1, matter power in (c/H0)^3 and white
-// noise in steradians.
+// themselves. The wrappers test shapes, physical domains and
+// initialization first, so the C routines can trust the rest.
+//
+// Core units: distances in c/H0, wavenumbers in (c/H0)^-1, matter power
+// in (c/H0)^3 and white noise in steradians.
 // ---------------------------------------------------------------------------
 
 
@@ -117,15 +131,20 @@ static void angles_cov(const arma::Col<double>& edges)
 }
 
 // Supply the same GSL Gauss-Legendre rule to Python-prepared integrals as
-// to the C radial, mass and angular kernels: GSL stores the rules through
+// to the C radial, mass and angular kernels. GSL stores the rules through
 // 1024 nodes and generates the larger ladder sizes (2048, 4096, 8192) when
-// the descriptor is allocated. Row 0 contains nodes on [-1,1];
-// row 1 contains positive weights for integration over that interval.
-// Python maps these onto its physical panels without generating another
-// rule: on [lo,hi] the node x becomes (hi+lo)/2 + (hi-lo)/2 x and its
-// weight is multiplied by (hi-lo)/2. The supported sizes all have at least
-// 64 nodes. The arma::Mat [2,nquad] owns the copy, so releasing GSL's
-// descriptor cannot invalidate the returned data.
+// the descriptor is allocated. The supported sizes all have at least 64
+// nodes.
+//
+// Row 0 contains nodes on [-1,1]; row 1 contains positive weights for
+// integration over that interval. Python maps them onto its physical
+// panels without generating another rule. On a panel [lo,hi] each node x
+// and weight w become
+//
+//   x -> (hi+lo)/2 + (hi-lo)/2 x,   w -> w (hi-lo)/2.
+//
+// The arma::Mat [2,nquad] owns the copy, so releasing GSL's descriptor
+// cannot invalidate the returned data.
 arma::Mat<double> covariance_integration_rule_cpp(
     const int nquad // supported GSL rule size
   )
@@ -147,12 +166,16 @@ arma::Mat<double> covariance_integration_rule_cpp(
 // ---------------------------------------------------------------------------
 // Project supplied rows through a shared weighted sum.
 //
-// Every output is sum_node left[i,node]*weight[node]*right[j,node].
-// For Gaussian covariance the nodes are multipoles. For density SSC they
-// can instead be radial shells. In the latter case, using the same
-// responses on both sides and positive weights preserves nonnegative
-// variance. The caller can request a rectangular matrix subblock without
-// changing the summation order. All parallel work remains in the C code.
+// Every output entry is
+//
+//   output[i,j] = sum_node left[i,node] weight[node] right[j,node].
+//
+// For Gaussian covariance the nodes are multipoles. For the super-sample
+// covariance (SSC) of densities they can instead be radial shells; using
+// the same responses on both sides and positive weights then preserves a
+// nonnegative variance. The caller can request a rectangular matrix
+// subblock without changing the summation order. All parallel work
+// remains in the C code.
 //
 // Arrays: left arma::Mat [nleft,nnode], right arma::Mat [nright,nnode]
 // and weight arma::Col [nnode]; the result is an arma::Mat [nleft,nright]
@@ -267,16 +290,24 @@ arma::Col<double> covariance_gaussian_wick_cpp(
 // ---------------------------------------------------------------------------
 // Bin-averaged full-sky operators of the four real-space estimators.
 //
-// A correlation is X(theta) = sum_ell (2 ell+1)/(4 pi) d_ell(theta) C_ell,
-// with spin kernels d^ell_(2,2), d^ell_(2,-2), d^ell_(2,0) and d^ell_(0,0)
-// for xi+, xi-, gamma_t and w. realspace_operator_cov averages each kernel
-// over the area of every angular bin, using Gauss-Legendre panels and the
-// Jacobi-polynomial recursion, and builds all four estimators together.
-// The notebook cube exposes probe, angular bin and multipole as separate
-// axes: a dimensionless arma::Cube [4,nbin,ell_max+1] for xi+, xi-,
-// gamma_t, w and ell = 0..ell_max; spin rows vanish for ell < 2. These
-// operators act on unit-normalized observed-shear spectra; gaussian_cov.c
-// gives the conversion of each source leg from the core C_ell convention.
+// A correlation function is a weighted sum over the harmonic spectrum,
+//
+//   X(theta) = sum_ell (2 ell+1)/(4 pi) d_ell(theta) C_ell,
+//
+// with the spin kernels (Wigner small-d functions) d^ell_(2,2),
+// d^ell_(2,-2), d^ell_(2,0) and d^ell_(0,0) for xi+ and xi- (shear-shear),
+// gamma_t (galaxy-shear) and w (galaxy-galaxy).
+//
+// realspace_operator_cov averages each kernel over the area of every
+// angular bin, using Gauss-Legendre panels and the Jacobi-polynomial
+// recursion, and builds all four estimators together. The notebook cube
+// exposes probe, angular bin and multipole as separate axes: a
+// dimensionless arma::Cube [4,nbin,ell_max+1] for xi+, xi-, gamma_t, w
+// and ell = 0..ell_max; spin rows vanish for ell < 2.
+//
+// These operators act on unit-normalized observed-shear spectra;
+// gaussian_cov.c gives the conversion of each source leg from the core
+// C_ell convention.
 // ---------------------------------------------------------------------------
 arma::Cube<double> covariance_realspace_operator_cpp(
     const arma::Col<double>& edges_rad, // angular-bin boundaries in radians
@@ -312,12 +343,16 @@ arma::Cube<double> covariance_realspace_operator_cpp(
 // ---------------------------------------------------------------------------
 // Mode-weighted Fourier band operator.
 //
-// Each integer multipole carries 2 ell+1 modes, so an unbiased band average
-// is C_band = sum_(ell=first)^last (2 ell+1) C_ell / N_band with
-// N_band = (last+1)^2 - first^2. bandpower_operator_cov writes these
-// weights; the result is a dimensionless arma::Mat [nband,nell] whose
-// column c is the multipole ell_min+c, zero outside each band. Bounds are
-// inclusive absolute multipoles; bands may overlap.
+// Each integer multipole carries 2 ell+1 modes, so an unbiased band
+// average is
+//
+//   C_band = sum_(ell=first)^last (2 ell+1) C_ell / N_band,
+//   N_band = (last+1)^2 - first^2.
+//
+// bandpower_operator_cov writes these weights. The result is a
+// dimensionless arma::Mat [nband,nell] whose column c is the multipole
+// ell_min+c, zero outside each band. Bounds are inclusive absolute
+// multipoles; bands may overlap.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_bandpower_operator_cpp(
     const arma::Col<int>& first, // inclusive lower multipole of each band
@@ -365,13 +400,17 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
 // White noise correlates only repeated catalogs. For w_AB and w_CD the C
 // routine gaussian_noise_pair_cov returns
 //
-//   (delta_AC delta_BD + delta_AD delta_BC) N_A N_B / pair_area.
+//   (delta_AC delta_BD + delta_AD delta_BC) N_A N_B / pair_area,
 //
-// xi+ with xi+, or xi- with xi-, doubles this (two shear components);
-// gamma_t with gamma_t keeps only the direct term delta_AC delta_BD; and
-// different estimators, including xi+ with xi-, share no pure noise. N_A
-// and N_B are in steradians and pair_area_sr2, the ordered-pair area of
-// the bin, is in sr^2, so the returned covariance entry is dimensionless.
+// where delta_AC is 1 when A and C are the same catalog and 0 otherwise.
+//
+// - xi+ with xi+, or xi- with xi-, doubles this (two shear components);
+// - gamma_t with gamma_t keeps only the direct term delta_AC delta_BD;
+// - different estimators, including xi+ with xi-, share no pure noise.
+//
+// N_A and N_B are in steradians and pair_area_sr2, the ordered-pair area
+// of the bin, is in sr^2, so the returned covariance entry is
+// dimensionless.
 // ---------------------------------------------------------------------------
 double covariance_noise_pair_cpp(
     const int probe_left,       // xi+, xi-, gamma_t, w: 0,1,2,3
@@ -451,8 +490,10 @@ void raw_mask_cov(const arma::Col<double>& mask, const double area)
 // where Delta_x = cos(theta_low) - cos(theta_high) and K_bin,L are the w
 // operator rows of covariance_realspace_operator_cpp with ell_max =
 // nmask-1, including (2L+1)/(4 pi). The mask monopole and dipole are kept:
-// they describe the footprint, not the signal. The result is an arma::Col
-// [nbin] in sr^2; edges_rad is an arma::Col [nbin+1] in radians.
+// they describe the footprint, not the signal.
+//
+// The result is an arma::Col [nbin] in sr^2; edges_rad is an arma::Col
+// [nbin+1] in radians.
 // ---------------------------------------------------------------------------
 arma::Col<double> covariance_mask_pair_area_cpp(
     const arma::Col<double>& edges_rad,    // angular-bin edges in radians
@@ -489,6 +530,10 @@ arma::Col<double> covariance_mask_pair_area_cpp(
 // ---------------------------------------------------------------------------
 // Assemble Cov(AB,CD) from the Wick pairings AC*BD and AD*BC.
 //
+// For Gaussian fields, Wick's theorem writes a four-field average as a
+// sum over products of two-field averages; for Cov(AB,CD) these are the
+// pairings AC*BD and AD*BC.
+//
 // spectra(ell,A,B) includes all internal field crosses, even those absent
 // from the observable list. Each observable specifies the fields measured
 // together. A bin operator converts its harmonic spectrum into the chosen
@@ -502,6 +547,7 @@ arma::Col<double> covariance_mask_pair_area_cpp(
 // N_AC equals noise(A) only when A and C are the same catalog: different
 // catalogs have independent white noise. K_i is the bin-i row of the
 // observable's probe operator; Fourier bands have a single probe row.
+//
 // Real-space spectra must use the convention of the spin operators: each
 // source leg of a core C_ell carries sqrt((ell-1)(ell+2)/(ell(ell+1))),
 // as observed_spectra applies in Python. Fourier bands average the core
@@ -528,13 +574,13 @@ arma::Col<double> covariance_mask_pair_area_cpp(
 // ---------------------------------------------------------------------------
 
 static arma::Mat<double> gaussian_matrix_cpp(
-    const arma::Cube<double>& spectra,   // (ell, field, field), signal only
-    const arma::Col<double>& noise,      // (field), white-noise powers, sr
+    const arma::Cube<double>& spectra,   // [nell,nfield,nfield], signal only
+    const arma::Col<double>& noise,      // [nfield], white-noise powers, sr
     const arma::Mat<int>& rows,          // real (probe,A,B); Fourier (A,B)
-    const arma::Cube<double>& operators, // (probe, bin, ell)
+    const arma::Cube<double>& operators, // [nprobe,nbin,nell], nprobe 4 or 1
     const int ell_min,                   // first consecutive multipole
     const double area_sr,                // survey solid angle, sr
-    const arma::Col<double>& pair_area,  // (bin), real-space pair area, sr^2
+    const arma::Col<double>& pair_area,  // [nbin], real-space pair area, sr^2
     const bool realspace,                // true adds pair-count pure noise
     const arma::Cube<double>& b_spectra   // optional BB, empty omits it
   )
@@ -628,7 +674,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
   arma::Mat<double> output(ndata, ndata);
   const int nfield = noise.n_elem; // catalogs in each spectrum axis
   const int nprobe = realspace ? 4 : 1; // operator roles
-  // C reads the observables as one flat int array [nobs][3]. Armadillo
+
+  // C reads the observables as one flat int array [nobs,3]. Armadillo
   // stores a 3 x nobs matrix column by column, so each observable's
   // (probe,A,B) triple is contiguous and layout.memptr() is that array.
   arma::Mat<int> layout(3, nobs); // column-major triples, flat (probe,A,B)
@@ -735,10 +782,12 @@ arma::Mat<double> covariance_gaussian_fourier_cpp(
 
 // --- Notebook registration ------------------------------------------------
 // Copy NumPy values into Armadillo before calling the typed wrappers.
-// CARMA keeps each returned allocation alive through a Python capsule.
-// A column has shape [n,1]. reshape(-1) exposes the same data as [n].
+// CARMA hands each returned allocation to its NumPy array (file header).
+// carma::col_to_arr returns a column with shape [n,1]; reshape(-1)
+// exposes the same data as [n].
 void bind_covariance_gaussian_notebook(py::module_& module)
 {
+  // nquad -> nodes (row 0) and weights (row 1), [2,nquad] on [-1,1].
   module.def("covariance_integration_rule", [](
           const int nquad) {
 
@@ -788,7 +837,7 @@ void bind_covariance_gaussian_notebook(py::module_& module)
             left_input, right_input,
             weight_input);
       },
-      "Contract rows through common weights; return a capsule-backed matrix.",
+      "Contract rows through common weights into a new [nleft,nright] array.",
       py::arg("left"), py::arg("right"),
       py::arg("weight"));
 
@@ -891,6 +940,7 @@ void bind_covariance_gaussian_notebook(py::module_& module)
             notebook_input_cov<arma::Cube<double>>(operators, 3);
         const arma::Col<double> pair_area_sr2_input =
             notebook_input_cov<arma::Col<double>>(pair_area_sr2, 1);
+
         // None leaves b_input empty, which the wrapper reads as E only.
         arma::Cube<double> b_input;
         if (!b_spectra.is_none()) {
@@ -916,11 +966,13 @@ kernels and positive ordered-pair areas pair_area_sr2[bin]. area_sr is
 survey area in steradians. All numeric arrays are float64;
 rows is int32. Every internal crossed field pair is required.
 
-Returns a capsule-backed symmetric [nobservable*nbin,nobservable*nbin] matrix,
-with bins inside each observable. Pure noise is added analytically;
-the multipole sum contains signal and mixed noise only. No likelihood
-state is changed and no input is modified. This is a Gaussian fsky
-calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
+Returns a symmetric [nobservable*nbin,nobservable*nbin] matrix, with bins
+inside each observable, as a new, self-contained NumPy array whose memory
+stays valid across later calls. Pure noise is added analytically; the
+multipole sum contains signal and mixed noise only. No likelihood state is
+changed and no input is modified. This Gaussian calculation scales with
+the observed sky fraction fsky; it omits exact cut-sky mode coupling and
+non-Gaussian covariance.
 )doc",
       py::arg("spectra"), py::arg("noise"),
       py::arg("rows"), py::arg("operators"),
@@ -951,18 +1003,22 @@ calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
       },
       R"doc(Compute a Gaussian bandpower matrix from supplied field spectra.
 
-spectra[ell,field,field] contains observed signal on consecutive integer
-multipoles starting at ell_min>=0. noise[field] is independent white
-shot/shape power. pairs[observable,2] contains field IDs (A,B).
+spectra[ell,field,field] contains signal (the core-convention C_ell of
+the measured bandpowers) on consecutive integer multipoles starting at
+ell_min>=0. noise[field] is independent white shot/shape power.
+pairs[observable,2] contains field IDs (A,B).
 operators[band,ell] supplies normalized band weights; the supplied bands
 may overlap. area_sr is the common survey area in steradians.
 Use float64 arrays and int32 pairs. Internal crossed spectra
 are required even when excluded from the measured bandpower vector.
 
-Returns a capsule-backed symmetric [nobservable*nband,nobservable*nband] matrix,
-with bands inside each observable. The harmonic Wick sum includes pure
-noise. No state or input is changed. This fsky Gaussian calculation does
-not include SSC, cNG or exact cut-sky mode coupling.
+Returns a symmetric [nobservable*nband,nobservable*nband] matrix, with
+bands inside each observable, as a new, self-contained NumPy array whose
+memory stays valid across later calls. The harmonic Wick sum includes pure
+noise. No state or input is changed. This Gaussian calculation scales with
+the observed sky fraction fsky; it omits super-sample covariance (SSC),
+the connected non-Gaussian covariance (cNG, from the matter trispectrum)
+and exact cut-sky mode coupling.
 )doc",
       py::arg("spectra"), py::arg("noise"),
       py::arg("pairs"), py::arg("operators"),

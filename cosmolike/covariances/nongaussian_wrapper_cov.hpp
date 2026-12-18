@@ -30,10 +30,11 @@ arma::Mat<double> covariance_ssc_shell_response_cpp(
     const arma::Mat<double>& power_response  // [nrow,nnode], dP/d(delta_b)
   );
 
-// cb-field halo moments (halo_moments_cov). Tuple: I11 arma::Mat [na,nk],
-// dimensionless, with the low-mass completion; then arma::Cube
-// [5,na,nk(nk+1)/2] with roles I02(K,Q), I12(K,Q), I13(K,Q,Q),
-// I13(K,K,Q), I04(K,K,Q,Q) in (c/H0)^3, ^3, ^6, ^6, ^9, or None.
+// Halo moments of the cold-matter-plus-baryon (cb) field
+// (halo_moments_cov). Tuple: I11 arma::Mat [na,nk], dimensionless, with
+// the low-mass completion; then arma::Cube [5,na,nk(nk+1)/2] with roles
+// I02(K,Q), I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q) in (c/H0)^3,
+// ^3, ^6, ^6, ^9, or None.
 pybind11::tuple covariance_halo_moments_cpp(
     const arma::Col<double>& a,         // [na], scale factors
     const arma::Mat<double>& k,         // [na,nk], inverse c/H0
@@ -108,15 +109,15 @@ arma::Mat<double> covariance_halo_response_cpp(
     const bool fractional              // transfer D_halo/P_halo to P_target
   );
 
-// Connected (cNG) matrix from angularly transformed matter trispectra
-// (connected_matrix_cov), with W_A W_B in (c/H0)^-2, T in (c/H0)^9 and
-// the measure in (c/H0)^-5 per sr: arma::Mat [nobs*nbin,nobs*nbin], bin
-// inside observable, dimensionless.
+// Connected non-Gaussian (cNG) matrix from angularly transformed matter
+// trispectra T (connected_matrix_cov), with W_A W_B in (c/H0)^-2, T in
+// (c/H0)^9 and the measure in (c/H0)^-5 per sr: arma::Mat
+// [nobs*nbin,nobs*nbin], bin inside observable, dimensionless.
 arma::Mat<double> covariance_project_connected_cpp(
-    const arma::Col<int>& probes,        // (observable), xi+,xi-,gamma_t,w
-    const arma::Mat<double>& pair_window,// (observable,node), W_A W_B
-    const arma::Cube<double>& projected, // (4*bin,4*bin,node), transformed T
-    const arma::Col<double>& measure     // (node), dchi/(area*f_K^6)
+    const arma::Col<int>& probes,        // [nobs], xi+,xi-,gamma_t,w = 0..3
+    const arma::Mat<double>& pair_window,// [nobs,nnode], W_A W_B
+    const arma::Cube<double>& projected, // [4*nbin,4*nbin,nnode], T
+    const arma::Col<double>& measure     // [nnode], dchi/(area*f_K^6)
   );
 
 }
