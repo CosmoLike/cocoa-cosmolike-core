@@ -1,6 +1,7 @@
-#ifndef COSMOLIKE_GENERIC_INTERFACE_PK_HPP
-#define COSMOLIKE_GENERIC_INTERFACE_PK_HPP
+#ifndef COSMOLIKE_LIKELIHOOD_INTERFACE_PK_HPP
+#define COSMOLIKE_LIKELIHOOD_INTERFACE_PK_HPP
 
+// CARMA must precede Armadillo for cnalloc, as in DESI interface.cpp.
 #include <carma.h>
 #include <armadillo>
 

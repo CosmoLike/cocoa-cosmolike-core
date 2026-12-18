@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_REPT_INTERFACE_HPP
 #define COSMOLIKE_REPT_INTERFACE_HPP
 
+// CARMA must precede Armadillo for cnalloc, as in DESI interface.cpp.
 #include <carma.h>
 #include <armadillo>
 #include <tuple>
