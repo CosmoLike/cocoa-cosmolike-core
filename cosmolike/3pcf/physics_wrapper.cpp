@@ -1,6 +1,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <vector>
 #include <spdlog/spdlog.h>
 #include "physics_wrapper.hpp"

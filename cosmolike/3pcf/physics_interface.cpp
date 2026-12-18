@@ -923,7 +923,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
-  const py::dict& variance // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::object& omega_m_redshift // optional fraction axis
 )
 {
   // Empty is never a request to reconstruct an internal fit here. The four
@@ -938,7 +939,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
     kernel_nz,
     source_readers,
     table_boost, fit_nz, source_z, feedback, pixel_window,
-    baseline, omega_m_z, variance);
+    baseline, omega_m_z, variance, omega_m_redshift);
 }
 
 
@@ -1205,7 +1206,8 @@ model_notebook_physics_with_bispectrum(
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
-  const py::dict& variance // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::object& omega_m_redshift // optional fraction axis
 )
 {
   // Empty is never a request to reconstruct an internal fit here. The four
@@ -1219,7 +1221,7 @@ model_notebook_physics_with_bispectrum(
     growth, sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
     kernel_nz,
     source_readers, table_boost, fit_nz, source_z, feedback, pixel_window,
-    baseline, omega_m_z, variance);
+    baseline, omega_m_z, variance, omega_m_redshift);
 }
 
 
@@ -2100,6 +2102,7 @@ void bind_threepcf_physics(
     py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),
     py::arg("variance") = py::dict(),
+    py::arg("omega_m_redshift") = py::none(),
     "Build the model from a theory-supplied absolute matter "
     "bispectrum B and the exact matter fraction Omega_m(z); the "
     "adapter fits no bispectrum of its own. The caller supplies a "
@@ -2130,6 +2133,7 @@ void bind_threepcf_physics(
     py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),
     py::arg("variance") = py::dict(),
+    py::arg("omega_m_redshift") = py::none(),
     "Build the same supplied-bispectrum model through the copying "
     "notebook adapter; physics_model_production_with_bispectrum "
     "documents the contract.");

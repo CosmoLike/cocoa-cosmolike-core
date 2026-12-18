@@ -1919,7 +1919,11 @@ py::dict accuracy_projection_3pcf(
   const char* names[] = {"nr", "nu", "nv", "np", "npu_log",
     "npu_linear", "nshape", "nell", "npsi_log", "npsi_linear",
     "npsi", "nmu_log", "nmu_linear"};
-  const int defaults[] = {35, 35, 25, 35, 8, 22, 80, 100, 50, 80, 80, 30, 50};
+  physics_grid_settings_3pcf grid;
+  physics_grid_defaults_3pcf(&grid);
+  const int defaults[] = {grid.nr, grid.nu, grid.nv, grid.np,
+    grid.npu_log, grid.npu_linear, grid.nshape, grid.nell, grid.npsi_log,
+    grid.npsi_linear, grid.npsi, grid.nmu_log, grid.nmu_linear};
   for (int i=0; i<13; i++) {
     const double count = result.contains(names[i]) ?
       py::cast<double>(result[names[i]]) : defaults[i];
