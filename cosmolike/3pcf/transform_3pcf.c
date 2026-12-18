@@ -8,7 +8,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
-#include "aperture_3pcf.h"
+#include "threepcf.h"
 #include "coupling_3pcf.h"
 #include "fftlog_3pcf.h"
 #include "transform_3pcf.h"

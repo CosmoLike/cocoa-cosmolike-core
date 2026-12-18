@@ -1,7 +1,7 @@
 #ifndef COSMOLIKE_COVARIANCE_PHYSICS_3PCF_H
 #define COSMOLIKE_COVARIANCE_PHYSICS_3PCF_H
 
-#include "aperture_3pcf.h"
+#include "threepcf.h"
 
 #include "physics_3pcf.h"
 

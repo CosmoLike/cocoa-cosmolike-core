@@ -19,9 +19,8 @@
 #include <map>
 #include "threepcf_wrapper.hpp"
 #include "physics_wrapper.hpp"
-#include "aperture_3pcf.h"
+#include "threepcf.h"
 #include "covariance_3pcf.h"
-#include "threepcf_core_bridge.h"
 #ifdef _OPENMP
 #include <omp.h>
 #endif

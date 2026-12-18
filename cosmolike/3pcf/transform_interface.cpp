@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <vector>
-#include "aperture_3pcf.h"
+#include "threepcf.h"
 #include "threepcf_interface.hpp"
 #include <climits>
 #include <cmath>

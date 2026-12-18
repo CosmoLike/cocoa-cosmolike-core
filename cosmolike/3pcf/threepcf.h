@@ -1,5 +1,5 @@
-#ifndef COSMOLIKE_THREEPCF_CORE_BRIDGE_H
-#define COSMOLIKE_THREEPCF_CORE_BRIDGE_H
+#ifndef COSMOLIKE_THREEPCF_H
+#define COSMOLIKE_THREEPCF_H
 
 #include <stdint.h>
 #include "physics_3pcf.h"
@@ -395,6 +395,52 @@ void threepcf_core_set_nuisance_ia_ct(
 // structs (baryon scenarios, Pdelta dispatch, FAST-PT origins, point
 // masses, CMB products) does not exist in this module.
 void threepcf_core_initial_setup(void);
+
+void aperture_weights_3pcf(
+  int nd2,                       // number of first-side bins
+  int nd3,                       // number of second-side bins
+  int nphi,                      // number of opening-angle bins
+  int nfilter,                   // number of ordered aperture triplets
+  const double* d2,              // first-side representatives [nd2]
+  const double* d3,              // second-side representatives [nd3]
+  const double* phi,             // angle representatives [nphi]
+  double dlnd,                   // common logarithmic side-bin width
+  double dphi,                   // common angle-bin width, radians
+  const double* filters,         // radii [nfilter, 3], radians
+  double* weights_real,          // real weights [nfilter, 4, ntriangle]
+  double* weights_imag           // imaginary weights, same shape
+);
+
+void aperture_apply_3pcf(
+  int nfilter,                   // number of ordered aperture triplets
+  int ntriangle,                 // nd2*nd3*nphi from weight construction
+  int nsample,                   // number of source-bin combinations
+  const double* wr,              // real weights [nfilter, 4, ntriangle]
+  const double* wi,              // imaginary weights, same shape
+  const double* gamma_real,      // real gamma [nsample, 4, ntriangle]
+  const double* gamma_imag,      // imaginary gamma, same shape
+  double* out                    // real aperture moments [nsample,nfilter]
+);
+
+// Bin-averaged two-point functions xi+ and xi- from the E-mode and
+// B-mode angular spectra the caller evaluates on the quadrature
+// nodes. sign = +1 selects xi+, which uses the Bessel kernel J_0 and
+// the sum C_E + C_B; sign = -1 selects xi-, which uses J_4 and the
+// difference C_E - C_B. The weights on each separation bin sum to
+// one. The additive noise bias is not removed.
+void covariance_xi_from_power_3pcf(
+  int nrow,                    // number of xi rows
+  int nell,                    // Fourier quadrature nodes
+  int ntheta,                  // separation samples per row
+  const double* ell,           // multipoles [nell]
+  const double* dell,          // dell weights [nell]
+  const double* theta,         // radians [nrow,ntheta]
+  const double* theta_weight,  // normalized weights [nrow,ntheta]
+  const double* spectra_e,     // E angular spectra [nrow,nell]
+  const double* spectra_b,     // B angular spectra [nrow,nell]
+  const int* sign,             // +1 or -1 [nrow]
+  double* out                  // bin-averaged xi [nrow]
+);
 
 #ifdef __cplusplus
 }

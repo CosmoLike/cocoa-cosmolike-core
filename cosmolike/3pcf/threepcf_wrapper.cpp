@@ -5,7 +5,7 @@
 #include <limits>
 #include <spdlog/spdlog.h>
 #include "threepcf_wrapper.hpp"
-#include "aperture_3pcf.h"
+#include "threepcf.h"
 #include "covariance_3pcf.h"
 
 namespace cosmolike_interface {
