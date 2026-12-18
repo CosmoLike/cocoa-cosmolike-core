@@ -358,10 +358,6 @@ void init_nonlimber_tolerance(
 // the effective galaxy (gg, gs) tolerances after the boost division
 std::tuple<double, double> get_nonlimber_tolerance();
 
-void init_include_HOD_GX(
-    const int include_HOD_GX
-  );
-
 void init_include_halo_IA(
     const int include_halo_IA
   );
@@ -406,8 +402,6 @@ void init_baryons_contamination(std::string sim, std::string all_sims_file);
 
 // resolves the scenario name against the built-in simulation list
 void init_baryons_contamination(std::string sim);
-
-void init_bias(arma::Col<double> bias_z_evol_model);
 
 void init_binning_fourier(
     const int Ncl,
@@ -471,13 +465,6 @@ void init_gg_cross_pairs(
     arma::Col<int> pairs_flat
   );
 
-void set_nuisance_bias_fastpt(
-	arma::Col<double> B1, 
-	arma::Col<double> B2, 
-	arma::Col<double> B_MAG,
-	arma::Col<double> B3nl,
-	arma::Col<double> BK
-);
   
 
 void set_nuisance_clustering_photoz(
@@ -492,39 +479,6 @@ void set_nuisance_IA(
     arma::Col<double> BTA
   );
 
-
-void set_nuisance_magnification_bias(
-    arma::Col<double> B_MAG
-  );
-
-void set_nuisance_nonlinear_bias(
-    arma::Col<double> B1,
-    arma::Col<double> B2
-  );
-
-void set_nuisance_nonlinear_bias_tidal(
-    arma::Col<double> B2,
-    arma::Col<double> BS2
-  );
-
-void set_nuisance_bias_fastpt_tidal(
-    arma::Col<double> B1,
-    arma::Col<double> B2,
-    arma::Col<double> BS2,
-    arma::Col<double> B_MAG,
-    arma::Col<double> B3nl,
-    arma::Col<double> BK
-  );
-
-// per-bin redshift-space counterterm alpha_2, in h^-2 Mpc^2
-void set_nuisance_bias_alpha2(
-    arma::Col<double> A2
-  );
-
-// per-bin orientation-dependent selection A_sel, dimensionless
-void set_nuisance_bias_selection(
-    arma::Col<double> ASEL
-  );
 
 void set_nuisance_shear_calib(
     arma::Col<double> M
@@ -570,4 +524,5 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 #include "cosmolike/cosmo3D_interface.hpp"
 #include "cosmolike/cosmo2D_interface.hpp"
 #include "cosmolike/pt_cfastpt_interface.hpp"
+#include "cosmolike/bias_interface.hpp"
 #endif
