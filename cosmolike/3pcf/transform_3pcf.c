@@ -712,12 +712,12 @@ void fftlog_forward_3pcf(
       // Load the two column factors ell2^(1/2-nu2).
       const v2d second_bias =
           simde_mm_loadu_pd(work->bias+work->n+second);
-      // Finish and store, walking the nested call inside out: mul
+      // Finish and store: mul
       // multiplies the row-weighted pair by the column factors, and
       // storeu writes lane 0 at target and lane 1 at target+1 inside
       // the padded FFT buffer.
-      simde_mm_storeu_pd(real+target,
-          simde_mm_mul_pd(first_product, second_bias));
+      const v2d weighted = simde_mm_mul_pd(first_product, second_bias);
+      simde_mm_storeu_pd(real+target, weighted);
     }
   }
 
@@ -779,7 +779,12 @@ const double* fftlog_inverse_3pcf(
   // Scalar meaning for each coefficient c = forward[index] and the
   // combined kernel k = (axis 0 kernel at the row frequency)*(axis 1
   // kernel at the column frequency):
-  //   scratch[index] = conj(c*k);
+  //   a = creal(c); b = cimag(c);
+  //   p = creal(k); q = cimag(k);
+  //   scratch.real = (a*p) + (b*(-q));
+  //   scratch.imag = ((b*p) + (a*q))*(-1.0);
+  // The SIMD path makes the two products separately, adds their lanes,
+  // and multiplies the imaginary lane by -1 for the conjugate.
   // Rows carry the signed first-axis frequencies, so axis 0 reads at
   // the row index directly; columns hold the nonnegative second-axis
   // frequencies of the r2c layout. The SIMD lanes hold the real part
@@ -813,11 +818,11 @@ const double* fftlog_inverse_3pcf(
       const v2d second_product = simde_mm_mul_pd(swapped, imag_factor);
       // Add the two halves: product = [Re(c*k), Im(c*k)].
       const v2d product = simde_mm_add_pd(first_product, second_product);
-      // Conjugate, walking the nested call inside out: set_pd places
+      // Conjugate: set_pd places
       // -1 in lane 1 and +1 in lane 0, and mul then flips the sign of
       // the imaginary lane only.
-      const v2d conjugated =
-          simde_mm_mul_pd(product, simde_mm_set_pd(-1.0, 1.0));
+      const v2d conjugation = simde_mm_set_pd(-1.0, 1.0);
+      const v2d conjugated = simde_mm_mul_pd(product, conjugation);
       // Store [Re, Im] of the finished inverse coefficient.
       simde_mm_storeu_pd((double*)(scratch+index), conjugated);
     }
@@ -860,13 +865,15 @@ const double* fftlog_inverse_3pcf(
       // Scale both cells by the shared normalization.
       const v2d normalized = simde_mm_mul_pd(factor, values);
       // Multiply in the first-axis factors theta1^(1/2-nu1); the
-      // nested loadu reads the contiguous pair at cell and cell+1.
-      const v2d first = simde_mm_mul_pd(normalized,
-          simde_mm_loadu_pd(work->selected_first+cell));
+      // loadu reads the contiguous pair at cell and cell+1.
+      const v2d first_factor =
+          simde_mm_loadu_pd(work->selected_first+cell);
+      const v2d first = simde_mm_mul_pd(normalized, first_factor);
       // Multiply in the second-axis factors theta2^(1/2-nu2), loaded
       // the same way.
-      const v2d second = simde_mm_mul_pd(first,
-          simde_mm_loadu_pd(work->selected_second+cell));
+      const v2d second_factor =
+          simde_mm_loadu_pd(work->selected_second+cell);
+      const v2d second = simde_mm_mul_pd(first, second_factor);
       // Store the finished pair into the worker's compact output.
       simde_mm_storeu_pd(output+cell, second);
     }
@@ -883,6 +890,8 @@ const double* fftlog_inverse_3pcf(
   // Full-grid output: normalize every cell of the physical n*n block
   // and restore the theta^(1/2-nu) powers on both axes, reading from
   // the padded inverse grid and writing the compact worker output.
+  // Scalar meaning: output[first,second] =
+  //   normalization*real[source]*output[first]*output[n+second].
   // The lanes hold two adjacent second-axis cells; n is even, so the
   // pairs cover each row exactly with no remainder.
   for (int first=0; first<work->n; first++) {
@@ -893,21 +902,23 @@ const double* fftlog_inverse_3pcf(
     for (int second=0; second<work->n; second+=2) {
       const size_t source =
           (size_t)(first+work->padding)*work->padded+second+work->padding;
-      // Normalize, walking the nested call inside out: loadu reads the
+      // Normalize: loadu reads the
       // two adjacent inverse-FFT values at source and source+1, and
       // mul scales both by the normalization.
-      const v2d normalized =
-          simde_mm_mul_pd(factor, simde_mm_loadu_pd(real+source));
+      const v2d values = simde_mm_loadu_pd(real+source);
+      const v2d normalized = simde_mm_mul_pd(factor, values);
       // Multiply both cells by the shared row factor.
       const v2d first_product = simde_mm_mul_pd(normalized, first_factor);
       // Load the two column factors theta2^(1/2-nu2).
       const v2d second_factor =
           simde_mm_loadu_pd(work->output+work->n+second);
-      // Finish and store, inside out again: mul applies the column
+      // Finish and store: mul applies the column
       // factors, and storeu writes the pair into the compact [n,n]
       // output at (first, second) and (first, second+1).
+      const v2d weighted =
+          simde_mm_mul_pd(first_product, second_factor);
       simde_mm_storeu_pd(output+(size_t)first*work->n+second,
-          simde_mm_mul_pd(first_product, second_factor));
+          weighted);
     }
   }
 
@@ -1265,6 +1276,9 @@ void legendre_coupling_3pcf(
 // lock, and one call owns the plan's scratch until it returns. FFTW
 // plans exist before any OpenMP region, and each worker executes
 // one-thread FFTs.
+
+// A two-double vector carries adjacent second-leg cells independently.
+
 
 struct transform_plan_3pcf {
   int nell; // Fourier grid length per axis, even
@@ -1679,51 +1693,279 @@ void transform_destroy_3pcf(
 }
 
 
-// ---------------------------------------------------------------------------
-// Turn bispectrum multipoles into the four natural components on
-// every triangle of the plan's grid.
-//
-// Stage one computes, for each real-space multipole M, the coupling
-// sum H_M = sum_L (-1)^L G_LM(psi) b_L of the file head, weights it
-// by ell1^2 ell2^2, and runs the radial double-Bessel transforms that
-// produce the component multipoles Gamma_mu^(M)(theta1,theta2). Stage
-// two resums the finite Fourier series in the opening angle and
-// applies the stored projection phase and component convention.
-//
-// Inputs: multipoles holds b_L on [lmax+1,nell,nell] in the
-// convention ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu stated in
-// transform_3pcf.h. The outputs receive the [4,ntheta,ntheta,nphi]
-// real and imaginary parts.
-// Thread safety: one call owns the plan's scratch until it returns;
-// the plan is not reentrant.
-// ---------------------------------------------------------------------------
-void transform_natural_3pcf(
-  transform_plan_3pcf* plan, // non-reentrant owning geometry plan
-  const double* multipoles, // [L,nell,nell], minus-cosine convention
-  double* gamma_real, // [component,theta1,theta2,phi]
-  double* gamma_imag // same shape
+// PHYSICAL DERIVATION & LOGIC FLOW
+// Couple one signed Fourier mode to the Legendre bispectrum at each
+// ordered pair of Fourier legs, then apply both radial plane measures.
+static void transform_mode_input_3pcf(
+  transform_plan_3pcf* plan,
+  const double* multipoles,
+  const int mode,
+  double* input
 )
 {
-  if (!(NULL != plan
-        && NULL != multipoles
-        && NULL != gamma_real
-        && NULL != gamma_imag)) {
-    log_fatal("transform_3pcf: null array");
-    exit(1);
+  const int nell = plan->nell;
+  const size_t nratio = 2*(size_t)nell-1;
+
+  // Scalar meaning for one Fourier cell (first, second):
+  //   sum = 0;
+  //   for (degree = 0; degree <= lmax; degree++) {
+  //     sum += coupling[|M|][degree][second-first+nell-1]
+  //            *multipoles[degree][first][second];
+  //   }
+  //   input[first][second] = sum*ell2[first]*ell2[second];
+  // This is the coupling sum H_M of the file head weighted by the
+  // squared leg radii of the logarithmic plane measure. For M < 0
+  // the coupling comes from the mirrored table entry explained at
+  // the loads below. The two SIMD lanes hold the cells
+  // (first, second) and (first, second+1): adjacent second-leg
+  // nodes whose L sums advance together, lane by lane, with no
+  // horizontal reduction and no reassociation. Coupling and
+  // multipole values load contiguously; no gathers are needed.
+  for (int first=0; first<nell; first++) {
+    int second = 0;
+    // The four-wide loop advances two independent lane pairs per
+    // iteration - ordinary unrolling: while one pair's addition
+    // completes, the processor starts the other pair's, hiding the
+    // add latency. Each cell still visits L in its original order.
+    for (; second + 3<nell; second+=4) {
+      const size_t cell = (size_t)first*nell+second;
+      const size_t ratio = second-first+nell-1;
+      // Two accumulator pairs, all lanes starting at zero: sum0
+      // holds cells (second, second+1), sum1 (second+2, second+3).
+      v2d sum0 = simde_mm_setzero_pd();
+      v2d sum1 = simde_mm_setzero_pd();
+      for (int degree=0; degree<=plan->lmax; degree++) {
+        const size_t offset =
+            ((size_t)abs(mode)*(plan->lmax+1)+degree)*nratio;
+        v2d coupling0;
+        v2d coupling1;
+        if (mode >= 0) {
+          // Load the coupling at the four consecutive ratio indices
+          // of these cells: coupling0 holds (ratio, ratio+1) and
+          // coupling1 holds (ratio+2, ratio+3).
+          coupling0 = simde_mm_loadu_pd(plan->coupling+offset+ratio);
+          coupling1 = simde_mm_loadu_pd(plan->coupling+offset+ratio+2);
+        } else {
+          // G_L,-M(psi) = G_L,M(pi/2-psi), and pi/2-psi sits at the
+          // mirrored ratio index nratio-1-r of the M >= 0 table.
+          // Walking second upward therefore walks the mirrored
+          // entries downward: load each needed pair contiguously
+          // from below its position - coupling0 takes the entries
+          // at (nratio-2-ratio, nratio-1-ratio), coupling1 the two
+          // below them...
+          coupling0 = simde_mm_loadu_pd(
+              plan->coupling+offset+nratio-2-ratio);
+          coupling1 = simde_mm_loadu_pd(
+              plan->coupling+offset+nratio-4-ratio);
+          // ...and the shuffles (immediate 1: element 1 to lane 0,
+          // element 0 to lane 1) reverse each pair, so lane 0
+          // carries the mirrored entry of second and lane 1 that of
+          // second+1, then second+2 and second+3. b_L itself is not
+          // mirrored: only the coupling depends on the sign of M.
+          coupling0 = simde_mm_shuffle_pd(coupling0, coupling0, 1);
+          coupling1 = simde_mm_shuffle_pd(coupling1, coupling1, 1);
+        }
+        // One pointer to b_L at (degree, first, second).
+        const double* values = multipoles+(size_t)degree*nell*nell+cell;
+        // The load reads b_L at
+        // cells (second, second+1); mul multiplies each lane by its
+        // coupling entry; add folds the products into sum0.
+        // Multiplication and addition round separately here - no
+        // fused step - matching the scalar example.
+        const v2d multipole0 = simde_mm_loadu_pd(values);
+        const v2d product0 = simde_mm_mul_pd(coupling0, multipole0);
+        sum0 = simde_mm_add_pd(sum0, product0);
+        // The same walkthrough for the second pair: loadu reads b_L
+        // at (second+2, second+3), mul applies coupling1, and add
+        // folds into sum1.
+        const v2d multipole1 = simde_mm_loadu_pd(values+2);
+        const v2d product1 = simde_mm_mul_pd(coupling1, multipole1);
+        sum1 = simde_mm_add_pd(sum1, product1);
+      }
+      // Broadcast the shared first-leg weight ell1^2 of this row.
+      const v2d first_factor = simde_mm_set1_pd(plan->ell2[first]);
+      // Multiply both lane pairs by it.
+      const v2d first0 = simde_mm_mul_pd(sum0, first_factor);
+      const v2d first1 = simde_mm_mul_pd(sum1, first_factor);
+      // Loadu reads the second-leg weights ell2^2 at
+      // (second, second+1); mul completes sum*ell1^2*ell2^2; storeu
+      // writes the finished pair into the FFT input at cell and
+      // cell+1 (two valid doubles, no aligned address needed).
+      const v2d second_factor0 =
+          simde_mm_loadu_pd(plan->ell2+second);
+      const v2d weighted0 = simde_mm_mul_pd(first0, second_factor0);
+      simde_mm_storeu_pd(input+cell, weighted0);
+      // The same three steps for lanes (second+2, second+3), stored
+      // at cell+2 and cell+3.
+      const v2d second_factor1 =
+          simde_mm_loadu_pd(plan->ell2+second+2);
+      const v2d weighted1 = simde_mm_mul_pd(first1, second_factor1);
+      simde_mm_storeu_pd(input+cell+2, weighted1);
+    }
+    // nell is even, so after the four-wide loop either zero or two
+    // cells remain in this row: this two-wide loop runs at most
+    // once and repeats the same arithmetic on a single lane pair.
+    for (; second<nell; second+=2) {
+      const size_t cell = (size_t)first*nell+second;
+      const size_t ratio = second-first+nell-1;
+      v2d sum = simde_mm_setzero_pd();
+      for (int degree=0; degree<=plan->lmax; degree++) {
+        const size_t offset =
+            ((size_t)abs(mode)*(plan->lmax+1)+degree)*nratio;
+        v2d coupling;
+        if (mode >= 0) {
+          coupling = simde_mm_loadu_pd(plan->coupling+offset+ratio);
+        } else {
+          // The same mirrored read as in the four-wide loop:
+          // G_L,-M(psi) = G_L,M(pi/2-psi) sends ratio r to
+          // nratio-1-r, so the pair loads contiguously from below
+          // its position and the shuffle (element 1 to lane 0,
+          // element 0 to lane 1) restores ascending second order.
+          // b_L is not mirrored.
+          coupling = simde_mm_loadu_pd(
+              plan->coupling+offset+nratio-2-ratio);
+          coupling = simde_mm_shuffle_pd(coupling, coupling, 1);
+        }
+        // Load b_L at cells (second, second+1) for this degree.
+        const v2d values = simde_mm_loadu_pd(
+            multipoles+(size_t)degree*nell*nell+cell);
+        // Mul forms coupling times b_L per lane; add
+        // folds the pair into the running L sums (separate
+        // roundings, fixed order).
+        const v2d product = simde_mm_mul_pd(coupling, values);
+        sum = simde_mm_add_pd(sum, product);
+      }
+      // Set1 broadcasts ell1^2 of this row to both
+      // lanes; mul scales both lane sums by it.
+      const v2d first_factor = simde_mm_set1_pd(plan->ell2[first]);
+      const v2d weighted_first = simde_mm_mul_pd(sum, first_factor);
+      // Loadu reads ell2^2 at (second, second+1); mul
+      // completes the integrand weight.
+      const v2d second_factor =
+          simde_mm_loadu_pd(plan->ell2+second);
+      const v2d weighted_second =
+          simde_mm_mul_pd(weighted_first, second_factor);
+      // Store the finished pair into the FFT input grid.
+      simde_mm_storeu_pd(input+cell, weighted_second);
+    }
+  }
+}
+
+
+// PHYSICAL DERIVATION & LOGIC FLOW
+// Each natural component selects its two Bessel orders. Reflect negative
+// integer orders into a sign and reuse identical order pairs before
+// storing the independently normalized radial modes.
+static void transform_mode_bessel_3pcf(
+  transform_plan_3pcf* plan,
+  const int mode,
+  const int mode_slot,
+  const int worker,
+  const double normalization
+)
+{
+  const size_t radial_pairs = (size_t)plan->ntheta*plan->ntheta;
+
+  // Bessel-order pairs of the four natural components, from the
+  // fastnc paper's multipole formulas (Sugiyama, Gomes & Jarvis,
+  // arXiv:2407.01798), with J the cylindrical Bessel function:
+  //
+  //   Gamma_0^(M): J_(M-3)(ell1*theta1) J_(-M-3)(ell2*theta2)
+  //   Gamma_1^(M): J_(M-1)(ell1*theta1) J_(-M-1)(ell2*theta2),
+  //                paired with H_(-M)(ell1,ell2), legs kept in order
+  //   Gamma_2^(M): J_(M+1)(ell1*theta1) J_(-M-3)(ell2*theta2)
+  //   Gamma_3^(M): J_(M-3)(ell1*theta1) J_(-M+1)(ell2*theta2)
+  //
+  // Conjugating the shear at vertex 2 or 3 flips that vertex's
+  // spin-2 projection phase, which raises the Bessel order of its
+  // leg by four: Gamma_2 raises the first-leg order and Gamma_3 the
+  // second-leg order relative to Gamma_0. Conjugating vertex 1
+  // instead flips the sign of the Fourier index: Gamma_1^(M)
+  // couples to H_(-M)(ell1, ell2) with the legs kept in order.
+  // (Writing that as H_M(ell2, ell1) needs the leg-exchange
+  // symmetry b_L(ell1, ell2) = b_L(ell2, ell1), which ordered
+  // tomographic TATT lacks - the file header; the symmetric
+  // transpose shortcut relies on it, this loop does not.) The loop
+  // transforms H_M for one signed M at a time, so it writes
+  // Gamma_1's orders at -M (the table rows below), and the result
+  // lands in the -M slot (destination below).
+  const int order1[4] = {mode-3, -mode-1, mode+1, mode-3};
+  const int order2[4] = {-mode-3, mode-1, -mode-3, -mode+1};
+  const double* completed[4] = {NULL, NULL, NULL, NULL};
+
+  for (int component=0; component<4; component++) {
+    const int first_order = order1[component];
+    const int second_order = order2[component];
+    // fftlog_inverse_3pcf accepts nonnegative orders only, so the
+    // reflection identity of cylindrical Bessel functions,
+    // J_(-k)(x) = (-1)^k J_k(x), moves each sign into a prefactor:
+    // -1 exactly when the order is negative and odd.
+    const double sign1 = first_order < 0 && abs(first_order)%2
+        ? -1.0 : 1.0;
+    const double sign2 = second_order < 0 && abs(second_order)%2
+        ? -1.0 : 1.0;
+    // Component 1's transform of H_M belongs to Gamma_1 at -M (see
+    // the order table above); every other component stores at M.
+    int destination = mode_slot;
+    if (plan->ordered_legs && 1 == component) {
+      destination = plan->mmax-mode;
+    }
+    double* target =
+        plan->modes+((size_t)destination*4+component)*radial_pairs;
+
+    int reused_component = -1;
+    for (int previous=0; previous<component; previous++) {
+      if (order1[previous] == first_order
+          && order2[previous] == second_order) {
+        reused_component = previous;
+      }
+    }
+
+    // At M = +1 and M = -1 two component pairs carry the same
+    // Bessel orders up to even-order sign flips, so their
+    // transforms coincide; copying the finished values spares a
+    // second inverse FFT. This is an identity of the kernels alone
+    // and does not exchange physical legs.
+    if (1 == abs(mode)) {
+      for (int previous=0; previous<component; previous++) {
+        if (abs(order1[previous]) == abs(first_order)
+            && abs(order2[previous]) == abs(second_order)) {
+          reused_component = previous;
+        }
+      }
+    }
+    if (reused_component >= 0) {
+      for (size_t cell=0; cell<radial_pairs; cell++) {
+        target[cell] = completed[reused_component][cell];
+      }
+    } else {
+      const double* transformed = fftlog_inverse_3pcf(
+          plan->fft, worker, abs(first_order), abs(second_order));
+      // Apply the (2*pi)^-4 and the reflection signs while copying
+      // the worker's transient output into this mode's block.
+      for (size_t cell=0; cell<radial_pairs; cell++) {
+        target[cell] = normalization*sign1*sign2*transformed[cell];
+      }
+    }
+
+    completed[component] = target;
   }
 
-  const int nell = plan->nell;
-  const int ntheta = plan->ntheta;
-  const int nphi = plan->nphi;
-  const size_t nratio = 2*(size_t)nell-1;
-  const size_t radial_pairs = (size_t)ntheta*ntheta;
-  const size_t triangles = radial_pairs*nphi;
+}
 
-  // Each Fourier leg contributes a plane measure d^2(ell)/(2*pi)^2,
-  // giving (2*pi)^-4 in total. The fastnc paper books three of those
-  // powers on each multipole and the fourth on the resummation
-  // prefactor 1/(2*pi); this code multiplies the whole product into
-  // the stored modes, so the resummation loop below is a plain sum.
+
+// PHYSICAL DERIVATION & LOGIC FLOW
+// For each signed opening-angle mode, couple Legendre multipoles at
+// fixed Fourier legs, weight both plane measures, and transform the
+// four Bessel-order pairs into disjoint mode blocks.
+static void transform_modes_3pcf(
+  transform_plan_3pcf* plan,
+  const double* multipoles
+)
+{
+  // Each Fourier leg contributes d^2(ell)/(2*pi)^2. The stored
+  // modes carry their combined (2*pi)^-4 factor, so the angle sum
+  // below has no additional normalization.
   const double normalization = 1.0/pow(2.0*M_PI, 4);
   const int nmodes = plan->ordered_legs ? 2*plan->mmax+1 : plan->mmax+1;
 
@@ -1762,242 +2004,45 @@ void transform_natural_3pcf(
         mode = job == nmodes - 2 ? -1 : 1;
       }
     } else if (plan->mmax > 0) {
-      mode = job == nmodes - 1 ? 1 : (0 == job ? 0 : job + 1);
+      if (job == nmodes - 1) {
+        mode = 1;
+      } else if (0 == job) {
+        mode = 0;
+      } else {
+        mode = job + 1;
+      }
     }
 
     // The storage slot always follows physical M, whatever the job
     // order: slot mode+mmax with ordered legs, slot mode without.
-    const int task = plan->ordered_legs ? mode + plan->mmax : mode;
+    const int mode_slot = plan->ordered_legs ? mode + plan->mmax : mode;
 
     int worker = 0;
     #ifdef _OPENMP
     worker = omp_get_thread_num();
     #endif
     double* input = fftlog_input_3pcf(plan->fft, worker);
-
-    // Scalar meaning for one Fourier cell (first, second):
-    //   sum = 0;
-    //   for (degree = 0; degree <= lmax; degree++) {
-    //     sum += coupling[|M|][degree][second-first+nell-1]
-    //            *multipoles[degree][first][second];
-    //   }
-    //   input[first][second] = sum*ell2[first]*ell2[second];
-    // This is the coupling sum H_M of the file head weighted by the
-    // squared leg radii of the logarithmic plane measure. For M < 0
-    // the coupling comes from the mirrored table entry explained at
-    // the loads below. The two SIMD lanes hold the cells
-    // (first, second) and (first, second+1): adjacent second-leg
-    // nodes whose L sums advance together, lane by lane, with no
-    // horizontal reduction and no reassociation. Coupling and
-    // multipole values load contiguously; no gathers are needed.
-    for (int first=0; first<nell; first++) {
-      int second = 0;
-      // The four-wide loop advances two independent lane pairs per
-      // iteration - ordinary unrolling: while one pair's addition
-      // completes, the processor starts the other pair's, hiding the
-      // add latency. Each cell still visits L in its original order.
-      for (; second + 3<nell; second+=4) {
-        const size_t cell = (size_t)first*nell+second;
-        const size_t ratio = second-first+nell-1;
-        // Two accumulator pairs, all lanes starting at zero: sum0
-        // holds cells (second, second+1), sum1 (second+2, second+3).
-        simde__m128d sum0 = simde_mm_setzero_pd();
-        simde__m128d sum1 = simde_mm_setzero_pd();
-        for (int degree=0; degree<=plan->lmax; degree++) {
-          const size_t offset =
-              ((size_t)abs(mode)*(plan->lmax+1)+degree)*nratio;
-          simde__m128d coupling0;
-          simde__m128d coupling1;
-          if (mode >= 0) {
-            // Load the coupling at the four consecutive ratio indices
-            // of these cells: coupling0 holds (ratio, ratio+1) and
-            // coupling1 holds (ratio+2, ratio+3).
-            coupling0 = simde_mm_loadu_pd(plan->coupling+offset+ratio);
-            coupling1 = simde_mm_loadu_pd(plan->coupling+offset+ratio+2);
-          } else {
-            // G_L,-M(psi) = G_L,M(pi/2-psi), and pi/2-psi sits at the
-            // mirrored ratio index nratio-1-r of the M >= 0 table.
-            // Walking second upward therefore walks the mirrored
-            // entries downward: load each needed pair contiguously
-            // from below its position - coupling0 takes the entries
-            // at (nratio-2-ratio, nratio-1-ratio), coupling1 the two
-            // below them...
-            coupling0 = simde_mm_loadu_pd(
-                plan->coupling+offset+nratio-2-ratio);
-            coupling1 = simde_mm_loadu_pd(
-                plan->coupling+offset+nratio-4-ratio);
-            // ...and the shuffles (immediate 1: element 1 to lane 0,
-            // element 0 to lane 1) reverse each pair, so lane 0
-            // carries the mirrored entry of second and lane 1 that of
-            // second+1, then second+2 and second+3. b_L itself is not
-            // mirrored: only the coupling depends on the sign of M.
-            coupling0 = simde_mm_shuffle_pd(coupling0, coupling0, 1);
-            coupling1 = simde_mm_shuffle_pd(coupling1, coupling1, 1);
-          }
-          // One pointer to b_L at (degree, first, second).
-          const double* values = multipoles+(size_t)degree*nell*nell+cell;
-          // Walking the nested calls inside out: loadu reads b_L at
-          // cells (second, second+1); mul multiplies each lane by its
-          // coupling entry; add folds the products into sum0.
-          // Multiplication and addition round separately here - no
-          // fused step - matching the scalar example.
-          sum0 = simde_mm_add_pd(sum0,
-              simde_mm_mul_pd(coupling0, simde_mm_loadu_pd(values)));
-          // The same walkthrough for the second pair: loadu reads b_L
-          // at (second+2, second+3), mul applies coupling1, and add
-          // folds into sum1.
-          sum1 = simde_mm_add_pd(sum1,
-              simde_mm_mul_pd(coupling1, simde_mm_loadu_pd(values+2)));
-        }
-        // Broadcast the shared first-leg weight ell1^2 of this row.
-        const simde__m128d first_factor = simde_mm_set1_pd(plan->ell2[first]);
-        // Multiply both lane pairs by it.
-        const simde__m128d first0 = simde_mm_mul_pd(sum0, first_factor);
-        const simde__m128d first1 = simde_mm_mul_pd(sum1, first_factor);
-        // Inside out: loadu reads the second-leg weights ell2^2 at
-        // (second, second+1); mul completes sum*ell1^2*ell2^2; storeu
-        // writes the finished pair into the FFT input at cell and
-        // cell+1 (two valid doubles, no aligned address needed).
-        simde_mm_storeu_pd(input+cell, simde_mm_mul_pd(first0,
-            simde_mm_loadu_pd(plan->ell2+second)));
-        // The same three steps for lanes (second+2, second+3), stored
-        // at cell+2 and cell+3.
-        simde_mm_storeu_pd(input+cell+2, simde_mm_mul_pd(first1,
-            simde_mm_loadu_pd(plan->ell2+second+2)));
-      }
-      // nell is even, so after the four-wide loop either zero or two
-      // cells remain in this row: this two-wide loop runs at most
-      // once and repeats the same arithmetic on a single lane pair.
-      for (; second<nell; second+=2) {
-        const size_t cell = (size_t)first*nell+second;
-        const size_t ratio = second-first+nell-1;
-        simde__m128d sum = simde_mm_setzero_pd();
-        for (int degree=0; degree<=plan->lmax; degree++) {
-          const size_t offset =
-              ((size_t)abs(mode)*(plan->lmax+1)+degree)*nratio;
-          simde__m128d coupling;
-          if (mode >= 0) {
-            coupling = simde_mm_loadu_pd(plan->coupling+offset+ratio);
-          } else {
-            // The same mirrored read as in the four-wide loop:
-            // G_L,-M(psi) = G_L,M(pi/2-psi) sends ratio r to
-            // nratio-1-r, so the pair loads contiguously from below
-            // its position and the shuffle (element 1 to lane 0,
-            // element 0 to lane 1) restores ascending second order.
-            // b_L is not mirrored.
-            coupling = simde_mm_loadu_pd(
-                plan->coupling+offset+nratio-2-ratio);
-            coupling = simde_mm_shuffle_pd(coupling, coupling, 1);
-          }
-          // Load b_L at cells (second, second+1) for this degree.
-          const simde__m128d values = simde_mm_loadu_pd(
-              multipoles+(size_t)degree*nell*nell+cell);
-          // Inside out: mul forms coupling times b_L per lane; add
-          // folds the pair into the running L sums (separate
-          // roundings, fixed order).
-          sum = simde_mm_add_pd(sum,
-              simde_mm_mul_pd(coupling, values));
-        }
-        // Inside out: set1 broadcasts ell1^2 of this row to both
-        // lanes; mul scales both lane sums by it.
-        const simde__m128d weighted_first =
-            simde_mm_mul_pd(sum, simde_mm_set1_pd(plan->ell2[first]));
-        // Inside out: loadu reads ell2^2 at (second, second+1); mul
-        // completes the integrand weight.
-        const simde__m128d weighted_second = simde_mm_mul_pd(
-            weighted_first, simde_mm_loadu_pd(plan->ell2+second));
-        // Store the finished pair into the FFT input grid.
-        simde_mm_storeu_pd(input+cell, weighted_second);
-      }
-    }
-
+    transform_mode_input_3pcf(plan, multipoles, mode, input);
     fftlog_forward_3pcf(plan->fft, worker);
-
-    // Bessel-order pairs of the four natural components, from the
-    // fastnc paper's multipole formulas (Sugiyama, Gomes & Jarvis,
-    // arXiv:2407.01798), with J the cylindrical Bessel function:
-    //
-    //   Gamma_0^(M): J_(M-3)(ell1*theta1) J_(-M-3)(ell2*theta2)
-    //   Gamma_1^(M): J_(M-1)(ell1*theta1) J_(-M-1)(ell2*theta2),
-    //                paired with H_(-M)(ell1,ell2), legs kept in order
-    //   Gamma_2^(M): J_(M+1)(ell1*theta1) J_(-M-3)(ell2*theta2)
-    //   Gamma_3^(M): J_(M-3)(ell1*theta1) J_(-M+1)(ell2*theta2)
-    //
-    // Conjugating the shear at vertex 2 or 3 flips that vertex's
-    // spin-2 projection phase, which raises the Bessel order of its
-    // leg by four: Gamma_2 raises the first-leg order and Gamma_3 the
-    // second-leg order relative to Gamma_0. Conjugating vertex 1
-    // instead flips the sign of the Fourier index: Gamma_1^(M)
-    // couples to H_(-M)(ell1, ell2) with the legs kept in order.
-    // (Writing that as H_M(ell2, ell1) needs the leg-exchange
-    // symmetry b_L(ell1, ell2) = b_L(ell2, ell1), which ordered
-    // tomographic TATT lacks - the file header; the symmetric
-    // transpose shortcut relies on it, this loop does not.) The loop
-    // transforms H_M for one signed M at a time, so it writes
-    // Gamma_1's orders at -M (the table rows below), and the result
-    // lands in the -M slot (destination below).
-    const int order1[4] = {mode-3, -mode-1, mode+1, mode-3};
-    const int order2[4] = {-mode-3, mode-1, -mode-3, -mode+1};
-    const double* completed[4] = {NULL, NULL, NULL, NULL};
-
-    for (int component=0; component<4; component++) {
-      const int first_order = order1[component];
-      const int second_order = order2[component];
-      // fftlog_inverse_3pcf accepts nonnegative orders only, so the
-      // reflection identity of cylindrical Bessel functions,
-      // J_(-k)(x) = (-1)^k J_k(x), moves each sign into a prefactor:
-      // -1 exactly when the order is negative and odd.
-      const double sign1 = first_order < 0 && abs(first_order)%2
-          ? -1.0 : 1.0;
-      const double sign2 = second_order < 0 && abs(second_order)%2
-          ? -1.0 : 1.0;
-      // Component 1's transform of H_M belongs to Gamma_1 at -M (see
-      // the order table above); every other component stores at M.
-      int destination = task;
-      if (plan->ordered_legs && 1 == component) {
-        destination = plan->mmax-mode;
-      }
-      double* target =
-          plan->modes+((size_t)destination*4+component)*radial_pairs;
-
-      int reuse = -1;
-      for (int previous=0; previous<component; previous++) {
-        if (order1[previous] == first_order
-            && order2[previous] == second_order) {
-          reuse = previous;
-        }
-      }
-
-      // At M = +1 and M = -1 two component pairs carry the same
-      // Bessel orders up to even-order sign flips, so their
-      // transforms coincide; copying the finished values spares a
-      // second inverse FFT. This is an identity of the kernels alone
-      // and does not exchange physical legs.
-      if (1 == abs(mode)) {
-        for (int previous=0; previous<component; previous++) {
-          if (abs(order1[previous]) == abs(first_order)
-              && abs(order2[previous]) == abs(second_order)) {
-            reuse = previous;
-          }
-        }
-      }
-      if (reuse >= 0) {
-        for (size_t cell=0; cell<radial_pairs; cell++) {
-          target[cell] = completed[reuse][cell];
-        }
-      } else {
-        const double* transformed = fftlog_inverse_3pcf(
-            plan->fft, worker, abs(first_order), abs(second_order));
-        // Apply the (2*pi)^-4 and the reflection signs while copying
-        // the worker's transient output into this mode's block.
-        for (size_t cell=0; cell<radial_pairs; cell++) {
-          target[cell] = normalization*sign1*sign2*transformed[cell];
-        }
-      }
-
-      completed[component] = target;
-    }
+    transform_mode_bessel_3pcf(
+        plan, mode, mode_slot, worker, normalization);
   }
+}
+
+
+// PHYSICAL DERIVATION & LOGIC FLOW
+// Restore the opening angle from the signed modes, then rotate each
+// triangle's four components into the requested shear convention.
+static void transform_angles_3pcf(
+  transform_plan_3pcf* plan,
+  double* gamma_real,
+  double* gamma_imag
+)
+{
+  const int ntheta = plan->ntheta;
+  const int nphi = plan->nphi;
+  const size_t radial_pairs = (size_t)ntheta*ntheta;
+  const size_t triangles = radial_pairs*nphi;
 
   // Opening-angle resummation and projection, one triangle per
   // iteration. A triangle is one (theta1-bin, theta2-bin, phi-bin)
@@ -2024,8 +2069,8 @@ void transform_natural_3pcf(
       // imaginary part value*sin(M*phi); the table holds the angles
       // of |M|, so the sign flips the sine term only.
       for (int mode=-plan->mmax; mode<=plan->mmax; mode++) {
-        const size_t task = mode+plan->mmax;
-        const double* values = plan->modes+task*4*radial_pairs;
+        const size_t mode_slot = mode+plan->mmax;
+        const double* values = plan->modes+mode_slot*4*radial_pairs;
         const size_t offset = ((size_t)abs(mode)*nphi+angle)*2;
         const double sign = mode < 0 ? -1.0 : 1.0;
         for (int component=0; component<4; component++) {
@@ -2113,6 +2158,44 @@ void transform_natural_3pcf(
           *(real[component]*sine+imag[component]*cosine);
     }
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Turn bispectrum multipoles into the four natural components on
+// every triangle of the plan's grid.
+//
+// Stage one computes, for each real-space multipole M, the coupling
+// sum H_M = sum_L (-1)^L G_LM(psi) b_L of the file head, weights it
+// by ell1^2 ell2^2, and runs the radial double-Bessel transforms that
+// produce the component multipoles Gamma_mu^(M)(theta1,theta2). Stage
+// two resums the finite Fourier series in the opening angle and
+// applies the stored projection phase and component convention.
+//
+// Inputs: multipoles holds b_L on [lmax+1,nell,nell] in the
+// convention ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu stated in
+// transform_3pcf.h. The outputs receive the [4,ntheta,ntheta,nphi]
+// real and imaginary parts.
+// Thread safety: one call owns the plan's scratch until it returns;
+// the plan is not reentrant.
+// ---------------------------------------------------------------------------
+void transform_natural_3pcf(
+  transform_plan_3pcf* plan, // non-reentrant owning geometry plan
+  const double* multipoles, // [L,nell,nell], minus-cosine convention
+  double* gamma_real, // [component,theta1,theta2,phi]
+  double* gamma_imag // same shape
+)
+{
+  if (!(NULL != plan
+        && NULL != multipoles
+        && NULL != gamma_real
+        && NULL != gamma_imag)) {
+    log_fatal("transform_3pcf: null array");
+    exit(1);
+  }
+
+  transform_modes_3pcf(plan, multipoles);
+  transform_angles_3pcf(plan, gamma_real, gamma_imag);
 }
 
 
