@@ -35,6 +35,7 @@
 #include "cosmolike/bias.h"
 #include "cosmolike/baryons.h"
 #include "cosmolike/cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber_svd.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/IA.h"

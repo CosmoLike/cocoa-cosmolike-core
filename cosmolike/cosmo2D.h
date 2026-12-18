@@ -101,7 +101,6 @@ void set_include_halo_IA(const int flag);
 // keeps the FKEM path bit-identical; nrank = SVD ranks kept per
 // lens bin (1..16); lmax = the low-rank path's own non-Limber cap
 // (32..Ntable.LMAX), independent of limits.LMAX_NOLIMBER
-void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax);
 
 
 
@@ -140,8 +139,6 @@ void unset_gg_kwindow(void);
 // place, its finite-k projection minus the Limber-step projection the
 // low-rank splice gave the IR spectra (no-op unless the low-rank
 // engine runs with one-loop galaxies)
-void C_gg_kwindow_white_noise_ells(const double* ells, const int nell,
-    double** out, double** outx);
 
 // ----------------------------------------------------------------------------
 // Non-Interpolated Version (Will compute the Integral at every call)
@@ -368,10 +365,6 @@ void C_cl_tomo(
 // one-loop P_g through a per-bin SVD factorization of sqrt(P_g), one
 // FFTLog row per kept rank, with no Limber hand-off below the path's
 // own cap lowrank_DD_GG_lmax; RSD and magnification keep FKEM.
-void C_cl_tomo_lowrank(
-    double* const* const Cl, // output [clustering_nbin][>= lowrank lmax]
-    double tol               // Limber-convergence tolerance (w_gg: 0.002)
-  );
 
 // Fourier-space data vectors: Limber C_gg at arbitrary multipoles plus the
 // non-Limber correction of C_cl_tomo, interpolated between integers. With
