@@ -1,3 +1,5 @@
+#include <climits>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <numeric>
@@ -142,204 +144,94 @@ class RandomNumber
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// Class IP (InterfaceProducts)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+// Blocks stay in file order even when the likelihood disables a probe.
+// A forced zero is a local index with identically zero variance, not a
+// scale cut. The divisor applies only to pairs within this one block.
+enum class Space { real, fourier };
 
-// ---------------------------------------------------------------------------
-// The measurement side of the likelihood: one singleton holding the
-// mask, the measured data vector and the covariance, in two parallel
-// layouts.
-//
-//   full layout - length like.Ndata, the layout of the files and of
-//                 the theory vector; masked entries are kept as zeros
-//                 so probe/bin bookkeeping stays trivial.
-//   sqzd layout - "squeezed": only the mask == 1 entries, compacted in
-//                 order; length ndata_sqzd_ = number of 1s in the
-//                 mask. The layout chi2 and the baryon PCA work in.
-//
-// Member inventory (filled by set_mask -> set_data -> set_inv_cov,
-// in that order):
-//   mask_                = 0/1 keep flag per full-layout entry
-//   ndata_, ndata_sqzd_  = full and squeezed lengths
-//   ndata_blocks_        = the probe blocks' share of ndata_ when the
-//                          mask was set (a project may append more)
-//   probe_               = like.probe[] when the mask was set (the mask
-//                          zeroes the blocks of the probes then off)
-//   index_sqzd_          = full index -> sqzd index; -1 when masked
-//   data_masked_         = data vector, full length, zeroed off-mask
-//   cov_masked_, inv_cov_masked_
-//                        = covariance and inverse, full layout, with
-//                          masked rows/columns zeroed (the covariance
-//                          keeps its diagonal so it stays invertible;
-//                          the inverse zeroes the diagonal too)
-//   data_masked_sqzd_, cov_masked_sqzd_, inv_cov_masked_sqzd_
-//                        = the same content compacted to sqzd layout
-//
-// Moving between the layouts:
-//   full -> sqzd : sqzd_theory_data_vector (drops masked entries)
-//   sqzd -> full : expand_theory_data_vector_from_sqzd (zeros them)
-//   full entry i sits at sqzd index index_sqzd_(i) when mask_(i) = 1
-// ---------------------------------------------------------------------------
-class IP
-{ // InterfaceProducts: Singleton Class that holds data vector, covariance...
-private:
-  static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call"sv;
-  static constexpr std::string_view errornv = "{}: idx i={} not supported (min={},max={})"sv;
+struct DataVectorBlock {
+  std::string name;
+  int size;
+  int offset;
+  bool enabled;
+  std::vector<int> forced_zero_indices;
+  double cov_divisor;
+  bool operator==(const DataVectorBlock&) const = default;
+};
+
+class DataVectorLayout {
   public:
-    static IP& get_instance() {
-      static IP instance;
-      return instance;
-    }
-    // forget mask, data, covariance and binning record (initial_setup)
+    DataVectorLayout(Space space, std::string init_name);
+    void append(
+        std::string name,
+        int64_t size,
+        bool enabled,
+        std::vector<int> forced_zero_indices = {},
+        double cov_divisor = 1.0
+      );
+    const DataVectorBlock& block(std::string_view name) const;
+    std::vector<int> sizes() const;
+    std::vector<int> starts() const;
+    int size() const;
+    bool operator==(const DataVectorLayout&) const = default;
+    Space space;
+    std::string init_name;
+    std::vector<DataVectorBlock> blocks;
+};
+
+// A single survey measurement. The files use the full layout. The
+// likelihood uses the retained rows in the same order. Keep only that
+// inverse and expand it on demand for the Python diagnostic getter.
+class IP {
+  public:
+    static IP& get_instance();
     void reset();
-
-    // stop unless the theta (space 0) or ell (space 1) bins still match
-    // the ones set_mask recorded
-    void check_binning(int space) const;
-
-    bool is_mask_set() const {
-      return this->is_mask_set_;
-    }
-    bool is_data_set() const {
-      return this->is_data_set_;
-    }
-    bool is_inv_cov_set() const {
-      return this->is_inv_cov_set_;
-    }
-
-    void set_data(std::string datavector_filename);
-
-    template <int N, int M>
-    void set_mask(std::string mask_filename, arma::Col<int>::fixed<M> ord);
-
-    void set_inv_cov(std::string covariance_filename);
-
-    int get_mask(const int ci) const {
-      static constexpr std::string_view fn = "IP::get_mask"sv;
-      if (ci >= like.Ndata || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, like.Ndata); exit(1);
-      }
-      return this->mask_(ci);
-    }
-
-    double get_dv_masked(const int ci) const {
-      static constexpr std::string_view fn = "IP::get_dv_masked"sv;
-      if (ci >= like.Ndata || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv,fn,ci,0,like.Ndata); exit(1);
-      }
-      return this->data_masked_(ci);
-    }
-
-    double get_inv_cov_masked(const int ci, const int cj) const {
-      static constexpr std::string_view fn = "IP::get_inv_cov_masked"sv;
-      if (ci >= like.Ndata || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv,fn,ci,0,like.Ndata);
-        exit(1);
-      }
-      if (cj >= like.Ndata || cj < 0) [[unlikely]] {
-        spdlog::critical(errornv,fn,cj,0,like.Ndata); exit(1);
-      }
-      return this->inv_cov_masked_(ci,cj);
-    }
-
-    int get_index_sqzd(const int ci) const {
-      static constexpr std::string_view fn = "IP::get_index_sqzd"sv;
-      if (ci >= like.Ndata || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, like.Ndata); exit(1);
-      }
-      return this->index_sqzd_(ci);
-    }
-
-    double get_dv_masked_sqzd(const int ci) const {
-      static constexpr std::string_view fn = "IP::get_dv_masked_sqzd"sv;
-      if (ci >= this->ndata_sqzd_ || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, this->ndata_sqzd_); exit(1);
-      }
-      return this->data_masked_sqzd_(ci);
-    }
-
-    double get_inv_cov_masked_sqzd(const int ci, const int cj) const {
-      static constexpr std::string_view fn = "IP::get_inv_cov_masked_sqzd"sv;
-      if (ci >= this->ndata_sqzd_ || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, this->ndata_sqzd_); exit(1);
-      }
-      if (cj >= this->ndata_sqzd_ || cj < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, cj, 0, this->ndata_sqzd_); exit(1);
-      }
-      return this->inv_cov_masked_sqzd_(ci,cj);
-    }
-
-    arma::Col<double> expand_theory_data_vector_from_sqzd(arma::Col<double>) const;
-
-    arma::Col<double> sqzd_theory_data_vector(arma::Col<double>) const;
-
-    double get_chi2(arma::Col<double> datavector) const;
-
-    int get_ndata() const {
-      return this->ndata_;
-    }
-    int get_ndata_blocks() const {
-      return this->ndata_blocks_;
-    }
-    int get_probe(const int i) const {
-      return this->probe_[i];
-    }
-    arma::Col<int> get_mask() const {
-      return this->mask_;
-    }
-    arma::Col<double> get_dv_masked() const {
-      return this->data_masked_;
-    }
-    arma::Mat<double> get_cov_masked() const{
-      return this->cov_masked_;
-    }
-    arma::Mat<double> get_inv_cov_masked() const {
-      return this->inv_cov_masked_;
-    }
-    int get_ndata_sqzd() const {
-      return this->ndata_sqzd_;
-    }
-    arma::Col<double> get_dv_masked_sqzd() const {
-      return this->data_masked_sqzd_;
-    }
-    arma::Mat<double> get_cov_masked_sqzd() const {
-      return this->cov_masked_sqzd_;
-    }
-    arma::Mat<double> get_inv_cov_masked_sqzd() const {
-      return this->inv_cov_masked_sqzd_;
-    }
+    void set(
+        const DataVectorLayout& layout,
+        const std::string& mask_file,
+        const std::string& data_file,
+        const std::string& cov_file
+      );
+    void check_layout(const DataVectorLayout& current) const;
+    const DataVectorLayout& layout() const;
+    arma::Col<double> prediction(const DataVectorLayout& current) const;
+    double get_chi2(
+        const arma::Col<double>& datavector,
+        const DataVectorLayout& current
+      ) const;
+    arma::Col<double> expand_theory_data_vector_from_sqzd(
+        const arma::Col<double>& input
+      ) const;
+    arma::Col<double> sqzd_theory_data_vector(
+        const arma::Col<double>& input
+      ) const;
+    int get_mask(int index) const;
+    arma::Col<int> get_mask() const;
+    arma::Col<double> get_dv_masked() const;
+    arma::Mat<double> get_cov_masked() const;
+    arma::Mat<double> get_inv_cov_masked() const;
+    arma::Mat<double> get_cov_masked_sqzd() const;
+    int get_ndata() const;
+    int get_ndata_sqzd() const;
   private:
-    bool is_mask_set_ = false;
-    bool is_data_set_ = false;
-    bool is_inv_cov_set_ = false;
-    int ndata_ = 0;
-    int ndata_sqzd_ = 0;
-    int ndata_blocks_ = 0;
-    int probe_[NPROBES] = {0};
-    // Binning record written by set_mask and read by check_binning.
-    int space_ = -1; // 0 real, 1 Fourier, -1 no mask loaded
-    int ntheta_ = 0; // real space: number of theta bins (Ntable.Ntheta)
-    std::array<double, 2> theta_range_ = {}; // real space: Ntable.vt, rad
-    std::vector<double> band_centers_; // Fourier: like.ell[0 .. Ncl-1]
-    std::string mask_filename_;
-    std::string cov_filename_;
-    std::string data_filename_;
+    IP() = default;
+    IP(const IP&) = delete;
+    IP& operator=(const IP&) = delete;
+    void set_mask(const std::string& filename);
+    void set_data(const std::string& filename);
+    void set_inv_cov(const std::string& filename);
+    DataVectorLayout layout_{Space::real, ""};
+    int ntheta_ = 0;
+    std::array<double, 2> theta_range_ = {};
+    std::vector<double> band_centers_;
     arma::Col<int> mask_;
+    arma::uvec kept_;                  // retained index -> full file index
     arma::Col<double> data_masked_;
     arma::Mat<double> cov_masked_;
-    arma::Col<int> index_sqzd_;
-    arma::Mat<double> inv_cov_masked_;
-    arma::Col<double> data_masked_sqzd_;
-    arma::Mat<double> cov_masked_sqzd_; 
     arma::Mat<double> inv_cov_masked_sqzd_;
-    IP() = default;
-    IP(IP const&) = delete;
 };
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+
+
 // Class IPCMB (Interface to the Cosmolike C global struct CMBparams cmb)
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -1055,943 +947,34 @@ arma::Col<double> compute_binning_real_space();
 
 arma::Col<double> compute_add_baryons_pcs(arma::Col<double> Q, arma::Col<double> dv);
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Length of each probe block of the Mx2pt data vector.
-//
-// Template letters, shared by every Mx2pt template below:
-//   N = data-vector space: 0 = real (theta bins), 1 = fourier (ells)
-//   M = number of two-point probes: 3 = 3x2pt, 6 = 6x2pt
-//
-// Block sizes (Nlen = Ntable.Ntheta real / like.Ncl fourier):
-//   sizes(0) = 2*Ntheta*shear_Npowerspectra  real ss: xi+ and xi-
-//            = Ncl*shear_Npowerspectra       fourier ss: EE only
-//   sizes(1) = Nlen*ggl_Npowerspectra        gs (lens, source) pairs
-//   sizes(2) = Nlen*clustering_Npowerspectra gg auto pairs
-//   sizes(3) = Nlen*clustering_nbin          gk: one row per lens bin
-//   sizes(4) = Nlen*shear_nbin               ks: one row per source bin
-//   sizes(5) = nbins_kk_bandpower, or Ncl in the plain-C_kk mode
-//              (IPCMB::is_kk_bandpower() picks the branch)
-//
-// The factor 2 in real ss is the xi+/xi- stacking. Sizes are counted
-// whether or not a probe is enabled: disabled blocks keep their slots
-// and are zeroed by IP::set_mask, so the data/mask/cov file layout
-// never depends on the probe selection.
-// ---------------------------------------------------------------------------
-template <int N, int M>
-arma::Col<int>::fixed<M> compute_data_vector_Mx2pt_N_sizes() 
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_data_vector_Mx2pt_N_sizes"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}: {}", fname, errbegins);
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(3 == M || 6 == M, "M must be 3 (3x2pt) or 6 (6x2pt)");
-  arma::Col<int>::fixed<2> Nlen = {Ntable.Ntheta, like.Ncl};
-  arma::Col<int>::fixed<M> sizes;
-  if constexpr (N == 0) {
-    sizes(0) = 2*Ntable.Ntheta*tomo.shear_Npowerspectra;
-  } 
-  else {
-    sizes(0) = like.Ncl*tomo.shear_Npowerspectra;
-  } 
-  sizes(1) = Nlen[N]*tomo.ggl_Npowerspectra;
-  sizes(2) = Nlen[N]*tomo.clustering_Npowerspectra;
-  if constexpr (6 == M) {
-    IPCMB& cmb = IPCMB::get_instance();
-    sizes(3) = Nlen[N]*redshift.clustering_nbin;
-    sizes(4) = Nlen[N]*redshift.shear_nbin;
-    sizes(5) = cmb.is_kk_bandpower() == 1 ? cmb.get_nbins_kk_bandpower() : like.Ncl;
-  }
-  debug("{}: {}", fname, errends);
-  return sizes;
-}
+// Physical blocks are assembled in file order. The mask is read only
+// after the current survey layout has been checked against the loaded one.
+void append_3x2pt_blocks(DataVectorLayout& layout, Space space);
+DataVectorLayout layout_3x2pt(Space space);
+void fill_3x2pt_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout,
+    Space space
+  );
+void calibrate_3x2pt_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout,
+    bool point_mass = true
+  );
+arma::Col<double> compute_3x2pt(Space space);
+arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+void append_cmb_blocks(DataVectorLayout& layout, Space space);
+void fill_cmb_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout,
+    Space space
+  );
+void calibrate_cmb_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout
+  );
 
-// ---------------------------------------------------------------------------
-// One-call setup of the measurement side: computes the block sizes,
-// sets like.Ndata to their sum, then fills the IP singleton from the
-// three files.
-//
-//   compute_..._sizes<N,M>() -> like.Ndata = sum of the block sizes
-//     -> IP::set_mask    (needs like.Ndata; builds the sqzd index map)
-//     -> IP::set_data    (needs the mask to zero and compact the data)
-//     -> IP::set_inv_cov (needs the mask to zero, invert and compact)
-//
-// A second call (a new mask, in a notebook) replaces the first.
-//
-// Parameters:
-//   cov, mask, data - file paths handed to the IP setters
-//   ord             - block ordering (see ..._starts below)
-// ---------------------------------------------------------------------------
-template <int N, int M> 
-void init_data_Mx2pt_N(
-    std::string cov, 
-    std::string mask, 
-    std::string data, 
-    arma::Col<int>::fixed<M> ord
-  )
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "init_data_Mx2pt_N"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}: {}", fname, errbegins);
-  arma::Col<int>::fixed<M> ndv = compute_data_vector_Mx2pt_N_sizes<N,M>();
-  like.Ndata = 0;
-  for(int i=0; i<(int) ndv.n_elem; i++) {
-    like.Ndata += ndv(i);
-  }
-  IP& survey = IP::get_instance();
-  survey.set_mask<N,M>(mask, ord);  // set_mask must be called first
-  survey.set_data(data);
-  survey.set_inv_cov(cov);
-  debug("{}: {}", fname, errends);
-  return;
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Offset of each probe block inside the data vector.
-//
-// ord(i) = the slot probe block i occupies in the stored vector, so
-// start(i) = the summed sizes of the blocks in earlier slots. Worked
-// example, the canonical ord = {0, 1, 2} (ss, gs, gg in file order):
-//
-//   start(0) = 0                     ss block first
-//   start(1) = sizes(0)              gs after ss
-//   start(2) = sizes(0) + sizes(1)   gg after both
-//
-// Invariant: ord must be a self-inverse permutation of 0..M-1 (the
-// identity, or disjoint swaps). The loop reads stable_sort_index(ord)
-// both as "how many blocks precede probe i" and as "which block sits
-// in slot j", and the two readings coincide only for self-inverse ord.
-// Every project interface passes the identity.
-// ---------------------------------------------------------------------------
-template <int N, int M>
-arma::Col<int>::fixed<M> compute_data_vector_Mx2pt_N_starts(arma::Col<int>::fixed<M> ord) 
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_data_vector_Mx2pt_N_starts"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}: {}", fname, errbegins);
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(3 == M || 6 == M, "M must be 3 (3x2pt) or 6 (6x2pt)");
-  using namespace arma;
-  Col<int>::fixed<M> sizes = compute_data_vector_Mx2pt_N_sizes<N,M>();
-  auto indices = conv_to<Col<int>>::from(stable_sort_index(ord, "ascend"));
-  Col<int>::fixed<M> start(arma::fill::zeros);
-  for(int i=0; i<M; i++) {
-    for(int j=0; j<indices(i); j++) {
-      start(i) += sizes(indices(j));
-    }
-  }
-  debug("{}: {}", fname, errends);
-  return start; 
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Apply shear calibration (and optionally the gs point mass) to one
-// probe block of a theory vector, and hard-zero its masked entries.
-//
-// Template letters: N = 0 real / 1 fourier; M = the probe block below;
-// P = 1 adds the point-mass term (real-space gs only), P = 0 skips it.
-//
-// Per-probe action (index runs over the block starting at `start`):
-//   M = 0  ss  dv *= (1+m_i)(1+m_j)    one factor per source bin; in
-//              real space the xi- half-block gets the same treatment
-//   M = 1  gs  dv += PM(zl, zs, theta) real space with P = 1 only,
-//              then dv *= (1+m_zs)     the source-bin factor
-//   M = 2  gg  mask-zeroing only
-//   M = 3  gk  mask-zeroing only
-//   M = 4  ks  dv *= (1+m_nz)          one source bin
-//   M = 5  kk  mask-zeroing only (bandpower or plain-Ncl length)
-//
-// Why theory picks up (1+m): the data vector on disk is not corrected
-// for the multiplicative shear bias, so the prediction absorbs it -
-// each source shear leg contributes one sampled (1+m) factor, hence
-// two factors for ss and one for gs/ks. Masked entries are set to 0
-// either way, matching the zeroed rows of the masked covariance.
-//
-// A block whose like.probe[] flag is off is skipped entirely.
-// ---------------------------------------------------------------------------
-template <int N, int M, int P = 1> 
-void add_calib_and_set_mask_X_N(arma::Col<double>& dv, const int start)
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_add_calib_and_set_mask_Mx2pt_N"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}<{},{},{}>: {}", fname, N, M, P, errbegins);
-  using vector = arma::Col<double>;
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(P == 0 || P == 1, "P must be 0/1 (include PM))");
-  IP& survey = IP::get_instance();
-  arma::Col<int>::fixed<2> Nlen = {Ntable.Ntheta, like.Ncl};
-
-  if constexpr (0 == M) {
-    if (1 == like.probe[PROBE_SS]) { 
-      for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
-        const int z1 = Z1(nz);
-        const int z2 = Z2(nz);
-        for (int i=0; i<Nlen[N]; i++) {
-          int index = start + Nlen[N]*nz + i;
-          if (survey.get_mask(index)) {
-            dv(index) *= (1.0 + nuisance.shear_calibration_m[z1])*
-                         (1.0 + nuisance.shear_calibration_m[z2]);
-          }
-          else {
-            dv(index) = 0.0;
-          }
-          if constexpr (N == 0) { 
-            index += Nlen[N]*tomo.shear_Npowerspectra;
-            if (survey.get_mask(index)) {
-              dv(index) *= (1.0 + nuisance.shear_calibration_m[z1])*
-                           (1.0 + nuisance.shear_calibration_m[z2]);
-            }
-            else {
-              dv(index) = 0.0;
-            }
-          }
-        }
-      }
-    }
-  }
-  else if constexpr (1 == M) {
-    if (1 == like.probe[PROBE_GS]) {
-      for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
-        const int zs = ZS(nz);
-        for (int i=0; i<Nlen[N]; i++) {
-          const int index = start + Nlen[N]*nz + i;
-          if (survey.get_mask(index)) {
-            if constexpr (0 == N && 1 == P) {
-              // rebuilds the full theta grid once per unmasked
-              // (pair, bin) entry - the innermost loop of the block
-              vector theta = compute_binning_real_space();
-              const int zl = ZL(nz);
-              dv(index) += PointMass::get_instance().get_pm(zl,zs,theta(i));
-            }
-            dv(index) *= (1.0+nuisance.shear_calibration_m[zs]);
-          }
-          else {
-            dv(index) = 0.0;
-          }
-        }
-      }
-    }
-  }
-  else if constexpr (2 == M) {
-    if (1 == like.probe[PROBE_GG]) {
-      for (int nz=0; nz<tomo.clustering_Npowerspectra; nz++) {
-        for (int i=0; i<Nlen[N]; i++) {
-          const int index = start + Nlen[N]*nz + i;
-          if (!survey.get_mask(index)) {
-            dv(index) = 0.0;
-          }
-        }
-      }
-    }
-  }
-  else if constexpr (3 == M) {
-    if (1 == like.probe[PROBE_GK]) {
-      for (int nz=0; nz<redshift.clustering_nbin; nz++) {
-        for (int i=0; i<Nlen[N]; i++) {
-          const int index = start + Nlen[N]*nz + i;
-          if (!survey.get_mask(index)) {
-            dv(index) = 0.0;
-          }
-        }
-      }
-    }
-  }
-  else if constexpr (4 == M) {
-    if (1 == like.probe[PROBE_KS]) {
-      for (int nz=0; nz<redshift.shear_nbin; nz++) {
-        for (int i=0; i<Nlen[N]; i++) {
-          const int index = start + Nlen[N]*nz + i; 
-          if (survey.get_mask(index)) {
-            dv(index) *= (1.0 + nuisance.shear_calibration_m[nz]);
-          }
-          else {
-            dv(index) = 0.0;
-          }
-        }
-      }
-    }
-  }
-  else if constexpr (5 == M) {
-    if (1 == like.probe[PROBE_KK]) {
-      IPCMB& cmb = IPCMB::get_instance();
-      if (0 == cmb.is_kk_bandpower()) {
-        for (int i=0; i<like.Ncl; i++) {
-          const int index = start + i; 
-          if (!survey.get_mask(index)) {
-            dv(index) = 0.0;
-          }
-        }
-      }
-      else {
-        const int nbp = cmb.get_nbins_kk_bandpower();
-        for (int i=0; i<nbp; i++) { // Loop through bandpower bins
-          const int index = start + i; 
-          if (!survey.get_mask(index)) {        
-            dv(index) = 0.0;
-          }
-        }
-      }
-    }
-  }
-  debug("{}<{},{},{}>: {}", fname, N, M, P, errends);
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Whole-vector wrapper of the above: computes the block starts from
-// ord and runs add_calib_and_set_mask_X_N on every probe block (3 or
-// 6 of them), returning the modified copy. It first checks that the
-// theta or ell bins still match the loaded mask (IP::check_binning),
-// since the mask is applied row by row.
-// ---------------------------------------------------------------------------
-template <int N, int M, int P> 
-arma::Col<double> compute_add_calib_and_set_mask_Mx2pt_N(
-    arma::Col<double> data_vector, 
-    arma::Col<int>::fixed<M> ord
-  )
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_add_calib_and_set_mask_Mx2pt_N"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}<{},{},{}>: {}", fname, N, M, P, errbegins);
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(3 == M || 6 == M, "M must be 3 (3x2pt) or 6 (6x2pt)");
-  static_assert(P == 0 || P == 1, "P must be 0/1 (include PM))");
-  IP::get_instance().check_binning(N);
-  arma::Col<int>::fixed<M> start = compute_data_vector_Mx2pt_N_starts<N,M>(ord);
-  add_calib_and_set_mask_X_N<N,0,P>(data_vector, start(0));
-  add_calib_and_set_mask_X_N<N,1,P>(data_vector, start(1));
-  add_calib_and_set_mask_X_N<N,2,P>(data_vector, start(2));
-  if constexpr (6 == M) {
-    add_calib_and_set_mask_X_N<N,3,P>(data_vector, start(3));
-    add_calib_and_set_mask_X_N<N,4,P>(data_vector, start(4));
-    add_calib_and_set_mask_X_N<N,5,P>(data_vector, start(5));
-  }
-  debug("{}<{},{},{}>: {}", fname, N, M, P, errends);
-  return data_vector;
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Fill one probe block of the theory vector dv (full layout) with its
-// engine, then hand the block to add_calib_and_set_mask_X_N.
-//
-// M = probe = engine (real N = 0 / fourier N = 1):
-//   M = 0  ss  xi_pm_tomo (xi+ half-block, then xi-)
-//              / C_ss_tomo_limber_nointerp_ells (EE only)
-//   M = 1  gs  w_gammat_tomo / C_gs_tomo_limber_nointerp_ells or the
-//              non-Limber C_gs_tomo_ells (like.adopt_limber[LIMBER_GS] picks)
-//   M = 2  gg  w_gg_tomo / C_gg_tomo_limber_nointerp_ells or the
-//              non-Limber C_gg_tomo_ells (like.adopt_limber[LIMBER_GG] picks)
-//   M = 3  gk  w_gk_tomo (real only; fourier: no engine, block stays
-//              at the caller's zeros)
-//   M = 4  ks  w_ks_tomo (real only; fourier: no engine, ditto)
-//   M = 5  kk  C_kk_limber (C_kk_limber_nointerp at l <= LMIN_tab),
-//              plain or bandpower branch
-//
-// Real-space engines evaluate only mask == 1 entries. The Fourier
-// engines (the ss/gs/gg batch calls and the kk bandpower sum over L)
-// compute every entry and copy only mask == 1 slots into dv, so the
-// mask does not shrink the Fourier runtime. Afterwards
-// add_calib_and_set_mask_X_N hard-zeros every masked slot, so masked
-// entries end at 0 whatever the caller passed.
-//
-// Fourier ss also skips ells at or above like.lmax_shear: those
-// entries keep theory 0 even where the mask is 1, and the data and
-// inverse covariance keep them, so the mask file must also exclude
-// them or chi2 compares the data there against 0.
-//
-// kk bandpower branch (IPCMB::is_kk_bandpower() == 1):
-//   zero the bands -> C_kk(L) at every integer L in [lminbp, lmaxbp]
-//     -> band j += binning_matrix(j, L - lminbp) * C_kk(L)
-//     -> band j -= theory_offset(j)   (primary-CMB marginalization)
-// ---------------------------------------------------------------------------
-template <int N, int M> 
-void compute_X_N_masked(arma::Col<double>& dv, const int start)
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_X_N_masked"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}<{},{}>: {}", fname, N, M, errbegins);
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  IP& survey = IP::get_instance();
-  arma::Col<int>::fixed<2> Nlen = {Ntable.Ntheta, like.Ncl};
-
-  if constexpr (0 == M) {
-    if (1 == like.probe[PROBE_SS]) {
-      if constexpr (0 == N) {
-        for (int nz = 0; nz < tomo.shear_Npowerspectra; nz++) {
-          const int z1 = Z1(nz);
-          const int z2 = Z2(nz);
-          for (int i = 0; i < Nlen[N]; i++) {
-            int index = start + Nlen[N]*nz + i;
-            if (survey.get_mask(index)) {
-              dv(index) = xi_pm_tomo(1, i, z1, z2, 1);
-            }  
-            index += Nlen[N]*tomo.shear_Npowerspectra;
-            if (survey.get_mask(index)) {
-              dv(index) = xi_pm_tomo(-1, i, z1, z2, 1);
-            } 
-          }
-        }
-      }
-      else {
-        
-        double** out_EE = (double**) malloc2d(tomo.shear_Npowerspectra, Nlen[N]);
-        double** out_BB = (double**) malloc2d(tomo.shear_Npowerspectra, Nlen[N]);
-        C_ss_tomo_limber_nointerp_ells(like.ell, like.Ncl,
-                                       tomo.shear_Npowerspectra,
-                                       out_EE, 
-                                       out_BB);
-
-        for (int nz = 0; nz < tomo.shear_Npowerspectra; nz++) {
-          for (int i=0; i<Nlen[N]; i++) {
-            const int index = start + Nlen[N]*nz + i;
-            if (survey.get_mask(index) && (like.ell[i] < like.lmax_shear)) {
-              dv(index) = out_EE[nz][i];
-            }
-          }
-        }
-        free(out_EE);
-        free(out_BB);
-      }
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  else if constexpr (1 == M) {
-    if (1 == like.probe[PROBE_GS]) {
-      if constexpr (0 == N) {
-        for (int nz = 0; nz < tomo.ggl_Npowerspectra; nz++) {
-          const int zl = ZL(nz);
-          const int zs = ZS(nz);
-          for (int i = 0; i < Nlen[N]; i++) {
-            const int index = start + Nlen[N]*nz + i;
-            if (survey.get_mask(index)) {
-              dv(index) = w_gammat_tomo(i, zl, zs, like.adopt_limber[LIMBER_GS]);
-            }
-          }
-        }
-      }
-      else {        
-        
-        double** out = (double**) malloc2d(tomo.ggl_Npowerspectra, Nlen[N]);
-
-        if (1 == like.adopt_limber[LIMBER_GS]) {
-          C_gs_tomo_limber_nointerp_ells(like.ell,
-                                         Nlen[N],
-                                         tomo.ggl_Npowerspectra,
-                                         out);
-        }
-        else {
-          C_gs_tomo_ells(like.ell,
-                                  Nlen[N],
-                                  tomo.ggl_Npowerspectra,
-                                  out);
-        }
-
-        for (int nz = 0; nz < tomo.ggl_Npowerspectra; nz++) {
-          for (int i=0; i<Nlen[N]; i++) {
-            const int index = start + Nlen[N]*nz + i;
-            if (survey.get_mask(index)) {
-              dv(index) = out[nz][i];
-            }
-          }
-        }
-        free(out);
-      }
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  else if constexpr (2 == M) {
-    if (1 == like.probe[PROBE_GG]) {
-      double** out = NULL; // Fourier space: every multipole in one batch
-      if constexpr (N != 0) {
-        out = (double**) malloc2d(tomo.clustering_Npowerspectra, Nlen[N]);
-        if (1 == like.adopt_limber[LIMBER_GG]) {
-          C_gg_tomo_limber_nointerp_ells(like.ell, 
-                                         Nlen[N],
-                                         tomo.clustering_Npowerspectra, 
-                                         out);
-        }
-        else {
-          C_gg_tomo_ells(like.ell, 
-                         Nlen[N],
-                         tomo.clustering_Npowerspectra, 
-                         out);
-        }
-      }
-      for (int nz=0; nz<tomo.clustering_Npowerspectra; nz++) {
-        for (int i=0; i<Nlen[N]; i++) {
-          const int index = start + Nlen[N]*nz + i;
-          if (survey.get_mask(index)) {
-            if constexpr (N == 0) {  
-              dv(index) = w_gg_tomo(i, nz, nz, like.adopt_limber[LIMBER_GG]);
-            }
-            else {
-              dv(index) = out[nz][i];
-            }
-          }
-        }
-      }
-      if (out != NULL) free(out);
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  else if constexpr (3 == M) {
-    if (1 == like.probe[PROBE_GK]) {
-      for (int nz=0; nz<redshift.clustering_nbin; nz++) {
-        if constexpr (N == 0) {
-          for (int i=0; i<Ntable.Ntheta; i++) {
-            const int index = start + Ntable.Ntheta*nz + i;
-            if (survey.get_mask(index)) {
-              if constexpr (N == 0) {  
-                dv(index) = w_gk_tomo(i, nz, 1);
-              }
-              else {
-                spdlog::critical("not implemented");
-                exit(1);
-              }
-            }
-          }
-        }
-      }
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  else if constexpr (4 == M) {
-    if (1 == like.probe[PROBE_KS]) {
-      for (int nz=0; nz<redshift.shear_nbin; nz++) {
-        if constexpr (N == 0) {
-          for (int i=0; i<Ntable.Ntheta; i++) {
-            const int index = start + Ntable.Ntheta*nz + i; 
-            if (survey.get_mask(index)) {
-              if constexpr (N == 0) { 
-                dv(index) = w_ks_tomo(i, nz, 1);
-              }
-              else {
-                spdlog::critical("not implemented");
-                exit(1);
-              }
-            }
-          }
-        }
-      }
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  else if constexpr (5 == M) {
-    if (1 == like.probe[PROBE_KK]) {
-      IPCMB& cmb = IPCMB::get_instance();
-      if (0 == cmb.is_kk_bandpower()) {
-        for (int i=0; i<like.Ncl; i++) {
-          const int index = start + i; 
-          if (survey.get_mask(index)) {
-            const double l = like.ell[i];
-            dv(index) = (l<=limits.LMIN_tab) ? C_kk_limber_nointerp(l,0) : 
-                                               C_kk_limber(l);
-          }
-        }
-      }
-      else {
-        const int nbp = cmb.get_nbins_kk_bandpower();
-        const int lminbp = cmb.get_lmin_kk_bandpower();
-        const int lmaxbp = cmb.get_lmax_kk_bandpower();
-        for (int j=0; j<nbp; j++) {
-          const int index = start + j; 
-          if (survey.get_mask(index)) {        
-            dv(index) = 0.0;
-          }
-        }
-        for (int L=lminbp; L<lmaxbp + 1; L++) {
-          const double Ckk = (L <= limits.LMIN_tab) ? 
-            C_kk_limber_nointerp((double) L, 0) : C_kk_limber((double) L);
-          for (int j=0; j<nbp; j++) { // Loop through bandpower bins
-            const int index = start + j; 
-            if (survey.get_mask(index)) {        
-              dv(index) += (Ckk*cmb.get_kk_binning_matrix(j, L-lminbp));
-            }
-          }
-        }
-        for (int j=0; j<nbp; j++) { // offset due to marginalizing over primary CMB
-          const int index = start + j;
-          if (survey.get_mask(index)) {
-            dv(index) -= cmb.get_kk_theory_offset(j);
-          }
-        }
-      }
-      add_calib_and_set_mask_X_N<N,M>(dv, start);
-    }
-  }
-  debug("{}<{},{}>: {}", fname, N, M, errends);
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// The cobaya-facing theory vector: the masked Mx2pt prediction in the
-// full layout.
-//
-//   sizes -> starts(ord) -> dv = zeros(like.Ndata)
-//     -> compute_X_N_masked per probe block (engines fill mask == 1)
-//        -> add_calib_and_set_mask_X_N inside each block
-//     -> full-length masked theory vector (zeros off-mask)
-//
-// N = 0 real / 1 fourier; M = 3 (ss, gs, gg) or 6 (+ gk, ks, kk).
-// The result matches data_masked_ entry by entry: IP::get_chi2
-// squeezes both and contracts with the squeezed inverse covariance.
-// ---------------------------------------------------------------------------
-template <int N, int M> 
-arma::Col<double> compute_Mx2pt_N_masked(arma::Col<int>::fixed<M> ord)
-{
-  static constexpr std::string_view errbegins = "Begins Execution"sv;
-  static constexpr std::string_view errends = "Ends Execution"sv;
-  static constexpr std::string_view fname = "compute_Mx2pt_N_masked"sv;
-  using spdlog::debug; using spdlog::info;
-  debug("{}<{},{}>: {}", fname, N, M, errbegins);
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(3 == M || 6 == M, "M must be 3 (3x2pt) or 6 (6x2pt)");
-  arma::Col<int>::fixed<M> start = compute_data_vector_Mx2pt_N_starts<N,M>(ord);
-  // The measurement binning and total block length must still match
-  // the loaded mask, data and covariance.
-  arma::Col<int>::fixed<M> sizes = compute_data_vector_Mx2pt_N_sizes<N,M>();
-  IP& ip = IP::get_instance();
-  ip.check_binning(N);
-  if (arma::accu(sizes) != ip.get_ndata_blocks()) [[unlikely]] {
-    spdlog::critical("{}<{},{}>: the data-vector layout has {} entries but "
-                     "the loaded mask has {}: re-run init_data",
-                     fname, N, M, arma::accu(sizes), ip.get_ndata_blocks());
-    exit(1);
-  }
-  // and so must the probe selection the mask zeroed its blocks with
-  for (int i=0; i<NPROBES; i++) {
-    if (like.probe[i] != ip.get_probe(i)) [[unlikely]] {
-      spdlog::critical("{}<{},{}>: the probes changed after init_data "
-                       "(init_probes): re-run init_data", fname, N, M);
-      exit(1);
-    }
-  }
-  arma::Col<double> data_vector(like.Ndata, arma::fill::zeros); 
-  compute_X_N_masked<N,0>(data_vector, start(0));
-  compute_X_N_masked<N,1>(data_vector, start(1));
-  compute_X_N_masked<N,2>(data_vector, start(2));
-  if constexpr (6 == M) {
-    compute_X_N_masked<N,3>(data_vector, start(3));
-    compute_X_N_masked<N,4>(data_vector, start(4));
-    compute_X_N_masked<N,5>(data_vector, start(5));
-  }
-  debug("{}<{},{}>: {}", fname, N, M, errends);
-  return data_vector;
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Baryon principal components: the directions, in data space, along
-// which the registered hydro scenarios push the theory vector away
-// from the dark-matter-only prediction.
-//
-// Pipeline (vectors in the sqzd layout until the final expansion):
-//   dv_dm = theory with baryons reset
-//   D.col(i) = dv(scenario i) - dv_dm      difference matrix
-//   inv_L * D                              whiten with L = chol(cov):
-//                                          differences in noise units
-//   svd(U, s, V, inv_L * D)                rank modes by significance
-//   PC = L * U                             map back to data space
-//   R.col(i) = expand_..._from_sqzd(PC.col(i))   full layout
-//
-// The whitening makes the SVD order modes by chi2 impact rather than
-// raw amplitude. The likelihood then samples amplitudes Q_i of the
-// leading columns (compute_add_baryons_pcs adds sum_i Q_i PC_i).
-// Every theory evaluation here draws a fresh cosmology.random nonce
-// so the C-side caches rebuild with and without each contamination.
-//
-// Parameters:
-//   ord - block ordering (see compute_data_vector_Mx2pt_N_starts)
-//
-// Returns:
-//   (ndata x nscenarios) matrix: column i = PC i in the full layout
-// ---------------------------------------------------------------------------
-template <int N, int M> 
-arma::Mat<double> compute_baryon_pcas_Mx2pt_N(arma::Col<int>::fixed<M> ord)
-{
-  using spdlog::debug; using spdlog::info;
-  using matrix = arma::Mat<double>; using vector = arma::Col<double>;
-  static constexpr std::string_view fname = "compute_baryon_pcas_Mx2pt_N"sv;
-  static_assert(0 == N || 1 == N, "N must be 0 (real) or 1 (fourier)");
-  static_assert(3 == M || 6 == M, "M must be 3 (3x2pt) or 6 (6x2pt)");
-  IP& ip = IP::get_instance();
-  const int ndata = ip.get_ndata();
-  const int ndata_sqzd = ip.get_ndata_sqzd();
-  BaryonScenario& bs = BaryonScenario::get_instance();
-  const int nscenarios = bs.nscenarios();
-
-  // Compute Cholesky Decomposition of the Covariance Matrix --------------
-  // The factorization runs on one thread (ScopedSerialAlgebra: the
-  // OpenMP OpenBLAS resizes its team on every call outside a parallel
-  // region, and threaded factorizations have produced wrong results);
-  // the scope closes before the scenario loop below, whose data-vector
-  // evaluations keep the full CosmoLike team.
-  debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
-  matrix L, inv_L;
-  {
-    [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-    L = arma::chol(ip.get_cov_masked_sqzd(), "lower");
-    inv_L = arma::inv(L);
-  }
-  debug("{}: Cholesky Decomposition of the cov Matrix ends", fname);
-
-  // Compute Dark Matter data vector --------------------------------------
-  debug("{}: Comp. DM only data vector begins", fname);
-  cosmology.random = RandomNumber::get_instance().get(); // clear cosmolike cache
-  reset_bary_struct(); // make sure there is no baryon contamination
-  vector dv_dm = ip.sqzd_theory_data_vector(compute_Mx2pt_N_masked<N,M>(ord));
-  debug("{}: Comp. DM only data vector ends", fname);
-  // Compute data vector for all Baryon scenarios -------------------------
-  matrix D = matrix(ndata_sqzd, nscenarios);
-  for (int i=0; i<nscenarios; i++) {
-    debug("{}: comp. dv w/ scenario {} begins", fname, bs.get_scenario(i));
-    cosmology.random = RandomNumber::get_instance().get(); // clear cosmolike cache
-    if (bs.is_allsims_file_set()) {// new api
-      init_baryons_contamination(bs.get_scenario(i), bs.get_allsims_file());
-    } else { // old api
-      init_baryons_contamination(bs.get_scenario(i));
-    }
-    vector dv = ip.sqzd_theory_data_vector(compute_Mx2pt_N_masked<N,M>(ord));
-    D.col(i) = dv - dv_dm;
-    debug("{}: comp. dv w/ scenario {} ends", fname, bs.get_scenario(i));
-  }
-  reset_bary_struct();
-  cosmology.random = RandomNumber::get_instance().get();  // clear cosmolike cache
-
-  // weight the diff matrix by inv_L; then SVD ----------------------------
-  // one thread again for the decomposition and the dense products
-  matrix U, V, PC;
-  vector s;
-  {
-    [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-    arma::svd(U, s, V, inv_L * D);
-
-    // compute PCs --------------------------------------------------------
-    PC = L * U;
-  }
-
-  // Expand the number of dims --------------------------------------------
-  matrix R = matrix(ndata, nscenarios); 
-  for (int i=0; i<nscenarios; i++) {
-    R.col(i) = ip.expand_theory_data_vector_from_sqzd(PC.col(i));
-  }
-  return R;
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Build the mask and the full <-> sqzd index map. Must run before
-// set_data and set_inv_cov: both compact through index_sqzd_.
-//
-// Stages:
-//   read column 1 of the mask file (like.Ndata rows)
-//     -> validate: every entry is 0 or 1 (after the +1e-13
-//        float-to-int rounding guard)
-//     -> zero the blocks of probes disabled by init_probes: the file
-//        mask and the like.probe[] flags both gate an entry
-//     -> ndata_sqzd_ = number of surviving 1s (must be > 0)
-//     -> index_sqzd_(i) = running count of 1s before i, -1 if masked
-//   and record the theta or ell binning for check_binning
-//
-// The probe-flag zeroing walks the sizes/starts<N,M>(ord) blocks, so
-// the mask file always carries the full M-probe layout even when some
-// probes are disabled.
-// ---------------------------------------------------------------------------
-template <int N, int M> 
-void IP::set_mask(std::string mask_filename, arma::Col<int>::fixed<M> ord)
-{
-  static constexpr std::string_view debug1 = "{}: mask file {} left {} non-masked elements after masking"sv;
-  static constexpr std::string_view errleii = "logical error, internal inconsistent"sv;
-  static constexpr std::string_view fname = "IP::set_mask"sv;
-  static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call"sv;
-  static constexpr std::string_view errorndp = "{}: mask file {} left no data points after masking"sv;
-  static constexpr std::string_view errorim = "{}: inconsistent mask"sv;
-  using matrix = arma::Mat<double>;
-  if (!(like.Ndata>0)) [[unlikely]] {
-    spdlog::critical(errornset,fname, "like.Ndata"); exit(1);
-  }
-
-  this->ndata_ = like.Ndata;
-  this->mask_.set_size(this->ndata_);
-  this->mask_filename_ = mask_filename;
-  
-  matrix table = read_table(mask_filename);
-  if (table.n_rows != static_cast<arma::uword>(this->ndata_) ||
-      table.n_cols < 2) [[unlikely]] {
-    spdlog::critical(errorim, fname);
-    exit(1);
-  }
-  this->is_data_set_ = false;
-  this->is_inv_cov_set_ = false;
-  for (int i=0; i<this->ndata_; i++) {
-    const double flag = table(i,1);
-    if (!std::isfinite(flag) || (flag != 0.0 && flag != 1.0)) [[unlikely]] {
-      spdlog::critical("{}: invalid mask at row {}: {}", fname, i, flag);
-      exit(1);
-    }
-    this->mask_(i) = static_cast<int>(flag);
-  }
-
-  arma::Col<int>::fixed<M> sizes = compute_data_vector_Mx2pt_N_sizes<N,M>();
-  arma::Col<int>::fixed<M> start = compute_data_vector_Mx2pt_N_starts<N,M>(ord);
-  this->ndata_blocks_ = arma::accu(sizes);
-  for (int i=0; i<NPROBES; i++) {
-    this->probe_[i] = like.probe[i];
-  }
-  // Record the binning the mask rows refer to (theta bins in real space,
-  // band centers ell in Fourier space). check_binning compares later
-  // data vectors and chi2 calls against this record.
-  this->space_ = N;
-  if constexpr (0 == N) {
-    this->ntheta_ = Ntable.Ntheta;
-    this->theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
-  }
-  else {
-    this->band_centers_.resize(like.Ncl);
-    std::copy_n(like.ell, like.Ncl, this->band_centers_.begin());
-  }
-  if (0 == like.probe[PROBE_SS]) {
-    const int A = start(0);
-    const int B = A + sizes(0);
-    for (int i=A; i<B; i++) {
-      this->mask_(i) = 0;
-    }
-  }
-  if (0 == like.probe[PROBE_GS]) 
-  {
-    const int A = start(1);
-    const int B = A + sizes(1);
-    for (int i=A; i<B; i++) {
-      this->mask_(i) = 0;
-    }
-  }
-  if (0 == like.probe[PROBE_GG]) 
-  {
-    const int A = start(2);
-    const int B = A + sizes(2);
-    for (int i=A; i<B; i++) {
-      this->mask_(i) = 0;
-    }
-  }
-  if constexpr (6 == M) {
-    if (0 == like.probe[PROBE_GK]) {
-      const int A = start(3);
-      const int B = A + sizes(3);;
-      for (int i=A; i<B; i++) {
-        this->mask_(i) = 0.0;
-      }
-    }
-    if (0 == like.probe[PROBE_KS])  {
-      const int A = start(4);
-      const int B = A + sizes(4);
-      for (int i=A; i<B; i++) {
-        this->mask_(i) = 0.0;
-      }
-    }
-    if (0 == like.probe[PROBE_KK]) {
-      const int A = start(5);
-      const int B = A + sizes(5);
-      for (int i=A; i<B; i++) {
-        this->mask_(i) = 0.0;
-      }
-    }
-  }
-  
-  this->ndata_sqzd_ = arma::accu(this->mask_);
-  if(!(this->ndata_sqzd_>0)) [[unlikely]] {
-    spdlog::critical(errorndp, fname, mask_filename); exit(1);
-  }
-
-  spdlog::debug(debug1, fname, mask_filename, this->ndata_sqzd_);
-
-  this->index_sqzd_.set_size(this->ndata_);
-  {
-    int j=0;
-    for(int i=0; i<this->ndata_; i++) {
-      if(this->get_mask(i) > 0) {
-        this->index_sqzd_(i) = j;
-        j++;
-      }
-      else {
-        this->index_sqzd_(i) = -1;
-      }
-    }
-    if(j != this->ndata_sqzd_) [[unlikely]] {
-      spdlog::critical("{}: {} mask operation", fname, errleii); exit(1);
-    }
-  }
-  this->is_mask_set_ = true;
-}
-
-}  // namespace cosmolike_interface
-#endif // HEADER GUARD
+} // namespace cosmolike_interface
+#endif

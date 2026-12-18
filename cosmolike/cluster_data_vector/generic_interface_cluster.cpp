@@ -1043,16 +1043,15 @@ arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_sizes()
   // the pair counts below are written by the pair maps: bring them up to date
   warmup_cluster_pair_maps();
 
-  const arma::Col<int>::fixed<3> sizes_3x2pt =
-    compute_data_vector_Mx2pt_N_sizes<0,3>();
+  const auto sizes_3x2pt = layout_3x2pt(Space::real).sizes();
 
   const int ntheta = Ntable.Ntheta;
   const int nrichness = cluster.richness_nbin;
 
   arma::Col<int>::fixed<cluster_block::count> sizes;
-  sizes(cluster_block::ss) = sizes_3x2pt(0);
-  sizes(cluster_block::gs) = sizes_3x2pt(1);
-  sizes(cluster_block::gg) = sizes_3x2pt(2);
+  sizes(cluster_block::ss) = sizes_3x2pt[0];
+  sizes(cluster_block::gs) = sizes_3x2pt[1];
+  sizes(cluster_block::gg) = sizes_3x2pt[2];
   sizes(cluster_block::cg) = ntheta*nrichness*cluster.cg_npowerspectra;
   sizes(cluster_block::N)  = cluster.zdist_nbin*nrichness;
   sizes(cluster_block::cc) = ntheta*cluster_richness_npairs()*
