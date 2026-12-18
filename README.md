@@ -205,6 +205,7 @@ comments define their inputs, units and equations.
 | [cosmolike/](cosmolike/README.md) | Source guide to data-vector physics, halo statistics, cluster extensions and C++ interfaces. |
 | [cosmolike/covariances/](cosmolike/covariances/README.md) | Covariance components with their own numerical grids and integrations. |
 | [cosmolike/3pcf/](cosmolike/3pcf/README.md) | Physical three-point predictions and the declared joint covariance model, with separate production and notebook adapters. |
+| [cosmolike/pk_1loop/](cosmolike/pk_1loop/README.md) | The one-loop redshift-space galaxy power spectrum and its multipoles. |
 | [cfastpt/](cfastpt/) | C implementation of FAST-PT mode-coupling integrals. |
 | [cosmolike_notebook_utils/](cosmolike_notebook_utils/) | Shared cosmology preparation, plotting, Fisher and covariance tools. |
 | [cocoa_hybrid_sampling.py](cocoa_hybrid_sampling.py) | Shared CPU/MPI hybrid minimization, profiles and Nautilus entry points, reading each project's evaluate YAML. |
@@ -233,12 +234,13 @@ files under `tests/frozen/`.
 | [redshift_spline.c](cosmolike/redshift_spline.c) | Lens/source redshift distributions, photo-z changes and allowed tomographic pairs. |
 | [radial_weights.c](cosmolike/radial_weights.c) | Galaxy-density and lensing weights along the line of sight. |
 | [cosmo2D.c](cosmolike/cosmo2D.c) | Angular spectra, Limber and non-Limber projections, full-sky real-space transforms and angular-bin averages. Includes the [thin-bin clustering extensions](cosmolike/README.md#thin_bins): cross-bin galaxy pair spectra and the low-rank non-Limber clustering engine. |
-| [bias.c](cosmolike/bias.c) | Galaxy-bias parameters and redshift dependence, including the redshift-space counterterm $`\alpha_2`$. |
+| [bias.c](cosmolike/bias.c) | Galaxy-bias parameters and redshift dependence, including the redshift-space counterterm $`\alpha_2`$ and the orientation-dependent selection $`A_{\rm sel}`$. |
 | [IA.c](cosmolike/IA.c) | Intrinsic-alignment amplitudes and their redshift parameterizations. |
 | [pt_cfastpt.c](cosmolike/pt_cfastpt.c) | Perturbation-theory and intrinsic-alignment tables built with the shared C FAST-PT engine. |
 | [halo.c](cosmolike/halo.c) | Halo abundance, bias, concentration, profiles, galaxy occupation and halo-model intrinsic alignment. |
+| [halo_profile.c](cosmolike/halo_profile.c), [halo_profile.h](cosmolike/halo_profile.h) | The table of the Fourier-space truncated NFW halo profile read by the halo model and the three-point covariance. |
 | [baryons.c](cosmolike/baryons.c) | Baryonic modifications of the matter power spectrum. |
-| [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV (large-scale/small-scale) split of the clustering spectra, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
+| [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV (large-scale/small-scale) split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
 | [tinker_emulator.c](cosmolike/tinker_emulator.c) | Legacy mass-function and halo-bias emulator code; excluded from the current project builds. |
 | [basics.c](cosmolike/basics.c) | Integration, interpolation, allocation and numerical utilities. |
 | [structs.c](cosmolike/structs.c), [structs.h](cosmolike/structs.h) | Shared cosmological, survey, nuisance and numerical state. |
