@@ -131,11 +131,13 @@ leave in place.
 The YAML file selects the cosmology, nuisance parameters, data, covariance
 and numerical settings. Its `evaluate` sampler computes the likelihood
 once, at the parameter point the YAML's override block specifies; it does
-not fit parameters or draw a posterior chain. The run prints the evaluated
-parameter values with the resulting likelihood and posterior scores, and
-writes them under the prefix `projects/lsst_y1/chains/EXAMPLE_EVALUATE1`.
-The two scores differ by the priors: the likelihood compares prediction
-with data, the posterior also includes the prior densities at that point.
+not fit parameters or draw a posterior chain.
+
+The run prints the evaluated parameter values with the resulting
+likelihood and posterior scores, and writes them under the prefix
+`projects/lsst_y1/chains/EXAMPLE_EVALUATE1`. The two scores differ by the
+priors: the likelihood compares prediction with data, the posterior also
+includes the prior densities at that point.
 
 A completed run with a finite score establishes that the configured
 calculation ran; it does not establish that the evaluated model fits the
@@ -429,14 +431,15 @@ The supported boosts are 1, 2, 4 and 8. They refine multipole cutoffs and
 interpolation tables from the baseline in each project's
 `covariance/default.yaml`.
 
-A separate `integration_accuracy` selects
-fixed quadrature rules: levels 0/1/2/3/4/5/6/7 use
-96/128/256/512/1024/2048/4096/8192 nodes per panel. GSL (the GNU
-Scientific Library) supplies one
-Gauss–Legendre rule over each physical panel, generating the nodes and
-weights when a stored table is unavailable. The global boost leaves this rule
-unchanged. Wide angular bins use several panels to resolve oscillations.
-Neither setting reruns CAMB or changes the likelihood's YAML files.
+A separate `integration_accuracy` selects fixed quadrature rules: levels
+0/1/2/3/4/5/6/7 use 96/128/256/512/1024/2048/4096/8192 nodes per panel.
+GSL (the GNU Scientific Library) supplies one Gauss–Legendre rule over
+each physical panel, generating the nodes and weights when a stored table
+is unavailable.
+
+The global boost leaves this rule unchanged. Wide angular bins use several
+panels to resolve oscillations. Neither setting reruns CAMB or changes the
+likelihood's YAML files.
 
 With `boosts = [1, 2]`, the notebook refines fixed physical inputs and
 plots changes in correlations, error bars and covariance entries. It also
@@ -484,15 +487,19 @@ tests the shared launcher on temporary inputs. Each project's
 `tests/README.md` guide runs `--check` on its own hybrid examples.
 Neither check establishes full-chain convergence or multi-node scaling.
 
-Nautilus uses `--split-threshold` to decide when to split the volume that
-encloses its live points. A smaller threshold asks it to try more splits.
-Under MPI, `--parallel-sampler` lets the likelihood workers also train the
-proposal networks and draw proposal points. Both options change how Nautilus
-generates proposals while keeping the model and priors fixed. New runs use a
-threshold of `100` and reserve proposal work for the coordinator. `--resume`
-inherits both settings from the run YAML. An explicit `--split-threshold`,
-`--parallel-sampler` or `--no-parallel-sampler` changes future proposal work.
-Already saved points and bounds are restored from the checkpoint.
+Two options change how Nautilus generates proposals while keeping the
+model and priors fixed:
+
+- `--split-threshold` decides when Nautilus splits the volume that
+  encloses its live points. A smaller threshold asks it to try more splits.
+- Under MPI, `--parallel-sampler` lets the likelihood workers also train
+  the proposal networks and draw proposal points.
+
+New runs use a threshold of `100` and reserve proposal work for the
+coordinator. `--resume` inherits both settings from the run YAML. An
+explicit `--split-threshold`, `--parallel-sampler` or
+`--no-parallel-sampler` changes future proposal work. Already saved points
+and bounds are restored from the checkpoint.
 
 
 The notebooks keep their survey inputs and initialization in their
@@ -630,10 +637,13 @@ These projects also carry the component tests listed in the shared test
 units README, section
 [Which errors can the component tests catch?](shared_test_units/README.md#cov_checks),
 so the independent algebra and projection references run against each
-project's own compiled interface. Roman Fourier and Roman KL add a
-covariance SVD test, and DES cluster adds its cluster tests. DES Y6
-keeps only the shared Figure-of-Merit algebra checks and a survey-input
-check, and DES 3PCF has its own covariance tests.
+project's own compiled interface. Some projects differ from this set:
+
+- Roman Fourier and Roman KL add a covariance SVD test.
+- DES cluster adds its cluster tests.
+- DES Y6 keeps only the shared Figure-of-Merit algebra checks and a
+  survey-input check.
+- DES 3PCF has its own covariance tests.
 
 Use each project's covariance notebook for full matrices and numerical
 refinement: subset positivity alone does not establish full-matrix
@@ -696,14 +706,19 @@ following filenames are from LSST Y1.
 | `test_cache_consistency.py` | [Cache updates](#dv_cache_ladder) and [sequences of settings](#dv_sequences) checked against a fresh process. |
 | `test_emul2.py` | Frozen hybrid-emulator scores, repeatability, actual theory suppliers and the comparison with CAMB. |
 
-Roman real space uses the same files. DES Y3, Roman Fourier, Roman KL
-and DES Y1×Planck keep the FAST-PT checks inside
-`test_matter_power.py`. DES Y6 uses `test_fastpt.py`, `test_nonlinear.py`
-and `test_baryon_feedback.py`. DES Cluster uses `test_fastpt.py` and has
-no `test_matter_power.py`; its `test_examples.py` includes cluster
-probes and counts. The joint LSST Y1×DESI project uses
-`test_example1.py` for its frozen full-vector example. Each project's
-data-vector guide gives its collected class names and applicable masks.
+Roman real space uses the same files. The other projects differ:
+
+- DES Y3, Roman Fourier, Roman KL and DES Y1×Planck keep the FAST-PT
+  checks inside `test_matter_power.py`.
+- DES Y6 uses `test_fastpt.py`, `test_nonlinear.py` and
+  `test_baryon_feedback.py`.
+- DES Cluster uses `test_fastpt.py` and has no `test_matter_power.py`; its
+  `test_examples.py` includes cluster probes and counts.
+- The joint LSST Y1×DESI project uses `test_example1.py` for its frozen
+  full-vector example.
+
+Each project's data-vector guide gives its collected class names and
+applicable masks.
 
 ### Frozen references and the race check <a name="dv_frozen"></a>
 
@@ -734,13 +749,14 @@ current survey inputs or a dedicated benchmark. The project guide
 identifies which configuration a check evaluates.
 
 The TATT drift tests compare against synthetic data vectors stored
-with the snapshot rather than the shipped survey vector: against the
+with the snapshot rather than the shipped survey vector. Against the
 shipped vector the TATT $`\chi^2`$ sits away from its minimum, where it
-responds linearly to tiny numerical changes; at its own minimum the
-response is quadratic, so tiny numerical changes stay well inside the
-drift bound. Each
-frozen TATT configuration therefore evaluates against its own
-generated vector, and the reference $`\chi^2`$ is zero by construction.
+responds linearly to tiny numerical changes.
+
+At its own minimum the TATT $`\chi^2`$ responds quadratically, so tiny
+numerical changes stay well inside the drift bound. Each frozen TATT
+configuration therefore evaluates against its own generated vector, and
+the reference $`\chi^2`$ is zero by construction.
 
 ### The zero-baseline mechanism <a name="dv_zero_baseline"></a>
 
@@ -785,15 +801,19 @@ produced the table and rebuilds when it finds a Python table. To use
 Python FAST-PT after a CFASTPT calculation replaces its tables, install
 the Python tables again with `set_IA_PS` and `set_bias_PS`.
 
-Two shared pytest options steer the sweep (registered by each
-project's conftest): `--high=1` applies the pushed camb/cosmolike
-settings of the accuracy checks to every sweep block, and `--mask`
-reruns the sweep under another scale-cut mask: each choice is a
-frozen TATT dataset variant differing only in its `mask_file` line,
-with `--mask=ones` keeping every data point (the strictest
-comparison) and the 0.2 pass rule unchanged. Under a non-frozen mask
-the sweep regenerates its baseline: the cfastpt fiducial vector under
-that mask becomes the data vector, keeping the zero baseline.
+Two shared pytest options, registered by each project's conftest, steer
+the sweep:
+
+- `--high=1` applies the pushed camb/cosmolike settings of the accuracy
+  checks to every sweep block.
+- `--mask` reruns the sweep under another scale-cut mask. Each choice is a
+  frozen TATT dataset variant differing only in its `mask_file` line, with
+  `--mask=ones` keeping every data point (the strictest comparison) and
+  the 0.2 pass rule unchanged.
+
+Under a non-frozen mask the sweep regenerates its baseline: the cfastpt
+fiducial vector under that mask becomes the data vector, keeping the zero
+baseline.
 
 ### Nonlinear matter power from HMCode2020 and EuclidEmulator2 <a name="dv_halofit_ee2"></a>
 
@@ -956,13 +976,16 @@ fiducial values. The loader verifies the file hash, source-row and seed
 records, current prior cuts, and the held values before evaluating a model.
 
 Without a saved input table, the points come from reproducible random
-streams for the selected configuration. A current-prior draw samples
-the configured Cobaya priors and applies their joint cuts. A frozen-input
-draw uses the stored prior bounds and any project-specific
-`NMODELS_BOX` overrides. With `NMODELS_HOLD`, alternate frozen-input
-rows hold the designated coordinates at the fiducial. An optional
-`NMODELS_AMPLITUDE_CUT` bounds the clustering-amplitude ratio in every lens
-bin. [Point selection and validation](shared_test_units/suites.py)
+streams for the selected configuration. The draw takes one of two forms:
+
+- A current-prior draw samples the configured Cobaya priors and applies
+  their joint cuts.
+- A frozen-input draw uses the stored prior bounds and any
+  project-specific `NMODELS_BOX` overrides. With `NMODELS_HOLD`, alternate
+  frozen-input rows hold the designated coordinates at the fiducial.
+
+An optional `NMODELS_AMPLITUDE_CUT` bounds the clustering-amplitude ratio
+in every lens bin. [Point selection and validation](shared_test_units/suites.py)
 
 The minimum, median and maximum describe the accepted points under those
 selection rules. The distance elsewhere in the prior can exceed the
@@ -1043,13 +1066,14 @@ project adding halo tests gates them behind the same flag (the
 ### Baryonic feedback: accuracy and drift <a name="dv_baryons"></a>
 
 Two complementary families cover every feedback method the `bfmt`
-theory block implements (SP(k) through three baryon-fraction
-relations, BCEmu, Flamingo, BACCOemu, and BCemu2025), at a fixed,
-measurable parameter point per method (the points live in the shared
-`BARYON_METHODS` table; for example, the BACCOemu point keeps the
-baryon density inside that emulator's training box, and the
-double-power-law point keeps the baryon fraction inside SP(k)'s
-calibrated band over the full redshift grid).
+theory block implements: SP(k) through three baryon-fraction relations,
+BCEmu, Flamingo, BACCOemu, and BCemu2025. Each method is tested at a
+fixed, measurable parameter point.
+
+The points live in the shared `BARYON_METHODS` table. For example, the
+BACCOemu point keeps the baryon density inside that emulator's training
+box, and the double-power-law point keeps the baryon fraction inside
+SP(k)'s calibrated band over the full redshift grid.
 
 The accuracy checks regenerate their vector on the fly per run (the
 zero-baseline mechanism) and report the default-versus-pushed
@@ -1132,25 +1156,32 @@ calculation and add two test families for them.
 The engine checks inside `test_nonlimber.py` compare the two non-Limber
 clustering engines, the FKEM split above (`nonlimber_lowrank_gg: 0`, the
 code default) and the low-rank engine (`1`), by evaluating the frozen
-fiducial with each in one process. A project's likelihood may configure
-either engine as its own default; the sweep starts and ends on the
-engine the frozen configuration selects, with the other in between. The
-assertions follow the non-Limber family: a dead-flag floor on the
-engine $`\Delta\chi^2`$, only clustering entries change, a bit-identical
-round trip back to the configured engine, agreement with the project's
-recorded delta, and the frozen-reference check on the configured
-default.
+fiducial with each in one process.
+
+A project's likelihood may configure either engine as its own default.
+The sweep starts and ends on the engine the frozen configuration selects,
+with the other in between. The assertions follow the non-Limber family:
+
+- a dead-flag floor on the engine $`\Delta\chi^2`$;
+- only clustering entries change;
+- a bit-identical round trip back to the configured engine;
+- agreement with the project's recorded delta;
+- the frozen-reference check on the configured default.
 
 In projects with cross-bin clustering pairs, `test_pair_quadrature.py`
 sweeps the likelihood key `integration_accuracy` over the quadrature
-ladder of the cross-bin pair integrals and compares the appended
-gg-cross block with a converged reference: the rule must engage (level 0
-differs from the reference), the level's sign is ignored bit for bit,
-the default level passes the MCMC rule and the Fisher level its tighter
-tolerances, and the next level is no worse than the default. A deep
-opt-in ladder (`COCOA_PAIR_QUADRATURE_DEEP=1`) extends this to every
-level, checks the reference against a still finer rule and prints the
-full table.
+ladder of the cross-bin pair integrals. It compares the appended gg-cross
+block with a converged reference:
+
+- the rule must engage (level 0 differs from the reference);
+- the level's sign is ignored bit for bit;
+- the default level passes the MCMC rule and the Fisher level its tighter
+  tolerances;
+- the next level is no worse than the default.
+
+A deep opt-in ladder (`COCOA_PAIR_QUADRATURE_DEEP=1`) extends this to
+every level, checks the reference against a still finer rule and prints
+the full table.
 
 ### The sector-ladder cache check <a name="dv_cache_ladder"></a>
 
@@ -1174,14 +1205,15 @@ FAST-PT rebuild machinery).
 
 ### Setting sequences <a name="dv_sequences"></a>
 
-A notebook changes cosmolike settings between evaluations (bin counts,
-pair lists, the intrinsic-alignment or bias model, the run mode, a
-baryon scenario, non-Limber multipole caps) without restarting the
-kernel. Each setting-sequence test applies one such sequence of changes
-in a single process, evaluating after every step, and compares each
-result bit for bit with a separate process that saw only the final
-settings: a cached table that did not follow a change fails the
-comparison.
+A notebook changes cosmolike settings between evaluations without
+restarting the kernel. Examples are bin counts, pair lists, the
+intrinsic-alignment or bias model, the run mode, a baryon scenario and
+non-Limber multipole caps.
+
+Each setting-sequence test applies one such sequence of changes in a
+single process, evaluating after every step. It compares each result bit
+for bit with a separate process that saw only the final settings: a
+cached table that did not follow a change fails the comparison.
 
 A change the loaded data layout cannot follow (the binning or the probe
 selection after the data files are loaded) must instead stop with a
@@ -1204,10 +1236,11 @@ Load the next model's measurements and any templates it uses.
 Most projects bind the shared sequence tests inside
 `test_cache_consistency.py` (Table 11). DES Y6 and DES cluster keep
 them in a separate `test_setting_sequences.py`, and DES 3PCF has one
-for its covariance sector. Project-specific sequences cover CMB
-lensing, cluster probes, galaxy cross-bin pairs or the non-Limber
-caps. The cache ownership and reset behavior these tests exercise is
-described in [the data-vector source
+for its covariance sector.
+
+Project-specific sequences cover CMB lensing, cluster probes, galaxy
+cross-bin pairs or the non-Limber caps. The cache ownership and reset
+behavior these tests exercise is described in [the data-vector source
 guide](cosmolike/README.md#ownership).
 
 # Appendices about the physics <a name="appendix"></a>
@@ -1479,13 +1512,15 @@ calculations](#covariance) explains the method.
 
 To check a setting, change it alone at a fixed cosmology, nuisance point
 and mask, and measure the change of the prediction with the $`\Delta\chi^2`$
-of [Accuracy checks](#dv_accuracy). Refine the quadrature separately from
-the tables: a larger `accuracyboost` adds no quadrature nodes. A larger
-setting does not prove convergence: it shows how much the prediction
-moves between two settings. High quadrature levels need much more memory
-(the warning in [Accuracy checks](#dv_accuracy)). Each project's
-`tests/data_vector/README.md` gives the settings its tests select for
-sampling, postprocessing and Fisher derivatives.
+of [Accuracy checks](#dv_accuracy). A larger setting does not prove
+convergence: it shows how much the prediction moves between two settings.
+
+Refine the quadrature separately from the tables: a larger `accuracyboost`
+adds no quadrature nodes. High quadrature levels need much more memory
+(the warning in [Accuracy checks](#dv_accuracy)).
+
+Each project's `tests/data_vector/README.md` gives the settings its tests
+select for sampling, postprocessing and Fisher derivatives.
 
 ## FAQ: How are accuracy and parallelism controlled? <a name="numerics"></a>
 
@@ -1545,11 +1580,12 @@ Timing comparisons require a quiet machine and one calculation at a time.
 The cNG angle integrals evaluate the linear power at the internal
 momentum $`\lvert\mathbf{k}+\mathbf{q}\rvert`$ (the magnitude of the
 sum of the two coupled wavevectors) for every wavenumber pair and
-every angular node: at the baseline grids, 8,256 wavenumber pairs
-times 1,920 angular nodes gives 15,851,520 table
-reads per radial shell, the largest single cost of a covariance run.
-The power table is sampled in $`\log_{10}k`$, so each read needs one
-logarithm to locate its table cell.
+every angular node.
+
+At the baseline grids, 8,256 wavenumber pairs times 1,920 angular nodes
+gives 15,851,520 table reads per radial shell, the largest single cost of
+a covariance run. The power table is sampled in $`\log_{10}k`$, so each
+read needs one logarithm to locate its table cell.
 
 Under the Limber projection the internal-momentum grid is the same at
 every radial shell up to one factor. Write $`m`$ for that

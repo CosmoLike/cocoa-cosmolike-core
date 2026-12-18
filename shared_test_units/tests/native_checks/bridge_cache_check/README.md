@@ -55,10 +55,13 @@ python shared_test_units/tests/native_checks/bridge_cache_check/capture.py captu
 
 Each stage writes its `.npz` archive and an adjacent `.json` record. The
 driver compares nothing itself: compare the array names, shapes, types
-and bytes across runs. The capture
-uses a varying and a constant supplied matter bispectrum. For each one it
-changes the alignment, feedback and power prescription, then restores the
-initial values. The two-point alignment check uses only the linear terms.
-The three-point outputs retain the quadratic terms. The adjacent JSON
-identifies the build, saved inputs, thread count and sequence of model
-generations. An archive without both supplied tables needs a fresh freeze.
+and bytes across runs.
+
+The capture uses a varying and a constant supplied matter bispectrum. For
+each one it changes the alignment, feedback and power prescription, then
+restores the initial values. The two-point alignment check uses only the
+linear terms. The three-point outputs retain the quadratic terms.
+
+The adjacent JSON identifies the build, saved inputs, thread count and
+sequence of model generations. An archive without both supplied tables
+needs a fresh freeze.

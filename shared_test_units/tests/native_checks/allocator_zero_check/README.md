@@ -32,15 +32,19 @@ AddressSanitizer mode. ASan leak detection is disabled for platform
 compatibility; invalid memory access and frees remain checked.
 
 The reference implementation's empty case need not fail on a given
-platform: its allocator may return
-a non-NULL pointer for a zero-byte request. The comparison therefore does
-not claim a reproduced crash. It requires the candidate to
-honor the declared empty-array contract and preserve the reference's
-positive layouts. Array-count overflow and negative dimensions are outside this
-check; callers must supply nonnegative counts whose allocation arithmetic
-fits the existing size types. The two generic allocators `malloc1d_generic`
-and `calloc1d_generic`, which take an element size in bytes, are also
-outside this check: `check_allocators.c` does not call them.
+platform: its allocator may return a non-NULL pointer for a zero-byte
+request. The comparison therefore does not claim a reproduced crash. It
+requires the candidate to honor the declared empty-array contract and
+preserve the reference's positive layouts.
+
+Two cases are outside this check:
+
+- Array-count overflow and negative dimensions. Callers must supply
+  nonnegative counts whose allocation arithmetic fits the existing size
+  types.
+- The two generic allocators `malloc1d_generic` and `calloc1d_generic`,
+  which take an element size in bytes: `check_allocators.c` does not call
+  them.
 
 ## Run
 
@@ -67,13 +71,16 @@ python shared_test_units/tests/native_checks/allocator_zero_check/run_checks.py 
 
 The script writes compiler commands, source/executable/output hashes and
 comparison results to `results.json`. Each build and process has its own
-log. The recorded commands use `${ROOTDIR}`, `${CONDA_PREFIX}`,
+log.
+
+The recorded commands use `${ROOTDIR}`, `${CONDA_PREFIX}`,
 `${C_COMPILER}` and `${OUTPUT}` for paths from the local environment.
 The archived run names its LLVM installation `${LLVM_PREFIX}` and its
-private build area `${SCRATCH}`. Any failed build, assertion, sanitizer
-exit or layout mismatch stops the script. It runs no survey likelihood
-and measures no performance.
-Full data-vector and covariance comparisons belong to their project checks.
+private build area `${SCRATCH}`.
+
+Any failed build, assertion, sanitizer exit or layout mismatch stops the
+script. It runs no survey likelihood and measures no performance. Full
+data-vector and covariance comparisons belong to their project checks.
 
 ## Recorded results
 
@@ -81,8 +88,9 @@ The [saved validation record](validation_20261119.json) contains five
 successful runs in each of the strict, UBSan and ASan modes. In the
 recorded runs, positive layouts match the reference implementation, and
 the candidate's empty and positive cases give identical output at one and
-six OpenMP workers. The record pins the exact `basics.c`, driver sources,
-compiler commands, executables and outputs it tested by SHA-256; compare
-those hashes with the current files before quoting its results for a
-changed tree. It does not extend the checks to negative or overflowing
-counts.
+six OpenMP workers.
+
+The record pins the exact `basics.c`, driver sources, compiler commands,
+executables and outputs it tested by SHA-256. Compare those hashes with
+the current files before quoting its results for a changed tree. The
+record does not extend the checks to negative or overflowing counts.
