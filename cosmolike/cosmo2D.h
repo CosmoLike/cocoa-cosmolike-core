@@ -355,10 +355,6 @@ void C_gg_tomo_limber_nointerp_batch(
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
-void C_cl_tomo(
-    double* const* const Cl,
-    double tol
-  );
 
 // The low-rank counterpart of C_cl_tomo (cosmo2D.c
 // use_lowrank_DD_GG = 1): the density-density term carries the full
@@ -370,28 +366,12 @@ void C_cl_tomo(
 // non-Limber correction of C_cl_tomo, interpolated between integers. With
 // cross pairs installed it dispatches to a twin that also stashes their
 // band-center corrections for C_gg_cross_tomo_ells.
-void C_gg_tomo_ells(
-    const double* ells,  // array of multipole values (length nell)
-    const int nell,      // number of multipole values
-    const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
-  );
 
 // Non-Limber galaxy-galaxy lensing below limits.LMAX_NOLIMBER, per
 // lens-source pair; tol <= 0 disables the per-pair early exit.
-void C_gs_tomo(
-    double* const* const Cl, // output [ggl_Npowerspectra][>= LMAX_NOLIMBER]
-    double tol               // Limber-convergence tolerance (typically 0.01)
-  );
 
 // Fourier-space data vectors: Limber C_gs at arbitrary multipoles plus the
 // non-Limber correction, interpolated between integers, below LMAX_NOLIMBER.
-void C_gs_tomo_ells(
-    const double* ells,  // array of multipole values (length nell)
-    const int nell,      // number of multipole values
-    const int NSIZE,     // number of ggl power spectra
-    double** out         // output [NSIZE][nell]
-  );
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------

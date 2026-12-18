@@ -16,6 +16,7 @@
 #include "cfastpt/cfastpt.h"
 #include "cosmo3D.h"
 #include "cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber_fkem.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_svd.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmo2D_scuts.h"

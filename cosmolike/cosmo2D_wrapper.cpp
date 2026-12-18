@@ -35,6 +35,7 @@ namespace py = pybind11;
 #include "cosmolike/IA.h"
 #include "cosmolike/cosmo2D_scuts.h"
 #include "cosmolike/cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber_fkem.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
 
