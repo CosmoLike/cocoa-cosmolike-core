@@ -177,6 +177,9 @@ class DataVectorLayout {
     Space space;
     std::string init_name;
     std::vector<DataVectorBlock> blocks;
+    // Different selections can retain the same number of bin pairs.
+    // Store the pair order so such a change also requires new data.
+    std::vector<std::array<int,2>> bin_pairs;
 };
 
 // A single survey measurement. The files use the full layout. The

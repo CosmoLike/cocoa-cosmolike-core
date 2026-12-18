@@ -221,6 +221,9 @@ void init_cmb_auto_bandpower (
   static constexpr std::string_view fname = "init_cmb_auto_bandpower"sv;
   debug("{}: Begins", fname);
   IPCMB& cmb = IPCMB::get_instance();
+  if (!(alpha > 0.) || !std::isfinite(alpha)) {
+    critical(erroric0, fname, "Hartlap factor"); exit(1);
+  }
   cmb.set_kk_binning_bandpower(nbins, lmin, lmax);
   cmb.set_kk_binning_mat(binning_matrix);
   cmb.set_kk_theory_offset(theory_offset);
@@ -355,6 +358,9 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
   static constexpr std::string_view fname = "IPCMB::set_wxk_healpix_window"sv;
   debug("{}: {}", fname, errbegins);
   matrix table = read_table(healpixwin_filename);
+  if (table.n_cols < 2 || table.n_rows > INT_MAX || !table.col(1).is_finite()) {
+    critical(erroric0, fname, "Healpix window"); exit(1);
+  }
   this->params_->healpixwin_ncls = static_cast<int>(table.n_rows);
   if (this->params_->healpixwin != NULL) {
     free(this->params_->healpixwin);
@@ -395,6 +401,10 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
   const int lmin = this->get_lmin_kk_bandpower();
   const int ncl  = lmax - lmin + 1;
 
+  if (table.n_rows < static_cast<arma::uword>(nbp) ||
+      table.n_cols < static_cast<arma::uword>(ncl) || !table.is_finite()) {
+    critical(erroric0, fname, "bandpower binning matrix"); exit(1);
+  }
   if (this->params_->binning_matrix_kk != NULL) {
     free(this->params_->binning_matrix_kk);
   }
@@ -439,6 +449,10 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
 
   if (!theory_offset_filename.empty()) {
     matrix table = read_table(theory_offset_filename);
+    if (table.n_cols < 1 || table.n_rows < static_cast<arma::uword>(nbp) ||
+        !table.col(0).is_finite()) {
+      critical(erroric0, fname, "bandpower offsets"); exit(1);
+    }
     for (int i=0; i<nbp; i++) {
       this->params_->theory_offset_kk[i] = static_cast<double>(table(i,0));
     }
@@ -484,7 +498,7 @@ void IPCMB::set_kk_binning_bandpower (
   if (!(lmin > 0)) [[unlikely]] {
     critical(errorns2, fname, "lmin", lmin); exit(1);
   }
-  if (!(lmax > 0)) [[unlikely]] {
+  if (lmax < lmin) [[unlikely]] {
     critical(errorns2, fname, "lmax", lmax); exit(1);
   }
   debug("{}: {} = {} selected.", fname, "nbins", nb);

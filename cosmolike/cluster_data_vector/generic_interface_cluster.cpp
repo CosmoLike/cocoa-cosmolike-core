@@ -1036,6 +1036,11 @@ void append_cluster_blocks(DataVectorLayout& layout)
   const int64_t richness = cluster.richness_nbin;
   layout.append("cg", angles*richness*cluster.cg_npowerspectra,
     cluster.probe[CLUSTER_PROBE_CG]);
+  if (cluster.probe[CLUSTER_PROBE_CG]) {
+    for (int n=0; n<cluster.cg_npowerspectra; n++) {
+      layout.bin_pairs.push_back({ZC_cg(n), ZG_cg(n)});
+    }
+  }
   layout.append("N", richness*cluster.zdist_nbin,
     cluster.probe[CLUSTER_PROBE_N]);
   layout.append("cc", angles*cluster_richness_npairs()*cluster.cc_npowerspectra,

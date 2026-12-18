@@ -5477,9 +5477,17 @@ void IP::set(
     }
     band_centers_.assign(like.ell, like.ell + like.Ncl);
   }
-  set_mask(mask_file);
-  set_data(data_file);
-  set_inv_cov(cov_file);
+  // A Python caller can catch a file parsing error. Never expose the
+  // new mask without the corresponding measurements and inverse.
+  try {
+    set_mask(mask_file);
+    set_data(data_file);
+    set_inv_cov(cov_file);
+  }
+  catch (...) {
+    reset();
+    throw;
+  }
 }
 
 void IP::set_mask(const std::string& filename)
@@ -5971,6 +5979,11 @@ void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
   layout.append("ss", (real ? 2 : 1)*bins*tomo.shear_Npowerspectra,
     like.probe[PROBE_SS]);
   layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[PROBE_GS]);
+  if (like.probe[PROBE_GS]) {
+    for (int n=0; n<tomo.ggl_Npowerspectra; n++) {
+      layout.bin_pairs.push_back({ZL(n), ZS(n)});
+    }
+  }
   layout.append("gg", bins*tomo.clustering_Npowerspectra, like.probe[PROBE_GG]);
 }
 

@@ -3,6 +3,10 @@
 
 clusterparams cluster =
 {
+  .integration_accuracy_cg = 1.0,
+  .integration_accuracy_cc = 1.0,
+  .integration_accuracy_cs = 1.0,
+  .integration_accuracy_n = 1.0,
   .zdist_table = NULL,
   .area_table = NULL
 };
