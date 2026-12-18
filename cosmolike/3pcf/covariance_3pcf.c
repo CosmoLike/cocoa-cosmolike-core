@@ -103,21 +103,22 @@ static const double critical_density_3pcf = 2.77536627e11;
 void filtered_pair_3pcf(
   const int nfield,            // number of field/filter labels
   const int nell,              // number of multipole quadrature nodes
-  const int nr,                // number of separation samples
+  const int nradial,                // number of separation samples
   const double* ell,           // nonnegative multipoles [nell]
   const double* ell_weights,   // quadrature weights for dell [nell]
-  const double* r,             // nonnegative separations, radians [nr]
+  // nonnegative separations, radians [nradial]
+  const double* separations,
   const double* filters,       // real Fourier filters [nfield,nell]
   const double* power,         // total angular power [nfield,nfield,nell]
-  double* out                  // pair functions [nfield,nfield,nr]
+  double* out                  // pair functions [nfield,nfield,nradial]
 )
 {
   if (nfield <= 0
       || nell <= 0
-      || nr <= 0
+      || nradial <= 0
       || NULL == ell
       || NULL == ell_weights
-      || NULL == r
+      || NULL == separations
       || NULL == filters
       || NULL == power
       || NULL == out) {
@@ -130,26 +131,26 @@ void filtered_pair_3pcf(
   // double to 1/(2*pi).
   const double inverse_two_pi = 0.5*M_1_PI;
 
-  if ((size_t)nell > (size_t)INT_MAX/(size_t)nr) {
+  if ((size_t)nell > (size_t)INT_MAX/(size_t)nradial) {
     log_fatal("filtered_pair_3pcf: Bessel table size overflow");
     exit(1);
   }
 
-  double* bessel_table = malloc1d((int)((size_t)nell*nr));
+  double* bessel_table = malloc1d((int)((size_t)nell*nradial));
 
   // J0 depends only on the two geometric coordinates. Calculate it once
   // per (ell,r), before any field-pair contraction. A row stores adjacent
   // radii contiguously so that two SIMD lanes need one ordinary load.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
   for (int multipole=0; multipole<nell; multipole++) {
-    for (int radial=0; radial<nr; radial++) {
-      bessel_table[(size_t)multipole*nr + radial] =
-        gsl_sf_bessel_J0(ell[multipole]*r[radial]);
+    for (int radial=0; radial<nradial; radial++) {
+      bessel_table[(size_t)multipole*nradial + radial] =
+        gsl_sf_bessel_J0(ell[multipole]*separations[radial]);
     }
   }
 
   // collapse(2) distributes ordered pairs (i,j), each with its own row of
-  // nr outputs. No worker writes another pair's row. Both orders are
+  // nradial outputs. No worker writes another pair's row. Both orders are
   // evaluated so that the caller's power rows determine their own values.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
   for (int i=0; i<nfield; i++) {
@@ -158,14 +159,14 @@ void filtered_pair_3pcf(
       const double* restrict filter_i = filters + (size_t)i*nell;
       const double* restrict filter_j = filters + (size_t)j*nell;
       const double* restrict spectrum = power + field_pair*nell;
-      double* restrict correlation = out + field_pair*nr;
+      double* restrict correlation = out + field_pair*nradial;
 
       // restrict tells the compiler that writes through correlation do
       // not change the input rows. Read-only rows may coincide, as happens
       // for i=j. Accesses in this loop use these qualified row pointers.
       // Each lane accumulates K_ij at its own r in increasing ell order:
       // scalar_sum += dell_weight*ell/(2*pi)*U_i*U_j*P_ij*J0(ell*r).
-      for (int radial=0; radial<nr; radial++) {
+      for (int radial=0; radial<nradial; radial++) {
         correlation[radial] = 0.0;
       }
 
@@ -175,7 +176,7 @@ void filtered_pair_3pcf(
         coefficient *= filter_i[multipole]*filter_j[multipole];
         coefficient *= spectrum[multipole];
         const double* restrict bessel_row =
-          bessel_table + (size_t)multipole*nr;
+          bessel_table + (size_t)multipole*nradial;
 
         // Each radius shares the same filter/power coefficient. Hoisting
         // it outside the radius loop avoids recomputing it for every pair
@@ -187,7 +188,7 @@ void filtered_pair_3pcf(
         // Lanes hold neighboring radii: the low lane accumulates the
         // output at r[radial], the high lane at r[radial + 1]. Each sum
         // stays in its own lane; nothing crosses between them.
-        for (; radial + 1 < nr; radial += 2) {
+        for (; radial + 1 < nradial; radial += 2) {
           // Load the two running sums correlation[radial] and
           // correlation[radial + 1]; the unaligned load needs no
           // special address.
@@ -204,7 +205,7 @@ void filtered_pair_3pcf(
 
         // An odd radial count leaves one value with the identical scalar
         // expression. It is updated at this same multipole node.
-        if (radial < nr) {
+        if (radial < nradial) {
           volatile double contribution = coefficient*bessel_row[radial];
           correlation[radial] += contribution;
         }
@@ -378,17 +379,17 @@ void connected_gram_3pcf(
 // ---------------------------------------------------------------------------
 void gaussian_aperture_covariance_3pcf(
   const int nfield,            // number of field/filter labels
-  const int nr,                // number of radial quadrature nodes
+  const int nradial,                // number of radial quadrature nodes
   const int nrow,              // number of cubic observable rows
   const int* triplets,         // zero-based field labels [nrow,3]
-  const double* pair,          // K_ij(r) [nfield,nfield,nr]
+  const double* pair,          // K_ij(r) [nfield,nfield,nradial]
   const double* pair_zero,     // K_ij(0) [nfield,nfield]
-  const double* radial_weights, // complete radial/window measure [nr]
+  const double* radial_weights, // complete radial/window measure [nradial]
   double* out                  // symmetric covariance [nrow,nrow]
 )
 {
   if (nfield <= 0
-      || nr <= 0
+      || nradial <= 0
       || nrow <= 0
       || NULL == triplets
       || NULL == pair
@@ -428,30 +429,31 @@ void gaussian_aperture_covariance_3pcf(
   // Symmetric input correlations make that reflection the same covariance.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
   for (int i=0; i<nrow; i++) {
-    const int* a = triplets + (size_t)i*3;
+    const int* first_triplet = triplets + (size_t)i*3;
 
     // Each j supplies a second cubic estimator. The pointer tables below
-    // name its nine possible cross-correlations without copying their nr
+    // name its nine possible cross-correlations without copying their
     // values; repeated labels may correctly point to the same input row.
     for (int j=i; j<nrow; j++) {
-      const int* b = triplets + (size_t)j*3;
+      const int* second_triplet = triplets + (size_t)j*3;
       const double* cross[9];
       double zero_product[9];
 
-      // Choosing p and q selects the one cross-pair. The two remaining
-      // positions in each triplet supply its within-center correlation.
-      for (int p=0; p<3; p++) {
-        const int left0 = a[remaining[p][0]];
-        const int left1 = a[remaining[p][1]];
+      // Choose one leg from each triplet for the cross-pair. The two
+      // remaining legs in each triplet give its correlation at zero lag.
+      for (int first_leg=0; first_leg<3; first_leg++) {
+        const int left0 = first_triplet[remaining[first_leg][0]];
+        const int left1 = first_triplet[remaining[first_leg][1]];
         const double left_zero = pair_zero[(size_t)left0*nfield + left1];
-        for (int q=0; q<3; q++) {
-          const int right0 = b[remaining[q][0]];
-          const int right1 = b[remaining[q][1]];
+        for (int second_leg=0; second_leg<3; second_leg++) {
+          const int right0 = second_triplet[remaining[second_leg][0]];
+          const int right1 = second_triplet[remaining[second_leg][1]];
           const double right_zero =
             pair_zero[(size_t)right0*nfield + right1];
-          const size_t field_pair = (size_t)a[p]*nfield + b[q];
-          cross[p*3 + q] = pair + field_pair*nr;
-          zero_product[p*3 + q] = left_zero*right_zero;
+          const size_t field_pair = (size_t)first_triplet[first_leg]*nfield +
+            second_triplet[second_leg];
+          cross[first_leg*3 + second_leg] = pair + field_pair*nradial;
+          zero_product[first_leg*3 + second_leg] = left_zero*right_zero;
         }
       }
 
@@ -461,7 +463,7 @@ void gaussian_aperture_covariance_3pcf(
       // The two lanes form the full Wick integrand at adjacent radial
       // nodes. Scalar equivalent: density = sum of six K*K*K terms plus
       // nine K*K(0)*K(0) terms; sum += radial_weight*density.
-      for (; ir + 1 < nr; ir += 2) {
+      for (; ir + 1 < nradial; ir += 2) {
         // Start both radial-node integrands at zero.
         v2d density = simde_mm_setzero_pd();
 
@@ -509,9 +511,9 @@ void gaussian_aperture_covariance_3pcf(
         sum += values[1];
       }
 
-      // An odd nr has one last sample. Evaluate its pairings in the same
+      // An odd grid has one last sample. Evaluate its pairings in the same
       // order as the two-lane loop, then add its weighted contribution.
-      if (ir < nr) {
+      if (ir < nradial) {
         double density = 0.0;
         for (int permutation=0; permutation<6; permutation++) {
           const int* order = permutations[permutation];
@@ -704,16 +706,16 @@ static inline double covariance_dot_3pcf(
   for (; node + 1 < count; node += 2) {
     // Load weights[node] and weights[node + 1]; loadu reads two valid
     // array elements and needs no aligned address.
-    const v2d w = simde_mm_loadu_pd(weights + node);
+    const v2d vWeights = simde_mm_loadu_pd(weights + node);
     // Load the first function at the same two nodes.
-    const v2d a = simde_mm_loadu_pd(first + node);
+    const v2d vFirst = simde_mm_loadu_pd(first + node);
     // Load the second function at the same two nodes.
-    const v2d b = simde_mm_loadu_pd(second + node);
+    const v2d vSecond = simde_mm_loadu_pd(second + node);
     // Multiply lane by lane: lane 0 holds first[node]*second[node] and
     // lane 1 holds first[node + 1]*second[node + 1], each rounded once.
-    const v2d ab = simde_mm_mul_pd(a, b);
+    const v2d vProduct = simde_mm_mul_pd(vFirst, vSecond);
     // Apply each node's integration weight to its own lane.
-    const v2d weighted = simde_mm_mul_pd(w, ab);
+    const v2d weighted = simde_mm_mul_pd(vWeights, vProduct);
     double value[2];
     // Copy both lanes into a two-element buffer on the stack.
     simde_mm_storeu_pd(value, weighted);
@@ -761,8 +763,8 @@ static inline double covariance_filter_3pcf(
   if (0.0 == radius) {
     return 1.0;
   }
-  const double x = ell*radius;
-  const double square = x*x;
+  const double filter_argument = ell*radius;
+  const double square = filter_argument*filter_argument;
   return 0.5*square*exp(-0.5*square);
 }
 
@@ -786,24 +788,25 @@ static inline double covariance_filter_3pcf(
 // rounding and both outputs stay smooth across it.
 //
 // Parameters:
-//   x          - dimensionless argument kR
+//   filter_argument - dimensionless argument kR
 //   window     - out: W(x)
 //   derivative - out: dW/dln x = dW/dln R at fixed k
 static inline void covariance_tophat_3pcf(
-  double x, // dimensionless argument kR
+  double filter_argument, // dimensionless argument kR
   double* window, // out: W(x)
   double* derivative // out: dW/dln x = dW/dln R at fixed k
 )
 {
-  const double square = x*x;
-  if (fabs(x) < 0.01) {
+  const double square = filter_argument*filter_argument;
+  if (fabs(filter_argument) < 0.01) {
     *window = 1.0 - square/10.0 + square*square/280.0
       - square*square*square/15120.0;
     *derivative = -square/5.0 + square*square/70.0
       - square*square*square/2520.0;
   } else {
-    *window = 3.0*(sin(x) - x*cos(x))/(x*square);
-    *derivative = 3.0*sin(x)/x - 3.0*(*window);
+    *window = 3.0*(sin(filter_argument) - filter_argument
+      *cos(filter_argument))/(filter_argument*square);
+    *derivative = 3.0*sin(filter_argument)/filter_argument - 3.0*(*window);
   }
 }
 
@@ -890,7 +893,7 @@ static inline double covariance_nfw_3pcf(
 static void covariance_variance_check_3pcf(
   const covariance_input_3pcf* input, // grids and optional variance snapshot
   const int nz, // redshift count of the actual halo request
-  const double* z, // redshift nodes of that request [nz]
+  const double* redshifts, // redshift nodes of that request [nz]
   const double rho // density defining the current halo smoothing radii
 )
 {
@@ -912,7 +915,7 @@ static void covariance_variance_check_3pcf(
     "requested redshift count and the current halo reference density");
     exit(1); }
   for (int iz=0; iz<nz; iz++) {
-    if (z[iz] != input->halo_z[iz]) { log_fatal(
+    if (redshifts[iz] != input->halo_z[iz]) { log_fatal(
       "physical 3pcf covariance: variance redshifts differ from the "
       "halo request; prepare a matching snapshot"); exit(1); }
   }
@@ -980,7 +983,7 @@ void covariance_halos_3pcf(
   const physics_model_3pcf* model, // linear power and cosmology
   const covariance_input_3pcf* input, // k/dk, M/dM and the halo prescription
   int nz, // redshift count
-  const double* z, // redshifts [nz]
+  const double* redshifts, // redshifts [nz]
   int nk_profile, // profile wavenumber count
   const double* k_profile, // [nk_profile], nonnegative h/Mpc
   double* sigma2, // variance [nz,nmass]
@@ -994,24 +997,24 @@ void covariance_halos_3pcf(
   // expressed in (Msun/h)/(Mpc/h)^3 - in these h-scaled units its value
   // carries no leftover factor of h. Multiplied by Omega_m it is today's
   // comoving mean matter density, the rho_m of the M200m halo definition.
-  if (!(model && input && z && sigma2 && dndm && bias
+  if (!(model && input && redshifts && sigma2 && dndm && bias
         && concentration && (nk_profile == 0 || (k_profile && profile)))) {
     log_fatal("physical 3pcf covariance: missing halo-table input or output");
     exit(1);
   }
   const double rho = critical_density_3pcf*physics_omega_m_3pcf(model);
-  const int nm = input->nmass;
+  const int nmass = input->nmass;
 
   if (!(nz > 0
-        && nm > 0
+        && nmass > 0
         && input->nk > 0
         && nk_profile >= 0)) {
     log_fatal("physical 3pcf covariance: invalid halo-table dimensions");
     exit(1);
 
   }
-  covariance_variance_check_3pcf(input, nz, z, rho);
-  const size_t halo_count = covariance_product_3pcf(nz, nm);
+  covariance_variance_check_3pcf(input, nz, redshifts, rho);
+  const size_t halo_count = covariance_product_3pcf(nz, nmass);
   if (nk_profile > 0) {
     covariance_product_3pcf(halo_count, nk_profile);
     // serial first build of the shared NFW table (its banner): the
@@ -1029,7 +1032,7 @@ void covariance_halos_3pcf(
     for (int iz=0; iz<nz; iz++) {
       for (int ik=0; ik<input->nk; ik++) {
         power[(size_t)iz*input->nk + ik] =
-          physics_power_3pcf(model, input->k[ik], z[iz], 0);
+          physics_power_3pcf(model, input->k[ik], redshifts[iz], 0);
       }
     }
   }
@@ -1050,8 +1053,8 @@ void covariance_halos_3pcf(
   //    transform u(k) at the profile wavenumbers.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
   for (int iz=0; iz<nz; iz++) {
-    for (int im=0; im<nm; im++) {
-      const size_t index = (size_t)iz*nm + im;
+    for (int im=0; im<nmass; im++) {
+      const size_t index = (size_t)iz*nmass + im;
       const double mass = input->mass[im];
       const double radius = cbrt(3.0*mass/(4.0*M_PI*rho));
       double variance = 0.0;
@@ -1089,7 +1092,7 @@ void covariance_halos_3pcf(
       double collapse = input->delta_c;
       if (1 == input->collapse_model) {
         collapse *= 1.0 + 0.0123*log10(
-          physics_omega_m_z_3pcf(model, z[iz]));
+          physics_omega_m_z_3pcf(model, redshifts[iz]));
       }
       // peak holds the squared peak height nu^2 = delta_c^2/sigma^2, and
       // apeak holds the Sheth-Tormen rescaled a*nu^2; both variables
@@ -1103,9 +1106,9 @@ void covariance_halos_3pcf(
         *(1.0 + pow(apeak, -input->st_p))*exp(-0.5*apeak);
       // Duffy concentration c = A (M/M_pivot)^B (1+z)^C with the
       // explicit input coefficients (see the function header).
-      const double c = input->concentration_a
+      const double halo_concentration = input->concentration_a
         *pow(mass/input->concentration_pivot, input->concentration_b)
-        *pow(1.0 + z[iz], input->concentration_c);
+        *pow(1.0 + redshifts[iz], input->concentration_c);
 
       sigma2[index] = variance;
       dndm[index] = -rho/(mass*mass)*slope/(2.0*variance)*multiplicity;
@@ -1114,14 +1117,14 @@ void covariance_halos_3pcf(
       //   b_1 = 1 + [a nu^2 - 1 + 2p/(1 + (a nu^2)^p)] / delta_c.
       bias[index] = 1.0 + (apeak - 1.0 + 2.0*input->st_p
         /(1.0 + pow(apeak, input->st_p)))/collapse;
-      concentration[index] = c;
+      concentration[index] = halo_concentration;
 
       // radius encloses the mean density once, r200 encloses it 200
       // times: M = (4 pi/3) 200 rho_m r200^3, so r200 = radius/200^(1/3).
       const double r200 = radius/cbrt(200.0);
       for (int ik=0; ik<nk_profile; ik++) {
         profile[index*nk_profile + ik] =
-          covariance_nfw_3pcf(k_profile[ik], r200, c);
+          covariance_nfw_3pcf(k_profile[ik], r200, halo_concentration);
       }
     }
   }
@@ -1147,7 +1150,7 @@ void covariance_halos_3pcf(
 typedef struct {
   const physics_model_3pcf* model;    // borrowed matter and source model
   const covariance_input_3pcf* in;    // borrowed grids and row definitions
-  int ns;                             // source bins in the model
+  int nsource;                        // source bins in the model
   int nz;                             // redshift nodes of the radial grid
   int nt;                             // source triples ns(ns+1)(ns+2)/6
   size_t ngeometry;                   // Fourier triangles ng = nl*nl*nphi
@@ -1230,33 +1233,34 @@ static inline double covariance_window_3pcf(
   if (1 == in->center_window) {
     const double radius = sqrt(in->area/M_PI);
     if (fourier) {
-      const double x = value*radius;
-      const double amplitude = 0.0 == x ? 1.0
-        : 2.0*gsl_sf_bessel_J1(x)/x;
+      const double window_argument_x = value*radius;
+      const double amplitude = 0.0 == window_argument_x ? 1.0
+        : 2.0*gsl_sf_bessel_J1(window_argument_x)/window_argument_x;
       return amplitude*amplitude;
     }
-    const double x = value/(2.0*radius);
-    if (x >= 1.0) {
+    const double window_argument_x = value/(2.0*radius);
+    if (window_argument_x >= 1.0) {
       return 0.0;
     }
-    return (2.0/M_PI)*(acos(x) - x*sqrt(1.0 - x*x))/in->area;
+    return (2.0/M_PI)*(acos(window_argument_x) - window_argument_x*sqrt(1.0 -
+      window_argument_x*window_argument_x))/in->area;
   }
 
   const double side = sqrt(in->area);
   double sum = 0.0;
   for (int angle=0; angle<in->nphi; angle++) {
-    const double x = value*cos(in->phi[angle]);
-    const double y = value*sin(in->phi[angle]);
+    const double window_argument_x = value*cos(in->phi[angle]);
+    const double window_argument_y = value*sin(in->phi[angle]);
     double factor;
     if (fourier) {
-      const double a = 0.5*side*x;
-      const double b = 0.5*side*y;
-      const double sx = 0.0 == a ? 1.0 : sin(a)/a;
-      const double sy = 0.0 == b ? 1.0 : sin(b)/b;
+      const double half_side_x = 0.5*side*window_argument_x;
+      const double half_side_y = 0.5*side*window_argument_y;
+      const double sx = 0.0 == half_side_x ? 1.0 : sin(half_side_x)/half_side_x;
+      const double sy = 0.0 == half_side_y ? 1.0 : sin(half_side_y)/half_side_y;
       factor = sx*sx*sy*sy;
     } else {
-      factor = fmax(0.0, 1.0 - fabs(x)/side)
-        *fmax(0.0, 1.0 - fabs(y)/side)/in->area;
+      factor = fmax(0.0, 1.0 - fabs(window_argument_x)/side)
+        *fmax(0.0, 1.0 - fabs(window_argument_y)/side)/in->area;
     }
     sum += in->dphi[angle]*(0.5*M_1_PI)*factor;
   }
@@ -1269,12 +1273,12 @@ static inline double covariance_window_3pcf(
 // geometry tables: the angle runs fastest, then the second magnitude p.
 static inline size_t covariance_geometry_3pcf(
   const covariance_input_3pcf* in, // supplies the nell and nphi extents
-  int q, // first Fourier-magnitude node, in [0,nell)
-  int p, // second Fourier-magnitude node, in [0,nell)
+  int first_multipole, // first Fourier-magnitude node, in [0,nell)
+  int second_multipole, // second Fourier-magnitude node, in [0,nell)
   int angle // relative-angle node, in [0,nphi)
 )
 {
-  return ((size_t)q*in->nell + p)*in->nphi + angle;
+  return ((size_t)first_multipole*in->nell + second_multipole)*in->nphi + angle;
 }
 
 
@@ -1286,15 +1290,16 @@ static inline size_t covariance_geometry_3pcf(
 // zero; no neighborhood of nearly degenerate physical triangles is
 // removed.
 static inline double covariance_closure_3pcf(
-  double q, // first Fourier magnitude
-  double p, // second Fourier magnitude
+  double first_magnitude, // first Fourier magnitude
+  double second_magnitude, // second Fourier magnitude
   double phi // relative angle between the two vectors, radians
 )
 {
-  if (q == p && M_PI == phi) {
+  if (first_magnitude == second_magnitude && M_PI == phi) {
     return 0.0;
   }
-  return hypot(q + p*cos(phi), p*sin(phi));
+  return hypot(first_magnitude + second_magnitude*cos(phi), second_magnitude
+    *sin(phi));
 }
 
 
@@ -1302,14 +1307,16 @@ static inline double covariance_closure_3pcf(
 // a and b carry the attached filters, source is the separated leg c.
 static inline size_t covariance_bspec_3pcf(
   const covariance_work_3pcf* work, // supplies the nfield, ns and nell extents
-  int a, // field label of the first attached filter
-  int b, // field label of the second attached filter
+  int first_field, // field label of the first attached filter
+  int second_field, // field label of the second attached filter
   int source, // source bin of the separated leg c
   int ell // Fourier-magnitude node q, in [0,nell)
 )
 {
   const covariance_input_3pcf* in = work->in;
-  return (((size_t)a*in->nfield + b)*work->ns + source)*in->nell + ell;
+  return (((size_t)first_field*in->nfield + second_field)
+    *work->nsource + source)
+    *in->nell + ell;
 }
 
 
@@ -1317,13 +1324,14 @@ static inline size_t covariance_bspec_3pcf(
 // the separated leg c is a field, because its filter is attached too.
 static inline size_t covariance_breal_3pcf(
   const covariance_input_3pcf* in, // supplies the nfield and nr extents
-  int a, // field label of the first attached filter
-  int b, // field label of the second attached filter
-  int c, // field label of the separated leg
+  int first_field, // field label of the first attached filter
+  int second_field, // field label of the second attached filter
+  int separated_field, // field label of the separated leg
   int radius // center-separation node r, in [0,nr)
 )
 {
-  return (((size_t)a*in->nfield + b)*in->nfield + c)*in->nr + radius;
+  return (((size_t)first_field*in->nfield + second_field)*in->nfield +
+    separated_field)*in->nr + radius;
 }
 
 
@@ -1335,13 +1343,13 @@ static inline size_t covariance_breal_3pcf(
 // signal.
 static inline double covariance_power_value_3pcf(
   const covariance_work_3pcf* work, // prepared Limber spectra and shape noise
-  int a, // first source bin
-  int b, // second source bin
+  int first_source, // first source bin
+  int second_source, // second source bin
   int ell, // Fourier node, in [0,nell)
   int mode // 0 E-mode spectrum plus noise; 1 B-mode (noise)
 )
 {
-  const size_t pair = (size_t)a*work->ns + b;
+  const size_t pair = (size_t)first_source*work->nsource + second_source;
   const double noise = work->in->noise[pair];
   return 0 == mode ? work->power[pair*work->in->nell + ell] + noise : noise;
 }
@@ -1372,15 +1380,15 @@ static inline double covariance_power_value_3pcf(
 // Parameters:
 //   in    - row definitions, field radii and separation bins
 //   row   - the quadratic row (Map^2 or xi)
-//   p, q  - Fourier magnitudes of the row's first and second leg
+//   first_magnitude, second_magnitude - Fourier magnitudes of the legs
 //   angle - relative angle phi between the two Fourier vectors
 //   ee    - out: kernel for equal-parity (EE or BB) spectra
 //   eb    - out: kernel for mixed E*B spectra
 static inline void covariance_quadratic_3pcf(
   const covariance_input_3pcf* in, // rows, field radii and separation bins
   int row, // the quadratic row (Map^2 or xi)
-  double p, // Fourier magnitude of the row's first leg
-  double q, // Fourier magnitude of the row's second leg
+  double first_magnitude, // Fourier magnitude of the row's first leg
+  double second_magnitude, // Fourier magnitude of the row's second leg
   double angle, // relative angle phi between the two vectors
   double* ee, // out: kernel for equal-parity (EE or BB) spectra
   double* eb // out: kernel for mixed E*B spectra
@@ -1390,14 +1398,14 @@ static inline void covariance_quadratic_3pcf(
   const int* fields = in->row_fields + (size_t)row*3;
 
   if (0 == kind) {
-    *ee = covariance_filter_3pcf(p, in->field_radius[fields[0]])
-      *covariance_filter_3pcf(q, in->field_radius[fields[1]]);
+    *ee = covariance_filter_3pcf(first_magnitude, in->field_radius[fields[0]])
+      *covariance_filter_3pcf(second_magnitude, in->field_radius[fields[1]]);
     *eb = 0.0;
     return;
   }
 
-  const double dx = p - q*cos(angle);
-  const double dy = -q*sin(angle);
+  const double dx = first_magnitude - second_magnitude*cos(angle);
+  const double dy = -second_magnitude*sin(angle);
   const double separation_wave = 0.5*hypot(dx, dy);
   double bessel = 0.0;
   const int order = 2 == kind ? 0 : 4;
@@ -1437,18 +1445,18 @@ static int covariance_quadratic_equal_3pcf(
 
   if (0 == in->row_kind[first]) {
     for (int leg=0; leg<2; leg++) {
-      const int a = in->row_fields[(size_t)first*3 + leg];
-      const int b = in->row_fields[(size_t)second*3 + leg];
-      if (in->field_radius[a] != in->field_radius[b]) {
+      const int first_entry = in->row_fields[(size_t)first*3 + leg];
+      const int second_entry = in->row_fields[(size_t)second*3 + leg];
+      if (in->field_radius[first_entry] != in->field_radius[second_entry]) {
         return 0;
       }
     }
   } else {
-    for (int t=0; t<in->ntheta; t++) {
-      const size_t a = (size_t)first*in->ntheta + t;
-      const size_t b = (size_t)second*in->ntheta + t;
-      if (in->theta[a] != in->theta[b]
-        || in->theta_weight[a] != in->theta_weight[b]) {
+    for (int angle_node=0; angle_node<in->ntheta; angle_node++) {
+      const size_t first_entry = (size_t)first*in->ntheta + angle_node;
+      const size_t second_entry = (size_t)second*in->ntheta + angle_node;
+      if (in->theta[first_entry] != in->theta[second_entry]
+        || in->theta_weight[first_entry] != in->theta_weight[second_entry]) {
         return 0;
       }
     }
@@ -1468,15 +1476,16 @@ static void covariance_prepare_geometry_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int ns = work->ns;
+  const int nsource = work->nsource;
   const int nz = work->nz;
-  const int nf = in->nfield;
-  const int nl = in->nell;
-  const int nr = in->nr;
-  const size_t source_pairs = covariance_product_3pcf(ns, ns);
-  const size_t field_pairs = covariance_product_3pcf(nf, nf);
+  const int nfield = in->nfield;
+  const int nmultipole = in->nell;
+  const int nradial = in->nr;
+  const size_t source_pairs = covariance_product_3pcf(nsource, nsource);
+  const size_t field_pairs = covariance_product_3pcf(nfield, nfield);
   const size_t source_triples = covariance_product_3pcf(
-    covariance_product_3pcf(ns, (size_t)ns + 1), (size_t)ns + 2)/6;
+    covariance_product_3pcf(nsource, (size_t)nsource + 1), (size_t)nsource +
+      2)/6;
 
   if (!(source_triples <= INT_MAX)) {
     log_fatal("physical 3pcf covariance: source-triplet count exceeds the "
@@ -1486,41 +1495,45 @@ static void covariance_prepare_geometry_3pcf(
 
   work->nt = (int)source_triples;
   work->ngeometry = covariance_product_3pcf(
-    covariance_product_3pcf(nl, nl), in->nphi);
-  const size_t ng = work->ngeometry; // Fourier triangles (q, p, phi)
+    covariance_product_3pcf(nmultipole, nmultipole), in->nphi);
+  const size_t ngeometry = work->ngeometry; // Fourier triangles (q, p, phi)
 
   for (int row=0; row<in->nrow; row++) {
     work->has_cubic = work->has_cubic || 1 == in->row_kind[row];
   }
 
-  work->lens = calloc1d((int)covariance_product_3pcf(ns, nz));
+  work->lens = calloc1d((int)covariance_product_3pcf(nsource, nz));
   work->triples = malloc1d_int((int)covariance_product_3pcf(work->nt, 3));
   memset(work->triples, 0, sizeof(int)*(size_t)work->nt*3);
   work->triple_index = malloc1d_int(
-    (int)covariance_product_3pcf(source_pairs, ns));
-  memset(work->triple_index, 0, sizeof(int)*source_pairs*ns);
-  work->filters = calloc1d((int)covariance_product_3pcf(nf, nl));
-  work->power = calloc1d((int)covariance_product_3pcf(source_pairs, nl));
+    (int)covariance_product_3pcf(source_pairs, nsource));
+  memset(work->triple_index, 0, sizeof(int)*source_pairs*nsource);
+  work->filters = calloc1d((int)covariance_product_3pcf(nfield, nmultipole));
+  work->power = calloc1d((int)covariance_product_3pcf(source_pairs,
+    nmultipole));
 
   // A purely quadratic request involves no bispectrum, no S table and
   // no three-field correlation. Such a request keeps its Gaussian and
   // connected halo terms but skips every matter-triangle and
   // aperture-partition table, which would otherwise dominate memory.
   if (work->has_cubic) {
-    work->closure_filters = calloc1d((int)covariance_product_3pcf(nf, ng));
-    work->bispectrum = calloc1d((int)covariance_product_3pcf(work->nt, ng));
+    work->closure_filters = calloc1d((int)covariance_product_3pcf(nfield,
+      ngeometry));
+    work->bispectrum = calloc1d((int)covariance_product_3pcf(work->nt,
+      ngeometry));
     work->bspec = calloc1d((int)covariance_product_3pcf(field_pairs,
-      covariance_product_3pcf(ns, nl)));
+      covariance_product_3pcf(nsource, nmultipole)));
     if (!in->large_area) {
       work->breal = calloc1d((int)covariance_product_3pcf(field_pairs,
-        covariance_product_3pcf(nf, nr)));
+        covariance_product_3pcf(nfield, nradial)));
     }
-    work->pair = calloc1d((int)covariance_product_3pcf(field_pairs, nr));
+    work->pair = calloc1d((int)covariance_product_3pcf(field_pairs, nradial));
     work->pair_zero = calloc1d((int)field_pairs);
-    work->pair_window = calloc1d((int)covariance_product_3pcf(field_pairs, nl));
+    work->pair_window = calloc1d((int)covariance_product_3pcf(field_pairs,
+      nmultipole));
   }
-  work->radial_measure = calloc1d(nr);
-  work->fourier_measure = calloc1d(nl);
+  work->radial_measure = calloc1d(nradial);
+  work->fourier_measure = calloc1d(nmultipole);
   work->window_fourier = calloc1d(in->nwindow);
 
   // The large-area limit needs the quadratic kernel only at opposite
@@ -1548,53 +1561,61 @@ static void covariance_prepare_geometry_3pcf(
       }
       work->quadratic_index[row] = shape;
     }
-    work->geometry_window = calloc1d((int)ng);
+    work->geometry_window = calloc1d((int)ngeometry);
     if (work->nquadratic > 0) {
       const size_t quadratic_count = covariance_product_3pcf(
-        work->nquadratic, ng);
+        work->nquadratic, ngeometry);
       work->quadratic = calloc1d((int)quadratic_count);
       work->quadratic_mixed = calloc1d((int)quadratic_count);
     }
   }
 
-  const size_t radial_fourier = covariance_product_3pcf(nr, nl);
+  const size_t radial_fourier = covariance_product_3pcf(nradial, nmultipole);
   if (work->has_cubic || !in->large_area) {
     work->j0_radial = calloc1d((int)radial_fourier);
     work->j0_fourier = calloc1d((int)radial_fourier);
   }
   if (!in->large_area) {
-    work->j0_window = calloc1d((int)covariance_product_3pcf(in->nwindow, nr));
-    work->j2_profile = calloc1d((int)covariance_product_3pcf(in->nprofile, nl));
+    work->j0_window = calloc1d((int)covariance_product_3pcf(in->nwindow,
+      nradial));
+    work->j2_profile = calloc1d((int)covariance_product_3pcf(in->nprofile,
+      nmultipole));
   }
-  work->quadratic_zero = calloc1d((int)covariance_product_3pcf(in->nrow, nl));
-  work->radial_volume = calloc1d(nr);
+  work->quadratic_zero = calloc1d((int)covariance_product_3pcf(in->nrow,
+    nmultipole));
+  work->radial_volume = calloc1d(nradial);
 
   // The Bessel factors depend on geometry alone, not on halo mass or
   // cosmology, so one pass tabulates them for the whole call. J0 is
   // stored in both index orders so every later transform reads
   // contiguous nodes; duplicating this small matrix is cheaper than a
   // strided read in either direction.
-  for (int r=0; r<nr; r++) {
-    work->radial_volume[r] = 2.0*M_PI*in->radius[r]*in->dr[r];
+  for (int radial_node=0; radial_node<nradial; radial_node++) {
+    work->radial_volume[radial_node] = 2.0*M_PI*in->radius[radial_node]
+      *in->dr[radial_node];
     if (work->has_cubic || !in->large_area) {
-      for (int l=0; l<nl; l++) {
-        const double value = gsl_sf_bessel_J0(in->ell[l]*in->radius[r]);
-        work->j0_radial[(size_t)r*nl + l] = value;
-        work->j0_fourier[(size_t)l*nr + r] = value;
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        const double value = gsl_sf_bessel_J0(in->ell[multipole]
+          *in->radius[radial_node]);
+        work->j0_radial[(size_t)radial_node*nmultipole + multipole] = value;
+        work->j0_fourier[(size_t)multipole*nradial + radial_node] = value;
       }
     }
     if (!in->large_area) {
-      for (int q=0; q<in->nwindow; q++) {
-        work->j0_window[(size_t)q*nr + r] =
-          gsl_sf_bessel_J0(in->window_ell[q]*in->radius[r]);
+      for (int quadrature_node=0; quadrature_node<in->nwindow;
+        quadrature_node++) {
+        work->j0_window[(size_t)quadrature_node*nradial + radial_node] =
+          gsl_sf_bessel_J0(in->window_ell[quadrature_node]
+            *in->radius[radial_node]);
       }
     }
   }
   if (!in->large_area) {
-    for (int r=0; r<in->nprofile; r++) {
-      for (int l=0; l<nl; l++) {
-        work->j2_profile[(size_t)r*nl + l] =
-          gsl_sf_bessel_Jn(2, in->ell[l]*in->profile_radius[r]);
+    for (int radial_node=0; radial_node<in->nprofile; radial_node++) {
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        work->j2_profile[(size_t)radial_node*nmultipole + multipole] =
+          gsl_sf_bessel_Jn(2, in->ell[multipole]
+            *in->profile_radius[radial_node]);
       }
     }
   }
@@ -1604,17 +1625,18 @@ static void covariance_prepare_geometry_3pcf(
   // where the mixed E/B kernel vanishes identically.
   for (int row=0; row<in->nrow; row++) {
     if (1 != in->row_kind[row]) {
-      for (int l=0; l<nl; l++) {
+      for (int multipole=0; multipole<nmultipole; multipole++) {
         double unused;
-        covariance_quadratic_3pcf(in, row, in->ell[l], in->ell[l], M_PI,
-          work->quadratic_zero + (size_t)row*nl + l, &unused);
+        covariance_quadratic_3pcf(in, row, in->ell[multipole],
+          in->ell[multipole], M_PI,
+          work->quadratic_zero + (size_t)row*nmultipole + multipole, &unused);
       }
     }
   }
 
   // The model's g already contains the lensing prefactor, so the full
   // physical convergence weight is W = chi*(1 + z)*g, in h/Mpc.
-  for (int source=0; source<ns; source++) {
+  for (int source=0; source<nsource; source++) {
     for (int iz=0; iz<nz; iz++) {
       work->lens[(size_t)source*nz + iz] = work->chi[iz]
         *(1.0 + work->z[iz])*lens[(size_t)source*nz + iz];
@@ -1622,11 +1644,11 @@ static void covariance_prepare_geometry_3pcf(
   }
 
   int count = 0;
-  for (int first_source=0; first_source<ns; first_source++) {
+  for (int first_source=0; first_source<nsource; first_source++) {
     for (int second_source=first_source;
-      second_source<ns; second_source++) {
+      second_source<nsource; second_source++) {
       for (int third_source=second_source;
-        third_source<ns; third_source++) {
+        third_source<nsource; third_source++) {
         work->triples[(size_t)3*count] = first_source;
         work->triples[(size_t)3*count + 1] = second_source;
         work->triples[(size_t)3*count + 2] = third_source;
@@ -1644,36 +1666,39 @@ static void covariance_prepare_geometry_3pcf(
     const int orders[6][3] = {{0,1,2},{0,2,1},{1,0,2},
       {1,2,0},{2,0,1},{2,1,0}};
     for (int order=0; order<6; order++) {
-      work->triple_index[((size_t)sources[orders[order][0]]*ns
-        + sources[orders[order][1]])*ns + sources[orders[order][2]]] = index;
+      work->triple_index[((size_t)sources[orders[order][0]]*nsource
+        + sources[orders[order][1]])*nsource + sources[orders[order][2]]] =
+          index;
     }
   }
 
-  for (int field=0; field<nf; field++) {
+  for (int field=0; field<nfield; field++) {
     if (!(in->field_source[field] >= 0
-          && in->field_source[field] < ns)) {
+          && in->field_source[field] < nsource)) {
       log_fatal("physical 3pcf covariance: field source index out of range");
       exit(1);
     }
-    for (int l=0; l<nl; l++) {
-      work->filters[(size_t)field*nl + l] =
-        covariance_filter_3pcf(in->ell[l], in->field_radius[field]);
+    for (int multipole=0; multipole<nmultipole; multipole++) {
+      work->filters[(size_t)field*nmultipole + multipole] =
+        covariance_filter_3pcf(in->ell[multipole], in->field_radius[field]);
     }
   }
 
-  for (int r=0; r<nr; r++) {
+  for (int radial_node=0; radial_node<nradial; radial_node++) {
     const double window = in->large_area ? 1.0/in->area
-      : covariance_window_3pcf(in, in->radius[r], 0);
-    work->radial_measure[r] = 2.0*M_PI*in->radius[r]*in->dr[r]*window;
+      : covariance_window_3pcf(in, in->radius[radial_node], 0);
+    work->radial_measure[radial_node] = 2.0*M_PI*in->radius[radial_node]
+      *in->dr[radial_node]*window;
   }
 
-  for (int l=0; l<nl; l++) {
-    work->fourier_measure[l] = in->ell[l]*in->dell[l]*(0.5*M_1_PI);
+  for (int multipole=0; multipole<nmultipole; multipole++) {
+    work->fourier_measure[multipole] = in->ell[multipole]*in->dell[multipole]
+      *(0.5*M_1_PI);
   }
 
-  for (int q=0; q<in->nwindow; q++) {
-    work->window_fourier[q] =
-      covariance_window_3pcf(in, in->window_ell[q], 1);
+  for (int quadrature_node=0; quadrature_node<in->nwindow; quadrature_node++) {
+    work->window_fourier[quadrature_node] =
+      covariance_window_3pcf(in, in->window_ell[quadrature_node], 1);
   }
 
   // Fill the per-triangle tables: each geometry node fixes the closure
@@ -1686,25 +1711,29 @@ static void covariance_prepare_geometry_3pcf(
   // unfiltered leg (radius 0) stores 1.
   if (work->has_cubic || !in->large_area) {
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-    for (size_t g=0; g<ng; g++) {
-      const int angle = g%in->nphi;
-      const int p = (g/in->nphi)%nl;
-      const int q = g/((size_t)in->nphi*nl);
-      const double closure = covariance_closure_3pcf(in->ell[q], in->ell[p],
+    for (size_t geometry_index=0; geometry_index<ngeometry; geometry_index++) {
+      const int angle = geometry_index%in->nphi;
+      const int second_multipole = (geometry_index/in->nphi)%nmultipole;
+      const int first_multipole = geometry_index/((size_t)in->nphi*nmultipole);
+      const double closure = covariance_closure_3pcf(in->ell[first_multipole],
+        in->ell[second_multipole],
         in->phi[angle]);
       if (work->has_cubic) {
-        for (int field=0; field<nf; field++) {
-          work->closure_filters[(size_t)field*ng + g] =
+        for (int field=0; field<nfield; field++) {
+          work->closure_filters[(size_t)field*ngeometry + geometry_index] =
             covariance_filter_3pcf(closure, in->field_radius[field]);
         }
       }
       if (!in->large_area) {
-        work->geometry_window[g] = covariance_window_3pcf(in, closure, 1);
+        work->geometry_window[geometry_index] = covariance_window_3pcf(in,
+          closure, 1);
         for (int shape=0; shape<work->nquadratic; shape++) {
           const int row = work->quadratic_representative[shape];
-          covariance_quadratic_3pcf(in, row, in->ell[q], in->ell[p],
-            in->phi[angle], work->quadratic + (size_t)shape*ng + g,
-            work->quadratic_mixed + (size_t)shape*ng + g);
+          covariance_quadratic_3pcf(in, row, in->ell[first_multipole],
+            in->ell[second_multipole],
+            in->phi[angle], work->quadratic + (size_t)shape*ngeometry +
+              geometry_index,
+            work->quadratic_mixed + (size_t)shape*ngeometry + geometry_index);
         }
       }
     }
@@ -1721,9 +1750,9 @@ static void covariance_prepare_power_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int ns = work->ns;
+  const int nsource = work->nsource;
   const int nz = work->nz;
-  const int nl = in->nell;
+  const int nmultipole = in->nell;
   // Limber projection of the convergence spectra: at multipole ell the
   // line-of-sight integral collapses to
   //   C^ab(ell) = int dchi W_a(chi) W_b(chi) P(ell/chi, z) / chi^2.
@@ -1731,14 +1760,15 @@ static void covariance_prepare_power_3pcf(
   // loop tabulates it once per (z, ell) node; mode 2 asks the provider
   // for the nonlinear matter power at redshift z, the spectrum the
   // lensing two-point signal physically measures.
-  double* power_z = calloc1d((int)covariance_product_3pcf(nz, nl));
+  double* power_z = calloc1d((int)covariance_product_3pcf(nz, nmultipole));
 
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
   for (int iz=0; iz<nz; iz++) {
-    for (int l=0; l<nl; l++) {
+    for (int multipole=0; multipole<nmultipole; multipole++) {
       if (work->chi[iz] > 0.0) {
-        power_z[(size_t)iz*nl + l] = physics_power_3pcf(work->model,
-          in->ell[l]/work->chi[iz], work->z[iz], 2);
+        power_z[(size_t)iz*nmultipole + multipole] =
+          physics_power_3pcf(work->model,
+          in->ell[multipole]/work->chi[iz], work->z[iz], 2);
       }
     }
   }
@@ -1747,19 +1777,20 @@ static void covariance_prepare_power_3pcf(
   // kernels. One worker owns one (a, b) pair at one multipole, and the
   // inner redshift sum keeps the quadrature's input order.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
-  for (int a=0; a<ns; a++) {
-    for (int b=0; b<ns; b++) {
-      for (int l=0; l<nl; l++) {
+  for (int first_source=0; first_source<nsource; first_source++) {
+    for (int second_source=0; second_source<nsource; second_source++) {
+      for (int multipole=0; multipole<nmultipole; multipole++) {
         double value = 0.0;
         for (int iz=0; iz<nz; iz++) {
           if (work->chi[iz] > 0.0) {
-            value += work->dchi[iz]*work->lens[(size_t)a*nz + iz]
-              *work->lens[(size_t)b*nz + iz]
-              *power_z[(size_t)iz*nl + l]
+            value += work->dchi[iz]*work->lens[(size_t)first_source*nz + iz]
+              *work->lens[(size_t)second_source*nz + iz]
+              *power_z[(size_t)iz*nmultipole + multipole]
               /(work->chi[iz]*work->chi[iz]);
           }
         }
-        work->power[((size_t)a*ns + b)*nl + l] = value;
+        work->power[((size_t)first_source*nsource + second_source)*nmultipole
+          + multipole] = value;
       }
     }
   }
@@ -1777,8 +1808,8 @@ static void covariance_prepare_bispectrum_3pcf(
 {
   const covariance_input_3pcf* in = work->in;
   const int nz = work->nz;
-  const int nl = in->nell;
-  const size_t ng = work->ngeometry;
+  const int nmultipole = in->nell;
+  const size_t ngeometry = work->ngeometry;
   int nworker = 1;
   #ifdef _OPENMP
   nworker = omp_get_max_threads();
@@ -1800,16 +1831,17 @@ static void covariance_prepare_bispectrum_3pcf(
   // contracts that cached column with every triple's three lensing
   // kernels.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-  for (size_t g=0; g<ng; g++) {
+  for (size_t geometry_index=0; geometry_index<ngeometry; geometry_index++) {
     int worker = 0;
     #ifdef _OPENMP
     worker = omp_get_thread_num();
     #endif
     double* bz = local_b + (size_t)worker*bstride;
-    const int angle = g%in->nphi;
-    const int p = (g/in->nphi)%nl;
-    const int q = g/((size_t)in->nphi*nl);
-    const double closure = covariance_closure_3pcf(in->ell[q], in->ell[p],
+    const int angle = geometry_index%in->nphi;
+    const int second_multipole = (geometry_index/in->nphi)%nmultipole;
+    const int first_multipole = geometry_index/((size_t)in->nphi*nmultipole);
+    const double closure = covariance_closure_3pcf(in->ell[first_multipole],
+      in->ell[second_multipole],
       in->phi[angle]);
 
     for (int iz=0; iz<nz; iz++) {
@@ -1817,21 +1849,21 @@ static void covariance_prepare_bispectrum_3pcf(
       if (work->chi[iz] > 0.0 && closure > 0.0) {
         const double chi = work->chi[iz];
         bz[iz] = work->dchi[iz]/(chi*chi*chi*chi)
-          *physics_matter_3pcf(work->model, in->ell[q]/chi,
-            in->ell[p]/chi, closure/chi, work->z[iz], 0,
+          *physics_matter_3pcf(work->model, in->ell[first_multipole]/chi,
+            in->ell[second_multipole]/chi, closure/chi, work->z[iz], 0,
             in->baryon_strength);
       }
     }
 
-    for (int t=0; t<work->nt; t++) {
-      const int* sources = work->triples + (size_t)3*t;
+    for (int triple_index=0; triple_index<work->nt; triple_index++) {
+      const int* sources = work->triples + (size_t)3*triple_index;
       double value = 0.0;
       for (int iz=0; iz<nz; iz++) {
         value += bz[iz]*work->lens[(size_t)sources[0]*nz + iz]
           *work->lens[(size_t)sources[1]*nz + iz]
           *work->lens[(size_t)sources[2]*nz + iz];
       }
-      work->bispectrum[(size_t)t*ng + g] = value;
+      work->bispectrum[(size_t)triple_index*ngeometry + geometry_index] = value;
     }
   }
 
@@ -1858,19 +1890,19 @@ static void covariance_prepare_3pcf(
   const covariance_input_3pcf* in = work->in;
   const double* lens;
   const double* shape;
-  physics_radial_3pcf(work->model, &work->ns, &work->nz, &work->z,
+  physics_radial_3pcf(work->model, &work->nsource, &work->nz, &work->z,
     &work->chi, &work->dchi, &lens, &shape);
   covariance_variance_check_3pcf(in, work->nz, work->z,
     critical_density_3pcf*physics_omega_m_3pcf(work->model));
 
-  const int ns = work->ns;   // source bins
-  const int nf = in->nfield; // field labels
-  const int nl = in->nell;   // Fourier nodes
-  const int nr = in->nr;     // center-separation nodes
+  const int nsource = work->nsource;   // source bins
+  const int nfield = in->nfield; // field labels
+  const int nmultipole = in->nell;   // Fourier nodes
+  const int nradial = in->nr;     // center-separation nodes
 
   covariance_prepare_geometry_3pcf(work, lens);
-  const size_t field_pairs = covariance_product_3pcf(nf, nf);
-  const size_t ng = work->ngeometry;
+  const size_t field_pairs = covariance_product_3pcf(nfield, nfield);
+  const size_t ngeometry = work->ngeometry;
 
   covariance_prepare_power_3pcf(work);
 
@@ -1894,10 +1926,10 @@ static void covariance_prepare_3pcf(
       continue;
     }
     const int* fields = in->row_fields + (size_t)row*3;
-    for (int p=0; p<3; p++) {
-      const int a = fields[(p + 1)%3];
-      const int b = fields[(p + 2)%3];
-      bspec_pair_needed[(size_t)a*nf + b] = 1;
+    for (int leg_choice=0; leg_choice<3; leg_choice++) {
+      const int first_label = fields[(leg_choice + 1)%3];
+      const int second_label = fields[(leg_choice + 2)%3];
+      bspec_pair_needed[(size_t)first_label*nfield + second_label] = 1;
     }
   }
 
@@ -1910,30 +1942,39 @@ static void covariance_prepare_3pcf(
   // quadrature spacing, the exact commutation of two fields measured at
   // the same center.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
-  for (int a=0; a<nf; a++) {
-    for (int b=0; b<nf; b++) {
-      if (!bspec_pair_needed[(size_t)a*nf + b]) {
+  for (int first_label=0; first_label<nfield; first_label++) {
+    for (int second_label=0; second_label<nfield; second_label++) {
+      if (!bspec_pair_needed[(size_t)first_label*nfield + second_label]) {
         continue;
       }
-      const int sa = in->field_source[a];
-      const int sb = in->field_source[b];
-      for (int c=0; c<ns; c++) {
-        const int t = work->triple_index[((size_t)sa*ns + sb)*ns + c];
-        for (int q=0; q<nl; q++) {
+      const int sa = in->field_source[first_label];
+      const int sb = in->field_source[second_label];
+      for (int third_label=0; third_label<nsource; third_label++) {
+        const int triple_index = work->triple_index[((size_t)sa*nsource + sb)
+          *nsource + third_label];
+        for (int first_multipole=0; first_multipole<nmultipole;
+          first_multipole++) {
           double value = 0.0;
-          for (int p=0; p<nl; p++) {
-            const size_t g = covariance_geometry_3pcf(in, q, p, 0);
-            const double* bvalues = work->bispectrum + (size_t)t*ng + g;
-            const double ab = work->filters[(size_t)a*nl + p]
+          for (int leg_choice=0; leg_choice<nmultipole; leg_choice++) {
+            const size_t geometry_index = covariance_geometry_3pcf(in,
+              first_multipole, leg_choice, 0);
+            const double* bvalues = work->bispectrum + (size_t)triple_index
+              *ngeometry + geometry_index;
+            const double ab = work->filters[(size_t)first_label*nmultipole +
+              leg_choice]
               *covariance_dot_3pcf(in->nphi, in->dphi, bvalues,
-                work->closure_filters + (size_t)b*ng + g);
-            const double ba = work->filters[(size_t)b*nl + p]
+                work->closure_filters + (size_t)second_label*ngeometry +
+                  geometry_index);
+            const double ba = work->filters[(size_t)second_label*nmultipole +
+              leg_choice]
               *covariance_dot_3pcf(in->nphi, in->dphi, bvalues,
-                work->closure_filters + (size_t)a*ng + g);
-            value += 0.5*(ab + ba)*in->ell[p]*in->dell[p]
+                work->closure_filters + (size_t)first_label*ngeometry +
+                  geometry_index);
+            value += 0.5*(ab + ba)*in->ell[leg_choice]*in->dell[leg_choice]
               *(0.5*M_1_PI)*(0.5*M_1_PI);
           }
-          work->bspec[covariance_bspec_3pcf(work, a, b, c, q)] = value;
+          work->bspec[covariance_bspec_3pcf(work, first_label, second_label,
+            third_label, first_multipole)] = value;
         }
       }
     }
@@ -1944,30 +1985,31 @@ static void covariance_prepare_3pcf(
   // partitions of the assemblers reuse. One worker owns one ordered
   // field pair, so the collapsed loop has no shared writes.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
-  for (int a=0; a<nf; a++) {
-    for (int b=0; b<nf; b++) {
-      const size_t pair = (size_t)a*nf + b;
-      const int sa = in->field_source[a];
-      const int sb = in->field_source[b];
+  for (int first_label=0; first_label<nfield; first_label++) {
+    for (int second_label=0; second_label<nfield; second_label++) {
+      const size_t pair = (size_t)first_label*nfield + second_label;
+      const int sa = in->field_source[first_label];
+      const int sb = in->field_source[second_label];
 
       double zero = 0.0;
-      for (int l=0; l<nl; l++) {
-        zero += work->fourier_measure[l]*work->filters[(size_t)a*nl + l]
-          *work->filters[(size_t)b*nl + l]
-          *covariance_power_value_3pcf(work, sa, sb, l, 0);
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        zero += work->fourier_measure[multipole]
+          *work->filters[(size_t)first_label*nmultipole + multipole]
+          *work->filters[(size_t)second_label*nmultipole + multipole]
+          *covariance_power_value_3pcf(work, sa, sb, multipole, 0);
       }
       work->pair_zero[pair] = zero;
 
-      for (int r=0; r<nr; r++) {
+      for (int radial_node=0; radial_node<nradial; radial_node++) {
         double value = 0.0;
-        for (int l=0; l<nl; l++) {
-          value += work->fourier_measure[l]
-            *work->filters[(size_t)a*nl + l]
-            *work->filters[(size_t)b*nl + l]
-            *covariance_power_value_3pcf(work, sa, sb, l, 0)
-            *work->j0_radial[(size_t)r*nl + l];
+        for (int multipole=0; multipole<nmultipole; multipole++) {
+          value += work->fourier_measure[multipole]
+            *work->filters[(size_t)first_label*nmultipole + multipole]
+            *work->filters[(size_t)second_label*nmultipole + multipole]
+            *covariance_power_value_3pcf(work, sa, sb, multipole, 0)
+            *work->j0_radial[(size_t)radial_node*nmultipole + multipole];
         }
-        work->pair[pair*nr + r] = value;
+        work->pair[pair*nradial + radial_node] = value;
       }
 
       // Windowed K transform for the P*T partitions: a finite window
@@ -1976,19 +2018,21 @@ static void covariance_prepare_3pcf(
       // object to the filtered spectrum divided by the area. The ell
       // measure is folded in here so the P*T contraction later is a
       // plain dot product.
-      for (int l=0; l<nl; l++) {
+      for (int multipole=0; multipole<nmultipole; multipole++) {
         double value = 0.0;
         if (in->large_area) {
-          value = work->filters[(size_t)a*nl + l]
-            *work->filters[(size_t)b*nl + l]
-            *covariance_power_value_3pcf(work, sa, sb, l, 0)/in->area;
+          value = work->filters[(size_t)first_label*nmultipole + multipole]
+            *work->filters[(size_t)second_label*nmultipole + multipole]
+            *covariance_power_value_3pcf(work, sa, sb, multipole, 0)/in->area;
         } else {
-          for (int r=0; r<nr; r++) {
-            value += work->radial_measure[r]*work->pair[pair*nr + r]
-              *work->j0_radial[(size_t)r*nl + l];
+          for (int radial_node=0; radial_node<nradial; radial_node++) {
+            value += work->radial_measure[radial_node]*work->pair[pair
+              *nradial + radial_node]
+              *work->j0_radial[(size_t)radial_node*nmultipole + multipole];
           }
         }
-        work->pair_window[pair*nl + l] = value*work->fourier_measure[l];
+        work->pair_window[pair*nmultipole + multipole] = value
+          *work->fourier_measure[multipole];
       }
 
       // Only the finite-window BB term reads B_ab|c(r); the large-area
@@ -1997,17 +2041,19 @@ static void covariance_prepare_3pcf(
       // same ordered cubic-pair list as S. The K tables above stay
       // available to every Gaussian and P*T pair.
       if (!in->large_area && bspec_pair_needed[pair]) {
-        for (int c=0; c<nf; c++) {
-          const int sc = in->field_source[c];
-          for (int r=0; r<nr; r++) {
+        for (int third_label=0; third_label<nfield; third_label++) {
+          const int sc = in->field_source[third_label];
+          for (int radial_node=0; radial_node<nradial; radial_node++) {
             double value = 0.0;
-            for (int l=0; l<nl; l++) {
-              value += work->fourier_measure[l]
-                *work->filters[(size_t)c*nl + l]
-                *work->bspec[covariance_bspec_3pcf(work, a, b, sc, l)]
-                *work->j0_radial[(size_t)r*nl + l];
+            for (int multipole=0; multipole<nmultipole; multipole++) {
+              value += work->fourier_measure[multipole]
+                *work->filters[(size_t)third_label*nmultipole + multipole]
+                *work->bspec[covariance_bspec_3pcf(work, first_label,
+                  second_label, sc, multipole)]
+                *work->j0_radial[(size_t)radial_node*nmultipole + multipole];
             }
-            work->breal[covariance_breal_3pcf(in, a, b, c, r)] = value;
+            work->breal[covariance_breal_3pcf(in, first_label, second_label,
+              third_label, radial_node)] = value;
           }
         }
       }
@@ -2031,16 +2077,16 @@ static void covariance_prepare_3pcf(
 // and the unordered pair (a, b) is stored once. This identity holds for
 // the scalar lensing halo model implemented here.
 static inline size_t covariance_radius_pair_3pcf(
-  int n, // number of aperture radii
-  int a, // first radius index, in [0,n)
-  int b // second radius index, in [0,n); order is irrelevant
+  int nradius, // number of aperture radii
+  int first_radius, // first radius index, in [0,nradius)
+  int second_radius // second radius index, in [0,nradius); order is irrelevant
 )
 {
-  const int low = a < b ? a : b;
-  const int high = a < b ? b : a;
+  const int low = first_radius < second_radius ? first_radius : second_radius;
+  const int high = first_radius < second_radius ? second_radius : first_radius;
   // Rows 0..low-1 of the triangle hold n, n-1, ... entries, which sum
   // to low*(2n - low + 1)/2; high - low is the offset inside row `low`.
-  return (size_t)low*(2*(size_t)n - low + 1)/2 + high - low;
+  return (size_t)low*(2*(size_t)nradius - low + 1)/2 + high - low;
 }
 
 
@@ -2090,10 +2136,10 @@ static void covariance_profile_plan_3pcf_prepare(
     return;
   }
 
-  const int nc = in->nprofile;
-  if (!(nc >= 3
+  const int ncoarse = in->nprofile;
+  if (!(ncoarse >= 3
         && in->profile_upsample >= 1
-        && nc - 1 <= (INT_MAX - 1)/in->profile_upsample)) {
+        && ncoarse - 1 <= (INT_MAX - 1)/in->profile_upsample)) {
     log_fatal("physical 3pcf covariance: profile preparation needs >=3 "
       "nodes and a valid upsample factor");
     exit(1);
@@ -2104,18 +2150,18 @@ static void covariance_profile_plan_3pcf_prepare(
     exit(1);
   }
 
-  plan->coarse = nc;
-  plan->fine = (nc - 1)*in->profile_upsample + 1;
+  plan->coarse = ncoarse;
+  plan->fine = (ncoarse - 1)*in->profile_upsample + 1;
   plan->per_radius = in->ntheta*in->nphi;
   const int nfine = plan->fine;
   const size_t endpoints = covariance_product_3pcf(
     covariance_product_3pcf(nxi, in->nr), plan->per_radius);
 
-  plan->x = calloc1d(nc);
-  plan->inverse = calloc1d(nc);
-  plan->upper = calloc1d(nc);
-  plan->coefficient = calloc1d(nc);
-  plan->forward = calloc1d(nc);
+  plan->x = calloc1d(ncoarse);
+  plan->inverse = calloc1d(ncoarse);
+  plan->upper = calloc1d(ncoarse);
+  plan->coefficient = calloc1d(ncoarse);
+  plan->forward = calloc1d(ncoarse);
   plan->values = calloc1d(nfine);
   plan->cell = malloc1d_int(nfine);
   memset(plan->cell, 0, sizeof(int)*(size_t)nfine);
@@ -2136,10 +2182,11 @@ static void covariance_profile_plan_3pcf_prepare(
     exit(1);
   }
 
-  for (int r=0; r<nc; r++) {
-    plan->x[r] = log1p(in->profile_radius[r]/scale);
-    if (!(isfinite(plan->x[r])
-          && (0 == r || plan->x[r] > plan->x[r - 1]))) {
+  for (int radial_node=0; radial_node<ncoarse; radial_node++) {
+    plan->x[radial_node] = log1p(in->profile_radius[radial_node]/scale);
+    if (!(isfinite(plan->x[radial_node])
+          && (0 == radial_node || plan->x[radial_node] > plan->x[radial_node
+            - 1]))) {
       log_fatal("physical 3pcf covariance: profile coordinates must be "
         "finite and strictly increasing");
       exit(1);
@@ -2153,27 +2200,28 @@ static void covariance_profile_plan_3pcf_prepare(
   // the reciprocal pivots and upper the scaled superdiagonal. Every
   // mass/redshift node later reuses them; only the right-hand side
   // changes per halo.
-  for (int r=1; r<nc - 1; r++) {
-    const double previous = plan->x[r] - plan->x[r - 1];
-    const double next = plan->x[r + 1] - plan->x[r];
-    plan->inverse[r] = 1.0/(2.0*(previous + next)
-      - previous*plan->upper[r - 1]);
-    plan->upper[r] = next*plan->inverse[r];
+  for (int radial_node=1; radial_node<ncoarse - 1; radial_node++) {
+    const double previous = plan->x[radial_node] - plan->x[radial_node - 1];
+    const double next = plan->x[radial_node + 1] - plan->x[radial_node];
+    plan->inverse[radial_node] = 1.0/(2.0*(previous + next)
+      - previous*plan->upper[radial_node - 1]);
+    plan->upper[radial_node] = next*plan->inverse[radial_node];
   }
 
   // For every uniform fine node, record which coarse interval contains
   // it and the x offset inside, so the per-halo fill evaluates the
   // cubic polynomial directly, without searching. Both grids increase,
   // so one sweep with a running coarse index suffices.
-  const double step = plan->x[nc - 1]/(nfine - 1);
+  const double step = plan->x[ncoarse - 1]/(nfine - 1);
   int coarse = 0;
-  for (int r=0; r<nfine; r++) {
-    const double x = r == nfine - 1 ? plan->x[nc - 1] : r*step;
-    while (coarse < nc - 2 && x > plan->x[coarse + 1]) {
+  for (int radial_node=0; radial_node<nfine; radial_node++) {
+    const double radial_coordinate = radial_node == nfine - 1 ?
+      plan->x[ncoarse - 1] : radial_node*step;
+    while (coarse < ncoarse - 2 && radial_coordinate > plan->x[coarse + 1]) {
       coarse++;
     }
-    plan->cell[r] = coarse;
-    plan->delta[r] = x - plan->x[coarse];
+    plan->cell[radial_node] = coarse;
+    plan->delta[radial_node] = radial_coordinate - plan->x[coarse];
   }
 
   // For every xi shape, halo-offset node and endpoint orientation,
@@ -2182,31 +2230,32 @@ static void covariance_profile_plan_3pcf_prepare(
   // center sits at offset u from the halo reads the shear at the two
   // points u -/+ (theta/2)(cos phi, sin phi); precomputing their cells
   // and fractions makes the per-halo read two linear interpolations.
-  for (int s=0; s<nshape; s++) {
-    if (xi_shape[s] < 0) {
+  for (int shape_index=0; shape_index<nshape; shape_index++) {
+    if (xi_shape[shape_index] < 0) {
       continue;
     }
-    const int row = representative[s];
-    for (int r=0; r<in->nr; r++) {
-      for (int t=0; t<in->ntheta; t++) {
-        const size_t ti = (size_t)row*in->ntheta + t;
+    const int row = representative[shape_index];
+    for (int radial_node=0; radial_node<in->nr; radial_node++) {
+      for (int theta_node=0; theta_node<in->ntheta; theta_node++) {
+        const size_t ti = (size_t)row*in->ntheta + theta_node;
         const double half = 0.5*in->theta[ti];
-        for (int a=0; a<in->nphi; a++) {
-          const size_t index = ((size_t)xi_shape[s]*in->nr + r)
-            *plan->per_radius + (size_t)t*in->nphi + a;
+        for (int angle_node=0; angle_node<in->nphi; angle_node++) {
+          const size_t index = ((size_t)xi_shape[shape_index]*in->nr +
+            radial_node)
+            *plan->per_radius + (size_t)theta_node*in->nphi + angle_node;
           // Half-separation displacement along orientation phi. With
           // the estimator center at (radius, 0) relative to the halo,
           // the minus endpoint sits at (radius - dx, -dy) and the plus
           // endpoint at (radius + dx, +dy); rm and rp are their
           // distances from the halo center.
-          const double dx = half*cos(in->phi[a]);
-          const double dy = half*sin(in->phi[a]);
-          const double xm = in->radius[r] - dx;
-          const double xp = in->radius[r] + dx;
+          const double dx = half*cos(in->phi[angle_node]);
+          const double dy = half*sin(in->phi[angle_node]);
+          const double xm = in->radius[radial_node] - dx;
+          const double xp = in->radius[radial_node] + dx;
           const double rm = hypot(xm, dy);
           const double rp = hypot(xp, dy);
-          if (!(rm <= in->profile_radius[nc - 1]
-                && rp <= in->profile_radius[nc - 1])) {
+          if (!(rm <= in->profile_radius[ncoarse - 1]
+                && rp <= in->profile_radius[ncoarse - 1])) {
             log_fatal("physical 3pcf covariance: profile grid does not "
               "enclose displaced xi endpoints");
             exit(1);
@@ -2238,9 +2287,9 @@ static void covariance_profile_plan_3pcf_prepare(
           const double phm = atan2(-dy, xm);
           const double php = atan2(dy, xp);
           const double phase = 2 == in->row_kind[row]
-            ? 2.0*(phm - php) : 2.0*(phm + php) - 4.0*in->phi[a];
+            ? 2.0*(phm - php) : 2.0*(phm + php) - 4.0*in->phi[angle_node];
           plan->endpoint_weight[index] = in->theta_weight[ti]
-            *in->dphi[a]*(0.5*M_1_PI)*cos(phase);
+            *in->dphi[angle_node]*(0.5*M_1_PI)*cos(phase);
         }
       }
     }
@@ -2260,38 +2309,40 @@ static void covariance_profile_fill_3pcf(
   const double* shear               // coarse gamma_t [plan->coarse]
 )
 {
-  const int nc = plan->coarse;
+  const int ncoarse = plan->coarse;
 
   // Forward substitution of the Thomas solve: fold this halo's
   // right-hand side through the prepared elimination factors.
-  for (int r=1; r<nc - 1; r++) {
-    const double previous = plan->x[r] - plan->x[r - 1];
-    const double next = plan->x[r + 1] - plan->x[r];
-    const double rhs = 3.0*((shear[r + 1] - shear[r])/next
-      - (shear[r] - shear[r - 1])/previous);
-    plan->forward[r] = (rhs - previous*plan->forward[r - 1])
-      *plan->inverse[r];
+  for (int radial_node=1; radial_node<ncoarse - 1; radial_node++) {
+    const double previous = plan->x[radial_node] - plan->x[radial_node - 1];
+    const double next = plan->x[radial_node + 1] - plan->x[radial_node];
+    const double rhs = 3.0*((shear[radial_node + 1] - shear[radial_node])/next
+      - (shear[radial_node] - shear[radial_node - 1])/previous);
+    plan->forward[radial_node] = (rhs - previous*plan->forward[radial_node - 1])
+      *plan->inverse[radial_node];
   }
 
   // Back substitution yields the interior c coefficients.
-  for (int r=nc - 2; r>=1; r--) {
-    plan->coefficient[r] = plan->forward[r]
-      - plan->upper[r]*plan->coefficient[r + 1];
+  for (int radial_node=ncoarse - 2; radial_node>=1; radial_node--) {
+    plan->coefficient[radial_node] = plan->forward[radial_node]
+      - plan->upper[radial_node]*plan->coefficient[radial_node + 1];
   }
 
   // Evaluate the cubic on every fine node with Horner's scheme. The
   // linear coefficient b and cubic coefficient d follow from the
   // standard cubic-spline interval formulas; dx is the prepared offset
   // inside the interval.
-  for (int r=0; r<plan->fine; r++) {
-    const int i = plan->cell[r];
+  for (int radial_node=0; radial_node<plan->fine; radial_node++) {
+    const int i = plan->cell[radial_node];
     const double width = plan->x[i + 1] - plan->x[i];
-    const double c = plan->coefficient[i];
-    const double b = (shear[i + 1] - shear[i])/width
-      - width*(2.0*c + plan->coefficient[i + 1])/3.0;
-    const double d = (plan->coefficient[i + 1] - c)/(3.0*width);
-    const double dx = plan->delta[r];
-    plan->values[r] = shear[i] + dx*(b + dx*(c + dx*d));
+    const double curvature_coefficient = plan->coefficient[i];
+    const double slope_coefficient = (shear[i + 1] - shear[i])/width
+      - width*(2.0*curvature_coefficient + plan->coefficient[i + 1])/3.0;
+    const double cubic_coefficient = (plan->coefficient[i + 1] -
+      curvature_coefficient)/(3.0*width);
+    const double dx = plan->delta[radial_node];
+    plan->values[radial_node] = shear[i] + dx*(slope_coefficient + dx
+      *(curvature_coefficient + dx*cubic_coefficient));
   }
 }
 
@@ -2310,27 +2361,24 @@ static inline double covariance_profile_response_3pcf(
 )
 {
   double sum = 0.0;
-  int a = 0;
+  int sample = 0;
 
-  // scalar: for every endpoint sample p = start + a,
-  //   minus = values[mc] + minus_fraction[p]*(values[mc+1] - values[mc]);
-  //   plus  = values[pc] + plus_fraction[p] *(values[pc+1] - values[pc]);
-  //   sum  += endpoint_weight[p]*(minus*plus);
-  // with mc = minus_cell[p] and pc = plus_cell[p] the prepared fine
-  // cells. Each term interpolates the halo's shear at the two displaced
-  // xi endpoints and weights their product with the prepared
-  // bin/orientation/spin weight. The vector loop runs two consecutive
-  // samples at once - lane 0 holds sample a, lane 1 holds sample a + 1 -
-  // and adds lane 0 before lane 1, the scalar order.
-  for (; a + 1 < plan->per_radius; a += 2) {
-    const size_t p = start + a;
-    const int m0 = plan->minus_cell[p];
-    const int m1 = plan->minus_cell[p + 1];
-    const int p0 = plan->plus_cell[p];
-    const int p1 = plan->plus_cell[p + 1];
+  // For each offset = start + sample, interpolate the endpoint shears:
+  //   minus = values[mc] + f_minus*(values[mc+1] - values[mc]);
+  //   plus  = values[pc] + f_plus*(values[pc+1] - values[pc]);
+  //   sum  += endpoint_weight[offset]*minus*plus.
+  // Here mc and pc are the stored endpoint cells, and f_minus and
+  // f_plus are their stored positions inside those cells. Two SIMD
+  // lanes take consecutive samples; the low lane contributes first.
+  for (; sample + 1 < plan->per_radius; sample += 2) {
+    const size_t sample_offset = start + sample;
+    const int m0 = plan->minus_cell[sample_offset];
+    const int m1 = plan->minus_cell[sample_offset + 1];
+    const int p0 = plan->plus_cell[sample_offset];
+    const int p1 = plan->plus_cell[sample_offset + 1];
     // Gather the shear at the lower edge of each minus cell. set_pd
-    // lists the high lane first: lane 1 receives values[m1] (sample
-    // a + 1) and lane 0 receives values[m0] (sample a), matching the
+    // lists the high lane first: lane 1 receives the next sample's
+    // values[m1], and lane 0 receives values[m0], matching the
     // lane order of the contiguous loadu reads below.
     const v2d minus_low = simde_mm_set_pd(plan->values[m1], plan->values[m0]);
     // Gather the shear at the upper edge of each minus cell, in the
@@ -2338,7 +2386,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d minus_high =
         simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
     // Load the two prepared fractional positions inside those cells.
-    const v2d minus_fraction = simde_mm_loadu_pd(plan->minus_fraction + p);
+    const v2d minus_fraction = simde_mm_loadu_pd(plan->minus_fraction +
+      sample_offset);
     // Subtract the cell edges to form each lane's interpolation slope.
     const v2d minus_delta = simde_mm_sub_pd(minus_high, minus_low);
     // Multiply each slope by its endpoint's fractional position.
@@ -2353,7 +2402,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d plus_high =
         simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
     // Load the prepared plus-endpoint fractional positions.
-    const v2d plus_fraction = simde_mm_loadu_pd(plan->plus_fraction + p);
+    const v2d plus_fraction = simde_mm_loadu_pd(plan->plus_fraction +
+      sample_offset);
     // Form the two plus-cell interpolation slopes.
     const v2d plus_delta = simde_mm_sub_pd(plus_high, plus_low);
     // Scale the slopes by the fractional positions.
@@ -2364,32 +2414,34 @@ static inline double covariance_profile_response_3pcf(
     // orientation sample per lane.
     const v2d pair = simde_mm_mul_pd(minus, plus);
     // Load the prepared bin/orientation/spin weights of the two samples.
-    const v2d weights = simde_mm_loadu_pd(plan->endpoint_weight + p);
+    const v2d weights = simde_mm_loadu_pd(plan->endpoint_weight +
+      sample_offset);
     // Weight each lane's shear product.
     const v2d weighted = simde_mm_mul_pd(weights, pair);
     double values[2];
     // Store both lanes to the stack, then add them in the fixed scalar
-    // order: low lane (sample a) first, high lane (sample a + 1) second.
+    // order: low lane (sample) first, high lane (sample + 1) second.
     simde_mm_storeu_pd(values, weighted);
     sum += values[0];
     sum += values[1];
   }
 
-  if (a < plan->per_radius) {
-    const size_t p = start + a;
-    const int m = plan->minus_cell[p];
-    const int u = plan->plus_cell[p];
+  if (sample < plan->per_radius) {
+    const size_t sample_offset = start + sample;
+    const int minus_cell = plan->minus_cell[sample_offset];
+    const int plus_cell = plan->plus_cell[sample_offset];
     // Each SIMD interpolation above rounds its multiply and its add
     // separately. The volatiles force the same rounding boundaries on
     // this single scalar endpoint, where compiler contraction would
     // otherwise fuse scalar-only FMAs and change the result bits.
-    volatile double minus_step = plan->minus_fraction[p]
-      *(plan->values[m + 1] - plan->values[m]);
-    volatile double plus_step = plan->plus_fraction[p]
-      *(plan->values[u + 1] - plan->values[u]);
-    const double minus = plan->values[m] + minus_step;
-    const double plus = plan->values[u] + plus_step;
-    volatile double weighted = plan->endpoint_weight[p]*(minus*plus);
+    volatile double minus_step = plan->minus_fraction[sample_offset]
+      *(plan->values[minus_cell + 1] - plan->values[minus_cell]);
+    volatile double plus_step = plan->plus_fraction[sample_offset]
+      *(plan->values[plus_cell + 1] - plan->values[plus_cell]);
+    const double minus = plan->values[minus_cell] + minus_step;
+    const double plus = plan->values[plus_cell] + plus_step;
+    volatile double weighted = plan->endpoint_weight[sample_offset]*(minus
+      *plus);
     sum += weighted;
   }
 
@@ -2430,7 +2482,7 @@ static void covariance_profile_release_3pcf(
 // lensing source weights remain attached to the estimator rows later.
 static int covariance_halo_shapes_3pcf(
   const covariance_input_3pcf* in, // estimator geometry
-  int nrad,                 // count of distinct aperture radii
+  int nunique_radius,                 // count of distinct aperture radii
   const int* radius_index, // aperture radius for each field
   int* pair_needed,        // required radius pairs for P*T
   int* radius_needed,      // radii required by response profiles
@@ -2441,7 +2493,7 @@ static int covariance_halo_shapes_3pcf(
   int* xi_count            // output number of distinct xi shapes
 )
 {
-  const int no = in->nrow;
+  const int nrow = in->nrow;
   int nshape = 0;
   int nxi = 0;
 
@@ -2450,34 +2502,35 @@ static int covariance_halo_shapes_3pcf(
   // multiset of radii, an xi row to its separation nodes and weights.
   // Rows that share a shape share the response tables below and differ
   // only through their lensing weights.
-  for (int row=0; row<no; row++) {
+  for (int row=0; row<nrow; row++) {
     const int kind = in->row_kind[row];
     const int nleg = 1 == kind ? 3 : 2;
     const int* fields = in->row_fields + (size_t)row*3;
     int radius_ids[3] = {-1, -1, -1};
     if (kind <= 1) {
-      for (int a=0; a<nleg; a++) {
-        radius_ids[a] = radius_index[fields[a]];
-        radius_needed[radius_ids[a]] = radius_needed[radius_ids[a]]
+      for (int first_leg=0; first_leg<nleg; first_leg++) {
+        radius_ids[first_leg] = radius_index[fields[first_leg]];
+        radius_needed[radius_ids[first_leg]] =
+          radius_needed[radius_ids[first_leg]]
           || 1 == kind || !in->large_area;
       }
       // Sort the radius indices in place: the halo response depends on
       // the unordered multiset of radii, so putting them in canonical
       // order lets two rows with permuted legs share one shape.
-      for (int a=0; a<nleg; a++) {
-        for (int b=a + 1; b<nleg; b++) {
-          if (radius_ids[b] < radius_ids[a]) {
-            const int saved = radius_ids[a];
-            radius_ids[a] = radius_ids[b];
-            radius_ids[b] = saved;
+      for (int first_leg=0; first_leg<nleg; first_leg++) {
+        for (int second_leg=first_leg + 1; second_leg<nleg; second_leg++) {
+          if (radius_ids[second_leg] < radius_ids[first_leg]) {
+            const int saved = radius_ids[first_leg];
+            radius_ids[first_leg] = radius_ids[second_leg];
+            radius_ids[second_leg] = saved;
           }
         }
       }
     }
     if (1 == kind) {
-      for (int a=0; a<3; a++) {
-        pair_needed[covariance_radius_pair_3pcf(nrad,
-          radius_ids[(a + 1)%3], radius_ids[(a + 2)%3])] = 1;
+      for (int first_leg=0; first_leg<3; first_leg++) {
+        pair_needed[covariance_radius_pair_3pcf(nunique_radius,
+          radius_ids[(first_leg + 1)%3], radius_ids[(first_leg + 2)%3])] = 1;
       }
     }
     int shape_index = 0;
@@ -2488,14 +2541,16 @@ static int covariance_halo_shapes_3pcf(
       }
       int same_shape = 1;
       if (kind <= 1) {
-        for (int a=0; a<nleg; a++) {
+        for (int first_leg=0; first_leg<nleg; first_leg++) {
           same_shape = same_shape
-            && radius_ids[a] == shape_radius[(size_t)3*shape_index + a];
+            && radius_ids[first_leg] == shape_radius[(size_t)3*shape_index +
+              first_leg];
         }
       } else {
-        for (int t=0; t<in->ntheta; t++) {
-          const size_t here = (size_t)row*in->ntheta + t;
-          const size_t there = (size_t)representative_row*in->ntheta + t;
+        for (int theta_node=0; theta_node<in->ntheta; theta_node++) {
+          const size_t here = (size_t)row*in->ntheta + theta_node;
+          const size_t there = (size_t)representative_row*in->ntheta +
+            theta_node;
           same_shape = same_shape && in->theta[here] == in->theta[there]
             && in->theta_weight[here] == in->theta_weight[there];
         }
@@ -2506,8 +2561,8 @@ static int covariance_halo_shapes_3pcf(
     }
     if (shape_index == nshape) {
       representative[shape_index] = row;
-      for (int a=0; a<3; a++) {
-        shape_radius[(size_t)3*shape_index + a] = radius_ids[a];
+      for (int first_leg=0; first_leg<3; first_leg++) {
+        shape_radius[(size_t)3*shape_index + first_leg] = radius_ids[first_leg];
       }
       xi_shape[shape_index] = kind >= 2 ? nxi++ : -1;
       nshape++;
@@ -2540,13 +2595,13 @@ typedef struct {
 // once; the source weights enter later in the covariance cell sum.
 static void covariance_halo_pt_indices_3pcf(
   covariance_work_3pcf* work, // requested estimator rows
-  int nrad,                   // unique aperture radius count
+  int nunique_radius,                   // unique aperture radius count
   const int* radius_index,   // radius index for each field
   covariance_halo_pt_map_3pcf* map // output ordered contraction map
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int no = in->nrow;
+  const int nrow = in->nrow;
   size_t* row_entity = NULL;
   int* entity_field = NULL;
   size_t* entity_radius_pair = NULL;
@@ -2559,37 +2614,38 @@ static void covariance_halo_pt_indices_3pcf(
 
   if (work->has_cubic) {
     size_t ncubic = 0;
-    for (int row=0; row<no; row++) {
+    for (int row=0; row<nrow; row++) {
       ncubic += 1 == in->row_kind[row];
     }
 
     const size_t capacity = covariance_product_3pcf(ncubic, 3);
     row_entity = calloc1d_generic(
-      covariance_product_3pcf(no, 3), sizeof(size_t));
+      covariance_product_3pcf(nrow, 3), sizeof(size_t));
     entity_field = malloc1d_int((int)capacity);
     memset(entity_field, 0, sizeof(int)*capacity);
     entity_radius_pair = calloc1d_generic(capacity, sizeof(size_t));
 
-    for (int row=0; row<no; row++) {
+    for (int row=0; row<nrow; row++) {
       if (1 != in->row_kind[row]) {
         continue;
       }
       const int* fields = in->row_fields + (size_t)row*3;
-      for (int p=0; p<3; p++) {
-        const size_t pair = covariance_radius_pair_3pcf(nrad,
-          radius_index[fields[(p + 1)%3]],
-          radius_index[fields[(p + 2)%3]]);
-        size_t e = 0;
-        while (e < nentity && (entity_field[e] != fields[p]
-          || entity_radius_pair[e] != pair)) {
-          e++;
+      for (int first_leg=0; first_leg<3; first_leg++) {
+        const size_t pair = covariance_radius_pair_3pcf(nunique_radius,
+          radius_index[fields[(first_leg + 1)%3]],
+          radius_index[fields[(first_leg + 2)%3]]);
+        size_t entity_index = 0;
+        while (entity_index < nentity && (entity_field[entity_index] !=
+          fields[first_leg]
+          || entity_radius_pair[entity_index] != pair)) {
+          entity_index++;
         }
-        if (e == nentity) {
-          entity_field[e] = fields[p];
-          entity_radius_pair[e] = pair;
+        if (entity_index == nentity) {
+          entity_field[entity_index] = fields[first_leg];
+          entity_radius_pair[entity_index] = pair;
           nentity++;
         }
-        row_entity[(size_t)row*3 + p] = e;
+        row_entity[(size_t)row*3 + first_leg] = entity_index;
       }
     }
 
@@ -2599,18 +2655,18 @@ static void covariance_halo_pt_indices_3pcf(
     // its fields in a fixed order, and exchanging them could round
     // differently. In contraction_index a zero marks an unused pair,
     // and a used pair stores its compact contraction index plus one.
-    for (int i=0; i<no; i++) {
+    for (int i=0; i<nrow; i++) {
       if (1 != in->row_kind[i]) {
         continue;
       }
-      for (int j=i; j<no; j++) {
+      for (int j=i; j<nrow; j++) {
         if (1 != in->row_kind[j]) {
           continue;
         }
-        for (int p=0; p<3; p++) {
-          const size_t left = row_entity[(size_t)i*3 + p];
-          for (int q=0; q<3; q++) {
-            const size_t right = row_entity[(size_t)j*3 + q];
+        for (int first_leg=0; first_leg<3; first_leg++) {
+          const size_t left = row_entity[(size_t)i*3 + first_leg];
+          for (int second_leg=0; second_leg<3; second_leg++) {
+            const size_t right = row_entity[(size_t)j*3 + second_leg];
             const size_t pair = left*nentity + right;
             if (0 == contraction_index[pair]) {
               contraction_index[pair] = 1;
@@ -2656,12 +2712,12 @@ static void covariance_halo_pt_indices_3pcf(
 typedef struct {
   covariance_work_3pcf* work;
   const covariance_input_3pcf* in;
-  int nf;
-  int nl;
-  int nr;
-  int no;
-  int nw;
-  int nrad;
+  int nfield; // field labels
+  int nmultipole; // Fourier nodes
+  int nradial; // halo offsets
+  int nrow; // covariance rows
+  int nwindow; // survey window nodes
+  int nunique_radius; // distinct aperture radii
   int nshape;
   int nxi;
   int need_profiles;
@@ -2710,11 +2766,11 @@ static void covariance_halo_node_profiles_3pcf(
 {
   covariance_work_3pcf* work = stage->work;
   const covariance_input_3pcf* in = stage->in;
-  int nf = stage->nf;
-  int nl = stage->nl;
-  int nr = stage->nr;
-  int nw = stage->nw;
-  int nrad = stage->nrad;
+  int nfield = stage->nfield;
+  int nmultipole = stage->nmultipole;
+  int nradial = stage->nradial;
+  int nwindow = stage->nwindow;
+  int nunique_radius = stage->nunique_radius;
   int nxi = stage->nxi;
   int* radius_index = stage->radius_index;
   int* radius_needed = stage->radius_needed;
@@ -2730,16 +2786,16 @@ static void covariance_halo_node_profiles_3pcf(
   double* nfw_window = stage->nfw_window;
   double* field_lens = stage->field_lens;
 
-  for (int l=0; l<nl; l++) {
-    nfw[l] = amplitude*covariance_nfw_3pcf(in->ell[l]/chi,
+  for (int multipole=0; multipole<nmultipole; multipole++) {
+    nfw[multipole] = amplitude*covariance_nfw_3pcf(in->ell[multipole]/chi,
       r200, work->concentration[node]);
-    nfw_square[l] = nfw[l]*nfw[l];
+    nfw_square[multipole] = nfw[multipole]*nfw[multipole];
   }
 
   if (!in->large_area) {
-    for (int q=0; q<nw; q++) {
-      nfw_window[q] = amplitude*covariance_nfw_3pcf(
-        in->window_ell[q]/chi, r200, work->concentration[node]);
+    for (int window_node=0; window_node<nwindow; window_node++) {
+      nfw_window[window_node] = amplitude*covariance_nfw_3pcf(
+        in->window_ell[window_node]/chi, r200, work->concentration[node]);
     }
   }
 
@@ -2747,47 +2803,53 @@ static void covariance_halo_node_profiles_3pcf(
   // unique aperture radius:
   //   profile_real(u) = int ell dell/(2*pi) J0(ell u) u_NFW U_R,
   // the filtered convergence the aperture at offset u sees. The
-  // stored u_NFW rows (nfw[l]) already carry the halo amplitude
+  // stored u_NFW rows (nfw[multipole]) already carry the halo amplitude
   // (M/rho_m)/chi^2 of the Phi equation above. Every
   // row with that radius reads the same table, and one worker owns
   // one radius.
   #pragma omp parallel for \
     if(stage->need_profiles && !omp_in_parallel()) schedule(static)
-  for (int a=0; a<nrad; a++) {
-    if (!radius_needed[a]) {
+  for (int aperture_index=0; aperture_index<nunique_radius; aperture_index++) {
+    if (!radius_needed[aperture_index]) {
       continue;
     }
-    for (int l=0; l<nl; l++) {
-      profile_fourier[(size_t)a*nl + l] = nfw[l]
-        *unique_filter[(size_t)a*nl + l];
+    for (int multipole=0; multipole<nmultipole; multipole++) {
+      profile_fourier[(size_t)aperture_index*nmultipole + multipole] =
+        nfw[multipole]
+        *unique_filter[(size_t)aperture_index*nmultipole + multipole];
     }
-    for (int r=0; r<nr; r++) {
-      profile_real[(size_t)a*nr + r] = covariance_dot_3pcf(nl,
-        work->fourier_measure, profile_fourier + (size_t)a*nl,
-        work->j0_radial + (size_t)r*nl);
+    for (int radial_node=0; radial_node<nradial; radial_node++) {
+      profile_real[(size_t)aperture_index*nradial + radial_node] =
+        covariance_dot_3pcf(nmultipole,
+        work->fourier_measure, profile_fourier + (size_t)aperture_index
+          *nmultipole,
+        work->j0_radial + (size_t)radial_node*nmultipole);
     }
   }
 
   if (!in->large_area) {
-    for (int a=0; a<nf; a++) {
-      for (int q=0; q<nw; q++) {
-        profile_window[(size_t)a*nw + q] = field_lens[a]*nfw_window[q]
-          *window_filter[(size_t)radius_index[a]*nw + q];
+    for (int aperture_index=0; aperture_index<nfield; aperture_index++) {
+      for (int window_node=0; window_node<nwindow; window_node++) {
+        profile_window[(size_t)aperture_index*nwindow + window_node] =
+          field_lens[aperture_index]*nfw_window[window_node]
+          *window_filter[(size_t)radius_index[aperture_index]*nwindow +
+            window_node];
       }
     }
   }
 
   // Tangential shear profile of this halo on the wide grid:
   //   shear(u) = int ell dell/(2*pi) J2(ell u) u_NFW,
-  // with u_NFW again the amplitude-carrying stored profile nfw[l].
+  // with u_NFW again the amplitude-carrying stored profile nfw[multipole].
   // J2 appears because shear is the spin-2 distortion sourced by
   // the convergence profile. The spline fill then prepares the
   // fine-grid samples that the displaced xi endpoints read.
   if (nxi > 0 && !in->large_area) {
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-    for (int r=0; r<in->nprofile; r++) {
-      shear[r] = covariance_dot_3pcf(nl, work->fourier_measure, nfw,
-        work->j2_profile + (size_t)r*nl);
+    for (int radial_node=0; radial_node<in->nprofile; radial_node++) {
+      shear[radial_node] = covariance_dot_3pcf(nmultipole,
+        work->fourier_measure, nfw,
+        work->j2_profile + (size_t)radial_node*nmultipole);
     }
     covariance_profile_fill_3pcf(profile_plan, shear);
   }
@@ -2806,10 +2868,10 @@ static void covariance_halo_node_responses_3pcf(
 {
   covariance_work_3pcf* work = stage->work;
   const covariance_input_3pcf* in = stage->in;
-  int nl = stage->nl;
-  int nr = stage->nr;
-  int no = stage->no;
-  int nw = stage->nw;
+  int nmultipole = stage->nmultipole;
+  int nradial = stage->nradial;
+  int nrow = stage->nrow;
+  int nwindow = stage->nwindow;
   int nshape = stage->nshape;
   int* representative = stage->representative;
   int* shape_radius = stage->shape_radius;
@@ -2835,58 +2897,61 @@ static void covariance_halo_node_responses_3pcf(
     const int row = representative[shape_index];
     const int kind = in->row_kind[row];
     if (in->large_area && 1 != kind) {
-      shape_zero[shape_index] = covariance_dot_3pcf(nl, work->fourier_measure,
-        work->quadratic_zero + (size_t)row*nl, nfw_square);
+      shape_zero[shape_index] = covariance_dot_3pcf(nmultipole,
+        work->fourier_measure,
+        work->quadratic_zero + (size_t)row*nmultipole, nfw_square);
       continue;
     }
-    for (int r=0; r<nr; r++) {
+    for (int radial_node=0; radial_node<nradial; radial_node++) {
       double value;
       if (kind <= 1) {
         const int* radius_ids = shape_radius + (size_t)3*shape_index;
-        value = profile_real[(size_t)radius_ids[0]*nr + r]
-          *profile_real[(size_t)radius_ids[1]*nr + r];
+        value = profile_real[(size_t)radius_ids[0]*nradial + radial_node]
+          *profile_real[(size_t)radius_ids[1]*nradial + radial_node];
         if (1 == kind) {
-          value *= profile_real[(size_t)radius_ids[2]*nr + r];
+          value *= profile_real[(size_t)radius_ids[2]*nradial + radial_node];
         }
       } else {
-        const size_t start = ((size_t)xi_shape[shape_index]*nr + r)
+        const size_t start = ((size_t)xi_shape[shape_index]*nradial +
+          radial_node)
           *profile_plan->per_radius;
         value = covariance_profile_response_3pcf(profile_plan, start);
       }
-      response_real[(size_t)shape_index*nr + r] = value;
+      response_real[(size_t)shape_index*nradial + radial_node] = value;
     }
     double zero_mode = 0.0;
     if (1 == kind) {
-      for (int r=0; r<nr; r++) {
-        zero_mode += work->radial_volume[r]
-          *response_real[(size_t)shape_index*nr + r];
+      for (int radial_node=0; radial_node<nradial; radial_node++) {
+        zero_mode += work->radial_volume[radial_node]
+          *response_real[(size_t)shape_index*nradial + radial_node];
       }
     }
     // A quadratic shape's zero mode has the direct Fourier
     // expression sum_l (ell dell/2pi) Q(l,l,pi) u^2(l) - u(l) the
-    // amplitude-carrying stored profile nfw[l] - which
+    // amplitude-carrying stored profile nfw at Fourier nodes - which
     // replaces the radial sum here: it avoids truncating the
     // halo-offset quadrature and is the same expression the
     // large-area branch above uses.
     if (1 != kind) {
-      zero_mode = covariance_dot_3pcf(nl, work->fourier_measure,
-        work->quadratic_zero + (size_t)row*nl, nfw_square);
+      zero_mode = covariance_dot_3pcf(nmultipole, work->fourier_measure,
+        work->quadratic_zero + (size_t)row*nmultipole, nfw_square);
     }
     shape_zero[shape_index] = zero_mode;
     if (!in->large_area) {
       // Transform of the response over the halo offset, read by the
       // finite-window connected term at the survey multipoles.
-      for (int q=0; q<nw; q++) {
-        response_fourier[(size_t)shape_index*nw + q] = covariance_dot_3pcf(nr,
-          work->radial_volume, response_real + (size_t)shape_index*nr,
-          work->j0_window + (size_t)q*nr);
+      for (int window_node=0; window_node<nwindow; window_node++) {
+        response_fourier[(size_t)shape_index*nwindow + window_node] =
+          covariance_dot_3pcf(nradial,
+          work->radial_volume, response_real + (size_t)shape_index*nradial,
+          work->j0_window + (size_t)window_node*nradial);
       }
     }
   }
 
-  for (int row=0; row<no; row++) {
+  for (int row=0; row<nrow; row++) {
     response_zero[row] = row_lens[row]*shape_zero[row_shape[row]];
-    work->response_bias[(size_t)iz*no + row] +=
+    work->response_bias[(size_t)iz*nrow + row] +=
       halo_number*work->bias[node]*response_zero[row];
   }
 }
@@ -2903,12 +2968,12 @@ static void covariance_halo_node_covariance_3pcf(
 {
   covariance_work_3pcf* work = stage->work;
   const covariance_input_3pcf* in = stage->in;
-  int nf = stage->nf;
-  int nl = stage->nl;
-  int nr = stage->nr;
-  int no = stage->no;
-  int nw = stage->nw;
-  int nrad = stage->nrad;
+  int nfield = stage->nfield;
+  int nmultipole = stage->nmultipole;
+  int nradial = stage->nradial;
+  int nrow = stage->nrow;
+  int nwindow = stage->nwindow;
+  int nunique_radius = stage->nunique_radius;
   size_t matrix = stage->matrix;
   int* row_shape = stage->row_shape;
   int* pair_needed = stage->pair_needed;
@@ -2931,20 +2996,23 @@ static void covariance_halo_node_covariance_3pcf(
   // absent from the requested cubic rows are skipped.
   #pragma omp parallel for \
     if(work->has_cubic && !omp_in_parallel()) schedule(static)
-  for (int a=0; a<nrad; a++) {
-    for (int b=a; b<nrad; b++) {
-      const size_t pair = covariance_radius_pair_3pcf(nrad, a, b);
+  for (int first_aperture=0; first_aperture<nunique_radius; first_aperture++) {
+    for (int second_aperture=first_aperture; second_aperture<nunique_radius;
+      second_aperture++) {
+      const size_t pair = covariance_radius_pair_3pcf(nunique_radius,
+        first_aperture, second_aperture);
       if (!pair_needed[pair]) {
         continue;
       }
-      for (int r=0; r<nr; r++) {
-        product_real[pair*nr + r] = profile_real[(size_t)a*nr + r]
-          *profile_real[(size_t)b*nr + r];
+      for (int radial_node=0; radial_node<nradial; radial_node++) {
+        product_real[pair*nradial + radial_node] =
+          profile_real[(size_t)first_aperture*nradial + radial_node]
+          *profile_real[(size_t)second_aperture*nradial + radial_node];
       }
-      for (int l=0; l<nl; l++) {
-        product_pair[pair*nl + l] = covariance_dot_3pcf(nr,
-          work->radial_volume, product_real + pair*nr,
-          work->j0_fourier + (size_t)l*nr);
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        product_pair[pair*nmultipole + multipole] = covariance_dot_3pcf(nradial,
+          work->radial_volume, product_real + pair*nradial,
+          work->j0_fourier + (size_t)multipole*nradial);
       }
     }
   }
@@ -2956,15 +3024,17 @@ static void covariance_halo_node_covariance_3pcf(
   // aperture radii included.
   if (work->has_cubic) {
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-    for (size_t c=0; c<pt_map->ncontraction; c++) {
-      const size_t left = pt_map->contraction_left[c];
-      const size_t right = pt_map->contraction_right[c];
-      const int a = pt_map->entity_field[left];
-      const int b = pt_map->entity_field[right];
-      pt_map->pt_contraction[c] = covariance_dot_3pcf(nl,
-        work->pair_window + ((size_t)a*nf + b)*nl,
-        product_pair + pt_map->entity_radius_pair[left]*nl,
-        product_pair + pt_map->entity_radius_pair[right]*nl);
+    for (size_t contraction=0; contraction<pt_map->ncontraction;
+      contraction++) {
+      const size_t left = pt_map->contraction_left[contraction];
+      const size_t right = pt_map->contraction_right[contraction];
+      const int first_aperture = pt_map->entity_field[left];
+      const int second_aperture = pt_map->entity_field[right];
+      pt_map->pt_contraction[contraction] = covariance_dot_3pcf(nmultipole,
+        work->pair_window + ((size_t)first_aperture*nfield + second_aperture)
+          *nmultipole,
+        product_pair + pt_map->entity_radius_pair[left]*nmultipole,
+        product_pair + pt_map->entity_radius_pair[right]*nmultipole);
     }
   }
 
@@ -2975,40 +3045,41 @@ static void covariance_halo_node_covariance_3pcf(
   // successive workers and spreads both costs across the team. Each
   // worker still owns complete rows and visits them in order.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static,1)
-  for (int i=0; i<no; i++) {
+  for (int i=0; i<nrow; i++) {
     const int* row_i_fields = in->row_fields + (size_t)i*3;
-    for (int j=i; j<no; j++) {
+    for (int j=i; j<nrow; j++) {
       const int* row_j_fields = in->row_fields + (size_t)j*3;
-      const size_t cell = (size_t)i*no + j;
+      const size_t cell = (size_t)i*nrow + j;
       // Connected one-halo term: H_i H_j / A in the large-area
       // limit, or the window-weighted overlap of the two response
       // transforms for a finite survey.
       const double connected = in->large_area
         ? response_zero[i]*response_zero[j]/in->area
-        : row_lens[i]*row_lens[j]*covariance_dot_3pcf(nw, window_measure,
-            response_fourier + (size_t)row_shape[i]*nw,
-            response_fourier + (size_t)row_shape[j]*nw);
+        : row_lens[i]*row_lens[j]*covariance_dot_3pcf(nwindow, window_measure,
+            response_fourier + (size_t)row_shape[i]*nwindow,
+            response_fourier + (size_t)row_shape[j]*nwindow);
       terms[4*matrix + cell] += halo_measure*connected;
 
       if (1 == in->row_kind[i] && 1 == in->row_kind[j]) {
         // P*T partition sum. Nine choices pair the two P fields
-        // across the estimators: p picks row i's separated field
-        // and q picks row j's; the prepared contraction holds the
+        // across the estimators: first_leg picks row i's separated field
+        // and second_leg picks row j's; the prepared contraction holds the
         // profile-pair transforms, and the four lensing weights are
         // attached here in their original order.
         double pt_sum = 0.0;
-        for (int p=0; p<3; p++) {
-          const int a0 = row_i_fields[(p + 1)%3];
-          const int a1 = row_i_fields[(p + 2)%3];
-          for (int q=0; q<3; q++) {
-            const int b0 = row_j_fields[(q + 1)%3];
-            const int b1 = row_j_fields[(q + 2)%3];
-            const size_t left = pt_map->row_entity[(size_t)i*3 + p];
-            const size_t right = pt_map->row_entity[(size_t)j*3 + q];
-            const size_t c =
+        for (int first_leg=0; first_leg<3; first_leg++) {
+          const int a0 = row_i_fields[(first_leg + 1)%3];
+          const int a1 = row_i_fields[(first_leg + 2)%3];
+          for (int second_leg=0; second_leg<3; second_leg++) {
+            const int b0 = row_j_fields[(second_leg + 1)%3];
+            const int b1 = row_j_fields[(second_leg + 2)%3];
+            const size_t left = pt_map->row_entity[(size_t)i*3 + first_leg];
+            const size_t right = pt_map->row_entity[(size_t)j*3 + second_leg];
+            const size_t contraction =
               pt_map->contraction_index[left*pt_map->nentity + right] - 1;
             pt_sum += field_lens[a0]*field_lens[a1]
-              *field_lens[b0]*field_lens[b1]*pt_map->pt_contraction[c];
+              *field_lens[b0]*field_lens[b1]
+                *pt_map->pt_contraction[contraction];
           }
           // Six more choices close P inside one estimator; the
           // compensated filters remove them only in the large-area
@@ -3019,16 +3090,16 @@ static void covariance_halo_node_covariance_3pcf(
           // with row i's pair internal (first addition) and three
           // with row j's pair internal (second).
           if (!in->large_area) {
-            pt_sum += work->pair_zero[(size_t)a0*nf + a1]*row_lens[j]
-              *covariance_dot_3pcf(nw, window_measure,
-                profile_window + (size_t)row_i_fields[p]*nw,
-                response_fourier + (size_t)row_shape[j]*nw);
-            const int b0 = row_j_fields[(p + 1)%3];
-            const int b1 = row_j_fields[(p + 2)%3];
-            pt_sum += work->pair_zero[(size_t)b0*nf + b1]*row_lens[i]
-              *covariance_dot_3pcf(nw, window_measure,
-                profile_window + (size_t)row_j_fields[p]*nw,
-                response_fourier + (size_t)row_shape[i]*nw);
+            pt_sum += work->pair_zero[(size_t)a0*nfield + a1]*row_lens[j]
+              *covariance_dot_3pcf(nwindow, window_measure,
+                profile_window + (size_t)row_i_fields[first_leg]*nwindow,
+                response_fourier + (size_t)row_shape[j]*nwindow);
+            const int b0 = row_j_fields[(first_leg + 1)%3];
+            const int b1 = row_j_fields[(first_leg + 2)%3];
+            pt_sum += work->pair_zero[(size_t)b0*nfield + b1]*row_lens[i]
+              *covariance_dot_3pcf(nwindow, window_measure,
+                profile_window + (size_t)row_j_fields[first_leg]*nwindow,
+                response_fourier + (size_t)row_shape[i]*nwindow);
           }
         }
         terms[2*matrix + cell] += halo_measure*pt_sum;
@@ -3049,9 +3120,9 @@ static void covariance_halo_squeezed_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int no = in->nrow;
-  const int nw = in->nwindow;
-  const size_t matrix = covariance_product_3pcf(no, no);
+  const int nrow = in->nrow;
+  const int nwindow = in->nwindow;
+  const size_t matrix = covariance_product_3pcf(nrow, nrow);
   // This survey-window variance overlaps SSC prescriptions. Mode 0
   // reads the linear power of the long modes that modulate abundance.
   for (int iz=0; iz<work->nz; iz++) {
@@ -3061,17 +3132,17 @@ static void covariance_halo_squeezed_3pcf(
     }
 
     double variance = 0.0;
-    for (int q=0; q<nw; q++) {
-      variance += window_measure[q]*physics_power_3pcf(work->model,
-        in->window_ell[q]/chi, work->z[iz], 0);
+    for (int window_node=0; window_node<nwindow; window_node++) {
+      variance += window_measure[window_node]*physics_power_3pcf(work->model,
+        in->window_ell[window_node]/chi, work->z[iz], 0);
     }
 
     const double measure = work->dchi[iz]*chi*chi*variance;
-    for (int i=0; i<no; i++) {
-      for (int j=i; j<no; j++) {
-        terms[5*matrix + (size_t)i*no + j] += measure
-          *work->response_bias[(size_t)iz*no + i]
-          *work->response_bias[(size_t)iz*no + j];
+    for (int i=0; i<nrow; i++) {
+      for (int j=i; j<nrow; j++) {
+        terms[5*matrix + (size_t)i*nrow + j] += measure
+          *work->response_bias[(size_t)iz*nrow + i]
+          *work->response_bias[(size_t)iz*nrow + j];
       }
     }
   }
@@ -3105,15 +3176,15 @@ static void covariance_halo_terms_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int nf = in->nfield;  // field labels
-  const int nl = in->nell;    // Fourier nodes
-  const int nr = in->nr;      // halo-offset nodes
-  const int no = in->nrow;    // covariance rows
-  const int nw = in->nwindow; // survey-window nodes
-  const int nm = in->nmass;   // halo mass nodes
+  const int nfield = in->nfield;  // field labels
+  const int nmultipole = in->nell;    // Fourier nodes
+  const int nradial = in->nr;      // halo-offset nodes
+  const int nrow = in->nrow;    // covariance rows
+  const int nwindow = in->nwindow; // survey-window nodes
+  const int nmass = in->nmass;   // halo mass nodes
   const int need_profiles = work->has_cubic || !in->large_area;
-  const size_t matrix = covariance_product_3pcf(no, no);
-  const size_t nodes = covariance_product_3pcf(work->nz, nm);
+  const size_t matrix = covariance_product_3pcf(nrow, nrow);
+  const size_t nodes = covariance_product_3pcf(work->nz, nmass);
   // 2.77536627e11 is today's critical density rho_crit in
   // (Msun/h)/(Mpc/h)^3 (no leftover factor of h in these units); times
   // Omega_m it is today's comoving mean matter density, as in the halo
@@ -3125,7 +3196,7 @@ static void covariance_halo_terms_3pcf(
   work->abundance = calloc1d((int)nodes);
   work->bias = calloc1d((int)nodes);
   work->concentration = calloc1d((int)nodes);
-  work->response_bias = calloc1d((int)covariance_product_3pcf(work->nz, no));
+  work->response_bias = calloc1d((int)covariance_product_3pcf(work->nz, nrow));
 
   covariance_halos_3pcf(work->model, in, work->nz, work->z, 0, NULL,
     work->sigma2, work->abundance, work->bias, work->concentration, NULL);
@@ -3138,43 +3209,45 @@ static void covariance_halo_terms_3pcf(
   // numerical radii the input carries; no tolerance ever merges two
   // different observables. The source labels stay outside every halo transform,
   // carried by field_lens and row_lens below.
-  int* radius_index = malloc1d_int(nf);
-  memset(radius_index, 0, sizeof(int)*(size_t)nf);
-  double* unique_radius = calloc1d(nf);
-  int nrad = 0;
+  int* radius_index = malloc1d_int(nfield);
+  memset(radius_index, 0, sizeof(int)*(size_t)nfield);
+  double* unique_radius = calloc1d(nfield);
+  int nunique_radius = 0;
 
-  for (int a=0; a<nf; a++) {
+  for (int aperture_index=0; aperture_index<nfield; aperture_index++) {
     int index = 0;
-    while (index < nrad && unique_radius[index] != in->field_radius[a]) {
+    while (index < nunique_radius && unique_radius[index] !=
+      in->field_radius[aperture_index]) {
       index++;
     }
-    if (index == nrad) {
-      unique_radius[nrad++] = in->field_radius[a];
+    if (index == nunique_radius) {
+      unique_radius[nunique_radius++] = in->field_radius[aperture_index];
     }
-    radius_index[a] = index;
+    radius_index[aperture_index] = index;
   }
-  const size_t npair = covariance_product_3pcf(nrad, (size_t)nrad + 1)/2;
+  const size_t npair = covariance_product_3pcf(nunique_radius,
+    (size_t)nunique_radius + 1)/2;
   int* pair_needed = malloc1d_int((int)npair);
   memset(pair_needed, 0, sizeof(int)*npair);
-  int* radius_needed = malloc1d_int(nrad);
-  memset(radius_needed, 0, sizeof(int)*(size_t)nrad);
-  int* representative = malloc1d_int(no);
-  memset(representative, 0, sizeof(int)*(size_t)no);
-  int* shape_radius = malloc1d_int((int)covariance_product_3pcf(no, 3));
-  memset(shape_radius, 0, sizeof(int)*(size_t)no*3);
-  int* row_shape = malloc1d_int(no);
-  memset(row_shape, 0, sizeof(int)*(size_t)no);
-  int* xi_shape = malloc1d_int(no);
-  memset(xi_shape, 0, sizeof(int)*(size_t)no);
+  int* radius_needed = malloc1d_int(nunique_radius);
+  memset(radius_needed, 0, sizeof(int)*(size_t)nunique_radius);
+  int* representative = malloc1d_int(nrow);
+  memset(representative, 0, sizeof(int)*(size_t)nrow);
+  int* shape_radius = malloc1d_int((int)covariance_product_3pcf(nrow, 3));
+  memset(shape_radius, 0, sizeof(int)*(size_t)nrow*3);
+  int* row_shape = malloc1d_int(nrow);
+  memset(row_shape, 0, sizeof(int)*(size_t)nrow);
+  int* xi_shape = malloc1d_int(nrow);
+  memset(xi_shape, 0, sizeof(int)*(size_t)nrow);
 
   int nxi = 0;
-  const int nshape = covariance_halo_shapes_3pcf(in, nrad,
+  const int nshape = covariance_halo_shapes_3pcf(in, nunique_radius,
     radius_index, pair_needed, radius_needed, representative,
     shape_radius, row_shape, xi_shape, &nxi);
 
   // Gather ordered P*T partitions before any halo profile is refilled.
   covariance_halo_pt_map_3pcf pt_map;
-  covariance_halo_pt_indices_3pcf(work, nrad, radius_index, &pt_map);
+  covariance_halo_pt_indices_3pcf(work, nunique_radius, radius_index, &pt_map);
 
   covariance_profile_plan_3pcf profile_plan;
   memset(&profile_plan, 0, sizeof(profile_plan));
@@ -3190,23 +3263,26 @@ static void covariance_halo_terms_3pcf(
   // still need the aperture profiles and their pair products. A finite
   // center window also needs every response transformed to the
   // survey multipoles q.
-  const size_t radius_fourier = covariance_product_3pcf(nrad, nl);
+  const size_t radius_fourier = covariance_product_3pcf(nunique_radius,
+    nmultipole);
   double* unique_filter = need_profiles
     ? calloc1d((int)radius_fourier) : NULL;
   double* window_filter = !in->large_area
-    ? calloc1d((int)covariance_product_3pcf(nrad, nw)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(nunique_radius, nwindow)) : NULL;
 
-  for (int a=0; a<nrad; a++) {
+  for (int aperture_index=0; aperture_index<nunique_radius; aperture_index++) {
     if (need_profiles) {
-      for (int l=0; l<nl; l++) {
-        unique_filter[(size_t)a*nl + l] =
-          covariance_filter_3pcf(in->ell[l], unique_radius[a]);
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        unique_filter[(size_t)aperture_index*nmultipole + multipole] =
+          covariance_filter_3pcf(in->ell[multipole],
+            unique_radius[aperture_index]);
       }
     }
     if (!in->large_area) {
-      for (int q=0; q<nw; q++) {
-        window_filter[(size_t)a*nw + q] =
-          covariance_filter_3pcf(in->window_ell[q], unique_radius[a]);
+      for (int window_node=0; window_node<nwindow; window_node++) {
+        window_filter[(size_t)aperture_index*nwindow + window_node] =
+          covariance_filter_3pcf(in->window_ell[window_node],
+            unique_radius[aperture_index]);
       }
     }
   }
@@ -3214,43 +3290,44 @@ static void covariance_halo_terms_3pcf(
   double* profile_fourier = need_profiles
     ? calloc1d((int)radius_fourier) : NULL;
   double* profile_real = need_profiles
-    ? calloc1d((int)covariance_product_3pcf(nrad, nr)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(nunique_radius, nradial)) : NULL;
   double* profile_window = !in->large_area
-    ? calloc1d((int)covariance_product_3pcf(nf, nw)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(nfield, nwindow)) : NULL;
   double* shear = !in->large_area && nxi > 0
     ? calloc1d(in->nprofile) : NULL;
-  double* nfw = calloc1d(nl);
-  double* nfw_square = calloc1d(nl);
+  double* nfw = calloc1d(nmultipole);
+  double* nfw_square = calloc1d(nmultipole);
   double* nfw_window = !in->large_area
-    ? calloc1d(nw) : NULL;
-  double* field_lens = calloc1d(nf);
-  double* row_lens = calloc1d(no);
+    ? calloc1d(nwindow) : NULL;
+  double* field_lens = calloc1d(nfield);
+  double* row_lens = calloc1d(nrow);
   double* product_pair = work->has_cubic
-    ? calloc1d((int)covariance_product_3pcf(npair, nl)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(npair, nmultipole)) : NULL;
   double* product_real = work->has_cubic
-    ? calloc1d((int)covariance_product_3pcf(npair, nr)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(npair, nradial)) : NULL;
   double* response_real = need_profiles
-    ? calloc1d((int)covariance_product_3pcf(nshape, nr)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(nshape, nradial)) : NULL;
   double* response_fourier = !in->large_area
-    ? calloc1d((int)covariance_product_3pcf(nshape, nw)) : NULL;
+    ? calloc1d((int)covariance_product_3pcf(nshape, nwindow)) : NULL;
   double* shape_zero = calloc1d(nshape);
-  double* response_zero = calloc1d(no);
-  double* window_measure = calloc1d(nw);
+  double* response_zero = calloc1d(nrow);
+  double* window_measure = calloc1d(nwindow);
 
-  for (int q=0; q<nw; q++) {
-    window_measure[q] = in->window_ell[q]*in->window_dell[q]*(0.5*M_1_PI)
-      *work->window_fourier[q];
+  for (int window_node=0; window_node<nwindow; window_node++) {
+    window_measure[window_node] = in->window_ell[window_node]
+      *in->window_dell[window_node]*(0.5*M_1_PI)
+      *work->window_fourier[window_node];
   }
 
   covariance_halo_stage_3pcf stage = {
     .work = work,
     .in = in,
-    .nf = nf,
-    .nl = nl,
-    .nr = nr,
-    .no = no,
-    .nw = nw,
-    .nrad = nrad,
+    .nfield = nfield,
+    .nmultipole = nmultipole,
+    .nradial = nradial,
+    .nrow = nrow,
+    .nwindow = nwindow,
+    .nunique_radius = nunique_radius,
     .nshape = nshape,
     .nxi = nxi,
     .need_profiles = need_profiles,
@@ -3297,11 +3374,12 @@ static void covariance_halo_terms_3pcf(
       continue;
     }
 
-    for (int a=0; a<nf; a++) {
-      field_lens[a] = work->lens[(size_t)in->field_source[a]*work->nz + iz];
+    for (int aperture_index=0; aperture_index<nfield; aperture_index++) {
+      field_lens[aperture_index] =
+        work->lens[(size_t)in->field_source[aperture_index]*work->nz + iz];
     }
 
-    for (int row=0; row<no; row++) {
+    for (int row=0; row<nrow; row++) {
       const int* fields = in->row_fields + (size_t)row*3;
       row_lens[row] = field_lens[fields[0]]*field_lens[fields[1]];
       if (1 == in->row_kind[row]) {
@@ -3309,8 +3387,8 @@ static void covariance_halo_terms_3pcf(
       }
     }
 
-    for (int mass_index=0; mass_index<nm; mass_index++) {
-      const size_t node = (size_t)iz*nm + mass_index;
+    for (int mass_index=0; mass_index<nmass; mass_index++) {
+      const size_t node = (size_t)iz*nmass + mass_index;
       const double mass = in->mass[mass_index];
       // Amplitude of the halo's filtered angular profile: in the Phi
       // equation of COVARIANCE.md, Phi = (W/chi^2)(M/rho_m) u U, this
@@ -3420,68 +3498,79 @@ static double covariance_gaussian_two_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int nl = in->nell;           // Fourier nodes
-  const size_t ng = work->ngeometry; // Fourier triangles
+  const int nmultipole = in->nell;           // Fourier nodes
+  const size_t ngeometry = work->ngeometry; // Fourier triangles
   const int* ai = in->row_fields + (size_t)i*3;
   const int* aj = in->row_fields + (size_t)j*3;
-  const int a = in->field_source[ai[0]];
-  const int b = in->field_source[ai[1]];
-  const int c = in->field_source[aj[0]];
-  const int d = in->field_source[aj[1]];
+  const int source_a = in->field_source[ai[0]];
+  const int source_b = in->field_source[ai[1]];
+  const int source_c = in->field_source[aj[0]];
+  const int source_d = in->field_source[aj[1]];
   const int both_shear = in->row_kind[i] >= 2 && in->row_kind[j] >= 2;
   const double bb_sign_i = 3 == in->row_kind[i] ? -1.0 : 1.0;
   const double bb_sign_j = 3 == in->row_kind[j] ? -1.0 : 1.0;
 
   double value = 0.0;
-  for (int q=0; q<nl; q++) {
+  for (int first_multipole=0; first_multipole<nmultipole; first_multipole++) {
     // Large-area limit: the window collapses the pairing onto opposite
     // equal Fourier vectors, both Wick pairings coincide, and a single
     // ell integral with the kernels at (q, q, pi) remains; dividing by
     // the area replaces the window G.
     if (in->large_area) {
-      const double qi = work->quadratic_zero[(size_t)i*nl + q];
-      const double qj = work->quadratic_zero[(size_t)j*nl + q];
+      const double qi = work->quadratic_zero[(size_t)i*nmultipole +
+        first_multipole];
+      const double qj = work->quadratic_zero[(size_t)j*nmultipole +
+        first_multipole];
       double spectra;
       // noise_mode = 1 forms CC and CN only; the closed-form NN of the
       // header is added once after this loop.
       if (both_shear && 1 == in->noise_mode) {
-        const size_t ac = (size_t)a*work->ns + c;
-        const size_t bd = (size_t)b*work->ns + d;
-        const size_t ad = (size_t)a*work->ns + d;
-        const size_t bc = (size_t)b*work->ns + c;
-        const double cac = work->power[ac*nl + q];
-        const double cbd = work->power[bd*nl + q];
-        const double cad = work->power[ad*nl + q];
-        const double cbc = work->power[bc*nl + q];
+        const size_t ac = (size_t)source_a*work->nsource + source_c;
+        const size_t bd = (size_t)source_b*work->nsource + source_d;
+        const size_t ad = (size_t)source_a*work->nsource + source_d;
+        const size_t bc = (size_t)source_b*work->nsource + source_c;
+        const double cac = work->power[ac*nmultipole + first_multipole];
+        const double cbd = work->power[bd*nmultipole + first_multipole];
+        const double cad = work->power[ad*nmultipole + first_multipole];
+        const double cbc = work->power[bc*nmultipole + first_multipole];
         spectra = cac*cbd + cad*cbc
           + cac*in->noise[bd] + in->noise[ac]*cbd
           + cad*in->noise[bc] + in->noise[ad]*cbc;
       } else {
-        spectra = covariance_power_value_3pcf(work, a, c, q, 0)
-            *covariance_power_value_3pcf(work, b, d, q, 0)
-          + covariance_power_value_3pcf(work, a, d, q, 0)
-            *covariance_power_value_3pcf(work, b, c, q, 0);
+        spectra = covariance_power_value_3pcf(work, source_a, source_c,
+          first_multipole, 0)
+            *covariance_power_value_3pcf(work, source_b, source_d,
+              first_multipole, 0)
+          + covariance_power_value_3pcf(work, source_a, source_d,
+            first_multipole, 0)
+            *covariance_power_value_3pcf(work, source_b, source_c,
+              first_multipole, 0);
         if (both_shear) {
           spectra += bb_sign_i*bb_sign_j
-            *(in->noise[(size_t)a*work->ns + c]
-                *in->noise[(size_t)b*work->ns + d]
-              + in->noise[(size_t)a*work->ns + d]
-                *in->noise[(size_t)b*work->ns + c]);
+            *(in->noise[(size_t)source_a*work->nsource + source_c]
+                *in->noise[(size_t)source_b*work->nsource + source_d]
+              + in->noise[(size_t)source_a*work->nsource + source_d]
+                *in->noise[(size_t)source_b*work->nsource + source_c]);
         }
       }
 
-      value += work->fourier_measure[q]*qi*qj*spectra/in->area;
+      value += work->fourier_measure[first_multipole]*qi*qj*spectra/in->area;
       continue;
     }
     // Finite window: both Wick pairings keep their own spectra.
     // efirst joins (a,c) at vector q with (b,d) at vector p; esecond
     // joins (a,d) at q with (b,c) at p. The E spectra carry signal
     // plus noise (mode 0).
-    for (int p=0; p<nl; p++) {
-      const double efirst = covariance_power_value_3pcf(work, a, c, q, 0)
-        *covariance_power_value_3pcf(work, b, d, p, 0);
-      const double esecond = covariance_power_value_3pcf(work, a, d, q, 0)
-        *covariance_power_value_3pcf(work, b, c, p, 0);
+    for (int second_multipole=0; second_multipole<nmultipole;
+      second_multipole++) {
+      const double efirst = covariance_power_value_3pcf(work, source_a,
+        source_c, first_multipole, 0)
+        *covariance_power_value_3pcf(work, source_b, source_d,
+          second_multipole, 0);
+      const double esecond = covariance_power_value_3pcf(work, source_a,
+        source_d, first_multipole, 0)
+        *covariance_power_value_3pcf(work, source_b, source_c,
+          second_multipole, 0);
 
       double bbspectra = 0.0;
       double mixedspectra = 0.0;
@@ -3490,10 +3579,14 @@ static double covariance_gaussian_two_3pcf(
         // (mode 1). bb_sign flips xi- rows, whose kernel enters the B
         // sector with the opposite sign to E.
         bbspectra = bb_sign_i*bb_sign_j
-          *(covariance_power_value_3pcf(work, a, c, q, 1)
-              *covariance_power_value_3pcf(work, b, d, p, 1)
-            + covariance_power_value_3pcf(work, a, d, q, 1)
-              *covariance_power_value_3pcf(work, b, c, p, 1));
+          *(covariance_power_value_3pcf(work, source_a, source_c,
+            first_multipole, 1)
+              *covariance_power_value_3pcf(work, source_b, source_d,
+                second_multipole, 1)
+            + covariance_power_value_3pcf(work, source_a, source_d,
+              first_multipole, 1)
+              *covariance_power_value_3pcf(work, source_b, source_c,
+                second_multipole, 1));
         // Mixed rows pair one E spectrum with one B spectrum, in both
         // orders. mixed_sign is the parity each row's EB kernel
         // acquires when the E and B legs swap between its two Fourier
@@ -3501,24 +3594,35 @@ static double covariance_gaussian_two_3pcf(
         // alone), even for xi-.
         const double mixed_sign_i = 2 == in->row_kind[i] ? -1.0 : 1.0;
         const double mixed_sign_j = 2 == in->row_kind[j] ? -1.0 : 1.0;
-        mixedspectra = covariance_power_value_3pcf(work, a, c, q, 0)
-            *covariance_power_value_3pcf(work, b, d, p, 1)
-          + covariance_power_value_3pcf(work, a, d, q, 0)
-            *covariance_power_value_3pcf(work, b, c, p, 1)
+        mixedspectra = covariance_power_value_3pcf(work, source_a, source_c,
+          first_multipole, 0)
+            *covariance_power_value_3pcf(work, source_b, source_d,
+              second_multipole, 1)
+          + covariance_power_value_3pcf(work, source_a, source_d,
+            first_multipole, 0)
+            *covariance_power_value_3pcf(work, source_b, source_c,
+              second_multipole, 1)
           + mixed_sign_i*mixed_sign_j
-            *(covariance_power_value_3pcf(work, a, c, q, 1)
-                *covariance_power_value_3pcf(work, b, d, p, 0)
-              + covariance_power_value_3pcf(work, a, d, q, 1)
-                *covariance_power_value_3pcf(work, b, c, p, 0));
+            *(covariance_power_value_3pcf(work, source_a, source_c,
+              first_multipole, 1)
+                *covariance_power_value_3pcf(work, source_b, source_d,
+                  second_multipole, 0)
+              + covariance_power_value_3pcf(work, source_a, source_d,
+                first_multipole, 1)
+                *covariance_power_value_3pcf(work, source_b, source_c,
+                  second_multipole, 0));
       }
 
       // Angular sum at fixed (q, p): the window G at the closure side
       // ties the two magnitudes together.
       double angle_sum = 0.0;
       for (int angle=0; angle<in->nphi; angle++) {
-        const size_t g = covariance_geometry_3pcf(in, q, p, angle);
-        const size_t ii = (size_t)work->quadratic_index[i]*ng + g;
-        const size_t jj = (size_t)work->quadratic_index[j]*ng + g;
+        const size_t geometry_index = covariance_geometry_3pcf(in,
+          first_multipole, second_multipole, angle);
+        const size_t ii = (size_t)work->quadratic_index[i]*ngeometry +
+          geometry_index;
+        const size_t jj = (size_t)work->quadratic_index[j]*ngeometry +
+          geometry_index;
         const double qi = work->quadratic[ii];
         const double qj = work->quadratic[jj];
         // The second pairing hands row j's legs the vectors in the
@@ -3529,16 +3633,17 @@ static double covariance_gaussian_two_3pcf(
         // already serves both pairings. Only an unequal-radius Map^2
         // kernel changes: its swapped filter product is formed here.
         const double swapped = 0 == in->row_kind[j]
-          ? work->filters[(size_t)aj[0]*nl + p]
-              *work->filters[(size_t)aj[1]*nl + q] : qj;
+          ? work->filters[(size_t)aj[0]*nmultipole + second_multipole]
+              *work->filters[(size_t)aj[1]*nmultipole + first_multipole] : qj;
         const double mixed = work->quadratic_mixed[ii]
           *work->quadratic_mixed[jj];
-        angle_sum += in->dphi[angle]*work->geometry_window[g]
+        angle_sum += in->dphi[angle]*work->geometry_window[geometry_index]
           *(qi*(qj*(efirst + bbspectra) + swapped*esecond)
             + mixed*mixedspectra);
       }
 
-      value += work->fourier_measure[q]*work->fourier_measure[p]
+      value += work->fourier_measure[first_multipole]
+        *work->fourier_measure[second_multipole]
         *(0.5*M_1_PI)*angle_sum;
     }
   }
@@ -3559,10 +3664,10 @@ static double covariance_gaussian_two_3pcf(
       const double area_i = M_PI*(hi_i - lo_i)*(hi_i + lo_i);
       const double area_j = M_PI*(hi_j - lo_j)*(hi_j + lo_j);
       const double overlap = M_PI*(high - low)*(high + low);
-      const double noise = in->noise[(size_t)a*work->ns + c]
-          *in->noise[(size_t)b*work->ns + d]
-        + in->noise[(size_t)a*work->ns + d]
-          *in->noise[(size_t)b*work->ns + c];
+      const double noise = in->noise[(size_t)source_a*work->nsource + source_c]
+          *in->noise[(size_t)source_b*work->nsource + source_d]
+        + in->noise[(size_t)source_a*work->nsource + source_d]
+          *in->noise[(size_t)source_b*work->nsource + source_c];
       value += 2.0*noise*overlap/(in->area*area_i*area_j);
     }
   }
@@ -3597,68 +3702,79 @@ static double covariance_pb_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int nf = in->nfield;         // field labels
-  const int nl = in->nell;           // Fourier nodes
-  const int ns = work->ns;           // source bins
-  const size_t ng = work->ngeometry; // Fourier triangles
-  const int* a = in->row_fields + (size_t)quadratic*3;
-  const int* b = in->row_fields + (size_t)cubic*3;
+  const int nfield = in->nfield;         // field labels
+  const int nmultipole = in->nell;           // Fourier nodes
+  const int nsource = work->nsource;           // source bins
+  const size_t ngeometry = work->ngeometry; // Fourier triangles
+  const int* quadratic_fields = in->row_fields + (size_t)quadratic*3;
+  const int* cubic_fields = in->row_fields + (size_t)cubic*3;
 
   double value = 0.0;
-  for (int q=0; q<nl; q++) {
+  for (int first_multipole=0; first_multipole<nmultipole; first_multipole++) {
     // Large-area limit: compensation leaves only the six cross
     // choices, the kernel collapses to (q, q, pi), and every factor
     // sits at the same magnitude q. left picks the quadratic leg that
     // P joins (the other leg's source becomes S's separated leg), and
     // right picks the cubic leg, which keeps its filter at q.
     if (in->large_area) {
-      const double qe = work->quadratic_zero[(size_t)quadratic*nl + q];
+      const double qe = work->quadratic_zero[(size_t)quadratic*nmultipole +
+        first_multipole];
       double partitions = 0.0;
       for (int left=0; left<2; left++) {
-        const int source = in->field_source[a[1 - left]];
+        const int source = in->field_source[quadratic_fields[1 - left]];
         for (int right=0; right<3; right++) {
-          const int b0 = b[(right + 1)%3];
-          const int b1 = b[(right + 2)%3];
-          partitions += work->filters[(size_t)b[right]*nl + q]
+          const int b0 = cubic_fields[(right + 1)%3];
+          const int b1 = cubic_fields[(right + 2)%3];
+          partitions += work->filters[(size_t)cubic_fields[right]*nmultipole
+            + first_multipole]
             *covariance_power_value_3pcf(work,
-              in->field_source[a[left]], in->field_source[b[right]], q, 0)
-            *work->bspec[covariance_bspec_3pcf(work, b0, b1, source, q)];
+              in->field_source[quadratic_fields[left]],
+                in->field_source[cubic_fields[right]], first_multipole, 0)
+            *work->bspec[covariance_bspec_3pcf(work, b0, b1, source,
+              first_multipole)];
         }
       }
-      value += work->fourier_measure[q]*qe*partitions/in->area;
+      value += work->fourier_measure[first_multipole]*qe*partitions/in->area;
       continue;
     }
 
-    for (int p=0; p<nl; p++) {
+    for (int second_multipole=0; second_multipole<nmultipole;
+      second_multipole++) {
       double angle_sum = 0.0;
       for (int angle=0; angle<in->nphi; angle++) {
-        const size_t g = covariance_geometry_3pcf(in, q, p, angle);
+        const size_t geometry_index = covariance_geometry_3pcf(in,
+          first_multipole, second_multipole, angle);
         const double qe = work->quadratic[
-          (size_t)work->quadratic_index[quadratic]*ng + g];
+          (size_t)work->quadratic_index[quadratic]*ngeometry + geometry_index];
         // The choice that joins the quadratic row's second leg uses the
         // kernel with its legs exchanged. As in the Gaussian assembler,
         // an xi kernel and an equal-radius Map^2 kernel are symmetric
         // under that exchange, so qe serves both; only an
         // unequal-radius Map^2 forms a swapped filter product.
         const double swapped = 0 == in->row_kind[quadratic]
-          ? work->filters[(size_t)a[0]*nl + p]
-              *work->filters[(size_t)a[1]*nl + q] : qe;
-        // Six cross choices: P joins quadratic field a[left] to cubic
-        // field b[right] at the first vector q, where the cubic leg
+          ? work->filters[(size_t)quadratic_fields[0]*nmultipole +
+            second_multipole]
+              *work->filters[(size_t)quadratic_fields[1]*nmultipole +
+                first_multipole] : qe;
+        // Six cross choices: P joins quadratic_fields[left] to
+        // cubic_fields[right] at the first vector q, where the cubic leg
         // keeps its filter; the cubic row's other two fields enter S at
         // the second vector p, with the remaining quadratic source as
         // the separated leg.
         double partitions = 0.0;
         for (int left=0; left<2; left++) {
-          const int source = in->field_source[a[1 - left]];
+          const int source = in->field_source[quadratic_fields[1 - left]];
           const double kernel = 0 == left ? qe : swapped;
           for (int right=0; right<3; right++) {
-            const int b0 = b[(right + 1)%3];
-            const int b1 = b[(right + 2)%3];
-            partitions += kernel*work->filters[(size_t)b[right]*nl + q]
+            const int b0 = cubic_fields[(right + 1)%3];
+            const int b1 = cubic_fields[(right + 2)%3];
+            partitions += kernel*work->filters[(size_t)cubic_fields[right]
+              *nmultipole + first_multipole]
               *covariance_power_value_3pcf(work,
-                in->field_source[a[left]], in->field_source[b[right]], q, 0)
-              *work->bspec[covariance_bspec_3pcf(work, b0, b1, source, p)];
+                in->field_source[quadratic_fields[left]],
+                  in->field_source[cubic_fields[right]], first_multipole, 0)
+              *work->bspec[covariance_bspec_3pcf(work, b0, b1, source,
+                second_multipole)];
           }
         }
 
@@ -3667,20 +3783,24 @@ static double covariance_pb_3pcf(
         // remaining cubic field form the bispectrum triangle, with that
         // field's filter on the closure side.
         for (int remaining=0; remaining<3; remaining++) {
-          const int b0 = b[(remaining + 1)%3];
-          const int b1 = b[(remaining + 2)%3];
-          const int sa = in->field_source[a[0]];
-          const int sb = in->field_source[a[1]];
-          const int sc = in->field_source[b[remaining]];
-          const int t = work->triple_index[((size_t)sa*ns + sb)*ns + sc];
-          partitions += qe*work->pair_zero[(size_t)b0*nf + b1]
-            *work->closure_filters[(size_t)b[remaining]*ng + g]
-            *work->bispectrum[(size_t)t*ng + g];
+          const int b0 = cubic_fields[(remaining + 1)%3];
+          const int b1 = cubic_fields[(remaining + 2)%3];
+          const int sa = in->field_source[quadratic_fields[0]];
+          const int sb = in->field_source[quadratic_fields[1]];
+          const int sc = in->field_source[cubic_fields[remaining]];
+          const int triple_index = work->triple_index[((size_t)sa*nsource +
+            sb)*nsource + sc];
+          partitions += qe*work->pair_zero[(size_t)b0*nfield + b1]
+            *work->closure_filters[(size_t)cubic_fields[remaining]*ngeometry
+              + geometry_index]
+            *work->bispectrum[(size_t)triple_index*ngeometry + geometry_index];
         }
-        angle_sum += in->dphi[angle]*work->geometry_window[g]*partitions;
+        angle_sum += in->dphi[angle]*work->geometry_window[geometry_index]
+          *partitions;
       }
 
-      value += work->fourier_measure[q]*work->fourier_measure[p]
+      value += work->fourier_measure[first_multipole]
+        *work->fourier_measure[second_multipole]
         *(0.5*M_1_PI)*angle_sum;
     }
   }
@@ -3724,11 +3844,11 @@ static void covariance_cubic_disconnected_3pcf(
 )
 {
   const covariance_input_3pcf* in = work->in;
-  const int nf = in->nfield; // field labels
-  const int nr = in->nr;     // center-separation nodes
-  const int nl = in->nell;   // Fourier nodes
-  const int* a = in->row_fields + (size_t)i*3;
-  const int* b = in->row_fields + (size_t)j*3;
+  const int nfield = in->nfield; // field labels
+  const int nradial = in->nr;     // center-separation nodes
+  const int nmultipole = in->nell;   // Fourier nodes
+  const int* first_fields = in->row_fields + (size_t)i*3;
+  const int* second_fields = in->row_fields + (size_t)j*3;
   const int permutations[6][3] = {{0,1,2},{0,2,1},{1,0,2},
     {1,2,0},{2,0,1},{2,1,0}};
 
@@ -3737,16 +3857,16 @@ static void covariance_cubic_disconnected_3pcf(
 
   // Gaussian term: quadrature over the center offset r. radial_measure
   // already contains 2*pi*r*dr times the center-pair density.
-  for (int r=0; r<nr; r++) {
+  for (int radial_node=0; radial_node<nradial; radial_node++) {
     double density = 0.0;
-    // Six all-cross Wick pairings: permutation p matches leg `leg` of
-    // row i with leg permutations[p][leg] of row j, and the product of
-    // the three cross K(r) factors follows.
-    for (int p=0; p<6; p++) {
+    // Each of the six permutations pairs all three legs of row i
+    // with distinct legs of row j. Multiply one K(r) per pair.
+    for (int first_choice=0; first_choice<6; first_choice++) {
       double product = 1.0;
       for (int leg=0; leg<3; leg++) {
-        product *= work->pair[((size_t)a[leg]*nf
-          + b[permutations[p][leg]])*nr + r];
+        product *= work->pair[((size_t)first_fields[leg]*nfield
+          + second_fields[permutations[first_choice][leg]])*nradial +
+            radial_node];
       }
       density += product;
     }
@@ -3756,43 +3876,50 @@ static void covariance_cubic_disconnected_3pcf(
     // estimator closes one internal pair at K(0), and one cross K(r)
     // joins the two remaining legs.
     if (!in->large_area) {
-      for (int p=0; p<3; p++) {
-        const double left = work->pair_zero[(size_t)a[(p + 1)%3]*nf
-          + a[(p + 2)%3]];
-        for (int q=0; q<3; q++) {
-          density += left*work->pair[((size_t)a[p]*nf + b[q])*nr + r]
-            *work->pair_zero[(size_t)b[(q + 1)%3]*nf + b[(q + 2)%3]];
+      for (int first_choice=0; first_choice<3; first_choice++) {
+        const double left = work->pair_zero[
+          (size_t)first_fields[(first_choice + 1)%3]*nfield
+          + first_fields[(first_choice + 2)%3]];
+        for (int second_choice=0; second_choice<3; second_choice++) {
+          density += left*work->pair[((size_t)first_fields[first_choice]
+            *nfield + second_fields[second_choice])*nradial + radial_node]
+            *work->pair_zero[(size_t)second_fields[(second_choice + 1)%3]
+              *nfield + second_fields[(second_choice + 2)%3]];
         }
       }
     }
 
-    *gaussian += work->radial_measure[r]*density;
+    *gaussian += work->radial_measure[radial_node]*density;
   }
 
-  // BB term: pair the two B factors over the nine (p, q) splits into
+  // BB term: pair the two B factors over the nine leg splits into
   // field triples. The large-area branch contracts the S tables
   // directly in Fourier space; the finite window contracts the
   // real-space B tables over the center offset.
-  for (int p=0; p<3; p++) {
-    const int a0 = a[(p + 1)%3];
-    const int a1 = a[(p + 2)%3];
-    for (int q=0; q<3; q++) {
-      const int b0 = b[(q + 1)%3];
-      const int b1 = b[(q + 2)%3];
+  for (int first_choice=0; first_choice<3; first_choice++) {
+    const int a0 = first_fields[(first_choice + 1)%3];
+    const int a1 = first_fields[(first_choice + 2)%3];
+    for (int second_choice=0; second_choice<3; second_choice++) {
+      const int b0 = second_fields[(second_choice + 1)%3];
+      const int b1 = second_fields[(second_choice + 2)%3];
       if (in->large_area) {
-        for (int l=0; l<nl; l++) {
-          *bb += work->fourier_measure[l]/in->area
-            *work->filters[(size_t)a[p]*nl + l]
-            *work->filters[(size_t)b[q]*nl + l]
+        for (int multipole=0; multipole<nmultipole; multipole++) {
+          *bb += work->fourier_measure[multipole]/in->area
+            *work->filters[(size_t)first_fields[first_choice]*nmultipole +
+              multipole]
+            *work->filters[(size_t)second_fields[second_choice]*nmultipole +
+              multipole]
             *work->bspec[covariance_bspec_3pcf(work, a0, a1,
-              in->field_source[b[q]], l)]
+              in->field_source[second_fields[second_choice]], multipole)]
             *work->bspec[covariance_bspec_3pcf(work, b0, b1,
-              in->field_source[a[p]], l)];
+              in->field_source[first_fields[first_choice]], multipole)];
         }
       } else {
-        *bb += covariance_dot_3pcf(nr, work->radial_measure,
-          work->breal + covariance_breal_3pcf(in, a0, a1, b[q], 0),
-          work->breal + covariance_breal_3pcf(in, b0, b1, a[p], 0));
+        *bb += covariance_dot_3pcf(nradial, work->radial_measure,
+          work->breal + covariance_breal_3pcf(in, a0, a1,
+            second_fields[second_choice], 0),
+          work->breal + covariance_breal_3pcf(in, b0, b1,
+            first_fields[first_choice], 0));
       }
     }
   }
@@ -3927,16 +4054,16 @@ void covariance_physical_3pcf(
     log_fatal("physical 3pcf covariance: missing required input array");
     exit(1);
   }
-  const int no = input->nrow; // covariance rows
-  const int nl = input->nell; // Fourier nodes
-  const size_t matrix = covariance_product_3pcf(no, no);
+  const int nrow = input->nrow; // covariance rows
+  const int nmultipole = input->nell; // Fourier nodes
+  const size_t matrix = covariance_product_3pcf(nrow, nrow);
   const size_t term_count = covariance_product_3pcf(6, matrix);
   memset(terms, 0, sizeof(double)*term_count);
 
   // Check every row's field roles before any field offset is built: an
   // xi leg must be unfiltered (R = 0), and an aperture leg needs a
   // positive filter radius.
-  for (int row=0; row<no; row++) {
+  for (int row=0; row<nrow; row++) {
     const int kind = input->row_kind[row];
     if (!(kind >= 0
           && kind <= 3)) {
@@ -3970,8 +4097,9 @@ void covariance_physical_3pcf(
             "positive ordered bin edges");
           exit(1);
         }
-        for (int t=0; t<input->ntheta; t++) {
-          const double theta = input->theta[(size_t)row*input->ntheta + t];
+        for (int angle_node=0; angle_node<input->ntheta; angle_node++) {
+          const double theta = input->theta[(size_t)row*input->ntheta +
+            angle_node];
           if (!(theta >= lower
                 && theta <= upper)) {
             log_fatal("physical 3pcf covariance: xi quadrature node lies "
@@ -3981,8 +4109,8 @@ void covariance_physical_3pcf(
         }
       }
       double weight = 0.0;
-      for (int t=0; t<input->ntheta; t++) {
-        const size_t index = (size_t)row*input->ntheta + t;
+      for (int angle_node=0; angle_node<input->ntheta; angle_node++) {
+        const size_t index = (size_t)row*input->ntheta + angle_node;
         if (!(input->theta[index] > 0.0
               && input->theta_weight[index] >= 0.0)) {
           log_fatal("physical 3pcf covariance: xi separations must be "
@@ -4015,30 +4143,32 @@ void covariance_physical_3pcf(
   // subtracting a deterministic constant leaves every covariance term
   // unchanged.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-  for (int row=0; row<no; row++) {
+  for (int row=0; row<nrow; row++) {
     const int* fields = input->row_fields + (size_t)row*3;
     double value = 0.0;
     if (1 == input->row_kind[row]) {
       // A cubic estimator is symmetric under permuting its three legs.
       // Averaging the three choices of separated leg keeps that
       // symmetry exact under a finite numerical quadrature.
-      for (int p=0; p<3; p++) {
-        const int a = fields[(p + 1)%3];
-        const int b = fields[(p + 2)%3];
-        const int c = fields[p];
-        for (int l=0; l<nl; l++) {
-          value += work.fourier_measure[l]*work.filters[(size_t)c*nl + l]
-            *work.bspec[covariance_bspec_3pcf(&work, a, b,
-              input->field_source[c], l)]/3.0;
+      for (int leg_choice=0; leg_choice<3; leg_choice++) {
+        const int first_label = fields[(leg_choice + 1)%3];
+        const int second_label = fields[(leg_choice + 2)%3];
+        const int third_label = fields[leg_choice];
+        for (int multipole=0; multipole<nmultipole; multipole++) {
+          value += work.fourier_measure[multipole]
+            *work.filters[(size_t)third_label*nmultipole + multipole]
+            *work.bspec[covariance_bspec_3pcf(&work, first_label, second_label,
+              input->field_source[third_label], multipole)]/3.0;
         }
       }
     } else {
-      const int a = input->field_source[fields[0]];
-      const int b = input->field_source[fields[1]];
-      for (int l=0; l<nl; l++) {
-        value += work.fourier_measure[l]
-          *work.quadratic_zero[(size_t)row*nl + l]
-          *work.power[((size_t)a*work.ns + b)*nl + l];
+      const int first_label = input->field_source[fields[0]];
+      const int second_label = input->field_source[fields[1]];
+      for (int multipole=0; multipole<nmultipole; multipole++) {
+        value += work.fourier_measure[multipole]
+          *work.quadratic_zero[(size_t)row*nmultipole + multipole]
+          *work.power[((size_t)first_label*work.nsource + second_label)
+            *nmultipole + multipole];
       }
     }
     mean[row] = value;
@@ -4051,9 +4181,9 @@ void covariance_physical_3pcf(
   // identically, so a quadratic and a cubic estimator have no Gaussian
   // covariance.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-  for (int i=0; i<no; i++) {
-    for (int j=i; j<no; j++) {
-      const size_t cell = (size_t)i*no + j;
+  for (int i=0; i<nrow; i++) {
+    for (int j=i; j<nrow; j++) {
+      const size_t cell = (size_t)i*nrow + j;
       if (1 == input->row_kind[i] && 1 == input->row_kind[j]) {
         covariance_cubic_disconnected_3pcf(&work, i, j,
           terms + cell, terms + matrix + cell);
@@ -4074,15 +4204,15 @@ void covariance_physical_3pcf(
   // silently - and mirror it, so each slab returns as a full symmetric
   // matrix.
   for (int term=0; term<6; term++) {
-    for (int i=0; i<no; i++) {
-      for (int j=i; j<no; j++) {
-        const double value = terms[(size_t)term*matrix + (size_t)i*no + j];
+    for (int i=0; i<nrow; i++) {
+      for (int j=i; j<nrow; j++) {
+        const double value = terms[(size_t)term*matrix + (size_t)i*nrow + j];
         if (!(isfinite(value))) {
           log_fatal("physical 3pcf covariance: nonfinite covariance term; "
             "inspect physical inputs and grids");
           exit(1);
         }
-        terms[(size_t)term*matrix + (size_t)j*no + i] = value;
+        terms[(size_t)term*matrix + (size_t)j*nrow + i] = value;
       }
     }
   }
