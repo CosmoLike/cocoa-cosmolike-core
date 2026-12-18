@@ -43,7 +43,7 @@ from cosmolike_notebook_utils.covariance import halo_mass_edges
 
 from ..worker_process import omp_max_threads, run_worker
 from .. import assert_aborts
-from . import preserve_omp_threads
+from . import preserve_omp_threads, reference
 from shared_test_units.covariance_fom_and_checks import (
     direct_nonlinear_gg,
     gg_relative_error,
@@ -355,10 +355,10 @@ def build_fftlog(
     # (fields 0-1 lenses, 2-3 sources) on one shared set of radial nodes.
     #
     # Tests create a two-lens, two-source artificial survey and its CAMB tables
-    # in a temporary directory (survey_inputs.py). This exposes overlapping
+    # in a temporary directory (survey_and_cli.py). This exposes overlapping
     # lens bins independently of the full forecast configuration. The
-    # independent reference (spectra_reference.py in
-    # cosmolike_notebook_utils/covariance/reference/) receives the archived CAMB
+    # independent reference (reference.py in
+    # shared_test_units/covariance_suites/) receives the archived CAMB
     # tables and the C window samples; quadrature refinement is checked
     # separately. A few core C functions are called directly through ctypes
     # (argtypes and restype declare their C signatures).
@@ -370,7 +370,6 @@ def build_fftlog(
         def setUpClass(cls):
             """Install the archived fiducial through the normal project setters."""
             import tempfile
-            from cosmolike_notebook_utils.covariance.reference import spectra_reference
 
             # a temporary folder removed by the class cleanup (addClassCleanup
             # runs it after the last test of the class, pass or fail)
@@ -379,7 +378,7 @@ def build_fftlog(
             directory = Path(temporary.name)
             setup.create_inputs(directory=directory/"inputs")
             cls.ci = ci
-            cls.reference = spectra_reference
+            cls.reference = reference
             cls.configuration = setup.initialize(ci=ci, directory=directory/"inputs")
             cls.edges = setup.panel_edges(configuration=cls.configuration)
             with np.load(directory/"inputs/camb.npz") as archive:
@@ -649,7 +648,7 @@ def build_fftlog(
                 foreground_z = redshift[node]
                 distance = geometry[1, node]
                 # lensing-window prefactor (3/2) Omega_m chi/a in c/H0 units,
-                # Omega_m = 0.3 of survey_inputs.py; a lens window carries its
+                # Omega_m = 0.3 of survey_and_cli.py; a lens window carries its
                 # magnification coefficient on top. The expected efficiency
                 # integrates n(z) on 24 panels of 128 Gauss-Legendre nodes.
                 prefactor = 1.5*0.3*distance/geometry[0, node]
@@ -795,7 +794,7 @@ def build_fftlog(
 # calls the C builder; HaloInputs.sample reads the same physical inputs
 # (abundance, bias, profile) from the core at the nodes of a mass rule
 # built here with NumPy. The independent NumPy calculation in
-# halo_reference.py (cosmolike_notebook_utils/covariance/reference/)
+# reference.py (shared_test_units/covariance_suites/)
 # receives only those numeric arrays and recomputes the moment sums, so
 # the sums are computed twice while the inputs are shared.
 #
@@ -983,7 +982,7 @@ class HaloInputs:
     ):
         """Sample physical halo inputs on an independently generated NumPy rule.
 
-        Returns a dict consumable by halo_reference.moments. Public core
+        Returns a dict consumable by reference.moments. Public core
         readers are shared physics inputs, not a second moment algorithm.
         The mass rule maps nquad Gauss-Legendre nodes from [-1, 1] onto
         each ln M panel [lower, upper]: ln M = lower + (upper -
@@ -1116,7 +1115,7 @@ def build_ia(
 
         ia_redshift_evolution = 2 is one amplitude per source bin; ia_code =
         0 is the C FAST-PT; A1 = (0.6, 0.8) are the NLA amplitudes of
-        survey_inputs.py.
+        survey_and_cli.py.
 
         Arguments:
           model   = 0 (NLA) or 1 (TATT).
@@ -1502,7 +1501,7 @@ def build_ia(
 # (cosmolike/covariances/gaussian_cov.c) computes from the harmonic spectrum of
 # the mask. The tests compare it with the full-sky formula and with an
 # independent high-precision calculation for a spherical cap (a circular
-# footprint) in cosmolike_notebook_utils/covariance/reference/. The C
+# footprint) in shared_test_units/covariance_suites/. The C
 # functions are called through ctypes (argtypes and restype declare each
 # function's C signature).
 
@@ -1541,13 +1540,7 @@ def build_mask(
             with four OpenMP threads.
             """
             # Fix C signatures before calling mask kernels; pointer mistakes can mimic physics errors.
-            from cosmolike_notebook_utils.covariance.reference import mask_reference
-            from cosmolike_notebook_utils.covariance.reference import ssc_reference
-
-            cls.references = {
-                "mask_reference": mask_reference,
-                "ssc_reference": ssc_reference,
-            }
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
             cls.operators = cls.library
             integer = ctypes.c_int
@@ -1720,10 +1713,10 @@ def build_mask(
             )*np.pi/(180*60)
             area = area_deg2*(np.pi/180)**2
             kernel = self.kernels(edges=edges, ell_max=32768)
-            full_mask = self.references["ssc_reference"].cap_mask(area_sr=area, ell_max=32768)
+            full_mask = self.reference.cap_mask(area_sr=area, ell_max=32768)
             expected = np.empty(len(edges)-1)
             for bin_index in range(len(expected)):
-                expected[bin_index] = self.references["mask_reference"].cap_pair_area(
+                expected[bin_index] = self.reference.cap_pair_area(
                     area_sr=area,
                     lower=edges[bin_index],
                     upper=edges[bin_index+1],
@@ -1758,7 +1751,7 @@ def build_mask(
             )
             kernel = self.kernels(edges=edges, ell_max=4096)
             area = 3.0
-            mask = self.references["ssc_reference"].cap_mask(area_sr=area, ell_max=4096)
+            mask = self.reference.cap_mask(area_sr=area, ell_max=4096)
 
             # Retain every thread result for bitwise comparison against the first run.
             outputs = []
@@ -1781,7 +1774,7 @@ def build_mask(
             # bits.
             for output in outputs[1:]:
                 np.testing.assert_array_equal(output, outputs[0])
-            changed_mask = self.references["ssc_reference"].cap_mask(
+            changed_mask = self.reference.cap_mask(
                 area_sr=4.0,
                 ell_max=4096,
             )
@@ -1812,7 +1805,7 @@ def build_mask(
 #
 # The Gaussian covariance needs the angular power spectrum C_l of every
 # pair of fields (here the two lens and two source bins of
-# survey_inputs.py, fields 0-1 lenses, 2-3 sources). The Limber
+# survey_and_cli.py, fields 0-1 lenses, 2-3 sources). The Limber
 # approximation is poor at low l, so below the cutoff nonlimber_lmax the
 # covariance spectra add a non-Limber correction: the exact projection of
 # the linear power spectrum,
@@ -2191,9 +2184,8 @@ def build_operators(
         @classmethod
         def setUpClass(cls):
             """Load the project C symbols and independent reference."""
-            from cosmolike_notebook_utils.covariance.reference import operators_reference
 
-            cls.reference = operators_reference
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
             integer = ctypes.c_int
             real_pointer = ctypes.POINTER(ctypes.c_double)

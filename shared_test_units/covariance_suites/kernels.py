@@ -35,7 +35,7 @@ import pytest
 
 from ..worker_process import omp_max_threads
 from .. import assert_aborts
-from . import preserve_omp_threads
+from . import preserve_omp_threads, reference
 
 
 # Check halo integrals and their contributions to the non-Gaussian covariance.
@@ -108,14 +108,13 @@ def build_halo(
             """Initialize the pinned massless input and explicitly selected library."""
             import tempfile
             from cosmolike_notebook_utils import covariance as cov
-            from cosmolike_notebook_utils.covariance.reference import halo_reference
 
             temporary = tempfile.TemporaryDirectory(prefix="cocoa_covariance_")
             cls.addClassCleanup(temporary.cleanup)
             directory = Path(temporary.name)
             setup.create_inputs(directory=directory/"inputs")
             cls.ci = ci
-            cls.reference = halo_reference
+            cls.reference = reference
             cls.configuration = setup.initialize(ci=ci, directory=directory/"inputs")
             from . import inputs_and_svd as adapter
             cls.inputs = adapter.HaloInputs(
@@ -685,13 +684,7 @@ def build_halo(
             caller's OpenMP thread count.
             """
             # Bind the C pointer shapes once so later halo comparisons test values, not calling conventions.
-            from cosmolike_notebook_utils.covariance.reference import cng_reference
-            from cosmolike_notebook_utils.covariance.reference import non_gaussian_reference
-
-            cls.modules = {
-                "cng_reference": cng_reference,
-                "non_gaussian_reference": non_gaussian_reference,
-            }
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
             integer = ctypes.c_int
             real = ctypes.c_double
@@ -784,8 +777,6 @@ def build_halo(
 
         def test_labelled_halo_partitions(self):
             """Enumerate the four 1+3 partitions and every other halo grouping."""
-            tree_reference = self.modules["cng_reference"]
-            reference = self.modules["non_gaussian_reference"]
             # three labelled halo species: number density, volume (mass over
             # mean density), bias and radius of a Gaussian profile
             # u(k) = exp(-k^2 r^2/2); the moments below are the halo-model
@@ -830,7 +821,7 @@ def build_halo(
                 i11 = np.array([np.sum(count*bias*volume*uk),
                                 np.sum(count*bias*volume*uq)])[:, None]
                 pk = np.array([power(first), power(second)])[:, None]
-                tree = tree_reference.reduced_averages(
+                tree = self.reference.reduced_averages(
                     first_k=first,
                     second_k=second,
                     power=power,
@@ -841,7 +832,7 @@ def build_halo(
                     moments=moments,
                     tree=tree,
                 )
-                expected = reference.partition_terms(
+                expected = self.reference.partition_terms(
                     first_k=first,
                     second_k=second,
                     power=power,
@@ -850,7 +841,6 @@ def build_halo(
                     bias=bias,
                     profile_k=uk,
                     profile_q=uq,
-                    tree_reference=tree_reference,
                     nquad=256,
                 )
                 np.testing.assert_allclose(
@@ -1167,9 +1157,8 @@ def build_perturbation(ci):
             OpenMP thread count.
             """
             # Use the same compiled library for all connected-kernel reference comparisons.
-            from cosmolike_notebook_utils.covariance.reference import cng_reference
 
-            cls.reference = cng_reference
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
             integer = ctypes.c_int
             pointer = ctypes.POINTER(ctypes.c_double)
@@ -1638,9 +1627,8 @@ def build_primitives(ci):
 
             # Declare pointer depth and scalar types explicitly before calling the
             # Gaussian C kernels.
-            from cosmolike_notebook_utils.covariance.reference import gaussian_reference
 
-            cls.reference = gaussian_reference
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
             double_pointer = ctypes.POINTER(ctypes.c_double)
             row_pointer = ctypes.POINTER(double_pointer)
@@ -2373,9 +2361,8 @@ def build_ssc(
             ssc_shell_response_cov and gaussian_project_cov, and saves the
             caller's OpenMP thread count.
             """
-            from cosmolike_notebook_utils.covariance.reference import ssc_reference
 
-            cls.reference = ssc_reference
+            cls.reference = reference
             cls.library = ctypes.CDLL(ci.__file__)
 
             # The C signatures distinguish flat double arrays from arrays of row

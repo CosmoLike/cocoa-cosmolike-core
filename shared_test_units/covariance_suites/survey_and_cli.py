@@ -35,10 +35,6 @@ import pytest
 import numpy as np
 from cosmolike_notebook_utils import covariance as cov
 from cosmolike_notebook_utils.covariance.forecast_cluster import compute_forecast
-from cosmolike_notebook_utils.covariance.reference import (
-    gaussian_reference,
-    ssc_reference,
-)
 from cosmolike_notebook_utils.covariance.accuracy import non_gaussian_multipoles
 from cosmolike_notebook_utils.covariance.survey import (
     compress_operators,
@@ -60,7 +56,7 @@ from ..worker_process import (
 )
 from ..plot_style import use_agg
 from .. import assert_aborts
-from . import preserve_omp_threads
+from . import preserve_omp_threads, reference
 
 # Choose a file-only backend before importing pyplot on a compute node.
 use_agg()
@@ -1034,7 +1030,7 @@ np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
             left = random.normal(size=(3, 17))
             right = random.normal(size=(5, 17))
             pairs = np.array([[0, 1], [1, 3]])
-            harmonic = gaussian_reference.harmonic_covariance(
+            harmonic = reference.harmonic_covariance(
                 signal=np.moveaxis(
                     a=spectra,
                     source=0,
@@ -1046,7 +1042,7 @@ np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
                 fsky=0.2,
                 include_nn=True,
             )
-            expected = gaussian_reference.project_block(
+            expected = reference.project_block(
                 kernel_left=left,
                 kernel_right=right,
                 harmonic=harmonic[0, 1],
@@ -1259,7 +1255,7 @@ np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
                 distance=distance,
                 power=power,
             )
-            expected = ssc_reference.mask_variance(
+            expected = reference.mask_variance(
                 mask_cl=mask,
                 area_sr=1.0,
                 distance=distance,
@@ -1965,8 +1961,8 @@ def build_survey(
 # vanish for separated lenses or zero magnification. CAMB runs only when the
 # input archive is generated. Tests reuse those exact arrays through the
 # ordinary project setters. This setup module is separate from the independent
-# NumPy integration in spectra_reference.py
-# (cosmolike_notebook_utils/covariance/reference/).
+# NumPy integration in reference.py
+# (shared_test_units/covariance_suites/).
 #
 # Tests create these files in a temporary directory and remove them afterward.
 # The order of use: create_inputs writes the files once per test class,
