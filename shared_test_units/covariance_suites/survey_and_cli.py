@@ -53,7 +53,11 @@ from cosmolike_notebook_utils.covariance.gaussian import realspace_block
 from scipy.interpolate import CubicSpline
 from cosmolike_notebook_utils.covariance.power import refine_power_tables
 
-from ..worker_process import required_omp_threads, omp_max_threads
+from ..worker_process import (
+    assert_clean_array_shutdown,
+    omp_max_threads,
+    required_omp_threads,
+)
 from ..plot_style import use_agg
 from .. import assert_aborts
 from . import preserve_omp_threads
@@ -844,6 +848,19 @@ def build_notebook_tools(ci):
             ):
                 with self.assertRaises(ValueError):
                     cov.covariance_accuracy(integration_accuracy=level)
+
+        def test_quadrature_array_at_shutdown(self):
+            """A fresh notebook can keep the entire two-row rule until exit."""
+            # Retain the original allocation. A copy or an intervening
+            # native call can hide the failure when Python frees the rule.
+            assert_clean_array_shutdown(ci=ci, calculation="""
+rule = ci.covariance_integration_rule(nquad=64)
+nodes, weights = rule
+np.testing.assert_equal(rule.shape, (2, 64))
+np.testing.assert_allclose(nodes, -nodes[::-1], atol=1.e-14)
+np.testing.assert_allclose(weights.sum(), 2., rtol=1.e-13)
+np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
+""")
 
         def test_extended_quadrature_moments(self):
             """Higher levels integrate analytic functions with positive weights.

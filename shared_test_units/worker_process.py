@@ -493,6 +493,49 @@ def distribute_classes(
     config.pluginmanager.register(RankTimes(rank=rank))
 
 
+def assert_clean_array_shutdown(
+    ci,  # the project extension loaded by the parent test
+    calculation,  # Python statements using ci and np at module scope
+):
+    """Keep a notebook result alive until Python tears down the interpreter.
+
+    Each child starts with a fresh extension. Calling another native function
+    first can initialize the NumPy allocator in the code that later frees the
+    array, hiding a crash. Check the exit status even if the numbers passed.
+    """
+    program = """
+import importlib
+from pathlib import Path
+import sys
+
+name, filename, order = sys.argv[1:]
+path = Path(filename).resolve()
+sys.path.insert(0, str(path.parent))
+if order == "numpy-first":
+    import numpy as np
+ci = importlib.import_module(name)
+if Path(ci.__file__).resolve() != path:
+    raise RuntimeError(f"Loaded {ci.__file__} instead of {path}")
+import numpy as np
+"""
+    # Distinguish an early exit from a crash after the numerical checks.
+    program += calculation + "\nprint('Array checked', flush=True)\n"
+    for order in ("native-first", "numpy-first"):
+        child = run_worker(
+            args=[
+                sys.executable, "-B", "-c", program,
+                ci.__name__, ci.__file__, order,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert 0 == child.returncode and "Array checked" in child.stdout, (
+            f"{ci.__name__} ({order}) exited with {child.returncode}\n"
+            f"{child.stdout}{child.stderr}"
+        )
+
+
 # Assert that a compiled interface's log setters control C diagnostics.
 
 def assert_compiled_log_level_setters(
