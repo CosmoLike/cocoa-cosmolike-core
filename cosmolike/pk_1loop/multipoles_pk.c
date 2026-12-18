@@ -242,19 +242,38 @@ void multipoles_rept_grid(
                                   &directions[1][angle], rule);
   }
   gsl_integration_glfixed_table_free(rule);
-  // Distinct angles and columns occupy separate aligned rows.
+
+  // Only the projected rows survive the angle loop. Each thread reuses
+  // its own intrinsic columns and spline cells for successive angles.
+#ifdef _OPENMP
+  const int workers = omp_get_max_threads();
+#else
+  const int workers = 1;
+#endif
   const size_t stride = pk_scratch_stride((size_t)nk, sizeof(double));
-  const size_t int_stride = pk_scratch_stride((size_t)nk, sizeof(int));
+  const size_t project_stride = pk_scratch_stride(nproject, sizeof(double));
+  const size_t cell_stride = pk_scratch_stride(nproject, sizeof(int));
   double* observed = malloc1d_generic((size_t)nmu * REPT_POWER_COLUMNS,
-                                      stride * sizeof(double));
-  double* angle_work = malloc1d_generic((size_t)nmu * (REPT_POWER_COLUMNS+5),
-                                        stride * sizeof(double));
-  int* angle_cell = malloc1d_generic((size_t)nmu, int_stride * sizeof(int));
+                                      project_stride * sizeof(double));
+  double* angle_work = malloc1d_generic(
+      (size_t)workers * (REPT_POWER_COLUMNS + 5), stride * sizeof(double));
+  int* angle_cell = malloc1d_generic((size_t)workers, cell_stride * sizeof(int));
   double* legendre[REPT_MULTIPOLES];
   pk_scratch_rows(legendre, REPT_MULTIPOLES, nmu);
   const double ratio = qparallel/qperp;
   const double volume = qparallel*qperp*qperp;
   const double growth_fourth = growth_squared*growth_squared;
+
+  for (int angle=0; angle<nmu; angle++) {
+    const double muobs = directions[0][angle];
+    const double muobs2 = muobs*muobs;
+    // Each even multipole receives both hemispheres. The factor 2
+    // cancels the 1/2 in (2 ell+1)/2. AP divides the power by volume.
+    const double weight = directions[1][angle]/volume;
+    legendre[0][angle] = weight;
+    legendre[1][angle] = 2.5*(3.0*muobs2-1.0)*weight;
+    legendre[2][angle] = 9.0/8.0*(35.0*muobs2*muobs2-30.0*muobs2+3.0)*weight;
+  }
 
   #pragma omp parallel for schedule(static)
   for (int angle=0; angle<nmu; angle++) {
@@ -266,18 +285,17 @@ void multipoles_rept_grid(
     const double mu = muobs/(ratio*stretch);
     const double mu2 = mu*mu;
     const double mu4 = mu2*mu2;
-    // Each even multipole receives both hemispheres. The factor 2
-    // cancels the 1/2 in (2 ell+1)/2. AP divides the power by volume.
-    const double weight = directions[1][angle]/volume;
-    legendre[0][angle] = weight;
-    legendre[1][angle] = 2.5*(3.0*muobs2-1.0)*weight;
-    legendre[2][angle] = 9.0/8.0*(35.0*muobs2*muobs2-30.0*muobs2+3.0)*weight;
+#ifdef _OPENMP
+    const int worker = omp_get_thread_num();
+#else
+    const int worker = 0;
+#endif
     double* intrinsic[REPT_POWER_COLUMNS+5];
     for (int col = 0; col < REPT_POWER_COLUMNS+5; col++) {
       intrinsic[col] = angle_work
-                       + ((size_t)angle*(REPT_POWER_COLUMNS+5)+col)*stride;
+                       + ((size_t)worker*(REPT_POWER_COLUMNS+5)+col)*stride;
     }
-    int* cell = angle_cell + (size_t)angle*int_stride;
+    int* cell = angle_cell + (size_t)worker*cell_stride;
     // Four spline weights per k, followed by one curvature workspace.
     double** weights = intrinsic+REPT_POWER_COLUMNS;
     double* curve = weights[4];
@@ -341,7 +359,8 @@ void multipoles_rept_grid(
     }
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
       const double* restrict angular = intrinsic[col];
-      double* restrict remapped = observed + ((size_t)angle*REPT_POWER_COLUMNS+col)*stride;
+      double* restrict remapped = observed
+        + ((size_t)angle*REPT_POWER_COLUMNS+col)*project_stride;
       spline_curvature_pk(nk, k, angular, factor, curve);
       for (int out=0; out<nproject; out++) {
         remapped[out] = sample_spline_pk(angular, curve, cell, weights, out);
@@ -360,13 +379,9 @@ void multipoles_rept_grid(
     factor_spline_pk(nproject, kproject, factor);
   }
   spline_map_pk(nproject, kproject, nout, kout, 1.0, cell, weights);
-#ifdef _OPENMP
-  const int workers = omp_get_max_threads();
-#else
-  const int workers = 1;
-#endif
   // One projected sum and one curvature recurrence per active worker.
-  double* work = malloc1d_generic((size_t)workers * 2, stride * sizeof(double));
+  double* work = malloc1d_generic((size_t)workers * 2,
+                                  project_stride * sizeof(double));
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ell=0; ell<REPT_MULTIPOLES; ell++) {
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
@@ -375,11 +390,12 @@ void multipoles_rept_grid(
 #else
       const int worker = 0;
 #endif
-      double* projected = work + (size_t)worker * 2 * stride;
-      double* curve = projected + stride;
+      double* projected = work + (size_t)worker * 2 * project_stride;
+      double* curve = projected + project_stride;
       memset(projected, 0, (size_t)nproject * sizeof(double));
       for (int angle=0; angle<nmu; angle++) {
-        const double* restrict remapped = observed + ((size_t)angle*REPT_POWER_COLUMNS+col)*stride;
+        const double* restrict remapped = observed
+          + ((size_t)angle*REPT_POWER_COLUMNS+col)*project_stride;
         const double weight = legendre[ell][angle];
         for (int index=0; index<nproject; index++) {
           projected[index] += weight*remapped[index];
