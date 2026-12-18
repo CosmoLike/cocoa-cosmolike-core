@@ -839,6 +839,7 @@ static const int COVARIANCE_NFW_NODES_3PCF = 524288;
 // setter can leave it describing an old state.
 static nfw_profile covariance_nfw_profile_3pcf = {0};
 
+// Prepare the NFW transform once, before a team starts reading it.
 static void covariance_nfw_table_3pcf(void)
 {
   if (NULL == covariance_nfw_profile_3pcf.tab
@@ -849,6 +850,7 @@ static void covariance_nfw_table_3pcf(void)
 }
 
 
+// Python callers warm the same table while they still hold the GIL.
 void covariance_nfw_warmup_3pcf(void)
 {
   covariance_nfw_table_3pcf();

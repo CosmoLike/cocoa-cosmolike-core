@@ -1832,7 +1832,9 @@ void bind_threepcf_transform(
 
   module.def("aligned_fft_grid", &aligned_fft_grid_3pcf,
     py::arg("theta_lower"), py::arg("dlnt"), py::arg("ell_min"),
-    py::arg("ell_max"), py::arg("minimum_size"));
+    py::arg("ell_max"), py::arg("minimum_size"),
+    "Return an FFT grid aligned with the requested radial and multipole "
+    "bounds.");
 
   py::class_<transform_owner_3pcf>(production, "TransformPlan")
       .def(py::init<const transform_array&, const transform_array&,
@@ -1872,22 +1874,36 @@ void bind_threepcf_transform(
                   py::arg("accuracy") = py::none(),
                   py::arg("side_keep") = py::none(),
                   py::arg("representative_rule") = "geometric",
-                  py::arg("representative_offset") = 0.0)
+                  py::arg("representative_offset") = 0.0,
+                  "Build an aperture transform plan for the requested bins "
+                  "and filters.")
       .def("aperture_vector", &transform_owner_3pcf::aperture_vector,
            py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none(),
-           py::arg("component") = 0)
+           py::arg("component") = 0,
+           "Return aperture moments for one selected physical component.")
       .def("aperture_components", &transform_owner_3pcf::aperture_components,
-           py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none())
+           py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none(),
+           "Return the aperture contributions of the physical components.")
       .def_property_readonly("weights_real",
-                             &transform_owner_3pcf::weights_real)
+                             &transform_owner_3pcf::weights_real,
+                             "Real weights by filter, component and "
+                             "triangle.")
       .def_property_readonly("weights_imag",
-                             &transform_owner_3pcf::weights_imag)
-      .def_property_readonly("side_keep", &transform_owner_3pcf::side_keep)
+                             &transform_owner_3pcf::weights_imag,
+                             "Imaginary weights by filter, component "
+                             "and triangle.")
+      .def_property_readonly("side_keep", &transform_owner_3pcf::side_keep,
+                             "Mask of radial bins used by the weights.")
       .def_property_readonly("representative_sides",
-                             &transform_owner_3pcf::representative_sides)
-      .def_property_readonly("ell", &transform_owner_3pcf::ell)
+                             &transform_owner_3pcf::representative_sides,
+                             "Representative sides in radians for "
+                             "radial bins.")
+      .def_property_readonly("ell", &transform_owner_3pcf::ell,
+                             "Independent copy of the multipole nodes.")
       .def_property_readonly("projection_settings",
-                             &transform_owner_3pcf::projection_settings)
+                             &transform_owner_3pcf::projection_settings,
+                             "Resolved settings used for the physical "
+                             "projection.")
       .def("natural_components", &transform_owner_3pcf::natural,
            "Natural components from bispectrum multipoles: return the "
            "pair (real, imag) of arrays [4, theta, theta, phi] holding "
@@ -1915,8 +1931,12 @@ void bind_threepcf_transform(
            "aperture_from_multipoles.",
            py::arg("grid"), py::arg("weights_real").noconvert(),
            py::arg("weights_imag").noconvert())
-      .def_property_readonly("theta", &transform_owner_3pcf::theta)
-      .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full);
+      .def_property_readonly("theta", &transform_owner_3pcf::theta,
+                             "Lower edges of the selected radial bins "
+                             "in radians.")
+      .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full,
+                             "Independent copy of the full radial transform "
+                             "grid.");
 
   bind_transform_notebook_3pcf(module);
 }

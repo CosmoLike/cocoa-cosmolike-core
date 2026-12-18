@@ -65,12 +65,14 @@ physics_grid_owner_3pcf::physics_grid_owner_3pcf(
 }
 
 
+// Borrow the completed grid while this owner remains alive.
 const physics_grid_3pcf* physics_grid_owner_3pcf::get() const
 {
   return grid.get();
 }
 
 
+// Return the largest Legendre degree stored by this grid.
 int physics_grid_owner_3pcf::lmax() const
 {
   return maximum_order;

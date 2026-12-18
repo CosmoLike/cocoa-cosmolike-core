@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <pybind11/numpy.h>
 #include <spdlog/spdlog.h>
@@ -1299,6 +1300,7 @@ static physics_array points_physics(
     : physics_array(count);
 
   const double* triangles = sides.data();
+  const double* redshift_values = redshifts.data();
   double* result = output.mutable_data();
 
   if (3 == operation) {
@@ -1313,7 +1315,7 @@ static physics_array points_physics(
       // until the scope closes and the lock returns.
       py::gil_scoped_release release;
       physics_ia_same_shape_3pcf(owner.get(), &parameters, count, triangles,
-        redshifts.data(), remove_alignment ? 1 : 0, result);
+        redshift_values, remove_alignment ? 1 : 0, result);
     }
     finite_physics(output);
     return output;
@@ -1324,9 +1326,12 @@ static physics_array points_physics(
   // reads it without writing. physics_3pcf.h states this thread
   // contract: a projection and its model support simultaneous
   // read-only calls.
-  physics_projection_3pcf* projection = 2 == operation
-    ? physics_projector_create_3pcf(owner.get(), &parameters, bins.data())
-    : nullptr;
+  std::unique_ptr<physics_projection_3pcf,
+    decltype(&physics_projector_destroy_3pcf)> projection(
+      2 == operation
+        ? physics_projector_create_3pcf(owner.get(), &parameters, bins.data())
+        : nullptr,
+      physics_projector_destroy_3pcf);
   {
     // Release the GIL for the C work (see points_physics); no Python
     // object may be touched until the scope closes.
@@ -1344,24 +1349,22 @@ static physics_array points_physics(
       const double* triangle = triangles + static_cast<size_t>(point)*3;
       if (0 == operation) { // matter bispectrum
         result[point] = physics_matter_3pcf(owner.get(), triangle[0],
-          triangle[1], triangle[2], redshifts.data()[point], component,
+          triangle[1], triangle[2], redshift_values[point], component,
           parameters.fb);
       } else if (1 == operation) { // nineteen IA bispectra
         physics_ia_bispectra_3pcf(owner.get(), &parameters, triangle[0],
-          triangle[1], triangle[2], redshifts.data()[point],
+          triangle[1], triangle[2], redshift_values[point],
           remove_alignment ? 1 : 0,
           result + static_cast<size_t>(point)*ncomponent);
       } else if (4 == operation) { // feedback bispectrum response
         result[point] = physics_feedback_bispectrum_3pcf(owner.get(),
-          triangle, redshifts.data()[point], parameters.feedback_amplitude);
+          triangle, redshift_values[point], parameters.feedback_amplitude);
       } else { // operation 2: projection through the shared projector
-        result[point] = physics_projected_3pcf(projection, triangle[0],
+        result[point] = physics_projected_3pcf(projection.get(), triangle[0],
           triangle[1], triangle[2], component);
       }
     }
   }
-
-  physics_projector_destroy_3pcf(projection);
 
   finite_physics(output);
 
@@ -1472,13 +1475,14 @@ static physics_array multipoles_physics(
   physics_array result({static_cast<py::ssize_t>(lmax + 1),
     ell.size(), ell.size()});
   const physics_ia_3pcf ia = parameters_physics(parameters);
+  const int* bin_values = bins.data();
+  const double* ell_values = ell.data();
+  double* result_values = result.mutable_data();
+  const int ell_count = static_cast<int>(ell.size());
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
     py::gil_scoped_release release;
-    physics_multipoles_3pcf(owner.get(), &ia, bins.data(),
-      static_cast<int>(ell.size()), ell.data(), lmax, nmu, component,
-      result.mutable_data());
+    physics_multipoles_3pcf(owner.get(), &ia, bin_values,
+      ell_count, ell_values, lmax, nmu, component, result_values);
   }
 
   finite_physics(result);
@@ -1572,16 +1576,21 @@ static physics_array aperture_full_physics(
 
   const physics_ia_3pcf ia = parameters_physics(parameters);
   physics_array output(filters.shape(0));
-
+  const int* bin_values = bins.data();
+  const int ell_count = static_cast<int>(ell.size());
+  const double* ell_values = ell.data();
+  const double* dell_values = dell.data();
+  const int phi_count = static_cast<int>(phi.size());
+  const double* phi_values = phi.data();
+  const double* dphi_values = dphi.data();
+  const int filter_count = static_cast<int>(filters.shape(0));
+  const double* filter_values = filters.data();
+  double* output_values = output.mutable_data();
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
     py::gil_scoped_release release;
-    physics_aperture_full_3pcf(owner.get(), &ia, bins.data(),
-      static_cast<int>(ell.size()), ell.data(), dell.data(),
-      static_cast<int>(phi.size()), phi.data(), dphi.data(),
-      static_cast<int>(filters.shape(0)), filters.data(),
-      output.mutable_data());
+    physics_aperture_full_3pcf(owner.get(), &ia, bin_values,
+      ell_count, ell_values, dell_values, phi_count, phi_values, dphi_values,
+      filter_count, filter_values, output_values);
   }
 
   finite_physics(output);
@@ -1675,14 +1684,20 @@ static physics_array aperture_grid_physics(
   }
 
   physics_array output(filters.shape(0));
+  const int ell_count = static_cast<int>(ell.size());
+  const double* ell_values = ell.data();
+  const double* dell_values = dell.data();
+  const int phi_count = static_cast<int>(phi.size());
+  const double* phi_values = phi.data();
+  const double* dphi_values = dphi.data();
+  const int filter_count = static_cast<int>(filters.shape(0));
+  const double* filter_values = filters.data();
+  double* output_values = output.mutable_data();
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
     py::gil_scoped_release release;
-    physics_grid_aperture_full_3pcf(owner.get(), static_cast<int>(ell.size()),
-      ell.data(), dell.data(), static_cast<int>(phi.size()), phi.data(),
-      dphi.data(), static_cast<int>(filters.shape(0)), filters.data(),
-      output.mutable_data());
+    physics_grid_aperture_full_3pcf(owner.get(), ell_count, ell_values,
+      dell_values, phi_count, phi_values, dphi_values, filter_count,
+      filter_values, output_values);
   }
 
   finite_physics(output);
@@ -1782,12 +1797,12 @@ static physics_array multipoles_grid_physics(
 
   physics_array output({static_cast<py::ssize_t>(norder),
     ell.size(), ell.size()});
+  const double* ell_values = ell.data();
+  double* output_values = output.mutable_data();
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
     py::gil_scoped_release release;
     physics_grid_multipoles_3pcf(owner.get(), static_cast<int>(nell),
-      ell.data(), component, output.mutable_data());
+      ell_values, component, output_values);
   }
 
   finite_physics(output);
@@ -1998,7 +2013,8 @@ void bind_threepcf_physics(
     py::arg("variance") = py::dict(),
     py::arg("omega_m_z") = py::none(),
     py::arg("omega_m_redshift") = py::none(),
-    py::arg("baseline") = py::dict());
+    py::arg("baseline") = py::dict(),
+    "Build an immutable physics model from contiguous physical tables.");
 
   module.def("physics_model_notebook", &model_notebook_physics,
     py::arg("k"),
@@ -2156,7 +2172,9 @@ void bind_threepcf_physics(
       physics_notebook_int(), parameters_physics(parameters), 3, 0,
       remove_alignment);
   }, py::arg("sides"), py::arg("redshifts"),
-    py::arg("parameters") = py::dict(), py::arg("remove_alignment") = false);
+    py::arg("parameters") = py::dict(), py::arg("remove_alignment") = false,
+    "Return nineteen IA terms for same-shape triangles copied from notebook "
+    "arrays.");
 
   model.def("projected", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2225,10 +2243,9 @@ void bind_threepcf_physics(
     const physics_ia_3pcf ia = parameters_physics(parameters);
     const physics_grid_settings_3pcf configuration
       = settings_physics_grid(settings);
-    // The lambda releases the GIL while the C side fills the table
-    // (see points_physics); no Python object until it returns.
+    const int* bin_values = bins.data();
     py::gil_scoped_release release;
-    return std::make_shared<physics_grid_owner_3pcf>(owner, ia, bins.data(),
+    return std::make_shared<physics_grid_owner_3pcf>(owner, ia, bin_values,
       configuration);
   }, py::arg("bins").noconvert(), py::arg("parameters") = py::dict(),
     py::arg("settings") = py::dict(),
@@ -2260,13 +2277,13 @@ void bind_threepcf_physics(
     for (size_t index=0; index<prepared.size(); index++) {
       owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
     }
+    const int batch_count = static_cast<int>(bins.shape(0));
+    const int* bin_values = bins.data();
+    physics_grid_3pcf** prepared_values = prepared.data();
     {
-      // Release the GIL while the C side fills every table in the
-      // batch (see points_physics).
       py::gil_scoped_release release;
       physics_grid_create_many_3pcf(owner.get(), &ia,
-        static_cast<int>(bins.shape(0)), bins.data(), &configuration,
-        prepared.data());
+        batch_count, bin_values, &configuration, prepared_values);
     }
     for (size_t index=0; index<prepared.size(); index++) {
       owned[index].reset(prepared[index]);
@@ -2300,7 +2317,8 @@ void bind_threepcf_physics(
     }
     return result;
   }, py::arg("bins"), py::arg("parameters") = py::dict(),
-    py::arg("settings") = py::dict());
+    py::arg("settings") = py::dict(),
+    "Build ordered-triplet projection grids from copied notebook arrays.");
 
   model.def("projection_grid_notebook", [](
       // owner of the immutable physical model
@@ -2322,7 +2340,8 @@ void bind_threepcf_physics(
     return std::make_shared<physics_grid_owner_3pcf>(owner, ia, source.memptr(),
       configuration);
   }, py::arg("bins"), py::arg("parameters") = py::dict(),
-    py::arg("settings") = py::dict());
+    py::arg("settings") = py::dict(),
+    "Build one projection grid from copied notebook inputs.");
 
   // --- 5. NOTEBOOK POINT QUERIES -----------------------------------------
   // The copying twins of the stage 3 point queries: same physics, same
@@ -2343,7 +2362,8 @@ void bind_threepcf_physics(
     return points_notebook_physics(owner, sides, redshifts,
       physics_notebook_int(), parameters, 0, component, false);
   }, py::arg("sides"), py::arg("redshifts"), py::arg("component") = 0,
-    py::arg("fb") = 0.0);
+    py::arg("fb") = 0.0,
+    "Return matter bispectra at copied triangle and redshift nodes.");
 
   model.def("ia_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2358,7 +2378,8 @@ void bind_threepcf_physics(
       physics_notebook_int(), parameters_physics(parameters), 1, 0,
       remove_alignment);
   }, py::arg("sides"), py::arg("redshifts"),
-    py::arg("parameters") = py::dict(), py::arg("remove_alignment") = false);
+    py::arg("parameters") = py::dict(), py::arg("remove_alignment") = false,
+    "Return nineteen IA bispectra for copied triangle and redshift nodes.");
 
   model.def("projected_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2433,7 +2454,8 @@ void bind_threepcf_physics(
     finite_physics(result);
     return result;
   }, py::arg("k").noconvert(), py::arg("z").noconvert(),
-    py::arg("amplitude"));
+    py::arg("amplitude"),
+    "Return the multiplicative feedback response at paired k and z nodes.");
 
   model.def("power_response_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2449,7 +2471,8 @@ void bind_threepcf_physics(
       static_cast<size_t>(values.n_elem)*sizeof(double));
     finite_physics(result);
     return result;
-  }, py::arg("k"), py::arg("z"), py::arg("amplitude"));
+  }, py::arg("k"), py::arg("z"), py::arg("amplitude"),
+    "Return the feedback power response for copied notebook inputs.");
 
   model.def("bispectrum_response", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2464,7 +2487,8 @@ void bind_threepcf_physics(
     return points_physics(owner, sides, redshifts, physics_int_array(),
       parameters, 4, 0, false);
   }, py::arg("sides").noconvert(), py::arg("redshifts").noconvert(),
-    py::arg("amplitude"));
+    py::arg("amplitude"),
+    "Return the feedback bispectrum response for each triangle.");
 
   model.def("bispectrum_response_notebook", [](
       const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2479,7 +2503,8 @@ void bind_threepcf_physics(
     parameters.feedback_amplitude = amplitude;
     return points_notebook_physics(owner, sides, redshifts,
       physics_notebook_int(), parameters, 4, 0, false);
-  }, py::arg("sides"), py::arg("redshifts"), py::arg("amplitude"));
+  }, py::arg("sides"), py::arg("redshifts"), py::arg("amplitude"),
+    "Return the feedback bispectrum response for copied triangles.");
 
   model.def("nla_power", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -2498,13 +2523,14 @@ void bind_threepcf_physics(
     }
     const physics_ia_3pcf ia = parameters_physics(parameters);
     physics_array result(ell.size());
+    const int* bin_values = bins.data();
+    const double* ell_values = ell.data();
+    double* result_values = result.mutable_data();
+    const int nell = static_cast<int>(ell.size());
     {
-      // Release the GIL for the C work (see points_physics); no
-      // Python object may be touched until the scope closes.
       py::gil_scoped_release release;
-      physics_nla_power_batch_3pcf(owner.get(), &ia, bins.data()[0],
-        bins.data()[1], static_cast<int>(ell.size()), ell.data(),
-        result.mutable_data());
+      physics_nla_power_batch_3pcf(owner.get(), &ia, bin_values[0],
+        bin_values[1], nell, ell_values, result_values);
     }
     finite_physics(result);
     return result;
@@ -2527,7 +2553,8 @@ void bind_threepcf_physics(
       static_cast<size_t>(values.n_elem)*sizeof(double));
     finite_physics(result);
     return result;
-  }, py::arg("ell"), py::arg("bins"), py::arg("parameters") = py::dict());
+  }, py::arg("ell"), py::arg("bins"), py::arg("parameters") = py::dict(),
+    "Return the NLA shear angular power for copied notebook inputs.");
 
   model.def("background_matter_fraction", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model

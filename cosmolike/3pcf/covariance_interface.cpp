@@ -1092,6 +1092,9 @@ static py::tuple halos_binding(
     covariance_halo_tables_cpp_3pcf computed =
       covariance_halos_cpp_3pcf(model, request, redshift, wave);
 
+    // A notebook may retain these arrays until interpreter shutdown.
+    // Give NumPy ownership so no Armadillo destructor needs the Python
+    // allocator while the interpreter is tearing down its modules.
     // The wrapper returns each table as one flat Armadillo column
     // already in C row-major order (covariance_wrapper.hpp), so a
     // plain byte copy lands every element in its [z,M] or [z,M,k]

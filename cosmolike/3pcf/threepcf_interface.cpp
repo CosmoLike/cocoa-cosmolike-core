@@ -1757,12 +1757,21 @@ static py::array_t<double> xi_binding(
     std::memcpy(result.mutable_data(), output.memptr(),
       static_cast<size_t>(nrow)*sizeof(double));
   } else {
-    // Release Python execution while C computes; the local arrays
-    // retain ownership of every buffer throughout the native call.
-    py::gil_scoped_release release;
-    covariance_xi_from_power_3pcf(nrow, nell, ntheta, ell.data(), dell.data(),
-      theta.data(), weight.data(), spectra_e.data(), spectra_b.data(),
-      sign.data(), result.mutable_data());
+    // The arrays own these buffers until the native call returns.
+    const double* ell_values = ell.data();
+    const double* dell_values = dell.data();
+    const double* theta_values = theta.data();
+    const double* weight_values = weight.data();
+    const double* e_values = spectra_e.data();
+    const double* b_values = spectra_b.data();
+    const int* sign_values = sign.data();
+    double* result_values = result.mutable_data();
+    {
+      py::gil_scoped_release release;
+      covariance_xi_from_power_3pcf(nrow, nell, ntheta, ell_values,
+        dell_values, theta_values, weight_values, e_values, b_values,
+        sign_values, result_values);
+    }
   }
 
   finite_3pcf(result, "result");
@@ -2054,7 +2063,8 @@ void bind_threepcf(
   // header above documents its contract.
   module.def("quadrature", &quadrature_3pcf,
     py::arg("lower"), py::arg("upper"), py::arg("count"),
-    py::arg("logarithmic")=false);
+    py::arg("logarithmic")=false,
+    "Return quadrature nodes and weights between the requested bounds.");
   module.def("xi_bin_weights", &xi_bin_weights_3pcf,
     py::arg("kind"), py::arg("angles"), py::arg("count"),
     py::arg("pair_weight"),
@@ -2081,20 +2091,27 @@ void bind_threepcf(
       mock_count, parameter_count);
   }, py::arg("data"), py::arg("covariance"), py::arg("indices"),
     py::arg("compression"), py::arg("mock_count") = 0,
-    py::arg("parameter_count") = 0);
-  module.def("reset_joint_data", &reset_threepcf_joint_data);
+    py::arg("parameter_count") = 0,
+    "Validate and store a joint data vector, covariance, row indices and "
+    "compression.");
+  module.def("reset_joint_data", &reset_threepcf_joint_data,
+    "Clear the stored joint data and its covariance factorization.");
   module.def("select_joint_data_vector", [](const array_3pcf& prediction) {
     auto result = carma::col_to_arr(IP3PCF::get_instance().select(prediction));
     return result.reshape({result.size()});
-  }, py::arg("prediction"));
+  }, py::arg("prediction"),
+    "Select and compress prediction rows in the stored joint-data order.");
   module.def("compute_joint_chi2", [](const array_3pcf& prediction) {
     const auto& ip = IP3PCF::get_instance();
     return ip.get_chi2(ip.select(prediction));
-  }, py::arg("prediction"));
+  }, py::arg("prediction"),
+    "Return the chi-squared of a full prediction against the stored joint "
+    "data.");
   module.def("compute_joint_loglike", [](const array_3pcf& prediction) {
     const auto& ip = IP3PCF::get_instance();
     return ip.get_loglike(ip.get_chi2(ip.select(prediction)));
-  }, py::arg("prediction"));
+  }, py::arg("prediction"),
+    "Return the normalized log likelihood of a full prediction.");
   module.def("score_joint_mean", [](const array_3pcf& mean) {
     if (mean.ndim() != 1) {
       throw py::value_error("Selected mean must be one-dimensional.");
@@ -2103,40 +2120,52 @@ void bind_threepcf(
     const auto& ip = IP3PCF::get_instance();
     const double chi2 = ip.get_chi2(prediction);
     return py::make_tuple(ip.get_loglike(chi2), chi2);
-  }, py::arg("mean"));
+  }, py::arg("mean"),
+    "Return (log likelihood, chi-squared) for a selected mean vector.");
   module.def("get_joint_data", []() {
     auto result = carma::col_to_arr(IP3PCF::get_instance().data());
     return result.reshape({result.size()});
-  });
+  },
+    "Return an independent copy of the selected joint data vector.");
   module.def("get_joint_covariance", []() {
     return carma::mat_to_arr(IP3PCF::get_instance().covariance());
-  });
+  },
+    "Return an independent copy of the selected joint covariance matrix.");
   module.def("get_joint_exponent", []() {
     return IP3PCF::get_instance().exponent();
-  });
+  },
+    "Return the finite-sample exponent used by the joint likelihood.");
   module.def("get_joint_log_normalization", []() {
     return IP3PCF::get_instance().normalization();
-  });
+  },
+    "Return the stored normalization of the joint log likelihood.");
 
   // Accuracy resolution. The helpers in the section above turn a
   // boost dictionary and a saved baseline into resolved counts that
   // Python passes on to the native setters during initialization.
   module.def("init_3pcf_accuracy", &init_accuracy_3pcf,
-    py::arg("value") = py::none());
+    py::arg("value") = py::none(),
+    "Resolve and validate the requested three-point accuracy controls.");
   module.def("accuracy_count", &accuracy_count_3pcf,
     py::arg("accuracy"), py::arg("baseline"), py::arg("stage"),
-    py::arg("integration") = false, py::arg("endpoints") = false);
+    py::arg("integration") = false, py::arg("endpoints") = false,
+    "Scale a baseline node count for the requested integration stage.");
   module.def("accuracy_los_count", &accuracy_los_3pcf,
-    py::arg("accuracy"), py::arg("count"));
+    py::arg("accuracy"), py::arg("count"),
+    "Resolve the line-of-sight node count from the accuracy controls.");
   module.def("accuracy_model_settings", &accuracy_model_3pcf,
     py::arg("accuracy"), py::arg("kernel_nz") = 101,
-    py::arg("table_boost") = 8);
+    py::arg("table_boost") = 8,
+    "Return resolved model-grid node counts and table boost.");
   module.def("accuracy_variance_settings", &accuracy_variance_3pcf,
-    py::arg("accuracy"), py::arg("baseline"));
+    py::arg("accuracy"), py::arg("baseline"),
+    "Return resolved variance-integration settings.");
   module.def("accuracy_projection_settings", &accuracy_projection_3pcf,
-    py::arg("accuracy"), py::arg("baseline"));
+    py::arg("accuracy"), py::arg("baseline"),
+    "Return resolved projected-bispectrum settings.");
   module.def("accuracy_quadrature_settings", &accuracy_quadrature_3pcf,
-    py::arg("accuracy"), py::arg("baseline"), py::arg("stage"));
+    py::arg("accuracy"), py::arg("baseline"), py::arg("stage"),
+    "Return resolved quadrature settings for the stage.");
 
   // Triplet labels cross the Python/C boundary as 32-bit C int.
   static_assert(4 == sizeof(int), "triplets require 32-bit C int");
@@ -2148,9 +2177,10 @@ void bind_threepcf(
   // Registering the same function twice makes set_omp_threads accept
   // either keyword, n or nthreads: pybind treats the second def as an
   // overload of the first.
-  module.def("set_omp_threads", &set_threads_3pcf, py::arg("n"));
+  module.def("set_omp_threads", &set_threads_3pcf, py::arg("n"),
+    "Set the OpenMP worker count and keep BLAS serial.");
   module.def("set_omp_threads", &set_threads_3pcf,
-      "Set the positive OpenMP worker count; BLAS remains serial.",
+      "Set the OpenMP worker count and keep BLAS serial.",
       py::arg("nthreads"));
 
   module.def("get_omp_threads", []() {

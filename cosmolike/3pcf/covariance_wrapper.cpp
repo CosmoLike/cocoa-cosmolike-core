@@ -319,6 +319,7 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
 }
 
 
+// Borrow the packed C request while this object owns its arrays.
 const covariance_input_3pcf& covariance_request_cpp_3pcf::get() const
 {
   return request;

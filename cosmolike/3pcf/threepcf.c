@@ -204,6 +204,8 @@ threepcf_variance_sampling threepcf_core_variance_sampling(void)
   return sampling;
 }
 
+// Install all five counts together so a failed validation leaves the
+// previous sampling intact and repeated settings reuse the same tables.
 void threepcf_core_set_variance_sampling(
   const threepcf_variance_sampling* sampling // complete desired node counts
 )
@@ -927,6 +929,7 @@ static struct {
   feedback_input_3pcf feedback; // pointed to by input.feedback
 } scratch;
 
+// Release the bridge's temporary copies, leaving caller-owned inputs alone.
 static void scratch_clear(void)
 {
   free(scratch.k);
@@ -1350,6 +1353,7 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   return &scratch.input;
 }
 
+// Invalidate the assembled inputs and the key used to recognize them.
 void reset_threepcf_core_bridge(void)
 {
   supplied_clear();
@@ -1667,6 +1671,7 @@ static void bridge_install_power(
   cosmology.random = bridge_draw();
 }
 
+// Store the linear spectrum on its native k and redshift grid.
 void threepcf_core_set_linear_power_spectrum(
   const double* log10k, // log10 k grid [nk], k in h/Mpc, uniform
   const int nk, // wave-number count
@@ -1678,6 +1683,7 @@ void threepcf_core_set_linear_power_spectrum(
   bridge_install_power(log10k, nk, z, nz, lnP, 1);
 }
 
+// Keep nonlinear power separate from the linear input to the bridge.
 void threepcf_core_set_non_linear_power_spectrum(
   const double* log10k, // log10 k grid [nk], k in h/Mpc, uniform
   const int nk, // wave-number count
