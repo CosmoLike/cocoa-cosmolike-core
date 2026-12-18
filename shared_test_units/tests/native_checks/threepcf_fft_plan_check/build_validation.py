@@ -102,12 +102,12 @@ OBJECTS += $(BUILD)/trace_fftw.o
 $(TARGET): $(BUILD)/trace_fftw.o
 $(BUILD)/trace_fftw.o: trace_fftw.cpp | $(BUILD)
 \t$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_malloc=trace_malloc
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_destroy_plan=trace_destroy
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_plan_dft_r2c_2d=trace_plan_r2c
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_plan_dft_c2r_2d=trace_plan_c2r
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_r2c=trace_execute_r2c
-$(BUILD)/fftlog_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_malloc=trace_malloc
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_destroy_plan=trace_destroy
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_plan_dft_r2c_2d=trace_plan_r2c
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_plan_dft_c2r_2d=trace_plan_c2r
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_r2c=trace_execute_r2c
+$(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
 """
     with (interface / makefile.name).open("a") as handle:
         handle.write(extra)

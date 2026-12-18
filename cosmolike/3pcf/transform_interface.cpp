@@ -15,8 +15,6 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
-#include "coupling_3pcf.h"
-#include "fftlog_3pcf.h"
 #include "transform_3pcf.h"
 #include "transform_interface.hpp"
 #include "transform_wrapper.hpp"

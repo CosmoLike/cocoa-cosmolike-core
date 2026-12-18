@@ -3,8 +3,7 @@
 #include <memory>
 #include <cstdlib>
 #include <spdlog/spdlog.h>
-#include "coupling_3pcf.h"
-#include "fftlog_3pcf.h"
+#include "transform_3pcf.h"
 #include "transform_wrapper.hpp"
 
 namespace cosmolike_interface {

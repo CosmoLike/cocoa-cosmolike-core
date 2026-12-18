@@ -7,6 +7,110 @@
 extern "C" {
 #endif
 
+typedef struct fftlog_workspace_3pcf fftlog_workspace_3pcf;
+
+// This workspace evaluates double-Bessel projection integrals on a
+// logarithmic grid:
+//
+//   F(theta1,theta2) = integral dln(ell1) dln(ell2) f(ell1,ell2)
+//                      J_a(ell1*theta1) J_b(ell2*theta2),
+//
+// where J_a and J_b are cylindrical Bessel functions. The caller fills
+// the real grid f once; one forward FFT then serves inverse transforms
+// for many order pairs (a,b). The shear three-point transform uses
+// these integrals to turn bispectrum multipoles into the multipoles of
+// the natural components.
+
+// Build one workspace. The constructor copies every grid and setting,
+// so the caller may free its own arrays afterward. Creation and
+// destruction must stay serial because FFTW planning is not thread
+// safe; the numerical calls below may then run concurrently on
+// distinct worker slices. The grid ell must be positive, increasing
+// and uniformly spaced in the logarithm, with an even length. The
+// biases nu1 and nu2 are the power-law tilts that FFTLog divides out
+// of f, one per axis, and must lie strictly inside (0.5,2.5) so that
+// every kernel table entry stays finite.
+fftlog_workspace_3pcf* fftlog_create_3pcf(
+  int n, // unpadded length on each axis, even
+  const double* ell, // [n], logarithmic Fourier grid
+  int max_order, // largest absolute cylindrical Bessel order
+  int workers, // number of independent scratch slices
+  double nu1, // first-axis FFTLog bias (power-law tilt)
+  double nu2, // second-axis FFTLog bias
+  double xy, // output radii are theta=xy/reversed(ell)
+  double dlnt, // logarithmic radial-bin width; zero for point values
+  int padding, // zero cells added at each end of both axes
+  int window, // 1 tapers the highest Fourier coefficients to damp
+              // ringing; 0 keeps the untapered upstream fastnc window
+  double window_width // tapered fraction of the half spectrum, [0,1]
+);
+
+void fftlog_destroy_3pcf(
+  fftlog_workspace_3pcf* work // owning workspace, NULL is allowed
+);
+
+// Optional: keep only the radial nodes a measurement uses. Call once,
+// before any worker runs a transform; inverse results then hold the
+// compact [ntheta,ntheta] samples instead of the full grid.
+void fftlog_select_3pcf(
+  fftlog_workspace_3pcf* work, // workspace, before any execution
+  int ntheta, // number of radial nodes the caller keeps
+  const int* indices // increasing positions on the unpadded output grid
+);
+
+double* fftlog_input_3pcf(
+  fftlog_workspace_3pcf* work, // owning workspace
+  int worker // private slice, 0<=worker<workers
+);
+
+void fftlog_forward_3pcf(
+  fftlog_workspace_3pcf* work, // workspace whose input the caller filled
+  int worker // private slice holding f(ell1,ell2)
+);
+
+// Returns a private [n,n] matrix, or [ntheta,ntheta] after selection.
+// The next inverse on this worker overwrites it. The forward
+// coefficients survive and can serve further Bessel orders.
+const double* fftlog_inverse_3pcf(
+  fftlog_workspace_3pcf* work, // workspace holding forward coefficients
+  int worker, // private slice
+  int order1, // nonnegative first Bessel order
+  int order2 // nonnegative second Bessel order
+);
+
+// G_ML(psi) is the angular coupling function of the multipole transform,
+//
+//   G_ML(psi) = 4*pi integral_0^pi P_L(cos delta)
+//                        cos(2 beta_bar + M delta) d delta.
+//
+// The transform contracts the bispectrum multipoles b_L with this table:
+// G_ML carries every geometric factor that couples the Legendre degree L
+// of the bispectrum expansion to the Fourier order M of the real-space
+// natural shear components, so the physical bispectrum never re-enters
+// the angular integral. The fastnc method paper (Sugiyama, Gomes and
+// Jarvis, arXiv:2407.01798) introduces this coupling.
+//
+// psi is the opening angle arctan(ell2/ell1) in [0, pi/2] - an angle
+// that encodes the ratio of the two multipole legs, not itself a ratio.
+// delta is the integration angle between the two legs, whose cosine the
+// Legendre polynomial takes, and beta_bar is the phase angle between the
+// resultant of the two legs and their bisector; coupling_3pcf.c derives
+// both the phase and the finite sum that evaluates the integral.
+//
+// The output array has C shape [mmax+1,lmax+1,nquery]. npsi=0 evaluates
+// the finite sum exactly at every query. npsi>=2 instead interpolates a
+// uniform psi table on [0,pi/2] with npsi nodes linearly, reproducing
+// fastnc's tabulation convention; the fastnc default table holds 200
+// nodes.
+void legendre_coupling_3pcf(
+  int lmax, // largest Legendre degree L
+  int mmax, // largest nonnegative Fourier order M
+  int nquery, // number of opening-angle queries
+  const double* psi, // [nquery], opening angles in radians
+  int npsi, // zero for exact values, or uniform tabulation length
+  double* output // [mmax+1,lmax+1,nquery], caller-owned, nonoverlapping
+);
+
 typedef struct transform_plan_3pcf transform_plan_3pcf;
 
 // The plan turns bispectrum multipoles into the four natural

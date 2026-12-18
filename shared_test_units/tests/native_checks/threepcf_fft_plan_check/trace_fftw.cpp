@@ -9,7 +9,7 @@
 #include "trace_fftw.hpp"
 
 // This separate validation translation unit sees the original FFTW names.
-// Only fftlog_3pcf.c is compiled with the trace_* name substitutions. The
+// Only transform_3pcf.c is compiled with the trace_* name substitutions. The
 // counters therefore describe the three-point workspace, without counting
 // unrelated plans or changing production code. Preparation is serialized.
 // During OpenMP execution the recipe map is read-only; no shared counter

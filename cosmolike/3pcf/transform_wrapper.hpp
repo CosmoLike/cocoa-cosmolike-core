@@ -3,7 +3,6 @@
 #include <carma.h>
 #include <armadillo>
 #include "transform_3pcf.h"
-#include "fftlog_3pcf.h"
 
 namespace cosmolike_interface {
 
