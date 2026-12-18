@@ -6,10 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <pybind11/numpy.h>
-#include <bit>
-#include <cctype>
 #include <cstring>
-#include <fstream>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -153,7 +150,7 @@ void warmup_cluster_pair_maps()
 // data files are read and before any theory vector is computed; it also
 // brings the pair maps and their counts up to date.
 // ---------------------------------------------------------------------------
-static void check_cluster_state(std::string_view fname)
+void check_cluster_state(std::string_view fname)
 {
   if (0 == any_cluster_probe()) {
     return;
@@ -209,7 +206,9 @@ void reset_cluster()
   cluster.random_pairs     = random.get();
   cluster.random_area      = random.get();
 
-  IPCluster::get_instance().reset();
+  if (IP::get_instance().layout().init_name == "init_data_cluster") {
+    IP::get_instance().reset();
+  }
 
   cluster_adopt_limber_cc = 1;
   cluster_adopt_limber_cg = 1;
@@ -1002,79 +1001,31 @@ void set_nuisance_cluster_selection(vector SEL)
 
 
 // ---------------------------------------------------------------------------
-// Measurement side of the joint vector: mask, then data, then covariance
-// (IPCluster). The block sizes come from the current setters, so every
-// init/set function above (and init_ntomo_powerspectra, init_binning)
-// must have run first.
-// ---------------------------------------------------------------------------
-void init_data_cluster(
-    std::string cov,
-    std::string mask,
-    std::string data
-  )
+// The joint file always reserves these four blocks, including probes
+// excluded by the user. Localization makes the last angle of each
+// cluster-shear row identically zero, even before the survey scale cuts.
+void append_cluster_blocks(DataVectorLayout& layout)
 {
-  static constexpr std::string_view fname = "init_data_cluster"sv;
-  debug("{}: {}", fname, errbegins);
-  check_cluster_state(fname);
-  IPCluster& ipc = IPCluster::get_instance();
-  ipc.set_mask(mask);  // set_mask must be called first
-  ipc.set_data(data);
-  ipc.set_inv_cov(cov);
-  debug("{}: {}", fname, errends);
-}
-
-
-
-// ============================================================================
-// [SECTION] BLOCK SIZES AND STARTS
-// ============================================================================
-
-// ---------------------------------------------------------------------------
-// Length of each block (cluster_block order). The ss, gs, gg lengths come
-// from the core (compute_data_vector_Mx2pt_N_sizes<0,3>: real space, xi+
-// and xi- stacked). Sizes do not depend on the probe flags.
-// ---------------------------------------------------------------------------
-arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_sizes()
-{
-  static constexpr std::string_view fname =
-    "compute_data_vector_cluster_sizes"sv;
-  debug("{}: {}", fname, errbegins);
-
-  // the pair counts below are written by the pair maps: bring them up to date
   warmup_cluster_pair_maps();
-
-  const auto sizes_3x2pt = layout_3x2pt(Space::real).sizes();
-
-  const int ntheta = Ntable.Ntheta;
-  const int nrichness = cluster.richness_nbin;
-
-  arma::Col<int>::fixed<cluster_block::count> sizes;
-  sizes(cluster_block::ss) = sizes_3x2pt[0];
-  sizes(cluster_block::gs) = sizes_3x2pt[1];
-  sizes(cluster_block::gg) = sizes_3x2pt[2];
-  sizes(cluster_block::cg) = ntheta*nrichness*cluster.cg_npowerspectra;
-  sizes(cluster_block::N)  = cluster.zdist_nbin*nrichness;
-  sizes(cluster_block::cc) = ntheta*cluster_richness_npairs()*
-                             cluster.cc_npowerspectra;
-  sizes(cluster_block::cs) = ntheta*nrichness*cluster.cs_npowerspectra;
-
-  debug("{}: {}", fname, errends);
-  return sizes;
-}
-
-
-// Offset of each block: the summed sizes of the blocks before it.
-arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_starts()
-{
-  const arma::Col<int>::fixed<cluster_block::count> sizes =
-    compute_data_vector_cluster_sizes();
-  arma::Col<int>::fixed<cluster_block::count> start(arma::fill::zeros);
-  for (int block=1; block<cluster_block::count; block++) {
-    start(block) = start(block-1) + sizes(block-1);
+  const int64_t angles = Ntable.Ntheta;
+  const int64_t richness = cluster.richness_nbin;
+  layout.append("cg", angles*richness*cluster.cg_npowerspectra,
+    cluster.probe[CLUSTER_PROBE_CG]);
+  layout.append("N", richness*cluster.zdist_nbin,
+    cluster.probe[CLUSTER_PROBE_N]);
+  layout.append("cc", angles*cluster_richness_npairs()*cluster.cc_npowerspectra,
+    cluster.probe[CLUSTER_PROBE_CC]);
+  const int64_t rows = richness*cluster.cs_npowerspectra;
+  const int64_t size = angles*rows;
+  std::vector<int> zeros;
+  if (cluster.ytransform && rows > 0 && angles > 0 && size <= INT_MAX) {
+    zeros.reserve(rows);
+    for (int64_t row=1; row<=rows; row++) {
+      zeros.push_back(static_cast<int>(angles*row - 1));
+    }
   }
-  return start;
+  layout.append("cs", size, cluster.probe[CLUSTER_PROBE_CS], std::move(zeros));
 }
-
 
 
 // ============================================================================
@@ -1265,105 +1216,12 @@ matrix compute_cluster_selection_factor()
 // [SECTION] BLOCK FILLERS OF THE JOINT THEORY VECTOR
 // ============================================================================
 //
-// Each filler computes the model at the unmasked entries of its block
-// (the core compute_X_N_masked engines, read through the IPCluster mask),
-// applies the data-vector-level factors, and leaves masked entries at 0.
-
-// ---------------------------------------------------------------------------
-// ss: xi+ half-block then xi- half-block, times (1+m_z1)(1+m_z2).
-// ---------------------------------------------------------------------------
-static void compute_ss_block_masked(
-    vector& dv,
-    const int start
-  )
-{
-  IPCluster& ipc = IPCluster::get_instance();
-  const int ntheta = Ntable.Ntheta;
-  const int xim_offset = ntheta*tomo.shear_Npowerspectra;
-
-  for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
-    const int z1 = Z1(nz);
-    const int z2 = Z2(nz);
-    const double shear_calib = (1.0 + nuisance.shear_calibration_m[z1])*
-                               (1.0 + nuisance.shear_calibration_m[z2]);
-    for (int i=0; i<ntheta; i++) {
-      const int index_xip = start + ntheta*nz + i;
-      const int index_xim = index_xip + xim_offset;
-      if (ipc.get_mask(index_xip)) {
-        dv(index_xip) = xi_pm_tomo(1, i, z1, z2, 1)*shear_calib;
-      }
-      if (ipc.get_mask(index_xim)) {
-        dv(index_xim) = xi_pm_tomo(-1, i, z1, z2, 1)*shear_calib;
-      }
-    }
-  }
-}
-
-
-// ---------------------------------------------------------------------------
-// gs: gamma_t plus the point-mass term, times (1+m_zs) (the core real-space
-// recipe, add_calib_and_set_mask_X_N<0,1,1>).
-// ---------------------------------------------------------------------------
-static void compute_gs_block_masked(
-    vector& dv,
-    const int start
-  )
-{
-  IPCluster& ipc = IPCluster::get_instance();
-  const int ntheta = Ntable.Ntheta;
-  const vector theta = compute_binning_real_space();  // radians
-
-  for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
-    const int zl = ZL(nz);
-    const int zs = ZS(nz);
-    const double shear_calib = 1.0 + nuisance.shear_calibration_m[zs];
-    for (int i=0; i<ntheta; i++) {
-      const int index = start + ntheta*nz + i;
-      if (ipc.get_mask(index)) {
-        const double gammat =
-          w_gammat_tomo(i, zl, zs, like.adopt_limber[LIMBER_GS]);
-        const double point_mass =
-          PointMass::get_instance().get_pm(zl, zs, theta(i));
-        dv(index) = (gammat + point_mass)*shear_calib;
-      }
-    }
-  }
-}
-
-
-// ---------------------------------------------------------------------------
-// gg: w_gg auto spectra of the lens bins.
-// ---------------------------------------------------------------------------
-static void compute_gg_block_masked(
-    vector& dv,
-    const int start
-  )
-{
-  IPCluster& ipc = IPCluster::get_instance();
-  const int ntheta = Ntable.Ntheta;
-
-  for (int nz=0; nz<tomo.clustering_Npowerspectra; nz++) {
-    for (int i=0; i<ntheta; i++) {
-      const int index = start + ntheta*nz + i;
-      if (ipc.get_mask(index)) {
-        dv(index) = w_gg_tomo(i, nz, nz, like.adopt_limber[LIMBER_GG]);
-      }
-    }
-  }
-}
-
-
-// ---------------------------------------------------------------------------
-// cg: w_cg times the selection factor B(theta) of its cluster bin.
-// Layout [cg pair][lambda][theta].
-// ---------------------------------------------------------------------------
 static void compute_cg_block_masked(
     vector& dv,
-    const int start,
-    const matrix& selection
+    const int start
   )
 {
-  IPCluster& ipc = IPCluster::get_instance();
+  IP& ipc = IP::get_instance();
   const int ntheta = Ntable.Ntheta;
   const int nrichness = cluster.richness_nbin;
 
@@ -1376,7 +1234,7 @@ static void compute_cg_block_masked(
         const int index = row_start + i;
         if (ipc.get_mask(index)) {
           const double w_cg = w_cg_tomo(i, nl, ni, ng, cluster_adopt_limber_cg);
-          dv(index) = selection(ni, i)*w_cg;
+          dv(index) = w_cg;
         }
       }
     }
@@ -1393,7 +1251,7 @@ static void compute_N_block_masked(
     const int start
   )
 {
-  IPCluster& ipc = IPCluster::get_instance();
+  IP& ipc = IP::get_instance();
   const int nrichness = cluster.richness_nbin;
 
   for (int ni=0; ni<cluster.zdist_nbin; ni++) {
@@ -1413,11 +1271,10 @@ static void compute_N_block_masked(
 // ---------------------------------------------------------------------------
 static void compute_cc_block_masked(
     vector& dv,
-    const int start,
-    const matrix& selection
+    const int start
   )
 {
-  IPCluster& ipc = IPCluster::get_instance();
+  IP& ipc = IP::get_instance();
   const int ntheta = Ntable.Ntheta;
   const int npairs = cluster_richness_npairs();
 
@@ -1431,823 +1288,131 @@ static void compute_cc_block_masked(
         if (ipc.get_mask(index)) {
           const double w_cc =
             w_cc_tomo(i, nl1, nl2, ni, cluster_adopt_limber_cc);
-          dv(index) = selection(ni, i)*selection(ni, i)*w_cc;
+          dv(index) = w_cc;
         }
       }
     }
   }
 }
 
-
-// ---------------------------------------------------------------------------
-// cs: cluster lensing. Layout [cs pair][lambda][theta].
-//
-/* PHYSICAL DERIVATION & LOGIC FLOW
-   1. gamma_t(theta_k) of the (cluster bin, source bin, richness bin) row
-      at every theta bin with the Y transform (at the unmasked bins only
-      without it): T couples bin i to bins i-4 .. N-1, so a masked bin
-      still feeds the unmasked ones (only a fully masked row is skipped).
-   2. Localization, eq (15): Sigma_i = sum_k T_ik gamma_t(theta_k)
-      (cluster.ytransform = 1); Sigma = gamma_t otherwise (Y1).
-   3. Selection bias, eq (23), after the transform: Sigma_i *= B_i.
-   4. Shear calibration of the source leg: Sigma_i *= (1 + m_ns).
-   5. Mask. */
-// ---------------------------------------------------------------------------
-static void compute_cs_block_masked(
-    vector& dv,
-    const int start,
-    const matrix& selection,
-    const matrix& T
-  )
+// An angular separation masked in the output can still contribute to
+// another angle through the localization matrix. Compute a complete
+// input row for every transformed pair with at least one retained bin.
+static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
 {
-  IPCluster& ipc = IPCluster::get_instance();
-  const int ntheta = Ntable.Ntheta;
-  const int nrichness = cluster.richness_nbin;
-  const bool ytransform = (1 == cluster.ytransform);
-
-  vector gammat(ntheta, arma::fill::zeros);
-  vector sigma(ntheta, arma::fill::zeros);
-
-  for (int n=0; n<cluster.cs_npowerspectra; n++) {
-    const int ni = ZC_cs(n);
-    const int ns = ZS_cs(n);
-    const double shear_calib = 1.0 + nuisance.shear_calibration_m[ns];
-
-    for (int nl=0; nl<nrichness; nl++) {
-      const int row_start = start + ntheta*(nrichness*n + nl);
-
-      int nkept = 0;
-      for (int i=0; i<ntheta; i++) {
-        nkept += ipc.get_mask(row_start + i);
+  const IP& ip = IP::get_instance();
+  const int angles = Ntable.Ntheta;
+  const int richness = cluster.richness_nbin;
+  for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
+    const int ni = ZC_cs(pair);
+    const int ns = ZS_cs(pair);
+    for (int nl=0; nl<richness; nl++) {
+      const int start = cs.offset + angles*(richness*pair + nl);
+      int retained = 0;
+      for (int i=0; i<angles; i++) {
+        retained += ip.get_mask(start + i);
       }
-      if (0 == nkept) {
+      if (0 == retained) {
         continue;
       }
-
-      // --- 1. GAMMA_T (EVERY BIN WITH THE Y TRANSFORM) ---
-      gammat.zeros();
-      for (int i=0; i<ntheta; i++) {
-        if (ytransform || ipc.get_mask(row_start + i)) {
-          gammat(i) = w_gammat_cluster_tomo(i, nl, ni, ns);
+      for (int i=0; i<angles; i++) {
+        if (cluster.ytransform || ip.get_mask(start + i)) {
+          dv(start + i) = w_gammat_cluster_tomo(i, nl, ni, ns);
         }
       }
+    }
+  }
+}
 
-      // --- 2. LOCALIZATION ---
-      if (ytransform) {
-        sigma = T*gammat;
+void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
+{
+  if (!any_cluster_probe()) {
+    return;
+  }
+  check_cluster_state("fill_cluster_blocks");
+  cluster_warmup();
+  const auto& cg = layout.block("cg");
+  const auto& counts = layout.block("N");
+  const auto& cc = layout.block("cc");
+  const auto& cs = layout.block("cs");
+  if (cg.enabled) {
+    compute_cg_block_masked(dv, cg.offset);
+  }
+  if (counts.enabled) {
+    compute_N_block_masked(dv, counts.offset);
+  }
+  if (cc.enabled) {
+    compute_cc_block_masked(dv, cc.offset);
+  }
+  if (cs.enabled) {
+    fill_cluster_shear(dv, cs);
+  }
+}
+
+void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
+{
+  const auto& cg = layout.block("cg");
+  const auto& cc = layout.block("cc");
+  const auto& cs = layout.block("cs");
+  if (!cg.enabled && !cc.enabled && !cs.enabled) {
+    return; // Counts carry no angular selection bias.
+  }
+  const matrix selection = compute_cluster_selection_factor();
+  const int angles = Ntable.Ntheta;
+  const int richness = cluster.richness_nbin;
+  if (cg.enabled) {
+    for (int pair=0; pair<cluster.cg_npowerspectra; pair++) {
+      const int ni = ZC_cg(pair);
+      for (int nl=0; nl<richness; nl++) {
+        const int start = cg.offset + angles*(richness*pair + nl);
+        for (int i=0; i<angles; i++) {
+          dv(start + i) *= selection(ni, i);
+        }
+      }
+    }
+  }
+  if (cc.enabled) {
+    const int pairs = cluster_richness_npairs();
+    for (int ni=0; ni<cluster.cc_npowerspectra; ni++) {
+      for (int pair=0; pair<pairs; pair++) {
+        const int start = cc.offset + angles*(pairs*ni + pair);
+        for (int i=0; i<angles; i++) {
+          dv(start + i) *= selection(ni, i)*selection(ni, i);
+        }
+      }
+    }
+  }
+  if (!cs.enabled) {
+    return;
+  }
+
+  // Localize first, then apply the selection and shear factors at the
+  // output angle. Restore the mask only after every input has been used.
+  const IP& ip = IP::get_instance();
+  matrix transform;
+  if (cluster.ytransform) {
+    transform = compute_cluster_ytransform_matrix();
+  }
+  vector sigma(angles);
+  for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
+    const int ni = ZC_cs(pair);
+    const int ns = ZS_cs(pair);
+    const double shear = 1.0 + nuisance.shear_calibration_m[ns];
+    for (int nl=0; nl<richness; nl++) {
+      const int start = cs.offset + angles*(richness*pair + nl);
+      const vector gammat = dv.subvec(start, start + angles - 1);
+      if (cluster.ytransform) {
+        sigma = transform*gammat;
       }
       else {
         sigma = gammat;
       }
-
-      // --- 3.-5. SELECTION BIAS, CALIBRATION, MASK ---
-      for (int i=0; i<ntheta; i++) {
-        const int index = row_start + i;
-        if (ipc.get_mask(index)) {
-          dv(index) = selection(ni, i)*sigma(i)*shear_calib;
-        }
-        else {
-          dv(index) = 0.0;
-        }
+      for (int i=0; i<angles; i++) {
+        dv(start + i) = ip.get_mask(start + i) ?
+          selection(ni, i)*sigma(i)*shear : 0.0;
       }
     }
   }
 }
 
-
-// ---------------------------------------------------------------------------
-// The on/off flag of each block of the joint vector: like.probe[] for
-// ss/gs/gg, cluster.probe[] for cg/N/cc/cs (IPCluster::set_mask zeroes
-// the blocks that are off).
-// ---------------------------------------------------------------------------
-static arma::Col<int>::fixed<cluster_block::count> cluster_enabled_blocks()
-{
-  arma::Col<int>::fixed<cluster_block::count> enabled;
-  enabled(cluster_block::ss) = like.probe[PROBE_SS];
-  enabled(cluster_block::gs) = like.probe[PROBE_GS];
-  enabled(cluster_block::gg) = like.probe[PROBE_GG];
-  enabled(cluster_block::cg) = cluster.probe[CLUSTER_PROBE_CG];
-  enabled(cluster_block::N)  = cluster.probe[CLUSTER_PROBE_N];
-  enabled(cluster_block::cc) = cluster.probe[CLUSTER_PROBE_CC];
-  enabled(cluster_block::cs) = cluster.probe[CLUSTER_PROBE_CS];
-  return enabled;
-}
-
-
-// ---------------------------------------------------------------------------
-// The cobaya-facing theory vector of the joint analysis, full layout
-// (zeros off-mask), to be compared with IPCluster's data by get_chi2.
-//
-//   sizes/starts -> dv = 0
-//     -> ss, gs, gg (like.probe[] flags)
-//     -> pair maps + cluster_warmup(), single-threaded, then
-//        B(theta), T -> cg, N, cc, cs (cluster.probe[] flags)
-// ---------------------------------------------------------------------------
-vector compute_data_vector_cluster_masked()
-{
-  static constexpr std::string_view fname =
-    "compute_data_vector_cluster_masked"sv;
-  debug("{}: {}", fname, errbegins);
-
-  IPCluster& ipc = IPCluster::get_instance();
-  if (!ipc.is_mask_set()) [[unlikely]] {
-    critical(errornset, fname, "mask (init_data_cluster)");
-    exit(1);
-  }
-  // the theta bins must still be those of the loaded mask
-  ipc.check_binning();
-  check_cluster_state(fname);
-
-  const arma::Col<int>::fixed<cluster_block::count> sizes =
-    compute_data_vector_cluster_sizes();
-  const arma::Col<int>::fixed<cluster_block::count> start =
-    compute_data_vector_cluster_starts();
-  const int ndata = arma::accu(sizes);
-  if (ndata != ipc.get_ndata()) [[unlikely]] {
-    critical("{}: {} (data vector size {} != mask size {})",
-      fname, errleii, ndata, ipc.get_ndata());
-    exit(1);
-  }
-  // the mask zeroed the blocks of the probes off at init_data_cluster, and
-  // the Y transform decides which cs entries exist
-  if (arma::any(cluster_enabled_blocks() != ipc.get_enabled()) ||
-      cluster.ytransform != ipc.get_ytransform()) [[unlikely]] {
-    critical("{}: the probe flags or the Y transform changed after "
-      "init_data_cluster: call init_data_cluster again", fname);
-    exit(1);
-  }
-
-  vector dv(ndata, arma::fill::zeros);
-
-  // --- 1. GALAXY BLOCKS ---
-
-  if (1 == like.probe[PROBE_SS]) {
-    compute_ss_block_masked(dv, start(cluster_block::ss));
-  }
-  if (1 == like.probe[PROBE_GS]) {
-    compute_gs_block_masked(dv, start(cluster_block::gs));
-  }
-  if (1 == like.probe[PROBE_GG]) {
-    compute_gg_block_masked(dv, start(cluster_block::gg));
-  }
-
-  // --- 2. CLUSTER BLOCKS ---
-
-  if (1 == any_cluster_probe()) {
-    // the pair maps and the lazily filled cluster tables are built here,
-    // single-threaded, before any threaded loop of a C function reads
-    // them (cluster_warmup skips the one-halo table when cluster lensing
-    // is off; only the cs block reads it)
-    warmup_cluster_pair_maps();
-    cluster_warmup();
-
-    matrix selection;
-    if (cluster.probe[CLUSTER_PROBE_CG] || cluster.probe[CLUSTER_PROBE_CC] ||
-        cluster.probe[CLUSTER_PROBE_CS]) {
-      selection = compute_cluster_selection_factor();
-    }
-
-    if (1 == cluster.probe[CLUSTER_PROBE_CG]) {
-      compute_cg_block_masked(dv, start(cluster_block::cg), selection);
-    }
-    if (1 == cluster.probe[CLUSTER_PROBE_N]) {
-      compute_N_block_masked(dv, start(cluster_block::N));
-    }
-    if (1 == cluster.probe[CLUSTER_PROBE_CC]) {
-      compute_cc_block_masked(dv, start(cluster_block::cc), selection);
-    }
-    if (1 == cluster.probe[CLUSTER_PROBE_CS]) {
-      matrix T;
-      if (1 == cluster.ytransform) {
-        T = compute_cluster_ytransform_matrix();
-      }
-      compute_cs_block_masked(dv, start(cluster_block::cs), selection, T);
-    }
-  }
-
-  debug("{}: {}", fname, errends);
-  return dv;
-}
-
-
-
-// ============================================================================
-// [SECTION] CLASS IPCluster MEMBER FUNCTIONS
-// ============================================================================
-
-void IPCluster::reset()
-{
-  this->is_mask_set_ = false;
-  this->is_data_set_ = false;
-  this->is_inv_cov_set_ = false;
-  this->ndata_ = 0;
-  this->ndata_sqzd_ = 0;
-  this->enabled_.zeros();
-  this->ytransform_ = 0;
-  this->ntheta_ = 0;
-  this->theta_range_ = {};
-  this->mask_.reset();
-  this->index_sqzd_.reset();
-  this->data_masked_.reset();
-  this->cov_masked_.reset();
-  this->inv_cov_masked_.reset();
-  this->data_masked_sqzd_.reset();
-  this->inv_cov_masked_sqzd_.reset();
-}
-
-// ---------------------------------------------------------------------------
-// Stop if the angular binning differs from the one set_mask recorded.
-// Each row of the joint mask, data vector and covariance belongs to one
-// measured theta bin, so a change of the number of bins (Ntable.Ntheta)
-// or of their range (Ntable.vt, radians) after init_data_cluster would
-// compare theory and measurement at different angles without any other
-// sign. Quadrature and interpolation settings change how a row is
-// computed, not which bin it describes, and are not checked.
-//
-// Called by get_chi2 and compute_data_vector_cluster_masked. The angular
-// blocks of the joint vector are all in real space (the counts block has
-// no angle), so only theta is compared; IP::check_binning also covers
-// Fourier band centers.
-//
-// Validation: Ntheta and both range ends equal to the recorded values,
-// else critical() + exit(1).
-// ---------------------------------------------------------------------------
-void IPCluster::check_binning() const
-{
-  // The angular rows of the joint measurement refer to fixed bin edges.
-  // Changing theory integration settings does not change those edges.
-  if (Ntable.Ntheta != this->ntheta_ ||
-      Ntable.vt[RANGE_MIN] != this->theta_range_[0] ||
-      Ntable.vt[RANGE_MAX] != this->theta_range_[1]) [[unlikely]] {
-    critical("IPCluster: the measurement binning changed: "
-             "call init_data_cluster again");
-    exit(1);
-  }
-}
-
-
-// ---------------------------------------------------------------------------
-// Build the mask of the joint vector and the full <-> sqzd index map.
-//
-// Stages:
-//   read column 1 of the mask file (one row per joint-vector entry)
-//     -> validate: every entry is 0 or 1
-//     -> zero the blocks whose probe is off (like.probe[] for ss/gs/gg,
-//        cluster.probe[] for cg/N/cc/cs), and record the theta binning
-//        (Ntable.Ntheta, Ntable.vt) for check_binning
-//     -> with the Y transform, zero the last theta bin of every cs row:
-//        the last row of T vanishes, so model, data and covariance are
-//        identically zero there
-//     -> ndata_sqzd_ = number of surviving 1s (> 0)
-//     -> index_sqzd_(i) = running count of 1s before i, -1 if masked
-// ---------------------------------------------------------------------------
-void IPCluster::set_mask(std::string mask_filename)
-{
-  static constexpr std::string_view fname = "IPCluster::set_mask"sv;
-  debug("{}: {}", fname, errbegins);
-
-  const arma::Col<int>::fixed<cluster_block::count> sizes =
-    compute_data_vector_cluster_sizes();
-  const arma::Col<int>::fixed<cluster_block::count> start =
-    compute_data_vector_cluster_starts();
-
-  this->ndata_ = arma::accu(sizes);
-  if (!(this->ndata_ > 0)) [[unlikely]] {
-    critical(errornset, fname, "data-vector size");
-    exit(1);
-  }
-  this->mask_.set_size(this->ndata_);
-
-  // --- 1. READ AND VALIDATE ---
-
-  matrix table = read_table(mask_filename);
-  if (static_cast<int>(table.n_rows) != this->ndata_) [[unlikely]] {
-    critical("{}: mask file {} has {} rows (joint data vector: {})",
-      fname, mask_filename, table.n_rows, this->ndata_);
-    exit(1);
-  }
-  if (table.n_cols < 2) [[unlikely]] {
-    critical("{}: mask file {} needs two columns (index, mask)",
-      fname, mask_filename);
-    exit(1);
-  }
-  for (int i=0; i<this->ndata_; i++) {
-    const double value = table(i,1);
-    if (!std::isfinite(value) || (value != 0.0 && value != 1.0)) [[unlikely]] {
-      critical("{}: inconsistent mask (entry {} = {})", fname, i, table(i,1));
-      exit(1);
-    }
-    this->mask_(i) = static_cast<int>(value);
-  }
-
-  // --- 2. ZERO THE BLOCKS OF DISABLED PROBES ---
-
-  const arma::Col<int>::fixed<cluster_block::count> enabled =
-    cluster_enabled_blocks();
-  this->enabled_ = enabled;
-  this->ytransform_ = cluster.ytransform;
-  // the theta bins the mask rows refer to, compared by check_binning
-  this->ntheta_ = Ntable.Ntheta;
-  this->theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
-  for (int block=0; block<cluster_block::count; block++) {
-    if (0 == enabled(block)) {
-      for (int i=start(block); i<start(block) + sizes(block); i++) {
-        this->mask_(i) = 0;
-      }
-    }
-  }
-
-  // --- 3. Y SPACE: THE LAST THETA BIN OF EVERY cs ROW ---
-
-  if (1 == cluster.probe[CLUSTER_PROBE_CS] && 1 == cluster.ytransform) {
-    const int ntheta = Ntable.Ntheta;
-    const int nrows = cluster.cs_npowerspectra*cluster.richness_nbin;
-    int nforced = 0;
-    for (int row=0; row<nrows; row++) {
-      const int index = start(cluster_block::cs) + ntheta*row + (ntheta - 1);
-      nforced += this->mask_(index);
-      this->mask_(index) = 0;
-    }
-    if (nforced > 0) {
-      info("{}: masked the last theta bin of {} cs rows (zero in Y space)",
-        fname, nforced);
-    }
-  }
-
-  // --- 4. SQUEEZED INDEX MAP ---
-
-  this->ndata_sqzd_ = arma::accu(this->mask_);
-  if (!(this->ndata_sqzd_ > 0)) [[unlikely]] {
-    critical("{}: mask file {} left no data points after masking",
-      fname, mask_filename);
-    exit(1);
-  }
-  this->index_sqzd_.set_size(this->ndata_);
-  int j = 0;
-  for (int i=0; i<this->ndata_; i++) {
-    if (this->mask_(i) > 0) {
-      this->index_sqzd_(i) = j;
-      j++;
-    }
-    else {
-      this->index_sqzd_(i) = -1;
-    }
-  }
-  if (j != this->ndata_sqzd_) [[unlikely]] {
-    critical("{}: {} mask operation", fname, errleii);
-    exit(1);
-  }
-
-  // the data and covariance of a previous mask are no longer valid
-  this->is_data_set_ = false;
-  this->is_inv_cov_set_ = false;
-  this->is_mask_set_ = true;
-
-  debug("{}: mask file {} left {} non-masked elements",
-    fname, mask_filename, this->ndata_sqzd_);
-  debug("{}: {}", fname, errends);
-}
-
-
-// ---------------------------------------------------------------------------
-// Load the measured joint vector (column 1 of the file), zeroed off-mask,
-// in both layouts. Requires set_mask.
-// ---------------------------------------------------------------------------
-void IPCluster::set_data(std::string datavector_filename)
-{
-  static constexpr std::string_view fname = "IPCluster::set_data"sv;
-  debug("{}: {}", fname, errbegins);
-  if (!(this->is_mask_set_)) [[unlikely]] {
-    critical(errornset, fname, "mask");
-    exit(1);
-  }
-
-  matrix table = read_table(datavector_filename);
-  if (static_cast<int>(table.n_rows) != this->ndata_ ||
-      table.n_cols < 2) [[unlikely]] {
-    critical("{}: inconsistent data vector {} ({} rows, joint vector {})",
-      fname, datavector_filename, table.n_rows, this->ndata_);
-    exit(1);
-  }
-
-  this->data_masked_.set_size(this->ndata_);
-  this->data_masked_sqzd_.set_size(this->ndata_sqzd_);
-  for (int i=0; i<this->ndata_; i++) {
-    if (!std::isfinite(table(i,1))) [[unlikely]] {
-      critical("{}: non-finite data at entry {}", fname, i);
-      exit(1);
-    }
-    this->data_masked_(i) = table(i,1)*this->mask_(i);
-    if (1 == this->mask_(i)) {
-      this->data_masked_sqzd_(this->index_sqzd_(i)) = this->data_masked_(i);
-    }
-  }
-  this->is_data_set_ = true;
-  debug("{}: {}", fname, errends);
-}
-
-
-// ---------------------------------------------------------------------------
-// True when the file starts with the NumPy .npy magic string.
-// ---------------------------------------------------------------------------
-static bool is_npy_file(const std::string& file_name)
-{
-  std::ifstream input_file(file_name, std::ios::binary);
-  char magic[6] = {0};
-  input_file.read(magic, 6);
-  return (6 == input_file.gcount()) &&
-      (0 == std::memcmp(magic, "\x93NUMPY", 6));
-}
-
-// ---------------------------------------------------------------------------
-// Read a covariance stored as a NumPy .npy file: the packed upper triangle
-// (diagonal included) of the n x n matrix, row by row (row i holds columns
-// j = i ... n-1; numpy: C[np.triu_indices(n)]), as little-endian float64.
-// Returns the (i, j, cov) table that read_table returns for the 3-column
-// text format, so both formats share every later stage of set_inv_cov.
-//
-// Why: the joint covariance of the cluster data set (n = 2812) is 124 MB as
-// text and 32 MB in this form, and every regeneration of it adds a Git LFS
-// object. The doubles are stored exactly (scripts/make_synthetic_data.py
-// writes them), so the inverse and every chi2 are bitwise those of the
-// text file holding the same numbers.
-//
-// Validation: critical() + exit(1) unless the file holds an .npy header of
-// version 1-3 describing a C-ordered 1-D '<f8' array of n(n+1)/2 entries,
-// followed by exactly that many doubles.
-//
-// Parameters:
-//   file_name - the .npy file
-//   n         - size of the joint vector (the covariance is n x n)
-//
-// Returns:
-//   (n(n+1)/2 x 3) matrix of (i, j, cov) rows, i <= j
-// ---------------------------------------------------------------------------
-static matrix read_npy_packed_upper_cov(
-    const std::string& file_name,
-    const int n
-  )
-{
-  static constexpr std::string_view fname = "read_npy_packed_upper_cov"sv;
-  if constexpr (std::endian::native != std::endian::little) {
-    critical("{}: {} holds little-endian doubles; this host is big-endian",
-      fname, file_name);
-    exit(1);
-  }
-  std::ifstream input_file(file_name, std::ios::binary);
-  if (!input_file.is_open()) [[unlikely]] {
-    critical("{}: file {} cannot be opened", fname, file_name);
-    exit(1);
-  }
-  // magic (6 bytes), major and minor version, header length: 2 bytes
-  // (version 1) or 4 bytes (versions 2 and 3), little-endian
-  unsigned char lead[10] = {0};
-  input_file.read(reinterpret_cast<char*>(lead), 8);
-  if (!input_file) [[unlikely]] {
-    critical("{}: {}: truncated .npy lead bytes", fname, file_name);
-    exit(1);
-  }
-  const int major = lead[6];
-  size_t hlen = 0;
-  if (1 == major) {
-    input_file.read(reinterpret_cast<char*>(lead + 8), 2);
-    if (!input_file) [[unlikely]] {
-      critical("{}: {}: truncated .npy header length", fname, file_name);
-      exit(1);
-    }
-    hlen = static_cast<size_t>(lead[8]) | (static_cast<size_t>(lead[9]) << 8);
-  }
-  else if (2 == major || 3 == major) {
-    unsigned char length[4] = {0};
-    input_file.read(reinterpret_cast<char*>(length), 4);
-    if (!input_file) [[unlikely]] {
-      critical("{}: {}: truncated .npy header length", fname, file_name);
-      exit(1);
-    }
-    hlen = static_cast<size_t>(length[0])
-         | (static_cast<size_t>(length[1]) << 8)
-         | (static_cast<size_t>(length[2]) << 16)
-         | (static_cast<size_t>(length[3]) << 24);
-  }
-  else {
-    critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
-    exit(1);
-  }
-  // A packed vector header needs a dtype, one length and an order flag.
-  // Bound the allocation before trusting the length stored in the file.
-  constexpr size_t max_header_bytes = 1024*1024;
-  if (hlen == 0 || hlen > max_header_bytes) [[unlikely]] {
-    critical("{}: {}: invalid .npy header length {}", fname, file_name, hlen);
-    exit(1);
-  }
-  std::string header(hlen, ' ');
-  input_file.read(&header[0], static_cast<std::streamsize>(hlen));
-  if (!input_file) [[unlikely]] {
-    critical("{}: {}: truncated .npy header", fname, file_name);
-    exit(1);
-  }
-  // the header is a python dict literal; compare it without whitespace
-  std::string h;
-  for (const char c : header) {
-    if (!std::isspace(static_cast<unsigned char>(c))) {
-      h += c;
-    }
-  }
-  const size_t npacked = static_cast<size_t>(n)
-                       * (static_cast<size_t>(n) + 1)/2;
-  const std::string shape = fmt::format("'shape':({},)", npacked);
-  if (std::string::npos == h.find("'descr':'<f8'") ||
-      std::string::npos == h.find("'fortran_order':False") ||
-      std::string::npos == h.find(shape)) [[unlikely]] {
-    critical("{}: {}: header {} is not a 1-D '<f8' array of {} entries "
-      "(the packed upper triangle of the {} x {} covariance)",
-      fname, file_name, header, npacked, n, n);
-    exit(1);
-  }
-  std::vector<double> packed(npacked);
-  input_file.read(reinterpret_cast<char*>(packed.data()),
-                  static_cast<std::streamsize>(npacked*sizeof(double)));
-  if (!input_file) [[unlikely]] {
-    critical("{}: {}: fewer than {} doubles after the header",
-      fname, file_name, npacked);
-    exit(1);
-  }
-  if (std::char_traits<char>::eof() != input_file.peek()) [[unlikely]] {
-    critical("{}: {}: bytes left after {} doubles", fname, file_name, npacked);
-    exit(1);
-  }
-  matrix table(npacked, 3);
-  size_t r = 0;
-  for (int i=0; i<n; i++) {
-    for (int j=i; j<n; j++) {
-      table(r,0) = i;
-      table(r,1) = j;
-      table(r,2) = packed[r];
-      r++;
-    }
-  }
-  return table;
-}
-
-// ---------------------------------------------------------------------------
-// Load, mask and invert the covariance of the joint vector.
-//
-// Accepted formats (read_table columns): 3 = (i, j, cov); 4 = (i, j,
-// gauss, non-gauss), summed; 10 = CosmoCov, cov = col 8 + col 9. A NumPy
-// .npy file (recognized by its magic string, not its name) holds the
-// packed upper triangle in binary and is read as the 3-column format (see
-// read_npy_packed_upper_cov). Each stored element is mirrored; off-diagonal
-// elements are zeroed when either index is masked, masked diagonals are
-// kept (the IP recipe, so get_cov_masked shows the file's variances).
-//
-// Stages after assembly (see the class header for why the squeezed
-// matrix is the one inverted):
-//   squeeze to the unmasked entries -> positive diagonal check -> Cholesky
-//   test of the correlation matrix (it succeeds only if the matrix is
-//   positive definite) -> invert it by solve(R, I) and check the residual
-//   R R^-1 - I -> rescale by the standard deviations -> expand the inverse
-//   to the full layout (zero rows and columns at masked entries).
-// ---------------------------------------------------------------------------
-void IPCluster::set_inv_cov(std::string cov_filename)
-{
-  static constexpr std::string_view fname = "IPCluster::set_inv_cov"sv;
-  debug("{}: {}", fname, errbegins);
-  if (!(this->is_mask_set_)) [[unlikely]] {
-    critical(errornset, fname, "mask");
-    exit(1);
-  }
-  matrix table = is_npy_file(cov_filename) ?
-    read_npy_packed_upper_cov(cov_filename, this->ndata_) :
-    read_table(cov_filename);
-
-  // --- 1. COLUMNS OF THE FILE FORMAT ---
-
-  const int ncols = static_cast<int>(table.n_cols);
-  int col_a = -1;  // covariance = table(r, col_a) [+ table(r, col_b)]
-  int col_b = -1;
-  switch (ncols)
-  {
-    case 3:
-    {
-      col_a = 2;
-      break;
-    }
-    case 4:
-    {
-      col_a = 2;
-      col_b = 3;
-      break;
-    }
-    case 10:
-    {
-      col_a = 8;
-      col_b = 9;
-      break;
-    }
-    default:
-    {
-      critical("{}: invalid format for cov file = {}", fname, cov_filename);
-      exit(1);
-    }
-  }
-
-  // --- 2. FULL MASKED MATRIX ---
-
-  this->cov_masked_.zeros(this->ndata_, this->ndata_);
-  for (arma::uword r=0; r<table.n_rows; r++) {
-    const double raw_j = table(r,0);
-    const double raw_k = table(r,1);
-    if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
-        raw_j < 0.0 || raw_k < 0.0 ||
-        raw_j >= this->ndata_ || raw_k >= this->ndata_ ||
-        std::trunc(raw_j) != raw_j || std::trunc(raw_k) != raw_k) [[unlikely]] {
-      critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
-        fname, cov_filename, r, raw_j, raw_k, this->ndata_);
-      exit(1);
-    }
-    const int j = static_cast<int>(raw_j);
-    const int k = static_cast<int>(raw_k);
-    double value = table(r, col_a);
-    if (!std::isfinite(value) ||
-        (col_b >= 0 && !std::isfinite(table(r, col_b)))) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite entry",
-        fname, cov_filename, r);
-      exit(1);
-    }
-    if (col_b >= 0) {
-      value += table(r, col_b);
-    }
-    if (!std::isfinite(value)) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite sum",
-        fname, cov_filename, r);
-      exit(1);
-    }
-    if (j == k) {
-      this->cov_masked_(j,k) = value;
-    }
-    else {
-      const double masked = value*this->mask_(j)*this->mask_(k);
-      this->cov_masked_(j,k) = masked;
-      this->cov_masked_(k,j) = masked;
-    }
-  }
-
-  // --- 3. SQUEEZE ---
-
-  matrix cov_masked_sqzd(this->ndata_sqzd_, this->ndata_sqzd_,
-                         arma::fill::zeros);
-  for (int i=0; i<this->ndata_; i++) {
-    if (0 == this->mask_(i)) {
-      continue;
-    }
-    for (int j=0; j<this->ndata_; j++) {
-      if (1 == this->mask_(j)) {
-        const int row = this->index_sqzd_(i);
-        const int col = this->index_sqzd_(j);
-        cov_masked_sqzd(row,col) = this->cov_masked_(i,j);
-      }
-    }
-  }
-
-  // --- 4. CHECK AND INVERT THE SQUEEZED MATRIX ---
-
-  // Ask OpenBLAS for one thread, then hold the dense algebra itself on
-  // one thread with the scope guard: a pthreads OpenBLAS keeps the
-  // limit, but the OpenMP build resizes its team from
-  // omp_get_max_threads() at every call outside a parallel region, and
-  // its threaded factorization has produced a wrong inverse in the
-  // sibling IP::set_inv_cov (caught by the residual test). The scope
-  // runs through the solve, the residual check and the rescale below.
-  set_blas_single_threaded();
-  [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-
-  for (int row=0; row<this->ndata_sqzd_; row++) {
-    if (!(cov_masked_sqzd(row,row) > 0.0)) [[unlikely]] {
-      critical("{}: non-positive variance {} at unmasked squeezed entry {}",
-        fname, cov_masked_sqzd(row,row), row);
-      exit(1);
-    }
-  }
-  // The joint vector's variances span ~19 orders of magnitude (xi- ~1e-15,
-  // counts ~1e4), so eigenvalues of the raw matrix carry round-off of order
-  // 1e-16 * lambda_max (a positive-definite covariance showed raw
-  // eigenvalues down to -1e-12 next to lambda_max = 7.6e3). The test and
-  // the inversion run on the correlation matrix R = D^-1/2 C D^-1/2
-  // (scale invariant, unit diagonal), and C^-1 = D^-1/2 R^-1 D^-1/2.
-  //
-  // The positivity test is a Cholesky factorization R = L L^T, with L lower
-  // triangular: every pivot it divides by is positive exactly when R is
-  // positive definite, so success proves positivity and failure stops the
-  // run. It gives the yes/no answer of an eigenvalue scan at a fraction of
-  // the cost. L itself is not used and is released at once; the inverse
-  // below still comes from solve(R, I).
-  const vector inv_sigma = 1.0/arma::sqrt(cov_masked_sqzd.diag());
-  const matrix corr = cov_masked_sqzd % (inv_sigma*inv_sigma.t());
-  matrix chol_factor;
-  if (!arma::chol(chol_factor, corr, "lower")) [[unlikely]] {
-    critical("{}: masked correlation matrix not positive definite", fname);
-    exit(1);
-  }
-  chol_factor.reset();
-  // Solve R X = I: each column of X is the solution for one unit vector
-  // on the right-hand side, so X is R^-1. Keep OpenBLAS at one thread
-  // for both the solve and the product checking R X = I. A wrong inverse
-  // would change every chi2; stop here if the residual exceeds tolerance.
-  const matrix ident = arma::eye<matrix>(this->ndata_sqzd_, this->ndata_sqzd_);
-  matrix inv_corr;
-  if (!arma::solve(inv_corr, corr, ident)) [[unlikely]] {
-    critical("{}: inversion of the masked correlation matrix failed", fname);
-    exit(1);
-  }
-  const double residual = arma::abs(corr*inv_corr - ident).max();
-  if (!(residual < 1.0e-8)) [[unlikely]] {
-    critical("{}: the inverse of the masked correlation matrix is wrong "
-      "(max |R R^-1 - I| = {})", fname, residual);
-    exit(1);
-  }
-  this->inv_cov_masked_sqzd_ = inv_corr % (inv_sigma*inv_sigma.t());
-  // A column-wise solve can leave the triangles a few bits apart.
-  // Use the lower triangle for both halves, matching the optical inverse.
-  for (int row=0; row<this->ndata_sqzd_; row++) {
-    for (int col=0; col<row; col++) {
-      this->inv_cov_masked_sqzd_(col,row) =
-        this->inv_cov_masked_sqzd_(row,col);
-    }
-  }
-
-  // --- 5. EXPAND THE INVERSE ---
-
-  this->inv_cov_masked_.zeros(this->ndata_, this->ndata_);
-  for (int i=0; i<this->ndata_; i++) {
-    if (0 == this->mask_(i)) {
-      continue;
-    }
-    for (int j=0; j<this->ndata_; j++) {
-      if (1 == this->mask_(j)) {
-        const int row = this->index_sqzd_(i);
-        const int col = this->index_sqzd_(j);
-        this->inv_cov_masked_(i,j) = this->inv_cov_masked_sqzd_(row,col);
-      }
-    }
-  }
-
-  this->is_inv_cov_set_ = true;
-  debug("{}: {}", fname, errends);
-}
-
-
-// ---------------------------------------------------------------------------
-// chi2 = delta^T C^-1 delta on the squeezed views,
-// delta = sqzd(theory) - data.
-//
-// Validation: data and inverse covariance set, theta binning unchanged
-// since set_mask (check_binning), theory vector of length ndata_.
-// ---------------------------------------------------------------------------
-double IPCluster::get_chi2(vector datavector) const
-{
-  static constexpr std::string_view fname = "IPCluster::get_chi2"sv;
-  debug("{}: {}", fname, errbegins);
-  if (!(this->is_data_set_)) [[unlikely]] {
-    critical(errornset, fname, "data_vector");
-    exit(1);
-  }
-  if (!(this->is_inv_cov_set_)) [[unlikely]] {
-    critical(errornset, fname, "inv_cov");
-    exit(1);
-  }
-  this->check_binning();
-  if (static_cast<int>(datavector.n_elem) != this->ndata_) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, datavector.n_elem, this->ndata_);
-    exit(1);
-  }
-  const vector delta = this->sqzd_theory_data_vector(datavector) -
-                       this->data_masked_sqzd_;
-  const double chi2 = arma::dot(delta, this->inv_cov_masked_sqzd_*delta);
-  if (!(chi2 >= 0.0) || !std::isfinite(chi2)) [[unlikely]] {
-    critical("{}: chi2 = {} (invalid)", fname, chi2);
-    exit(1);
-  }
-  debug("{}: {}", fname, errends);
-  return chi2;
-}
-
-
-// Retain the unmasked rows in the same order as the inverse covariance.
-vector IPCluster::sqzd_theory_data_vector(vector input) const
-{
-  static constexpr std::string_view fname =
-    "IPCluster::sqzd_theory_data_vector"sv;
-  if (this->ndata_ != static_cast<int>(input.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, input.n_elem, this->ndata_);
-    exit(1);
-  }
-  vector result(this->ndata_sqzd_, arma::fill::zeros);
-  for (int i=0; i<this->ndata_; i++) {
-    if (1 == this->mask_(i)) {
-      result(this->index_sqzd_(i)) = input(i);
-    }
-  }
-  return result;
-}
-
-}  // namespace cosmolike_interface
+} // namespace cosmolike_interface

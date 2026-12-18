@@ -34,10 +34,9 @@
 //      data-vector-level parts of the model: the Y transform of cluster
 //      lensing (eq 15 of arXiv 2503.13631, Park et al. 2021) and the
 //      scale-dependent selection bias (eq 23);
-//   3. IPCluster, the measurement side of the joint vector (mask, data,
-//      covariance, chi2). The core IP singleton cannot hold it: its mask
-//      setter is hard-wired to the Mx2pt block sizes, and it inverts the
-//      full covariance, which is singular in Y space (see IPCluster).
+//   3. The core IP reads the measurement and inverts the covariance
+//      on the retained rows. The layout identifies the zero rows imposed
+//      by localization, separately from the physical scale cuts.
 //
 // The Python arrays of the cluster statistics, indexed by the bins
 // themselves, live in cosmo2D_wrapper_cluster.cpp/.hpp.
@@ -61,11 +60,12 @@
 // Files: the data vector and the covariance must be in the space of the
 // model. With cluster.ytransform = 1 the cs rows are Sigma = T gamma_t
 // and the covariance carries T C T^T on the cs blocks (eq 31); the last
-// theta bin of every cs row is identically zero there and IPCluster always
+// theta bin of every cs row is identically zero there and IP always
 // masks it.
 
 namespace cosmolike_interface
 {
+class DataVectorLayout;
 
 // Copy user inputs before Armadillo reads them. Python callers can pass
 // lists, read-only arrays or strided views without changing their storage.
@@ -93,113 +93,6 @@ namespace cluster_block
 // Number of parameters of each cluster nuisance vector.
 constexpr int cluster_nmor_lognormal = 4;  // ln lambda_0, A, sigma_int, B
 constexpr int cluster_nselection = 4;      // see structs_cluster.h
-
-// ============================================================================
-// [SECTION] CLASS IPCluster: MASK, DATA AND COVARIANCE OF THE JOINT VECTOR
-// ============================================================================
-//
-// The IP singleton of generic_interface.hpp, rewritten for the joint vector
-// (two layouts, the same member names):
-//
-//   full layout - length ndata_ (the sum of the seven block sizes), the
-//                 layout of the files and of the theory vector; masked
-//                 entries are kept as zeros;
-//   sqzd layout - only the mask == 1 entries, compacted in order.
-//
-// One difference in the covariance recipe. The core IP keeps the file's
-// diagonal at masked entries so that the full matrix stays invertible,
-// then inverts the full matrix. In Y space the last theta bin of every cs
-// row is identically zero (the last row of T is zero), so its variance is
-// 0 and the full matrix is singular. IPCluster therefore checks and
-// inverts the squeezed matrix, which contains only unmasked entries, and
-// expands the inverse back to the full layout with zeros at masked
-// entries. Unmasked entries give the same chi2 either way.
-// ---------------------------------------------------------------------------
-class IPCluster
-{
-  private:
-    static constexpr std::string_view errornv =
-      "{}: idx i={} not supported (min={},max={})";
-  public:
-    static IPCluster& get_instance() {
-      static IPCluster instance;
-      return instance;
-    }
-
-    // forget mask, data and covariance (a new model in the same process)
-    void reset();
-
-    // stop unless the theta bins (Ntable.Ntheta, Ntable.vt) still match
-    // the ones set_mask recorded
-    void check_binning() const;
-
-    bool is_mask_set() const {
-      return this->is_mask_set_;
-    }
-
-    // order: set_mask, then set_data and set_inv_cov (both use the mask)
-    void set_mask(std::string mask_filename);
-
-    void set_data(std::string datavector_filename);
-
-    void set_inv_cov(std::string covariance_filename);
-
-    int get_mask(const int ci) const {
-      static constexpr std::string_view fn = "IPCluster::get_mask";
-      if (ci >= this->ndata_ || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, this->ndata_ - 1);
-        exit(1);
-      }
-      return this->mask_(ci);
-    }
-
-    arma::Col<double> sqzd_theory_data_vector(arma::Col<double> input) const;
-
-    double get_chi2(arma::Col<double> datavector) const;
-
-    int get_ndata() const {
-      return this->ndata_;
-    }
-    // the probe flags and the Y transform the mask was built with
-    arma::Col<int>::fixed<cluster_block::count> get_enabled() const {
-      return this->enabled_;
-    }
-    int get_ytransform() const {
-      return this->ytransform_;
-    }
-    arma::Col<int> get_mask() const {
-      return this->mask_;
-    }
-    arma::Col<double> get_dv_masked() const {
-      return this->data_masked_;
-    }
-    arma::Mat<double> get_cov_masked() const {
-      return this->cov_masked_;
-    }
-    arma::Mat<double> get_inv_cov_masked() const {
-      return this->inv_cov_masked_;
-    }
-  private:
-    bool is_mask_set_ = false;
-    bool is_data_set_ = false;
-    bool is_inv_cov_set_ = false;
-    int ndata_ = 0;
-    int ndata_sqzd_ = 0;
-    arma::Col<int>::fixed<cluster_block::count> enabled_ =
-      arma::Col<int>::fixed<cluster_block::count>(arma::fill::zeros);
-    int ytransform_ = 0;
-    int ntheta_ = 0; // theta bins at set_mask (Ntable.Ntheta)
-    std::array<double, 2> theta_range_ = {}; // Ntable.vt at set_mask, rad
-    arma::Col<int> mask_; // one keeps a measured row
-    arma::Col<int> index_sqzd_; // retained row or -1 if masked
-    arma::Col<double> data_masked_; // full length, zero outside mask
-    arma::Mat<double> cov_masked_; // full layout with cuts applied
-    arma::Mat<double> inv_cov_masked_; // zero outside retained block
-    arma::Col<double> data_masked_sqzd_; // retained entries only
-    arma::Mat<double> inv_cov_masked_sqzd_; // retained precision
-    IPCluster() = default;
-    IPCluster(IPCluster const&) = delete;
-};
 
 // ============================================================================
 // [SECTION] INIT AND SET FUNCTIONS
@@ -276,22 +169,17 @@ void set_nuisance_cluster_mor(arma::Col<double> MOR);
 
 void set_nuisance_cluster_selection(arma::Col<double> SEL);
 
-// sizes -> IPCluster::set_mask -> set_data -> set_inv_cov
-void init_data_cluster(
-    std::string cov,
-    std::string mask,
-    std::string data
+// Joint measurements append the four cluster blocks after the optical ones.
+void check_cluster_state(std::string_view fname);
+void append_cluster_blocks(DataVectorLayout& layout);
+void fill_cluster_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout
   );
-
-// ============================================================================
-// [SECTION] JOINT DATA VECTOR
-// ============================================================================
-
-// block sizes and starts in the cluster_block order
-arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_sizes();
-
-arma::Col<int>::fixed<cluster_block::count>
-compute_data_vector_cluster_starts();
+void calibrate_cluster_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout
+  );
 
 // Park et al. 2021 matrix T = 2S + SD of the current theta binning
 // (Ntheta x Ntheta): Sigma = T gamma_t
@@ -301,8 +189,4 @@ arma::Mat<double> compute_cluster_ytransform_matrix();
 // (cluster z bin) x (theta bin); ones unless CLUSTER_SELECTION_Y6
 arma::Mat<double> compute_cluster_selection_factor();
 
-// masked theory vector in the full layout (zeros off-mask); probes whose
-// flag is off stay at zero
-arma::Col<double> compute_data_vector_cluster_masked();
-
-}  // namespace cosmolike_interface
+} // namespace cosmolike_interface
