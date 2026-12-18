@@ -61,10 +61,8 @@ namespace py = pybind11;
 //                     array overloads validate what would otherwise
 //                     take log(0) or size an array with zero bins)
 //
-// carma converts at the pybind11 boundary: a numpy array handed to an
-// arma::Col<double> parameter arrives as an armadillo column (a copy),
-// and a returned arma::Mat / arma::Cube reaches Python as a numpy array
-// of the same shape, (rows, cols) or (rows, cols, slices).
+// The Python bindings copy inputs into private Armadillo arrays. CARMA
+// exports a matrix or cube with its original axes (rows, columns, slices).
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
@@ -134,14 +132,23 @@ static void check_cluster_redshift_bins(const char* fname)
 // Returns:
 //   nothing; an empty array aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_not_empty(
+static void check_finite(const char* fname, const double value)
+{
+  if (!std::isfinite(value)) {
+    spdlog::critical("{}: expected a finite input", fname);
+    exit(1);
+  }
+}
+
+
+static void check_samples(
     const char* fname,
     const char* name,
     const arma::Col<double>& x
   )
 {
-  if (0 == x.n_elem) {
-    spdlog::critical("{}: {} array size = 0", fname, name);
+  if (0 == x.n_elem || !x.is_finite()) {
+    spdlog::critical("{}: {} needs finite samples", fname, name);
     exit(1);
   }
 }
@@ -162,7 +169,7 @@ static void check_not_empty(
 // ---------------------------------------------------------------------------
 static void check_wavenumber(const char* fname, const double k)
 {
-  if (!(k > 0)) {
+  if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive", fname, k);
     exit(1);
   }
@@ -239,6 +246,8 @@ double prob_richness_bin_given_m_cpp(
     const int nl        // richness bin
   )
 {
+  check_finite("prob_richness_bin_given_m_cpp", z);
+  check_finite("prob_richness_bin_given_m_cpp", lnM);
   return prob_richness_bin_given_m(lnM, z, nl);
 }
 
@@ -264,8 +273,8 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
   )
 {
   check_richness_bins("prob_richness_bin_given_m_cpp");
-  check_not_empty("prob_richness_bin_given_m_cpp", "lnM", lnM);
-  check_not_empty("prob_richness_bin_given_m_cpp", "z", z);
+  check_samples("prob_richness_bin_given_m_cpp", "lnM", lnM);
+  check_samples("prob_richness_bin_given_m_cpp", "z", z);
 
   arma::Cube<double> result(lnM.n_elem,
                             z.n_elem,
@@ -325,6 +334,7 @@ double ncl_richness_cpp(
     const int nl      // richness bin
   )
 {
+  check_finite("ncl_richness_cpp", a);
   cluster_warmup();
   return ncl_richness(a, nl);
 }
@@ -348,7 +358,7 @@ arma::Mat<double> ncl_richness_cpp(
   )
 {
   check_richness_bins("ncl_richness_cpp");
-  check_not_empty("ncl_richness_cpp", "a", a);
+  check_samples("ncl_richness_cpp", "a", a);
   cluster_warmup();
 
   arma::Mat<double> result(a.n_elem, cluster.richness_nbin, arma::fill::zeros);
@@ -386,6 +396,7 @@ double bcl_richness_cpp(
     const int nl      // richness bin
   )
 {
+  check_finite("bcl_richness_cpp", a);
   cluster_warmup();
   return bcl_richness(a, nl);
 }
@@ -409,7 +420,7 @@ arma::Mat<double> bcl_richness_cpp(
   )
 {
   check_richness_bins("bcl_richness_cpp");
-  check_not_empty("bcl_richness_cpp", "a", a);
+  check_samples("bcl_richness_cpp", "a", a);
   cluster_warmup();
 
   arma::Mat<double> result(a.n_elem, cluster.richness_nbin, arma::fill::zeros);
@@ -453,6 +464,8 @@ double pcm_1h_richness_cpp(
     const int nl      // richness bin
   )
 {
+  check_finite("pcm_1h_richness_cpp", a);
+  check_wavenumber("pcm_1h_richness_cpp", k);
   cluster_warmup();
   return pcm_1h_richness(k, a, nl);
 }
@@ -481,8 +494,8 @@ arma::Cube<double> pcm_1h_richness_cpp(
   )
 {
   check_richness_bins("pcm_1h_richness_cpp");
-  check_not_empty("pcm_1h_richness_cpp", "k", k);
-  check_not_empty("pcm_1h_richness_cpp", "a", a);
+  check_samples("pcm_1h_richness_cpp", "k", k);
+  check_samples("pcm_1h_richness_cpp", "a", a);
   for (arma::uword i=0; i<k.n_elem; i++) {
     check_wavenumber("pcm_1h_richness_cpp", k(i));
   }
@@ -551,6 +564,7 @@ double phi_cluster_cpp(
     const int ni      // cluster redshift bin
   )
 {
+  check_finite("phi_cluster_cpp", z);
   return phi_cluster(z, ni);
 }
 
@@ -573,7 +587,7 @@ arma::Mat<double> phi_cluster_cpp(
   )
 {
   check_cluster_redshift_bins("phi_cluster_cpp");
-  check_not_empty("phi_cluster_cpp", "z", z);
+  check_samples("phi_cluster_cpp", "z", z);
 
   arma::Mat<double> result(z.n_elem, cluster.zdist_nbin, arma::fill::zeros);
   for (int ni=0; ni<cluster.zdist_nbin; ni++) {
@@ -614,6 +628,7 @@ double nz_cluster_cpp(
     const int nl      // richness bin
   )
 {
+  check_finite("nz_cluster_cpp", z);
   cluster_warmup();
   return nz_cluster(z, ni, nl);
 }
@@ -639,7 +654,7 @@ arma::Cube<double> nz_cluster_cpp(
 {
   check_cluster_redshift_bins("nz_cluster_cpp");
   check_richness_bins("nz_cluster_cpp");
-  check_not_empty("nz_cluster_cpp", "z", z);
+  check_samples("nz_cluster_cpp", "z", z);
   cluster_warmup();
 
   arma::Cube<double> result(z.n_elem,
@@ -685,6 +700,7 @@ double g_cluster_cpp(
     const int nl      // richness bin
   )
 {
+  check_finite("g_cluster_cpp", a);
   cluster_warmup();
   return g_cluster(a, ni, nl);
 }
@@ -710,7 +726,7 @@ arma::Cube<double> g_cluster_cpp(
 {
   check_cluster_redshift_bins("g_cluster_cpp");
   check_richness_bins("g_cluster_cpp");
-  check_not_empty("g_cluster_cpp", "a", a);
+  check_samples("g_cluster_cpp", "a", a);
   cluster_warmup();
 
   arma::Cube<double> result(a.n_elem,
@@ -757,6 +773,7 @@ double W_cluster_cpp(
     const int nl      // richness bin
   )
 {
+  check_scale_factor("W_cluster_cpp", a);
   cluster_warmup();
   return W_cluster(a, ni, nl, hoverh0(a));
 }
@@ -783,7 +800,7 @@ arma::Cube<double> W_cluster_cpp(
 {
   check_cluster_redshift_bins("W_cluster_cpp");
   check_richness_bins("W_cluster_cpp");
-  check_not_empty("W_cluster_cpp", "a", a);
+  check_samples("W_cluster_cpp", "a", a);
   for (arma::uword i=0; i<a.n_elem; i++) {
     check_scale_factor("W_cluster_cpp", a(i));
   }
@@ -834,6 +851,7 @@ double W_mag_cluster_cpp(
     const int nl      // richness bin
   )
 {
+  check_scale_factor("W_mag_cluster_cpp", a);
   cluster_warmup();
   return W_mag_cluster(a, f_K(chi(a)), ni, nl);
 }
@@ -860,7 +878,7 @@ arma::Cube<double> W_mag_cluster_cpp(
 {
   check_cluster_redshift_bins("W_mag_cluster_cpp");
   check_richness_bins("W_mag_cluster_cpp");
-  check_not_empty("W_mag_cluster_cpp", "a", a);
+  check_samples("W_mag_cluster_cpp", "a", a);
   for (arma::uword i=0; i<a.n_elem; i++) {
     check_scale_factor("W_mag_cluster_cpp", a(i));
   }

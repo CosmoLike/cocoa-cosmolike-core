@@ -36,6 +36,40 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 
+// NumPy supplies a contiguous column-major view or temporary. Copy its
+// bytes into an owning array even when the original was already contiguous.
+// memcpy also handles unaligned inputs without dereferencing a double*.
+using cluster_array = pybind11::array_t<double,
+  pybind11::array::f_style | pybind11::array::forcecast>;
+
+arma::Col<double> cluster_column(const pybind11::object& input)
+{
+  const auto values = cluster_array::ensure(input);
+  if (!values || (1 != values.ndim() &&
+                  !(2 == values.ndim() && 1 == values.shape(1)))) {
+    throw pybind11::value_error("Expected a vector or a single column");
+  }
+  arma::Col<double> result(values.size());
+  if (result.n_elem) {
+    std::memcpy(result.memptr(), values.data(), values.nbytes());
+  }
+  return result;
+}
+
+arma::Mat<double> cluster_matrix(const pybind11::object& input)
+{
+  const auto values = cluster_array::ensure(input);
+  if (!values || (2 != values.ndim() && 1 != values.ndim())) {
+    throw pybind11::value_error("Expected a cluster table");
+  }
+  const auto columns = 1 == values.ndim() ? 1 : values.shape(1);
+  arma::Mat<double> result(values.shape(0), columns);
+  if (result.n_elem) {
+    std::memcpy(result.memptr(), values.data(), values.nbytes());
+  }
+  return result;
+}
+
 // ============================================================================
 // [SECTION] INTERFACE STATE AND PRIVATE HELPERS
 // ============================================================================
@@ -54,7 +88,6 @@ static constexpr double cluster_zdist_zmin_floor = 1.0e-5;
 static constexpr double cluster_selection_pivot_1pz = 1.45;
 
 // Guard of the float-to-int conversion of the mask column (the IP recipe).
-static constexpr double mask_rounding_guard = 1.0e-13;
 
 // Stencils of the Y transform need five theta bins (the one-sided rows).
 static constexpr int ytransform_min_ntheta = 5;
@@ -1146,6 +1179,10 @@ matrix compute_cluster_selection_factor()
   debug("{}: {}", fname, errbegins);
 
   const int ntheta = Ntable.Ntheta;
+  if (!(cluster.zdist_nbin > 0) || cosmology.chi == NULL) [[unlikely]] {
+    critical("{}: cluster z bins and comoving distance must be initialized", fname);
+    exit(1);
+  }
   matrix B(cluster.zdist_nbin, ntheta, arma::fill::ones);
   if (CLUSTER_SELECTION_Y6 != cluster.selection_model) {
     return B;
@@ -1508,7 +1545,11 @@ vector compute_data_vector_cluster_masked()
     warmup_cluster_pair_maps();
     cluster_warmup();
 
-    const matrix selection = compute_cluster_selection_factor();
+    matrix selection;
+    if (cluster.probe[CLUSTER_PROBE_CG] || cluster.probe[CLUSTER_PROBE_CC] ||
+        cluster.probe[CLUSTER_PROBE_CS]) {
+      selection = compute_cluster_selection_factor();
+    }
 
     if (1 == cluster.probe[CLUSTER_PROBE_CG]) {
       compute_cg_block_masked(dv, start(cluster_block::cg), selection);
@@ -1640,11 +1681,12 @@ void IPCluster::set_mask(std::string mask_filename)
     exit(1);
   }
   for (int i=0; i<this->ndata_; i++) {
-    this->mask_(i) = static_cast<int>(table(i,1) + mask_rounding_guard);
-    if (!(0 == this->mask_(i) || 1 == this->mask_(i))) [[unlikely]] {
+    const double value = table(i,1);
+    if (!std::isfinite(value) || (value != 0.0 && value != 1.0)) [[unlikely]] {
       critical("{}: inconsistent mask (entry {} = {})", fname, i, table(i,1));
       exit(1);
     }
+    this->mask_(i) = static_cast<int>(value);
   }
 
   // --- 2. ZERO THE BLOCKS OF DISABLED PROBES ---
@@ -1741,6 +1783,10 @@ void IPCluster::set_data(std::string datavector_filename)
   this->data_masked_.set_size(this->ndata_);
   this->data_masked_sqzd_.set_size(this->ndata_sqzd_);
   for (int i=0; i<this->ndata_; i++) {
+    if (!std::isfinite(table(i,1))) [[unlikely]] {
+      critical("{}: non-finite data at entry {}", fname, i);
+      exit(1);
+    }
     this->data_masked_(i) = table(i,1)*this->mask_(i);
     if (1 == this->mask_(i)) {
       this->data_masked_sqzd_(this->index_sqzd_(i)) = this->data_masked_(i);
@@ -1803,20 +1849,36 @@ static matrix read_npy_packed_upper_cov(const std::string& file_name, const int 
   // (version 1) or 4 bytes (versions 2 and 3), little-endian
   unsigned char lead[10] = {0};
   input_file.read(reinterpret_cast<char*>(lead), 8);
+  if (!input_file) [[unlikely]] {
+    critical("{}: {}: truncated .npy lead bytes", fname, file_name);
+    exit(1);
+  }
   const int major = lead[6];
   size_t hlen = 0;
   if (1 == major) {
     input_file.read(reinterpret_cast<char*>(lead + 8), 2);
+    if (!input_file) [[unlikely]] {
+      critical("{}: {}: truncated .npy header length", fname, file_name);
+      exit(1);
+    }
     hlen = static_cast<size_t>(lead[8]) | (static_cast<size_t>(lead[9]) << 8);
   }
   else if (2 == major || 3 == major) {
     unsigned char b[4] = {0};
     input_file.read(reinterpret_cast<char*>(b), 4);
+    if (!input_file) [[unlikely]] {
+      critical("{}: {}: truncated .npy header length", fname, file_name);
+      exit(1);
+    }
     hlen = static_cast<size_t>(b[0])         | (static_cast<size_t>(b[1]) << 8) |
            (static_cast<size_t>(b[2]) << 16) | (static_cast<size_t>(b[3]) << 24);
   }
   else {
     critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
+    exit(1);
+  }
+  if (hlen == 0 || hlen > 1024*1024) [[unlikely]] {
+    critical("{}: {}: invalid .npy header length {}", fname, file_name, hlen);
     exit(1);
   }
   std::string header(hlen, ' ');
@@ -1934,16 +1996,30 @@ void IPCluster::set_inv_cov(std::string cov_filename)
 
   this->cov_masked_.zeros(this->ndata_, this->ndata_);
   for (int r=0; r<static_cast<int>(table.n_rows); r++) {
-    const long j = std::lround(table(r,0));
-    const long k = std::lround(table(r,1));
-    if (j < 0 || k < 0 || j >= this->ndata_ || k >= this->ndata_) [[unlikely]] {
+    const double raw_j = table(r,0);
+    const double raw_k = table(r,1);
+    if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
+        raw_j < 0.0 || raw_k < 0.0 ||
+        raw_j >= this->ndata_ || raw_k >= this->ndata_ ||
+        std::trunc(raw_j) != raw_j || std::trunc(raw_k) != raw_k) [[unlikely]] {
       critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
-        fname, cov_filename, r, j, k, this->ndata_);
+        fname, cov_filename, r, raw_j, raw_k, this->ndata_);
       exit(1);
     }
+    const int j = static_cast<int>(raw_j);
+    const int k = static_cast<int>(raw_k);
     double value = table(r, col_a);
+    if (!std::isfinite(value) ||
+        (col_b >= 0 && !std::isfinite(table(r, col_b)))) [[unlikely]] {
+      critical("{}: cov file {} row {} has non-finite entry", fname, cov_filename, r);
+      exit(1);
+    }
     if (col_b >= 0) {
       value += table(r, col_b);
+    }
+    if (!std::isfinite(value)) [[unlikely]] {
+      critical("{}: cov file {} row {} has non-finite sum", fname, cov_filename, r);
+      exit(1);
     }
     if (j == k) {
       this->cov_masked_(j,k) = value;
@@ -2028,6 +2104,11 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     exit(1);
   }
   this->inv_cov_masked_sqzd_ = inv_corr % (inv_sigma*inv_sigma.t());
+  for (int a=0; a<this->ndata_sqzd_; a++) {
+    for (int b=0; b<a; b++) {
+      this->inv_cov_masked_sqzd_(b,a) = this->inv_cov_masked_sqzd_(a,b);
+    }
+  }
 
   // --- 5. EXPAND THE INVERSE ---
 
@@ -2077,7 +2158,7 @@ double IPCluster::get_chi2(vector datavector) const
   const vector delta = this->sqzd_theory_data_vector(datavector) -
                        this->data_masked_sqzd_;
   const double chi2 = arma::dot(delta, this->inv_cov_masked_sqzd_*delta);
-  if (chi2 < 0.0) [[unlikely]] {
+  if (!(chi2 >= 0.0) || !std::isfinite(chi2)) [[unlikely]] {
     critical("{}: chi2 = {} (invalid)", fname, chi2);
     exit(1);
   }

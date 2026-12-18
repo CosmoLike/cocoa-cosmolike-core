@@ -76,6 +76,11 @@ using namespace std::literals; // enables "sv" literal
 namespace cosmolike_interface
 {
 
+// Copy user inputs before Armadillo reads them. Python callers can pass
+// lists, read-only arrays or strided views without changing their storage.
+arma::Col<double> cluster_column(const pybind11::object& input);
+arma::Mat<double> cluster_matrix(const pybind11::object& input);
+
 // ---------------------------------------------------------------------------
 // Block indices of the joint data vector (the order of the layout above).
 // ---------------------------------------------------------------------------

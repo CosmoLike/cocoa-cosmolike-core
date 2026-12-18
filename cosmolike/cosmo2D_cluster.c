@@ -171,6 +171,10 @@ static void keys_stamp(
 // ---------------------------------------------------------------------------
 static double ell_prefactor_magnification(const double l)
 {
+  if (!(l >= 0.0) || !isfinite(l)) {
+    log_fatal("invalid cluster multipole l = %e", l);
+    exit(1);
+  }
   const double ell = l + 0.5;
   return l*(l + 1.0)/(ell*ell);
 }
@@ -1043,6 +1047,10 @@ static double limber_table_cluster_read(
     const double l
   )
 {
+  if (!(l > 0.0) || !isfinite(l)) {
+    log_fatal("invalid cluster multipole l = %e", l);
+    exit(1);
+  }
   const double lnl = log(l);
 
   if (lnl < T->lim[0]) {
@@ -1395,8 +1403,10 @@ static void C_cs_tomo_limber_work(
 
     (void) pcm_1h_richness(k, a, 0);
     (void) W_kappa(a, fK, 0);
-    (void) W_source(a, 0, hoverh0);
-    (void) IA_A1_Z1(a, growfac_a, 0);
+    if (1 == include_ia) {
+      (void) W_source(a, 0, hoverh0);
+      (void) IA_A1_Z1(a, growfac_a, 0);
+    }
   }
 
   // --- 2. PAIR LIST, read once outside the parallel regions ---
@@ -1583,9 +1593,15 @@ static void C_cs_tomo_limber_batch_rows(
     double** rows        // out [cs_npowerspectra*richness_nbin][nell]
   )
 {
-  if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell);
+  if (NULL == ells || nell <= 0) {
+    log_fatal("invalid cluster multipole array (nell = %d)", nell);
     exit(1);
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+      log_fatal("invalid cluster multipole l = %e", ells[i]);
+      exit(1);
+    }
   }
   check_cluster_setup_cs();
 
@@ -1867,9 +1883,15 @@ static void C_cc_tomo_limber_batch_rows(
     double** rows        // out [cc_npowerspectra*npairs_richness][nell]
   )
 {
-  if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell);
+  if (NULL == ells || nell <= 0) {
+    log_fatal("invalid cluster multipole array (nell = %d)", nell);
     exit(1);
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+      log_fatal("invalid cluster multipole l = %e", ells[i]);
+      exit(1);
+    }
   }
   check_cluster_setup_cc();
 
@@ -2208,9 +2230,15 @@ static void C_cg_tomo_limber_batch_rows(
     double** rows        // out [cg_npowerspectra*richness_nbin][nell]
   )
 {
-  if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell);
+  if (NULL == ells || nell <= 0) {
+    log_fatal("invalid cluster multipole array (nell = %d)", nell);
     exit(1);
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+      log_fatal("invalid cluster multipole l = %e", ells[i]);
+      exit(1);
+    }
   }
   check_cluster_setup_cg();
 
@@ -2634,7 +2662,8 @@ static void C_cluster_nonlimber_core(
 
   const int nbin_richness = cluster.richness_nbin;
   const int nbin_cluster  = cluster.zdist_nbin;
-  const int nlens         = redshift.clustering_nbin;
+  const int with_lens     = (CLUSTER_CG == stat);
+  const int nlens         = with_lens ? redshift.clustering_nbin : 0;
   const int ncluster_row  = nbin_cluster*nbin_richness;
   const int nrad          = ncluster_row + nlens;
   const int SIZE2         = 3;
@@ -2760,13 +2789,12 @@ static void C_cluster_nonlimber_core(
   free(lx);
 
   // --- 5. RADIAL ROWS ON THE CHI GRID (step 2 of the section header) ---
-  double zlo[nlens]; // the Limber lens range of C_cl_tomo
-  double zhi[nlens];
+  double zlo[nlens > 0 ? nlens : 1]; // the Limber lens range of C_cl_tomo
+  double zhi[nlens > 0 ? nlens : 1];
   for (int ng = 0; ng < nlens; ng++) {
     zlo[ng] = 1./amax_lens(ng) - 1.;
     zhi[ng] = 1./amin_lens(ng) - 1.;
   }
-  const int with_lens = (CLUSTER_CG == stat);
   if (1 == with_lens) {
     // the lens row carries b1 and f, no selection term (gsel, bias.c)
     selection_unsupported("the non-Limber cluster-galaxy spectra");

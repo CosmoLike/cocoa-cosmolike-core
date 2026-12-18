@@ -241,8 +241,8 @@ static void check_limber_flag(const char* fname, const int limber)
 // ---------------------------------------------------------------------------
 static void check_multipoles(const char* fname, const arma::Col<double>& l)
 {
-  if (!(l.n_elem > 0)) {
-    spdlog::critical("{}: l array size = {}", fname, l.n_elem);
+  if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
+    spdlog::critical("{}: multipoles must be positive and finite", fname);
     exit(1);
   }
 }
@@ -736,6 +736,10 @@ double C_cs_tomo_limber_cpp(
     const int ns      // source redshift bin
   )
 {
+  if (!(l > 0.0) || !std::isfinite(l)) {
+    spdlog::critical("C_cs_tomo_limber_cpp: need finite l > 0");
+    exit(1);
+  }
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
       ni < 0 || ni > cluster.zdist_nbin - 1 ||
       ns < 0 || ns > redshift.shear_nbin - 1) {
@@ -861,6 +865,10 @@ double C_cc_tomo_limber_cpp(
     const int ni      // cluster redshift bin
   )
 {
+  if (!(l > 0.0) || !std::isfinite(l)) {
+    spdlog::critical("C_cc_tomo_limber_cpp: need finite l > 0");
+    exit(1);
+  }
   if (nl1 < 0 || nl1 > cluster.richness_nbin - 1 ||
       nl2 < 0 || nl2 > cluster.richness_nbin - 1 ||
       ni < 0 || ni > cluster.zdist_nbin - 1) {
@@ -988,6 +996,10 @@ double C_cg_tomo_limber_cpp(
     const int ng      // lens redshift bin
   )
 {
+  if (!(l > 0.0) || !std::isfinite(l)) {
+    spdlog::critical("C_cg_tomo_limber_cpp: need finite l > 0");
+    exit(1);
+  }
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
       ni < 0 || ni > cluster.zdist_nbin - 1 ||
       ng < 0 || ng > redshift.clustering_nbin - 1) {

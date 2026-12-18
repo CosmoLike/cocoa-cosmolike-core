@@ -2217,6 +2217,9 @@ static inline double cluster_p1h_row(
   const double r = (lnk - p1h_.lnk_first)/h;
 
   int j = (int) r;
+  if (j < 0) {
+    j = 0;
+  }
   if (j > p1h_.n_k - 2) {
     j = p1h_.n_k - 2;
   }
@@ -2256,6 +2259,11 @@ double pcm_1h_richness(
     exit(1);
   }
 
+  if (!isfinite(k) || k <= 0.0 || !isfinite(a)) {
+    log_fatal("pcm_1h_richness requires finite k > 0 and finite a");
+    exit(1);
+  }
+
   cluster_p1h_table();
 
   if (a < cl_.a_lim[0] || a > cl_.a_lim[1]) {
@@ -2265,6 +2273,9 @@ double pcm_1h_richness(
   // --- a: node i and fraction t_a (linear between the two rows) ---
   const double ra = (a - cl_.a_lim[0])/cl_.a_lim[2];
   int i = (int) ra;
+  if (i < 0) {
+    i = 0;
+  }
   if (i > p1h_.n_a - 2) {
     i = p1h_.n_a - 2;
   }
@@ -2461,6 +2472,17 @@ void pcm_1h_richness_fill(
   )
 {
   const int nl_bins = cluster.richness_nbin;
+
+  if (n < 0 || (n > 0 && (k == NULL || a == NULL || out == NULL))) {
+    log_fatal("pcm_1h_richness_fill received invalid array arguments");
+    exit(1);
+  }
+  for (int q=0; q<n; q++) {
+    if (!isfinite(k[q]) || k[q] <= 0.0 || !isfinite(a[q])) {
+      log_fatal("pcm_1h_richness_fill requires finite k > 0 and finite a at q = %d", q);
+      exit(1);
+    }
+  }
 
   cluster_p1h_table();
 
