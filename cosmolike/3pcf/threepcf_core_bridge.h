@@ -101,12 +101,11 @@ void threepcf_bridge_set_los(
 
 // Model preparation resolution (physics_3pcf.h documents each knob).
 // The defaults match the Python constructor's: kernel_nz = 101,
-// source_readers = 0, table_boost = 8, fit_nz = 33.
+// source_readers = 0, table_boost = 8.
 void threepcf_bridge_set_resolution(
   int kernel_nz,      // internal lensing-kernel redshift resolution
   int source_readers, // 1 keeps cubic source reads for comparisons
-  int table_boost,    // dense-grid refinement factor; zero means eight
-  int fit_nz          // retained interface field (physics_3pcf.h)
+  int table_boost     // dense-grid refinement factor; zero means eight
 );
 
 // Shifted source densities on their own redshift axis. The project's

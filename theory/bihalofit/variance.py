@@ -168,6 +168,7 @@ def reference_physics_model(
         )
         prepared["baseline"] = dict(baseline["native"])
     prepared.pop("variance", None)
+    prepared.pop("fit_nz", None)
     return factory(**prepared)
 
 

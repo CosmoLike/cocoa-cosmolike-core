@@ -307,7 +307,6 @@ static struct {
   int kernel_nz;      // physics_input_3pcf.kernel_nz
   int source_readers; // physics_input_3pcf.source_readers
   int table_boost;    // physics_input_3pcf.table_boost
-  int fit_nz;         // physics_input_3pcf.fit_nz
   int nbin;           // supplied source bins; zero = struct-read path
   int nsource;        // supplied source nodes
   double* source_z;   // owned source redshifts [nsource]
@@ -344,7 +343,6 @@ static struct {
   .kernel_nz = 101,
   .source_readers = 0,
   .table_boost = 8,
-  .fit_nz = 33,
   .power_mode = 1,
   .ct_mode = 0,
   .suppress_only = 0,
@@ -384,7 +382,6 @@ static void supplied_clear(void)
   supplied.kernel_nz = 101;
   supplied.source_readers = 0;
   supplied.table_boost = 8;
-  supplied.fit_nz = 33;
   supplied.power_mode = 1;
   supplied.ct_mode = 0;
   supplied.suppress_only = 0;
@@ -464,20 +461,17 @@ void threepcf_bridge_set_los(
 void threepcf_bridge_set_resolution(
   const int kernel_nz, // internal lensing-kernel redshift resolution
   const int source_readers, // 1 keeps cubic source reads for comparisons
-  const int table_boost, // dense-grid refinement factor; zero means eight
-  const int fit_nz // retained interface field (physics_3pcf.h)
+  const int table_boost // dense-grid refinement factor; zero means eight
 )
 {
   // The model validates each knob's range itself (physics_3pcf.h);
   // the bridge only keeps the values and tracks changes.
   if (supplied.kernel_nz != kernel_nz ||
       supplied.source_readers != source_readers ||
-      supplied.table_boost != table_boost ||
-      supplied.fit_nz != fit_nz) {
+      supplied.table_boost != table_boost) {
     supplied.kernel_nz = kernel_nz;
     supplied.source_readers = source_readers;
     supplied.table_boost = table_boost;
-    supplied.fit_nz = fit_nz;
     supplied.nonce = bridge_draw();
   }
 }
@@ -942,7 +936,7 @@ static void scratch_clear(void)
 // stores every count as an int; the refill tier stores the cache keys
 // of the structs the assembly read plus the bridge nonce. A build
 // exists only while have_build is one.
-#define BRIDGE_NCOUNT 26
+#define BRIDGE_NCOUNT 25
 #define BRIDGE_NKEY 5
 static struct {
   int have_build;
@@ -971,18 +965,17 @@ static void guard_current(
   counts[11] = supplied.kernel_nz;
   counts[12] = supplied.source_readers;
   counts[13] = supplied.table_boost;
-  counts[14] = supplied.fit_nz;
-  counts[15] = supplied.nwindow;
-  counts[16] = supplied.feedback.nz;
-  counts[17] = supplied.feedback.nk;
-  counts[18] = supplied.feedback.nu;
-  counts[19] = supplied.feedback.nv;
-  counts[20] = supplied.baseline.input.nz;
-  counts[21] = supplied.baseline.input.nk;
-  counts[22] = supplied.baseline.input.nu;
-  counts[23] = supplied.baseline.input.nv;
-  counts[24] = supplied.baseline.nz;
-  counts[25] = 0; // reserved slot, kept so the snapshot layout stays fixed
+  counts[14] = supplied.nwindow;
+  counts[15] = supplied.feedback.nz;
+  counts[16] = supplied.feedback.nk;
+  counts[17] = supplied.feedback.nu;
+  counts[18] = supplied.feedback.nv;
+  counts[19] = supplied.baseline.input.nz;
+  counts[20] = supplied.baseline.input.nk;
+  counts[21] = supplied.baseline.input.nu;
+  counts[22] = supplied.baseline.input.nv;
+  counts[23] = supplied.baseline.nz;
+  counts[24] = 0; // reserved allocation-key slot
   keys[0] = cosmology.random;
   keys[1] = redshift.random_shear;
   keys[2] = nuisance.random_photoz_shear;
@@ -1308,7 +1301,6 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   scratch.input.kernel_nz = supplied.kernel_nz;
   scratch.input.source_readers = supplied.source_readers;
   scratch.input.table_boost = supplied.table_boost;
-  scratch.input.fit_nz = supplied.fit_nz;
   scratch.input.omega_m = cosmology.Omega_m;
   if (nz != supplied.baseline.nz) { log_fatal(
     "threepcf bridge: Omega_m(z) count differs from the core "

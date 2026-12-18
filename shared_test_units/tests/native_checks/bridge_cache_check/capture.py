@@ -161,7 +161,6 @@ def freeze(
         "kernel_nz": 101,
         "source_readers": 1,
         "table_boost": 8,
-        "fit_nz": 33,
         "ia_model": 1,
         "ia_redshift_evolution": 3,
         "changed_a1_increment": 0.15,
@@ -291,7 +290,6 @@ def capture(
             kernel_nz=controls["kernel_nz"],
             source_readers=controls["source_readers"],
             table_boost=controls["table_boost"],
-            fit_nz=controls["fit_nz"],
         )
         core.set_baseline_bispectrum(
             baseline=baseline,

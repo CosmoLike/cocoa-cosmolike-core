@@ -76,7 +76,6 @@ typedef struct {
   double sigma8;   // compatibility scalar; never rescales supplied power
   int source_readers; // 1 keeps cubic source reads for comparisons
   int table_boost; // dense-grid refinement factor; zero means eight
-  int fit_nz; // compatibility field; fit sampling belongs to the provider
   // Optional independent source coordinates. A NULL source_z with
   // nsource = 0 reuses the background z grid and keeps its exact
   // preparation arithmetic. Source resolution never changes the

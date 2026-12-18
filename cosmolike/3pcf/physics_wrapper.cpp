@@ -114,7 +114,6 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const bool source_readers,
   // dense intervals per coarse interval; zero uses default
   const int table_boost,
-  const int fit_nz, // legacy argument; theory owns fit resolution
   // optional redshift axis of the source densities
   const arma::Col<double>& source_z,
   // optional paired hydro/DMO power and bispectrum responses
@@ -185,7 +184,6 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
-  input.fit_nz = fit_nz;
   input.k = k.memptr();
   input.p_linear0 = p_linear0.memptr();
   input.z = z.memptr();

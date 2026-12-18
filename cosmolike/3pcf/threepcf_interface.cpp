@@ -1118,7 +1118,7 @@ static void bind_threepcf_core_bridge(
       "Supply the model preparation resolution (physics_3pcf.h); the "
       "defaults equal the PhysicsModel constructor's.",
       py::arg("kernel_nz") = 101, py::arg("source_readers") = 0,
-      py::arg("table_boost") = 8, py::arg("fit_nz") = 33);
+      py::arg("table_boost") = 8);
 
   core.def("set_sources", &bridge_sources_3pcf,
       "Supply shifted source densities on their own redshift axis "
@@ -1697,13 +1697,11 @@ py::dict init_accuracy_3pcf(
     "kernel_boost",
     "source_boost",
     "power_table_boost",
-    "bispectrum_boost",
     "feedback_table_boost",
     "feedback_z_boost",
     "feedback_k_boost",
     "feedback_u_boost",
     "feedback_v_boost",
-    "fit_z_boost",
     "variance_mass_boost",
     "variance_a_boost",
     "variance_radius_boost",
@@ -1831,16 +1829,15 @@ static int accuracy_los_3pcf(
 }
 
 // ---------------------------------------------------------------------------
-// Resolved model preparation settings: the three PhysicsModel
-// constructor counts, each refined by its own stage. kernel_nz and
-// fit_nz describe closed grids, so their refinement keeps both
-// endpoints; table_boost is a plain ratio and scales directly.
+// Resolved model preparation settings: the two PhysicsModel
+// constructor counts, each refined by its own stage. kernel_nz
+// describes a closed grid, so refinement keeps both endpoints;
+// table_boost is a plain ratio and scales directly.
 // ---------------------------------------------------------------------------
 static py::dict accuracy_model_3pcf(
   const py::dict& accuracy, // multipliers applied to the supplied baselines
   const int kernel_nz, // source-window nodes
-  const int table_boost, // dense-reader interpolation ratio
-  const int fit_nz // requested external fit anchors
+  const int table_boost // dense-reader interpolation ratio
 )
 {
   py::dict result;
@@ -1848,8 +1845,6 @@ static py::dict accuracy_model_3pcf(
     "kernel_boost", false, true);
   result["table_boost"] = accuracy_count_3pcf(accuracy, table_boost,
     "power_table_boost", false, false);
-  result["fit_nz"] = accuracy_count_3pcf(accuracy, fit_nz,
-    "fit_z_boost", false, true);
   return result;
 }
 
@@ -2471,7 +2466,7 @@ void bind_threepcf(
     py::arg("accuracy"), py::arg("count"));
   module.def("accuracy_model_settings", &accuracy_model_3pcf,
     py::arg("accuracy"), py::arg("kernel_nz") = 101,
-    py::arg("table_boost") = 8, py::arg("fit_nz") = 33);
+    py::arg("table_boost") = 8);
   module.def("accuracy_variance_settings", &accuracy_variance_3pcf,
     py::arg("accuracy"), py::arg("baseline"));
   module.def("accuracy_projection_settings", &accuracy_projection_3pcf,

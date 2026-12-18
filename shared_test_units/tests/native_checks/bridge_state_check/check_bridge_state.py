@@ -579,7 +579,6 @@ def install_background(
         kernel_nz=101,
         source_readers=1,
         table_boost=8,
-        fit_nz=33,
     )
 
     # Return the installed input record for later state and ownership comparisons.

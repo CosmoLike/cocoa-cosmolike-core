@@ -478,7 +478,7 @@ physics_grid_settings_3pcf settings_physics_grid(
 //   omega_m..sigma8   - background and amplitude scalars
 //   los_zmin, nlos    - lower redshift end and Gauss-Legendre order of
 //                       the line-of-sight integral (physics_3pcf.h)
-//   kernel_nz, source_readers, table_boost, fit_nz - preparation
+//   kernel_nz, source_readers, table_boost - preparation
 //                       controls (physics_3pcf.h)
 //   source_z          - optional separate source redshift axis
 //   feedback          - optional paired hydro/DMO response dictionary
@@ -518,7 +518,6 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   const bool source_readers,
   // dense intervals per coarse interval; zero uses default
   const int table_boost,
-  const int fit_nz, // legacy argument; theory owns fit resolution
   const py::object& source_z, // optional redshift axis of the source densities
   // optional paired hydro/DMO power and bispectrum responses
   const py::dict& feedback,
@@ -595,7 +594,6 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
-  input.fit_nz = fit_nz;
   input.k = k.data();
   input.p_linear0 = p_linear0.data();
   input.z = z.data();
@@ -871,7 +869,6 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
   const int table_boost, // dense-grid refinement
-  const int fit_nz, // legacy argument; theory owns fit resolution
   const py::object& source_z, // optional source z axis
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
@@ -886,7 +883,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
     sources, omega_m, omega_de, w0, wa, ns, sigma8, los_zmin, nlos,
     kernel_nz,
     source_readers,
-    table_boost, fit_nz, source_z, feedback, pixel_window,
+    table_boost, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
 }
 
@@ -919,7 +916,6 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // original cubic-reader comparison mode
   const int table_boost, // dense power/background intervals per input interval
-  const int fit_nz, // legacy fit setting; unused for supplied B
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
@@ -938,7 +934,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
     sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
     kernel_nz,
     source_readers,
-    table_boost, fit_nz, source_z, feedback, pixel_window,
+    table_boost, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
 }
 
@@ -978,7 +974,6 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const bool source_readers,
   // dense intervals per coarse interval; zero uses default
   const int table_boost,
-  const int fit_nz, // legacy argument; theory owns fit resolution
   const py::object& source_z, // optional redshift axis of the source densities
   // optional paired hydro/DMO power and bispectrum responses
   const py::dict& feedback,
@@ -1122,7 +1117,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
 
   return physics_model_cpp_3pcf(wave, linear, redshift, nonlinear, distance,
     jacobian, normalized_growth, density, omega_m, omega_de, w0, wa, ns,
-    sigma8, los_zmin, nlos, kernel_nz, source_readers, table_boost, fit_nz,
+    sigma8, los_zmin, nlos, kernel_nz, source_readers, table_boost,
     source_axis,
     feedback.empty() ? nullptr : &response,
     pixel_window.is_none() ? nullptr : &window,
@@ -1158,7 +1153,6 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // cubic comparison mode
   const int table_boost, // dense-grid refinement
-  const int fit_nz, // legacy argument; theory owns fit resolution
   const py::object& source_z, // optional source z axis
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
@@ -1172,7 +1166,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
     dz_dchi,
     growth, sources, omega_m, omega_de, w0, wa, ns, sigma8, los_zmin, nlos,
     kernel_nz,
-    source_readers, table_boost, fit_nz, source_z, feedback, pixel_window,
+    source_readers, table_boost, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
 }
 
@@ -1202,7 +1196,6 @@ model_notebook_physics_with_bispectrum(
   const int kernel_nz, // radial-kernel sampling
   const bool source_readers, // original cubic-reader comparison mode
   const int table_boost, // dense power/background intervals per input interval
-  const int fit_nz, // legacy fit setting; unused for supplied B
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
@@ -1220,7 +1213,7 @@ model_notebook_physics_with_bispectrum(
     dz_dchi,
     growth, sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
     kernel_nz,
-    source_readers, table_boost, fit_nz, source_z, feedback, pixel_window,
+    source_readers, table_boost, source_z, feedback, pixel_window,
     baseline, omega_m_z, variance, omega_m_redshift);
 }
 
@@ -2040,7 +2033,6 @@ void bind_threepcf_physics(
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
-    py::arg("fit_nz") = 33,
     py::arg("source_z") = py::none(), py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),
     py::arg("variance") = py::dict(),
@@ -2068,7 +2060,6 @@ void bind_threepcf_physics(
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
-    py::arg("fit_nz") = 33,
     py::arg("source_z") = py::none(), py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),
     py::arg("variance") = py::dict(),
@@ -2097,7 +2088,6 @@ void bind_threepcf_physics(
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
-    py::arg("fit_nz") = 33,
     py::arg("source_z") = py::none(),
     py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),
@@ -2128,7 +2118,6 @@ void bind_threepcf_physics(
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
-    py::arg("fit_nz") = 33,
     py::arg("source_z") = py::none(),
     py::arg("feedback") = py::dict(),
     py::arg("pixel_window") = py::none(),

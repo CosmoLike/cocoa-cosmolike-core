@@ -121,7 +121,6 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   int kernel_nz, // radial-kernel resolution (physics_3pcf.h)
   bool source_readers, // keep cubic source reads for comparisons
   int table_boost, // dense-grid factor; zero selects the default
-  int fit_nz, // compatibility field; fit sampling belongs to the provider
   const arma::Col<double>& source_z = arma::Col<double>(), // optional axis
   const physics_feedback_tables_cpp_3pcf* feedback = nullptr, // optional
   const arma::Col<double>* pixel_window = nullptr, // W(ell) at integer ell
