@@ -21,8 +21,6 @@ using namespace std::literals; // enables "sv" literal
 
 static constexpr std::string_view errbegins = "Begins Execution"sv;
 static constexpr std::string_view errends = "Ends Execution"sv;
-static constexpr std::string_view errleii =
-  "logical error, internal inconsistent"sv;
 static constexpr std::string_view erriiwz =
   "incompatible input vector with size = "sv;
 static constexpr std::string_view errnance =

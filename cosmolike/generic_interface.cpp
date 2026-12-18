@@ -21,7 +21,6 @@ namespace py = pybind11;
 
 static constexpr std::string_view errbegins = "Begins Execution"sv;
 static constexpr std::string_view errends = "Ends Execution"sv;
-static constexpr std::string_view errleii = "logical error, internal inconsistent"sv;
 static constexpr std::string_view erriiwz = "incompatible input vector with size = "sv;
 static constexpr std::string_view errnanit = "NaN found on interpolation table"sv;
 static constexpr std::string_view errnance = "common error if `params_values.get(p, None)` return None"sv;
@@ -2349,21 +2348,6 @@ void init_IA_fastpt(const int IA_MODEL, const int IA_REDSHIFT_EVOL, const int IA
 }
 
 // ---------------------------------------------------------------------------
-// Backward-compatible alias: init_IA_fastpt with IA_code = 0 (CFASTPT).
-//
-// Parameters:
-//   IA_MODEL         - 0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT
-//   IA_REDSHIFT_EVOL - redshift-dependence mode (see init_IA_fastpt)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_IA(const int IA_MODEL, const int IA_REDSHIFT_EVOL)
-{
-	init_IA_fastpt(IA_MODEL, IA_REDSHIFT_EVOL, 0);
-}
-
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -4548,25 +4532,6 @@ void set_nuisance_bias_selection(vector ASEL)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Backward-compatible bias update: as set_nuisance_bias_fastpt without the
-// nonlocal b3nl/bK stage.
-//
-// Parameters:
-//   B1    - per-bin linear bias b1
-//   B2    - per-bin quadratic bias b2
-//   B_MAG - per-bin magnification-bias amplitude
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void set_nuisance_bias(vector B1, vector B2, vector B_MAG)
-{
-  set_nuisance_linear_bias(B1);
-  set_nuisance_nonlinear_bias(B1, B2);
-  set_nuisance_magnification_bias(B_MAG);
-}
-
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -4698,58 +4663,6 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Set the velocity-shear intrinsic-alignment amplitude
-// C_t = nuisance.ia[1][2] of the three-point function (Gomes et al.,
-// arXiv:2601.09133). C_t scales how strongly galaxy shapes align with
-// the large-scale velocity shear; the slot is reserved for the
-// three-point routines, and no two-point code path reads it, so every
-// two-point data vector is bitwise independent of the stored value.
-//
-// The value is meaningful under IA_REDSHIFT_EVOLUTION only: under
-// IA_REDSHIFT_BINNING, ia[1][i] holds the per-bin tidal-torque
-// amplitude A2 of shear bin i, so ia[1][2] is already taken. The setter
-// therefore refuses every mode other than IA_REDSHIFT_EVOLUTION, so a
-// C_t value can never overwrite a bin-2 A2 amplitude. Only the
-// three-point routines call this setter.
-//
-// Cache invalidation:
-// bumps nuisance.random_ia when the stored value changed (fdiff);
-// unchanged input leaves the key alone.
-//
-// Validation: nuisance.IA == IA_REDSHIFT_EVOLUTION and no NaN input,
-// else critical() + exit(1).
-//
-// Parameters:
-//   CT - C_t, the velocity-shear alignment amplitude (dimensionless)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void set_nuisance_IA_ct(const double CT)
-{
-  static constexpr std::string_view fname = "set_nuisance_IA_ct"sv;
-  debug("{}: {}", fname, errbegins);
-  if (nuisance.IA != IA_REDSHIFT_EVOLUTION) [[unlikely]] {
-    critical("{}: C_t needs nuisance.IA = IA_REDSHIFT_EVOLUTION (got {}); "
-             "under IA_REDSHIFT_BINNING the slot ia[1][2] holds the bin-2 "
-             "A2 amplitude", fname, nuisance.IA);
-    exit(1);
-  }
-  if (std::isnan(CT)) [[unlikely]] {
-    critical(errnance2, fname, 0, errnance); exit(1);
-  }
-  int cache_update = 0;
-  if (fdiff(nuisance.ia[1][2], CT)) {
-    nuisance.ia[1][2] = CT;
-    cache_update = 1;
-  }
-  if (1 == cache_update || 1 == force_cache_update_test) {
-    nuisance.random_ia = RandomNumber::get_instance().get();
-  }
-  debug("{}: {}", fname, errends);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -5154,38 +5067,6 @@ void set_source_sample(arma::Mat<double> input_table)
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// GET FUNCTIONS
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Baryonic suppression ratio P_hydro / P_DMO at (log10 k [h/Mpc], a), from
-// the 2D interpolant loaded by init_baryons_contamination
-// (PkRatio_baryons; returns 1 when no scenario is loaded).
-//
-// Parameters:
-//   log10k - log10 of the wavenumber (h/Mpc)
-//   a      - scale factor
-//
-// Returns:
-//   P_hydro / P_DMO at (k, a); 1 when no scenario is loaded
-// ---------------------------------------------------------------------------
-double get_baryon_power_spectrum_ratio(const double log10k, const double a)
-{
-  const double KNL = pow(10.0, log10k)*cosmology.coverH0;
-  return PkRatio_baryons(KNL, a);
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // COMPUTE FUNCTIONS
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -5193,24 +5074,6 @@ double get_baryon_power_spectrum_ratio(const double log10k, const double a)
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Point-mass contribution to gamma_t for lens bin zl, source bin zs at
-// angle theta (rad); forwards to PointMass::get_pm with the amplitudes
-// stored via PointMass::set_pm_vector.
-//
-// Parameters:
-//   zl    - lens tomographic bin
-//   zs    - source tomographic bin
-//   theta - angular scale (rad)
-//
-// Returns:
-//   the point-mass gamma_t contribution for the (zl, zs) pair at theta
-// ---------------------------------------------------------------------------
-double compute_pm(const int zl, const int zs, const double theta)
-{
-  return PointMass::get_instance().get_pm(zl, zs, theta);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

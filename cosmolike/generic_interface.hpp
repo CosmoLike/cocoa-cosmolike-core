@@ -335,7 +335,6 @@ class BaryonScenario
 
     void set_scenarios(std::string scenarios);
 
-    std::tuple<std::string,int> select_baryons_sim(const std::string scenario);
     
     std::string get_scenario(const int i) const {
       static constexpr std::string_view fn = "BaryonScenario::get_scenario"sv;
@@ -572,10 +571,6 @@ void init_IA_fastpt(
     const int IA_code
   );
 
-void init_IA(
-    const int IA_MODEL, 
-    const int IA_REDSHIFT_EVOL
-  );
 
 void init_probes(
     std::string possible_probes
@@ -686,11 +681,6 @@ void set_nuisance_bias_fastpt(
 	arma::Col<double> BK
 );
   
-void set_nuisance_bias(
-    arma::Col<double> B1,
-    arma::Col<double> B2,
-    arma::Col<double> B_MAG
-  );
 
 void set_nuisance_clustering_photoz(
     arma::Col<double> CP
@@ -704,8 +694,6 @@ void set_nuisance_IA(
     arma::Col<double> BTA
   );
 
-// velocity-shear IA amplitude C_t of the three-point function, dimensionless
-void set_nuisance_IA_ct(const double CT);
 
 void set_nuisance_magnification_bias(
     arma::Col<double> B_MAG
