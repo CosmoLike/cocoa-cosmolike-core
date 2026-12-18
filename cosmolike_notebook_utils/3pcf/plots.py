@@ -463,231 +463,252 @@ def _line_panels(
         sharey="row" if reference is not None or 1 == rescale else False,
         constrained_layout=True,
     )
-    active = []
-    annotations = []
-    for panel, axis in enumerate(axes.flat):
-        if panel >= panels:
-            axis.set_visible(False)
-            continue
-        active.append(axis)
-        axis.set_xscale(xscale)
-        if bintextpos is None:
-            axis.set_title(
-                label=labels[panel],
-                fontsize=bintextsize,
-                pad=5,
-            )
-        else:
-            annotation = axis.text(
-                x=bintextpos[0],
-                y=bintextpos[1],
-                s=labels[panel],
-                transform=axis.transAxes,
-                fontsize=bintextsize,
-            )
-            annotations.append((axis, annotation, labels[panel]))
-        # A small aperture bank is clearer at its actual radii than with
-        # several crowded logarithmic minor labels such as 2x10^1,3x10^1.
-        if "log" == xscale and 6 >= coordinate.size:
-            axis.xaxis.set_major_locator(FixedLocator(coordinate))
-            axis.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
-            axis.xaxis.set_minor_formatter(NullFormatter())
-        axis.tick_params(axis="x", labelsize=xaxisticklabelsize)
-        axis.tick_params(axis="y", labelsize=yaxisticklabelsize)
-        if excluded[panel]:
-            axis.text(
-                0.5,
-                0.45,
-                "excluded",
-                ha="center",
-                transform=axis.transAxes,
-            )
-            continue
-        for curve in range(count):
-            axis.plot(
-                coordinate,
-                values[curve, panel],
-                markersize=markersize,
-                **settings[curve],
-            )
-        axis.axhline(
-            y=0.0,
-            color="0.5",
-            linewidth=0.6,
-        )
-        if observed is not None:
-            axis.errorbar(
-                coordinate,
-                observed[panel],
-                yerr=uncertainty[panel],
-                fmt="o",
-                color="black",
-                markersize=markersize,
-                capsize=2,
-                label="Data",
-                zorder=5,
-            )
-        if reference is None and 1 == rescale and 1 != scaled[panel]:
-            exponent = int(np.rint(np.log10(scaled[panel])))
-            factor = rf"$\alpha=10^{{{exponent}}}$"
+    try:
+        active = []
+        annotations = []
+        for panel, axis in enumerate(axes.flat):
+            if panel >= panels:
+                axis.set_visible(False)
+                continue
+            active.append(axis)
+            axis.set_xscale(xscale)
             if bintextpos is None:
                 axis.set_title(
-                    label=labels[panel] + "  " + factor,
+                    label=labels[panel],
                     fontsize=bintextsize,
                     pad=5,
                 )
             else:
-                axis.text(
-                    0.06,
-                    0.06,
-                    factor,
+                annotation = axis.text(
+                    x=bintextpos[0],
+                    y=bintextpos[1],
+                    s=labels[panel],
                     transform=axis.transAxes,
-                    fontsize=max(10, bintextsize-3),
+                    fontsize=bintextsize,
                 )
-        if not np.any(np.isfinite(values[:, panel])):
-            axis.text(
-                0.5,
-                0.45,
-                "undefined reference ratio",
-                ha="center",
-                transform=axis.transAxes,
-                fontsize=10,
-            )
-    # Some Matplotlib versions merge logarithmic error-bar collection
-    # coordinates into the automatic data limits. All curves and data use
-    # this one declared coordinate grid, so set its bounds explicitly.
-    if 1 < coordinate.size:
-        limits = np.array([coordinate[0], coordinate[-1]])
-        if "log" == xscale:
-            limits = np.log(limits)
-        margin = 0.03 * (limits[1] - limits[0])
-        limits = limits + np.array([-margin, margin])
-        if "log" == xscale:
-            limits = np.exp(limits)
-        axes[0, 0].set_xlim(limits)
-    # Residuals and rescaled panels share one band per row. Absolute
-    # unscaled panels retain their own physical amplitude range.
-    shared = reference is not None or 1 == rescale
-    for row in range(nrows):
-        selection = slice(row * ncols, min((row + 1) * ncols, panels))
-        visible = ~excluded[selection]
-        displayed_row = values[:, selection][:, visible].ravel()
-        if observed is not None:
-            row_observed = observed[selection][visible]
-            row_uncertainty = uncertainty[selection][visible]
-            displayed_row = np.concatenate(
-                (
-                    displayed_row,
-                    (row_observed - row_uncertainty).ravel(),
-                    (row_observed + row_uncertainty).ravel(),
-                ),
-            )
-        row_range = _range(values=displayed_row)
-        if bounds is not None:
-            row_range = bounds[row]
-        for column in range(ncols):
-            panel = row * ncols + column
-            if panel >= panels:
-                continue
+                annotations.append((panel, axis, annotation, labels[panel]))
+            # A small aperture bank is clearer at its actual radii than with
+            # several crowded logarithmic minor labels such as 2x10^1,3x10^1.
+            if "log" == xscale and 6 >= coordinate.size:
+                axis.xaxis.set_major_locator(FixedLocator(coordinate))
+                axis.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+                axis.xaxis.set_minor_formatter(NullFormatter())
+            axis.tick_params(axis="x", labelsize=xaxisticklabelsize)
+            axis.tick_params(axis="y", labelsize=yaxisticklabelsize)
             if excluded[panel]:
+                axis.text(
+                    0.5,
+                    0.45,
+                    "excluded",
+                    ha="center",
+                    transform=axis.transAxes,
+                )
                 continue
-            limits = row_range
-            if not shared and bounds is None:
-                displayed = values[:, panel].ravel()
-                if observed is not None:
-                    displayed = np.concatenate(
-                        (
-                            displayed,
-                            observed[panel] - uncertainty[panel],
-                            observed[panel] + uncertainty[panel],
-                        ),
+            for curve in range(count):
+                axis.plot(
+                    coordinate,
+                    values[curve, panel],
+                    markersize=markersize,
+                    **settings[curve],
+                )
+            axis.axhline(
+                y=0.0,
+                color="0.5",
+                linewidth=0.6,
+            )
+            if observed is not None:
+                axis.errorbar(
+                    coordinate,
+                    observed[panel],
+                    yerr=uncertainty[panel],
+                    fmt="o",
+                    color="black",
+                    markersize=markersize,
+                    capsize=2,
+                    label="Data",
+                    zorder=5,
+                )
+            if reference is None and 1 == rescale and 1 != scaled[panel]:
+                exponent = int(np.rint(np.log10(scaled[panel])))
+                factor = rf"$\alpha=10^{{{exponent}}}$"
+                if bintextpos is None:
+                    axis.set_title(
+                        label=labels[panel] + "  " + factor,
+                        fontsize=bintextsize,
+                        pad=5,
                     )
-                limits = _range(values=displayed)
-            axes[row, column].set_ylim(limits)
-    if legend is not None or data is not None:
-        for axis in active:
-            handles, names = axis.get_legend_handles_labels()
-            if handles:
-                location = "outside upper center" if legendloc is None else legendloc
-                try:
-                    figure.legend(
-                        handles=handles,
-                        labels=names,
-                        loc=location,
-                        ncol=len(handles),
-                        frameon=False,
-                        fontsize=legendfontsize,
+                else:
+                    axis.text(
+                        0.06,
+                        0.06,
+                        factor,
+                        transform=axis.transAxes,
+                        fontsize=max(10, bintextsize-3),
                     )
-                except (ValueError, TypeError):
-                    plt.close(figure)
-                    raise
-                break
-    if mapping is not None and colorbar not in (
-        None,
-        0,
-        False,
-    ):
-        bar = figure.colorbar(
-            mapping,
-            ax=active,
-            shrink=colorbarshrink,
-            pad=0.02,
-        )
-        if colorbarlabel is not None:
-            bar.set_label(colorbarlabel, fontsize=15)
-    figure.supxlabel(coordinate_label, fontsize=xaxislabelsize)
-    figure.supylabel(ordinate, fontsize=yaxislabelsize)
-    # Compare the actual text rectangle with drawn segments and markers.
-    # A title above the axes is the fallback when every corner touches data.
-    for axis, annotation, panel_label in annotations:
-        for position in (
-            (0.06, 0.86),
-            (0.06, 0.06),
-            (0.80, 0.86),
-            (0.80, 0.06),
-        ):
-            annotation.set_position(position)
-            figure.canvas.draw()
-            box = annotation.get_window_extent(renderer=figure.canvas.get_renderer())
-            collision = False
-            for line in axis.lines:
-                radius = 2.0 + max(line.get_linewidth(), line.get_markersize())
-                if _touches_box(line=line, box=box, radius=radius):
-                    collision = True
-                    break
-            if not collision:
-                break
-        else:
-            annotation.remove()
-            axis.set_title(panel_label, fontsize=bintextsize, pad=5)
-    if shared and 1 < coordinate.size:
-        figure.get_layout_engine().set(wspace=0.02, hspace=0.02)
-        figure.canvas.draw()
+            if not np.any(np.isfinite(values[:, panel])):
+                axis.text(
+                    0.5,
+                    0.45,
+                    "undefined reference ratio",
+                    ha="center",
+                    transform=axis.transAxes,
+                    fontsize=10,
+                )
+        # Some Matplotlib versions merge logarithmic error-bar collection
+        # coordinates into the automatic data limits. All curves and data use
+        # this one declared coordinate grid, so set its bounds explicitly.
+        if 1 < coordinate.size:
+            limits = np.array([coordinate[0], coordinate[-1]])
+            if "log" == xscale:
+                limits = np.log(limits)
+            margin = 0.03 * (limits[1] - limits[0])
+            limits = limits + np.array([-margin, margin])
+            if "log" == xscale:
+                limits = np.exp(limits)
+            axes[0, 0].set_xlim(limits)
+        # Residuals and rescaled panels share one band per row. Absolute
+        # unscaled panels retain their own physical amplitude range.
+        shared = reference is not None or 1 == rescale
         for row in range(nrows):
-            visible = []
+            selection = slice(row * ncols, min((row + 1) * ncols, panels))
+            visible = ~excluded[selection]
+            displayed_row = values[:, selection][:, visible].ravel()
+            if observed is not None:
+                row_observed = observed[selection][visible]
+                row_uncertainty = uncertainty[selection][visible]
+                displayed_row = np.concatenate(
+                    (
+                        displayed_row,
+                        (row_observed - row_uncertainty).ravel(),
+                        (row_observed + row_uncertainty).ravel(),
+                    ),
+                )
+            row_range = _range(values=displayed_row)
+            if bounds is not None:
+                row_range = bounds[row]
             for column in range(ncols):
                 panel = row * ncols + column
-                if panel < panels:
-                    if 0 < column:
-                        axes[row, column].tick_params(axis="y", labelleft=False)
-                    visible.append(
-                        (
-                            axes[row, column],
-                            0 == column,
-                            panel == min((row+1)*ncols, panels)-1,
-                        ),
-                    )
-            _hide_glued_edge_ticklabels(
-                panels=visible,
-                lo=axes[row, 0].get_xlim()[0],
-                hi=axes[row, 0].get_xlim()[1],
-                axis="x",
-                log="log" == xscale,
+                if panel >= panels:
+                    continue
+                if excluded[panel]:
+                    continue
+                limits = row_range
+                if not shared and bounds is None:
+                    displayed = values[:, panel].ravel()
+                    if observed is not None:
+                        displayed = np.concatenate(
+                            (
+                                displayed,
+                                observed[panel] - uncertainty[panel],
+                                observed[panel] + uncertainty[panel],
+                            ),
+                        )
+                    limits = _range(values=displayed)
+                axes[row, column].set_ylim(limits)
+        if legend is not None or data is not None:
+            for axis in active:
+                handles, names = axis.get_legend_handles_labels()
+                if handles:
+                    location = "outside upper center" if legendloc is None else legendloc
+                    try:
+                        figure.legend(
+                            handles=handles,
+                            labels=names,
+                            loc=location,
+                            ncol=len(handles),
+                            frameon=False,
+                            fontsize=legendfontsize,
+                        )
+                    except (ValueError, TypeError):
+                        plt.close(figure)
+                        raise
+                    break
+        if mapping is not None and colorbar not in (
+            None,
+            0,
+            False,
+        ):
+            bar = figure.colorbar(
+                mapping,
+                ax=active,
+                shrink=colorbarshrink,
+                pad=0.02,
             )
-    if show is not None:
-        plt.show()
-        return None
-    return figure, axes
+            if colorbarlabel is not None:
+                bar.set_label(colorbarlabel, fontsize=15)
+        figure.supxlabel(coordinate_label, fontsize=xaxislabelsize)
+        figure.supylabel(ordinate, fontsize=yaxislabelsize)
+        if shared and 1 < coordinate.size:
+            figure.get_layout_engine().set(wspace=0.02, hspace=0.02)
+        # Layout once before testing text boxes in display coordinates.
+        figure.canvas.draw()
+        renderer = figure.canvas.get_renderer()
+        for panel, axis, annotation, panel_label in annotations:
+            initial_position = annotation.get_position()
+            candidates = [
+                initial_position,
+                (0.06, 0.86),
+                (0.80, 0.86),
+                (0.80, 0.06),
+            ]
+            if not (reference is None and 1 == rescale
+                    and 1 != scaled[panel]):
+                candidates.append((0.06, 0.06))
+            for position in dict.fromkeys(candidates):
+                annotation.set_position(position)
+                box = annotation.get_window_extent(renderer=renderer)
+                collision = False
+                for line in axis.lines:
+                    width = line.get_linewidth()
+                    marker = line.get_marker()
+                    if marker not in (None, "None", "", " "):
+                        width = max(width, line.get_markersize())
+                    padding = 2.0 + width * figure.dpi / 144.0
+                    if _touches_box(line=line, box=box, radius=padding):
+                        collision = True
+                        break
+                if not collision:
+                    for other in axis.texts:
+                        if other is annotation or not other.get_visible():
+                            continue
+                        other_box = other.get_window_extent(renderer=renderer)
+                        if box.padded(2.0).overlaps(other_box):
+                            collision = True
+                            break
+                if not collision:
+                    break
+            else:
+                annotation.remove()
+                axis.set_title(panel_label, fontsize=bintextsize, pad=5)
+        if shared and 1 < coordinate.size:
+            for row in range(nrows):
+                visible = []
+                for column in range(ncols):
+                    panel = row * ncols + column
+                    if panel < panels:
+                        if 0 < column:
+                            axes[row, column].tick_params(axis="y", labelleft=False)
+                        visible.append(
+                            (
+                                axes[row, column],
+                                0 == column,
+                                panel == min((row+1)*ncols, panels)-1,
+                            ),
+                        )
+                _hide_glued_edge_ticklabels(
+                    panels=visible,
+                    lo=axes[row, 0].get_xlim()[0],
+                    hi=axes[row, 0].get_xlim()[1],
+                    axis="x",
+                    log="log" == xscale,
+                )
+        if show is not None:
+            plt.show()
+            return None
+        return figure, axes
+    except Exception:
+        plt.close(figure)
+        raise
 
 
 def plot_Map3(
@@ -1042,6 +1063,7 @@ def plot_natural_components(
     convention. Imaginary zeros are valid signals, not excluded panels.
     The default absolute residual remains defined at those zeros.
     """
+    figure = None
     try:
         coordinate, values = _frames(
             curves=gamma,
@@ -1118,6 +1140,8 @@ def plot_natural_components(
             return None
         return figure, axes
     except (ValueError, TypeError) as error:
+        if figure is not None:
+            plt.close(figure)
         print(f"Bad Input (natural components): {error}")
         return 0
 

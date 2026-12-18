@@ -96,7 +96,7 @@ import matplotlib
 from matplotlib import pyplot as plt
 
 from .plot_datavectors import (_align_log_ticklabels, _entry_colors, _glued_supylabel,
-                               _hide_glued_edge_ticklabels)
+                               _hide_glued_edge_ticklabels, _styles_valid)
 
 
 def _check_unsliced_shapes(
@@ -376,6 +376,9 @@ def _plot_cluster_panels(
             print("inconsistent theta / ell bins (data)")
             return 0
 
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     # rescale=1: alpha[i,j] holds the log10 of the per-panel factor;
     # multiplied in, every panel's maximum lands in [1, 10), so one
     # common y-range (yglued) serves the whole glued grid. Panels
@@ -392,6 +395,9 @@ def _plot_cluster_panels(
                 # panel (i, j), joined into one 1D array
                 v = np.abs(np.concatenate([y[:,:,i,j].ravel() for y in Y]))
                 pmax = np.max(v)
+                if not np.isfinite(pmax):
+                    print("Bad Input (panel values: non-finite; provide finite curves)")
+                    return 0
                 if 0 == pmax:
                     continue
                 alpha[i,j] = -np.floor(np.log10(pmax))
@@ -639,6 +645,8 @@ def _plot_cluster_panels(
                     # are drawn. With a sweep the data are black, else
                     # they take the color of their richness curve.
                     keep = np.isfinite(d)
+                    if Y_ref is None:
+                        keep &= 0 < d
                     ax.errorbar(
                         np.asarray(data[0])[keep],
                         d[keep],
@@ -782,7 +790,7 @@ def plot_N_cluster(
     marker = None,  # list of matplotlib markers cycled across curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # without N_ref, multipliers on the min/max of the counts
+    ylim = None,  # without N_ref, multipliers on the min/max of the counts
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # one label per curve, or None
     legendloc = None,  # position of the legend
@@ -790,7 +798,7 @@ def plot_N_cluster(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 14,  # horizontal-axis tick label size
-    bintextpos = [0.8, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # matplotlib layout knobs
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -869,6 +877,11 @@ def plot_N_cluster(
       the 1D array of panels, one per cluster z bin.
     """
 
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.8, 0.85]
+
     if not N:
         print("Bad Input (N: no count arrays supplied; provide at least one)")
         return 0
@@ -886,9 +899,19 @@ def plot_N_cluster(
             print(f"Nrichness = {nrichness}, Nrichness_REF = {N_ref.shape[0]}")
             print(f"Ncluster = {ncluster}, Ncluster_REF = {N_ref.shape[-1]}")
             return 0
-    if not (richness_edges is None) and len(richness_edges) != nrichness + 1:
-        print("Bad Input (number of richness edges)")
-        return 0
+    if richness_edges is not None:
+        try:
+            edges = np.asarray(richness_edges, dtype=float)
+        except (TypeError, ValueError):
+            print("Bad Input (richness_edges: require numeric edges)")
+            return 0
+        if edges.ndim != 1 or len(edges) != nrichness + 1:
+            print("Bad Input (number of richness edges)")
+            return 0
+        if (not np.all(np.isfinite(edges)) or np.any(edges <= 0)
+                or np.any(np.diff(edges) <= 0)):
+            print("Bad Input (richness_edges: require finite, positive, increasing edges)")
+            return 0
     if param is not None and len(param) != nentry:
         print("Bad Input (number of param values)")
         return 0
@@ -905,6 +928,9 @@ def plot_N_cluster(
         print("Bad Input (N: no positive counts; supply a positive count for log scale)")
         return 0
 
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     # the step edges and the points' x positions: the richness edges
     # with geometric bin centers (log axis), or the bin numbers 1 to
     # n_richness (counted from 1, like every label) with the edges
@@ -913,7 +939,6 @@ def plot_N_cluster(
         edges = np.arange(nrichness + 1) + 0.5
         center = np.arange(nrichness) + 1.0
     else:
-        edges = np.asarray(richness_edges, dtype = float)
         center = np.sqrt(edges[:-1]*edges[1:])
 
     # the row is glued (zero wspace) and shares its y axis in both
@@ -1274,7 +1299,7 @@ def plot_gammat_cluster_tomo(
     marker = None,  # list of matplotlib markers
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # without gammat_ref, multipliers on each panel's min/max
+    ylim = None,  # without gammat_ref, multipliers on each panel's min/max
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # one label per list entry, or None
     legendloc = None,  # None (the default) lays the legend right above the panels
@@ -1284,7 +1309,7 @@ def plot_gammat_cluster_tomo(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 13),  # matplotlib layout knobs
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -1293,7 +1318,7 @@ def plot_gammat_cluster_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|\gamma_{t}(\theta)|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
@@ -1403,6 +1428,13 @@ def plot_gammat_cluster_tomo(
       the 2D array of panels, [source bin, cluster z bin], or 1D
       (one per cluster z bin) with a single source bin.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     return _lensing_panels(
         theta_gammat,
         gammat_ref,
@@ -1451,7 +1483,7 @@ def plot_sigma_cluster_tomo(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -1461,7 +1493,7 @@ def plot_sigma_cluster_tomo(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 13),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -1470,7 +1502,7 @@ def plot_sigma_cluster_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # angular coordinates included in the figure
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|\Sigma(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -1583,6 +1615,13 @@ def plot_sigma_cluster_tomo(
       the 2D array of panels, [source bin, cluster z bin], or 1D
       (one per cluster z bin) with a single source bin.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     return _lensing_panels(
         theta_sigma,
         sigma_ref,
@@ -1743,7 +1782,7 @@ def plot_wcc_tomo(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -1753,7 +1792,7 @@ def plot_wcc_tomo(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -1762,7 +1801,7 @@ def plot_wcc_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|w_{cc}(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -1854,6 +1893,13 @@ def plot_wcc_tomo(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per cluster z bin.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     if not theta_wcc:
         print("Bad Input (theta_wcc: supply at least one curve)")
         return 0
@@ -2046,7 +2092,7 @@ def plot_wcg_tomo(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -2056,7 +2102,7 @@ def plot_wcg_tomo(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -2065,7 +2111,7 @@ def plot_wcg_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|w_{cg}(\theta)|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2165,6 +2211,13 @@ def plot_wcg_tomo(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per (cluster z, lens) pair.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     if not theta_wcg:
         print("Bad Input (theta_wcg: supply at least one curve)")
         return 0
@@ -2231,7 +2284,7 @@ def plot_C_cs_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -2240,7 +2293,7 @@ def plot_C_cs_tomo_limber(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 13),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -2248,7 +2301,7 @@ def plot_C_cs_tomo_limber(
     colorbarshrink = 0.5,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cs}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2335,6 +2388,13 @@ def plot_C_cs_tomo_limber(
       (one per cluster z bin) with a single source bin.
     """
 
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
+
     if not _check_unsliced_shapes(C_cs, C_cs_ref):
         return 0
 
@@ -2418,7 +2478,7 @@ def plot_C_cc_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -2427,7 +2487,7 @@ def plot_C_cc_tomo_limber(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -2435,7 +2495,7 @@ def plot_C_cc_tomo_limber(
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cc}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2519,6 +2579,13 @@ def plot_C_cc_tomo_limber(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per cluster z bin.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     if not C_cc:
         print("Bad Input (C_cc: supply at least one curve)")
         return 0
@@ -2582,7 +2649,7 @@ def plot_C_cg_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # position of the legend
@@ -2591,7 +2658,7 @@ def plot_C_cg_tomo_limber(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.85, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (16, 5),  # figure dimensions in inches
     show = 1,  # display the finished figure
@@ -2599,7 +2666,7 @@ def plot_C_cg_tomo_limber(
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # number of decades shown on the vertical axis
     ylabel = r"$\alpha\,|C_{\ell}^{cg}|$",  # vertical-axis label
     legendfontsize = None,  # legend text size
@@ -2687,6 +2754,13 @@ def plot_C_cg_tomo_limber(
       None after drawing, or (fig, axes) when show is None; axes is
       the 1D array of panels, one per (cluster z, lens) pair.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.85, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
     if not C_cg:
         print("Bad Input (C_cg: supply at least one curve)")
         return 0

@@ -285,26 +285,10 @@ def plot_response_function(
             # color's brightness and the dash factor up to
             # 0.9 + 1.2*1*2 = 3.3 for the brightest short-dash line
             lw = 0.9 + 1.2*_luminance(c)*_style_factor(ls)
-            if 0 == i:
-                # label only the first dash pattern, so the legend
-                # shows one entry per slice instead of ntomo copies
-                plt.plot(
-                    k,
-                    y,
-                    color=c,
-                    label=labels[j],
-                    ls=ls,
-                    linewidth=lw,
-                )
-            else:
-                plt.plot(
-                    k,
-                    y,
-                    color=c,
-                    ls=ls,
-                    linewidth=lw,
-                )
-    plt.xlabel("k [h/Mpc]", fontsize=xaxislabelsize)
+            # One legend entry per slice, independent of the number of bins.
+            ax.plot(k, y, color=c, ls=ls, linewidth=lw,
+                    label=labels[j] if 0 == i else None)
+    ax.set_xlabel("k [h/Mpc]", fontsize=xaxislabelsize)
     ax.set_xscale("log")
     if "scalar" == xtickformat:
         ax.xaxis.set_major_formatter(mticker.ScalarFormatter())
@@ -325,10 +309,12 @@ def plot_response_function(
         which="major",
         labelsize=yaxisticklabelsize,
     )
-    plt.xlim(k[0], k[-1])
-    plt.ylabel(ylabel, fontsize=yaxislabelsize)
-    plt.legend(fontsize=legendfontsize, frameon=False)
-    if show:
-        plt.show()
+    ax.set_xlim(k[0], k[-1])
+    ax.set_ylabel(ylabel, fontsize=yaxislabelsize)
+    ax.legend(fontsize=legendfontsize, frameon=False)
     if show is None:
         return fig, ax
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)

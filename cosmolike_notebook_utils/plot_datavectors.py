@@ -109,6 +109,44 @@ def _line_styles(
     return marker, linestyles, linewidths
 
 
+def _styles_valid(marker, linestyle, linewidth):
+    """Check the cycles before creating a grid of axes."""
+    for name, values in (
+        ('marker', marker),
+        ('linestyle', linestyle),
+        ('linewidth', linewidth),
+    ):
+        if values is not None and 0 == len(values):
+            print(f"Bad Input ({name}: empty; provide at least one style)")
+            return False
+    return True
+
+
+def _positive_minimum(values):
+    """A zero has no position on a logarithmic axis."""
+    positive = values[values > 0]
+    if 0 == positive.size:
+        return np.nan
+    return np.min(positive)
+
+
+def _padded_limits(minima, maxima, padding, log_axis=True):
+    """Pad signed linear curves outwards and use positive bounds for log axes."""
+    maximum = max(maxima)
+    if log_axis:
+        positive = [value for value in minima if np.isfinite(value) and 0 < value]
+        if not positive or maximum <= 0:
+            return None
+        minimum = min(positive)
+    else:
+        minimum = min(minima)
+    lower = padding[1]*minimum if minimum < 0 else padding[0]*minimum
+    upper = padding[0]*maximum if maximum < 0 else padding[1]*maximum
+    if log_axis and (lower <= 0 or upper <= lower):
+        return None
+    return [lower, upper]
+
+
 def _entry_colors(
     nentry,  # number of curves
     param,  # optional parameter value for each curve
@@ -251,7 +289,7 @@ def plot_C_ss_tomo_limber(
     lmax = 1500,  # maximum multipole shown
     colorbarshrink=0.3,  # scale factor for the colorbar length
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
-    ylim = [0.75,1.25],  # without C_ss_ref, multipliers on each panel's min/max
+    ylim = None,  # without C_ss_ref, multipliers on each panel's min/max
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
     legend = None,  # one label per curve, or None
@@ -259,7 +297,7 @@ def plot_C_ss_tomo_limber(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.2, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 13,  # text size of the bin annotations
     figsize = (18, 18),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -269,7 +307,7 @@ def plot_C_ss_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,\ell (\ell+1) C_{\ell}^{EE}/(2 \pi)$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
@@ -347,6 +385,13 @@ def plot_C_ss_tomo_limber(
       None after drawing, or (fig, axes) when show is None.
     """
 
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.2, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
+
     if 0 == len(C_ss):
         print("Bad Input (C_ss: at least one curve is required)")
         return 0
@@ -420,6 +465,9 @@ def plot_C_ss_tomo_limber(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if C_ss_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = ntomo,
@@ -489,7 +537,7 @@ def plot_C_ss_tomo_limber(
                 clmax = []
                 for Cl in C_ss:  
                     tmp = ell * (ell + 1) * Cl[:,i,j] / (2 * math.pi)
-                    clmin.append(np.min(tmp))
+                    clmin.append(_positive_minimum(tmp))
                     clmax.append(np.max(tmp))
      
                 axes[j,i].set_xlim([lmin, lmax])
@@ -499,12 +547,12 @@ def plot_C_ss_tomo_limber(
                         axes[j,i].set_ylim(yglued)
                         axes[j,i].set_yscale('log')
                     else:
-                        axes[j,i].set_ylim(
-                            [
-                                np.min(ylim[0]*np.array(clmin)),
-                                np.max(ylim[1]*np.array(clmax)),
-                            ],
-                        )
+                        limits = _padded_limits(clmin, clmax, ylim)
+                        if limits is None:
+                            print("Bad Input (panel values: require a positive value for log scale)")
+                            plt.close(fig)
+                            return 0
+                        axes[j,i].set_ylim(limits)
                         axes[j,i].set_yscale('log')
                 else:
                     # with a reference every curve is value/reference - 1, so ylim
@@ -700,24 +748,24 @@ def plot_xi(
     colorbarshrink=0.3,  # scale factor for the colorbar length
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.88,1.12],  # without xi_ref, multipliers on each panel's min/max
+    ylim = None,  # without xi_ref, multipliers on each panel's min/max
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # one label per curve, or None
     legendloc = None,  # position of the legend
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # axis-label and tick-number font sizes in points
-    bintextpos = [[0.8, 0.875],[0.2,0.875]],  # two axes-fraction
+    bintextpos = None,  # two axes-fraction
     bintextsize = 15,  # text size of the bin annotations
     figsize = (18, 18),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
-    thetashow=[3,250],  # x-axis range in arcmin
+    thetashow=None,  # x-axis range in arcmin
     colorbar=1,  # None suppresses the colorbar even with param set
     wspace=0.25,  # horizontal space between neighboring panels
     hspace=0.05,  # matplotlib layout knobs
     markersize = 3,  # marker size in points, used with marker
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = None,  # accepted for a uniform signature
     ylabel = None,  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
@@ -796,6 +844,15 @@ def plot_xi(
       0 on malformed input (a printed message names the problem),
       None after drawing, or (fig, axes) when show is None.
     """
+
+    if ylim is None:
+        ylim = [0.88,1.12]
+    if bintextpos is None:
+        bintextpos = [[0.8, 0.875],[0.2,0.875]]
+    if thetashow is None:
+        thetashow = [3,250]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
 
     if 0 == len(xi):
         print("Bad Input (xi: at least one curve is required)")
@@ -889,6 +946,9 @@ def plot_xi(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if xi_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = ntomo,
@@ -975,12 +1035,7 @@ def plot_xi(
                         axes[j,i].set_ylim(yglued)
                     else:
                         axes[j,i].set_ylim(
-                            [
-                                np.min(np.where(np.array(ximin) < 0,
-                                                ylim[1]*np.array(ximin),
-                                                ylim[0]*np.array(ximin))),
-                                np.max(ylim[1]*np.array(ximax)),
-                            ],
+                            _padded_limits(ximin, ximax, ylim, log_axis=False),
                         )
                 else:
                     # with a reference every curve is value/reference - 1, so ylim
@@ -1245,7 +1300,7 @@ def plot_C_gs_tomo_limber(
     lmin = 30,  # minimum multipole shown
     lmax = 1500,  # maximum multipole shown
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
     legend = None,  # curve labels used in the legend
@@ -1253,7 +1308,7 @@ def plot_C_gs_tomo_limber(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.2, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (20, 12),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -1262,7 +1317,7 @@ def plot_C_gs_tomo_limber(
     marker = None,  # marker symbols for the plotted curves
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|C_{\ell}^{gs}|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
@@ -1345,6 +1400,13 @@ def plot_C_gs_tomo_limber(
       None after drawing, or (fig, axes) when show is None.
     """
 
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.2, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
+
     if 0 == len(C_gs):
         print("Bad Input (C_gs: at least one curve is required)")
         return 0
@@ -1411,6 +1473,9 @@ def plot_C_gs_tomo_limber(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if C_gs_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = nsource,
@@ -1477,7 +1542,7 @@ def plot_C_gs_tomo_limber(
             clmax = []
             for Cl in C_gs:
                 tmp = np.abs(Cl[:,i,j])
-                clmin.append(np.min(tmp))
+                clmin.append(_positive_minimum(tmp))
                 clmax.append(np.max(tmp))
  
             axes[j,i].set_xlim([lmin, lmax])
@@ -1498,12 +1563,12 @@ def plot_C_gs_tomo_limber(
                 elif excluded:
                     axes[j,i].set_yticks([])
                 else:
-                    axes[j,i].set_ylim(
-                        [
-                            np.min(ylim[0]*np.array(clmin)),
-                            np.max(ylim[1]*np.array(clmax)),
-                        ],
-                    )
+                    limits = _padded_limits(clmin, clmax, ylim)
+                    if limits is None:
+                        print("Bad Input (panel values: require a positive value for log scale)")
+                        plt.close(fig)
+                        return 0
+                    axes[j,i].set_ylim(limits)
                     axes[j,i].set_yscale('log')
             else:
                 # with a reference every curve is value/reference - 1, so ylim
@@ -1681,7 +1746,7 @@ def plot_C_gg_tomo(
     lmin = 30,  # minimum multipole shown
     lmax = 1500,  # maximum multipole shown
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
     legend = None,  # curve labels used in the legend
@@ -1689,7 +1754,7 @@ def plot_C_gg_tomo(
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.2, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (20, 12),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -1701,7 +1766,7 @@ def plot_C_gg_tomo(
     colorbar=1,  # None suppresses the colorbar even with param set
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,C_{\ell}^{gg}$",  # with rescale, the single global y-axis label of the glued row
     legendfontsize = None,  # legend text size
@@ -1778,6 +1843,13 @@ def plot_C_gg_tomo(
       None after drawing, or (fig, axes) when show is None.
     """
 
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.2, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
+
     if 0 == len(C_gg):
         print("Bad Input (C_gg: at least one curve is required)")
         return 0
@@ -1846,6 +1918,9 @@ def plot_C_gg_tomo(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if C_gg_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = 1,
@@ -1910,10 +1985,13 @@ def plot_C_gg_tomo(
         # collect each curve's extremes in this panel: without rescale
         # the per-panel y-range is [ylim[0]*min, ylim[1]*max]
         clmin = []
+        positive_minima = []
         clmax = []
         for Cl in C_gg:  
             tmp = Cl[:,i,i]
             clmin.append(np.min(tmp))
+            if np.any(0 < tmp):
+                positive_minima.append(np.min(tmp[0 < tmp]))
             clmax.append(np.max(tmp))
 
         axes[i].set_xlim([lmin, lmax])
@@ -1923,9 +2001,17 @@ def plot_C_gg_tomo(
                 axes[i].set_ylim(yglued)
                 axes[i].set_yscale('log')
             else:
-                axes[i].set_ylim(
-                    [np.min(ylim[0]*np.array(clmin)), np.max(ylim[1]*np.array(clmax))],
+                limits = _padded_limits(
+                    clmin if forcelinearyscale else positive_minima,
+                    clmax,
+                    ylim,
+                    log_axis=not forcelinearyscale,
                 )
+                if limits is None:
+                    print("Bad Input (panel values: require a positive value for log scale)")
+                    plt.close(fig)
+                    return 0
+                axes[i].set_ylim(limits)
                 axes[i].set_yscale('log')
             if True == forcelinearyscale:
                 axes[i].set_yscale('linear')
@@ -2099,14 +2185,14 @@ def plot_gammat_tomo_limber(
     marker = None,  # list of matplotlib markers cycled across curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # None (the default) lays the legend right above the panels
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.2, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (12, 12),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -2115,7 +2201,7 @@ def plot_gammat_tomo_limber(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|\gamma_{t}(\theta)|$",  # with rescale, the single global y-axis label of the glued grid
     legendfontsize = None,  # legend text size
@@ -2196,6 +2282,13 @@ def plot_gammat_tomo_limber(
       0 on malformed input (a printed message names the problem),
       None after drawing, or (fig, axes) when show is None.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.2, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
 
     if 0 == len(theta_gammat):
         print("Bad Input (theta_gammat: at least one curve is required)")
@@ -2284,6 +2377,9 @@ def plot_gammat_tomo_limber(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if gammat_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = nsource,
@@ -2349,7 +2445,7 @@ def plot_gammat_tomo_limber(
             ximin = []
             ximax = []
             for (theta, gammat) in theta_gammat:  
-                ximin.append(np.min(np.abs(gammat[:,i,j])))
+                ximin.append(_positive_minimum(np.abs(gammat[:,i,j])))
                 ximax.append(np.max(np.abs(gammat[:,i,j])))
  
             axes[j,i].set_xlim(thetashow)
@@ -2370,12 +2466,12 @@ def plot_gammat_tomo_limber(
                 elif excluded:
                     axes[j,i].set_yticks([])
                 else:
-                    axes[j,i].set_ylim(
-                        [
-                            np.min(ylim[0]*np.array(ximin)),
-                            np.max(ylim[1]*np.array(ximax)),
-                        ],
-                    )
+                    limits = _padded_limits(ximin, ximax, ylim)
+                    if limits is None:
+                        print("Bad Input (panel values: require a positive value for log scale)")
+                        plt.close(fig)
+                        return 0
+                    axes[j,i].set_ylim(limits)
                     axes[j,i].set_yscale('log')
             else:
                 # with a reference every curve is value/reference - 1, so ylim
@@ -2564,14 +2660,14 @@ def plot_wtheta_tomo(
     marker = None,  # list of matplotlib markers cycled across curves
     linestyle = None,  # line styles for the curves
     linewidth = None,  # line widths for the curves
-    ylim = [0.75,1.25],  # limits on the displayed vertical coordinate
+    ylim = None,  # limits on the displayed vertical coordinate
     cmap = 'gist_rainbow',  # colormap for the parameter sweep
     legend = None,  # curve labels used in the legend
     legendloc = None,  # None (the default) lays the legend right above the panels
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
-    bintextpos = [0.2, 0.85],  # position of the bin annotation in panel coordinates
+    bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
     figsize = (12, 12),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
@@ -2580,7 +2676,7 @@ def plot_wtheta_tomo(
     markersize = 3,  # marker size for the plotted samples
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
-    alphatextpos = [0.05, 0.12],  # alpha rescale label position in panel coordinates
+    alphatextpos = None,  # alpha rescale label position in panel coordinates
     ydecades = 4,  # with rescale, cap on the shared y-range in decades
     ylabel = r"$\alpha\,|w(\theta)|$",  # global y label with rescale
     legendfontsize = None,  # legend text size
@@ -2652,6 +2748,13 @@ def plot_wtheta_tomo(
       0 on malformed input (a printed message names the problem),
       None after drawing, or (fig, axes) when show is None.
     """
+
+    if ylim is None:
+        ylim = [0.75,1.25]
+    if bintextpos is None:
+        bintextpos = [0.2, 0.85]
+    if alphatextpos is None:
+        alphatextpos = [0.05, 0.12]
 
     if 0 == len(theta_wtheta):
         print("Bad Input (theta_wtheta: at least one curve is required)")
@@ -2734,6 +2837,9 @@ def plot_wtheta_tomo(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
+    if not _styles_valid(marker, linestyle, linewidth):
+        return 0
+
     if theta_wtheta_ref is None and rescale is None:
         fig, axes = plt.subplots(
             nrows = 1,
@@ -2800,7 +2906,7 @@ def plot_wtheta_tomo(
         ximin = []
         ximax = []
         for (theta, wtheta) in theta_wtheta:  
-            ximin.append(np.min(np.abs(wtheta[:,i,i])))
+            ximin.append(_positive_minimum(np.abs(wtheta[:,i,i])))
             ximax.append(np.max(np.abs(wtheta[:,i,i])))
 
         axes[i].set_xlim(thetashow)
@@ -2810,9 +2916,12 @@ def plot_wtheta_tomo(
                 axes[i].set_ylim(yglued)
                 axes[i].set_yscale('log')
             else:
-                axes[i].set_ylim(
-                    [np.min(ylim[0]*np.array(ximin)),np.max(ylim[1]*np.array(ximax))],
-                )
+                limits = _padded_limits(ximin, ximax, ylim)
+                if limits is None:
+                    print("Bad Input (panel values: require a positive value for log scale)")
+                    plt.close(fig)
+                    return 0
+                axes[i].set_ylim(limits)
                 axes[i].set_yscale('log')
         else:
             # with a reference every curve is value/reference - 1, so ylim
@@ -3061,6 +3170,9 @@ def plot_baryon_suppression(
 
     # plt.subplots builds one figure and one drawing area (the axes)
     # in a single call and returns them as a pair
+    if not _styles_valid(None, None, linewidth):
+        return 0
+
     fig, ax = plt.subplots(figsize = figsize)
     # Parameter values determine curve colors even when no bar is drawn.
     curvecolor = _entry_colors(len(sup), param, cmap)

@@ -12,6 +12,7 @@ from matplotlib import ticker
 from .fisher_accuracy import _finish, _range
 
 
+
 def compare_templates(
     target,  # target derivative template
     mimic,  # template used to approximate the target
@@ -204,6 +205,12 @@ def plot_derivative_templates(
         wspace=0.08,
     )
     handles = []
+    row_styles = (
+        (("#0072B2", 2.4, "o", "solid"),
+         ("#E69F00", 1.8, "s", "dashed")),
+        (("#CC79A7", 1.3, "D", "solid"),
+         ("#56B4E9", 0.9, "^", "dashed")),
+    )
     for column, (panel, values) in enumerate(zip(panels, checked)):
         (
             coordinate,
@@ -217,22 +224,7 @@ def plot_derivative_templates(
                 width,
                 marker,
                 style,
-            ) in enumerate(
-                (
-                    (
-                        "#0072B2",
-                        2.4,
-                        "o",
-                        "solid",
-                    ),
-                    (
-                        "#E69F00",
-                        1.8,
-                        "s",
-                        "dashed",
-                    ),
-                ),
-            ):
+            ) in enumerate(row_styles[row]):
                 line, = axis.plot(
                     coordinate,
                     curves[index],
