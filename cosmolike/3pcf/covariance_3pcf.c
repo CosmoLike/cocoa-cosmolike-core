@@ -201,7 +201,8 @@ void filtered_pair_3pcf(
         // An odd radial count leaves one value with the identical scalar
         // expression. It is updated at this same multipole node.
         if (radial < nr) {
-          correlation[radial] += coefficient*bessel_row[radial];
+          volatile double contribution = coefficient*bessel_row[radial];
+          correlation[radial] += contribution;
         }
       }
     }
@@ -312,8 +313,9 @@ void connected_gram_3pcf(
       const double* restrict response_j = responses + (size_t)j*nnode;
       double sum = 0.0;
       for (int node=0; node<nnode; node++) {
-        const double weighted_left = weights[node]*response_i[node];
-        sum += weighted_left*response_j[node];
+        volatile double weighted_left = weights[node]*response_i[node];
+        volatile double contribution = weighted_left*response_j[node];
+        sum += contribution;
       }
       covariance[(size_t)i*nrow + j] = sum;
       covariance[(size_t)j*nrow + i] = sum;
@@ -509,14 +511,17 @@ void gaussian_aperture_covariance_3pcf(
         double density = 0.0;
         for (int permutation=0; permutation<6; permutation++) {
           const int* order = permutations[permutation];
-          const double first_two =
+          volatile double first_two =
             cross[order[0]][ir]*cross[3 + order[1]][ir];
-          density += first_two*cross[6 + order[2]][ir];
+          volatile double contribution = first_two*cross[6 + order[2]][ir];
+          density += contribution;
         }
         for (int choice=0; choice<9; choice++) {
-          density += cross[choice][ir]*zero_product[choice];
+          volatile double contribution = cross[choice][ir]*zero_product[choice];
+          density += contribution;
         }
-        sum += radial_weights[ir]*density;
+        volatile double weighted = radial_weights[ir]*density;
+        sum += weighted;
       }
 
       covariance[(size_t)i*nrow + j] = sum;
