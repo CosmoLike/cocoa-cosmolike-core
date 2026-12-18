@@ -4669,7 +4669,7 @@ the memory of the node) when the file sets it.
 
 ```bash
 salloc --nodes=1 --ntasks=18 --ntasks-per-node=18 --ntasks-per-socket=9 \
-  --cpus-per-task=5 --exclusive --time=24:00:00
+  --cpus-per-task=5 --exclusive --time=18:00:00
 ```
 
 **Step :two:**: In that job, from the activated `Cocoa/` folder, choose
