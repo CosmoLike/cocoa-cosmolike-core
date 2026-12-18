@@ -571,12 +571,18 @@ static void C_gg_lowrank_decomp_work(
         // so P_inf reaches C_l through Limber - exact for a constant
         // power over the full k integral; under the IR k window
         // C_gg_kwindow_white_noise_ells supplies the finite-k repair.
-        fpt[0] = interpol1d(FPTbias.tab[0], N, lb[0], lb[1], lb[2], lnk);
-        fpt[1] = interpol1d(FPTbias.tab[1], N, lb[0], lb[1], lb[2], lnk);
-        fpt[2] = interpol1d(FPTbias.tab[2], N, lb[0], lb[1], lb[2], lnk);
-        fpt[3] = interpol1d(FPTbias.tab[3], N, lb[0], lb[1], lb[2], lnk);
-        fpt[4] = interpol1d(FPTbias.tab[4], N, lb[0], lb[1], lb[2], lnk);
-        fpt[5] = interpol1d(FPTbias.tab[5], N, lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_D1D2] = interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
+                              lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_D2D2] = interpol1d(FPTbias.tab[FPTBIAS_D2D2], N,
+                              lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_D1S2] = interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
+                              lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_D2S2] = interpol1d(FPTbias.tab[FPTBIAS_D2S2], N,
+                              lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_S2S2] = interpol1d(FPTbias.tab[FPTBIAS_S2S2], N,
+                              lb[0], lb[1], lb[2], lnk);
+        fpt[FPTBIAS_D1P3] = interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
+                              lb[0], lb[1], lb[2], lnk);
       }
       gsl_matrix* M = svd_matrix[bin];
       const double* restrict zg = zgrid[bin];
@@ -596,8 +602,9 @@ static void C_gg_lowrank_decomp_work(
           const double bs2 = gbs2(z, bin);
           const double b3  = gb3(z, bin);
           const double bk  = gbK(z, bin);
-          Pg += g4*(b1*b2*fpt[0] + 0.25*b2*b2*fpt[1] + b1*bs2*fpt[2] +
-                    0.5*b2*bs2*fpt[3] + 0.25*bs2*bs2*fpt[4] + b1*b3*fpt[5]) +
+          Pg += g4*(b1*b2*fpt[FPTBIAS_D1D2] + 0.25*b2*b2*fpt[FPTBIAS_D2D2] +
+                    b1*bs2*fpt[FPTBIAS_D1S2] + 0.5*b2*bs2*fpt[FPTBIAS_D2S2] +
+                    0.25*bs2*bs2*fpt[FPTBIAS_S2S2] + b1*b3*fpt[FPTBIAS_D1P3]) +
                 2.0*b1*bk*k*k*PK;
         }
         // sqrt(P_g) must exist: one-loop terms can drive P_g negative at

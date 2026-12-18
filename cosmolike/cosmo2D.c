@@ -523,46 +523,27 @@ void limber_fill_interp(
 }
 
 // ---------------------------------------------------------------------------
-// Index mappings from FPTIA/FPTbias internal table ordering to the KIA
-// precomputed array ordering used by the vectorized inner loops.
+// The shear-shear loop stores seven E-mode kernels followed by three
+// B-mode kernels in KIA[0..9]. It includes the growth factor g4 when
+// interpolating each row.
 //
-// FPTIA.tab stores 10 one-loop IA kernels computed by C-FAST-PT in a fixed
-// order that reflects the mathematical structure of the perturbative expansion.
-// The KIA arrays reorder these for cache-friendly access per probe.
-//
-// SS (shear-shear): KIA[0..9] maps all 10 FPTIA kernels
-//   KIA[0]  <- FPTIA.tab[0]  tt      (tidal-tidal, EE)
-//   KIA[1]  <- FPTIA.tab[2]  ta_dE1  (tidal-density E-mode 1, EE)
-//   KIA[2]  <- FPTIA.tab[3]  ta_dE2  (tidal-density E-mode 2, EE)
-//   KIA[3]  <- FPTIA.tab[4]  ta      (tidal-alignment, EE)
-//   KIA[4]  <- FPTIA.tab[6]  mixA    (mixed A, EE)
-//   KIA[5]  <- FPTIA.tab[7]  mixB    (mixed B, EE)
-//   KIA[6]  <- FPTIA.tab[8]  mixEE   (mixed EE)
-//   KIA[7]  <- FPTIA.tab[1]  tt      (tidal-tidal, BB)
-//   KIA[8]  <- FPTIA.tab[5]  ta      (tidal-alignment, BB)
-//   KIA[9]  <- FPTIA.tab[9]  mix     (mixed, BB)
-//
-// GS (galaxy-shear): KIA[2..5] maps the 4 FPTIA kernels needed for GGL
-//   KIA[2]  <- FPTIA.tab[6]  mixA    (mixed A)
-//   KIA[3]  <- FPTIA.tab[7]  mixB    (mixed B)
-//   KIA[4]  <- FPTIA.tab[2]  ta_dE1  (tidal-density 1)
-//   KIA[5]  <- FPTIA.tab[3]  ta_dE2  (tidal-density 2)
-//   (GS has no BB mode - galaxy density is spin-0)
-//
-// GS_BIAS (galaxy-shear one-loop bias): KIA[6..8] maps FPTbias correlators
-//   KIA[6]  <- FPTbias.tab[0]  d1d2  (delta x delta_2 correlator)
-//   KIA[7]  <- FPTbias.tab[2]  d1s2  (delta x s_2 correlator)
-//   KIA[8]  <- FPTbias.tab[5]  d1p3  (delta x psi_3 correlator)
-//
-// These mappings are used with the LERP macro in the precompute loops
-// (the ss form; the gs loops store KIA[offset+m][zl][i][p] without g4
-// and apply g4 in the main loop):
-//   for (int m = 0; m < N; m++)
-//     KIA[offset+m][i][p] = g4 * LERP(FPTIA.tab[SRC[m]], idx, dr);
+// Galaxy density has spin zero, so galaxy-shear needs only E modes.
+// Its precomputation fills KIA[2..5] with IA terms and KIA[6..8] with
+// bias terms. The galaxy-shear loop applies g4 after interpolation.
 // ---------------------------------------------------------------------------
-static const int SS_IA_SRC[] = {0, 2, 3, 4, 6, 7, 8, 1, 5, 9}; 
-static const int GS_IA_SRC[] = {6, 7, 2, 3}; // KIA[2..5] <- FPTIA.tab
-static const int GS_BIAS_SRC[] = {0, 2, 5};  // KIA[6..8] <- FPTbias.tab
+static const int SS_IA_SRC[] = {
+  FPTIA_TT_E, FPTIA_TA_DE1, FPTIA_TA_DE2, FPTIA_TA_0E0E,
+  FPTIA_MIX_A, FPTIA_MIX_B, FPTIA_MIX_DEE,
+  FPTIA_TT_B, FPTIA_TA_0B0B, FPTIA_MIX_DBB
+};
+
+static const int GS_IA_SRC[] = {
+  FPTIA_MIX_A, FPTIA_MIX_B, FPTIA_TA_DE1, FPTIA_TA_DE2
+};
+
+static const int GS_BIAS_SRC[] = {
+  FPTBIAS_D1D2, FPTBIAS_D1S2, FPTBIAS_D1P3
+};
 
 // -------------------------------------------------------------------------
 // Forward declarations of the per-probe batch table readers (defined next
@@ -2085,13 +2066,13 @@ cosmo_nodes create_cosmo_nodes_lens(
 //   C22    - IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
 //   bta1   - IA_BTA(a, D, n1): density weighting of tidal field, bin 1
 //   bta2   - IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-//   tt     - g4 * P_tt(k): tidal-tidal one-loop kernel (FPTIA.tab[0])
-//   ta_dE1 - g4 * P_ta_dE1(k): tidal-density E-mode kernel (FPTIA.tab[2])
-//   ta_dE2 - g4 * P_ta_dE2(k): tidal-density E-mode kernel (FPTIA.tab[3])
-//   ta     - g4 * P_ta(k): tidal-alignment one-loop kernel (FPTIA.tab[4])
-//   mixA   - g4 * P_mixA(k): mixed A one-loop kernel (FPTIA.tab[6])
-//   mixB   - g4 * P_mixB(k): mixed B one-loop kernel (FPTIA.tab[7])
-//   mixEE  - g4 * P_mixEE(k): mixed EE one-loop kernel (FPTIA.tab[8])
+//   tt     - g4 * P_tt(k): tidal-tidal one-loop kernel (FPTIA_TT_E)
+//   ta_dE1 - g4 * P_ta_dE1(k): tidal-density E-mode kernel (FPTIA_TA_DE1)
+//   ta_dE2 - g4 * P_ta_dE2(k): tidal-density E-mode kernel (FPTIA_TA_DE2)
+//   ta     - g4 * P_ta(k): tidal-alignment one-loop kernel (FPTIA_TA_0E0E)
+//   mixA   - g4 * P_mixA(k): mixed A one-loop kernel (FPTIA_MIX_A)
+//   mixB   - g4 * P_mixB(k): mixed B one-loop kernel (FPTIA_MIX_B)
+//   mixEE  - g4 * P_mixEE(k): mixed EE one-loop kernel (FPTIA_MIX_DEE)
 //
 // Returns:
 //   the EE integrand value at one quadrature node (no dchida/fK^2
@@ -2109,13 +2090,13 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
     const double C22,    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
     const double bta1,   // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
     const double bta2,   // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-    const double tt,     // g4 * P_tt(k): tidal-tidal one-loop kernel (FPTIA.tab[0])
-    const double ta_dE1, // g4 * P_ta_dE1(k): tidal-density E-mode kernel (FPTIA.tab[2])
-    const double ta_dE2, // g4 * P_ta_dE2(k): tidal-density E-mode kernel (FPTIA.tab[3])
-    const double ta,     // g4 * P_ta(k): tidal-alignment one-loop kernel (FPTIA.tab[4])
-    const double mixA,   // g4 * P_mixA(k): mixed A one-loop kernel (FPTIA.tab[6])
-    const double mixB,   // g4 * P_mixB(k): mixed B one-loop kernel (FPTIA.tab[7])
-    const double mixEE   // g4 * P_mixEE(k): mixed EE one-loop kernel (FPTIA.tab[8])
+    const double tt,     // g4 * P_tt(k) (FPTIA_TT_E)
+    const double ta_dE1, // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
+    const double ta_dE2, // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
+    const double ta,     // g4 * P_ta(k) (FPTIA_TA_0E0E)
+    const double mixA,   // g4 * P_mixA(k) (FPTIA_MIX_A)
+    const double mixB,   // g4 * P_mixB(k) (FPTIA_MIX_B)
+    const double mixEE   // g4 * P_mixEE(k) (FPTIA_MIX_DEE)
   ) // inline necessary for vectorization
 {
   const double ans = WK1*WK2*PK
@@ -2156,9 +2137,9 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
 //   C22  - IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
 //   bta1 - IA_BTA(a, D, n1): density weighting of tidal field, bin 1
 //   bta2 - IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-//   tt   - g4 * P_tt_BB(k): tidal-tidal BB one-loop kernel (FPTIA.tab[1])
-//   ta   - g4 * P_ta_BB(k): tidal-alignment BB kernel (FPTIA.tab[5])
-//   mix  - g4 * P_mix_BB(k): mixed BB one-loop kernel (FPTIA.tab[9])
+//   tt   - g4 * P_tt_BB(k): tidal-tidal BB one-loop kernel (FPTIA_TT_B)
+//   ta   - g4 * P_ta_BB(k): tidal-alignment BB kernel (FPTIA_TA_0B0B)
+//   mix  - g4 * P_mix_BB(k): mixed BB one-loop kernel (FPTIA_MIX_DBB)
 //
 // Returns:
 //   the BB integrand value at one quadrature node (no dchida/fK^2
@@ -2176,9 +2157,9 @@ static inline double int_for_C_ss_tomo_limber_tatt_BB_core(
     const double C22,  // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
     const double bta1, // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
     const double bta2, // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-    const double tt,   // g4 * P_tt_BB(k): tidal-tidal BB one-loop kernel (FPTIA.tab[1])
-    const double ta,   // g4 * P_ta_BB(k): tidal-alignment BB one-loop kernel (FPTIA.tab[5])
-    const double mix   // g4 * P_mix_BB(k): mixed BB one-loop kernel (FPTIA.tab[9])
+    const double tt,   // g4 * P_tt_BB(k) (FPTIA_TT_B)
+    const double ta,   // g4 * P_ta_BB(k) (FPTIA_TA_0B0B)
+    const double mix   // g4 * P_mix_BB(k) (FPTIA_MIX_DBB)
   ) // inline necessary for vectorization
 {
   const double ans = WS1*WS2*(C11*C12*bta1*bta2*ta
@@ -3589,10 +3570,10 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 //   C1      - IA_A1(a, D, ns): linear tidal alignment amplitude
 //   C2      - IA_A2(a, D, ns): quadratic tidal alignment amplitude
 //   BTA     - IA_BTA(a, D, ns): density weighting of tidal field
-//   ta_dE1  - g4 * P_ta_dE1(k): tidal-density kernel (FPTIA.tab[2])
-//   ta_dE2  - g4 * P_ta_dE2(k): tidal-density kernel (FPTIA.tab[3])
-//   mixA    - g4 * P_mixA(k): mixed A kernel (FPTIA.tab[6])
-//   mixB    - g4 * P_mixB(k): mixed B kernel (FPTIA.tab[7])
+//   ta_dE1  - g4 * P_ta_dE1(k): tidal-density kernel (FPTIA_TA_DE1)
+//   ta_dE2  - g4 * P_ta_dE2(k): tidal-density kernel (FPTIA_TA_DE2)
+//   mixA    - g4 * P_mixA(k): mixed A kernel (FPTIA_MIX_A)
+//   mixB    - g4 * P_mixB(k): mixed B kernel (FPTIA_MIX_B)
 //   b1      - gb1(z, nl): linear galaxy bias
 //   bmag    - gbmag(z, nl): magnification bias coefficient
 //   oneloop - one-loop galaxy bias correction (from bias_oneloop_core)
@@ -3612,10 +3593,10 @@ static inline double int_for_C_gs_tomo_limber_tatt_core(
     const double C1,                // IA_A1(a, D, ns): linear tidal alignment amplitude
     const double C2,                // IA_A2(a, D, ns): quadratic tidal alignment amplitude
     const double BTA,               // IA_BTA(a, D, ns): density weighting of tidal field
-    const double ta_dE1,            // g4 * P_ta_dE1(k): tidal-density kernel (FPTIA.tab[2])
-    const double ta_dE2,            // g4 * P_ta_dE2(k): tidal-density kernel (FPTIA.tab[3])
-    const double mixA,              // g4 * P_mixA(k): mixed A kernel (FPTIA.tab[6])
-    const double mixB,              // g4 * P_mixB(k): mixed B kernel (FPTIA.tab[7])
+    const double ta_dE1,            // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
+    const double ta_dE2,            // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
+    const double mixA,              // g4 * P_mixA(k) (FPTIA_MIX_A)
+    const double mixB,              // g4 * P_mixB(k) (FPTIA_MIX_B)
     const double b1,                // gb1(z, nl): linear galaxy bias
     const double bmag,              // gbmag(z, nl): magnification bias coefficient
     const double oneloop,           // one-loop galaxy bias correction (from bias_oneloop_core)
@@ -5525,17 +5506,23 @@ static void C_gg_tomo_limber_work(
             // one-loop correlator vanishes at large scales instead of
             // adding a constant, shot-noise-like power.
             KB[0][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[0], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
             KB[1][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[1], N, lb[0], lb[1], lb[2], lnk) - 2.*s4 : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D2D2], N,
+                         lb[0], lb[1], lb[2], lnk) - 2.*s4 : 0.0;
             KB[2][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[2], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
             KB[3][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[3], N, lb[0], lb[1], lb[2], lnk) - 4./3.*s4 : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D2S2], N,
+                         lb[0], lb[1], lb[2], lnk) - 4./3.*s4 : 0.0;
             KB[4][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[4], N, lb[0], lb[1], lb[2], lnk) - 8./9.*s4 : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_S2S2], N,
+                         lb[0], lb[1], lb[2], lnk) - 8./9.*s4 : 0.0;
             KB[5][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[5], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
             if (NULL != table_dd) {
               KB[6][zl][i][p] = in ? 1.0 : 0.0;
             }
@@ -7079,20 +7066,23 @@ void C_gg_cross_tomo_limber_work(
           const int N  = FPTbias.N;
           const double* lb = limbias;
           const double d1d2 = in ?
-            interpol1d(FPTbias.tab[0], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+            interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
+                       lb[0], lb[1], lb[2], lnk) : 0.0;
           const double d2d2 = in ?
-            interpol1d(FPTbias.tab[1], N, lb[0], lb[1], lb[2], lnk)
+            interpol1d(FPTbias.tab[FPTBIAS_D2D2], N, lb[0], lb[1], lb[2], lnk)
               - 2.*s4 : 0.0;
           const double d1s2 = in ?
-            interpol1d(FPTbias.tab[2], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+            interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
+                       lb[0], lb[1], lb[2], lnk) : 0.0;
           const double d2s2 = in ?
-            interpol1d(FPTbias.tab[3], N, lb[0], lb[1], lb[2], lnk)
+            interpol1d(FPTbias.tab[FPTBIAS_D2S2], N, lb[0], lb[1], lb[2], lnk)
               - 4./3.*s4 : 0.0;
           const double s2s2 = in ?
-            interpol1d(FPTbias.tab[4], N, lb[0], lb[1], lb[2], lnk)
+            interpol1d(FPTbias.tab[FPTBIAS_S2S2], N, lb[0], lb[1], lb[2], lnk)
               - 8./9.*s4 : 0.0;
           const double d1p3 = in ?
-            interpol1d(FPTbias.tab[5], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+            interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
+                       lb[0], lb[1], lb[2], lnk) : 0.0;
 
           // every loop term grows as D^4, D the growth factor at the node
           const double gf = cn->data[CN_GROWFAC][p];

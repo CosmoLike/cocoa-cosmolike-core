@@ -4,8 +4,42 @@
 extern "C" {
 #endif
 
+// Row order shared by the C and Python FAST-PT producers and by the
+// projection kernels. In each table the spectra come first, followed
+// by the wavenumber grid and the linear matter power at a = 1.
+
+// Intrinsic alignments. TT and TA denote the tidal-torquing and
+// tidal-alignment terms. MIX couples the two contributions.
+enum {
+  FPTIA_TT_E    = 0,
+  FPTIA_TT_B    = 1,
+  FPTIA_TA_DE1  = 2,
+  FPTIA_TA_DE2  = 3,
+  FPTIA_TA_0E0E = 4,
+  FPTIA_TA_0B0B = 5,
+  FPTIA_MIX_A   = 6,
+  FPTIA_MIX_B   = 7,
+  FPTIA_MIX_DEE = 8,
+  FPTIA_MIX_DBB = 9,
+  FPTIA_K       = 10,
+  FPTIA_PLIN    = 11
+};
+
+// Galaxy bias. D1, D2 and S2 denote density, density squared and the
+// squared tidal field. C-FAST-PT uses the fixed spectrum below for D1P3.
+enum {
+  FPTBIAS_D1D2 = 0,
+  FPTBIAS_D2D2 = 1,
+  FPTBIAS_D1S2 = 2,
+  FPTBIAS_D2S2 = 3,
+  FPTBIAS_S2S2 = 4,
+  FPTBIAS_D1P3 = 5,
+  FPTBIAS_K    = 6,
+  FPTBIAS_PLIN = 7
+};
+
 // Pd1p3(k), the one-loop correlator of the density with the third-order
-// bias operator (row 5 of FPTbias.tab, filled by get_FPT_bias). A fixed
+// bias operator (FPTBIAS_D1P3 in FPTbias.tab, filled by get_FPT_bias). A fixed
 // table: it does not change with cosmology. The consumers use it as the
 // a = 1 spectrum, in the units of the other rows ((c/H0)^3), and scale
 // it by D(a)^4. get_FPT_bias reads it as 800 samples uniform in ln k,

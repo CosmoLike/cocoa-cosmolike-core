@@ -100,7 +100,7 @@ int get_fastpt_nodes()
 // = 1 path), replacing FPTIA.tab wholesale.
 //
 // Units: input k in h/Mpc, spectra in (Mpc/h)^3; stored as k * coverH0 and
-// P / coverH0^3 (row 10 is the k row, every other row a spectrum).
+// P / coverH0^3 (FPTIA_K holds k, all other rows hold spectra).
 //
 // The rebuild is skipped when N, k_min, k_max, k_cutoff and every table
 // entry match the stored values (fdiff). On update: frees a separate
@@ -115,7 +115,7 @@ int get_fastpt_nodes()
 // see below) and no NaN entries, else critical() + exit(1).
 //
 // Parameters:
-//   PS     - flattened 12 x N table, row-major (row 10 = k grid)
+//   PS     - flattened 12 x N table, row-major (FPTIA_K = k grid)
 //   kmin   - lower k edge (h/Mpc)
 //   kmax   - upper k edge (h/Mpc)
 //   cutoff - high-k cutoff (h/Mpc)
@@ -133,10 +133,8 @@ void set_IA_PS(
   )
 {
   static constexpr std::string_view fname = "set_IA_PS"sv;
-  // Row count of the IA table the python fastpt theory block sends:
-  // 10 spectra (tt_E, tt_B, ta_dE1, ta_dE2, ta_0E0E, ta_0B0B, mixA,
-  // mixBtype2, mixDEE, mixDBB) plus the k row (index 10, rescaled as
-  // a wavenumber by the i != 10 branches below) plus P_lin.
+  // The Python table contains ten IA spectra, k and P_lin. Only
+  // FPTIA_K is converted as a wavenumber.
   constexpr int NIAPS = 12;
   const double coverH0 = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
@@ -163,7 +161,7 @@ void set_IA_PS(
   else {
     for (int i=0; i<NIAPS; i++) {
       for (int j=0; j<FPTIA.N; j++) {
-        if (i != 10) {
+        if (i != FPTIA_K) {
           if (fdiff(FPTIA.tab[i][j],PS[i*FPTIA.N+j]/(coverH0cube))) {
             cache_update = 1;
             break;
@@ -203,7 +201,7 @@ void set_IA_PS(
         if (std::isnan(PS[i*FPTIA.N+j])) [[unlikely]] {
           critical("{}: {}", fname, errnanit); exit(1);
         }
-        if (i != 10) {
+        if (i != FPTIA_K) {
           FPTIA.tab[i][j] = PS[i*FPTIA.N+j] / (coverH0cube);
         }
         else {
@@ -221,7 +219,7 @@ void set_IA_PS(
 // path), replacing FPTbias.tab wholesale.
 //
 // Units: input k in h/Mpc and spectra in (Mpc/h)^3; stored as k * coverH0,
-// P / coverH0^3 (row 6 is the k row) and sigma4 / coverH0^3.
+// P / coverH0^3 (FPTBIAS_K holds k) and sigma4 / coverH0^3.
 //
 // The rebuild is skipped when N, k_min, k_max, k_cutoff, sigma4 and every
 // table entry match the stored values (fdiff). On update: frees a separate
@@ -237,7 +235,7 @@ void set_IA_PS(
 // critical() + exit(1).
 //
 // Parameters:
-//   PS     - flattened 8 x N table, row-major (row 6 = k grid)
+//   PS     - flattened 8 x N table, row-major (FPTBIAS_K = k grid)
 //   kmin   - lower k edge (h/Mpc)
 //   kmax   - upper k edge (h/Mpc)
 //   cutoff - high-k cutoff (h/Mpc)
@@ -257,19 +255,17 @@ void set_bias_PS(
   )
 {
   static constexpr std::string_view fname = "set_bias_PS"sv;
-  // Row count of the bias table the python fastpt theory block sends:
-  // (d1d2, d2d2, d1s2, d2s2, s2s2, d1p3, k, P_lin) - 8 rows, with the
-  // k row at index 6 (the i != 6 branches below rescale it as a
-  // wavenumber). NBIAS must match that layout exactly. A larger value
+  // The Python bias table contains six spectra, k and P_lin. Only
+  // FPTBIAS_K is converted as a wavenumber. A larger row count
   // (such as NIAPS = 12 of set_IA_PS) would make the two scan loops
   // read PS[i*N+j] past the end of the input vector (arma operator[]
   // does not bounds-check in release builds): whenever the heap bytes
   // there happen to encode a NaN, the isnan tripwire below kills the
   // process - a nondeterministic, machine-load-dependent abort - and
   // the garbage rows defeat the cache comparison below, so the table
-  // is freed and rebuilt every evaluation. The galaxy-shear path reads
-  // rows 0, 2 and 5 (GS_BIAS_SRC in cosmo2D.c); the galaxy-clustering
-  // paths read all six spectrum rows.
+  // is freed and rebuilt every evaluation. Galaxy-shear uses FPTBIAS_D1D2,
+  // FPTBIAS_D1S2 and FPTBIAS_D1P3 (GS_BIAS_SRC in cosmo2D.c).
+  // Galaxy clustering uses all six spectra.
   constexpr int NBIAS = 8;
   const double coverH0  = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
@@ -294,7 +290,7 @@ void set_bias_PS(
   else {
     for (int i=0; i<NBIAS; i++)  {
       for (int j=0; j<FPTbias.N; j++) {
-        if (i != 6) {
+        if (i != FPTBIAS_K) {
           if(fdiff(FPTbias.tab[i][j],PS[i*FPTbias.N+j]/(coverH0cube))) {
             cache_update = 1;
             break;
@@ -335,7 +331,7 @@ void set_bias_PS(
         if (std::isnan(PS[i*FPTbias.N + j])) [[unlikely]] {
           critical("{}: {}", fname, errnanit); exit(1);
         }
-        if (i != 6) {
+        if (i != FPTBIAS_K) {
           FPTbias.tab[i][j] = PS[i*FPTbias.N+j] / (coverH0cube);
         }
         else {

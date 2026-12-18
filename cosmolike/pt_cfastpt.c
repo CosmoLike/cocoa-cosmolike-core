@@ -209,12 +209,17 @@ void get_FPT_bias(void)
   // ---------------------------------------------------------------
   const int NTERMS = 13;
   const int NOUT   = 5;
-  const int OUT_D2D2 = 1; // used for sigma4 below
  
   const int alpha_tab[13] = {0,0,1, 0, 0,0,0,1,1, 0, 0,0,0};
   const int beta_tab[13] = {0,0,-1, 0, 0,0,0,-1,-1, 0, 0,0,0};
   const int ell_tab[13] = {0,2,1, 0, 0,2,4,1,3, 2, 0,2,4};
-  const int out_idx[13] = {0,0,0, 1, 2,2,2,2,2, 3, 4,4,4};
+  const int out_idx[13] = {
+    FPTBIAS_D1D2, FPTBIAS_D1D2, FPTBIAS_D1D2,
+    FPTBIAS_D2D2,
+    FPTBIAS_D1S2, FPTBIAS_D1S2, FPTBIAS_D1S2, FPTBIAS_D1S2, FPTBIAS_D1S2,
+    FPTBIAS_D2S2,
+    FPTBIAS_S2S2, FPTBIAS_S2S2, FPTBIAS_S2S2
+  };
  
   const double coeff[13] = {
     2.*(17./21.), 2.*(4./21.), 2.,
@@ -289,8 +294,8 @@ void get_FPT_bias(void)
     // --- build k grid and linear P(k) ---
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < Nk; i++) {
-      tab_int[6][i] = exp(lnkmin + i * dlogk);
-      tab_int[7][i] = p_lin(tab_int[6][i], 1.0);
+      tab_int[FPTBIAS_K][i] = exp(lnkmin + i * dlogk);
+      tab_int[FPTBIAS_PLIN][i] = p_lin(tab_int[FPTBIAS_K][i], 1.0);
     }
  
     // single J_abl call with all 13 bias terms; the work array and the
@@ -329,8 +334,8 @@ void get_FPT_bias(void)
       isP13type_ar[i] = 0;
     }
  
-    J_abl(tab_int[6], tab_int[7], Nk, alpha_ar, beta_ar, ell_ar, isP13type_ar,
-          NTERMS, &config, Fy);
+    J_abl(tab_int[FPTBIAS_K], tab_int[FPTBIAS_PLIN], Nk,
+          alpha_ar, beta_ar, ell_ar, isP13type_ar, NTERMS, &config, Fy);
  
     // --- accumulate 13 Fy terms into 5 bias spectra ---
     // parallel over the outputs, like get_FPT_IA's group accumulation:
@@ -359,16 +364,18 @@ void get_FPT_bias(void)
     // finite-first-node estimate of the formal k -> 0 limit, with
     // power-spectrum units (c/H0)^3 - despite the variance-like name,
     // it is neither a density variance nor a velocity dispersion.
-    FPTbias.sigma4 = tab_int[OUT_D2D2][0] / 2.; // both grids share k[0] = k_min
+    FPTbias.sigma4 = tab_int[FPTBIAS_D2D2][0] / 2.; // at k_min
 
     if (tab_int != FPTbias.tab) {
       const double dl = lnspan / Nout;
       #pragma omp parallel for schedule(static)
       for (int i = 0; i < Nout; i++) {
-        FPTbias.tab[6][i] = exp(lnkmin + i * dl);
-        FPTbias.tab[7][i] = p_lin(FPTbias.tab[6][i], 1.0);
+        FPTbias.tab[FPTBIAS_K][i] = exp(lnkmin + i * dl);
+        FPTbias.tab[FPTBIAS_PLIN][i] = p_lin(FPTbias.tab[FPTBIAS_K][i], 1.0);
       }
-      const int rows[5] = {0, 1, 2, 3, 4};
+      const int rows[5] = {
+        FPTBIAS_D1D2, FPTBIAS_D2D2, FPTBIAS_D1S2, FPTBIAS_D2S2, FPTBIAS_S2S2
+      };
       fpt_regrid(tab_int, Nk, FPTbias.tab, Nout, rows, 5, regrid_coeff, lnspan);
     }
 
@@ -377,8 +384,8 @@ void get_FPT_bias(void)
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < Nout; i++)
     {
-      const double lnk = log(FPTbias.tab[6][i]);
-      FPTbias.tab[5][i] =
+      const double lnk = log(FPTbias.tab[FPTBIAS_K][i]);
+      FPTbias.tab[FPTBIAS_D1P3][i] =
         (lnk < tab_d1d3_lnkmin || lnk > tab_d1d3_lnkmax) ? 0.0 :
         interpol1d(tab_d1d3, tab_d1d3_Nk, tab_d1d3_lnkmin,
                    tab_d1d3_lnkmax, tab_d1d3_dlnk, lnk);
@@ -896,8 +903,8 @@ void get_FPT_IA(void)
     const long Nout = FPTIA.N;
     const long Nk = FPTIA.N_int;
     double** tab_int = FPTIA.tab_int; // aliases FPTIA.tab when Nk == Nout
-    double *k   = tab_int[10];
-    double *Pin = tab_int[11];
+    double *k   = tab_int[FPTIA_K];
+    double *Pin = tab_int[FPTIA_PLIN];
 
     double lim[3];
     lim[0] = log(FPTIA.krange[RANGE_MIN]);
@@ -919,16 +926,8 @@ void get_FPT_IA(void)
     // big array, and makes a single call. OpenMP then gets ~184 terms in
     // one parallel region for much better load balancing.
     //
-    // Output mapping (8 groups → 8 output arrays):
-    //   Group 0: IA_tt  E-mode   → FPTIA.tab[0]
-    //   Group 1: IA_tt  B-mode   → FPTIA.tab[1]
-    //   Group 2: IA_ta  deltaE1  → FPTIA.tab[2]
-    //   Group 3: IA_ta  0E0E     → FPTIA.tab[4]
-    //   Group 4: IA_ta  0B0B     → FPTIA.tab[5]
-    //   Group 5: IA_mix A        → FPTIA.tab[6]
-    //   Group 6: IA_mix D_EE     → FPTIA.tab[8]
-    //   Group 7: IA_mix D_BB     → FPTIA.tab[9]
-    //
+    // The eight group IDs label FFTLog sums. The output pointers below
+    // assign these sums to their physical rows in the IA table.
     // The two direct convolution terms (IA_ta deltaE2, IA_mix B) don't
     // use J_abJ1J2Jk and are computed separately below.
     // -------------------------------------------------------------------------
@@ -1300,28 +1299,18 @@ void get_FPT_IA(void)
     // Each group's result is a weighted sum over its terms:
     //   output[j] = sum_i  coeff_all[i] * Fy[i][j]
     //
-    // The mapping from group ID to FPTIA.tab index:
-    //   ID_TT_E    → FPTIA.tab[0]   (IA_tt E-mode)
-    //   ID_TT_B    → FPTIA.tab[1]   (IA_tt B-mode)
-    //   ID_TA_DE1  → FPTIA.tab[2]   (IA_ta deltaE1)
-    //   ID_TA_0E0E → FPTIA.tab[4]   (IA_ta 0E0E)
-    //   ID_TA_0B0B → FPTIA.tab[5]   (IA_ta 0B0B)
-    //   ID_MIX_A   → FPTIA.tab[6]   (IA_mix A)
-    //   ID_MIX_DEE → FPTIA.tab[8]   (IA_mix D_EE)
-    //   ID_MIX_DBB → FPTIA.tab[9]   (IA_mix D_BB)
-    //
-    // Note: FPTIA.tab[3] (deltaE2) and FPTIA.tab[7] (mix B) are computed
-    // separately below via direct convolution, not J_abJ1J2Jk.
+    // FPTIA_TA_DE2 and FPTIA_MIX_B are filled separately by direct
+    // convolution, so the group IDs and the table rows differ.
     // -----------------------------------------------------------------------
     double *outputs[NGROUPS];
-    outputs[ID_TT_E]    = tab_int[0];
-    outputs[ID_TT_B]    = tab_int[1];
-    outputs[ID_TA_DE1]  = tab_int[2];
-    outputs[ID_TA_0E0E] = tab_int[4];
-    outputs[ID_TA_0B0B] = tab_int[5];
-    outputs[ID_MIX_A]   = tab_int[6];
-    outputs[ID_MIX_DEE] = tab_int[8];
-    outputs[ID_MIX_DBB] = tab_int[9];
+    outputs[ID_TT_E]    = tab_int[FPTIA_TT_E];
+    outputs[ID_TT_B]    = tab_int[FPTIA_TT_B];
+    outputs[ID_TA_DE1]  = tab_int[FPTIA_TA_DE1];
+    outputs[ID_TA_0E0E] = tab_int[FPTIA_TA_0E0E];
+    outputs[ID_TA_0B0B] = tab_int[FPTIA_TA_0B0B];
+    outputs[ID_MIX_A]   = tab_int[FPTIA_MIX_A];
+    outputs[ID_MIX_DEE] = tab_int[FPTIA_MIX_DEE];
+    outputs[ID_MIX_DBB] = tab_int[FPTIA_MIX_DBB];
 
     #pragma omp parallel for schedule(static)
     for (int g = 0; g < NGROUPS; g++) {
@@ -1446,7 +1435,8 @@ void get_FPT_IA(void)
       // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin ⊛ f](k) * dL
       for (i = 0; i < Nk; i++) {
         double ki3 = k[i] * k[i] * k[i];
-        tab_int[3][i] = 2. * ki3 / (896.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
+        tab_int[FPTIA_TA_DE2][i] =
+          2. * ki3 / (896.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
       }
 
       free(g);
@@ -1553,7 +1543,8 @@ void get_FPT_IA(void)
       // The 4 is the prefactor of B_{0|E2} (see the block header above).
       for (i = 0; i < Nk; i++) {
         double ki3 = k[i] * k[i] * k[i];
-        tab_int[7][i] = 4. * ki3 / (2.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
+        tab_int[FPTIA_MIX_B][i] =
+          4. * ki3 / (2.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
       }
 
       free(g);
@@ -1566,10 +1557,14 @@ void get_FPT_IA(void)
       const double dl = (lim[1] - lim[0]) / Nout;
       #pragma omp parallel for schedule(static)
       for (int i = 0; i < Nout; i++) {
-        FPTIA.tab[10][i] = exp(lim[0] + i*dl);
-        FPTIA.tab[11][i] = p_lin(FPTIA.tab[10][i], 1.0);
+        FPTIA.tab[FPTIA_K][i] = exp(lim[0] + i*dl);
+        FPTIA.tab[FPTIA_PLIN][i] = p_lin(FPTIA.tab[FPTIA_K][i], 1.0);
       }
-      const int rows[10] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+      const int rows[10] = {
+        FPTIA_TT_E, FPTIA_TT_B, FPTIA_TA_DE1, FPTIA_TA_DE2,
+        FPTIA_TA_0E0E, FPTIA_TA_0B0B, FPTIA_MIX_A, FPTIA_MIX_B,
+        FPTIA_MIX_DEE, FPTIA_MIX_DBB
+      };
       fpt_regrid(tab_int, Nk, FPTIA.tab, Nout, rows, 10, regrid_coeff,
                  lim[1] - lim[0]);
     }

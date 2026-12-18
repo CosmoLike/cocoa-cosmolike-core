@@ -878,11 +878,14 @@ static void C_gk_tomo_limber_work(
             const double* lb = limbias;
             const int N = FPTbias.N;
             KB[0][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[0], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
             KB[1][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[2], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
             KB[2][zl][i][p] = in ?
-              interpol1d(FPTbias.tab[5], N, lb[0], lb[1], lb[2], lnk) : 0.0;
+              interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
+                         lb[0], lb[1], lb[2], lnk) : 0.0;
           }
         }
       }

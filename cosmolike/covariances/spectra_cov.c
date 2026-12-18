@@ -1828,19 +1828,19 @@ void oneloop_bias_spectra_cov(
       double s2s2 = 0.0;
       if (lnk >= lnk_min
           && lnk <= lnk_max) {
-        // Rows 0..4 of FPTbias.tab: P_d1d2, P_d2d2, P_d1s2, P_d2s2 and
+        // Quadratic-bias terms P_d1d2, P_d2d2, P_d1s2, P_d2s2 and
         // P_s2s2 at a = 1. The raw tables carry the k -> 0 constants;
         // the subtractions below remove them, the same expressions the
         // gg integrand of cosmo2D.c applies to the same rows.
-        d1d2 = interpol1d(FPTbias.tab[0], ntable, lnk_min, lnk_max,
+        d1d2 = interpol1d(FPTbias.tab[FPTBIAS_D1D2], ntable, lnk_min, lnk_max,
                           lnk_step, lnk);
-        d2d2 = interpol1d(FPTbias.tab[1], ntable, lnk_min, lnk_max,
+        d2d2 = interpol1d(FPTbias.tab[FPTBIAS_D2D2], ntable, lnk_min, lnk_max,
                           lnk_step, lnk) - 2.*sigma4;
-        d1s2 = interpol1d(FPTbias.tab[2], ntable, lnk_min, lnk_max,
+        d1s2 = interpol1d(FPTbias.tab[FPTBIAS_D1S2], ntable, lnk_min, lnk_max,
                           lnk_step, lnk);
-        d2s2 = interpol1d(FPTbias.tab[3], ntable, lnk_min, lnk_max,
+        d2s2 = interpol1d(FPTbias.tab[FPTBIAS_D2S2], ntable, lnk_min, lnk_max,
                           lnk_step, lnk) - 4./3.*sigma4;
-        s2s2 = interpol1d(FPTbias.tab[4], ntable, lnk_min, lnk_max,
+        s2s2 = interpol1d(FPTbias.tab[FPTBIAS_S2S2], ntable, lnk_min, lnk_max,
                           lnk_step, lnk) - 8./9.*sigma4;
       }
 
@@ -3985,16 +3985,11 @@ void tatt_spectra_cov(
       for (int node=0; node<nnode; node++) {
         const double* power = loop[index][node];
 
-        // FAST-PT rows follow the shared core convention:
-        //   0/1: quadratic tidal auto power, E/B;
-        //   2+3: density with density-weighted alignment;
-        //   4/5: density-weighted alignment auto power, E/B;
-        //   6+7: density with the quadratic tidal field;
-        //   8/9: weighted alignment with the quadratic tidal field, E/B.
-        // These rows contain D^4 but no source-bin amplitudes yet.
-        // ta_delta and mix_delta add the two E rows of each cross power.
-        const double ta_delta = power[2]+power[3];
-        const double mix_delta = power[6]+power[7];
+        // The interpolated table keeps the FPTIA row order. The rows
+        // already contain D^4. Add the two E terms for each cross power
+        // before applying the source-bin amplitudes.
+        const double ta_delta = power[FPTIA_TA_DE1] + power[FPTIA_TA_DE2];
+        const double mix_delta = power[FPTIA_MIX_A] + power[FPTIA_MIX_B];
 
         // The second field is always a source here. c12, c22 and b2 are its
         // C1, C2 and b_TA (b2 is not a galaxy bias); n2 is its density
@@ -4042,14 +4037,14 @@ void tatt_spectra_cov(
           // -[...] brackets of I multiply to a plus sign; -5 and 25 carry
           // the quadratic-field normalization.
           const double ii_e = c11*c12
-              *(b1*b2*power[4]+(b1+b2)*ta_delta)
+              *(b1*b2*power[FPTIA_TA_0E0E]+(b1+b2)*ta_delta)
               -5.0*(c11*c22+c12*c21)*mix_delta
-              -5.0*(c11*b1*c22+c12*b2*c21)*power[8]
-              +25.0*c21*c22*power[0];
+              -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DEE]
+              +25.0*c21*c22*power[FPTIA_TT_E];
           // B has no linear term: the linear tidal field has no B mode.
-          const double ii_b = c11*c12*b1*b2*power[5]
-              -5.0*(c11*b1*c22+c12*b2*c21)*power[9]
-              +25.0*c21*c22*power[1];
+          const double ii_b = c11*c12*b1*b2*power[FPTIA_TA_0B0B]
+              -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DBB]
+              +25.0*c21*c22*power[FPTIA_TT_B];
 
           // GI and IG each pair one source's lensing with the other's
           // alignment, with the minus sign of the positive-C1 convention;
