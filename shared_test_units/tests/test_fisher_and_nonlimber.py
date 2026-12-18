@@ -2700,5 +2700,39 @@ def test_notebook_information_accepts_named_probe_groups():
         )
 
 
+def test_noise_weights_keep_valid_correlated_forecasts():
+    """Solving inverse columns independently may leave tiny asymmetry."""
+    from cosmolike_notebook_utils import fisher
+
+    basis, _ = np.linalg.qr(np.random.default_rng(0).normal(size=(12, 12)))
+    matrix = (basis * np.logspace(-9, 0, 12)) @ basis.T
+    weights = fisher.get_fom_noise_weights(F=matrix, i=0, j=1)
+    np.testing.assert_allclose(weights["R2"][:2], 1., rtol=1.e-8)
+    assert np.all(np.isfinite(weights["R2"]))
+
+
+def test_prior_widths_and_bias_units():
+    """Prior keys select rows, and the bias solution transforms with their units."""
+    from cosmolike_notebook_utils import fisher
+
+    for prior in ({True: (0., 1.)}, {2: (0., 1.)}, {1: (0., 1.e-200)}, {0: (0., True)}):
+        with pytest.raises(ValueError):
+            fisher.add_gaussian_priors(F=np.eye(2), priors=prior)
+    matrix = np.eye(2)
+    result = fisher.add_gaussian_priors(F=matrix, priors={np.uint64(0): (0., 1.), 1: (0., 0.5)})
+    np.testing.assert_array_equal(result, np.diag([2., 5.]))
+    np.testing.assert_array_equal(matrix, np.eye(2))
+    scales = np.array([1.e-75, 1.e75])
+    normalized = np.array([[1., 0.3], [0.3, 1.]])
+    shift = fisher.fisher_bias(
+        normalized * scales[:, None] * scales[None, :], ["x", "y"],
+        (scales * [1., 2.], ["x", "y"]),
+    )
+    np.testing.assert_allclose(scales * [shift["x"], shift["y"]],
+                               np.linalg.solve(normalized, [1., 2.]))
+    with pytest.raises(ValueError, match="unique"):
+        fisher.combine((matrix, ["x", "x"]))
+
+
 if "__main__" == __name__:
     unittest.main()

@@ -221,7 +221,9 @@ def get_ddv(
     Returns:
       1D array: d(data vector)/d(parameter) at the fiducial.
     """
-    if not np.isscalar(h) or not np.isfinite(h) or 0.0 >= h:
+    if CV is None:
+        raise ValueError("get_ddv needs a fiducial parameter vector CV.")
+    if isinstance(h, (bool, np.bool_)) or not np.isscalar(h) or not np.isfinite(h) or 0.0 >= h:
         raise ValueError(
             f"get_ddv step h is {h!r}; expected a finite positive scalar: "
             "choose a positive derivative step",
@@ -295,6 +297,8 @@ def get_ddv_dkit(
     Returns:
       1D array: d(data vector)/d(parameter) at the fiducial.
     """
+    if CV is None:
+        raise ValueError("get_ddv_dkit needs a fiducial parameter vector CV.")
     # imported here, not at module top: derivkit is optional and only
     # this function and get_Fisher2 need it
     from derivkit import adaptive_fit
@@ -337,20 +341,32 @@ def add_gaussian_priors(
       a copy of the Fisher matrix with the priors added; the input
       matrix is not modified.
     """
-    Fp = F.copy()
-    # np.fromiter builds an array straight from an iterator:
-    # priors.keys() yields the parameter indices, and the generator
-    # (v[1] for v in priors.values()) yields each (mean, sigma)
-    # tuple's second entry, the sigma
-    idxs = np.fromiter(priors.keys(), dtype=int)
-    sigmas = np.fromiter((v[1] for v in priors.values()), dtype=float)
-    # np.add.at adds in place at the listed positions; the index pair
-    # (idxs, idxs) targets the diagonal entries (i, i) only
-    np.add.at(
-        Fp,
-        (idxs, idxs),
-        1.0 / (sigmas ** 2),
-    )
+    Fp = symmetric_matrix(F, name="Fisher matrix")
+    idxs = []
+    precisions = []
+    for index, prior in priors.items():
+        if (isinstance(index, bool) or not isinstance(index, (int, np.integer))
+                or not 0 <= index < len(Fp)):
+            raise ValueError(f"Prior index {index!r} must be an integer Fisher row.")
+        try:
+            prior_values = np.asarray(prior, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).") from None
+        if prior_values.shape != (2,) or not np.all(np.isfinite(prior_values)) or 0 >= prior_values[1]:
+            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).")
+        if any(isinstance(value, (bool, np.bool_)) for value in prior):
+            raise ValueError("Prior means and widths must be numbers, not flags.")
+        with np.errstate(over="ignore", under="ignore"):
+            precision = (1.0/prior_values[1])**2
+        if not np.isfinite(precision) or 0 == precision:
+            raise ValueError(f"Prior precision at index {index} is outside the float range.")
+        idxs.append(int(index))
+        precisions.append(precision)
+    # Add the prior curvature to the selected diagonal entries only.
+    with np.errstate(over="ignore"):
+        np.add.at(Fp, (idxs, idxs), precisions)
+    if not np.all(np.isfinite(np.diag(Fp))):
+        raise ValueError("Adding the priors overflowed the Fisher diagonal.")
     return Fp
 
 
@@ -503,6 +519,47 @@ def get_Fisher2(
     return F
 
 
+def _scaled_fisher_solve(
+    fisher,  # symmetric positive-definite information matrix
+    right,  # vector or matrix of right-hand sides
+):
+    """Solve a positive Fisher system in unit-diagonal coordinates.
+
+    Scaling both sides prevents parameter units from setting the numerical
+    precision of covariance and bias calculations.
+
+    Arguments:
+      fisher = square positive-definite information matrix.
+      right  = vector or matrix of right-hand sides with matching rows.
+    Returns:
+      solution with the same shape as right.
+    Raises:
+      ValueError when the matrix or right-hand side is invalid.
+    """
+    matrix = symmetric_matrix(fisher, name="Fisher matrix")
+    values = np.asarray(right, dtype=float)
+    if values.ndim not in (1, 2) or values.shape[0] != len(matrix) or not np.all(np.isfinite(values)):
+        raise ValueError("Fisher right-hand side must be finite and match matrix rows.")
+    diagonal = np.diag(matrix)
+    if np.any(0 >= diagonal):
+        raise ValueError("Fisher matrix is not positive definite.")
+    scales = np.sqrt(diagonal)
+    normalized = matrix / scales[:, None] / scales[None, :]
+    try:
+        np.linalg.cholesky(normalized)
+    except np.linalg.LinAlgError as error:
+        raise ValueError("Fisher matrix is not positive definite.") from error
+    scaled_right = values / scales if 1 == values.ndim else values / scales[:, None]
+    solution = np.linalg.solve(normalized, scaled_right)
+    return solution / scales if 1 == values.ndim else solution / scales[:, None]
+
+
+def _fisher_covariance(fisher):
+    """The inverse is symmetric, but solving its columns separately introduces roundoff."""
+    covariance = _scaled_fisher_solve(fisher, np.eye(len(fisher)))
+    return 0.5*(covariance + covariance.T)
+
+
 def get_FoM(
     i,  # index of the first forecast parameter
     j,  # index of the second forecast parameter
@@ -550,27 +607,14 @@ def get_FoM(
     # inverting; np.ix_([i, j], [i, j]) selects the 2x2 block with
     # rows and columns (i, j)
     symmetric = symmetric_matrix(F, name="Fisher matrix")
-    if (i == j or not 0 <= i < len(symmetric)
+    if (any(isinstance(k, bool) or not isinstance(k, (int, np.integer)) for k in (i, j))
+            or i == j or not 0 <= i < len(symmetric)
             or not 0 <= j < len(symmetric)):
         raise ValueError(
             f"get_FoM indices ({i}, {j}) need two distinct parameters in "
             f"0..{len(symmetric)-1}; correct the selected pair",
         )
-    diagonal = np.diag(symmetric)
-    if np.any(0.0 >= diagonal):
-        raise ValueError(
-            "get_FoM: the Fisher matrix is not positive definite, "
-            "so its inverse is no parameter covariance.",
-        )
-    scales = np.sqrt(diagonal)
-    normalized = symmetric / scales[:, None] / scales[None, :]
-    if not np.all(0.0 < np.linalg.eigvalsh(normalized)):
-        raise ValueError(
-            "get_FoM: the Fisher matrix is not positive definite, "
-            "so its inverse is no parameter covariance.",
-        )
-    inverse_normalized = np.linalg.solve(normalized, np.eye(len(normalized)))
-    C = inverse_normalized / scales[:, None] / scales[None, :]
+    C = _fisher_covariance(symmetric)
     # np.ix_ builds the row/column index mesh, so this keeps the 2x2 block
     # with rows i, j and columns i, j: the pair's marginal covariance
     C = C[np.ix_([i, j], [i, j])]
@@ -724,7 +768,7 @@ def get_stencil_noise(
             f"get_stencil_noise: CV = {fiducial} has a nonfinite entry; "
             "every fiducial value must be finite",
         )
-    if not isinstance(index, (int, np.integer)):
+    if isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer)):
         raise ValueError(
             f"get_stencil_noise: index = {index!r} is not an integer; pass "
             "the position of the parameter inside CV",
@@ -734,7 +778,7 @@ def get_stencil_noise(
             f"get_stencil_noise: index = {index} is outside CV, which has "
             f"{len(fiducial)} entries; pass 0 <= index < {len(fiducial)}",
         )
-    if not isinstance(h, (
+    if isinstance(h, (bool, np.bool_)) or not isinstance(h, (
         int,
         float,
         np.integer,
@@ -786,7 +830,6 @@ def get_stencil_noise(
                 "finite at every stencil point",
             )
         return vector
-
     # the four off-center points of get_ddv, in its order and with its
     # arithmetic (the same steps, the same weights, the same
     # accumulation), so the derivative below equals get_ddv's bit for
@@ -839,7 +882,6 @@ def get_stencil_noise(
     ))
     fourth_difference = fourth_difference + 6.0*center
     derivative = derivative / (h if absolute_step else h * p0)
-
     # Delta4 m^T C^-1 Delta4 m: the squared whitened length of the
     # fourth difference, a chi^2. It is >= 0 for any positive
     # semi-definite invcov, so a negative value means invcov is not one
@@ -949,7 +991,7 @@ def get_fom_noise_weights(
         )
     n_params = fisher.shape[0]
     for name, value in (("i", i), ("j", j)):
-        if not isinstance(value, (int, np.integer)):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
             raise ValueError(
                 f"get_fom_noise_weights: {name} = {value!r} is not an "
                 "integer; pass a parameter index",
@@ -978,20 +1020,7 @@ def get_fom_noise_weights(
                 f"get_fom_noise_weights: eps = {steps}; every step must be "
                 "finite and > 0 (the 'eps' of get_stencil_noise)",
             )
-    fisher = 0.5 * (fisher + fisher.T)
-    # the Cholesky factorization F = L L^T exists only for a positive
-    # definite F, so it doubles as the test; "from None" drops numpy's
-    # own traceback, which the message below replaces
-    try:
-        np.linalg.cholesky(fisher)
-    except np.linalg.LinAlgError:
-        raise ValueError(
-            "get_fom_noise_weights: F is not positive definite, so no "
-            "forecast covariance F^-1 exists; check its derivatives, priors "
-            "and parameter list",
-        ) from None
-
-    covariance = np.linalg.inv(fisher)
+    covariance = _fisher_covariance(fisher)
     # np.diag of a 2D array returns a read-only view of its diagonal;
     # the copy is an independent array
     sigma2 = np.diag(covariance).copy()
@@ -999,7 +1028,7 @@ def get_fom_noise_weights(
     # np.ix_(pair, pair) keeps rows i, j and columns i, j: the pair's
     # 2x2 marginal covariance block
     pair_covariance = covariance[np.ix_(pair, pair)]
-    pair_information = np.linalg.inv(pair_covariance)
+    pair_information = _fisher_covariance(pair_covariance)
     # cross[:, k] = (F^-1)_{w,k}, the pair's rows of column k of F^-1:
     # shape (2, n). The product with pair_information is (2, n) as well,
     # and the sum over axis 0 of the elementwise product gives, column
@@ -1196,7 +1225,6 @@ def plot_Fisher(
     """
     from getdist import plots
     from getdist.mcsamples import MCSamples, loadMCSamples
-
     if rng is None:
         rng = np.random.default_rng(0)
     if flat_priors is None:
@@ -1216,7 +1244,7 @@ def plot_Fisher(
             "one name and label per fiducial parameter and valid indices",
         )
     for position, bounds in flat_priors.items():
-        if (not isinstance(position, (int, np.integer))
+        if (isinstance(position, (bool, np.bool_)) or not isinstance(position, (int, np.integer))
                 or not 0 <= position < len(idx)
                 or len(bounds) != 2
                 or not np.all(np.isfinite(bounds))
@@ -1226,23 +1254,20 @@ def plot_Fisher(
                 "expected a selected index and finite increasing bounds: "
                 "correct flat_priors",
             )
-
     # cut the mean and the label lists down to the selected
     # parameters; the comprehensions keep the order of idx
     mu = np.asarray(mu, float)[idx]
     names  = [names[k]  for k in idx]
     labels = [labels[k] for k in idx]
-
     # accept one matrix or a list of them: a bare matrix is wrapped
     # into a one-element list so the loop below covers both cases
     F = F if isinstance(F, (list, tuple)) else [F]
-
     samples = []
     for Fi in F:
-        Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix", positive=True)
+        Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix")
         if Fi.shape[0] != full_size:
             raise ValueError("plot_Fisher Fisher dimension must match full mu")
-        C = np.linalg.inv(Fi)
+        C = _fisher_covariance(Fi)
         # np.ix_ selects the (idx x idx) block: marginalizing a
         # Gaussian over the dropped parameters is taking the
         # covariance sub-block
@@ -1276,7 +1301,6 @@ def plot_Fisher(
             labels=labels,
         )
         samples.append(x)
-
     # getdist analysis settings: smooth_scale_1D/2D = 0.1 smooth with
     # a Gaussian kernel 0.1 standard deviations wide (getdist's default
     # -1 picks the width automatically); ignore_rows 0 keeps every draw
@@ -1294,14 +1318,13 @@ def plot_Fisher(
         'fine_bins_1D': 512,
         'bins_1D': 256,
     }
-
     if F2 is not None:
         F2 = F2 if isinstance(F2, (list, tuple)) else [F2]
         for Fi in F2:
-            Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix", positive=True)
+            Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix")
             if Fi.shape[0] != full_size:
                 raise ValueError("plot_Fisher Fisher dimension must match full mu")
-            C = np.linalg.inv(Fi)
+            C = _fisher_covariance(Fi)
             # keep the rows and columns of idx (np.ix_ builds the index
             # mesh): the marginal covariance of the drawn parameters
             C = C[np.ix_(idx, idx)]
@@ -1328,7 +1351,6 @@ def plot_Fisher(
                 labels=labels,
             )
             samples.append(x)
-
     # ignore_rows 0.0 removes no burn-in: the chain at root is used as
     # stored
     if root:
@@ -1344,7 +1366,6 @@ def plot_Fisher(
     g.settings.alpha_filled_add = 0.85
     g.settings.lab_fontsize=15.5
     g.legend_labels=False
-
     # itertools.cycle repeats each style list forever: every drawn
     # set pulls the next color/dash/width, wrapping at the end
     cc  = itertools.cycle(
@@ -1429,6 +1450,75 @@ def _gaussian_contour(
     return center[0] + contour[0], center[1] + contour[1]
 
 
+def _forecast_styles():
+    """Use the same curve colors and widths for both prior comparisons."""
+    # Okabe-Ito (colorblind safe, never red with green), each forecast
+    # also told apart by its line width
+    colors = [
+        "#0072B2",
+        "#E69F00",
+        "#CC79A7",
+        "#56B4E9",
+        "#D55E00",
+    ]
+    widths = [
+        2.4,
+        1.8,
+        1.3,
+        0.9,
+        0.7,
+    ]
+    return colors, widths
+
+
+def _check_bounds(
+    name,  # parameter to display
+    bounds,  # axis limits or prior endpoints
+):
+    """Check one prior box or displayed parameter interval."""
+    values = np.asarray(bounds, dtype=float)
+    if values.shape != (2,) or not np.all(np.isfinite(values)) or values[0] >= values[1]:
+        raise ValueError(f"{name!r} needs two finite increasing bounds.")
+
+
+def _forecast_panels(
+    F,  # one or more Fisher matrices
+    names,  # parameter order in each matrix
+    fiducial,  # centers keyed by parameter
+    shown,  # display order
+    ranges,  # limits of each axis
+    chain_names,  # optional label per forecast
+):
+    """Match each forecast by parameter name before opening the figure."""
+    matrices = list(F) if isinstance(F, (list, tuple)) else [F]
+    if not matrices or 0 == len(shown) or len(shown) != len(set(shown)):
+        raise ValueError("Supply Fisher matrices and distinct parameters to display.")
+    if 0 < len(names) and isinstance(names[0], (list, tuple)):
+        name_lists = [list(n) for n in names]
+    else:
+        name_lists = [list(names) for _ in matrices]
+    if len(name_lists) != len(matrices):
+        raise ValueError("Pass one parameter list for all matrices or one per matrix.")
+    if chain_names is None:
+        chain_names = [f"Fisher {k + 1}" for k in range(len(matrices))]
+    if len(chain_names) != len(matrices):
+        raise ValueError("chain_names must have one label per Fisher matrix.")
+    for name in shown:
+        if name not in fiducial or name not in ranges or not np.isfinite(fiducial[name]):
+            raise ValueError(f"{name!r} needs a finite fiducial value and axis range.")
+        _check_bounds(name, ranges[name])
+
+    # Select rows only after inversion so omitted parameters are marginalized.
+    covariances = []
+    for matrix, parameters in zip(matrices, name_lists):
+        if len(parameters) != len(matrix) or len(set(parameters)) != len(parameters):
+            raise ValueError("Supply one distinct name per Fisher row.")
+        rows = [parameters.index(name) for name in shown]
+        covariance = _fisher_covariance(matrix)
+        covariances.append(covariance[np.ix_(rows, rows)])
+    return covariances, np.array([fiducial[name] for name in shown]), chain_names
+
+
 def plot_Fisher_amplitude_cut(
     F,  # one Fisher matrix or a list of them (one contour set each)
     names,  # the parameter names of the rows of F: one list for every matrix
@@ -1509,54 +1599,21 @@ def plot_Fisher_amplitude_cut(
     from matplotlib.colors import ListedColormap
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
-
-    # one matrix or a list of them; names follow the same shape
-    matrices = list(F) if isinstance(F, (list, tuple)) else [F]
-    if 0 < len(names) and isinstance(names[0], (list, tuple)):
-        name_lists = [list(n) for n in names]
-    else:
-        name_lists = []
-        for _ in matrices:
-            name_lists.append(list(names))
-    if len(name_lists) != len(matrices):
-        raise ValueError(
-            f"{len(matrices)} Fisher matrices but {len(name_lists)} name "
-            "lists: pass one list for all matrices or one per matrix",
-        )
     shown = [amplitude] + list(biases)
-    for name in shown:
-        if name not in fiducial or name not in boxes:
-            raise ValueError(
-                f"{name!r} needs a fiducial value and a box: add it to "
-                "fiducial and to boxes",
-            )
-        for k in range(len(name_lists)):
-            if name not in name_lists[k]:
-                raise ValueError(
-                    f"{name!r} is not a parameter of Fisher matrix {k} "
-                    f"(names {name_lists[k]})",
-                )
-    if not 0 < cut:
+    if not np.isfinite(cut) or not 0 < cut:
         raise ValueError(f"cut = {cut}: the amplitude cut must be positive")
     if labels is None:
         labels = {}
-    if chain_names is None:
-        chain_names = []
-        for k in range(len(matrices)):
-            chain_names.append(f"Fisher {k + 1}")
-
-    # the marginalized covariance of the shown parameters, per matrix
-    covariances = []
-    for k in range(len(matrices)):
-        matrix = np.asarray(matrices[k], dtype=float)
-        covariance = np.linalg.inv(0.5*(matrix + matrix.T))
-        rows = []
-        for name in shown:
-            rows.append(name_lists[k].index(name))
-        # np.ix_(rows, rows) keeps those rows and columns: the covariance
-        # restricted to the plotted parameters
-        covariances.append(covariance[np.ix_(rows, rows)])
-    center = np.array([fiducial[name] for name in shown])
+    covariances, center, chain_names = _forecast_panels(
+        F=F,
+        names=names,
+        fiducial=fiducial,
+        shown=shown,
+        ranges=boxes,
+        chain_names=chain_names,
+    )
+    if np.any(0 == center):
+        raise ValueError("Shown fiducial amplitudes and biases must be nonzero.")
 
     def ratio(
         amplitude_value,  # sampled primordial amplitude
@@ -1572,23 +1629,7 @@ def plot_Fisher_amplitude_cut(
         if name in labels:
             return f"${labels[name]}$"
         return name
-
-    # Okabe-Ito (colorblind safe, never red with green), each forecast
-    # also told apart by its line width
-    colors = [
-        "#0072B2",
-        "#E69F00",
-        "#CC79A7",
-        "#56B4E9",
-        "#D55E00",
-    ]
-    widths = [
-        2.4,
-        1.8,
-        1.3,
-        0.9,
-        0.7,
-    ]
+    colors, widths = _forecast_styles()
     gray = ListedColormap(["white", "0.80"])
     n = len(shown)
     if figsize is None:
@@ -1792,7 +1833,7 @@ def plot_Fisher_amplitude_cut(
         frameon=False,
         fontsize=11,
     )
-    if 1 == show:
+    if isinstance(show, (int, np.integer)) and not isinstance(show, bool) and 1 == show:
         plt.show()
         return None
     return fig, axes
@@ -1869,37 +1910,23 @@ def plot_Fisher_prior_walls(
     from matplotlib.colors import ListedColormap
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
-
-    matrices = list(F) if isinstance(F, (list, tuple)) else [F]
-    if 0 < len(names) and isinstance(names[0], (list, tuple)):
-        name_lists = [list(n) for n in names]
-    else:
-        name_lists = []
-        for _ in matrices:
-            name_lists.append(list(names))
-    if len(name_lists) != len(matrices):
-        raise ValueError(
-            f"{len(matrices)} Fisher matrices but {len(name_lists)} name "
-            "lists: pass one list for all matrices or one per matrix",
-        )
     if boxes is None:
         boxes = {}
     if walls is None:
         walls = []
     if labels is None:
         labels = {}
+    covariances, center, chain_names = _forecast_panels(
+        F=F,
+        names=names,
+        fiducial=fiducial,
+        shown=params,
+        ranges=ranges,
+        chain_names=chain_names,
+    )
     for name in params:
-        if name not in fiducial or name not in ranges:
-            raise ValueError(
-                f"{name!r} needs a fiducial value and an axis range: add "
-                "it to fiducial and to ranges",
-            )
-        for k in range(len(name_lists)):
-            if name not in name_lists[k]:
-                raise ValueError(
-                    f"{name!r} is not a parameter of Fisher matrix {k} "
-                    f"(names {name_lists[k]})",
-                )
+        if name in boxes:
+            _check_bounds(name, boxes[name])
     for (
         coefficients,
         _,
@@ -1911,22 +1938,6 @@ def plot_Fisher_prior_walls(
                     f"the wall on {sorted(coefficients)} names {name!r}, "
                     f"which is not shown (params {params})",
                 )
-    if chain_names is None:
-        chain_names = []
-        for k in range(len(matrices)):
-            chain_names.append(f"Fisher {k + 1}")
-
-    covariances = []
-    for k in range(len(matrices)):
-        matrix = np.asarray(matrices[k], dtype=float)
-        covariance = np.linalg.inv(0.5*(matrix + matrix.T))
-        rows = []
-        for name in params:
-            rows.append(name_lists[k].index(name))
-        # np.ix_(rows, rows) keeps those rows and columns: the covariance
-        # restricted to the plotted parameters
-        covariances.append(covariance[np.ix_(rows, rows)])
-    center = np.array([fiducial[name] for name in params])
 
     def outside_box(
         name,  # name of the bounded parameter
@@ -1943,23 +1954,7 @@ def plot_Fisher_prior_walls(
         if name in labels:
             return f"${labels[name]}$"
         return name
-
-    # Okabe-Ito (colorblind safe, never red with green), each forecast
-    # also told apart by its line width
-    colors = [
-        "#0072B2",
-        "#E69F00",
-        "#CC79A7",
-        "#56B4E9",
-        "#D55E00",
-    ]
-    widths = [
-        2.4,
-        1.8,
-        1.3,
-        0.9,
-        0.7,
-    ]
+    colors, widths = _forecast_styles()
     gray = ListedColormap(["white", "0.80"])
     n = len(params)
     if figsize is None:
@@ -2139,7 +2134,7 @@ def plot_Fisher_prior_walls(
         frameon=False,
         fontsize=11,
     )
-    if 1 == show:
+    if isinstance(show, (int, np.integer)) and not isinstance(show, bool) and 1 == show:
         plt.show()
         return None
     return fig, axes
@@ -2947,7 +2942,6 @@ def compare_information(
       matrices, and for simulations given with a precision.
     """
     from scipy.linalg import solve_triangular
-
     jacobian = np.asarray(derivatives, dtype=np.float64)
     kinds = np.asarray(kind)
     first_labels = tuple(two_point_labels)
@@ -3016,6 +3010,7 @@ def compare_information(
         lower=True,
     )
     conditional_covariance = block33 - whitened23.T @ whitened23
+    conditional_covariance = 0.5*(conditional_covariance + conditional_covariance.T)
     conditional_derivatives = jacobian[third] - whitened23.T @ whitened_d2
     conditional = fisher_matrix(
         derivatives=conditional_derivatives,
@@ -3031,6 +3026,7 @@ def compare_information(
         hartlap_two_point = hartlap_factor(simulations=simulations, size=second.size)
         two_point = hartlap_two_point * two_point
         conditional = joint - two_point
+        conditional = 0.5 * (conditional + conditional.T)
     # A prior belongs to parameters, not to either data block. Form it once
     # and add that same matrix once to each posterior being compared.
     prior = fisher_matrix(
@@ -3121,7 +3117,6 @@ def five_point(
             f"vectors (offsets {FIVE_POINT_OFFSETS}); got "
             f"{len(vectors)}",
         )
-
     # "not step > 0" also rejects a NaN step, which fails every comparison.
     if not 0.0 < step:
         raise ValueError(f"five_point: the step must be positive; got {step}")
@@ -3175,21 +3170,23 @@ def fisher_bias(
     Returns:
       {name: delta_p} over names, in the units of each parameter.
     """
+    if len(names) != len(set(names)):
+        raise ValueError("Fisher parameter names must be unique.")
     # The row of each name in F.
     index = {}
     for k in range(len(names)):
         index[names[k]] = k
-
     # Add each block's numerator into the rows of its parameters.
     B = np.zeros(len(names))
     for b, block_names in shifts:
+        if len(block_names) != len(set(block_names)):
+            raise ValueError("Bias block parameter names must be unique.")
         rows = []
         for name in block_names:
             rows.append(index[name])
         B[rows] += b
-
     # Solve with the symmetric part of F, which removes round-off asymmetry.
-    shift = np.linalg.solve(0.5*(F + F.T), B)
+    shift = _scaled_fisher_solve(F, B)
 
     out = {}
     for k in range(len(names)):
@@ -3221,6 +3218,8 @@ def combine(*blocks):
     """
     names = []
     for F, block_names in blocks:
+        if len(block_names) != len(set(block_names)):
+            raise ValueError("Fisher block parameter names must be unique.")
         for name in block_names:
             if name not in names:
                 names.append(name)
@@ -3234,7 +3233,6 @@ def combine(*blocks):
         where = []
         for name in block_names:
             where.append(index[name])
-
         # np.ix_(where, where) selects the sub-matrix of those rows and
         # columns, so the block adds into its own parameters' entries.
         total[np.ix_(where, where)] += F
@@ -3263,7 +3261,7 @@ def marginalized_sigma(
       {name: sigma} over keep, in the units of each parameter.
     """
     # The inverse of the symmetric part of F, which removes round-off asymmetry.
-    cov = np.linalg.inv(0.5*(F + F.T))
+    cov = _fisher_covariance(F)
 
     out = {}
     for name in keep:
@@ -3323,13 +3321,11 @@ def stable_inverse(
         raise ValueError("stable_inverse: every parameter has zero information.")
     s = np.ones_like(diagonal)
     s[0.0 < diagonal] = 1.0/np.sqrt(diagonal[0.0 < diagonal])
-
     # eigenvalues w (ascending) and eigenvectors V (columns) of the scaled
     # matrix A = S F S, S = diag(s): s[:, None] is s as a column and
     # s[None, :] as a row, so F*s[:, None]*s[None, :] has entries
     # s_i F_ij s_j
     w, V = np.linalg.eigh(F*s[:, None]*s[None, :])
-
     # a Fisher matrix has no negative eigenvalue; one beyond round-off (more
     # negative than -rtol times the largest) means F is not a Fisher
     # matrix, and dropping it as a null direction would hide that
@@ -3339,7 +3335,6 @@ def stable_inverse(
             f"eigenvalue ({w.min():.3e} in the unit-diagonal "
             "scaling), so it is not positive semidefinite.",
         )
-
     # keep the directions above the cut, invert on them, undo the scaling.
     # With V_k, w_k the kept eigenvectors and eigenvalues, the pseudo-inverse
     # of A is V_k diag(1/w_k) V_k^T; since F = S^-1 A S^-1, the matching
