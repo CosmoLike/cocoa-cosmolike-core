@@ -159,8 +159,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   // Repack both matrices for C. Armadillo stores them column-major
   // (row index fastest); the C model reads row-major tables (last
   // index fastest), so each loop writes one row at a time.
-  std::vector<double> nonlinear(p_nonlinear.n_elem);
-  std::vector<double> source(sources.n_elem);
+  arma::Col<double> nonlinear(p_nonlinear.n_elem);
+  arma::Col<double> source(sources.n_elem);
 
   // nonlinear[row*nk + column] lays P(z,k) out with k running fastest
   for (arma::uword row=0; row<p_nonlinear.n_rows; row++) {
@@ -188,11 +188,11 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   input.k = k.memptr();
   input.p_linear0 = p_linear0.memptr();
   input.z = z.memptr();
-  input.p_nonlinear = nonlinear.data();
+  input.p_nonlinear = nonlinear.memptr();
   input.chi = chi.memptr();
   input.dz_dchi = dz_dchi.memptr();
   input.growth = growth.memptr();
-  input.sources = source.data();
+  input.sources = source.memptr();
   if (source_z.n_elem) {
     input.nsource = static_cast<int>(source_z.n_elem);
     input.source_z = source_z.memptr();
@@ -423,8 +423,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
     // physics_ia_same_shape_3pcf takes every triangle in one C call,
     // so the adapter packs the sides into C layout first and unpacks
     // the results after the call returns.
-    std::vector<double> triangles(sides.n_elem);
-    std::vector<double> values(sides.n_rows*19); // [point,19], row-major
+    arma::Col<double> triangles(sides.n_elem);
+    arma::Col<double> values(sides.n_rows*19); // [point,19], row-major
 
     // pack: Armadillo [point,3] column-major (point index fastest) to
     // C row-major, where the leg index runs fastest
@@ -435,8 +435,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
     }
 
     physics_ia_same_shape_3pcf(owner.get(), &parameters,
-      static_cast<int>(sides.n_rows), triangles.data(), redshifts.memptr(),
-      remove_alignment ? 1 : 0, values.data());
+      static_cast<int>(sides.n_rows), triangles.memptr(), redshifts.memptr(),
+      remove_alignment ? 1 : 0, values.memptr());
 
     // unpack: C row-major [point,19] back into the Armadillo matrix
     for (arma::uword point=0; point<sides.n_rows; point++) {
@@ -573,8 +573,8 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
 
   // Overflow guards before allocating [lmax+1,nell,nell]: first
   // nell*nell, then the full element count with lmax+1. The byte bound
-  // uses SIZE_MAX/sizeof(double) because std::vector measures its
-  // allocation with the unsigned size_t; the production twin in
+  // uses SIZE_MAX/sizeof(double) to keep the byte count representable;
+  // the production twin in
   // physics_interface.cpp bounds the same count by NumPy's signed
   // ssize_t instead.
   if (!(nell <= SIZE_MAX/nell
@@ -586,10 +586,10 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
     std::exit(1);
   }
 
-  std::vector<double> buffer(static_cast<size_t>(lmax + 1)*nell*nell);
+  arma::Col<double> buffer(static_cast<size_t>(lmax + 1)*nell*nell);
 
   physics_multipoles_3pcf(owner.get(), &parameters, bins.memptr(),
-    static_cast<int>(nell), ell.memptr(), lmax, nmu, component, buffer.data());
+    static_cast<int>(nell), ell.memptr(), lmax, nmu, component, buffer.memptr());
 
   // The C buffer is row-major [L,ell1,ell2] with ell2 running fastest;
   // the Armadillo cube is column-major inside each slice. The loop
@@ -653,7 +653,7 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
 
   // pack the radii: Armadillo [nfilter,3] column-major to the C
   // row-major layout, where the leg index runs fastest
-  std::vector<double> radii(filters.n_elem);
+  arma::Col<double> radii(filters.n_elem);
   for (arma::uword filter=0; filter<filters.n_rows; filter++) {
     for (arma::uword leg=0; 3 > leg; leg++) {
       radii[filter*3 + leg] = filters(filter, leg);
@@ -664,7 +664,7 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
   physics_aperture_full_3pcf(owner.get(), &parameters, bins.memptr(),
     static_cast<int>(ell.n_elem), ell.memptr(), dell.memptr(),
     static_cast<int>(phi.n_elem), phi.memptr(), dphi.memptr(),
-    static_cast<int>(filters.n_rows), radii.data(), result.memptr());
+    static_cast<int>(filters.n_rows), radii.memptr(), result.memptr());
 
   if (!(result.is_finite())) {
     spdlog::critical("3pcf physics wrapper: nonfinite full-aperture mean");
@@ -749,10 +749,10 @@ arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
     std::exit(1);
   }
 
-  std::vector<double> packed(norder*count*count);
+  arma::Col<double> packed(norder*count*count);
 
   physics_grid_multipoles_3pcf(owner.get(), static_cast<int>(count),
-    ell.memptr(), component, packed.data());
+    ell.memptr(), component, packed.memptr());
 
   // The C buffer is row-major [L,ell1,ell2] with ell2 running fastest;
   // the loop places each value into the column-major Armadillo cube.
@@ -808,7 +808,7 @@ physics_grids_cpp_3pcf(
 
   // pack the triplets: Armadillo [ntriplet,3] column-major to the C
   // row-major layout, where the leg index runs fastest
-  std::vector<int> ordered(bins.n_elem);
+  arma::Col<int> ordered(bins.n_elem);
   for (arma::uword row=0; row<bins.n_rows; row++) {
     for (arma::uword leg=0; 3 > leg; leg++) {
       ordered[row*3 + leg] = bins(row, leg);
@@ -817,7 +817,7 @@ physics_grids_cpp_3pcf(
 
   std::vector<physics_grid_3pcf*> prepared(bins.n_rows);
   physics_grid_create_many_3pcf(owner.get(), &parameters,
-    static_cast<int>(bins.n_rows), ordered.data(), &settings,
+    static_cast<int>(bins.n_rows), ordered.memptr(), &settings,
     prepared.data());
 
   std::vector<std::shared_ptr<physics_grid_owner_3pcf>> result;
@@ -869,7 +869,7 @@ arma::Col<double> physics_grid_aperture_cpp_3pcf(
 
   // pack the radii: Armadillo [nfilter,3] column-major to the C
   // row-major layout, where the leg index runs fastest
-  std::vector<double> radii(filters.n_elem);
+  arma::Col<double> radii(filters.n_elem);
   for (arma::uword filter=0; filter<filters.n_rows; filter++) {
     for (arma::uword leg=0; 3 > leg; leg++) {
       radii[filter*3 + leg] = filters(filter, leg);
@@ -879,7 +879,7 @@ arma::Col<double> physics_grid_aperture_cpp_3pcf(
   arma::Col<double> result(filters.n_rows);
   physics_grid_aperture_full_3pcf(owner.get(), static_cast<int>(ell.n_elem),
     ell.memptr(), dell.memptr(), static_cast<int>(phi.n_elem), phi.memptr(),
-    dphi.memptr(), static_cast<int>(filters.n_rows), radii.data(),
+    dphi.memptr(), static_cast<int>(filters.n_rows), radii.memptr(),
     result.memptr());
 
   if (!(result.is_finite())) {

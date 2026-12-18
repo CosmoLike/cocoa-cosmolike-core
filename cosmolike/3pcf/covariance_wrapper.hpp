@@ -46,11 +46,20 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   const covariance_request_cpp_3pcf& input  // owned covariance inputs
 );
 
-// Halo arrays keep C axis order: each returned column is flattened as
-// [redshift,mass], or [redshift,mass,k] for the fifth (profile) result.
-// The five columns are, in order: sigma2, dndm, bias, concentration
-// and the NFW profile u.
-std::vector<arma::Col<double>> covariance_halos_cpp_3pcf(
+// Halo arrays keep C axis order: [redshift,mass], or
+// [redshift,mass,k] for the NFW profile.
+struct covariance_halo_tables_cpp_3pcf {
+  explicit covariance_halo_tables_cpp_3pcf(size_t count, size_t nk_profile)
+    : sigma2(count), dndm(count), bias(count), concentration(count),
+      profile(count*nk_profile) {}
+  arma::Col<double> sigma2;
+  arma::Col<double> dndm;
+  arma::Col<double> bias;
+  arma::Col<double> concentration;
+  arma::Col<double> profile;
+};
+
+covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
   const physics_model_3pcf* model,          // read-only cosmology
   const covariance_request_cpp_3pcf& input, // owned halo quadratures
   const arma::Col<double>& z,               // redshift grid

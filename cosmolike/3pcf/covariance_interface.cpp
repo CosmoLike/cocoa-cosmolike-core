@@ -891,20 +891,25 @@ static py::tuple halos_binding(
       arguments.nsource);
     const arma::Col<double> redshift(z.data(), z.size());
     const arma::Col<double> wave(k.data(), k.size());
-    std::vector<arma::Col<double>> computed;
-
     // The wrapper allocates under the GIL, then releases it only for C.
-    computed = covariance_halos_cpp_3pcf(model, request, redshift, wave);
+    covariance_halo_tables_cpp_3pcf computed =
+      covariance_halos_cpp_3pcf(model, request, redshift, wave);
 
     // The wrapper returns each table as one flat Armadillo column
     // already in C row-major order (covariance_wrapper.hpp), so a
     // plain byte copy lands every element in its [z,M] or [z,M,k]
     // slot. No two-dimensional Armadillo matrix enters, so no
     // column-major transpose can occur.
-    for (int index=0; 5 > index; index++) {
-      std::memcpy(result[index].mutable_data(), computed[index].memptr(),
-        static_cast<size_t>(result[index].size())*sizeof(double));
-    }
+    std::memcpy(result[0].mutable_data(), computed.sigma2.memptr(),
+      static_cast<size_t>(result[0].size())*sizeof(double));
+    std::memcpy(result[1].mutable_data(), computed.dndm.memptr(),
+      static_cast<size_t>(result[1].size())*sizeof(double));
+    std::memcpy(result[2].mutable_data(), computed.bias.memptr(),
+      static_cast<size_t>(result[2].size())*sizeof(double));
+    std::memcpy(result[3].mutable_data(), computed.concentration.memptr(),
+      static_cast<size_t>(result[3].size())*sizeof(double));
+    std::memcpy(result[4].mutable_data(), computed.profile.memptr(),
+      static_cast<size_t>(result[4].size())*sizeof(double));
   } else {
     covariance_nfw_warmup_3pcf();
     const int nz = static_cast<int>(z.size());

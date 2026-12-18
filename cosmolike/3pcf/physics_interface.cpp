@@ -60,7 +60,7 @@ namespace cosmolike_interface {
 
 using physics_array = py::array_t<double, py::array::c_style>;
 using physics_int_array = py::array_t<int, py::array::c_style>;
-using physics_notebook_array = py::array_t<double, py::array::forcecast>;
+using physics_notebook_array = py::array_t<double, 0>;
 using physics_notebook_int = py::array;
 
 
@@ -170,10 +170,10 @@ static void finite_physics(
 // Returns:
 //   owned arma::Col of length shape(0)
 // ---------------------------------------------------------------------------
-template <typename Number>
+template <typename Number, int Flags>
 static arma::Col<Number> copy_column_physics(
   // NumPy column copied into an independently owned Armadillo vector
-  const py::array_t<Number, py::array::forcecast>& values
+  const py::array_t<Number, Flags>& values
 )
 {
   shape_physics(values, 1);
@@ -203,10 +203,10 @@ static arma::Col<Number> copy_column_physics(
 // Copy a two-dimensional NumPy array into a fresh Armadillo matrix,
 // with the same stride walk and finiteness rule as copy_column_physics.
 // ---------------------------------------------------------------------------
-template <typename Number>
+template <typename Number, int Flags>
 static arma::Mat<Number> copy_matrix_physics(
   // NumPy matrix copied into independently owned Armadillo storage
-  const py::array_t<Number, py::array::forcecast>& values
+  const py::array_t<Number, Flags>& values
 )
 {
   shape_physics(values, 2);

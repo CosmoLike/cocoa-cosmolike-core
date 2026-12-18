@@ -189,7 +189,7 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
 //   halo abundance), bias and concentration, each flattened [z,M],
 //   and then the normalized NFW profile u, flattened [z,M,k].
 // ---------------------------------------------------------------------------
-std::vector<arma::Col<double>> covariance_halos_cpp_3pcf(
+covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
   const physics_model_3pcf* model, // read-only cosmology
   const covariance_request_cpp_3pcf& input, // owned halo quadratures
   const arma::Col<double>& z, // redshifts
@@ -199,22 +199,18 @@ std::vector<arma::Col<double>> covariance_halos_cpp_3pcf(
   const auto& request = input.get();
   const size_t count = z.n_elem*request.nmass;
 
-  std::vector<arma::Col<double>> result;
-  for (int index=0; 4 > index; index++) {
-    result.emplace_back(count);
-  }
-  result.emplace_back(count*k_profile.n_elem);
+  covariance_halo_tables_cpp_3pcf result(count, k_profile.n_elem);
 
   covariance_nfw_warmup_3pcf();
   const int nz = (int)z.n_elem;
   const int nk = (int)k_profile.n_elem;
   const double* z_data = z.memptr();
   const double* k_data = k_profile.memptr();
-  double* sigma2_data = result[0].memptr();
-  double* dndm_data = result[1].memptr();
-  double* bias_data = result[2].memptr();
-  double* concentration_data = result[3].memptr();
-  double* profile_data = result[4].memptr();
+  double* sigma2_data = result.sigma2.memptr();
+  double* dndm_data = result.dndm.memptr();
+  double* bias_data = result.bias.memptr();
+  double* concentration_data = result.concentration.memptr();
+  double* profile_data = result.profile.memptr();
   {
     pybind11::gil_scoped_release release;
     covariance_halos_3pcf(model, &request, nz, z_data, nk, k_data,
