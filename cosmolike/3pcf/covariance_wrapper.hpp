@@ -8,9 +8,29 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "covariance_physics_3pcf.h"
+#include "covariance_3pcf.h"
 
 namespace cosmolike_interface {
+
+arma::Cube<double> filtered_pair_cpp_3pcf(
+    const arma::Col<double>& ell, // [nell], angular multipoles
+    const arma::Col<double>& ell_weights, // [nell], integration d ell
+    const arma::Col<double>& radius, // [nr], separation in radians
+    const arma::Mat<double>& filters, // [field,nell], Fourier filters
+    const arma::Cube<double>& power // [field,field,nell], angular power
+  );
+
+arma::Mat<double> connected_gram_cpp_3pcf(
+    const arma::Mat<double>& responses, // [row,node], halo responses
+    const arma::Col<double>& weights // [node], nonnegative measure
+  );
+
+arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
+    const arma::Mat<int>& triplets, // [row,3], field labels
+    const arma::Cube<double>& pair, // [field,field,r], pair correlations
+    const arma::Mat<double>& pair_zero, // [field,field], at zero distance
+    const arma::Col<double>& radial_weights // [nr], window-weighted area
+  );
 
 // Notebook calculations own all numerical input buffers. Each Armadillo
 // column below stores a flattened C-order array, so no implicit matrix

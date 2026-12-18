@@ -1,12 +1,121 @@
 #ifndef COSMOLIKE_THREEPCF_WRAPPER_HPP
 #define COSMOLIKE_THREEPCF_WRAPPER_HPP
 
+#include <climits>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
 #include <carma.h>
 #include <armadillo>
 
 namespace cosmolike_interface {
 
-// Notebook adapters for the aperture and covariance kernels. Each
+// Convert an Armadillo axis length to the C int the kernels take,
+// aborting when the length is zero or exceeds the int range.
+inline int count_3pcf(
+    const arma::uword count, // axis length passed to a C int argument
+    const char* name // axis description for the error message
+  )
+{
+  if (1 > count
+      || INT_MAX < count) {
+    spdlog::critical("3pcf notebook: invalid {} count", name);
+    std::exit(1);
+  }
+
+  return static_cast<int>(count);
+}
+
+
+// Pack an Armadillo matrix into the row-major order C reads: C stores a
+// matrix row together, so a [2,3] matrix maps entry (1,2) to flat
+// offset 1*3+2 = 5. The returned column owns a contiguous copy; the C
+// kernel never sees the caller's array or Armadillo's own layout.
+template <typename Element>
+arma::Col<Element> pack_matrix_3pcf(
+    const arma::Mat<Element>& input // matrix with physical axes unchanged
+  )
+{
+  arma::Col<Element> packed(input.n_elem);
+
+  for (arma::uword row=0; row<input.n_rows; row++) {
+    for (arma::uword column=0; column<input.n_cols; column++) {
+      packed[row*input.n_cols+column] = input(row, column);
+    }
+  }
+
+  return packed;
+}
+
+
+// Extend the same row-major rule to three axes: cell (first, second,
+// third) lives at flat offset (first*ncols + second)*nslices + third.
+inline arma::Col<double> pack_cube_3pcf(
+    const arma::Cube<double>& input // [first,second,third] physical axes
+  )
+{
+  arma::Col<double> packed(input.n_elem);
+
+  for (arma::uword first=0; first<input.n_rows; first++) {
+    for (arma::uword second=0; second<input.n_cols; second++) {
+      for (arma::uword third=0; third<input.n_slices; third++) {
+        const arma::uword offset =
+            (first*input.n_cols+second)*input.n_slices+third;
+        packed[offset] = input(first, second, third);
+      }
+    }
+  }
+
+  return packed;
+}
+
+
+// Reverse the storage-order conversion on a C result. The returned
+// Armadillo object owns its values, including when CARMA, the
+// NumPy-Armadillo bridge library, later exports it to Python.
+inline arma::Mat<double> unpack_matrix_3pcf(
+    const arma::Col<double>& packed, // row-major C output
+    const int nrow, // first output axis
+    const int ncolumn // second output axis
+  )
+{
+  arma::Mat<double> output(nrow, ncolumn);
+
+  for (int row=0; row<nrow; row++) {
+    for (int column=0; column<ncolumn; column++) {
+      const arma::uword offset = arma::uword(row)*ncolumn+column;
+      output(row, column) = packed[offset];
+    }
+  }
+
+  return output;
+}
+
+
+// Reverse pack_cube_3pcf's rule on a last-index-fastest C result.
+inline arma::Cube<double> unpack_cube_3pcf(
+    const arma::Col<double>& packed, // last-index-fastest C output
+    const int nfirst, // first physical axis
+    const int nsecond, // second physical axis
+    const int nthird // third physical axis
+  )
+{
+  arma::Cube<double> output(nfirst, nsecond, nthird);
+
+  for (int first=0; first<nfirst; first++) {
+    for (int second=0; second<nsecond; second++) {
+      for (int third=0; third<nthird; third++) {
+        const arma::uword offset =
+            (arma::uword(first)*nsecond+second)*nthird+third;
+        output(first, second, third) = packed[offset];
+      }
+    }
+  }
+
+  return output;
+}
+
+
+// Notebook adapters for the aperture and xi kernels. Each
 // function receives Armadillo copies that the pybind layer makes from
 // the caller's NumPy arrays, so no caller buffer ever reaches C. The
 // wrappers validate those copies - except covariance_xi_cpp_3pcf,
@@ -41,26 +150,6 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
     const arma::Cube<double>& weights_imag, // matching imaginary part
     const arma::Cube<double>& gamma_real, // [sample,4,triangle]
     const arma::Cube<double>& gamma_imag // matching imaginary part
-  );
-
-arma::Cube<double> filtered_pair_cpp_3pcf(
-    const arma::Col<double>& ell, // [nell], angular multipoles
-    const arma::Col<double>& ell_weights, // [nell], integration d ell
-    const arma::Col<double>& radius, // [nr], separation in radians
-    const arma::Mat<double>& filters, // [field,nell], Fourier filters
-    const arma::Cube<double>& power // [field,field,nell], angular power
-  );
-
-arma::Mat<double> connected_gram_cpp_3pcf(
-    const arma::Mat<double>& responses, // [row,node], halo responses
-    const arma::Col<double>& weights // [node], nonnegative measure
-  );
-
-arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
-    const arma::Mat<int>& triplets, // [row,3], field labels
-    const arma::Cube<double>& pair, // [field,field,r], pair correlations
-    const arma::Mat<double>& pair_zero, // [field,field], at zero distance
-    const arma::Col<double>& radial_weights // [nr], window-weighted area
   );
 
 // Bin-averaged two-point mean; independent of covariance generation.

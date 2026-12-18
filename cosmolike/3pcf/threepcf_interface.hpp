@@ -1,6 +1,9 @@
 #ifndef COSMOLIKE_THREEPCF_INTERFACE_HPP
 #define COSMOLIKE_THREEPCF_INTERFACE_HPP
 
+#include <carma.h>
+#include <armadillo>
+#include <algorithm>
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <climits>
@@ -12,7 +15,12 @@
 #include <vector>
 #include <spdlog/spdlog.h>
 
+namespace py = pybind11;
+
 namespace cosmolike_interface {
+
+using array_3pcf = pybind11::array_t<double, pybind11::array::c_style>;
+using int_array_3pcf = pybind11::array_t<int, pybind11::array::c_style>;
 
 // ---------------------------------------------------------------------------
 // Element count of an array shape, with overflow guards.
@@ -183,6 +191,154 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
   return result;
 }
 
+
+
+
+// Check the rank and axis lengths of a borrowed NumPy argument, naming
+// the offending argument in the diagnostic.
+template <typename Array>
+inline void rank_3pcf(
+    const Array& values, // borrowed NumPy argument
+    const int rank, // required number of physical axes
+    const char* name // argument name for the diagnostic
+  )
+{
+  if (values.ndim() != rank) {
+    spdlog::critical("3pcf interface: {} has the wrong rank", name);
+    std::exit(1);
+  }
+
+  for (int axis=0; axis<rank; axis++) {
+    if (1 > values.shape(axis)
+        || INT_MAX < values.shape(axis)) {
+      spdlog::critical("3pcf interface: {} has an invalid axis", name);
+      std::exit(1);
+    }
+  }
+}
+
+
+// C-contiguity describes strides, not pointer alignment. A NumPy
+// buffer built with a one-byte offset can be contiguous, yet a typed
+// read of a double through a misaligned pointer is undefined behavior
+// in C. Reject such a buffer before the first typed dereference.
+inline void aligned_3pcf(
+    const py::array& values, // borrowed array before typed data access
+    const std::size_t alignment, // alignof its C element type
+    const char* name // argument name for the diagnostic
+  )
+{
+  const auto address = reinterpret_cast<std::uintptr_t>(values.data());
+  if (0 != address%alignment) {
+    spdlog::critical("3pcf interface: {} has an unaligned buffer", name);
+    std::exit(1);
+  }
+}
+
+
+// Abort when any element of a real array is NaN or infinite. The
+// alignment check runs first, so the typed read below is defined.
+inline void finite_3pcf(
+    const array_3pcf& values, // real array in any physical units
+    const char* name // argument name for the diagnostic
+  )
+{
+  aligned_3pcf(values, alignof(double), name);
+
+  for (py::ssize_t index=0; index<values.size(); index++) {
+    if (!std::isfinite(values.data()[index])) {
+      spdlog::critical("3pcf interface: {} must be finite", name);
+      std::exit(1);
+    }
+  }
+}
+
+
+// Abort when a value falls below its physical lower bound; strict
+// excludes zero as well, for quantities such as side lengths.
+inline void lower_bound_3pcf(
+    const array_3pcf& values, // finite array already checked by the caller
+    const bool strict, // true: >0, false: >=0
+    const char* name // argument name for the diagnostic
+  )
+{
+  for (py::ssize_t index=0; index<values.size(); index++) {
+    if (0.0 > values.data()[index]
+        || (strict && 0.0 == values.data()[index])) {
+      spdlog::critical("3pcf interface: {} violates its lower bound", name);
+      std::exit(1);
+    }
+  }
+}
+
+
+// Convert a notebook input into an owning Armadillo array. This
+// converter insists on a NumPy array and rejects everything else,
+// because a long Python list that enters through the binding-level
+// caster can arrive zero-filled; a caller converts a list safely with
+// numpy.asarray first. A private Fortran-order copy matches
+// Armadillo's first-index-fastest storage, and a second explicit copy
+// gives Armadillo ownership, including for small cubes whose elements
+// would otherwise live inside the C++ temporary. No input caster of
+// CARMA, the NumPy-Armadillo bridge library, runs on this route.
+template <typename Array>
+Array notebook_input_3pcf(
+    const py::object& input, // NumPy array; may be strided or read-only
+    const int rank // physical rank: vector, matrix or cube
+  )
+{
+  if (!(py::isinstance<py::array>(input))) {
+    spdlog::critical("3pcf interface: notebook inputs must be NumPy arrays");
+    std::exit(1);
+  }
+
+  const py::array values = py::reinterpret_borrow<py::array>(input);
+  rank_3pcf(values, rank, "notebook input");
+
+  using Element = typename Array::elem_type;
+  if constexpr (std::is_integral<Element>::value) {
+    if (!('i' == values.dtype().kind()
+          || 'u' == values.dtype().kind())) {
+      spdlog::critical("3pcf interface: triplets must have integer dtype");
+      std::exit(1);
+    }
+    const double minimum = py::cast<double>(input.attr("min")());
+    const double maximum = py::cast<double>(input.attr("max")());
+    if (!(INT_MIN <= minimum
+          && INT_MAX >= maximum)) {
+      spdlog::critical("3pcf interface: triplets exceed int32 range");
+      std::exit(1);
+    }
+  } else {
+    if (!('f' == values.dtype().kind()
+          || 'i' == values.dtype().kind()
+          || 'u' == values.dtype().kind())) {
+      spdlog::critical("3pcf interface: physical inputs must have a real "
+        "numeric dtype");
+      std::exit(1);
+    }
+  }
+
+  const py::object owned = input.attr("astype")(
+      py::dtype::of<Element>(), py::arg("order") = "F",
+      py::arg("copy") = true);
+  const py::buffer_info buffer =
+      py::reinterpret_borrow<py::buffer>(owned).request();
+
+  Array output;
+  if constexpr (arma::is_Cube<Array>::value) {
+    output.set_size(buffer.shape[0], buffer.shape[1], buffer.shape[2]);
+  } else if constexpr (arma::is_Col<Array>::value) {
+    output.set_size(buffer.shape[0]);
+  } else {
+    output.set_size(buffer.shape[0], buffer.shape[1]);
+  }
+
+  std::copy_n(static_cast<const Element*>(buffer.ptr), buffer.size,
+      output.memptr());
+
+  return output;
+}
 
 
 
