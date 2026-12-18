@@ -274,31 +274,6 @@ double W_RSD_unit(double l, double a0, double a1, int ni)
 }
 
 // ---------------------------------------------------------------------------
-// CMB lensing convergence kernel.
-//
-//   W_k(a) = 1.5 * Omega_m * fK(chi(a))/a * g_cmb(a)
-//
-// with g_cmb(a) = f_K(chi_cmb - chi(a)) / f_K(chi_cmb), the lensing
-// efficiency of the CMB source plane (see redshift_spline.c). Distances
-// in c/H0 units, so the (H0/c)^2 prefactor is unity.
-//
-// Parameters:
-//   a  - scale factor, 0 < a < 1
-//   fK - comoving angular diameter distance f_K(chi(a)) in c/H0 units
-//
-// Returns:
-//   CMB convergence kernel value at a.
-// ---------------------------------------------------------------------------
-double W_k(double a, double fK) 
-{
-  if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true");
-    exit(1);
-  }
-  return (1.5*cosmology.Omega_m*fK/a)*g_cmb(a);
-}
-
-// ---------------------------------------------------------------------------
 // Compton-y projection kernel (thermal Sunyaev-Zeldovich).
 //
 //   W_y(a) = sigma_Th / (m_e c^2 * a^2)      (Eq. D9 of 2005.00009)
