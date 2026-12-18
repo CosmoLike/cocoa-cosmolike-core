@@ -29,6 +29,8 @@ void reset_cmb_struct(void)
   cmb.integration_accuracy_kk = 1.0;
   cmb.fwhm = 0.0;
   cmb.healpixwin_ncls = 0;
+  cmb.lk_wxk[RANGE_MIN] = 0;
+  cmb.lk_wxk[RANGE_MAX] = 0;
   if (cmb.healpixwin != NULL) {
     free(cmb.healpixwin);
     cmb.healpixwin = NULL;
