@@ -90,16 +90,16 @@ void peakaverage_rept(int n,
   const double theta4 = theta2 * theta2;
   const double one_plus_z_eq = 2.5e4 * omega_cb_h2 / theta4;
   const double k_eq = 0.0746 * omega_cb_h2 / theta2;
-  const double b1 =
+  const double eh_b1 =
       0.313 * pow(omega_cb_h2, -0.419) * (1 + 0.607 * pow(omega_cb_h2, 0.674));
-  const double b2 = 0.238 * pow(omega_cb_h2, 0.223);
+  const double eh_b2 = 0.238 * pow(omega_cb_h2, 0.223);
   const double z_drag = 1345 * pow(omega_cb_h2, 0.251) /
                         (1 + 0.659 * pow(omega_cb_h2, 0.828)) *
-                        (1 + b1 * pow(omega_b_h2, b2));
-  const double rd = 31500.0 * omega_b_h2 / (theta4 * (1 + z_drag));
-  const double req = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
-  const double sound = 2.0 / (3 * k_eq) * sqrt(6 / req)
-                       * log((sqrt(1 + rd) + sqrt(rd + req)) / (1 + sqrt(req)));
+                        (1 + eh_b1 * pow(omega_b_h2, eh_b2));
+  const double R_drag = 31500.0 * omega_b_h2 / (theta4 * (1 + z_drag));
+  const double R_eq = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
+  const double sound = 2.0 / (3 * k_eq) * sqrt(6 / R_eq)
+      * log((sqrt(1 + R_drag) + sqrt(R_drag + R_eq)) / (1 + sqrt(R_eq)));
   const double alpha =
       1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction +
       0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
@@ -245,17 +245,17 @@ void reset_rept_sigma8(void)
   memset(&norm, 0, sizeof(norm));
 }
 
-static double complex tophat_mellin(double w)
+static double complex tophat_mellin(double omega)
 {
   // Mellin transform of [3 j1(x)/x]^2 at z=3/2+i*w.
-  const double complex z = 1.5 + I * w;
+  const double complex z = 1.5 + I * omega;
   gsl_sf_result ln_abs_num;
   gsl_sf_result arg_num;
   gsl_sf_result ln_abs_den;
   gsl_sf_result arg_den;
-  if (gsl_sf_lngamma_complex_e(-1.25, 0.5 * w, &ln_abs_num, &arg_num)
-      || gsl_sf_lngamma_complex_e(1.75, -0.5 * w, &ln_abs_den, &arg_den)) {
-    log_fatal("sigma8_rept: failed top-hat Mellin coefficient at %g", w);
+  if (gsl_sf_lngamma_complex_e(-1.25, 0.5 * omega, &ln_abs_num, &arg_num)
+      || gsl_sf_lngamma_complex_e(1.75, -0.5 * omega, &ln_abs_den, &arg_den)) {
+    log_fatal("sigma8_rept: failed top-hat Mellin coefficient at %g", omega);
     exit(EXIT_FAILURE);
   }
   return 2.25 * sqrt(M_PI) * (z - 2.) / (z - 6.) *
@@ -286,17 +286,17 @@ double sigma8_rept(int n, const double* power)
 
   if (norm.count != n) {
     reset_rept_sigma8();
-    int m = 1;
-    while (m < 2 * n) {
-      m *= 2;
+    int padded = 1;
+    while (padded < 2 * n) {
+      padded *= 2;
     }
-    const double dx = log(k_ratio) / (n - 1);
-    const double lnxy = dx / M_PI * carg(tophat_mellin(M_PI / dx));
+    const double delta = log(k_ratio) / (n - 1);
+    const double lnxy = delta / M_PI * carg(tophat_mellin(M_PI / delta));
     norm.count = n;
-    norm.padded = m;
-    norm.real = fftw_alloc_real(m);
-    norm.freq = fftw_alloc_complex(m / 2 + 1);
-    norm.kernel = fftw_alloc_complex(m / 2 + 1);
+    norm.padded = padded;
+    norm.real = fftw_alloc_real(padded);
+    norm.freq = fftw_alloc_complex(padded / 2 + 1);
+    norm.kernel = fftw_alloc_complex(padded / 2 + 1);
     norm.r = malloc1d(n);
     norm.pre = malloc1d(n);
     norm.post = malloc1d(n);
@@ -304,39 +304,40 @@ double sigma8_rept(int n, const double* power)
       log_fatal("sigma8_rept: FFTW allocation failed");
       exit(EXIT_FAILURE);
     }
-    norm.forward = fftw_plan_dft_r2c_1d(m, norm.real, norm.freq, FFTW_ESTIMATE);
+    norm.forward =
+        fftw_plan_dft_r2c_1d(padded, norm.real, norm.freq, FFTW_ESTIMATE);
     norm.backward =
-        fftw_plan_dft_c2r_1d(m, norm.freq, norm.real, FFTW_ESTIMATE);
+        fftw_plan_dft_c2r_1d(padded, norm.freq, norm.real, FFTW_ESTIMATE);
     if (!norm.forward || !norm.backward) {
       log_fatal("sigma8_rept: FFTW planning failed");
       exit(EXIT_FAILURE);
     }
-    for (int j = 0; j <= m / 2; j++) {
-      const double w = (2. * M_PI / m / dx) * j;
-      norm.kernel[j] = tophat_mellin(w) * cexp(-I * w * lnxy);
+    for (int j = 0; j <= padded / 2; j++) {
+      const double omega = (2. * M_PI / padded / delta) * j;
+      norm.kernel[j] = tophat_mellin(omega) * cexp(-I * omega * lnxy);
     }
     for (int i = 0; i < n; i++) {
-      const double k = exp(log(k_min) + dx * i);
-      const double r = exp(lnxy - dx - log(k_max) + dx * i);
+      const double k = exp(log(k_min) + delta * i);
+      const double r = exp(lnxy - delta - log(k_max) + delta * i);
       norm.pre[i] = k * sqrt(k) / (2 * M_PI * M_PI);
       norm.r[i] = r;
-      norm.post[i] = 1. / (m * r * sqrt(r));
+      norm.post[i] = 1. / (padded * r * sqrt(r));
     }
   }
 
   // Only the weights and plans survive a change of input power.
-  const int m = norm.padded;
-  const int left = (m - n) / 2;
-  memset(norm.real, 0, m * sizeof(double));
+  const int padded = norm.padded;
+  const int left = (padded - n) / 2;
+  memset(norm.real, 0, padded * sizeof(double));
   for (int i = 0; i < n; i++) {
     norm.real[left + i] = norm.pre[i] * power[i];
   }
   fftw_execute(norm.forward);
-  for (int j = 0; j <= m / 2; j++) {
+  for (int j = 0; j <= padded / 2; j++) {
     norm.freq[j] = conj(norm.freq[j] * norm.kernel[j]);
   }
   fftw_execute(norm.backward);
-  double* variance = norm.real + (m - n - left);
+  double* variance = norm.real + (padded - n - left);
   for (int i = 0; i < n; i++) {
     variance[i] *= norm.post[i];
   }
@@ -466,19 +467,21 @@ void reset_pt_rept(void)
 // with z = tilt + i omega. The gamma phases determine the low-ringing grid.
 static double complex rept_mellin(int ell, double tilt, double omega)
 {
-  gsl_sf_result a;
-  gsl_sf_result b;
-  gsl_sf_result phase_a;
-  gsl_sf_result phase_b;
-  if (gsl_sf_lngamma_complex_e((ell + tilt) * 0.5, omega * 0.5, &a, &phase_a)
-      || gsl_sf_lngamma_complex_e((3 + ell - tilt) * 0.5, -omega * 0.5, &b,
-                                  &phase_b)) {
+  gsl_sf_result ln_abs_num;
+  gsl_sf_result ln_abs_den;
+  gsl_sf_result arg_num;
+  gsl_sf_result arg_den;
+  if (gsl_sf_lngamma_complex_e((ell + tilt) * 0.5, omega * 0.5,
+                               &ln_abs_num, &arg_num)
+      || gsl_sf_lngamma_complex_e((3 + ell - tilt) * 0.5, -omega * 0.5,
+                                  &ln_abs_den, &arg_den)) {
     log_fatal("pt_rept: invalid Mellin coefficient at ell=%d frequency=%g", ell,
               omega);
     exit(EXIT_FAILURE);
   }
-  const double phase = omega * log(2.0) + phase_a.val - phase_b.val;
-  const double norm = sqrt(M_PI) * exp((tilt - 2.0) * log(2.0) + a.val - b.val);
+  const double phase = omega * log(2.0) + arg_num.val - arg_den.val;
+  const double norm = sqrt(M_PI)
+      * exp((tilt - 2.0) * log(2.0) + ln_abs_num.val - ln_abs_den.val);
   return norm * (cos(phase) + I * sin(phase));
 }
 
@@ -553,13 +556,13 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
     log_fatal("pt_rept: FFTW failed to plan %d samples", padded);
     exit(EXIT_FAILURE);
   }
-  for (int t = 1; t < workers; t++) {
-    if (fftw_alignment_of(rept.real + (size_t)t * padded)
+  for (int worker = 1; worker < workers; worker++) {
+    if (fftw_alignment_of(rept.real + (size_t)worker * padded)
             != fftw_alignment_of(rept.real)
-        || fftw_alignment_of((double*)(rept.freq + (size_t)t * stride))
+        || fftw_alignment_of((double*)(rept.freq + (size_t)worker * stride))
                != fftw_alignment_of((double*)rept.freq)) {
       log_fatal("pt_rept: incompatible FFTW new-array alignment in worker %d",
-                t);
+                worker);
       exit(EXIT_FAILURE);
     }
   }
@@ -749,12 +752,13 @@ static void rept_integrands(int shape)
     rows[KAPPA_A0][i] = 15 * X * X + 10 * X * Y + 3 * Y * Y;
     rows[KAPPA_B0][i] = 5 * X * X + X * Y + (7 * X * Y + 3 * Y * Y) / 3;
     rows[KAPPA_B2][i] = (-2.0 / 3.0) * (7 * X * Y + 3 * Y * Y);
-    const double j2 = 2 * xi1m1 / 15 - xi3m1 / 5;
-    const double j3 = -(xi1m1 + xi3m1) / 5;
-    const double j4 = xi3m1;
-    const double xs2 = 4 * j3 * j3;
-    const double ys2 = 6 * j2 * j2 + 8 * j2 * j3 + 4 * j2 * j4 + 4 * j3 * j3
-                       + 8 * j3 * j4 + 2 * j4 * j4;
+    const double tidal_j2 = 2 * xi1m1 / 15 - xi3m1 / 5;
+    const double tidal_j3 = -(xi1m1 + xi3m1) / 5;
+    const double tidal_j4 = xi3m1;
+    const double xs2 = 4 * tidal_j3 * tidal_j3;
+    const double ys2 = 6 * tidal_j2 * tidal_j2 + 8 * tidal_j2 * tidal_j3
+                     + 4 * tidal_j2 * tidal_j4 + 4 * tidal_j3 * tidal_j3
+                     + 8 * tidal_j3 * tidal_j4 + 2 * tidal_j4 * tidal_j4;
     rows[SHEAR_0][i] = 2 * xs2 + (2.0 / 3.0) * ys2;
     rows[SHEAR_2][i] = (-4.0 / 3.0) * ys2;
   }
@@ -1386,12 +1390,12 @@ void multipoles_rept_grid(
     // is evaluated in true coordinates before remapping to observed k.
     for (int index=0; index<nk; index++) {
       const double rate = growth_rate[index];
-      const double kk = k[index]*k[index];
-      const double vk = rate*k[index];
-      const double vk2 = vk*vk;
-      const double vk3 = vk2*vk;
+      const double k2 = k[index]*k[index];
+      const double fk = rate*k[index];
+      const double fk2 = fk*fk;
+      const double fk3 = fk2*fk;
       // The BAO exponent includes the line-of-sight velocity displacement.
-      const double argument = 0.5*kk*growth_squared*sigma2_bao
+      const double argument = 0.5*k2*growth_squared*sigma2_bao
                             * (1.0+rate*(2.0+rate)*mu2);
       const double damp = exp(-argument);
       const double damped_wiggle = damp*(pcb[index]-pnw[index]);
@@ -1412,34 +1416,34 @@ void multipoles_rept_grid(
           power += moment[DENSITY+selectors[0]-1];
         }
         if (selectors[1]) {
-          power -= vk*mu2*moment[VELOCITY+selectors[1]-1];
+          power -= fk*mu2*moment[VELOCITY+selectors[1]-1];
         }
         if (selectors[2]) {
           const int component = selectors[2]-1;
-          power -= 0.5*vk2*mu2*(moment[DISP0+component]
+          power -= 0.5*fk2*mu2*(moment[DISP0+component]
             + 0.5*(3.0*mu2-1.0)*moment[DISP2+component]);
         }
         if (selectors[3]) {
           const int component = selectors[3]-1;
-          power += vk3*mu4/6.0
+          power += fk3*mu4/6.0
                  * (moment[THIRD1+component]+mu2*moment[THIRD3+component]);
         }
         intrinsic[col][index] = growth_fourth*power;
       }
-      intrinsic[0][index] += growth_fourth*vk2*vk2*mu4/24.0
+      intrinsic[0][index] += growth_fourth*fk2*fk2*mu4/24.0
         *(moment[FOURTH]+mu2*moment[FOURTH+1]+mu4*moment[FOURTH+2]);
       // (b1 + f mu^2)^2 distributes the tree across these three columns.
       intrinsic[0][index] += rate*rate*mu4*tree;
       intrinsic[1][index] += 2.0*rate*mu2*tree;
       intrinsic[2][index] += tree;
-      const double counter = kk*damped_linear;
+      const double counter = k2*damped_linear;
       intrinsic[12][index] = counter;
       intrinsic[13][index] = counter*mu2;
       intrinsic[14][index] = counter*mu4;
       intrinsic[15][index] = counter*mu4*mu2;
       intrinsic[16][index] = 1.0;
-      intrinsic[17][index] = kk*mu2;
-      intrinsic[18][index] = kk*kk*mu4;
+      intrinsic[17][index] = k2*mu2;
+      intrinsic[18][index] = k2*k2*mu4;
     }
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
       // Intrinsic and observed spectra use separate allocations. The
