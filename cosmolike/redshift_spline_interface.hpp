@@ -1,0 +1,57 @@
+#pragma once
+
+#include <carma.h>
+#include <armadillo>
+#include <string>
+#include <pybind11/pytypes.h>
+
+namespace cosmolike_interface
+{
+// Optional histogram/Akima curve. Preparation stays fixed at 3x, 5x or 7x
+// when numerical accuracy changes; omitted factor retains the 3x model.
+void init_photoz_histogram_akima(
+    const int enabled,               // 0: midpoint, 1: histogram + Akima
+    const int preparation_factor = 3 // uniform cells per original cell
+  );
+
+// n(z) file conventions: the stage-1 interpolant and the z-column reading.
+// A live change reloads loaded histograms through the sample setters, so
+// bounds and lens means follow it, like init_photoz_histogram_akima.
+void init_photoz_conventions(
+    const int interpolation_type, // 0 = cspline, 1 = linear, 2+ = steffen
+    const int zmid_convention    // 0 = Z_LOW left edges, 1 = Z_MID points
+  );
+
+pybind11::tuple read_redshift_distributions_from_files(
+    std::string lens_multihisto_file,
+    const int lens_ntomo,
+    std::string source_multihisto_file,
+    const int source_ntomo
+  );
+
+void init_redshift_distributions_from_files(
+    std::string lens_multihisto_file,
+    const int lens_ntomo,
+    std::string source_multihisto_file,
+    const int source_ntomo
+  );
+
+void init_ggl_exclude(
+	arma::Col<int> ggl_exclude
+  );
+
+void init_gg_cross_pairs(
+    arma::Col<int> pairs_flat
+  );
+
+void set_lens_sample_size(const int Ntomo);
+
+void set_lens_sample(arma::Mat<double> input_table);
+
+void set_source_sample_size(const int Ntomo);
+
+void set_source_sample(arma::Mat<double> input_table);
+
+void init_ntomo_powerspectra();
+
+} // namespace cosmolike_interface
