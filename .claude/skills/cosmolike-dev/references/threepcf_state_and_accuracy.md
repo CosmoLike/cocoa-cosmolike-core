@@ -437,12 +437,11 @@ objects do not use the ordinary global initialization API:
 - `data_vector/test_grid_transform_reuse.py`: kept query geometry versus
   refilled physical values, exact interior-axis keys, both adapters and a
   ten-node Fourier axis exercising the two-cell SIMD tail.
-- `data_vector/test_transform_mode_schedule.py`: small signed-mode sets,
-  both phase conventions and worker counts with changed/restored multipoles.
+- `data_vector/test_multipole_lane_invariance.py::test_small_mode_schedule_and_reuse`:
+  small signed-mode sets, both phase conventions and worker counts with
+  changed/restored multipoles.
 - `covariance/test_setting_sequences.py`: every allocation axis, individual
   coordinate/weight/model changes, estimator/noise switches and old models.
-- `test_pipeline_setting_sequences.py`: provider keys, IA/photo-z/calibration,
-  global/stage boosts, returned ownership and the outer Fisher mean cache.
 
 For each compared step, a long-lived process first evaluates other settings,
 applies the requested changes, then evaluates again. Its reference is a
@@ -539,7 +538,7 @@ changing a quadrature resolution would not justify that exact comparison.
 
 The physical projection has the same requirement. Its paired source triplets,
 Legendre orders, NLA power reads and aperture filters must agree with their
-unpaired tails. `data_vector/test_physics_lane_invariance.py` moves existing
+unpaired tails. `data_vector/test_multipole_lane_invariance.py` moves existing
 outputs between
 those positions with the physical nodes and weights held fixed. A mixed pair
 with one extrapolated coordinate must preserve the valid coordinate's prepared

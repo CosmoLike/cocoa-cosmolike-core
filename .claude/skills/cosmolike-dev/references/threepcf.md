@@ -510,15 +510,20 @@ piece when isolating torque, or the linear C1 factors on remaining I legs.
 residual weights retain their different source-grid definition. Component
 grids require signed_baseline=1 and reset both selectors on the shared
 positive gravity denominator. Sum closure extends through interpolation,
-FFTLog and aperture, and is tested in `test_ia_components.py`.
+FFTLog and aperture, and is tested by
+`test_components_close_after_interpolation_transform_and_aperture` in
+des_3pcf's `tests/data_vector/test_physics_model.py`.
 
-Project `ia_components.map3_components` returns [5,8,nrow], with gravity
-separate from linear IA; the full total is evaluated independently. The
-notebook is EXAMPLE_IA_COMPONENTS. The new shared array-only plotter is
-`plot_ia_operator_placement`; the earlier `plot_ia_components` remains
-unchanged. Read the core README's operator section before interpreting
-Figures 5–6. The active VS vertex differs from literal manuscript Eqs.62/67;
-retain this qualification until the equations and source convention agree.
+The des_3pcf notebook wrapper `map3_components`
+(`interface/cosmolike_des_3pcf_notebook_wrappers.py`) returns a dict whose
+"components" entry is the core `aperture_components` result: "values"
+[5,8,nrow], with gravity separate from linear IA, and "total", evaluated
+independently. The notebook is EXAMPLE_IA_COMPONENTS. It plots with the
+shared array-only `plot_ia_operator_placement`; `plot_ia_components` plots
+component curves against one coordinate. Read the core README's operator
+section before interpreting Figures 5–6. The active VS vertex differs from
+literal manuscript Eqs.62/67; retain this qualification until the equations
+and source convention agree.
 
 ## Paired feedback response ownership
 

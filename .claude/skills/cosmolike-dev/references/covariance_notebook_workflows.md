@@ -13,13 +13,15 @@ notebook boundaries are described in `covariance_interface_rollout.md`.
 - Covariance bindings validate shapes and physical domains before C calls
   and return arrays with a defined lifetime. Every supported project
   binds the shared components; algorithms do not live in project copies.
-- `covariance/geometry.py`, `gaussian.py`, `halo.py`, `sampling.py` and
-  `diagnostics.py` receive explicit interfaces or arrays. The package
-  never imports a particular project's compiled interface.
+- `covariance/kernels.py` and `precision.py` receive explicit interfaces
+  or arrays. The package never imports a particular project's compiled
+  interface.
 - `plot_covariances.py` uses NumPy and Matplotlib, follows the existing
   show=1 / show=None convention and leaves global styling to the notebook.
-- Independent `reference/` implementations provide numerical oracles.
-  Production routines never compute their own expected test result.
+- The independent calculations in
+  `shared_test_units/covariance_suites/reference.py` provide numerical
+  oracles. Production routines never compute their own expected test
+  result.
 - Survey adapters own bin layouts, physical inputs and initialization.
   Forecast initialization does not load the likelihood covariance or
   modify the ordinary data-vector grids.

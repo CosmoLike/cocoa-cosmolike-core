@@ -76,8 +76,8 @@ and SIMD-lane ownership are required for deterministic parallel results.
 External files: `mask_reference.py`, `build_mask.sh`,
 `check_mask_resolution.py`, and `results/mask*_tests.log`,
 `results/mask_resolution.{json,npz}`, `results/mask_simd.disassembly.txt`.
-LSST's opt-in `test_covariance_mask.py` uses the reference directory and
-`COSMOLIKE_MASK_LIBRARY`/`COSMOLIKE_OPERATORS_LIBRARY`.
+LSST's `tests/covariance/test_covariance_mask.py` runs the shared checks
+against the project's compiled interface.
 
 
 ## Optional forecast inputs (2026-11-24)

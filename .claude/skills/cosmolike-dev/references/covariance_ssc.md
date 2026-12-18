@@ -7,8 +7,11 @@ ssc_shell_response_cov (nongaussian_cov.c).
 (`cosmolike/covariances/nongaussian_cov.c/.h`) supply two convention-explicit
 building blocks. They operate on supplied power/response tables; the halo
 response model and survey generator are not implemented by these functions.
-No existing core C file was modified. The independent reference remains
-outside git in `test/covariance_reference/ssc_reference.py`.
+The independent reference (`cap_mask`, `mask_variance`, `shell_response`,
+`project_limber`, `project_correlated`) is in
+`shared_test_units/covariance_suites/reference.py`. The isolated
+measurements below used the external
+`test/covariance_reference/ssc_reference.py`.
 
 ## Physical contract
 
@@ -78,12 +81,14 @@ Six focused tests pass in both optimized strict and debug/UBSan builds:
 - Odd-size SIMD tails, padded-row canaries, repeated and 1/4/8-thread
   calls, with bitwise thread agreement.
 
-`build_ssc.sh` produces isolated optimized/debug libraries; no running
-project library is overwritten. Set `COSMOLIKE_COVARIANCE_REFERENCE` and
-`COSMOLIKE_SSC_LIBRARY` to run `tests/test_covariance_ssc.py` in LSST.
-Logs are `covariance_reference/results/ssc{,_debug}_tests.log`.
-Native assembly in `ssc_simd.s` confirms vector fused multiply-add,
-multiply, divide and fused subtract.
+The external `build_ssc.sh` builds isolated optimized/debug libraries for
+the measurements on this page; no project library is overwritten. Their
+logs are `covariance_reference/results/ssc{,_debug}_tests.log`, and native
+assembly in `ssc_simd.s` confirms vector fused multiply-add, multiply,
+divide and fused subtract. LSST's `tests/covariance/test_covariance_ssc.py`
+runs the shared checks
+(`shared_test_units/covariance_suites/kernels.py::build_ssc`) against the
+project's compiled interface.
 
 After the project test jobs finished, component timings on the Apple M2
 Pro used three warm-up calls and 21 measured calls per case. Values below

@@ -71,11 +71,11 @@ averaging, with each complete output assigned to one OpenMP worker. The
 Jacobi coefficients follow [DLMF 18.9.1–2](https://dlmf.nist.gov/18.9).
 
 External reproduction files are `operators_reference.py`, `build_operators.sh`
-and `benchmark_operators.py` in `test/covariance_reference/`. LSST's opt-in
-`test_covariance_operators.py` needs `COSMOLIKE_COVARIANCE_REFERENCE` and
-`COSMOLIKE_OPERATORS_LIBRARY`. Logs are `results/operators*_tests.log`.
-These commands describe the isolated operator-library measurement; they
-do not substitute for project-interface regression coverage.
+and `benchmark_operators.py` in `test/covariance_reference/`; their logs are
+`results/operators*_tests.log`. These files describe the isolated
+operator-library measurement and do not substitute for project-interface
+regression coverage. LSST's `tests/covariance/test_covariance_operators.py`
+runs the shared checks against the project's compiled interface.
 
 ## Geometry-build timing
 

@@ -58,9 +58,9 @@ and tests projected matrices. The CosmoCov convention and full-survey
 accuracy gates remain open.
 
 External artifacts are `cng_reference.py`, `build_perturbation.sh` and
-`results/perturbation{,_debug}_tests.log`. LSST discovers the five tests
-when `COSMOLIKE_COVARIANCE_REFERENCE` and
-`COSMOLIKE_PERTURBATION_LIBRARY` point to that reference and isolated library.
+`results/perturbation{,_debug}_tests.log`. LSST's
+`tests/covariance/test_covariance_perturbation.py` runs the shared checks
+against the project's compiled interface.
 
 ## Interpretation and implementation requirements
 

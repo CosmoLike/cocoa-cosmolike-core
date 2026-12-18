@@ -116,7 +116,7 @@ independent before optimizing the loops.
 
 ## Shared notebook preparation (2026-10-04)
 
-`survey_cluster.py` contains observable_layout, selected_windows and
+`forecast_cluster.py` contains observable_layout, selected_windows and
 all_pairs_spectra. Counts follow the actual ss,gs,gg,cg,N,cc,cs ordering.
 The 12 count positions are 1240..1251; cluster-lensing rows begin at 1852.
 Fields are galaxies, clusters, sources. The normalized q and absolute

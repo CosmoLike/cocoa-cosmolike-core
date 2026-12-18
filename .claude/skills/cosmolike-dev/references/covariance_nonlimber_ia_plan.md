@@ -396,11 +396,11 @@ C/header lines.
 
 ### I1. Make the forecast model explicit
 
-First audit `IA.c`, `radial_inputs_cov`, `forecast.py`, `survey.py`,
-`forecast_cluster.py` and `survey_cluster.py`. Record the NLA normalization,
-growth factor, sign, redshift evolution and source-bin mapping. Compare
-the existing low-level window against an independently calculated NLA
-amplitude, rather than reusing that window in both sides of the test.
+First audit `IA.c`, `radial_inputs_cov`, `forecast.py`, `survey.py` and
+`forecast_cluster.py`. Record the NLA normalization, growth factor, sign,
+redshift evolution and source-bin mapping. Compare the existing low-level
+window against an independently calculated NLA amplitude, rather than
+reusing that window in both sides of the test.
 
 The shared Gaussian configuration exposes no IA, NLA and TATT with
 explicit amplitudes. Match each project's nuisance convention rather than

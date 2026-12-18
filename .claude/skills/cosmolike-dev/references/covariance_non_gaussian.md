@@ -37,10 +37,14 @@ Native disassembly in the external
 `results/non_gaussian_simd.disassembly.txt` confirms vector multiply,
 divide, fused multiply-add and fused multiply-subtract instructions.
 
-The references are external `non_gaussian_reference.py` and
-`cng_reference.py`. `build_non_gaussian.sh` produces isolated libraries;
-LSST tests use `COSMOLIKE_NON_GAUSSIAN_LIBRARY` plus the external-reference
-path. Logs are `results/non_gaussian{,_debug}_tests.log`.
+The isolated measurements used the external `non_gaussian_reference.py`
+and `cng_reference.py`; `build_non_gaussian.sh` produces their isolated
+libraries, and logs are `results/non_gaussian{,_debug}_tests.log`.
+LSST's `tests/covariance/test_covariance_halo.py` runs the same five checks
+(class `NonGaussianCovariance`, not gated by `COCOA_HALO_SLOW`) against the
+project's compiled interface, with the independent reference
+(`partition_terms`, `reduced_averages`) in
+`shared_test_units/covariance_suites/reference.py`.
 
 Interpret response slopes in their stated units: fractional and
 dimensional responses are different objects. Halo-partition multiplicities,

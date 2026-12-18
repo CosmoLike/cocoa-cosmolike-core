@@ -13,7 +13,7 @@ contractions. It is one part of the joint 6x2pt+N generator:
 - `covariance_counts_shell` (`cluster_interface_cov.cpp`): checked NumPy
   access, linked only by projects with cluster code; no cluster
   data-vector globals are read or mutated.
-- `covariance/counts_cluster.py::count_statistics`: mean counts, exclusive
+- `covariance/forecast_cluster.py::count_statistics`: mean counts, exclusive
   count-bin Poisson noise, count SSC and optional count-two-point SSC,
   using the existing C weighted contraction.
 - `des_cluster/tests/covariance/test_counts.py`: independent analytic

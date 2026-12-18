@@ -68,11 +68,11 @@ interpolated readers; no survey accuracy setting or FoM claim follows.
 
 External evidence: `test/covariance_reference/cluster_moments_pilot.py`,
 `check_cluster_moments_debug.py`, their results and validation logs. Public
-tests are `des_cluster/tests/covariance/test_moments_cluster.py`.
+tests are in `des_cluster/tests/covariance/test_spectra_cluster.py`.
 
 ## Non-SSC count-matter cross projection
 
-`counts_cluster.count_matter_cross` projects the above kernel using
+`forecast_cluster.count_matter_cross` projects the above kernel using
 dchi W_A W_B/f_K^2. The selected moment weight already contains the
 observed count selection, which must not be applied again. A supplied
 transfer fixes source-leg conventions. Output keeps one- and two-halo

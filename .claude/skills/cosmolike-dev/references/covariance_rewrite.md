@@ -180,25 +180,28 @@ host; high-precision claims come only from the mpmath checks.
 
 ## Reproducible Gaussian kernel benchmark
 
-The independent NumPy/mpmath reference is external to the core repository,
-in `test/covariance_reference/`. Its `build_primitives.sh` creates isolated
-libraries without relinking a project. The following commands require that
-checkout and the Cocoa conda environment on macOS; a fresh core clone alone
-does not provide these artifacts.
+The independent NumPy/mpmath reference is in
+`shared_test_units/covariance_suites/reference.py`. LSST's
+`tests/covariance/test_covariance_primitives.py` runs the shared checks
+(`shared_test_units/covariance_suites/kernels.py::build_primitives`) against
+the project's compiled interface. From Cocoa/:
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+python -m pytest projects/lsst_y1/tests/covariance/test_covariance_primitives.py -v
+```
+
+The kernel benchmark uses isolated scalar and SIMD libraries built by the
+external `test/covariance_reference/build_primitives.sh`; a fresh core clone
+does not provide them. It needs that checkout and the Cocoa conda environment
+on macOS. Run from the folder that holds `covariance_reference/` (the script
+reads the Cocoa tree at `../cocoa/Cocoa` beside it):
 
 ```bash
 bash covariance_reference/build_primitives.sh scalar
 bash covariance_reference/build_primitives.sh simd
-bash covariance_reference/build_primitives.sh debug
-bash covariance_reference/build_primitives.sh debug_simd
-export OPENBLAS_NUM_THREADS=1
-export COSMOLIKE_COVARIANCE_REFERENCE="$PWD/covariance_reference"
-export COSMOLIKE_COVARIANCE_LIBRARY="$PWD/covariance_reference/results/gaussian_simd.dylib"
-python cocoa/Cocoa/projects/lsst_y1/tests/covariance/test_covariance_primitives.py -v
 ```
 
-Run the same test with each library. The project's pytest suite discovers
-it too, and reports a clear skip when the external paths are not set.
 For the kernel benchmark, with no other CPU-heavy jobs running:
 
 ```bash

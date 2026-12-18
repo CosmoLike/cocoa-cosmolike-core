@@ -1,6 +1,6 @@
 DESIGN RECORD — read before changing the joint cluster forecast
-(forecast_cluster, des_cluster_joint_covariance, transform_cluster) or its
-cluster-lensing Y localization.
+(forecast_cluster, des_cluster_joint_covariance) or its cluster-lensing Y
+localization.
 
 # Joint angular cluster forecast
 
@@ -75,12 +75,13 @@ not an eigenvalue repair, and no diagonal variance is adjusted.
 
 ## Cluster-lensing localization of the joint covariance
 
-`covariance/transform_cluster.py` propagates the supplied mean-model angular
-operator across all selected rows and columns of a joint matrix. Explicit
-joint-vector positions allow counts between two-point blocks. No large
-block-diagonal transformation matrix is constructed. Two batched calls to
-the existing SIMDe/OpenMP projection carry out the products, retaining each
-sum's order. No data-vector C is changed and BLAS remains single-threaded.
+`covariance/forecast_cluster.py::localize_covariance` propagates the supplied
+mean-model angular operator across all selected rows and columns of a joint
+matrix. Explicit joint-vector positions allow counts between two-point
+blocks. No large block-diagonal transformation matrix is constructed. Two
+batched calls to the existing SIMDe/OpenMP projection carry out the
+products, retaining each sum's order. No data-vector C is changed and BLAS
+remains single-threaded.
 
 Physics anchors checked directly: Park, Rozo & Krause (2021),
 arXiv:2004.07504, Eqs. 9--12; DES (2025), arXiv:2503.13631, Sec. II.4.

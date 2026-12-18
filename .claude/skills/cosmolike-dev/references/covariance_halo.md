@@ -81,8 +81,9 @@ External files: `halo_inputs.py` reads the shared physics, while
 `halo_reference.py` independently contracts numeric arrays and imports no
 project. `build_halo.sh` links the isolated builder against the existing
 LSST interface. Logs and sampled inputs are in `covariance_reference/`.
-Set `COSMOLIKE_HALO_COVARIANCE_LIBRARY` and the usual external-reference
-path to run LSST's `test_covariance_halo.py`.
+LSST's `tests/covariance/test_covariance_halo.py` runs the shared checks
+against the project's compiled interface; its slow `HaloCovariance` class
+runs only with `COCOA_HALO_SLOW=1`.
 
 ## Interpretation and implementation requirements
 
