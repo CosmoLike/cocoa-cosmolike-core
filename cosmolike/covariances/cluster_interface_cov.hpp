@@ -1,5 +1,5 @@
-#ifndef COSMOLIKE_GENERIC_INTERFACE_CLUSTER_COV_HPP
-#define COSMOLIKE_GENERIC_INTERFACE_CLUSTER_COV_HPP
+#ifndef COSMOLIKE_CLUSTER_INTERFACE_COV_HPP
+#define COSMOLIKE_CLUSTER_INTERFACE_COV_HPP
 
 #include <pybind11/pybind11.h>
 
@@ -37,5 +37,6 @@ namespace cosmolike_interface {
 // existing submodule module.covariance, notebook functions on module.
 // Call bind_covariance(module) first; it creates that submodule.
 void bind_covariance_cluster(pybind11::module_& module);
+void bind_production_cluster_cov(pybind11::module_& module);
 }
 #endif

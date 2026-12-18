@@ -12,11 +12,7 @@ using std::exit;
 #include <carma.h>
 #include <armadillo>
 #include "cluster_wrapper_cov.hpp"
-#include "counts_cluster_cov.h"
-#include "spectra_cluster_cov.h"
-#include "moments_cluster_cov.h"
-#include "halo_cluster_cov.h"
-#include "nonlimber_cluster_cov.h"
+#include "cluster_cov.h"
 #include "spectra_cov.h"
 #include "cosmolike/halo.h"
 #include "cosmolike/basics.h"

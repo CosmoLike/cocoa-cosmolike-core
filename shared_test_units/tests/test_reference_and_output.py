@@ -1505,7 +1505,7 @@ def test_w0wa_cluster_sources_are_build_specific():
     assert identity(saved) == identity(current)
     assert "old" == saved["files"][core + "structs_cluster.h"]
     for path in (core + "cosmo2D.c", core + "structs.h",
-                 core + "covariances/halo_cluster_cov.c",
+                 core + "covariances/cluster_cov.c",
                  "projects/survey/interface/MakefileCosmolike",
                  "projects/survey/likelihood/source_cluster.cpp"):
         changed = dict(current, files=dict(current["files"]))
