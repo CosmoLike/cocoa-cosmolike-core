@@ -1,0 +1,1189 @@
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
+#include <assert.h>
+#include <gsl/gsl_spline.h>
+#include <gsl/gsl_math.h>
+#include <gsl/gsl_sf.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <gsl/gsl_sum.h>
+#include <gsl/gsl_integration.h>
+#include <fftw3.h>
+
+#include "cosmolike/bias.h"
+#include "cosmolike/basics.h"
+#include "cfastpt/cfastpt.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/cosmo2D.h"
+#include "cosmolike/cosmo2D_scuts.h"
+#include "cosmolike/halo.h"
+#include "cosmolike/IA.h"
+#include "cosmolike/pt_cfastpt.h"
+#include "cosmolike/radial_weights.h"
+#include "cosmolike/redshift_spline.h"
+#include "cosmolike/structs.h"
+#include "log.c/src/log.h"
+
+
+
+// ---------------------------------------------------------------------------
+// Legendre sums with a multipole filter, for every spectrum nz and theta
+// bin i:
+//
+//   w_vec[nz*ntheta + i] = sum_{l=lmin}^{lmax-1} (Pl[i][l]*filter[l])*Cl[nz][l]
+//
+// The filtered counterpart of legendre_sums (cosmo2D.c; the reasons for
+// the grouping are given there): 4 spectra and 4 theta bins per pass over
+// l. The product keeps the left-to-right order of the plain reference
+// loop, sum += Pl[i][l]*filter[l]*Cl[nz][l], that is (Pl*filter)*Cl,
+// and every (nz, i) keeps its own sum, so the results are bitwise those
+// of that loop. Pl*filter is formed once per theta bin of the group
+// instead of once per (nz, i). (w_ks_tomo multiplies Cl*filter first;
+// the two orders agree to rounding.)
+//
+// Thread safety: call outside parallel regions.
+//
+// Parameters:
+//   NSIZE  - number of spectra (rows of Cl)
+//   ntheta - number of theta bins (rows of Pl)
+//   lmin   - first multipole of the sums
+//   lmax   - one past the last multipole of the sums
+//   Pl     - [ntheta][lmax] bin-averaged Legendre kernel
+//   filter - [lmax] multipole filter (the CMB beam/filter)
+//   Cl     - [NSIZE][lmax] spectra at every integer l
+//   w_vec  - output [NSIZE*ntheta], indexed nz*ntheta + i
+// ---------------------------------------------------------------------------
+static void legendre_sums_filtered(
+    const int NSIZE,
+    const int ntheta,
+    const int lmin,
+    const int lmax,
+    double** Pl,
+    const double* filter,
+    double** Cl,
+    double* w_vec
+  )
+{
+  // nz and i are the first spectrum and the first theta bin of the group,
+  // which covers spectra nz .. nz+3 and theta bins i .. i+3
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int nz=0; nz<NSIZE; nz+=4) {
+    for (int i=0; i<ntheta; i+=4) {
+      // past the end: repeats of the last valid spectrum / theta bin,
+      // computed but never stored (see legendre_sums in cosmo2D.c)
+      const int nz1 = (nz + 1 < NSIZE) ? nz + 1 : NSIZE - 1;
+      const int nz2 = (nz + 2 < NSIZE) ? nz + 2 : NSIZE - 1;
+      const int nz3 = (nz + 3 < NSIZE) ? nz + 3 : NSIZE - 1;
+      const int i1  = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
+      const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
+      const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
+
+      const double* restrict cf  = filter;
+      const double* restrict cl0 = Cl[nz];   // spectra nz .. nz+3
+      const double* restrict cl1 = Cl[nz1];
+      const double* restrict cl2 = Cl[nz2];
+      const double* restrict cl3 = Cl[nz3];
+      const double* restrict pl0 = Pl[i];    // kernel of theta bins i .. i+3
+      const double* restrict pl1 = Pl[i1];
+      const double* restrict pl2 = Pl[i2];
+      const double* restrict pl3 = Pl[i3];
+
+      // sum<a><b>: the sum of spectrum nz + a and theta bin i + b
+      double sum00 = 0.0, sum01 = 0.0, sum02 = 0.0, sum03 = 0.0;
+      double sum10 = 0.0, sum11 = 0.0, sum12 = 0.0, sum13 = 0.0;
+      double sum20 = 0.0, sum21 = 0.0, sum22 = 0.0, sum23 = 0.0;
+      double sum30 = 0.0, sum31 = 0.0, sum32 = 0.0, sum33 = 0.0;
+
+      #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
+                                   sum10,sum11,sum12,sum13,\
+                                   sum20,sum21,sum22,sum23,\
+                                   sum30,sum31,sum32,sum33)
+      for (int l=lmin; l<lmax; l++) {
+        // Pl*filter of the four theta bins: (Pl*filter)*Cl below is the
+        // product order of the reference loop
+        const double pf0 = pl0[l] * cf[l];
+        const double pf1 = pl1[l] * cf[l];
+        const double pf2 = pl2[l] * cf[l];
+        const double pf3 = pl3[l] * cf[l];
+
+        sum00 += pf0 * cl0[l];
+        sum01 += pf1 * cl0[l];
+        sum02 += pf2 * cl0[l];
+        sum03 += pf3 * cl0[l];
+
+        sum10 += pf0 * cl1[l];
+        sum11 += pf1 * cl1[l];
+        sum12 += pf2 * cl1[l];
+        sum13 += pf3 * cl1[l];
+
+        sum20 += pf0 * cl2[l];
+        sum21 += pf1 * cl2[l];
+        sum22 += pf2 * cl2[l];
+        sum23 += pf3 * cl2[l];
+
+        sum30 += pf0 * cl3[l];
+        sum31 += pf1 * cl3[l];
+        sum32 += pf2 * cl3[l];
+        sum33 += pf3 * cl3[l];
+      }
+
+      // store the sums of the spectra and theta bins that exist
+      const double sum[4][4] = {{sum00, sum01, sum02, sum03},
+                                {sum10, sum11, sum12, sum13},
+                                {sum20, sum21, sum22, sum23},
+                                {sum30, sum31, sum32, sum33}};
+      for (int a=0; a<4; a++) {
+        for (int b=0; b<4; b++) {
+          if (nz + a < NSIZE && i + b < ntheta) {
+            w_vec[(nz + a)*ntheta + (i + b)] = sum[a][b];
+          }
+        }
+      }
+    }
+  }
+}
+
+static struct { double*** tab; double lim[6]; int nlnk; int nell; }
+    dCks_ = {0};
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Cached dC_ks/dlnk (2011.06469 eq 17): interpolates a (ln k, ln l)
+// table filled by dC_ks_dlnk_tomo_limber_work (cosmo2D.c).
+//
+// One table entry = one Limber node, as in the ss case (with k in
+// h/Mpc the chi of this relation is in Mpc/h; the fK below is the same
+// distance expressed in c/H0 units):
+//
+//   fixed l:  k -> chi = (l + 1/2)/k -> a(chi) -> one evaluation of
+//   the C_ks integrand core (W_kappa - W_source*IA_A1)*W_k*P_delta
+//
+// times the change-of-variables amplitude:
+//
+//   dC_ks/dlnk(k, l) = core * pf1*pf2/fK,
+//
+// with fK = chi(a) the node's comoving distance in units of c/H0 (as in
+// the ss case: the comoving angular diameter distance only in a flat
+// cosmology) and the curved-sky prefactors of the spin-0 x spin-2
+// cross (1812.05995 eqs 74-79):
+//
+//   pf1 = l*(l+1)/(l+1/2)^2                    (CMB kappa, spin-0)
+//   pf2 = sqrt((l-1)*l*(l+1)*(l+2))/(l+1/2)^2  (shear, spin-2)
+//
+// The entry is exactly 0 when the node falls outside bin ni's source
+// support. See the _work header for the derivation and the
+// normalize-mode contract; this lookup function fills its table in the raw
+// mode (normalize = 0), so the entries are dC itself, not dC/C.
+//
+// Table design: [shear_nbin][nlnk][nell] (the ks cross has one component
+// per source bin, so there is no EE/BB leading dimension), on the same
+// (ln k, ln l) grid as the ss tables: the Ntable.dCX_dlnk k range and
+// 1 <= l <= Ntable.LMAX + 1; a (k, l) outside the table returns 0.
+//
+// When the internal coarse grids are active (Ntable.N_ell[NODES_COARSE] on
+// the ell axis, Ntable.dCX_dlnk_nlnk[NODES_COARSE] on ln k), the exact
+// evaluations run on the coarse nodes and a tensor-product bicubic
+// upsamples onto the unchanged dense table (see the strategy note in
+// the refill block).
+//
+// Cache invalidation:
+// recomputes when any of these change:
+//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
+//   redshift.random_shear, Ntable.random
+// (the same keys as the C_ks C_ell cache; the CMB beam enters only
+// downstream, in the w_ks projection, so cmb.random is not a key here.
+// Allocation and grid limits rebuild on Ntable.random, or on a change
+// of redshift.shear_nbin, which also forces a refill).
+//
+// Parameters:
+//   k  - wavenumber in (Mpc/h)^-1
+//   l  - multipole (continuous)
+//   ni - source redshift bin
+//
+// Returns:
+//   dC_ks/dlnk at (k, l) for bin ni; 0 outside the table
+// ---------------------------------------------------------------------------
+double dC_ks_dlnk_tomo_limber(
+    const double k,   // wavenumber in (Mpc/h)^-1
+    const double l,   // multipole
+    const int ni      // source redshift bin
+  )
+{
+  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double*** table;
+  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
+  static double lim[6];
+  static int nell;
+  static int nlnk;
+  static double* lnkx = NULL; // fine ln k nodes
+  static double* lxv = NULL;  // fine ell values
+  static int nkc = 0;         // used ln k node count (= nlnk when exact)
+  static int nlc = 0;         // used ell node count  (= nell when exact)
+  static double dkc = 0.;     // used grid spacings (ln k, ln l)
+  static double dlc = 0.;
+  static double* lnkc = NULL; // coarse ln k nodes
+  static double* lxc = NULL;  // coarse ell values
+  static double*** tabc = NULL; // coarse dC values
+
+  // one row per source bin: cache[5] holds the bin count of the tables
+  if (NULL == table ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) redshift.shear_nbin) {
+    nell = Ntable.N_ell[NODES_DENSE];
+    lim[0] = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
+    lim[1] = log(Ntable.LMAX + 1.);
+    lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.);
+
+    nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+    lim[3] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
+
+    if (table != NULL) free(table);
+    table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
+
+    dCks_.tab = table;
+    for (int j=0; j<6; j++) {
+      dCks_.lim[j] = lim[j];
+    }
+    dCks_.nlnk = nlnk;
+    dCks_.nell = nell;
+
+    if (lnkx != NULL) free(lnkx);
+    lnkx = (double*) malloc1d(nlnk);
+    for (int f=0; f<nlnk; f++) {
+      lnkx[f] = lim[3] + f*lim[5];
+    }
+    if (lxv != NULL) free(lxv);
+    lxv = (double*) malloc1d(nell);
+    for (int i=0; i<nell; i++) {
+      lxv[i] = exp(lim[0] + i*lim[2]);
+    }
+
+    // Coarse-grid workspace: allocations live here, in the Ntable
+    // rebuild block; the per-cosmology refill only fills. Each axis
+    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
+    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
+    // (where the BAO wiggles live; structs.c records the measured RF
+    // error of its default). An axis whose knob is 0 (off) or out of
+    // range - fewer than the 4 nodes a natural cubic spline needs, or
+    // not below the exact count - keeps its exact count.
+    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
+    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
+    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+    const int nl_int = Ntable.N_ell[NODES_COARSE];
+    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
+    nlc = (nl_int > 3 && nl_int < nell) ? nl_int : nell;
+    dkc = (lim[4] - lim[3]) / ((double) nkc - 1.0);
+    dlc = (lim[1] - lim[0]) / ((double) nlc - 1.0);
+    if (nkc < nlnk || nlc < nell) {
+      lnkc = (double*) malloc1d(nkc);
+      for (int f=0; f<nkc; f++) {
+        lnkc[f] = lim[3] + f*dkc;
+      }
+      lxc = (double*) malloc1d(nlc);
+      for (int i=0; i<nlc; i++) {
+        lxc[i] = exp(lim[0] + i*dlc);
+      }
+      tabc = (double***) malloc3d(redshift.shear_nbin, nkc, nlc);
+    }
+  }
+  if (fdiff2(cache[0], cosmology.random) ||
+      fdiff2(cache[1], nuisance.random_photoz_shear) ||
+      fdiff2(cache[2], nuisance.random_ia) ||
+      fdiff2(cache[3], redshift.random_shear) ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) redshift.shear_nbin)
+  {
+    if (nkc < nlnk || nlc < nell) {
+      // Internal coarse grid, in 2D: exact single-node Limber on the
+      // (nkc x nlc) coarse nodes, then the tensor-product natural
+      // bicubic of spline2d_upsample_uniform fills the unchanged
+      // dense table (full strategy note: dC_ss_dlnk_tomo_limber's
+      // refill above; the ell axis is smooth, the ln k axis carries
+      // the BAO wiggles; structs.c records the default's measured RF
+      // error).
+      dC_ks_dlnk_tomo_limber_work(lnkc, nkc, lxc, nlc,
+                                redshift.shear_nbin, 0, tabc);
+
+      // one tensor-product bicubic upsample per stored plane (each
+      // call reads and writes only its own plane, so the planes
+      // thread freely); an axis left exact passes through
+      // (near-)unchanged
+      #pragma omp parallel for schedule(static)
+      for (int nz=0; nz<redshift.shear_nbin; nz++) {
+        spline2d_upsample_uniform(tabc[nz], nkc, nlc, dkc, dlc,
+                                  table[nz], nlnk, nell);
+      }
+    }
+    else {
+      // exact fill: one single-node Limber evaluation per dense
+      // (ln k, ln l) node, no upsampling
+      dC_ks_dlnk_tomo_limber_work(lnkx, nlnk, lxv, nell,
+                                redshift.shear_nbin, 0, table);
+    }
+    cache[0] = cosmology.random;
+    cache[1] = nuisance.random_photoz_shear;
+    cache[2] = nuisance.random_ia;
+    cache[3] = redshift.random_shear;
+    cache[4] = Ntable.random;
+    cache[5] = (uint64_t) redshift.shear_nbin;
+  }
+  if (ni < 0 || ni > redshift.shear_nbin - 1) {
+    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+  }
+  const double lnl = log(l);
+  const double lnk = log(k);
+  return (lnk < lim[3] || lnk > lim[4]) ? 0.0 :
+         (lnl < lim[0] || lnl > lim[1]) ? 0.0 :
+         interpol2d(table[ni],
+                    nlnk, lim[3], lim[4], lim[5], lnk,
+                    nell, lim[0], lim[1], lim[2], lnl);
+}
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Cached dlnC_ks/dlnk = (dC_ks/dlnk)/C_ks (2011.06469 eq 17): interpolates
+// a (ln k, ln l) table filled by the normalized (normalize = 1) mode of
+// dC_ks_dlnk_tomo_limber_work, which computes the C_ks rows with its own
+// per-bin quadrature and divides each dC row in place (see
+// dC_ks_dlnk_tomo_limber above for the tabulated node amplitude).
+//
+// Each tabulated numerator entry is the single Limber-node evaluation
+//
+//   dC_ks/dlnk(k, l) = core * pf1*pf2/fK,
+//
+// at chi(a) = (l + 1/2)/k (see dC_ks_dlnk_tomo_limber above for the
+// spin-0 x spin-2 prefactors), and the denominator C_ks(l) row comes
+// from the _work function's own per-bin Gauss-Legendre quadrature. The
+// division is guarded: an effectively zero dC entry passes through
+// unnormalized and an effectively zero C_ks maps the entry to 0.
+//
+// Table design: [shear_nbin][nlnk][nell] (one component per source
+// bin), with nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE] log-spaced k in
+// [Ntable.dCX_dlnk_k[RANGE_MIN], Ntable.dCX_dlnk_k[RANGE_MAX]] and
+// nell = Ntable.N_ell[NODES_DENSE] log-spaced multipoles covering
+// 1 <= l <= Ntable.LMAX + 1 (the same grid as
+// dC_ks_dlnk_tomo_limber); lookups interpolate bilinearly in
+// (ln k, ln l) and a (k, l) outside the table returns 0.
+//
+// When the internal coarse grids are active (Ntable.N_ell[NODES_COARSE] on
+// the ell axis, Ntable.dCX_dlnk_nlnk[NODES_COARSE] on ln k), the exact
+// evaluations run on the coarse nodes and a tensor-product bicubic
+// upsamples onto the unchanged dense table (see the strategy note in
+// the refill block).
+//
+// Cache invalidation:
+// recomputes when any of these change:
+//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
+//   redshift.random_shear, Ntable.random
+// (cmb.random is not a key: the CMB beam enters only downstream, in
+// the w_ks projection. Allocation and grid limits rebuild on
+// Ntable.random, or on a change of redshift.shear_nbin, which also
+// forces a refill).
+//
+// Parameters:
+//   k  - wavenumber in (Mpc/h)^-1
+//   l  - multipole (continuous)
+//   ni - source redshift bin
+//
+// Returns:
+//   dlnC_ks/dlnk at (k, l) for bin ni; 0 outside the table
+// ---------------------------------------------------------------------------
+double dlnC_ks_dlnk_tomo_limber(
+    const double k,   // wavenumber in (Mpc/h)^-1
+    const double l,   // multipole
+    const int ni      // source redshift bin
+  )
+{
+  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double*** table;
+  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
+  static double lim[6];
+  static int nell;
+  static int nlnk;
+  static double* lnkx = NULL; // fine ln k nodes
+  static double* lxv = NULL;  // fine ell values
+  static int nkc = 0;         // used ln k node count (= nlnk when exact)
+  static int nlc = 0;         // used ell node count  (= nell when exact)
+  static double dkc = 0.;     // used grid spacings (ln k, ln l)
+  static double dlc = 0.;
+  static double* lnkc = NULL; // coarse ln k nodes
+  static double* lxc = NULL;  // coarse ell values
+  static double*** tabc = NULL; // coarse dC values
+
+  // one row per source bin: cache[5] holds the bin count of the tables
+  if (NULL == table ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) redshift.shear_nbin) {
+    nell = Ntable.N_ell[NODES_DENSE];
+    lim[0] = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
+    lim[1] = log(Ntable.LMAX + 1.);
+    lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.);
+
+    nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+    lim[3] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
+
+    if (table != NULL) free(table);
+    table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
+
+    if (lnkx != NULL) free(lnkx);
+    lnkx = (double*) malloc1d(nlnk);
+    for (int f=0; f<nlnk; f++) {
+      lnkx[f] = lim[3] + f*lim[5];
+    }
+    if (lxv != NULL) free(lxv);
+    lxv = (double*) malloc1d(nell);
+    for (int i=0; i<nell; i++) {
+      lxv[i] = exp(lim[0] + i*lim[2]);
+    }
+
+    // Coarse-grid workspace: allocations live here, in the Ntable
+    // rebuild block; the per-cosmology refill only fills. Each axis
+    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
+    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
+    // (where the BAO wiggles live; structs.c records the measured RF
+    // error of its default). An axis whose knob is 0 (off) or out of
+    // range - fewer than the 4 nodes a natural cubic spline needs, or
+    // not below the exact count - keeps its exact count.
+    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
+    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
+    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+    const int nl_int = Ntable.N_ell[NODES_COARSE];
+    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
+    nlc = (nl_int > 3 && nl_int < nell) ? nl_int : nell;
+    dkc = (lim[4] - lim[3]) / ((double) nkc - 1.0);
+    dlc = (lim[1] - lim[0]) / ((double) nlc - 1.0);
+    if (nkc < nlnk || nlc < nell) {
+      lnkc = (double*) malloc1d(nkc);
+      for (int f=0; f<nkc; f++) {
+        lnkc[f] = lim[3] + f*dkc;
+      }
+      lxc = (double*) malloc1d(nlc);
+      for (int i=0; i<nlc; i++) {
+        lxc[i] = exp(lim[0] + i*dlc);
+      }
+      tabc = (double***) malloc3d(redshift.shear_nbin, nkc, nlc);
+    }
+  }
+  if (fdiff2(cache[0], cosmology.random) ||
+      fdiff2(cache[1], nuisance.random_photoz_shear) ||
+      fdiff2(cache[2], nuisance.random_ia) ||
+      fdiff2(cache[3], redshift.random_shear) ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) redshift.shear_nbin)
+  {
+    if (nkc < nlnk || nlc < nell) {
+      // Internal coarse grid, in 2D: exact single-node Limber on the
+      // (nkc x nlc) coarse nodes, then the tensor-product natural
+      // bicubic of spline2d_upsample_uniform fills the unchanged
+      // dense table (full strategy note: dC_ss_dlnk_tomo_limber's
+      // refill above; the ell axis is smooth, the ln k axis carries
+      // the BAO wiggles; structs.c records the default's measured RF
+      // error).
+      dC_ks_dlnk_tomo_limber_work(lnkc, nkc, lxc, nlc,
+                                redshift.shear_nbin, 1, tabc);
+
+      // one tensor-product bicubic upsample per stored plane (each
+      // call reads and writes only its own plane, so the planes
+      // thread freely); an axis left exact passes through
+      // (near-)unchanged
+      #pragma omp parallel for schedule(static)
+      for (int nz=0; nz<redshift.shear_nbin; nz++) {
+        spline2d_upsample_uniform(tabc[nz], nkc, nlc, dkc, dlc,
+                                  table[nz], nlnk, nell);
+      }
+    }
+    else {
+      // exact fill: one single-node Limber evaluation per dense
+      // (ln k, ln l) node, no upsampling
+      dC_ks_dlnk_tomo_limber_work(lnkx, nlnk, lxv, nell,
+                                redshift.shear_nbin, 1, table);
+    }
+    cache[0] = cosmology.random;
+    cache[1] = nuisance.random_photoz_shear;
+    cache[2] = nuisance.random_ia;
+    cache[3] = redshift.random_shear;
+    cache[4] = Ntable.random;
+    cache[5] = (uint64_t) redshift.shear_nbin;
+  }
+  if (ni < 0 || ni > redshift.shear_nbin - 1) {
+    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+  }
+  const double lnl = log(l);
+  const double lnk = log(k);
+  return (lnk < lim[3] || lnk > lim[4]) ? 0.0 :
+         (lnl < lim[0] || lnl > lim[1]) ? 0.0 :
+         interpol2d(table[ni],
+                    nlnk, lim[3], lim[4], lim[5], lnk,
+                    nell, lim[0], lim[1], lim[2], lnl);
+}
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// RF of C_ks over kmax, exact from the tabulated response.
+//
+// RF(kmax) is the fraction of the total absolute log response below
+// kmax,
+//
+//   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
+//            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,
+//
+// and the response it integrates is the dlnC_ks_dlnk table read at
+// fixed l: a table on the uniform Ntable.dCX_dlnk grid in ln k,
+// read by bilinear interpolation in (ln k, ln l) - at fixed l that
+// read is linear between the ln k nodes - and exactly zero outside
+// the grid. The integrand is therefore piecewise linear, and both
+// integrals are closed form (see scuts_abs_lin_full/_part above):
+// no quadrature rule, no error.
+//
+// Per (source bin, multipole) row:
+//
+//   sample the response at the grid's own ln k nodes
+//     -> cumulative sum of the per-interval |v| integrals
+//        (trapezoids, sign-crossing triangles)
+//     -> denominator = the full cumulative
+//     -> every requested kmax = prefix + the cut last piece,
+//        found by one division and a cast (uniform grid, no search)
+//
+// Vanishing-denominator guard kept for symmetry with RF_C_ss: a zero
+// full cumulative writes 0, never 0/0 = NaN.
+//
+// Cache invalidation:
+// none (stateless); each call first builds (or reuses) the cached
+// dlnC_ks table with one single-threaded read, and the parallel
+// rows then sample it read-only.
+//
+// Parameters:
+//   lnkmaxx - ln kmax values (length nkmax), k in (Mpc/h)^-1
+//   nkmax   - number of ln kmax values
+//   lx      - multipole values (length nl)
+//   nl      - number of multipole values
+//   NSIZE   - number of source tomographic bins (= shear_nbin)
+//   table   - output [NSIZE][nkmax][nl]
+//
+// Returns:
+//   void (table filled for every kmax and multipole)
+// ---------------------------------------------------------------------------
+void RF_C_ks_tomo_limber_work(
+    const double* lnkmaxx, // ln kmax values (length nkmax), k in (Mpc/h)^-1
+    const int nkmax,       // number of ln kmax values
+    const double* lx,      // multipole values (length nl)
+    const int nl,          // number of multipole values
+    const int NSIZE,       // number of source tomographic bins (= shear_nbin)
+    double*** table        // output [NSIZE][nkmax][nl]
+  )
+{
+  if (nkmax <= 0) {
+    log_fatal("nkmax = %d must be positive", nkmax);
+    exit(1);
+  }
+  const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+  const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
+                    / ((double) nlnk - 1.0);
+  const double lnk1 = lnk0 + (nlnk - 1)*dx;
+  double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
+  for (int f = 0; f < nlnk; f++) {
+    kv[f] = exp(lnk0 + f*dx);
+  }
+  // build the cached dlnC_ks table single-threaded before the
+  // parallel region below reads it
+  (void) dlnC_ks_dlnk_tomo_limber(1.0, lx[0], 0);
+  #pragma omp parallel
+  {
+    double* prof = (double*) malloc1d(nlnk); // one row's response
+    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    #pragma omp for collapse(2) schedule(static)
+    for (int nz = 0; nz < NSIZE; nz++) {
+      for (int i = 0; i < nl; i++) {
+        const double l = lx[i];
+        for (int f = 0; f < nlnk; f++) {
+          prof[f] = dlnC_ks_dlnk_tomo_limber(kv[f], l, nz);
+        }
+        cum[0] = 0.0;
+        for (int f = 1; f < nlnk; f++) {
+          cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
+        }
+        const double dden = cum[nlnk-1];
+        for (int m = 0; m < nkmax; m++) {
+          const double L = lnkmaxx[m];
+          double num;
+          if (L <= lnk0) {
+            num = 0.0;
+          }
+          else if (L >= lnk1) {
+            num = dden;
+          }
+          else {
+            const double r = (L - lnk0)/dx;
+            int j = (int) r; // interval's left node (uniform grid)
+            if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
+              j = nlnk - 2;
+            }
+            num = cum[j] +
+                  scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
+          }
+          table[nz][m][i] = (fabs(dden) > 1e-300) ? num/dden : 0.0;
+        }
+      }
+    }
+    free(prof);
+    free(cum);
+  } // end of the parallel region
+  free(kv);
+}
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// dlnw_ks/dlnk at one wavenumber, for every source bin and angular bin
+// (2011.06469 eq 17):
+//
+//   dw_ks/dlnk(theta) = sum_l Pl(theta, l) * cmbf(l) * dC_ks(k, l)
+//   dlnw_ks/dlnk      = (dw_ks/dlnk) / w_ks(theta)
+//
+// Pipeline (the same design as dlnxi_dlnk_pm_tomo_nointerp, with the
+// w_ks projection in place of xi_pm's):
+//   1. read dC_ks/dlnk at this k on the cached dC table's own multipole
+//      log-grid (an exact-node read in ln l), so only the ln k direction
+//      is interpolated;
+//   2. gather those rows onto every integer multipole with the vectorized
+//      linear interpolation of limber_fill_interp;
+//   3. Legendre-sum against the bin-averaged Pl kernel (the same spin-0
+//      x spin-2, gamma_t-type kernel as w_ks_tomo) with each multipole
+//      weighted by the CMB filter cmbf(l) = beam_cmb(l) (times the
+//      HEALPix pixel window when one is loaded), exactly as w_ks_tomo
+//      filters its C_l before summing;
+//   4. normalize by w_ks(theta).
+// Steps 1 and 2 combined equal one bilinear (ln k, ln l) read of the
+// 2D table at each integer multipole (same knots, same weights), so
+// splitting the read loses no accuracy and no per-multipole cache is
+// needed.
+//
+// Static state, rebuilt when Ntable or the tomography change:
+//   Pl[Ntheta][LMAX] - bin-averaged Legendre kernel (as in w_ks_tomo)
+//   ln_ell[LMAX]     - log(l) at every integer multipole
+//   dCgrid[NSIZE][N_ell], cx[NSIZE][LMAX] - work arrays the pipeline
+//                      overwrites on every call
+//   cmbf[LMAX]       - CMB filter, refilled when cmb or Ntable change
+//
+// Cache invalidation:
+// Ntable.random (or a tomography-size change)
+// rebuilds the static geometry; cmbf refills on cmb.random or
+// Ntable.random only. A change of redshift.shear_nbin alone therefore
+// reallocates cmbf without refilling it (the body note below): bump
+// cmb.random or Ntable.random together with the bin count, or cmbf is
+// read with unfilled heap memory. No cosmology key is needed: the
+// cosmology enters only through the cached dC and w_ks tables read on
+// every call.
+//
+// Parameters:
+//   k - wavenumber in (Mpc/h)^-1
+//
+// Returns:
+//   newly allocated [NSIZE*Ntheta] array of dlnw_ks/dlnk values (caller
+//   frees), flattened as nz*Ntheta + i over (source bin nz, angular
+//   bin i) with NSIZE = redshift.shear_nbin; all zeros when k is
+//   outside the open interval (Ntable.dCX_dlnk_k[RANGE_MIN],
+//   Ntable.dCX_dlnk_k[RANGE_MAX])
+// ---------------------------------------------------------------------------
+double* dlnw_ks_dlnk_tomo_nointerp(
+    const double k    // wavenumber in (Mpc/h)^-1
+  ) // returns [NSIZE*Ntheta] (caller frees), NSIZE = shear_nbin
+{
+  static double** Pl = NULL;
+  static double* cmbf = NULL;   // CMB filter
+  static double* ln_ell = NULL;
+  static double** dCgrid = NULL; // dC at one k on the table's ell grid
+  static double** cx = NULL;     // dC at one k at every integer multipole
+  static int NSIZE_alloc = 0;
+  static uint64_t cache[MAX_SIZE_ARRAYS];
+  // the kernel formulas below divide by l (and the l < lmin rows are
+  // zeroed): the monopole is excluded, so the sums start at lmin = 1
+  const int lmin = 1;
+  if (0 == Ntable.Ntheta) {
+    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+  }
+  const int NSIZE = redshift.shear_nbin;
+  if (NSIZE <= 0) {
+    log_fatal("dlnw_ks requested but redshift.shear_nbin = %d", NSIZE);
+    exit(1);
+  }
+  if (NULL == Pl || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
+  {
+    if (Pl != NULL) free(Pl);
+    Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
+
+    double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
+    double** Pmin  = P[0]; double** Pmax  = P[1];
+
+    double xmin[Ntable.Ntheta];
+    double xmax[Ntable.Ntheta];
+    for (int i=0; i<Ntable.Ntheta; i++)
+    { // Cocoa: do not thread (static variables inside set_bin_average
+      // are initialized on first call)
+      bin_avg r = set_bin_average(i, 0);
+      xmin[i] = r.xmin;
+      xmax[i] = r.xmax;
+    }
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int i=0; i<Ntable.Ntheta; i++) {
+      for (int l=0; l<(Ntable.LMAX+1); l++) {
+        bin_avg r  = set_bin_average(i, l);
+        Pmin[i][l] = r.Pmin;
+        Pmax[i][l] = r.Pmax;
+      }
+    }
+    for (int i=0; i<Ntable.Ntheta; i++) {
+      for (int l=0; l<lmin; l++) {
+        Pl[i][l] = 0.0;
+      }
+    }
+    // the same bin-averaged spin-0 x spin-2 kernel as w_ks_tomo (see the
+    // w_gammat kernel documentation for the derivation)
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int i=0; i<Ntable.Ntheta; i++) {
+      for (int l=lmin; l<Ntable.LMAX; l++) {
+        Pl[i][l] = (2.*l+1)/(4.*M_PI*l*(l+1)*(xmin[i]-xmax[i]))
+          *((l+2./(2*l+1.))*(Pmin[i][l-1]-Pmax[i][l-1])
+          +(2-l)*(xmin[i]*Pmin[i][l]-xmax[i]*Pmax[i][l])
+          -2./(2*l+1.)*(Pmin[i][l+1]-Pmax[i][l+1]));
+      }
+    }
+    free(P);
+
+    if (cmbf != NULL) free(cmbf);
+    cmbf = (double*) malloc1d(Ntable.LMAX);
+
+    if (ln_ell != NULL) free(ln_ell);
+    ln_ell = (double*) malloc1d(Ntable.LMAX);
+    ln_ell[0] = 0.0; // unused (the sums start at lmin = 1)
+    for (int l=1; l<Ntable.LMAX; l++) {
+      ln_ell[l] = log((double) l);
+    }
+    // per-call work arrays whose sizes only change with Ntable or the
+    // tomography: allocated once here, overwritten on every call
+    if (dCgrid != NULL) free(dCgrid);
+    dCgrid = (double**) malloc2d(NSIZE, Ntable.N_ell[NODES_DENSE]);
+    zero2d(dCgrid, NSIZE, Ntable.N_ell[NODES_DENSE]);
+    if (cx != NULL) free(cx);
+    cx = (double**) malloc2d(NSIZE, Ntable.LMAX);
+    zero2d(cx, NSIZE, Ntable.LMAX);
+    NSIZE_alloc = NSIZE;
+    cache[4] = Ntable.random;
+  }
+  // CMB filter, exactly as w_ks_tomo builds it. cache[6] tracks Ntable
+  // separately from the geometry block above, so a reallocation caused
+  // by an Ntable change also refills the filter. A reallocation caused
+  // only by a change of redshift.shear_nbin (NSIZE != NSIZE_alloc) does
+  // not: cmbf is then left unfilled.
+  if (fdiff2(cache[5], cmb.random) || fdiff2(cache[6], Ntable.random)) {
+    #pragma omp parallel for schedule(static)
+    for (int l=0; l<Ntable.LMAX; l++) {
+      double f = beam_cmb(l);
+      if (cmb.healpixwin_ncls > 0) {
+        f *= w_pixel(l);
+      }
+      cmbf[l] = f;
+    }
+    cache[5] = cmb.random;
+    cache[6] = Ntable.random;
+  }
+  double* ans = (double*) calloc1d(NSIZE*Ntable.Ntheta);
+  const double lnk = log(k);
+  if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) && lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
+    // build (or reuse) the cached dC table single-threaded before the
+    // parallel loops below read it
+    (void) dC_ks_dlnk_tomo_limber(k, (double) limits.LMIN_tab, 0);
+    // dC_ks/dlnk at this k on the dC table's own multipole log-grid.
+    // la/ldx must reproduce the dC table's ln l grid (lim[0], lim[2])
+    // exactly: the exact-node read here, and limber_fill_interp's
+    // inverse map below, rely on the two grids being the same
+    const int nell = Ntable.N_ell[NODES_DENSE];
+    const double la = 0.0; // ln(l = 1): the dC table's multipole grid start
+    const double ldx = (log(Ntable.LMAX + 1.) - la)/((double) nell - 1.);
+    // the same fixed-weight two-row blend as the ss fill above, on
+    // the dCks_ struct (one weight tk for every (bin, ell) entry)
+    const double rk = (log(k) - dCks_.lim[3])/dCks_.lim[5];
+    int fk = (int) rk;
+    if (fk > dCks_.nlnk - 2) { // 1-ulp division overshoot near kmax
+      fk = dCks_.nlnk - 2;
+    }
+    const double tk = rk - fk;
+    // SIMDe-vectorized fixed-weight blend (limber_krow_blend), one
+    // plane per source bin
+    #pragma omp parallel for schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      const double* r0[1] = {dCks_.tab[nz][fk]};
+      const double* r1[1] = {dCks_.tab[nz][fk+1]};
+      double* out1[1] = {dCgrid[nz]};
+      limber_krow_blend(1, r0, r1, out1, tk, nell);
+    }
+    // gather onto every integer multipole (vectorized linear interpolation)
+    #pragma omp parallel for schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      const double* tab1[1] = {dCgrid[nz]};
+      double* out1[1] = {cx[nz]};
+      limber_fill_interp(1, tab1, out1, lmin, Ntable.LMAX, ln_ell,
+                         la, 1.0/ldx, nell);
+    }
+    legendre_sums_filtered(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX,
+                           Pl, cmbf, cx, ans);
+    // warm w_ks_tomo's cached table single-threaded (one call builds
+    // every bin; the third argument is the limber flag, 1 = Limber);
+    // the parallel loop below then only reads it
+    (void) w_ks_tomo(0, 0, 1);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      for (int i=0; i<Ntable.Ntheta; i++) {
+        const int q = nz * Ntable.Ntheta + i;
+        // double guard, as in the dlnC fill (cosmo2D.c): a ~0
+        // derivative stays 0 without reading w_ks, and a ~0 w_ks
+        // denominator maps to 0, so the ratio never blows up where
+        // the signal vanishes (w_ks_tomo's last argument is the
+        // limber flag, 1 = Limber)
+        const double dwksdlnk = ans[q];
+        if (fabs(ans[q]) > 1.e-50) {
+          const double wks = w_ks_tomo(i, nz, 1);
+          ans[q] = (fabs(wks) > 1.e-50) ? dwksdlnk/wks : 0.0;
+        }
+      }
+    }
+  }
+  return ans;
+}
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Cached dlnw_ks/dlnk: interpolates in ln k a table of
+// dlnw_ks_dlnk_tomo_nointerp results (see that header for the quantity
+// and the pipeline). This is what the RF_w_ks integrals read.
+//
+// The tabulated quantity (2011.06469 eq 17) is
+//
+//   dw_ks/dlnk(theta) = sum_l Pl(theta, l) * cmbf(l) * dC_ks(k, l)
+//   dlnw_ks/dlnk      = (dw_ks/dlnk) / w_ks(theta),
+//
+// with each dC read from the cached dC_ks_dlnk_tomo_limber table (one
+// Limber node per (k, l), amplitude pf1*pf2/fK), Pl the bin-averaged
+// spin-0 x spin-2 Legendre kernel of w_ks_tomo, and cmbf the CMB
+// beam/pixel-window filter w_ks_tomo applies.
+//
+// Table design: [shear_nbin*Ntheta][nlnk], one row per (source bin x
+// angular bin), with nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE]
+// log-spaced k in [Ntable.dCX_dlnk_k[RANGE_MIN],
+// Ntable.dCX_dlnk_k[RANGE_MAX]]; lookups interpolate linearly in ln k
+// and a k outside the grid returns 0. Each nointerp call returns every
+// bin at one k; the fill calls it once per coarse ln k node and
+// upsamples with a natural cubic spline when the coarse grid is active
+// (as in dlnxi_dlnk_pm_tomo above), once per dense node otherwise. The
+// two end nodes lie on the edges of the nointerp's open k interval,
+// where it returns zeros.
+//
+// Cache invalidation:
+// recomputes when any of these change:
+//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
+//   redshift.random_shear, Ntable.random, cmb.random
+// (cmb.random is a key here, unlike the Fourier-space dC tables, because
+// the CMB beam enters the w_ks projection; allocation and grid limits
+// rebuild on Ntable.random, or on a change of redshift.shear_nbin,
+// which also forces a refill).
+//
+// Parameters:
+//   k  - wavenumber in (Mpc/h)^-1
+//   nt - angular bin index (0..Ntheta-1)
+//   ni - source redshift bin
+//
+// Returns:
+//   dlnw_ks/dlnk at k for (theta_nt, ni); 0 outside the grid
+// ---------------------------------------------------------------------------
+double dlnw_ks_dlnk_tomo(
+    const double k,   // wavenumber in (Mpc/h)^-1
+    const int nt,     // angular bin index (0..Ntheta-1)
+    const int ni      // source redshift bin
+  )
+{
+  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double** table = NULL;
+  // lim = ln k grid: (min, max, step)
+  static double lim[3];
+  static int nlnk;
+  static int nkc = 0;     // used coarse ln k count (= nlnk when exact)
+  static double dkc = 0.; // coarse grid spacing in ln k
+  static int* qidx = NULL;      // fine node -> coarse interval (uniform
+  static double* qdel = NULL;   //   grids: precomputed, no search)
+  static double** tabc = NULL;  // coarse dlnw values
+  static double** cspl = NULL;  // natural-cubic-spline c coefficients
+  const int NSIZE = redshift.shear_nbin;
+  if (0 == Ntable.Ntheta) {
+    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+  }
+  // one row per source bin: cache[6] holds the bin count of the tables
+  if (NULL == table ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[6] != (uint64_t) NSIZE) {
+    nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+    lim[0] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    lim[1] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    lim[2] = (lim[1] - lim[0]) / ((double) nlnk - 1.);
+    if (table != NULL) free(table);
+    table = (double**) malloc2d(NSIZE*Ntable.Ntheta, nlnk);
+
+    // Coarse-grid workspace: allocations live here, in the Ntable
+    // rebuild block; the per-cosmology refill only fills. Unlike the
+    // dC tables (whose nodes are cheap), every ln k node of this
+    // cache costs one full dlnw nointerp build - the expensive-node case
+    // the coarse-exact + cubic-upsample pattern exists for. The same
+    // scale-cut k knob gates both grids
+    // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
+    // > 3 because a natural cubic spline needs 4 nodes).
+    if (qidx != NULL) { free(qidx); qidx = NULL; }
+    if (qdel != NULL) { free(qdel); qdel = NULL; }
+    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
+    dkc = (lim[1] - lim[0]) / ((double) nkc - 1.0);
+    if (nkc < nlnk) {
+      qidx = (int*) malloc(sizeof(int)*nlnk);
+      qdel = (double*) malloc1d(nlnk);
+      for (int f=0; f<nlnk; f++) {
+        // fine node f -> its coarse interval and offset: both grids
+        // are uniform in ln k with shared endpoints, so the map is
+        // arithmetic and a cast, clamped onto the last interval
+        // against a 1-ulp division overshoot near the top endpoint
+        const double r = (double) f * lim[2] / dkc;
+        int j = (int) r;
+        if (j > nkc - 2) {
+          j = nkc - 2;
+        }
+        qidx[f] = j;
+        qdel[f] = (r - j) * dkc;
+      }
+      tabc = (double**) malloc2d(NSIZE*Ntable.Ntheta, nkc);
+      cspl = (double**) malloc2d(NSIZE*Ntable.Ntheta, nkc);
+    }
+  }
+  if (fdiff2(cache[0], cosmology.random) ||
+      fdiff2(cache[1], nuisance.random_photoz_shear) ||
+      fdiff2(cache[2], nuisance.random_ia) ||
+      fdiff2(cache[3], redshift.random_shear) ||
+      fdiff2(cache[4], Ntable.random) ||
+      fdiff2(cache[5], cmb.random) ||
+      cache[6] != (uint64_t) NSIZE)
+  {
+    if (nkc < nlnk) {
+      // coarse exact nointerp builds + house cubic upsample in ln k,
+      // as in dlnxi_dlnk_pm_tomo above (serial f loop for the same
+      // nesting reason: each nointerp call parallelizes internally)
+      for (int f=0; f<nkc; f++) {
+        double* tmp = dlnw_ks_dlnk_tomo_nointerp(exp(lim[0] + f*dkc));
+        for (int nz=0; nz<NSIZE; nz++) {
+          for (int i=0; i<Ntable.Ntheta; i++) {
+            const int q = nz * Ntable.Ntheta + i;
+            tabc[q][f] = tmp[q];
+          }
+        }
+        free(tmp);
+      }
+      const int nrows = NSIZE*Ntable.Ntheta;
+      #pragma omp parallel for schedule(static)
+      for (int q=0; q<nrows; q++) {
+        spline_coeffs_uniform(tabc[q], nkc, dkc, cspl[q]);
+      }
+      // same Horner spline evaluation as dlnxi_dlnk_pm_tomo above
+      // (b hits the right node, d makes S'' linear; qidx/qdel are
+      // the precomputed interval and offset of each fine node)
+      #pragma omp parallel for collapse(2) schedule(static)
+      for (int q=0; q<nrows; q++) {
+        for (int f=0; f<nlnk; f++) {
+          const double* restrict y = tabc[q];
+          const double* restrict cc = cspl[q];
+          const int j = qidx[f];
+          const double b = (y[j+1] - y[j])/dkc
+                           - dkc*(cc[j+1] + 2.0*cc[j])/3.0;
+          const double d = (cc[j+1] - cc[j])/(3.0*dkc);
+          table[q][f] = y[j] + qdel[f]*(b + qdel[f]*(cc[j] + qdel[f]*d));
+        }
+      }
+    }
+    else {
+      // exact build: one nointerp call per dense ln k node, as in
+      // dlnxi_dlnk_pm_tomo above
+      for (int f=0; f<nlnk; f++) {
+        double* tmp = dlnw_ks_dlnk_tomo_nointerp(exp(lim[0] + f*lim[2]));
+        for (int nz=0; nz<NSIZE; nz++) {
+          for (int i=0; i<Ntable.Ntheta; i++) {
+            const int q = nz * Ntable.Ntheta + i;
+            table[q][f] = tmp[q];
+          }
+        }
+        free(tmp);
+      }
+    }
+    cache[0] = cosmology.random;
+    cache[1] = nuisance.random_photoz_shear;
+    cache[2] = nuisance.random_ia;
+    cache[3] = redshift.random_shear;
+    cache[4] = Ntable.random;
+    cache[5] = cmb.random;
+    cache[6] = (uint64_t) NSIZE;
+  }
+  if (nt < 0 || nt > Ntable.Ntheta - 1) {
+    log_fatal("error in selecting bin number nt = %d", nt); exit(1);
+  }
+  if (ni < 0 || ni > redshift.shear_nbin - 1) {
+    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+  }
+  const int q = ni*Ntable.Ntheta + nt;
+  if (q < 0 || q > NSIZE*Ntable.Ntheta - 1) {
+    log_fatal("internal logic error in selecting bin number"); exit(1);
+  }
+  const double lnk = log(k);
+  return (lnk < lim[0] || lnk > lim[1]) ? 0.0 :
+         interpol1d(table[q], nlnk, lim[0], lim[1], lim[2], lnk);
+}
+
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// RF of w_ks over kmax, exact from the tabulated response.
+//
+// RF(kmax) is the fraction of the total absolute log response below
+// kmax,
+//
+//   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
+//            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,
+//
+// and the response it integrates is the dlnw_ks_dlnk_tomo cache:
+// a table on the uniform Ntable.dCX_dlnk grid in ln k, read by
+// linear interpolation and exactly zero outside the grid. The
+// integrand is therefore piecewise linear, and both integrals are
+// closed form (see scuts_abs_lin_full/_part above): no quadrature
+// rule, no error.
+//
+// Per (source bin, angular bin) row:
+//
+//   sample the response at the grid's own ln k nodes
+//     -> cumulative sum of the per-interval |v| integrals
+//        (trapezoids, sign-crossing triangles)
+//     -> denominator = the full cumulative
+//     -> every requested kmax = prefix + the cut last piece,
+//        found by one division and a cast (uniform grid, no search)
+//
+// No vanishing-denominator guard: w_ks has no identically-zero rows
+// (there is no BB analog here), so the full cumulative is positive
+// whenever the tabulated response is not identically zero.
+//
+// Cache invalidation:
+// none (stateless); each call first builds (or reuses) the cached
+// dlnw_ks table with one single-threaded read, and the parallel
+// rows then sample it read-only.
+//
+// Parameters:
+//   lnkmaxx - ln kmax values (length nkmax), k in (Mpc/h)^-1
+//   nkmax   - number of ln kmax values
+//   NSIZE   - number of source tomographic bins (= shear_nbin)
+//   table   - output [NSIZE][nkmax][Ntheta]
+//
+// Returns:
+//   void (table filled for every kmax and angular bin)
+// ---------------------------------------------------------------------------
+void RF_w_ks_tomo_limber_work(
+    const double* lnkmaxx, // ln kmax values (length nkmax), k in (Mpc/h)^-1
+    const int nkmax,       // number of ln kmax values
+    const int NSIZE,       // number of source tomographic bins (= shear_nbin)
+    double*** table        // output [NSIZE][nkmax][Ntheta]
+  )
+{
+  if (nkmax <= 0) {
+    log_fatal("nkmax = %d must be positive", nkmax);
+    exit(1);
+  }
+  if (0 == Ntable.Ntheta) {
+    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+  }
+  const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+  const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
+                    / ((double) nlnk - 1.0);
+  const double lnk1 = lnk0 + (nlnk - 1)*dx;
+  double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
+  for (int f = 0; f < nlnk; f++) {
+    kv[f] = exp(lnk0 + f*dx);
+  }
+  // build the k-cached dlnw_ks table single-threaded before the
+  // parallel region below reads it
+  (void) dlnw_ks_dlnk_tomo(1.0, 0, 0);
+  #pragma omp parallel
+  {
+    double* prof = (double*) malloc1d(nlnk); // one row's response
+    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    #pragma omp for collapse(2) schedule(static)
+    for (int nz = 0; nz < NSIZE; nz++) {
+      for (int nt = 0; nt < Ntable.Ntheta; nt++) {
+        for (int f = 0; f < nlnk; f++) {
+          prof[f] = dlnw_ks_dlnk_tomo(kv[f], nt, nz);
+        }
+        cum[0] = 0.0;
+        for (int f = 1; f < nlnk; f++) {
+          cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
+        }
+        const double dden = cum[nlnk-1];
+        for (int m = 0; m < nkmax; m++) {
+          const double L = lnkmaxx[m];
+          double num;
+          if (L <= lnk0) {
+            num = 0.0;
+          }
+          else if (L >= lnk1) {
+            num = dden;
+          }
+          else {
+            const double r = (L - lnk0)/dx;
+            int j = (int) r; // interval's left node (uniform grid)
+            if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
+              j = nlnk - 2;
+            }
+            num = cum[j] +
+                  scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
+          }
+          table[nz][m][nt] = num/dden;
+        }
+      }
+    }
+    free(prof);
+    free(cum);
+  } // end of the parallel region
+  free(kv);
+}
