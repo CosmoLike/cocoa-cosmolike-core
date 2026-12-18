@@ -6,7 +6,7 @@
 #include "gaussian_interface_cov.hpp"
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/structs.h"
 #include "gaussian_cov.h"
 #include "nongaussian_cov.h"

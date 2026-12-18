@@ -16,7 +16,7 @@
 #include "basics.h"
 #include "baryons.h"
 #include "cosmo3D.h"
-#include "halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "structs.h"
 
 // ---------------------------------------------------------------------------

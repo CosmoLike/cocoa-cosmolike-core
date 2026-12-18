@@ -8,7 +8,7 @@
 #include "cluster_interface_cov.hpp"
 #include "cluster_wrapper_cov.hpp"
 #include "cluster_cov.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/cluster_data_vector/halo_cluster.h"
 #include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 #include "cosmolike/structs.h"

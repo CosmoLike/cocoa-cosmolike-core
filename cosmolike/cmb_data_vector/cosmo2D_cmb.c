@@ -24,7 +24,7 @@
 #include "cfastpt/cfastpt.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/cosmo2D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/IA.h"
 #include "cosmolike/pt_cfastpt.h"
 #include "cosmolike/radial_weights.h"

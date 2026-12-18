@@ -10,7 +10,7 @@
 #include "cosmolike/structs.h"
 #include "cosmolike/IA.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/baryons.h"
 #include "log.c/src/log.h"
 #include <complex.h>

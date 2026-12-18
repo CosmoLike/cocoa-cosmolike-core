@@ -10,7 +10,7 @@
 #include "cosmolike/basics.h"
 #include "log.c/src/log.h"
 #include <string.h>
-#include "cosmolike/halo_profile.h"
+#include "cosmolike/halo_model/halo_profile.h"
 #ifdef _OPENMP
 #include <omp.h>
 #endif

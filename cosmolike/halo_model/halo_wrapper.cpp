@@ -32,11 +32,11 @@ namespace py = pybind11;
 // cosmolike
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
 #include "cosmolike/generic_interface.hpp"
-#include "cosmolike/halo_wrapper.hpp"
+#include "cosmolike/halo_model/halo_wrapper.hpp"
 
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the halo model (halo.c). The header

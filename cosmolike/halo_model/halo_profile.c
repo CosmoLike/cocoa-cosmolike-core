@@ -6,4 +6,4 @@
 // among them. This translation unit stays as the conventional home
 // that project build files name; it defines nothing of its own.
 // ---------------------------------------------------------------------------
-#include "halo_profile.h"
+#include "cosmolike/halo_model/halo_profile.h"

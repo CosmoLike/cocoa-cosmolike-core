@@ -9,12 +9,12 @@
 #include <string.h>
 #include <gsl/gsl_integration.h>
 
-#include "halo.h"
-#include "basics.h"
-#include "cosmo3D.h"
-#include "halo_profile.h"
-#include "redshift_spline.h"
-#include "structs.h"
+#include "cosmolike/halo_model/halo.h"
+#include "cosmolike/basics.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/halo_model/halo_profile.h"
+#include "cosmolike/redshift_spline.h"
+#include "cosmolike/structs.h"
 
 #include "log.c/src/log.h"
 

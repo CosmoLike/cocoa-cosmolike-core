@@ -5,7 +5,7 @@
 #include "simde/x86/sse2.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/cluster_data_vector/halo_cluster.h"
 #include "cosmolike/structs.h"
 #include "cosmolike/cluster_data_vector/structs_cluster.h"

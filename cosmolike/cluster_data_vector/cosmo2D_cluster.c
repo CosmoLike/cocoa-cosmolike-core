@@ -78,7 +78,7 @@
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/IA.h"
-#include "cosmolike/halo_profile.h"
+#include "cosmolike/halo_model/halo_profile.h"
 #include "cosmolike/radial_weights.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"

@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "basics.h"
+#include "cosmolike/basics.h"
 
 #include "log.c/src/log.h"
 

@@ -6,7 +6,7 @@
 #include "nongaussian_cov.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "cosmolike/structs.h"
 #include "log.c/src/log.h"
 #include "simde/x86/sse2.h"

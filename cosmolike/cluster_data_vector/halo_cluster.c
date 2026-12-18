@@ -7,9 +7,9 @@
 
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/halo.h"
+#include "cosmolike/halo_model/halo.h"
 #include "halo_cluster.h"
-#include "cosmolike/halo_profile.h"
+#include "cosmolike/halo_model/halo_profile.h"
 #include "redshift_spline_cluster.h"
 #include "cosmolike/structs.h"
 #include "structs_cluster.h"

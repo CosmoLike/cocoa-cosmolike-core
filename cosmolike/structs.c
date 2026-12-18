@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include "basics.h"
 #include "structs.h"
-#include "halo.h"
+#include "cosmolike/halo_model/halo.h"
 
 #include "log.c/src/log.h"
 
