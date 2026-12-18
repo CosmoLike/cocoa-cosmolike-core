@@ -1,5 +1,5 @@
 #include <carma.h>
-#include "generic_interface_cov.hpp"
+#include "spectra_interface_cov.hpp"
 #include "covariance_wrapper_cov.hpp"
 #include "notebook_bindings_cov.hpp"
 

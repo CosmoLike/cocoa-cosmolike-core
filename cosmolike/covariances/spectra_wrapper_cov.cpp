@@ -1,0 +1,413 @@
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+
+// Abort on invalid input like the data-vector layer: print through
+// the shared logger, then end the process. No C++ exceptions.
+using spdlog::critical;
+using std::exit;
+
+#include <carma.h>
+#include <armadillo>
+#include "covariance_wrapper_cov.hpp"
+#include "gaussian_cov.h"
+#include "halo_cov.h"
+#include "mask_cov.h"
+#include "non_gaussian_cov.h"
+#include "operators_cov.h"
+#include "perturbation_cov.h"
+#include "ssc_cov.h"
+#include "spectra_cov.h"
+#include "cosmolike/basics.h"
+#include "cosmolike/IA.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/halo.h"
+#include "cosmolike/structs.h"
+
+namespace py = pybind11;
+
+namespace cosmolike_interface {
+
+// ---------------------------------------------------------------------------
+// Armadillo notebook wrappers of the covariance components.
+//
+// Each function below exposes one step of the covariance calculation:
+//
+//   NumPy argument (C order, Fortran order, a sliced view or read-only)
+//     -> notebook_input_cov, called by the binding: a private copy in an
+//        owning arma::Col, arma::Mat or arma::Cube; the caller's array is
+//        never written or aliased
+//     -> wrapper here: shape and physical-domain checks, then a short copy
+//        into a padded malloc2d/malloc3d C workspace with contiguous rows
+//     -> shared C routine: every integral, SIMD loop and OpenMP team, the
+//        same routine that the production interface calls
+//     -> copy back into Armadillo; CARMA exports the result to NumPy,
+//        where it owns its memory independently of later calls.
+//
+// Checks print through the shared logger and end the process (critical
+// and exit), exactly as the C routines do on the inputs they check
+// themselves; the wrappers test shapes, physical domains and
+// initialization first, so the C routines can trust the rest. Core
+// units: distances
+// in c/H0, wavenumbers in (c/H0)^-1, matter power in (c/H0)^3 and white
+// noise in steradians.
+// ---------------------------------------------------------------------------
+
+
+// ---------------------------------------------------------------------------
+// Inspect covariance spectra and their radial inputs in a notebook.
+//
+// PHYSICAL QUANTITY
+// A Gaussian covariance pairs the fields of two measured spectra AB and
+// CD as AC*BD + AD*BC, so it needs the angular power spectrum of every
+// pair of catalogs, including pairs absent from the data vector. In the
+// Limber approximation each one is a radial integral,
+//
+//   C_AB(ell) = integral dchi W_A W_B P((ell+1/2)/f_K, a) / f_K^2,
+//
+// evaluated on one common Gauss-Legendre rule over the supplied panels in
+// scale factor (radial_inputs_cov, limber_spectra_cov). include_rsd adds
+// one common RSD window to each lens wherever it appears. include_ia adds
+// the signed NLA window or, for TATT, its further E terms and B spectra
+// (tatt_spectra_cov). include_oneloop adds the one-loop galaxy-bias terms
+// of the core's b2 and bs2 to every pair with a lens field
+// (oneloop_bias_spectra_cov). nonlimber_lmax > 0 adds the
+// exact-minus-matched separable linear spectra to every row containing a
+// lens field, at integer ell in [2,nonlimber_lmax] (apply_nonlimber_cov).
+// A positive nonlimber_lowrank_rank then replaces gg with the nonlinear
+// SVD projection while gs keeps FKEM.
+// The fields are the lens samples followed by the source samples.
+//
+// RETURNED DICT
+//   spectra    arma::Cube [nell,nfield,nfield], dimensionless E spectra
+//              in the core C_ell convention, no noise, exactly symmetric
+//   b_spectra  the same axes for TATT B modes; None for NLA or no IA
+//   geometry   arma::Mat [4,nnode]: a, chi, f_K and the dchi weight, the
+//              last three in c/H0
+//   windows    arma::Cube [3,nfield,nnode]: density, lensing/magnification
+//              and signed NLA windows, in (c/H0)^-1
+//   nlens, nsource  field counts; nnode = npanel*nquad radial nodes
+//
+// OWNERSHIP AND STATE
+// Armadillo vectors describe the requested grids. CARMA converts the
+// resulting matrices and cubes at the Python boundary. A later call or
+// cosmology change cannot alter an earlier result. The C snapshot is
+// temporary and its unique_ptr releases it even if Python allocation fails.
+// No Ntable field, data-vector mask, covariance or likelihood state changes;
+// only lazily built core tables are filled.
+//
+// The C routine stores one row per unordered field pair. Python receives
+// a full symmetric [ell][field][field] array, plus copies of the radial
+// geometry and window tables so it can audit the integration inputs.
+// ---------------------------------------------------------------------------
+
+py::dict covariance_limber_spectra_cpp(
+    const arma::Col<double>& ell,     // [nell], multipoles >= 1
+    const arma::Col<double>& a_edges, // [npanel+1], scale-factor panel edges
+    const int nquad,        // Gauss-Legendre nodes per scale-factor panel
+    const int nwindow,      // uniform-a lensing-efficiency samples
+    const bool include_ia,  // NLA window; with TATT also its E and B terms
+    const bool include_rsd, // include the lens redshift-distortion window
+    const bool linear,     // 1: linear p_lin(k,a); 0: run-mode Pdelta(k,a)
+    const int nonlimber_lmax, // gg/gs correction through this ell; 0 disables
+    const int nonlimber_nchi, // logarithmic radial samples, 2^n+1
+    const double nonlimber_chi_min, // positive near distance in c/H0
+    const bool include_oneloop, // add the one-loop b2 and bs2 terms
+    const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
+  )
+{
+  // Check the inputs before any allocation or C call. Both routes stop
+  // the process (critical + exit); checking here names the offending
+  // argument before any partial C computation. Flat geometry is not
+  // tested here: radial_inputs_cov itself stops the process for a
+  // curved cosmology.
+  if (ell.n_elem < 1
+      || a_edges.n_elem < 2) {
+    critical("{}: covariance_limber_spectra needs 1D ell "
+      "and a_edges arrays, with at least one multipole and two "
+      "scale-factor edges", "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (nwindow < 2) {
+    critical("{}: nwindow must be at least 2",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (cosmology.chi == nullptr
+      || cosmology.G == nullptr
+      || cosmology.lnPL == nullptr
+      || (!linear
+          && cosmology.lnP == nullptr)
+      || redshift.clustering_nbin < 1
+      || redshift.shear_nbin < 1) {
+    critical("{}: initialize lens/source samples and "
+      "set_cosmology before spectra", "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (include_ia
+      && nuisance.IA_MODEL != IA_MODEL_NLA
+      && nuisance.IA_MODEL != IA_MODEL_TATT) {
+    critical("{}: covariance_spectra supports NLA or "
+      "TATT; initialize IA model 0 or 1", "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+
+  // Limber reads P at k=(ell+1/2)/f_K, and the shear spin factor
+  // sqrt[(ell-1)ell(ell+1)(ell+2)] is real only for ell >= 1.
+  for (arma::uword index=0; index<ell.n_elem; index++) {
+    if (!std::isfinite(ell(index))
+        || ell(index) < 1.0) {
+      critical("{}: ell must contain finite values >= 1",
+        "covariance_limber_spectra_cpp");
+      exit(1);
+    }
+  }
+
+  // Each consecutive pair of edges is one Gauss-Legendre panel in scale
+  // factor. Strictly increasing edges inside (0,1) give panels of positive
+  // width between the far boundary and the observer at a=1.
+  for (arma::uword edge=0; edge<a_edges.n_elem; edge++) {
+    if (!std::isfinite(a_edges(edge))
+        || a_edges(edge) <= 0.0
+        || a_edges(edge) >= 1.0
+        || (edge > 0
+            && a_edges(edge) <= a_edges(edge-1))) {
+      critical("{}: a_edges must increase strictly inside (0,1)",
+        "covariance_limber_spectra_cpp");
+      exit(1);
+    }
+  }
+
+  // Only the supported Gauss-Legendre sizes are accepted (GSL stores
+  // the rules through 1024 nodes and generates 2048-8192 when the
+  // descriptor is allocated).
+  if (nquad != 64
+      && nquad != 96
+      && nquad != 128
+      && nquad != 256
+      && nquad != 512
+      && nquad != 1024
+      && nquad != 2048
+      && nquad != 4096
+      && nquad != 8192) {
+    critical("{}: unsupported quadrature rule",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+
+  // The hybrid non-Limber correction starts at ell=2, so lmax is either 0
+  // (disabled) or at least 2. FFTLog needs a power-of-two number of
+  // log-distance intervals, m = nchi-1 = 2^n >= 64. A power of two has a
+  // single set bit; subtracting one clears it and sets every lower bit, so
+  // the bit test m&(m-1) is zero exactly when m is a power of two.
+  if (nonlimber_lmax < 0
+      || nonlimber_lmax == 1
+      || nonlimber_nchi < 65
+      || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
+      || !std::isfinite(nonlimber_chi_min)
+      || nonlimber_chi_min <= 0.0) {
+    critical("{}: non-Limber requires lmax=0 or >=2, "
+      "nchi=2^n+1 >=65, chi_min>0", "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (nonlimber_lmax > 0) {
+    // The separable field D(a) delta(k,1) does not describe the
+    // scale-dependent growth that massive neutrinos introduce.
+    if (cosmology.Omega_nu != 0.0) {
+      critical("{}: non-Limber covariance currently requires mnu=0",
+        "covariance_limber_spectra_cpp");
+      exit(1);
+    }
+
+    // The correction is tabulated at integer multipoles 2..lmax and C
+    // reads the entry (int) ell - 2. A fractional ell in that range would
+    // silently receive the correction of a neighboring integer.
+    for (int index=0; index<ell.n_elem; index++) {
+      const double value = ell(index);
+      if (value <= nonlimber_lmax
+          && value >= 2.0
+          && value != std::floor(value)) {
+        critical("{}: non-Limber correction requires integer "
+          "ell below its cutoff", "covariance_limber_spectra_cpp");
+        exit(1);
+      }
+    }
+  }
+
+  // The TATT galaxy-alignment terms use only the lens density and
+  // magnification windows, so they cannot be combined with lens RSD.
+  if (include_ia
+      && nuisance.IA_MODEL == IA_MODEL_TATT
+      && include_rsd) {
+    critical("{}: Gaussian TATT currently requires no RSD",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+
+  // The one-loop bias terms complete the nonlinear galaxy spectrum; added
+  // to linear power they would describe no consistent field.
+  if (include_oneloop
+      && linear) {
+    critical("{}: include_oneloop requires linear = false",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+
+  if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
+    critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
+      "covariance_limber_spectra_cpp");
+    exit(1);
+  }
+  if (nonlimber_lowrank_rank > 0) {
+    if (linear || nonlimber_lmax == 0 || include_oneloop || include_rsd) {
+      critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
+        "include_oneloop=false and include_rsd=false",
+        "covariance_limber_spectra_cpp");
+      exit(1);
+    }
+    for (int lens=0; lens<redshift.clustering_nbin; lens++) {
+      if (nuisance.gb[4][lens] != 0.0) {
+        critical("{}: SVD gg requires zero lens magnification bias",
+          "covariance_limber_spectra_cpp");
+        exit(1);
+      }
+    }
+  }
+
+  // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
+
+  const int nfield = redshift.clustering_nbin+redshift.shear_nbin;
+  const int npair = nfield*(nfield+1)/2;
+  const int nell = ell.n_elem;
+
+  // The C batch returns one contiguous row per unordered field pair.
+  // Keep this temporary C workspace separate from the public Armadillo
+  // cube, whose axes are (multipole, first field, second field).
+  arma::Cube<double> spectra(nell, nfield, nfield);
+  // A default-constructed b_spectra is empty; without TATT it stays empty
+  // and is returned as None below.
+  arma::Cube<double> b_spectra;
+  const bool has_b = include_ia && nuisance.IA_MODEL == IA_MODEL_TATT;
+  if (has_b) {
+    b_spectra.set_size(nell, nfield, nfield);
+  }
+  double** triangular = (double**) malloc2d(npair, nell);
+
+  // --- 2. BUILD THE RADIAL SNAPSHOT AND INTEGRATE ALL SPECTRA ---
+
+  // unique_ptr is the sole owner of this temporary C snapshot. Its
+  // specified cleanup function, free_radial_cov, runs when the owner
+  // leaves scope, including if a later Python array allocation fails.
+  std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
+      radial_inputs_cov(a_edges.n_elem-1, a_edges.memptr(), nquad,
+                        nwindow, include_ia), &free_radial_cov);
+
+  // radial_inputs_cov samples a, chi, f_K, the dchi weight and every field
+  // window on npanel*nquad Gauss-Legendre nodes. limber_spectra_cov then
+  // integrates C_AB for all pairs into triangular, in the i-major order
+  // (0,0),(0,1),...,(1,1),... of the field indices.
+  limber_spectra_cov(radial.get(), nell, ell.memptr(), linear, include_rsd,
+                     triangular);
+
+  // One-loop galaxy bias: add the b2 and bs2 terms of the core bias state
+  // to every row with a lens field, in place, before the non-Limber step
+  // below changes the linear part of those rows.
+  if (include_oneloop) {
+    oneloop_bias_spectra_cov(radial.get(), nell, ell.memptr(), triangular);
+  }
+
+  // TATT: add the E-mode terms beyond NLA to triangular in place, and fill
+  // the B modes from zero. Parity gives B only to source-source pairs;
+  // other rows stay zero. NLA has no B mode, so b_triangular stays null.
+  double** b_triangular = nullptr;
+  if (has_b) {
+    b_triangular = (double**) malloc2d(npair, nell);
+    tatt_spectra_cov(radial.get(), nell, ell.memptr(), triangular,
+                     b_triangular);
+  }
+
+  // Non-Limber: add exact-minus-matched separable linear spectra to every
+  // row containing a lens field, at integer ell in [2,lmax]. Source-source
+  // rows stay Limber. a_edges(0) is the far radial boundary of FFTLog.
+  if (nonlimber_lmax > 0) {
+    apply_nonlimber_cov(radial.get(), a_edges(0), nwindow, include_ia,
+        include_rsd ? 1 : 0,
+        nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
+        nell, ell.memptr(), triangular);
+    if (nonlimber_lowrank_rank > 0) {
+      apply_svd_gg_cov(radial.get(), a_edges(0), nwindow,
+          nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min,
+          nonlimber_lowrank_rank, nell, ell.memptr(), triangular);
+    }
+  }
+
+  // --- 3. EXPAND THE FIELD-PAIR TRIANGLE FOR PYTHON ---
+
+  // Store both triangles from the same computed number. This makes the
+  // returned field matrix exactly symmetric, independent of thread count.
+  int pair = 0;
+
+  // Visit the field pairs in the same i-major order that C used, so
+  // triangular[pair] holds the spectrum of (first,second). The innermost
+  // loop copies each multipole to (first,second) and to its mirror.
+  for (int first=0; first<nfield; first++) {
+    for (int second=first; second<nfield; second++) {
+      for (int node=0; node<nell; node++) {
+        spectra(node, first, second) = triangular[pair][node];
+        spectra(node, second, first) = triangular[pair][node];
+        if (b_triangular != nullptr) {
+          b_spectra(node, first, second) = b_triangular[pair][node];
+          b_spectra(node, second, first) = b_triangular[pair][node];
+        }
+      }
+      pair++;
+    }
+  }
+
+  free(triangular);
+
+  // Without TATT b_triangular is null, and free(nullptr) does nothing.
+  free(b_triangular);
+
+  // --- 4. COPY THE INTEGRATION INPUTS BEFORE RELEASING THE SNAPSHOT ---
+
+  // Geometry uses roles a, chi, f_K, dchi weight. Windows use density,
+  // lensing/magnification and signed NLA roles, then field and radial node.
+  // Distances and the dchi weight are in c/H0; windows are in (c/H0)^-1.
+  arma::Mat<double> geometry(4, radial->nnode);
+  arma::Cube<double> windows(3, nfield, radial->nnode);
+
+  for (int node=0; node<radial->nnode; node++) {
+    for (int role=0; role<4; role++) {
+      geometry(role, node) = radial->geometry[role][node];
+    }
+    for (int role=0; role<3; role++) {
+      for (int field=0; field<nfield; field++) {
+        windows(role, field, node) =
+            radial->window[role][field][node];
+      }
+    }
+  }
+
+  // All returned arrays now own their values independently of the C state.
+  // These local Armadillo objects are not const, so CARMA moves their
+  // storage into a heap object that the NumPy array owns through a
+  // capsule, without copying the elements.
+  py::dict result;
+  result["spectra"] = carma::cube_to_arr(spectra);
+  result["b_spectra"] = py::none();
+  if (!b_spectra.is_empty()) {
+    result["b_spectra"] = carma::cube_to_arr(b_spectra);
+  }
+  result["geometry"] = carma::mat_to_arr(geometry);
+  result["windows"] = carma::cube_to_arr(windows);
+  result["nlens"] = radial->nlens;
+  result["nsource"] = radial->nsource;
+  return result;
+}
+
+
+}

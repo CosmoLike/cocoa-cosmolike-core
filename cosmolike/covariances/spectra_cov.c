@@ -1,3 +1,29 @@
+#include <complex.h>
+#include <fftw3.h>
+#include <math.h>
+#include <stdlib.h>
+#include "spectra_cov.h"
+#include "perturbation_cov.h"
+#include "cosmolike/basics.h"
+#include "cosmolike/bias.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/IA.h"
+#include "cosmolike/pt_cfastpt.h"
+#include "cosmolike/radial_weights.h"
+#include "cosmolike/redshift_spline.h"
+#include "cosmolike/structs.h"
+#include "log.c/src/log.h"
+#include "simde/x86/sse2.h"
+#include "simde/x86/fma.h"
+#include <gsl/gsl_linalg.h>
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_sf_gamma.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+typedef simde__m128d v2d;
+
 // ============================================================================
 // Radial inputs and all-pairs Limber spectra for the covariance
 // ============================================================================
@@ -32,22 +58,6 @@
 // by ia_cov.c on top of these.
 // ============================================================================
 
-#include <math.h>
-#include <stdlib.h>
-
-#include "spectra_cov.h"
-#include "perturbation_cov.h"
-#include "cosmolike/basics.h"
-#include "cosmolike/bias.h"
-#include "cosmolike/cosmo3D.h"
-#include "cosmolike/IA.h"
-#include "cosmolike/pt_cfastpt.h"
-#include "cosmolike/radial_weights.h"
-#include "cosmolike/redshift_spline.h"
-#include "cosmolike/structs.h"
-#include "log.c/src/log.h"
-#include "simde/x86/sse2.h"
-#include "simde/x86/fma.h"
 
 // ---------------------------------------------------------------------------
 // SIMD vocabulary for the vector loops below.
@@ -74,8 +84,6 @@
 // instruction SIMDe multiplies and then adds, rounding twice. The scalar
 // examples below write this step as fma(a, b, c).
 // ---------------------------------------------------------------------------
-typedef simde__m128d v2d;
-
 
 
 // ============================================================================
@@ -422,7 +430,6 @@ void tree_averages_logk_cov(
   }
   free(ps_block);
 }
-
 
 
 // ============================================================================
@@ -1116,7 +1123,6 @@ void free_radial_cov(struct radial_cov* radial)
 }
 
 
-
 // ============================================================================
 // [SECTION] ALL-PAIRS LIMBER SPECTRA
 // ============================================================================
@@ -1470,7 +1476,6 @@ void limber_spectra_cov(
   free(power);
   free(pairs);
 }
-
 
 
 // ============================================================================
@@ -1938,4 +1943,1850 @@ void oneloop_bias_spectra_cov(
   free(operator_power);
   free(source_window);
   free(weight);
+}
+
+
+// SIMD applies one operation to several numbers at once; each number sits
+// in a vector position called a lane. A v2d holds two doubles, lanes 0
+// and 1 (one SSE2 register on x86-64, one NEON register on arm64). SIMDe
+// translates the x86-named simde_mm_* calls to either instruction set.
+
+// -----------------------------------------------------------------------
+// Project one common separable linear field without the Limber shortcut.
+//
+// Write delta(k,a)=D(a)*delta(k,1), with D(1)=1 (growfac). Every catalog
+// then has a transfer F, and its cross spectrum is
+//   C_AB(l) = (2/pi) integral dlnk k^3 P(k,1) F_A(l,k) F_B(l,k).
+// A density transfer integrates chi*W_density*D against j_l(k*chi) in
+// dlnchi, i.e. integral dchi W_density D j_l(k*chi).
+// A lensing/IA transfer integrates chi*(W_lensing+W_IA)*D against
+// j_l(k*chi)/(k*chi)^2 and receives an angular derivative factor.
+// For galaxy magnification this factor is l(l+1); for shear it is
+// sqrt((l-1)l(l+1)(l+2)). Windows include all bias and IA amplitudes.
+//
+// The caller forms the hybrid of Fang et al. (arXiv:1911.11947, Sec. 2.2):
+//   nonlinear Limber + exact separable linear - matched linear Limber.
+// Both linear terms must use P(k,1) and the same D(a). Using the supplied
+// p_lin(k,a) only in the subtraction would spoil cancellation whenever
+// those tables have scale-dependent growth. This prescription does not
+// implement general unequal-time massive-neutrino evolution.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+// 1. A projected field is A(n) = integral dchi W_A(chi) delta(chi n, a).
+//    The plane-wave expansion
+//      exp(i k.x) = 4 pi sum_lm i^l j_l(k chi) Y*_lm(k/|k|) Y_lm(n)
+//    gives its multipoles
+//      a_lm = 4 pi i^l integral d^3k/(2 pi)^3 delta(k,1) Y*_lm(k/|k|)
+//             F_A(l,k),    F_A(l,k) = integral dchi W_A D j_l(k chi).
+// 2. Statistical isotropy, <delta(k,1) delta*(k',1)> = (2 pi)^3
+//    delta_D(k-k') P(k,1), and the orthonormal Y_lm leave the factor
+//    (4 pi)^2/(2 pi)^3 = 2/pi of C_AB above.
+// 3. Magnification, shear and the NLA tidal field are angular second
+//    derivatives of the potential. Poisson's 1/k^2, paired with the chi^2
+//    of the projection geometry, gives the kernel j_l(k chi)/(k chi)^2;
+//    the derivatives on the sphere give l(l+1) (magnification) or
+//    sqrt((l+2)!/(l-2)!) (spin-2 E mode), applied after the transform.
+// 4. Limber limit: j_l(x) ~ sqrt(pi/(2l+1)) delta_D(l+1/2-x) reduces C_AB
+//    to integral dchi W_A W_B D^2 P((l+1/2)/chi,1)/chi^2, each lensing
+//    leg keeping its angular factor of item 3 times 1/(l+1/2)^2.
+//    limber_spectra_cov(linear=2) is that matched term, so exact-matched
+//    tends to zero at high l and keeps the low-l correction to Limber of
+//    the linear field.
+// Code map (stages 1-3 in nonlimber_pairs_cov):
+//    stage 1  matched = limber_spectra_cov(..., 2, limber_rsd, ...);
+//             radial inputs chi*W*D on the ln(chi) grid; forward FFTs
+//             saved once
+//    stage 2  per block of 16 multipoles: component transfers
+//             (fftlog_execute_cov), the k weights (2/pi) dlnk k^3 P(k,1)
+//             and the observed-field transfers with their angular factors
+//    stage 3  exact[p][l-2] = sum_k weight F_A F_B for every pair p
+//    caller   spectra += exact - matched (apply_nonlimber_cov)
+//
+// One common k measure keeps every exact linear pair part of a Gram
+// matrix. It includes crossed bins absent from the measured data vector.
+// Positivity of this linear matrix does not prove positivity of a hybrid
+// matrix; the latter must be checked after its Limber residual is added.
+//
+// The routine supports flat geometry, zero massive neutrinos, density,
+// magnification, linear/NLA alignment and, with include_rsd, the lens
+// redshift-distortion transfer (the j_l'' kernel): the linear term
+// f mu^2 delta of the redshift-space density alone, with no counterpart
+// of the core's alpha_2 counterterm (galpha2, bias.c). The cluster
+// forecast adds the same transfer to its lenses and clusters through
+// nonlimber_pairs_cov below.
+// It returns ss as a diagnostic too; callers choosing gg/gs corrections
+// may leave their shear-shear model Limber. SSC and cNG never call this
+// routine.
+//
+// Parameters:
+//   radial     - quadrature snapshot from radial_inputs_cov; supplies the
+//                matched Limber term and the lens/source counts
+//   amin       - far boundary of the ln(chi) grid: the far edge a_edges[0]
+//                used to build radial, enclosing both catalogs
+//   nwindow    - uniform-a efficiency samples, as used for radial
+//   include_ia - 1 adds the signed NLA window to the source fields, as
+//                used for radial
+//   include_rsd - 1 adds the redshift-distortion transfer to every lens
+//                field, and the matching distortion window to the
+//                matched Limber subtraction
+//   lmax       - last integer multipole; outputs cover l = 2..lmax
+//   nchi       - ln(chi) samples including both ends, 2^n+1 >= 65
+//   chi_min    - near boundary in c/H0; the exact term omits closer
+//                shells, so lower it to test that foreground
+//   exact, matched - caller-owned rows [npair][lmax-1], overwritten, in
+//                the i-major triangular pair order of spectra_cov.h
+// Every temporary (ln(chi) snapshot, FFTLog workspace, transfers and k
+// rows) is created and released here. Call outside OpenMP regions: the
+// loops start their own teams. Each output is summed by one worker in a
+// fixed order, so the result does not depend on the thread count.
+// -----------------------------------------------------------------------
+void nonlimber_spectra_cov(
+    const struct radial_cov* radial, // shared quadrature and windows
+    const double amin,              // far radial boundary
+    const int nwindow,               // efficiency samples
+    const int include_ia,            // include linear alignment
+    const int include_rsd,           // include redshift distortions
+    const int lmax,                  // last integer multipole
+    const int nchi,                  // physical logarithmic samples
+    const double chi_min,            // near radial boundary in c/H0
+    double* const* exact,            // exact-linear triangular rows
+    double* const* matched           // matched-Limber triangular rows
+  )
+{
+  // Supported model only; anything else stops instead of being
+  // approximated. Flat geometry: f_K(chi) = chi, and j_l(k chi) are the
+  // radial modes of flat space (curved space needs hyperspherical
+  // Bessel functions). Massless neutrinos: massive ones make the linear
+  // growth scale dependent, which D(a) delta(k,1) cannot represent.
+  // intervals = nchi-1 a power of two, at least 64: doubling it keeps
+  // the old nodes, the FFT length 4*intervals has only the factor 2, and
+  // the reciprocal extension intervals/4 is a whole number of samples.
+  const int intervals = nchi-1;
+  if (lmax < 2
+      || intervals < 64
+      || (intervals & (intervals-1)) != 0
+      || !isfinite(chi_min)
+      || chi_min <= 0.0
+      || cosmology.Omega_nu != 0.0
+      || fabs(cosmology.Omega_m+cosmology.Omega_v-1.0) > 1.e-10) {
+    log_fatal("nonlimber_spectra_cov needs flat massless cosmology, "
+              "lmax >= 2, nchi=2^n+1 >= 65 and positive chi_min");
+    exit(1);
+  }
+  // the covariance's RSD fields carry no redshift-space counterterm
+  if (include_rsd) {
+    for (int i=0; i<redshift.clustering_nbin; i++) {
+      if (0.0 != galpha2(i)) {
+        log_fatal("nonlimber_spectra_cov: alpha_2 = %g in lens bin %d, but "
+                  "the covariance omits the alpha_2 counterterm: set "
+                  "alpha_2 = 0 or turn RSD off for the covariance",
+                  galpha2(i), i);
+        exit(1);
+      }
+    }
+  }
+
+  // The same windows at chi_i = chi_min*exp(i*dlnchi), i = 0..nchi-1, up
+  // to chi(amin).
+  struct radial_cov* logarithmic = radial_logchi_cov(
+      amin, chi_min, nchi, nwindow, include_ia);
+
+  // With distortions, the redshift-space input of lens f is the unbiased
+  // galaxy weight W_gal per unit distance (no b1 - the velocity field
+  // traces matter) at each logarithmic node; nonlimber_pairs_cov
+  // multiplies it by f(a) D(a) and subtracts its j_l'' transfer, the
+  // plane-parallel delta_s = (b + f mu^2) delta. The galaxy forecast's
+  // Limber spectra carry the Limber distortion window, so the matched
+  // term receives it too (limber_rsd = include_rsd). Filled serially:
+  // W_gal's photo-z reader builds a lazy table on first use.
+  double** rsd = NULL;
+  if (include_rsd) {
+    rsd = (double**) malloc2d(radial->nlens, nchi);
+    for (int field=0; field<radial->nlens; field++) {
+      for (int node=0; node<nchi; node++) {
+        const double a = logarithmic->geometry[0][node];
+        rsd[field][node] = W_gal(a, field, hoverh0(a));
+      }
+    }
+  }
+  nonlimber_pairs_cov(radial, logarithmic, (const double* const*) rsd,
+      include_rsd, amin, lmax, nchi, chi_min, exact, matched);
+  free(rsd);
+  free_radial_cov(logarithmic);
+}
+
+
+// -----------------------------------------------------------------------
+// The exact and matched spectra of nonlimber_spectra_cov for two snapshots
+// the caller supplies, with an optional redshift-space term.
+//
+// radial is the Limber quadrature snapshot and logarithmic the same fields
+// on the ln(chi) grid chi_min*exp(i*dlnchi), i = 0..nchi-1, up to
+// chi(amin): radial_inputs_cov and radial_logchi_cov, or extensions of
+// them with more lens-type fields (nonlimber_cluster_cov.c inserts the
+// selected cluster catalogs). A lens-type field is any field with index
+// below nlens: a density window[0] (bias included) and a magnification
+// window[1], which may be zero.
+//
+// rsd = NULL leaves out redshift-space distortions. Otherwise rsd[f][i]
+// is the unbiased density per unit distance of lens-type field f at
+// logarithmic node i, and each lens-type transfer gains the Kaiser term
+// of linear theory,
+//   F_f += -integral dchi rsd_f f(a) D(a) j_l''(k chi),
+// with f(a) = dln D/dln a (f_growth). Each field keeps one transfer in
+// every pair, so the exact spectra remain a Gram matrix.
+//
+// limber_rsd selects the matched Limber term, which must project the
+// same field as the caller's Limber spectra. 1 (the galaxy forecasts with
+// include_rsd): the matched term carries the Limber distortion window of
+// limber_spectra_cov, as their Limber spectra do. 0 (the cluster forecast,
+// and every call without rsd): the matched term stays without RSD, so
+// below lmax the hybrid spectrum contains the exact RSD contribution and
+// above it none, as the likelihood's non-Limber clustering spectra
+// (cosmo2D_cluster.c, section NON-LIMBER).
+//
+// The caller has validated the model (nonlimber_spectra_cov's checks).
+// Call outside OpenMP regions; outputs as in nonlimber_spectra_cov.
+// -----------------------------------------------------------------------
+void nonlimber_pairs_cov(
+    const struct radial_cov* radial,      // quadrature snapshot
+    const struct radial_cov* logarithmic, // same fields on ln(chi)
+    const double* const* rsd,             // [lens-type field][nchi] or NULL
+    const int limber_rsd,                 // matched term with Limber RSD
+    const double amin,                    // far radial boundary
+    const int lmax,                       // last integer multipole
+    const int nchi,                       // physical logarithmic samples
+    const double chi_min,                 // near radial boundary in c/H0
+    double* const* exact,                 // exact-linear triangular rows
+    double* const* matched                // matched-Limber triangular rows
+  )
+{
+  const int intervals = nchi-1;
+  if (logarithmic->nnode != nchi
+      || logarithmic->nlens != radial->nlens
+      || logarithmic->nsource != radial->nsource) {
+    log_fatal("nonlimber_pairs_cov: the two snapshots hold different fields");
+    exit(1);
+  }
+
+  // --- 1. PREPARE THE MATCHING LINEAR FIELD ON TWO RADIAL GRIDS ---
+
+  // The quadrature grid supplies the Limber subtraction. FFTLog samples
+  // the same physical windows on log distance, independently of that
+  // integration rule. Forward transforms are computed only once below.
+  // nfield observed fields, lenses then sources; ncomponent radial
+  // inputs, one density per lens plus one spin input per field, plus one
+  // redshift-space input per lens with rsd, appended after the spin
+  // inputs; npair unordered field pairs, crosses included.
+  const int nfield = radial->nlens+radial->nsource;
+  const int nrsd = rsd == NULL ? 0 : radial->nlens;
+  const int ncomponent = radial->nlens+nfield+nrsd;
+  const int npair = nfield*(nfield+1)/2;
+
+  // matched[p][l-2]: the Limber projection at l = 2..lmax of the same
+  // separable field, power mode 2 = D(a)^2 p_lin(k,1), with the Limber
+  // distortion window when limber_rsd is 1 (see the header above).
+  double* multipoles = (double*) malloc1d(lmax-1);
+  for (int index=0; index<lmax-1; index++) {
+    multipoles[index] = index+2.0;
+  }
+  limber_spectra_cov(radial, lmax-1, multipoles, 2, limber_rsd, matched);
+  free(multipoles);
+
+  // dlnchi is the step radial_logchi_cov used for the logarithmic nodes.
+  // inputs[component][node] receives chi*W*D and powers[component] the
+  // kernel selector: 0 (density), 2 (spin) or FFTLOG_RSD_COV
+  // (redshift space).
+  const double dlnchi = log(chi(amin)/chi_min)/intervals;
+  double** inputs = (double**) malloc2d(ncomponent, nchi);
+  int* powers = (int*) malloc1d_int(ncomponent);
+
+  // Touch the linear power reader serially, before workers read it in
+  // the block loop below. The covariance code builds any table a shared
+  // reader might create on first use outside OpenMP; the current p_lin
+  // only reads the tables installed by the cosmology interface, so this
+  // call is a safeguard rather than a required initialization.
+  (void) p_lin(1.0, 1.0);
+
+  // Components are lens densities first, then one spin kernel per field,
+  // then (with rsd) one redshift-space input per lens. A spin kernel means
+  // magnification for a lens and lensing+IA for a source. Multiplying by
+  // chi converts dchi to FFTLog's dlnchi measure. D(a) carries the time
+  // dependence of the separable field, so the k integral later needs only
+  // the a=1 power. Component c < nlens is the density of lens c;
+  // component nlens+f is the spin input of field f; component
+  // nlens+nfield+f is the redshift-space input of lens f, rsd_f f(a).
+  // One iteration fills one component's radial input; components are
+  // independent.
+  #pragma omp parallel for schedule(static)
+  for (int component=0; component<ncomponent; component++) {
+    const int density = component < radial->nlens;
+    const int redshift_space = component >= radial->nlens+nfield;
+    int field = density ? component : component-radial->nlens;
+    powers[component] = density ? 0 : 2;
+    if (redshift_space) {
+      field = component-radial->nlens-nfield;
+      powers[component] = FFTLOG_RSD_COV;
+    }
+    for (int node=0; node<nchi; node++) {
+      const double a = logarithmic->geometry[0][node];
+      const double distance = chi_min*exp(node*dlnchi);
+
+      // window[0]: b1 times the lens distribution per unit distance.
+      // window[1]+window[2]: the lensing window (times b_mag for a lens)
+      // plus the signed NLA term, which is zero for lenses. rsd: the
+      // unbiased distribution times the growth rate f(z).
+      double window = logarithmic->window[0][field][node];
+      if (redshift_space) {
+        window = rsd[field][node]*f_growth(1.0/a-1.0);
+      } else if (!density) {
+        window = logarithmic->window[1][field][node]
+                 +logarithmic->window[2][field][node];
+      }
+      inputs[component][node] = distance*window*growfac(a);
+    }
+  }
+
+  // The zero guard below chi_min is as wide in ln(chi) as the physical
+  // interval (padding = intervals samples). The FFT length 4*intervals
+  // leaves 2*intervals-1 zero samples above chi_max, so each guard spans
+  // at least that width. Reading extra = intervals/4 samples, a quarter
+  // of the physical log width, at each reciprocal end retains low-k power
+  // that a grid beginning at (ell+1)/chi_max would otherwise miss, and
+  // part of the high-k tail beyond (ell+1)/chi_min.
+  // These physical widths stay fixed when the interval count doubles,
+  // and so does the Fourier period 4*intervals*dlnchi =
+  // 4 ln(chi_max/chi_min): refinement adds nodes without moving the old
+  // ones.
+  const int padding = intervals;
+  const int extra = intervals/4;
+  const int nk = nchi+2*extra;
+
+  // The workspace copies inputs and saves their forward transforms, so
+  // the radial inputs can be released at once.
+  struct fftlog_workspace_cov* work = fftlog_create_cov(
+      nchi, padding, 4*intervals, extra, chi_min, dlnchi,
+      ncomponent, powers, (const double* const*) inputs);
+  free(inputs);
+  free(powers);
+
+  // --- 2. TRANSFORM BOUNDED MULTIPOLE BLOCKS AND COMBINE FIELD PARTS ---
+
+  // A block supplies enough independent transforms for eight workers
+  // without retaining an ell-by-field-by-k cube for the entire survey.
+  // Geometry and matter power are shared by every pair at this ell.
+  // Work arrays for one block of at most 16 multipoles, index = l-first:
+  //   transfer[index][component][node] - F_l(k) of each radial component;
+  //       after the combination step, rows 0..nfield-1 hold the complete
+  //       transfers of the observed fields
+  //   waves[0][index][node] - the reciprocal grid k of that multipole
+  //   waves[1][index][node] - the k weight (2/pi) dlnk k^3 P(k,1)
+  //   pairs[0][p], pairs[1][p] - the two fields of pair p
+  double*** transfer = (double***) malloc3d(16, ncomponent, nk);
+  double*** waves = (double***) malloc3d(2, 16, nk);
+  int** pairs = (int**) malloc2d_int(2, npair);
+
+  // Unordered pairs left <= right in i-major triangular order,
+  // (0,0),(0,1),...,(1,1),..., the row order of exact and matched.
+  int pair = 0;
+  for (int left=0; left<nfield; left++) {
+    for (int right=left; right<nfield; right++) {
+      pairs[0][pair] = left;
+      pairs[1][pair] = right;
+      pair++;
+    }
+  }
+
+  // Each block covers up to 16 consecutive multipoles, the capacity of
+  // the workspace's Mellin-kernel table. Per block: transform every
+  // component (all share one k grid per multipole), attach the k weights,
+  // assemble the observed-field transfers, then sum every pair. The
+  // forward FFTs of stage 1 serve every block; count is 16 except
+  // possibly in the last block.
+  for (int first=2; first<=lmax; first+=16) {
+    const int count = lmax-first+1 < 16 ? lmax-first+1 : 16;
+    fftlog_execute_cov(work, first, count, waves[0], transfer);
+
+    // Each worker completes an ell. Combining components in increasing
+    // field order safely reuses the first nfield transfer rows: every
+    // overwritten component has already been consumed at that point.
+    // One iteration first forms the k weights of this multipole, then
+    // assembles its observed-field transfers. Multipoles are independent.
+    #pragma omp parallel for schedule(static)
+    for (int index=0; index<count; index++) {
+      const double ell = first+index;
+
+      // The pair integral (2/pi) integral dlnk k^3 P(k,1) F_A F_B uses the
+      // reciprocal nodes themselves. Their log step equals dlnchi, so the
+      // trapezoid rule weights node q by dlnchi, halved at the two ends
+      // (the area under a straight line between neighbouring samples).
+      // waves[1] holds P(k,1) times that complete weight, shared by every
+      // pair at this multipole. P is the a=1 anchor of the separable
+      // field; the growth D(a) already sits in the transfers.
+      p_lin_at_a(1.0, waves[0][index], nk, waves[1][index]);
+      for (int node=0; node<nk; node++) {
+        const double k = waves[0][index][node];
+        double measure = (2.0/M_PI)*dlnchi*k*k*k;
+        if (node == 0
+            || node == nk-1) {
+          measure *= 0.5;
+        }
+        waves[1][index][node] *= measure;
+      }
+
+      // Combine the parts of each observed field before pairing fields:
+      //   lens f:   F = F_density + l(l+1) F_magnification [- F_rsd],
+      //   source f: F = sqrt((l-1)l(l+1)(l+2)) F_lensing+IA,
+      // so density-magnification and lensing-IA cross terms are kept.
+      // Field f's result overwrites row f. Row f < nlens is lens f's own
+      // density, read and replaced node by node. Row f >= nlens is the
+      // spin input of field f-nlens, already used at iteration
+      // f-nlens < f. The spin input read now, row nlens+f > f, has not
+      // been overwritten yet; the redshift-space rows, nlens+nfield+f,
+      // are never overwritten. (The strict inequalities assume
+      // nlens >= 1; with nlens = 0, row f is field f's own spin input,
+      // read and replaced node by node like a lens density row.)
+      for (int field=0; field<nfield; field++) {
+        const double* spin = transfer[index][radial->nlens+field];
+        double* output = transfer[index][field];
+        double factor = ell*(ell+1.0);
+        if (field >= radial->nlens) {
+          factor = sqrt((ell-1.0)*ell*(ell+1.0)*(ell+2.0));
+        }
+
+        // With rsd, a lens field also receives its j_l'' transfer, at
+        // unit weight: that kernel already carries every angular factor.
+        // The minus sign follows the plane-parallel expansion
+        // delta_s = (b + f mu^2) delta, whose mu^2 projection brings
+        // -j_l''. This loop overwrites only rows 0..nfield-1, and every
+        // redshift-space row index nlens+nfield+field is at least
+        // nlens+nfield, so the row read here is still intact. Without
+        // rsd a field keeps the two-part density-plus-spin sum.
+        if (nrsd > 0
+            && field < radial->nlens) {
+          const double* redshift = transfer[index][radial->nlens+nfield+field];
+          for (int node=0; node<nk; node++) {
+            output[node] = output[node]+factor*spin[node]-redshift[node];
+          }
+        } else {
+          for (int node=0; node<nk; node++) {
+            const double density = field < radial->nlens ? output[node] : 0;
+            output[node] = density+factor*spin[node];
+          }
+        }
+      }
+    }
+
+    // --- 3. CONTRACT ALL PAIRS WITH A SHARED POSITIVE K MEASURE ---
+
+    // The exact spectrum of pair (A,B) is the k integral of its two
+    // transfers, C = sum_k measure[k]*F_A[k]*F_B[k], where measure[k] =
+    // (2/pi) dlnk k^3 P(k,1) is the same for every pair. Since it is
+    // non-negative and common, the spectra at one l form F W F^T, a Gram
+    // matrix: positive semidefinite, crossed bins included. One task is
+    // one multipole and two consecutive pairs. Two SIMD lanes accumulate
+    // different pairs, in the same k order: lane 0 carries pair and lane 1
+    // next, and the lanes are never added together. Collapsing ell and
+    // pair tasks keeps small-bin surveys parallel too.
+    //
+    // scalar, for one pair p with fields A = pairs[0][p], B = pairs[1][p]:
+    //   double sum = 0.0;
+    //   for (int node=0; node<nk; node++) {
+    //     const double product = transfer[index][A][node]
+    //                            *transfer[index][B][node];
+    //     sum = fma(waves[1][index][node], product, sum);
+    //   }
+    //   exact[p][first+index-2] = sum;
+    // Lane 0 computes this for p = pair and lane 1 for p = next.
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int index=0; index<count; index++) {
+      for (int pair=0; pair<npair; pair+=2) {
+        // Two pairs per task. For an odd npair the final task repeats
+        // pair in lane 1 (next = pair); that duplicate is discarded below.
+        const int next = pair+1 < npair ? pair+1 : pair;
+
+        // setzero starts both independent spectrum sums at zero:
+        // lane 0 for pair, lane 1 for next.
+        v2d total = simde_mm_setzero_pd();
+
+        // Each step adds the trapezoid term of one k node to both sums.
+        for (int node=0; node<nk; node++) {
+          // set_pd takes the high lane first. Lane 0 gets pair's left
+          // transfer; lane 1 gets next's left transfer at the same k.
+          // These are F_A(k) of the two pairs, from two transfer rows.
+          const v2d left = simde_mm_set_pd(
+              transfer[index][pairs[0][next]][node],
+              transfer[index][pairs[0][pair]][node]);
+
+          // Keep the right transfer in the same pair order as the left:
+          // set_pd again puts its last argument, F_B(k) of pair, in lane
+          // 0 and F_B(k) of next in lane 1.
+          const v2d right = simde_mm_set_pd(
+              transfer[index][pairs[1][next]][node],
+              transfer[index][pairs[1][pair]][node]);
+
+          // set1 copies the shared dlnk*k^3*P*2/pi measure to both lanes:
+          // waves[1][index][node], trapezoid weight included.
+          const v2d weight = simde_mm_set1_pd(waves[1][index][node]);
+
+          // mul forms F_A*F_B independently for the two catalog pairs,
+          // each product rounded once; no product crosses lanes.
+          const v2d product = simde_mm_mul_pd(left, right);
+
+          // fmadd accumulates each weighted product, without mixing pairs:
+          // total = weight*product + total in each lane, the scalar
+          // sum = fma(weight, product, sum). It is fused (one rounding)
+          // where FMA is native: arm64 NEON, or x86 built with FMA.
+          // SIMDe's fallback without FMA rounds the product and the sum
+          // separately.
+          total = simde_mm_fmadd_pd(weight, product, total);
+        }
+
+        double values[2];
+
+        // storeu copies the lane sums to an ordinary, unaligned array:
+        // values[0] = lane 0 (pair), values[1] = lane 1 (next).
+        simde_mm_storeu_pd(values, total);
+
+        // Store pair's spectrum at l = first+index, row offset l-2.
+        // Store next's only when it is a real pair, discarding the
+        // duplicate lane of an odd final task.
+        exact[pair][first+index-2] = values[0];
+        if (pair+1 < npair) {
+          exact[next][first+index-2] = values[1];
+        }
+      }
+    }
+  }
+
+  fftlog_free_cov(work);
+  free(pairs);
+  free(waves);
+  free(transfer);
+}
+
+
+// -----------------------------------------------------------------------
+// Turn nonlinear Limber spectra into the hybrid spectra, in place:
+//
+//   C_hybrid = C_Limber,nonlin + C_exact,lin - C_Limber,matched-lin.
+//
+// The two linear terms project the same separable field, so where Limber
+// is accurate (high l) they cancel and C_hybrid -> C_Limber,nonlin. At
+// low l the exact term replaces the Limber projection of the linear
+// part, while the nonlinear excess over linear power stays Limber.
+//
+// Keep the hybrid addition shared between production and notebook APIs.
+// Its inputs have already been validated by their public boundary:
+// integer ell inside [2,lmax], nchi = 2^n+1 >= 65, chi_min > 0 and
+// massless neutrinos. Parameters as in nonlimber_spectra_cov, plus
+// the caller's nell multipoles ell[nell] and spectra[npair][nell], the
+// nonlinear Limber input that becomes the hybrid output for gg and gs.
+// -----------------------------------------------------------------------
+void apply_nonlimber_cov(
+    const struct radial_cov* radial, // existing quadrature snapshot
+    const double amin,              // far radial boundary
+    const int nwindow,               // lensing-efficiency samples
+    const int include_ia,            // signed linear alignment
+    const int include_rsd,           // lens redshift distortions
+    const int lmax,                  // correction cutoff
+    const int nchi,                  // logarithmic radial samples
+    const double chi_min,            // near distance in c/H0
+    const int nell,                  // requested output multipoles
+    const double* ell,               // requested integer ell below cutoff
+    double* const* spectra           // nonlinear Limber input, hybrid output
+  )
+{
+  // correction[0][pair][l-2] = exact and correction[1][pair][l-2] =
+  // matched, for l = 2..lmax, in the same pair order as spectra.
+  const int nfield = radial->nlens+radial->nsource;
+  const int npair = nfield*(nfield+1)/2;
+  double*** correction = (double***) malloc3d(2, npair, lmax-1);
+  nonlimber_spectra_cov(radial, amin, nwindow, include_ia, include_rsd,
+      lmax, nchi, chi_min, correction[0], correction[1]);
+
+  // Only a pair with at least one galaxy (lens) field receives the
+  // correction. Retain the caller's shear-shear spectra, including IA.
+  // Lens fields come first, so a pair holds a lens exactly when its first
+  // field is a lens. The counter pair walks the triangular order of the
+  // spectra rows. For a requested ell inside [2,lmax], an integer here,
+  // offset = ell-2 selects the correction at that multipole.
+  int pair = 0;
+  for (int first=0; first<nfield; first++) {
+    for (int second=first; second<nfield; second++) {
+      if (first < radial->nlens) {
+        for (int index=0; index<nell; index++) {
+          const double value = ell[index];
+          if (value >= 2.0
+              && value <= lmax) {
+            const int offset = (int) value-2;
+            spectra[pair][index] += correction[0][pair][offset]
+                                   -correction[1][pair][offset];
+          }
+        }
+      }
+      pair++;
+    }
+  }
+  free(correction);
+}
+
+
+// ---------------------------------------------------------------------------
+// Nonlinear density projection for a Gaussian covariance
+// ---------------------------------------------------------------------------
+// The galaxy window already carries the signed linear bias b_i(z).
+// Approximate the unequal-time power by sqrt(P(k,z) P(k,z')). For each
+// lens bin, fit the square root of nonlinear matter power in the form
+//
+//   sqrt(P(k,z)) = sqrt(P(k,z_i)) sum_r K_ir(k) Z_ir(z).
+//
+// z_i is a fixed pivot inside the bin. Factoring out its spectrum keeps
+// the high-amplitude part of P from dominating the fit. The remaining
+// matrix has one column per redshift, weighted by sqrt(n_i/max n_i).
+// The weights divide back out of Z. They never replace the physical
+// density in the projection. With scale-independent growth this ratio
+// separates exactly at rank one.
+//
+// The baseline FKEM correction stays in every galaxy-shear spectrum.
+// All galaxy pairs, including unobserved cross-bin pairs, get the same
+// low-rank treatment. This is a model for unequal times. Increasing the
+// rank tests the numerical factorization, not the geometric-mean model.
+// ---------------------------------------------------------------------------
+enum { SVD_NZ_COV = 128, SVD_NK_COV = 1024 };
+
+// Linear interpolation on a unit-spaced grid, including the endpoints.
+// Tiny tails outside the fitted redshift interval use the endpoint ratio.
+static inline double svd_sample_cov(
+    const double* table, // n values in increasing grid order
+    const int n,         // number of samples
+    const double x       // coordinate in grid intervals
+  )
+{
+  if (x <= 0.0) {
+    return table[0];
+  }
+  if (x >= n-1) {
+    return table[n-1];
+  }
+  const int i = (int) x;
+  return table[i]+(x-i)*(table[i+1]-table[i]);
+}
+
+
+// Fit one bin. Each caller owns its GSL work arrays. The output rows
+// begin at this lens's first retained mode, indexed locally from zero.
+static int svd_lens_cov(
+    const struct radial_cov* grid, // log-distance snapshot
+    const int lens,                // galaxy field index
+    const int rank,                // retained singular modes
+    const double* k,               // [SVD_NK_COV] in H0/c
+    const double chi_min,          // first distance in c/H0
+    const double step,             // spacing in ln chi
+    double* pivot,                 // output scale factor at peak n(z)
+    double** factors,              // [rank][SVD_NK_COV] output K
+    double** inputs                // [rank][nchi] FFTLog inputs
+  )
+{
+  // Measure support on the exact integration grid. The floor avoids
+  // dividing by zero between disconnected pieces of the selection.
+  const int n = grid->nnode;
+  const double* a = grid->geometry[0];
+  const double* window = grid->window[0][lens];
+  double maximum = 0.0;
+  int peak = 0;
+  for (int i=0; i<n; i++) {
+    const double value = nz_lens_photoz(1.0/a[i]-1.0, lens);
+    if (value > maximum) {
+      maximum = value;
+      peak = i;
+    }
+  }
+  if (!(maximum > 0.0)) {
+    return GSL_EDOM;
+  }
+  const double floor_n = maximum*1.e-10;
+  int first = 0;
+  int last = n-1;
+  while (first < peak && nz_lens_photoz(1.0/a[first]-1.0, lens) < floor_n) {
+    first++;
+  }
+  while (last > peak && nz_lens_photoz(1.0/a[last]-1.0, lens) < floor_n) {
+    last--;
+  }
+  if (first >= last) {
+    return GSL_EDOM;
+  }
+
+  const double zmin = 1.0/a[first]-1.0;
+  const double dz = (1.0/a[last]-1.0/a[first])/(SVD_NZ_COV-1);
+  *pivot = a[peak];
+  double reference[SVD_NK_COV];
+  double weight[SVD_NZ_COV];
+  Pdelta_at_a(*pivot, k, SVD_NK_COV, reference);
+  for (int j=0; j<SVD_NK_COV; j++) {
+    if (!isfinite(reference[j]) || reference[j] <= 0.0) {
+      return GSL_EDOM;
+    }
+  }
+
+  gsl_matrix* u = gsl_matrix_alloc(SVD_NK_COV, SVD_NZ_COV);
+  gsl_matrix* v = gsl_matrix_alloc(SVD_NZ_COV, SVD_NZ_COV);
+  gsl_vector* sigma = gsl_vector_alloc(SVD_NZ_COV);
+  gsl_vector* scratch = gsl_vector_alloc(SVD_NZ_COV);
+  int status = GSL_ENOMEM;
+  if (!u || !v || !sigma || !scratch) {
+    goto release;
+  }
+
+  for (int i=0; i<SVD_NZ_COV; i++) {
+    const double z = zmin+i*dz;
+    const double density = nz_lens_photoz(z, lens);
+    weight[i] = sqrt(fmax(density, 0.0)/maximum+1.e-10);
+    double power[SVD_NK_COV];
+    Pdelta_at_a(1.0/(1.0+z), k, SVD_NK_COV, power);
+    for (int j=0; j<SVD_NK_COV; j++) {
+      if (!isfinite(power[j]) || power[j] < 0.0) {
+        status = GSL_EDOM;
+        goto release;
+      }
+      gsl_matrix_set(u, j, i, weight[i]*sqrt(power[j]/reference[j]));
+    }
+  }
+  status = gsl_linalg_SV_decomp(u, v, sigma, scratch);
+  if (status != GSL_SUCCESS) {
+    goto release;
+  }
+  for (int r=0; r<rank; r++) {
+    double zfactor[SVD_NZ_COV];
+    for (int i=0; i<SVD_NZ_COV; i++) {
+      zfactor[i] = gsl_matrix_get(v, i, r)/weight[i];
+    }
+    for (int j=0; j<SVD_NK_COV; j++) {
+      factors[r][j] = gsl_matrix_get(u, j, r)*gsl_vector_get(sigma, r);
+    }
+    // dchi = chi dlnchi. Do not multiply by linear growth again.
+    for (int i=0; i<n; i++) {
+      const double x = (1.0/a[i]-1.0-zmin)/dz;
+      const double distance = chi_min*exp(i*step);
+      inputs[r][i] = distance*window[i]*svd_sample_cov(zfactor, SVD_NZ_COV, x);
+    }
+  }
+
+release:
+  if (scratch) {
+    gsl_vector_free(scratch);
+  }
+  if (sigma) {
+    gsl_vector_free(sigma);
+  }
+  if (v) {
+    gsl_matrix_free(v);
+  }
+  if (u) {
+    gsl_matrix_free(u);
+  }
+  return status;
+}
+
+
+// FFTLog projects each retained Z with the physical lens window. Combine
+// modes at fixed k before multiplying two fields. An outer product then
+// includes all cross-mode terms even if the bins use different bases.
+//
+//   T_i(l,k) = sqrt(P(k,z_i)) sum_r K_ir(k) int dchi W_i Z_ir j_l(k chi)
+//   C_ij(l)  = (2/pi) int dlnk k^3 T_i(l,k) T_j(l,k)
+//
+// Absorb the square root of the positive trapezoidal measure into both
+// transfers. Each integer multipole is a Gram matrix of all lens fields.
+// The mixed shear and lens covariance still needs its own positivity test.
+void apply_svd_gg_cov(
+    const struct radial_cov* radial, // field order of spectra
+    const double amin,              // far boundary in scale factor
+    const int nwindow,              // window interpolation samples
+    const int lmax,                 // last corrected integer multipole
+    const int nchi,                 // number of log-distance samples
+    const double chi_min,           // lower integration distance
+    const int rank,                 // singular modes per lens
+    const int nell,                 // requested multipoles
+    const double* ell,              // [nell] in original order
+    double* const* spectra          // [triangular pair][nell] in/out
+  )
+{
+  const int nlens = radial->nlens;
+  const int nfield = nlens+radial->nsource;
+  const int intervals = nchi-1;
+  if (rank < 1 || rank > 16 || lmax < 2 || nlens < 1 ||
+      intervals < 64 || (intervals & (intervals-1)) != 0 ||
+      !isfinite(chi_min) || chi_min <= 0.0) {
+    log_fatal("Invalid density SVD rank, multipoles or distance grid");
+    exit(1);
+  }
+  const int extra = intervals/4;
+  const int nk = nchi+2*extra;
+  const int nmode = nlens*rank;
+  const double chi_max = chi(amin);
+  const double step = log(chi_max/chi_min)/intervals;
+  // Include the FFTLog guards at both ends of the union of k grids.
+  const double lo = log(3.0/chi_max)-extra*step;
+  const double hi = log((lmax+1.0)/chi_min)+extra*step;
+  const double dk = (hi-lo)/(SVD_NK_COV-1);
+  double k[SVD_NK_COV];
+  for (int j=0; j<SVD_NK_COV; j++) {
+    k[j] = exp(lo+j*dk);
+  }
+
+  struct radial_cov* grid = radial_logchi_cov(
+      amin, chi_min, nchi, nwindow, 0);
+  double** inputs = (double**) malloc2d(nmode, nchi);
+  double** factors = (double**) malloc2d(nmode, SVD_NK_COV);
+  double* pivot = (double*) malloc1d(nlens);
+  int* status = (int*) malloc1d_int(nlens);
+  // Initialize lazy core readers serially before assigning independent
+  // lens bins to threads. Restore the GSL handler after all workers exit.
+  (void) Pdelta(1.0, 0.9);
+  for (int i=0; i<nlens; i++) {
+    (void) nz_lens_photoz(0.5, i);
+  }
+  gsl_error_handler_t* previous = gsl_set_error_handler_off();
+  #pragma omp parallel for schedule(static)
+  for (int i=0; i<nlens; i++) {
+    status[i] = svd_lens_cov(grid, i, rank, k, chi_min, step, pivot+i,
+        factors+i*rank, inputs+i*rank);
+  }
+  gsl_set_error_handler(previous);
+  free_radial_cov(grid);
+  for (int i=0; i<nlens; i++) {
+    if (status[i] != GSL_SUCCESS) {
+      log_fatal("Density SVD failed for lens %d: %s", i,
+                gsl_strerror(status[i]));
+      exit(1);
+    }
+  }
+  free(status);
+
+  int* powers = (int*) malloc1d_int(nmode);
+  for (int i=0; i<nmode; i++) {
+    powers[i] = 0;
+  }
+  struct fftlog_workspace_cov* work = fftlog_create_cov(
+      nchi, intervals, 4*intervals, extra, chi_min, step,
+      nmode, powers, (const double* const*) inputs);
+  free(inputs);
+  free(powers);
+
+  // Sixteen multipoles bound the large radial workspaces independently
+  // of the cap. The small C_l table allows repeated or unordered requests.
+  double** wave = (double**) malloc2d(16, nk);
+  double*** transfer = (double***) malloc3d(16, nmode, nk);
+  double*** field = (double***) malloc3d(16, nlens, nk);
+  double** cells = (double**) malloc2d(nlens*(nlens+1)/2, lmax-1);
+  for (int first=2; first<=lmax; first+=16) {
+    const int count = lmax-first+1 < 16 ? lmax-first+1 : 16;
+    fftlog_execute_cov(work, first, count, wave, transfer);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int b=0; b<count; b++) {
+      for (int i=0; i<nlens; i++) {
+        double* restrict result = field[b][i];
+        Pdelta_at_a(pivot[i], wave[b], nk, result);
+        const double x0 = (log(wave[b][0])-lo)/dk;
+        for (int j=0; j<nk; j++) {
+          const double x = x0+j*(step/dk);
+          double sum = 0.0;
+          for (int r=0; r<rank; r++) {
+            const int row = i*rank+r;
+            const double factor = svd_sample_cov(factors[row], SVD_NK_COV, x);
+            sum += transfer[b][row][j]*factor;
+          }
+          const double w = wave[b][j];
+          const double endpoint = j == 0 || j == nk-1 ? 0.5 : 1.0;
+          result[j] = sum*sqrt(result[j]*endpoint*(2.0/M_PI)*step*w*w*w);
+        }
+      }
+    }
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int b=0; b<count; b++) {
+      for (int i=0; i<nlens; i++) {
+        const double* restrict left = field[b][i];
+        for (int j=i; j<nlens; j++) {
+          const double* restrict right = field[b][j];
+          // Two adjacent k samples per vector. The last sample is odd.
+          v2d pair = simde_mm_setzero_pd();
+          for (int q=0; q<nk-1; q+=2) {
+            pair = simde_mm_fmadd_pd(simde_mm_loadu_pd(left+q),
+                simde_mm_loadu_pd(right+q), pair);
+          }
+          double lanes[2];
+          simde_mm_storeu_pd(lanes, pair);
+          const int row = i*nlens-i*(i+1)/2+j;
+          cells[row][first+b-2] = lanes[0]+lanes[1]+left[nk-1]*right[nk-1];
+        }
+      }
+    }
+  }
+  for (int i=0; i<nlens; i++) {
+    for (int j=i; j<nlens; j++) {
+      const int from = i*nlens-i*(i+1)/2+j;
+      const int to = i*nfield-i*(i+1)/2+j;
+      for (int b=0; b<nell; b++) {
+        if (ell[b] >= 2.0 && ell[b] <= lmax) {
+          spectra[to][b] = cells[from][(int) ell[b]-2];
+        }
+      }
+    }
+  }
+  fftlog_free_cov(work);
+  free(cells);
+  free(field);
+  free(transfer);
+  free(wave);
+  free(factors);
+  free(pivot);
+}
+
+
+// <complex.h> precedes <fftw3.h> on purpose: FFTW then defines
+// fftw_complex as the C99 double complex type, so the Fourier
+// coefficients below are multiplied, divided and conjugated with
+// ordinary complex arithmetic (*=, conj) instead of re/im array pairs.
+
+
+// SIMD applies one operation to several numbers at once; each number sits
+// in a vector position called a lane. A v2d holds two doubles, lanes 0
+// and 1 (one SSE2 register on x86-64, one NEON register on arm64). SIMDe
+// translates the x86-named simde_mm_* calls to either instruction set.
+
+// A recipe is an FFTW plan: FFTW's precomputed sequence of steps for one
+// transform length and memory layout. Executing an existing plan on new
+// arrays is thread safe; creating or destroying one is not.
+// The caller owns one recipe and one set of radial Fourier coefficients.
+// Workers borrow that recipe, but only write their own scratch rows,
+// indexed by OpenMP thread number. A real input of length nfft has
+// nfreq = nfft/2+1 independent Fourier coefficients, frequencies
+// 0..nfft/2; the negative frequencies are their complex conjugates.
+struct fftlog_workspace_cov {
+  int nchi;                    // number of physical distance samples
+  int padding;                 // zero guard before the physical interval
+  int nfft;                    // full, padded transform length
+  int extra;                   // extra reciprocal-grid samples per end
+  int nfield;                  // number of radial functions
+  int nthreads;                // allocated worker count
+  int* inverse_power;          // [field], kernel selector: density 0,
+                               // lensing 2, redshift distortions
+                               // FFTLOG_RSD_COV
+  double chi_min;              // first physical distance
+  double dlnchi;               // uniform logarithmic spacing
+  double** real;               // [thread][nfft], input or inverse output
+  fftw_complex** scratch;      // [thread][nfft/2+1], inverse coefficients
+  fftw_complex** forward;      // [field][nfft/2+1], reusable forward FFT
+  fftw_complex** kernel;       // [ell in block][frequency], density Mellin
+  fftw_plan inverse;           // single shared complex-to-real recipe
+};
+
+// -----------------------------------------------------------------------
+// Prepare the ell-independent part of a spherical-Bessel projection.
+//
+// A projected field contains integral dlnchi f(chi) j_l(k chi). FFTLog
+// represents f as complex powers of chi, whose Bessel integrals are
+// known analytically. The powers come from an ordinary discrete Fourier
+// transform in ln(chi): on a uniform ln(chi) grid the Fourier mode
+// exp(i eta ln chi) is the power chi^(i eta).
+//
+// We use bias nu=1: Fourier transform f(chi)/chi, so each mode of f is
+// chi^(1+i eta), then restore the removed power through the Mellin kernel
+// and 1/k (fftlog_execute_cov). The Mellin integrals converge for
+// -l < Re(s) < 2 (density, j_l), 2-l < Re(s) < 4 (lensing, j_l(t)/t^2)
+// and 2-l < Re(s) < 2 (redshift distortions, j_l'', whose tail falls
+// only as 1/t); Re(s) = nu = 1 lies inside all three for every l >= 2.
+// This is the single-Bessel construction of Fang et al. (1911.11947).
+//
+// Array layout: real[m] = f(chi_m)/chi_m, with
+//   chi_m = chi_min*exp((m-padding)*dlnchi),  m = 0..nfft-1.
+// The physical interval occupies indices padding..padding+nchi-1.
+// Everything else is zero: those empty samples separate periodic copies
+// of the input, rather than extrapolating the survey to other distances.
+// A frequency taper suppresses the highest quarter of Fourier modes to
+// reduce ringing at interval edges. Radial support and taper accuracy
+// must still be tested against direct integrals for each survey.
+//
+// Only two plans are made, serially, because FFTW's planner is not thread
+// safe. FFTW_ESTIMATE picks each recipe by heuristics, without trial
+// transforms, so planning neither overwrites the arrays nor depends on
+// timing measurements. Every field uses the same forward recipe with new
+// arrays; it is destroyed after the coefficients are saved. The inverse
+// recipe survives for every later multipole block.
+// Dimensions and alignment are identical for the worker scratch rows:
+// new-array execution needs the planned length, the same out-of-place
+// layout and the same alignment, and the grouped allocations give every
+// row the 64-byte alignment of row 0, on which the plans were made.
+//
+// Parameters (see fftlog_cov.h for the grid contract):
+//   nchi, chi_min, dlnchi - physical samples chi_min*exp(i*dlnchi)
+//   padding, nfft         - zero guard below chi_min; padded FFT length
+//   extra                 - reciprocal samples read beyond each end
+//   nfield, inverse_power - number of inputs; kernel selector 0, 2 or
+//                           FFTLOG_RSD_COV each (fftlog_cov.h)
+//   radial                - [field][nchi] values f = chi*W, copied
+// Returns a heap-owned workspace; release it with fftlog_free_cov.
+// -----------------------------------------------------------------------
+struct fftlog_workspace_cov* fftlog_create_cov(
+    const int nchi,                  // radial samples before padding
+    const int padding,               // lower zero guard
+    const int nfft,                  // padded transform length
+    const int extra,                 // output extension in log k
+    const double chi_min,            // positive minimum distance
+    const double dlnchi,             // positive log-distance interval
+    const int nfield,                // independent radial inputs
+    const int* inverse_power,        // kernel choice for each input
+    const double* const* radial      // [field][nchi] signed radial values
+  )
+{
+  if (nchi < 3
+      || padding < 1
+      || nfft < 8
+      || nfft < nchi+2*padding
+      || nfft%2 != 0
+      || extra < 0
+      || extra > padding
+      || nfield < 1
+      || !isfinite(chi_min)
+      || chi_min <= 0.0
+      || !isfinite(dlnchi)
+      || dlnchi <= 0.0) {
+    log_fatal("fftlog_create_cov: invalid radial grid or FFT shape");
+    exit(1);
+  }
+
+  // FFTW splits these lengths into short transforms of 2, 3, 5 or 7
+  // samples. A length with a large prime factor needs a different, more
+  // expensive decomposition. The caller rounds its base size once and
+  // doubles it with refinement so the Fourier period remains fixed.
+  // The factor of a short transform is called its radix: a length
+  // N = 2^a 3^b 5^c 7^d is a chain of radix-2, 3, 5 and 7 steps, each
+  // done by a small, hard-coded FFTW kernel. The loop below divides out
+  // each allowed factor as often as it divides; any remainder above 1 is
+  // a larger prime factor, which is rejected.
+  int remaining = nfft;
+  const int factors[4] = {2, 3, 5, 7};
+  for (int factor=0; factor<4; factor++) {
+    while (remaining%factors[factor] == 0) {
+      remaining /= factors[factor];
+    }
+  }
+  if (remaining != 1) {
+    log_fatal("fftlog_create_cov: FFT length needs only 2/3/5/7 factors");
+    exit(1);
+  }
+
+  struct fftlog_workspace_cov* work = malloc(sizeof(*work));
+  if (work == NULL) {
+    log_fatal("fftlog_create_cov: workspace allocation failed");
+    exit(1);
+  }
+  work->nchi = nchi;
+  work->padding = padding;
+  work->nfft = nfft;
+  work->extra = extra;
+  work->nfield = nfield;
+  work->chi_min = chi_min;
+  work->dlnchi = dlnchi;
+
+  // Worker rows are indexed by omp_get_thread_num(), so allocate one for
+  // every thread of the largest team a later parallel region can start.
+  work->nthreads = 1;
+#ifdef _OPENMP
+  work->nthreads = omp_get_max_threads();
+#endif
+
+  // Group arrays by role: a real row and a complex scratch row for each
+  // worker, the nfreq saved forward coefficients of every field, and the
+  // Mellin kernels of at most 16 multipoles, one block of the caller.
+  const int nfreq = nfft/2+1;
+  work->inverse_power = (int*) malloc1d_int(nfield);
+  work->real = (double**) malloc2d(work->nthreads, nfft);
+  work->scratch = (fftw_complex**)
+      malloc2d_fftwc(work->nthreads, nfreq);
+  work->forward = (fftw_complex**) malloc2d_fftwc(nfield, nfreq);
+  work->kernel = (fftw_complex**) malloc2d_fftwc(16, nfreq);
+
+  // Plan serially on worker row 0. The real-to-complex (r2c) recipe maps
+  // nfft doubles to nfreq coefficients; the complex-to-real (c2r) recipe
+  // maps them back. FFTW lets a c2r transform overwrite its complex input,
+  // so the inverse only ever reads a worker's scratch copy, never the
+  // saved forward coefficients (fftlog_execute_cov).
+  fftw_plan forward = fftw_plan_dft_r2c_1d(nfft, work->real[0],
+      work->scratch[0], FFTW_ESTIMATE);
+  work->inverse = fftw_plan_dft_c2r_1d(nfft, work->scratch[0],
+      work->real[0], FFTW_ESTIMATE);
+  if (forward == NULL
+      || work->inverse == NULL) {
+    log_fatal("fftlog_create_cov: FFTW plan creation failed");
+    exit(1);
+  }
+
+  // Each field has its own radial selection. Save its forward transform
+  // once: changing ell later changes only the Bessel integration kernel.
+  // One iteration prepares one field on one worker: it lays out f/chi on
+  // the padded ln(chi) array, expands it in Fourier modes (the powers of
+  // chi of the header) and tapers the highest frequencies. Fields are
+  // independent, and each writes only its own coefficient row.
+  // A worker fully clears its row before inserting the physical samples,
+  // including the unused tail left by rounding the FFT size upward.
+  #pragma omp parallel for schedule(static)
+  for (int field=0; field<nfield; field++) {
+    int id = 0;
+#ifdef _OPENMP
+    id = omp_get_thread_num();
+#endif
+    if (inverse_power[field] != 0
+        && inverse_power[field] != 2
+        && inverse_power[field] != FFTLOG_RSD_COV) {
+      log_fatal("fftlog_create_cov: kernel must be power 0, 2 or FFTLOG_RSD_COV");
+      exit(1);
+    }
+    work->inverse_power[field] = inverse_power[field];
+    for (int node=0; node<nfft; node++) {
+      work->real[id][node] = 0.0;
+    }
+
+    // Physical sample node sits at chi = chi_min*exp(node*dlnchi), array
+    // index padding+node. Dividing f by chi applies the bias nu = 1.
+    for (int node=0; node<nchi; node++) {
+      if (!isfinite(radial[field][node])) {
+        log_fatal("fftlog_create_cov: radial input must be finite");
+        exit(1);
+      }
+      const double chi = chi_min*exp(node*dlnchi);
+      work->real[id][padding+node] = radial[field][node]/chi;
+    }
+
+    // New-array execution shares the recipe, not its original buffers.
+    // Each field writes separate coefficients; a later inverse cannot
+    // overwrite them because it uses the worker's scratch allocation.
+    // FFTW's forward sign: X_j = sum_m real[m]*exp(-2 pi i j m/nfft),
+    // stored for j = 0..nfft/2.
+    fftw_execute_dft_r2c(forward, work->real[id], work->forward[field]);
+
+    // Taper the top quarter of the stored frequencies: width = nfft/8 of
+    // the nfft/2 frequency steps (the FAST-PT window of McEwen et al.,
+    // arXiv:1603.04826, appendix on edge effects). x = position falls
+    // from 1 at the first tapered node to 0 at the Nyquist frequency
+    // nfft/2, and the taper is
+    //   W(x) = x - sin(2 pi x)/(2 pi),  W' = 1 - cos(2 pi x).
+    // W, W' and W'' join the untouched modes (W = 1) continuously and all
+    // vanish at the Nyquist end. W = 0 there also removes the Nyquist
+    // coefficient, whose frequency +nfft/2 is the same discrete mode as
+    // -nfft/2; once multiplied by a complex kernel, its imaginary part
+    // would be discarded by FFTW's c2r inverse.
+    const int width = nfft/8;
+    for (int node=nfreq-1-width; node<nfreq; node++) {
+      const double position = (double) (nfreq-1-node)/width;
+      const double taper = position-sin(2.0*M_PI*position)/(2.0*M_PI);
+      work->forward[field][node] *= taper;
+    }
+  }
+
+  // Every field's coefficients are saved; the forward recipe is no longer
+  // needed. The inverse recipe stays in the workspace.
+  fftw_destroy_plan(forward);
+  return work;
+}
+
+
+// -----------------------------------------------------------------------
+// Integrate each radial Fourier mode against a spherical Bessel function.
+//
+// One FFTLog transform has three steps: expand the radial input in
+// powers of distance (the forward FFT saved by fftlog_create_cov),
+// integrate each power against the Bessel kernel analytically (multiply
+// its coefficient by a Mellin kernel), and add the integrated powers at
+// every output k (one inverse FFT per field and multipole).
+//
+// A Fourier mode of f/chi becomes chi^s in f, where s=1+i eta.
+// Substitution t=k chi gives k^-s times the Mellin integral
+//   M_l(s) = integral_0^infinity dt t^(s-1) j_l(t)
+//          = sqrt(pi) 2^(s-2) Gamma((l+s)/2)/Gamma((l+3-s)/2).
+// Multiplying the Fourier coefficients by M_l performs this integral
+// for all modes; the inverse FFT adds their contributions at each k.
+//
+// Compute gamma ratios for the first even and odd ell only. The identity
+// Gamma(z+1)=z Gamma(z) advances each sequence by two multipoles:
+//   M_(l+2)(s) = (l+s)/(l+3-s) M_l(s).
+// For lensing, the radial input stays f = chi*W, as for density: the
+// 1/(k chi)^2 stays inside the Bessel kernel, j_l(t)/t^2, instead of an
+// external k^-2 with the input divided by chi^2. Its Mellin kernel is
+// M_l(s-2) = M_l(s)/[(l+s-2)(l+3-s)], again from Gamma(z+1)=z Gamma(z).
+// This avoids amplifying the observer endpoint by chi^-2 (N5K,
+// arXiv:2212.04291, Eq. 24).
+// For redshift space the kernel is j_l''(t). Integrating by parts twice
+// (both boundary terms vanish inside the convergence strip),
+//   integral dt t^(s-1) j_l''(t) = (s-1)(s-2) integral dt t^(s-3) j_l(t)
+//                                = (s-1)(s-2) M_l(s-2),
+// the lensing kernel times (s-1)(s-2). The radial input is again f = chi*W.
+//
+// The two padded origins set the Fourier phase. FFT index padding is
+// anchored at k0=(ell+1)/chi_max; reading extra earlier/later indices
+// extends the integration range without changing that phase anchor.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+// Notation: N = nfft, L = N*dlnchi (the ln(chi) period of the array),
+// eta_j = 2 pi j/L, s_j = 1 + i eta_j, p = inverse_power (0 or 2).
+//
+// 1. Expansion (fftlog_create_cov). Array index m holds
+//      chi_m = chi_origin*exp(m*dlnchi),
+//      chi_origin = chi_min*exp(-padding*dlnchi),
+//    and X_j = sum_m [f/chi](chi_m) exp(-2 pi i j m/N). Inverting,
+//      f(chi) = (1/N) sum_j X_j chi_origin^(-i eta_j) chi^(s_j),
+//    where a negative j carries the complex conjugate of X_|j|.
+// 2. Bessel integral of one power, with t = k chi:
+//      integral dlnchi chi^s j_l(k chi)/(k chi)^p = k^(-s) M_l(s-p).
+// 3. Sum over powers:
+//      F_l(k) = (1/(N k)) sum_j X_j M_l(s_j-p) (chi_origin k)^(-i eta_j).
+// 4. Output grid. Inverse index n holds k_n = k_origin*exp(n*dlnchi),
+//      k_origin = k0*exp(-padding*dlnchi),
+//    so index padding holds k0 = (l+1)/chi_max. Then
+//      (chi_origin k_n)^(-i eta_j) = phase_j exp(-2 pi i j n/N),
+//      phase_j = (chi_origin k_origin)^(-i eta_j),
+//    and chi_origin*k_origin = origin*k0 in the code: the product of the
+//    two padded origins.
+// 5. Sign. FFTW's c2r inverse sums exp(+2 pi i j n/N). The sum of step 4
+//    is real, so it equals the FFTW inverse of conjugated coefficients:
+//      scratch_j = conj(X_j * kernel_j * phase_j),
+//    kernel_j = M_l(s_j) for p = 0, M_l(s_j-2) for p = 2 and
+//    (s_j-1)(s_j-2) M_l(s_j-2) for FFTLOG_RSD_COV.
+// 6. Normalization: transfer = inverse/(N k). FFTW does not divide by
+//    N, and 1/k = k^(-Re s) is the non-oscillating factor of k^(-s); its
+//    oscillating factor k^(-i eta) went into the phase of step 4.
+//
+// Parameters (see fftlog_cov.h): work, the prepared workspace, of which
+// only the worker rows and the kernel table are written; the block
+// first, ..., first+nell-1; outputs wave[nell][nk] and
+// transfer[nell][field][nk], nk = nchi+2*extra.
+// -----------------------------------------------------------------------
+void fftlog_execute_cov(
+    struct fftlog_workspace_cov* work, // owned transform preparation
+    const int first,                  // first ell in this block
+    const int nell,                   // block count, at most 16
+    double* const* wave,              // [nell][nchi+2*extra]
+    double** const* transfer          // [nell][field][nchi+2*extra]
+  )
+{
+  // The kernel table holds 16 multipoles. l >= 2: the lensing integral
+  // of j_l(t)/t^2 converges at Re(s) = 1 only for l >= 2, and spin-2
+  // fields have no l < 2 modes.
+  if (first < 2
+      || nell < 1
+      || nell > 16) {
+    log_fatal("fftlog_execute_cov needs ell >= 2 and 1..16 multipoles");
+    exit(1);
+  }
+
+  // Worker rows are indexed by thread number: a team larger than the one
+  // counted at creation would index past the allocated rows.
+#ifdef _OPENMP
+  if (omp_get_max_threads() > work->nthreads) {
+    log_fatal("fftlog_execute_cov: recreate workspace for a larger team");
+    exit(1);
+  }
+#endif
+
+  // nfreq stored frequencies and nk output samples per transform. The
+  // array period L = nfft*dlnchi in ln(chi) sets eta_j = 2 pi j/L.
+  // chi_max is the last physical sample. origin*k0 = chi_origin*k_origin
+  // is the product of the two padded origins of the derivation (step 4),
+  // each padding samples below its first physical value.
+  const int nfreq = work->nfft/2+1;
+  const int nk = work->nchi+2*work->extra;
+  const double period = work->nfft*work->dlnchi;
+  const double chi_max = work->chi_min
+                         *exp((work->nchi-1)*work->dlnchi);
+  const double origin = work->chi_min
+                        *exp(-2*work->padding*work->dlnchi);
+
+  // Tabulate the density kernels M_l(s_j) of the whole block; every field
+  // shares them. At one frequency the even and the odd multipoles form two
+  // independent recurrences, so one task is a (parity, frequency) pair: it
+  // evaluates M_l exactly for the first multipole of its parity and steps
+  // up by two. Distribute frequencies as well as parity so the table
+  // uses the whole team: 2*nfreq tasks, whatever the field count.
+  // Workers store disjoint kernels; no Fourier sum is split among them.
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int parity=0; parity<2; parity++) {
+    for (int node=0; node<nfreq; node++) {
+      const double eta = 2.0*M_PI*node/period;
+      const double complex s = 1.0+I*eta;
+
+      // Seed l = first+parity from log-gamma: Gamma((l+1)/2) alone
+      // overflows a double above l ~ 342, and |Gamma| underflows at large
+      // eta (it decays like exp(-pi |eta|/4)), while the ratio of the two
+      // Gammas stays moderate. GSL returns ln Gamma(z) = ln|Gamma(z)| +
+      // i arg Gamma(z) as two results, for z = (l+s)/2 = (l+1)/2 + i eta/2
+      // and z = (l+3-s)/2 = (l+2)/2 - i eta/2.
+      gsl_sf_result numerator;       // logarithmic gamma amplitude
+      gsl_sf_result numerator_phase; // gamma phase in radians
+      gsl_sf_result denominator;     // logarithmic gamma amplitude
+      gsl_sf_result denominator_phase; // gamma phase in radians
+      gsl_sf_lngamma_complex_e((first+parity+1.0)/2.0, eta/2.0,
+          &numerator, &numerator_phase);
+      gsl_sf_lngamma_complex_e((first+parity+2.0)/2.0, -eta/2.0,
+          &denominator, &denominator_phase);
+
+      // M_l(s) = sqrt(pi) 2^(s-2) Gamma((l+s)/2)/Gamma((l+3-s)/2), with
+      // 2^(s-2) = (1/2) exp(i eta ln 2): sqrt(pi)/2 is the real prefactor,
+      // eta ln 2 joins the gamma phases, and the amplitudes subtract.
+      double complex mellin = sqrt(M_PI)/2.0
+          *cexp(numerator.val-denominator.val
+                +I*(eta*log(2.0)+numerator_phase.val
+                    -denominator_phase.val));
+
+      // Store M_l for each multipole of this parity in the block, then
+      // advance to l+2 with M_(l+2)(s) = (l+s)/(l+3-s) M_l(s). A block of
+      // 16 takes at most seven steps from the exact seed.
+      for (int index=parity; index<nell; index+=2) {
+        const double ell = first+index;
+        work->kernel[index][node] = mellin;
+        mellin *= (ell+s)/(ell+3.0-s);
+      }
+    }
+  }
+
+  // The reciprocal grid of each multipole. FFTLog's output has the same
+  // logarithmic step as its input: k_q = k0*exp((q-extra)*dlnchi). Node
+  // extra holds k0 = (l+1)/chi_max. Below k0 even the farthest shell has
+  // k chi < l+1, before the first peak of j_l, which falls toward zero
+  // like (k chi)^l there; node nk-1-extra holds (l+1)/chi_min. The extra
+  // nodes at each end extend the k range beyond these two anchors.
+  for (int index=0; index<nell; index++) {
+    const double k0 = (first+index+1.0)/chi_max;
+    for (int node=0; node<nk; node++) {
+      wave[index][node] = k0*exp((node-work->extra)*work->dlnchi);
+    }
+  }
+
+  // A transform belongs to one field and one ell: it applies steps 3-6
+  // of the derivation to that field's saved coefficients. Collapse both
+  // axes so the number of parallel tasks is not limited by the catalog
+  // count. Each task writes its entire transfer row and borrows one
+  // worker's scratch. The saved forward coefficients and plan remain
+  // read-only.
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int index=0; index<nell; index++) {
+    for (int field=0; field<work->nfield; field++) {
+      int id = 0;
+#ifdef _OPENMP
+      id = omp_get_thread_num();
+#endif
+      // phase_j = (origin*k0)^(-i eta_j) = exp(i j phase_step), with
+      // phase_step = -2 pi ln(origin*k0)/L (step 4 of the derivation).
+      // rotation = exp(i phase_step) turns phase_j into phase_(j+1).
+      const double ell = first+index;
+      const double k0 = (ell+1.0)/chi_max;
+      const double phase_step = -2.0*M_PI*log(origin*k0)/period;
+      const double complex rotation = cexp(I*phase_step);
+      double complex phase = 1.0;
+
+      // Successive Fourier frequencies differ by a constant. Rotate the
+      // phase rather than recomputing trigonometry for every coefficient;
+      // reset it every 64 nodes to bound roundoff in that recurrence.
+      // One iteration prepares the inverse coefficient of frequency node.
+      for (int node=0; node<nfreq; node++) {
+        if (node%64 == 0) {
+          phase = cexp(I*(node*phase_step));
+        }
+
+        // Density (p = 0) uses M_l(s) from the shared table. Lensing
+        // (p = 2) divides by (l+s-2)(l+3-s), which turns it into
+        // M_l(s-2), the Mellin integral of j_l(t)/t^2.
+        //
+        // Redshift distortions (FFTLOG_RSD_COV) need the second-derivative
+        // kernel. Integrating by parts twice, with boundary terms that
+        // vanish inside the Mellin convergence strip,
+        //   integral dt t^(s-1) j_l''(t) = (s-1)(s-2) M_l(s-2),
+        // so the distortion kernel is the lensing kernel times
+        // (s-1)(s-2) - the same factors the data-vector FFTLog carries
+        // in its derivative-2 configuration.
+        double complex kernel = work->kernel[index][node];
+        if (work->inverse_power[field] != 0) {
+          const double complex s = 1.0+I*(2.0*M_PI*node/period);
+          kernel /= (ell+s-2.0)*(ell+3.0-s);
+          if (work->inverse_power[field] == FFTLOG_RSD_COV) {
+            kernel *= (s-1.0)*(s-2.0);
+          }
+        }
+
+        // Step 5: the conjugate lets FFTW's exp(+i...) inverse evaluate
+        // the exp(-i...) sum of step 4. The product goes to this worker's
+        // scratch row; the saved coefficients are only read.
+        work->scratch[id][node] =
+            conj(work->forward[field][node]*kernel*phase);
+        phase *= rotation;
+      }
+
+      // New-array execution of the shared inverse recipe: it reads this
+      // worker's scratch row, which a c2r transform may overwrite, and
+      // writes the worker's real row: real[n] = sum over frequencies.
+      fftw_execute_dft_c2r(work->inverse, work->scratch[id], work->real[id]);
+
+      // Step 6: normalize and store F_l(k).
+      //
+      // The transfer at output node q is the inverse sum at index
+      // padding-extra+q divided by N*k_q. N supplies the 1/N that FFTW's
+      // unnormalized inverse omits; 1/k is the k^(-1) left by the bias
+      // nu=1. Output node extra is inverse index padding, the anchor k0.
+      // The two lanes hold two adjacent output nodes, q and q+1, of the
+      // same field and multipole. Nothing is summed across lanes, and each
+      // lane performs the scalar operations below (one multiply and one
+      // divide, each rounded once), so SIMD and scalar results are bitwise
+      // equal.
+      //
+      // scalar:
+      //   for (int node=0; node<nk; node++) {
+      //     output[node] = input[node]/(work->nfft*wave[index][node]);
+      //   }
+      const double* input = work->real[id]+work->padding-work->extra;
+      double* output = transfer[index][field];
+
+      // set1 duplicates N = nfft, converted to double, into both lanes so
+      // both samples use the same normalization.
+      const v2d vlength = simde_mm_set1_pd(work->nfft);
+
+      // Two output nodes per step while node and node+1 are both valid;
+      // an odd nk leaves the last node to the scalar statement below.
+      int node = 0;
+      for (; node+1<nk; node+=2) {
+        // loadu reads input[node], input[node+1], the unnormalized
+        // inverse sums at k[node] and k[node+1], into lanes 0 and 1; it
+        // does not require the shifted physical interval to start at a
+        // 16-byte aligned address.
+        const v2d vinput = simde_mm_loadu_pd(input+node);
+
+        // loadu reads wave[index][node], wave[index][node+1], the two
+        // wavenumbers, into lanes 0 and 1, matching vinput lane by lane.
+        const v2d vwave = simde_mm_loadu_pd(wave[index]+node);
+
+        // mul forms N*k separately for the two wavenumbers:
+        // scalar nfft*wave[index][q], rounded once.
+        const v2d vscale = simde_mm_mul_pd(vlength, vwave);
+
+        // div applies the normalization independently in both lanes:
+        // input[q]/(N*k_q), rounded once, the transfer F_l(k_q).
+        const v2d vvalue = simde_mm_div_pd(vinput, vscale);
+
+        // storeu writes both results to ordinary adjacent output doubles,
+        // output[node] and output[node+1], i.e. transfer[index][field]
+        // [node..node+1]; both exist since node+1 < nk, and no alignment
+        // is required.
+        simde_mm_storeu_pd(output+node, vvalue);
+      }
+
+      // Scalar remainder: the last node when nk is odd (always so for the
+      // nonlimber_cov.c grid, nk = nchi+2*extra with nchi odd).
+      if (node < nk) {
+        output[node] = input[node]/(work->nfft*wave[index][node]);
+      }
+    }
+  }
+}
+
+
+// Release serially after all executions finish. No output borrows storage
+// from the workspace, so returned transfer arrays remain valid afterwards.
+// Each grouped array is one allocation, so one free releases it; the plan
+// is released through FFTW.
+void fftlog_free_cov(struct fftlog_workspace_cov* work)
+{
+  fftw_destroy_plan(work->inverse);
+  free(work->inverse_power);
+  free(work->real);
+  free(work->scratch);
+  free(work->forward);
+  free(work->kernel);
+  free(work);
+}
+
+
+// SIMD vocabulary. A v2d holds two doubles side by side, in positions
+// called lanes 0 and 1, and every call below acts on each lane separately.
+// Here lane 0 carries the E-mode integral of one field pair and lane 1 its
+// B-mode integral. simde_mm_setzero_pd() sets both lanes to 0.0;
+// simde_mm_set1_pd(x) copies x into both; simde_mm_set_pd(high, low) puts
+// low in lane 0 and high in lane 1. simde_mm_fmadd_pd(a, b, c) returns
+// a*b + c in each lane, rounded once where the processor has a fused
+// instruction (NEON on arm64, FMA-enabled x86) and twice otherwise.
+// simde_mm_storeu_pd(p, v) writes lane 0 to p[0] and lane 1 to p[1]; the
+// address p need not be a multiple of 16 bytes.
+
+// ---------------------------------------------------------------------------
+// Complete the Gaussian spectra with tidal alignment and tidal torquing.
+//
+// The tidal alignment and tidal torquing model (TATT; Blazek et al.,
+// arXiv:1708.09247) expands the intrinsic shape of a source in the tidal
+// field s_ij, the matter density delta and their products. With the core's
+// positive amplitudes (IA.c)
+//
+//   C1   = IA_A1_Z1  = A1(z) Omega_m c1rhocrit_ia/D(a),
+//   C2   = IA_A2_Z1  = A2(z) Omega_m c1rhocrit_ia/D(a)^2,
+//   b_TA = IA_BTA_Z1,
+//
+// the intrinsic shape field correlated here is
+//
+//   I = -[C1 s + C1 b_TA (delta s) - 5 C2 (s s)],
+//
+// where (delta s) is the density-weighted tidal field and (s s) the
+// trace-free quadratic tidal field; their E and B projections on the sky
+// enter the spectra. C1 is positive for a positive A1, so the overall
+// minus sign enters every matter-intrinsic correlation once and cancels in
+// II. C2 here omits the conventional factor 5 of Blazek et al., supplied
+// explicitly below (25 where two quadratic fields meet).
+//
+// NLA already contributes GG, GI+IG and II through the signed source
+// window W_kappa - C1 n_s H/H0 of spectra_cov.c. Here add only the
+// higher-order pieces, using the core FAST-PT kernels and amplitude
+// convention also used in cosmo2D.c. Their auto/cross powers create both
+// E and B modes. Parity forbids gB and EB, so only source-source pairs
+// have nonzero BB. Shot/shape noise is not part of these spectra and must
+// not receive an IA or spin factor.
+//
+// FAST-PT one-loop rows (FPTIA.tab at z=0, in (c/H0)^3):
+//   0/1: (s s) auto power, E/B        2+3: delta with (delta s), E
+//   4/5: (delta s) auto power, E/B    6+7: delta with (s s), E
+//   8/9: (delta s) with (s s), E/B
+// The E part of the linear tidal field is proportional to delta in
+// Fourier space, so rows 2+3 and 6+7 also give the s x (delta s) and
+// s x (s s) terms of II.
+//
+// Limber associates k=(ell+1/2)/f_K with a radial shell; f_K = chi in the
+// flat geometry the radial builder requires. Compute the ten one-loop
+// kernels once per (ell,shell), then reuse them for all pairs. By default
+// the core fills its table by cubic-spline upsampling from a coarser
+// convolution grid (pt_cfastpt.c, fpt_regrid); the hot lookup here is
+// direct-index linear interpolation in ln k on that table, as in
+// cosmo2D.c. Its z=0 kernels evolve with D^4, because each loop contains
+// two linear powers. The growth growfac(a), with D(1)=1, is the one used
+// for the amplitudes and by the data-vector TATT path. Outside the table's
+// k support the one-loop terms are zero, as in the core; the NLA matter
+// power remains.
+//
+// Parameters:
+//   radial - snapshot from radial_inputs_cov: lens windows, source density
+//            window[0], lensing window[1], f_K and dchi weights
+//   nell   - number of multipoles, at least 1
+//   ell    - multipoles >= 1, the grid limber_spectra_cov already checked
+//   ee     - [npair][nell] E spectra from limber_spectra_cov on the same
+//            snapshot with include_ia = 1; the corrections are added in
+//            place
+//   bb     - [npair][nell] B spectra, overwritten; zero for every pair
+//            with a lens field
+//
+// The lens leg is density plus magnification with linear bias. RSD is not
+// included, and both C++ entries reject TATT with RSD before calling this
+// function. Call serially: FAST-PT is prepared before the OpenMP loops,
+// and each (ell, pair) output belongs to one worker, with no cross-thread
+// sum. No SSC/cNG response or halo approximation is changed by this
+// function.
+// ---------------------------------------------------------------------------
+void tatt_spectra_cov(
+    const struct radial_cov* radial, // common rule and NLA window snapshot
+    const int nell,                 // multipole samples
+    const double* ell,              // multipoles >= 1
+    double* const* ee,              // NLA E input, TATT E output
+    double* const* bb               // TATT B output
+  )
+{
+  // Only TATT has terms beyond NLA; reject any other model, and an empty
+  // multipole grid.
+  if (nuisance.IA_MODEL != IA_MODEL_TATT
+      || nell < 1) {
+    log_fatal("tatt_spectra_cov requires TATT and at least one multipole");
+    exit(1);
+  }
+  const int nlens = radial->nlens;
+  const int nsource = radial->nsource;
+  const int nfield = nlens+nsource;
+  const int npair = nfield*(nfield+1)/2;
+  const int nnode = radial->nnode;
+
+  // amplitude[0/1/2][source][node] = C1, C2 and b_TA of each source catalog
+  // at each radial node (dimensionless). loop[index][node][role] = D^4
+  // times one-loop row number role at that node's k = (ell+1/2)/f_K, in
+  // (c/H0)^3. Stage 1 fills both; stage 2 reads them.
+  double*** amplitude = (double***) malloc3d(3, nsource, nnode);
+  double*** loop = (double***) malloc3d(nell, nnode, 10);
+
+  // Store each unordered field pair once. Symmetric spectra need the
+  // same physical integral for (A,B) and (B,A), including unmeasured pairs.
+  // The i-major order matches the ee and bb rows of limber_spectra_cov.
+  int** pairs = (int**) malloc2d_int(2, npair);
+  int pair = 0;
+  for (int first=0; first<nfield; first++) {
+    for (int second=first; second<nfield; second++) {
+      pairs[0][pair] = first;
+      pairs[1][pair] = second;
+      pair++;
+    }
+  }
+
+  // --- 1. SHARE THE AMPLITUDES AND ONE-LOOP POWER AT EACH SHELL ---
+
+  // FAST-PT has persistent core state, including FFTW plans. Build it
+  // outside OpenMP before workers perform read-only interpolation.
+  // get_FPT_IA computes the C-FAST-PT table, or reuses it while cosmology
+  // and settings are unchanged. Unlike cosmo2D.c, this call does not test
+  // nuisance.IA_code: a table installed from Python (IA_code = 1) is
+  // replaced by the C-FAST-PT one.
+  if (0 != nuisance.IA_code) {
+    log_info("tatt_spectra_cov: the covariance rebuilds the TATT table with "
+             "C-FAST-PT; call set_IA_PS again before the next data vector");
+  }
+  get_FPT_IA();
+
+  // The table samples ln k uniformly: sample i (0 <= i < N) sits at
+  // lnk_min + i*(lnk_max-lnk_min)/N, so lnk_max lies one step beyond the
+  // last sample. inv_step converts a distance in ln k into table steps.
+  const double lnk_min = log(FPTIA.krange[RANGE_MIN]);
+  const double lnk_max = log(FPTIA.krange[RANGE_MAX]);
+  const double inv_step = FPTIA.N/(lnk_max-lnk_min);
+
+  // One iteration is one radial node (shell). It evaluates every source's
+  // TATT amplitudes there and interpolates the ten one-loop rows at each
+  // multipole's Limber wavenumber. Neither depends on the catalog pair, so
+  // the pair loop of stage 2 reuses them instead of repeating table reads.
+  // Each worker writes only its own node's entries.
+  #pragma omp parallel for schedule(static)
+  for (int node=0; node<nnode; node++) {
+    const double a = radial->geometry[0][node];
+
+    // growfac(a) is D(a) with D(1)=1. The table was computed from
+    // p_lin(k, a=1); each one-loop term is quadratic in the linear power,
+    // so it scales as D^4.
+    const double growth = growfac(a);
+    const double growth4 = growth*growth*growth*growth;
+
+    // C1, C2 and b_TA of every source catalog at this shell (IA.c).
+    for (int source=0; source<nsource; source++) {
+      amplitude[0][source][node] = IA_A1_Z1(a, growth, source);
+      amplitude[1][source][node] = IA_A2_Z1(a, growth, source);
+      amplitude[2][source][node] = IA_BTA_Z1(a, growth, source);
+    }
+
+    // For each multipole, interpolate the ten rows at k = (ell+1/2)/f_K.
+    for (int index=0; index<nell; index++) {
+      const double lnk = log((ell[index]+0.5)/radial->geometry[2][node]);
+
+      // Match the core's finite FAST-PT support: outside [lnk_min, lnk_max]
+      // no one-loop term is extrapolated, and all ten entries stay zero.
+      // The NLA matter power in ee is unaffected.
+      for (int role=0; role<10; role++) {
+        loop[index][node][role] = 0.0;
+      }
+      if (lnk >= lnk_min
+          && lnk <= lnk_max) {
+        // position counts table steps from lnk_min; its integer part is
+        // the left sample and its fraction the interpolation weight.
+        const double position = (lnk-lnk_min)*inv_step;
+        int left = (int) position;
+        double fraction = position-left;
+
+        // The core convention places its final support edge one cell
+        // beyond the table's samples. For lnk in that last cell, from the
+        // final sample up to lnk_max, left+1 would step past the table;
+        // like cosmo2D.c's hold-last-node clamp, use left = N-2 with zero
+        // fraction there, which reads the penultimate sample. Retain this
+        // explicit convention for model agreement.
+        if (left+1 >= FPTIA.N) {
+          left = FPTIA.N-2;
+          fraction = 0.0;
+        }
+
+        // Linear interpolation in ln k, times D^4. The core's LERP writes
+        // the same straight line as values[left] + fraction*(values[left+1]
+        // - values[left]), so the two agree up to rounding.
+        for (int role=0; role<10; role++) {
+          const double* values = FPTIA.tab[role];
+          loop[index][node][role] = growth4
+              *((1.0-fraction)*values[left]+fraction*values[left+1]);
+        }
+      }
+    }
+  }
+
+  // --- 2. PROJECT gI, GI/IG AND II CORRECTIONS FOR EVERY FIELD PAIR ---
+
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  //   1. Observed fields: a lens is b1 delta plus magnification; a source
+  //      E mode is the lensing shear G plus the alignment I of the header;
+  //      a source B mode is I alone, since lensing makes no B mode here.
+  //   2. At one shell a Limber spectrum adds W_X W_Y P_XY dchi/f_K^2. Lens
+  //      and lensing windows respond to delta; the alignment of a source
+  //      enters through its density window n_s - shorthand, in the
+  //      formulas below, for the radial window n_s(z) H/H0, the same
+  //      factor the file header writes out - and its amplitudes. With
+  //      gi = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7), the delta-I power
+  //      beyond NLA is -gi.
+  //   3. Corrections beyond NLA at one shell, before dchi/f_K^2:
+  //        lens-source    dE = -spin W_g n_s2 gi_2
+  //        source-source  dE = spin^2 (-n_s1 W_kappa2 gi_1
+  //                                    -n_s2 W_kappa1 gi_2 + n_s1 n_s2 ii_E)
+  //                       dB = spin^2 n_s1 n_s2 ii_B
+  //      with W_g = b1 n_l H/H0 + [ell(ell+1)/(ell+1/2)^2] b_mag W_mag and
+  //      spin = sqrt((ell-1) ell (ell+1) (ell+2))/(ell+1/2)^2, one factor
+  //      per source leg.
+  //   4. Sum over shells, add E to the NLA input and store B. Lens-lens
+  //      pairs receive nothing.
+  //
+  // Retain all crosses, even if a data-vector pair map excludes them.
+  // collapse(2) lets OpenMP divide the combined (ell, pair) iterations
+  // among workers; each iteration owns one complete output pair at one
+  // ell. SIMD lanes keep E and B integrals separate while sharing their
+  // shell weight; neither parity channel can leak into the other.
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int index=0; index<nell; index++) {
+    for (int pair=0; pair<npair; pair++) {
+      // first <= second are the two fields of this output row; indices
+      // below nlens are lenses.
+      const int first = pairs[0][pair];
+      const int second = pairs[1][pair];
+
+      // B starts from zero for every pair. A lens-lens pair has no source
+      // leg, so its E row stays the NLA input and its B row stays zero.
+      bb[pair][index] = 0.0;
+      if (second < nlens) {
+        continue;
+      }
+
+      // Angular factors: shift2 = (ell+1/2)^2 and the spin-2 factor of one
+      // source leg (ell >= 1 keeps the square root real).
+      const double l = ell[index];
+      const double shift2 = (l+0.5)*(l+0.5);
+      const double spin = sqrt((l-1)*l*(l+1)*(l+2))/shift2;
+      const int source2 = second-nlens;
+
+      // scalar: for this pair, starting from E = B = 0,
+      //   for (int node=0; node<nnode; node++) {
+      //     ... delta_e and delta_b of the node, as computed below ...
+      //     E = fma(measure, delta_e, E);
+      //     B = fma(measure, delta_b, B);
+      //   }
+      //   ee[pair][index] += E;
+      //   bb[pair][index] = B;
+      // measure = dchi/f_K^2 = geometry[3][node]/geometry[2][node]^2. The
+      // vector code keeps E in lane 0 and B in lane 1; it never adds them.
+
+      // integral = [E, B] = [0, 0] (setzero sets both lanes to 0.0).
+      v2d integral = simde_mm_setzero_pd();
+
+      // Each shell contributes its local shape correlations, weighted by
+      // the number of sources there and by lensing geometry (step 3 of the
+      // derivation). The two SIMD sums integrate E and B over exactly the
+      // same shells, in increasing node order.
+      for (int node=0; node<nnode; node++) {
+        const double* power = loop[index][node];
+
+        // FAST-PT rows follow the shared core convention:
+        //   0/1: quadratic tidal auto power, E/B;
+        //   2+3: density with density-weighted alignment;
+        //   4/5: density-weighted alignment auto power, E/B;
+        //   6+7: density with the quadratic tidal field;
+        //   8/9: weighted alignment with the quadratic tidal field, E/B.
+        // These rows contain D^4 but no source-bin amplitudes yet.
+        // ta_delta and mix_delta add the two E rows of each cross power.
+        const double ta_delta = power[2]+power[3];
+        const double mix_delta = power[6]+power[7];
+
+        // The second field is always a source here. c12, c22 and b2 are its
+        // C1, C2 and b_TA (b2 is not a galaxy bias); n2 is its density
+        // window n_s2 (the radial n_s(z) H/H0); gi2 = C1 b_TA
+        // (rows 2+3) - 5 C2 (rows 6+7) is its
+        // delta-I power beyond NLA, without the minus sign.
+        const double c12 = amplitude[0][source2][node];
+        const double c22 = amplitude[1][source2][node];
+        const double b2 = amplitude[2][source2][node];
+        const double n2 = radial->window[0][second][node];
+        const double gi2 = c12*b2*ta_delta-5.0*c22*mix_delta;
+
+        // Shell weight dchi/f_K^2: geometry[2] holds f_K and geometry[3]
+        // the positive dchi weight.
+        const double distance = radial->geometry[2][node];
+        const double measure = radial->geometry[3][node]/(distance*distance);
+        double delta_e;
+        double delta_b = 0.0;
+
+        if (first < nlens) {
+          // gI correlates the lens density/magnification with the source
+          // alignment. galaxy is W_g of step 3, with the magnification
+          // factor ell(ell+1)/(ell+1/2)^2. The minus sign follows the
+          // positive-C1 convention; one source leg gives one spin factor.
+          const double galaxy = radial->window[0][first][node]
+              +l*(l+1)/shift2*radial->window[1][first][node];
+          delta_e = -spin*galaxy*n2*gi2;
+        } else {
+          // Source-source: c11, c21 and b1 are C1, C2 and b_TA of the first
+          // source (b1 is not a galaxy bias); n1 is its density window,
+          // lens1 and lens2 are the two lensing windows W_kappa, and gi1 is
+          // the first source's delta-I power beyond NLA.
+          const int source1 = first-nlens;
+          const double c11 = amplitude[0][source1][node];
+          const double c21 = amplitude[1][source1][node];
+          const double b1 = amplitude[2][source1][node];
+          const double n1 = radial->window[0][first][node];
+          const double lens1 = radial->window[1][first][node];
+          const double lens2 = radial->window[1][second][node];
+          const double gi1 = c11*b1*ta_delta-5.0*c21*mix_delta;
+
+          // II combines density-weighted alignment, linear/quadratic
+          // cross terms and quadratic auto power. The E expression
+          // excludes C11*C12*P, already present in the NLA input. The two
+          // -[...] brackets of I multiply to a plus sign; -5 and 25 carry
+          // the quadratic-field normalization.
+          const double ii_e = c11*c12
+              *(b1*b2*power[4]+(b1+b2)*ta_delta)
+              -5.0*(c11*c22+c12*c21)*mix_delta
+              -5.0*(c11*b1*c22+c12*b2*c21)*power[8]
+              +25.0*c21*c22*power[0];
+          // B has no linear term: the linear tidal field has no B mode.
+          const double ii_b = c11*c12*b1*b2*power[5]
+              -5.0*(c11*b1*c22+c12*b2*c21)*power[9]
+              +25.0*c21*c22*power[1];
+
+          // GI and IG each pair one source's lensing with the other's
+          // alignment, with the minus sign of the positive-C1 convention;
+          // two source legs give spin^2.
+          delta_e = spin*spin
+              *(-n1*lens2*gi1-n2*lens1*gi2+n1*n2*ii_e);
+          delta_b = spin*spin*n1*n2*ii_b;
+        }
+
+        // values = [delta_e, delta_b]: set_pd takes lane 1 first and lane 0
+        // last. These are different parity channels, not bins.
+        const v2d values = simde_mm_set_pd(delta_b, delta_e);
+
+        // weight = [measure, measure]: set1 copies the common dchi/f_K^2
+        // into both lanes.
+        const v2d weight = simde_mm_set1_pd(measure);
+
+        // scalar: E = fma(measure, delta_e, E); B = fma(measure, delta_b, B).
+        // fmadd computes weight*values + integral in each lane, appending
+        // one weighted shell to each channel independently, with one
+        // rounding per lane where the processor has a fused instruction.
+        integral = simde_mm_fmadd_pd(weight, values, integral);
+      }
+
+      double values[2];
+
+      // values[0..1] = [E, B]: storeu writes lane 0 to values[0] and lane 1
+      // to values[1]. This ordinary two-double array needs no special
+      // vector alignment; it is a different variable from the vector
+      // values inside the node loop, whose scope ended with that loop.
+      simde_mm_storeu_pd(values, integral);
+
+      // scalar: ee[pair][index] += E; bb[pair][index] = B.
+      ee[pair][index] += values[0];
+      bb[pair][index] = values[1];
+    }
+  }
+
+  // Release the scratch: one free per grouped array.
+  free(pairs);
+  free(loop);
+  free(amplitude);
 }

@@ -1,5 +1,5 @@
 #include <carma.h>
-#include "production_interface_cov.hpp"
+#include "spectra_interface_cov.hpp"
 #include "generic_interface_cluster_cov.hpp"
 #include "cluster_wrapper_cov.hpp"
 #include "notebook_bindings_cov.hpp"

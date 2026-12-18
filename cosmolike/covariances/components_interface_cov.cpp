@@ -10,7 +10,7 @@ using spdlog::critical;
 using std::exit;
 
 #include <pybind11/numpy.h>
-#include "production_interface_cov.hpp"
+#include "spectra_interface_cov.hpp"
 #include "gaussian_cov.h"
 #include "halo_cov.h"
 #include "mask_cov.h"

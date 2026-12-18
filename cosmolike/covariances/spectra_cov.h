@@ -142,6 +142,177 @@ void oneloop_bias_spectra_cov(
     double* const* spectra          // in/out [nfield*(nfield+1)/2][nell]
   );
 
+// Return the exact separable-linear spectrum and its matching Limber
+// approximation for all pairs, including unmeasured crosses. Subtract
+// the latter from the former before adding a nonlinear Limber spectrum.
+// Field order and units match spectra_cov.h. No shot/shape noise is added.
+//
+// Both describe the same linear field D(a) delta(k,1): for l = 2..lmax,
+//   exact[p][l-2]   = (2/pi) integral dlnk k^3 P_lin(k,1) F_A F_B,
+//   matched[p][l-2] = the Limber projection of D(a)^2 P_lin(k,1),
+// with F the spherical-Bessel transfer of each field of pair p.
+// include_rsd adds the lens redshift-distortion transfer (the j_l''
+// kernel) to the exact term and the matching distortion window to the
+// Limber term. amin, nwindow and include_ia must equal the values used
+// to build radial, so that both terms see the same windows. Requires
+// flat geometry and massless neutrinos; call outside OpenMP regions.
+void nonlimber_spectra_cov(
+    const struct radial_cov* radial, // existing common quadrature snapshot
+    const double amin,              // far boundary enclosing both catalogs
+    const int nwindow,               // cumulative lensing-efficiency samples
+    const int include_ia,            // signed linear alignment contribution
+    const int include_rsd,           // lens redshift-distortion transfer
+    const int lmax,                  // integer multipoles 2..lmax
+    const int nchi,                  // log-distance samples, 2^n+1 >= 65
+    const double chi_min,            // positive near distance in c/H0
+    double* const* exact,            // [triangular pair][lmax-1]
+    double* const* matched           // same shape, matched Limber spectrum
+  );
+
+// nonlimber_spectra_cov on snapshots the caller builds: radial (the Limber
+// quadrature) and logarithmic (the same fields at chi_min*exp(i*dlnchi),
+// i = 0..nchi-1, up to chi(amin)), which may hold more lens-type fields
+// than the core catalogs (nonlimber_cluster_cov.c inserts the clusters).
+// rsd = NULL leaves out redshift-space distortions; otherwise rsd[f][i]
+// is the unbiased density per unit distance of lens-type field f < nlens
+// at logarithmic node i, and each lens-type transfer gains the Kaiser
+// term -integral dchi rsd_f f(a) D(a) j_l''(k chi). limber_rsd = 1 gives
+// the matched term the Limber distortion window (the galaxy forecasts,
+// whose Limber spectra carry it); 0 leaves it without RSD (the cluster
+// forecast). The caller validates the model as nonlimber_spectra_cov
+// does and keeps ownership of both snapshots.
+void nonlimber_pairs_cov(
+    const struct radial_cov* radial,      // Limber quadrature snapshot
+    const struct radial_cov* logarithmic, // same fields on ln(chi) nodes
+    const double* const* rsd,             // [nlens][nchi] or NULL
+    const int limber_rsd,                 // matched term with Limber RSD
+    const double amin,                    // far boundary in scale factor
+    const int lmax,                       // integer multipoles 2..lmax
+    const int nchi,                       // log-distance samples, 2^n+1 >= 65
+    const double chi_min,                 // positive near distance in c/H0
+    double* const* exact,                 // [triangular pair][lmax-1]
+    double* const* matched                // same shape, matched Limber spectrum
+  );
+
+// Add exact-minus-matched only to galaxy-containing rows at integer ell.
+// Multipoles outside [2,lmax] and all source-source rows remain unchanged.
+// The result is the hybrid spectrum
+//   nonlinear Limber + exact separable linear - matched linear Limber.
+// Every ell inside [2,lmax] must be an integer (the C++ entry points
+// reject fractional values there); amin, nwindow and include_ia must
+// match radial, as for nonlimber_spectra_cov.
+void apply_nonlimber_cov(
+    const struct radial_cov* radial, // common Limber rule and windows
+    const double amin,              // far boundary in scale factor
+    const int nwindow,               // efficiency interpolation samples
+    const int include_ia,            // signed linear alignment
+    const int include_rsd,           // lens redshift distortions
+    const int lmax,                  // last corrected integer multipole
+    const int nchi,                  // logarithmic radial samples
+    const double chi_min,            // near distance in c/H0
+    const int nell,                  // requested output multipoles
+    const double* ell,               // [nell], same order as spectra
+    double* const* spectra           // [triangular pair][nell], in/out
+  );
+
+// Replace just the galaxy-density pairs through lmax (inclusive) by the
+// nonlinear geometric-mean projection. The caller has already checked
+// flat geometry, massless neutrinos, linear galaxy bias, no magnification
+// or RSD and integer multipoles inside the cap. The other pairs retain
+// the FKEM or Limber values already stored in spectra.
+void apply_svd_gg_cov(
+    const struct radial_cov* radial, // shared quadrature and field order
+    const double amin,              // far boundary in scale factor
+    const int nwindow,              // radial interpolation samples
+    const int lmax,                 // final corrected integer multipole
+    const int nchi,                 // logarithmic distance samples
+    const double chi_min,           // near boundary in c/H0
+    const int rank,                 // retained singular modes per lens
+    const int nell,                 // number of requested multipoles
+    const double* ell,              // [nell], caller's ordering
+    double* const* spectra          // [triangular pair][nell], in/out
+  );
+
+// An opaque workspace: callers hold only a pointer. It owns the FFTW
+// plans, the saved forward transform of every radial input and one
+// scratch row per OpenMP worker (members documented in fftlog_cov.c).
+struct fftlog_workspace_cov;
+
+// The inverse_power value of a redshift-space input: its kernel is the
+// second derivative j_l''(t) instead of a power of j_l(t).
+#define FFTLOG_RSD_COV 4
+
+// Prepare F_l(k) = integral dlnchi f(chi) j_l(k chi)/(k chi)^p.
+// chi[i] = chi_min*exp(i*dlnchi); p is 0 (density) or 2 (lensing).
+// f already includes the dchi -> dlnchi Jacobian: f = chi*W for a radial
+// weight W per unit distance (growth included), so
+// F = integral dchi W j_l(k chi)/(k chi)^p.
+// p = FFTLOG_RSD_COV selects F = integral dchi W j_l''(k chi), the
+// Kaiser term of a density field in redshift space.
+// No spin factor is supplied here; the caller multiplies F by its angular
+// factor. Distances and inverse wavenumbers use the same units.
+//
+// Grid contract: nchi >= 3; padding >= 1 zero samples below chi_min;
+// nfft >= 8 and nfft >= nchi+2*padding, even, with no prime factor
+// above 7; 0 <= extra <= padding. The padding fixes the transform's
+// phase origin.
+//
+// The owner retains this workspace across multipole blocks and frees it.
+// Create, execute and free outside OpenMP regions; these functions manage
+// their own workers. The workspace holds one scratch row per thread of
+// omp_get_max_threads() at creation, so later executions must not use a
+// larger team. Input arrays are copied, never retained or modified.
+struct fftlog_workspace_cov* fftlog_create_cov(
+    const int nchi,                  // physical radial samples
+    const int padding,               // zero samples before physical input
+    const int nfft,                  // even FFT length with 2/3/5/7 factors
+    const int extra,                 // k samples beyond each radial end
+    const double chi_min,            // positive first physical distance
+    const double dlnchi,             // positive uniform logarithmic step
+    const int nfield,                // independent radial functions
+    const int* inverse_power,        // [field], kernel selector:
+                                     // 0 = j_l (density),
+                                     // 2 = j_l/(k chi)^2 (lensing),
+                                     // FFTLOG_RSD_COV = j_l''
+                                     // (redshift distortions)
+    const double* const* radial      // [field][nchi], finite signed f
+  );
+
+// Return F_l(k) for the consecutive integer multipoles
+// l = first, ..., first+nell-1, with first >= 2.
+// nell <= 16 bounds the temporary Mellin kernels. The output k grid has
+// nk=nchi+2*extra nodes and is shared by every field at a given ell:
+//   wave[index][q] = k0*exp((q-extra)*dlnchi),  k0 = (l+1)/chi_max,
+// with chi_max the last radial sample. Its logarithmic step equals
+// dlnchi, so a later k integral uses dlnk = dlnchi.
+// transfer[index][field][q] is that field's F_l at wave[index][q].
+// All output entries are overwritten; arrays must not overlap.
+void fftlog_execute_cov(
+    struct fftlog_workspace_cov* work, // prepared radial transforms
+    const int first,                  // first integer ell, >= 2
+    const int nell,                   // block length, 1..16
+    double* const* wave,              // [nell][nk], increasing positive k
+    double** const* transfer          // [nell][field][nk], F_l(k)
+  );
+
+// Destroy the plan and release every workspace array. Call once, serially,
+// after the last execution; returned transfers stay valid.
+void fftlog_free_cov(struct fftlog_workspace_cov* work);
+
+// Add the TATT terms beyond NLA to supplied E spectra. Fill B spectra
+// from zero. Both outputs use triangular all-field pairs as in spectra_cov.
+// ee must come from limber_spectra_cov on the same snapshot, built with
+// include_ia = 1 and without RSD. B modes enter the real-space estimators
+// with opposite signs: xi+ measures EE+BB and xi- measures EE-BB
+// (assembly_cov.c applies the signs). Call outside an OpenMP region.
+void tatt_spectra_cov(
+    const struct radial_cov* radial, // NLA windows and common quadrature
+    const int nell,                 // requested multipole count
+    const double* ell,              // multipoles >= 1
+    double* const* ee,              // NLA input, complete TATT E output
+    double* const* bb               // TATT B output, zero for galaxy legs
+  );
+
 #ifdef __cplusplus
 }
 #endif

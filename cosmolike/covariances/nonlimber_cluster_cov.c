@@ -2,7 +2,7 @@
 #include <stdlib.h>
 
 #include "nonlimber_cluster_cov.h"
-#include "nonlimber_cov.h"
+#include "spectra_cov.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"

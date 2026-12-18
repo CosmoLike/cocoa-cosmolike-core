@@ -1,9 +1,21 @@
-#ifndef COSMOLIKE_PRODUCTION_INTERFACE_COV_HPP
-#define COSMOLIKE_PRODUCTION_INTERFACE_COV_HPP
+#ifndef COSMOLIKE_SPECTRA_INTERFACE_COV_HPP
+#define COSMOLIKE_SPECTRA_INTERFACE_COV_HPP
 
 #include <pybind11/pybind11.h>
 
 namespace cosmolike_interface {
+
+// Register every galaxy/shear covariance binding on a project module:
+// the production NumPy bindings in the submodule module.covariance, and
+// the Armadillo notebook bindings with the same names on module itself.
+// Each project interface calls this once, unless built with
+// COSMOLIKE_NO_COVARIANCE.
+void bind_covariance(pybind11::module_& module);
+
+// Notebook bindings of the individual components (python_components_cov.cpp).
+// Each copies its Python inputs into owning Armadillo containers.
+void bind_covariance_components(pybind11::module_& module);
+
 // Production bindings for command-line covariance runs, registered in the
 // submodule `covariance` of a project's Python module.
 //
@@ -42,5 +54,6 @@ void bind_production_matrices_cov(pybind11::module_& module);
 // Cluster bindings of cluster_interface_cov.cpp, added to the existing
 // parent.covariance: call bind_covariance_production(parent) first.
 void bind_production_cluster_cov(pybind11::module_& parent);
+
 }
 #endif

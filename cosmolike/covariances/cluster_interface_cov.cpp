@@ -11,7 +11,7 @@ using spdlog::critical;
 using std::exit;
 
 #include <pybind11/numpy.h>
-#include "production_interface_cov.hpp"
+#include "spectra_interface_cov.hpp"
 #include "generic_interface_cluster_cov.hpp"
 #include "spectra_cov.h"
 #include "nonlimber_cluster_cov.h"
