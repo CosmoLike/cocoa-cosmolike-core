@@ -189,6 +189,7 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
 // Clear the joint measurement singleton; the project calls this when
 // it resets native state.
 void reset_threepcf_joint_data();
+void reset_threepcf_state();
 
 // The native preparation stages share one refinement arithmetic:
 // these helpers resolve the accuracy dictionaries that scale every

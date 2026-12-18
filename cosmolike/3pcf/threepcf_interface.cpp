@@ -653,6 +653,8 @@ static const double* bridge_vector_3pcf(
 }
 
 // ---------------------------------------------------------------------------
+static std::shared_ptr<physics_owner_3pcf> cached_model_3pcf;
+
 // The cached model owner. The C bridge owns the two-tier guard, the
 // key snapshot and the assembled input; this adapter owns the Python-
 // facing PhysicsModel. One shared owner is cached at file scope and
@@ -676,9 +678,8 @@ static const double* bridge_vector_3pcf(
 // ---------------------------------------------------------------------------
 static std::shared_ptr<physics_owner_3pcf> model_from_core_3pcf()
 {
-  static std::shared_ptr<physics_owner_3pcf> cached;
   const physics_input_3pcf* input = threepcf_bridge_refresh();
-  if (NULL == input && !cached) {
+  if (NULL == input && !cached_model_3pcf) {
     // the guard snapshot exists but this adapter never built: some
     // other caller consumed a refresh without the owner this factory
     // hands out; refuse rather than return an empty owner
@@ -693,7 +694,7 @@ static std::shared_ptr<physics_owner_3pcf> model_from_core_3pcf()
     // calls would return it for the new inputs. Stop instead, as the C
     // code does on any failure.
     try {
-      cached = std::make_shared<physics_owner_3pcf>(*input);
+      cached_model_3pcf = std::make_shared<physics_owner_3pcf>(*input);
     }
     catch (const std::exception& error) {
       spdlog::critical("3pcf interface: model_from_core could not build the "
@@ -701,7 +702,7 @@ static std::shared_ptr<physics_owner_3pcf> model_from_core_3pcf()
       std::exit(1);
     }
   }
-  return cached;
+  return cached_model_3pcf;
 }
 
 // Translate the stored nuisance IA state into the dictionary the
@@ -1331,7 +1332,7 @@ static void bind_threepcf_core_bridge(
   // against the previous dataset.
   core.def("initial_setup", []() {
     threepcf_core_initial_setup();
-    reset_threepcf_joint_data();
+    reset_threepcf_state();
   }, "Reset the global structs, the bridge and the joint dataset, as "
      "initial_setup does in full-core builds.");
 
@@ -1952,6 +1953,14 @@ py::dict accuracy_quadrature_3pcf(
 // ============================================================================
 // [SECTION] MODULE REGISTRATION
 // ============================================================================
+
+// A full reset invalidates the bridge snapshot as well as the data.
+// Clearing just the measurement must leave a still-valid model available.
+void reset_threepcf_state()
+{
+  cached_model_3pcf.reset();
+  reset_threepcf_joint_data();
+}
 
 // Clear the joint measurement singleton. The project calls this when
 // it resets native state; the reset_joint_data binding exposes the
