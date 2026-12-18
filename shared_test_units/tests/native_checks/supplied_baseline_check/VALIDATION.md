@@ -4,7 +4,7 @@ The required input is an absolute matter bispectrum, in `(Mpc/h)^6`.
 A response ratio answers a different question: how much feedback changes an
 already chosen matter model. The two owners remain separate. They share
 uniform-grid validation, natural-cubic preparation, and multilinear reads of
-logarithmic values in `feedback_3pcf.c`; no dummy power response is allocated
+logarithmic values in `physics_grid_3pcf.c`; no dummy power response is allocated
 for the baseline.
 
 For ordered magnitudes $`a \le b \le c`$, the baseline coordinates are

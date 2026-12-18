@@ -310,9 +310,9 @@ contiguous NumPy storage; returned arrays own their values.
 
 | Covariance production source | Boundary it exposes |
 | --- | --- |
-| [production_interface_cov.cpp](cosmolike/covariances/production_interface_cov.cpp) | Radial inputs and all-pairs angular spectra. |
-| [components_interface_cov.cpp](cosmolike/covariances/components_interface_cov.cpp) | Halo, mask, transform and response components. |
-| [matrix_interface_cov.cpp](cosmolike/covariances/matrix_interface_cov.cpp) | Gaussian matrices and connected projections through the shared C assemblers. |
+| [spectra_interface_cov.cpp](cosmolike/covariances/spectra_interface_cov.cpp) | Radial inputs and all-pairs angular spectra. |
+| [gaussian_interface_cov.cpp](cosmolike/covariances/gaussian_interface_cov.cpp) | Integration rules, mask pair area, real-space and band-power transforms, pair noise and complete Gaussian matrices through the shared C assemblers. |
+| [nongaussian_interface_cov.cpp](cosmolike/covariances/nongaussian_interface_cov.cpp) | Super-sample variance and shell responses, halo moments, matter power, tree-level averages, halo trispectra and responses, and connected projections. |
 | [cluster_interface_cov.cpp](cosmolike/covariances/cluster_interface_cov.cpp) | Selected-cluster quantities and count components. |
 
 The shared Python survey workflow prepares inputs, calls these interfaces
@@ -335,8 +335,9 @@ Their C++ signatures document the physical axes and units.
 | [cosmo2D_wrapper.cpp](cosmolike/cosmo2D_wrapper.cpp) | Angular spectra and real-space correlations. |
 | [halo_wrapper.cpp](cosmolike/halo_wrapper.cpp) | Halo statistics and mass-dependent quantities. |
 | [cosmo2D_scuts_wrapper.cpp](cosmolike/cosmo2D_scuts_wrapper.cpp) | Scale-response diagnostics. |
-| [components_wrapper_cov.cpp](cosmolike/covariances/components_wrapper_cov.cpp) | Covariance spectra, windows, halo moments, masks and responses. |
-| [covariance_wrapper_cov.cpp](cosmolike/covariances/covariance_wrapper_cov.cpp) | Armadillo access to the shared C matrix assemblers. |
+| [spectra_wrapper_cov.cpp](cosmolike/covariances/spectra_wrapper_cov.cpp) | Covariance spectra and their radial windows. |
+| [gaussian_wrapper_cov.cpp](cosmolike/covariances/gaussian_wrapper_cov.cpp) | Integration rules, masks, transforms, pair noise and Armadillo access to the shared Gaussian matrix assemblers. |
+| [nongaussian_wrapper_cov.cpp](cosmolike/covariances/nongaussian_wrapper_cov.cpp) | Super-sample responses, halo moments, tree-level averages, trispectra and connected projections. |
 | [cluster_wrapper_cov.cpp](cosmolike/covariances/cluster_wrapper_cov.cpp) | Count shells, cluster spectra and selected halo moments. |
 
 The Python bindings convert notebook arrays to Armadillo without changing
@@ -383,17 +384,10 @@ the equations, conventions and approximations for each component.
 
 | C source | Calculation |
 | --- | --- |
-| [fftlog_cov.c](cosmolike/covariances/fftlog_cov.c), [nonlimber_cov.c](cosmolike/covariances/nonlimber_cov.c) | Shared-plan FFTLog and all-pairs Gaussian gg/gs non-Limber corrections. |
-| [ia_cov.c](cosmolike/covariances/ia_cov.c) | Higher-order Gaussian TATT E and B spectra from core IA amplitudes and FAST-PT kernels. |
-| [spectra_cov.c](cosmolike/covariances/spectra_cov.c) | Common radial windows, all lens/source Limber cross spectra, and the shifted-log linear-power reader of the cNG angle grid ([why log k](#logk)). |
-| [operators_cov.c](cosmolike/covariances/operators_cov.c) | Full-sky, bin-averaged real-space transformations and multipole-band weights. |
-| [gaussian_cov.c](cosmolike/covariances/gaussian_cov.c) | Gaussian spectrum pairings, rectangular matrix projection and analytic pair noise. |
-| [assembly_cov.c](cosmolike/covariances/assembly_cov.c) | Complete Gaussian matrices and connected projections shared by production and notebook calls. |
-| [mask_cov.c](cosmolike/covariances/mask_cov.c) | Angular pair area from the survey footprint. |
-| [halo_cov.c](cosmolike/covariances/halo_cov.c) | Halo mass integrals needed for responses and four-point correlations. |
-| [perturbation_cov.c](cosmolike/covariances/perturbation_cov.c) | Angular averages of gravitational mode-coupling terms. |
-| [non_gaussian_cov.c](cosmolike/covariances/non_gaussian_cov.c) | Halo trispectrum contributions and matter-power responses. |
-| [ssc_cov.c](cosmolike/covariances/ssc_cov.c) | Mask-dependent background variance and projected responses. |
+| [spectra_cov.c](cosmolike/covariances/spectra_cov.c) | Common radial windows, all lens/source Limber cross spectra, shared-plan FFTLog and all-pairs Gaussian gg/gs non-Limber corrections, higher-order TATT E and B spectra from core IA amplitudes and FAST-PT kernels, and the shifted-log linear-power reader of the cNG angle grid ([why log k](#logk)). |
+| [gaussian_cov.c](cosmolike/covariances/gaussian_cov.c) | Gaussian spectrum pairings, full-sky bin-averaged real-space transformations and multipole-band weights, angular pair area from the survey footprint, analytic pair noise, and the complete Gaussian matrices and connected projections shared by production and notebook calls. |
+| [nongaussian_cov.c](cosmolike/covariances/nongaussian_cov.c) | Halo mass integrals, angular averages of gravitational mode-coupling terms, halo trispectrum contributions and matter-power responses, and the mask-dependent background variance with projected responses. |
+| [cluster_cov.c](cosmolike/covariances/cluster_cov.c) | Cluster count shells, selected halo moments and cluster spectra with their non-Limber correction. |
 
 A covariance between measured spectra AB and CD requires the crossed
 spectra AC, BD, AD and BC. Some of those spectra may be excluded from the

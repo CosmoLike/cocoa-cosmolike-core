@@ -1175,12 +1175,14 @@ their own numerical settings.
 ## FAQ: Where are the Gaussian covariance spectra computed? <a name="gaussian_boundary"></a>
 
 The covariance source directory owns its all-pairs non-Limber gg/gs
-calculation in [nonlimber_cov.c](covariances/nonlimber_cov.c), using
-[fftlog_cov.c](covariances/fftlog_cov.c). Its FFTW plans are constructed
-serially and reused with workers' separate arrays, following the
-new-array execution strategy explained above.
+calculation, `nonlimber_spectra_cov` in
+[spectra_cov.c](covariances/spectra_cov.c), which uses the
+spherical-Bessel FFTLog engine of the same file. Its FFTW plans are
+constructed serially and reused with workers' separate arrays, following
+the new-array execution strategy explained above.
 
-[ia_cov.c](covariances/ia_cov.c) supplies the higher-order TATT E/B terms.
+`tatt_spectra_cov`, also in [spectra_cov.c](covariances/spectra_cov.c),
+supplies the higher-order TATT E/B terms.
 It reads the same IA amplitudes and dense FAST-PT tables as the data-vector
 sector, but integrates every field cross pair on covariance-owned radial
 grids. The shared C Gaussian assembler handles the B-mode signs and noise.

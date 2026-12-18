@@ -870,18 +870,19 @@ and mpmath with their own quadratures or algebra, so a comparison does
 not repeat the C algorithm. Production assembly never calls them.
 
 **Table 6.** The modules of `reference/`, what each computes and the C
-file of `cosmolike/covariances/` that computes the same quantity.
+file and functions of `cosmolike/covariances/` that compute the same
+quantity.
 
 | Module | What it computes | Matching C file |
 | --- | --- | --- |
 | `gaussian_reference.py` | Gaussian (Wick) covariance, its projection and annulus kernels | `gaussian_cov.c` |
-| `operators_reference.py` | Bin-averaged Legendre and spin-2 angular kernels | `operators_cov.c` |
-| `mask_reference.py` | Ordered pair area of a spherical-cap footprint | `mask_cov.c` |
-| `ssc_reference.py` | SSC cap mask spectrum, shell weight, shell response and projection | `ssc_cov.c` |
+| `operators_reference.py` | Bin-averaged Legendre and spin-2 angular kernels | `gaussian_cov.c` (`realspace_operator_cov`) |
+| `mask_reference.py` | Ordered pair area of a spherical-cap footprint | `gaussian_cov.c` (`mask_pair_area_cov`) |
+| `ssc_reference.py` | SSC cap mask spectrum, shell weight, shell response and projection | `nongaussian_cov.c` (`ssc_mask_variance_cov`, `ssc_shell_response_cov`) and `gaussian_cov.c` (`gaussian_project_cov`, the projection) |
 | `spectra_reference.py` | Limber field spectra and lensing efficiency | `spectra_cov.c` |
-| `halo_reference.py` | Halo mass moment $`I_{11}`$ and the five pair moments | `halo_cov.c` |
-| `cng_reference.py` | Tree-level kernels, Wick-diagram sums and planar angle averages of the cNG term | `perturbation_cov.c` |
-| `non_gaussian_reference.py` | Halo partitions of the cNG trispectrum | `non_gaussian_cov.c` |
+| `halo_reference.py` | Halo mass moment $`I_{11}`$ and the five pair moments | `nongaussian_cov.c` (`halo_moments_cov`) |
+| `cng_reference.py` | Tree-level kernels, Wick-diagram sums and planar angle averages of the cNG term | `nongaussian_cov.c` (`tree_averages_cov`) |
+| `non_gaussian_reference.py` | Halo partitions of the cNG trispectrum | `nongaussian_cov.c` (`halo_trispectrum_cov`) |
 | `projected_ng_reference.py` | Line-of-sight projection of supplied cNG, SSC and Gaussian inputs at selected multipoles | none |
 
 The covariance component tests

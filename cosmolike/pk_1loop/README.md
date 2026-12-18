@@ -49,7 +49,7 @@ wavenumbers. This directory ports the resummed Eulerian perturbation
 theory (REPT) model of the **velocileptors** Python package to native
 CosmoLike. Table 1 lists its four calculation stages.
 [Upstream EPT examples](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/notebooks/EPT%20Examples.ipynb) ·
-[Native moment definitions](pt_rept.h) · [Redshift-space projection](multipoles_pk.h)
+[Native moment rows and projection columns](rept.h)
 
 **Table 1.** The four calculation stages and the physical output of each.
 
@@ -70,21 +70,14 @@ every source file of this directory.
 
 | File | Contents |
 |---|---|
-| [`accuracy_pk.cpp`](accuracy_pk.cpp) | Grid sizes and the angular order, resolved from the global and local accuracy factors of Table 6 |
-| [`accuracy_pk.hpp`](accuracy_pk.hpp) | Declarations of the accuracy setter, reset and getters |
-| [`prepare_pk.c`](prepare_pk.c) | Peak-average smooth spectrum, power-law continuation of the input power and top-hat rms |
-| [`prepare_pk.h`](prepare_pk.h) | Declarations of the smoothing, continuation and rms functions and of the rms-workspace reset |
-| [`pt_rept.c`](pt_rept.c) | FFTLog radial transforms, the 31 one-loop moments and the BAO displacement variance at the anchor redshift |
-| [`pt_rept.h`](pt_rept.h) | The moment-table contract and the loop-workspace reset |
-| [`multipoles_pk.c`](multipoles_pk.c) | Growth scaling, BAO damping, Alcock–Paczyński remapping, Legendre projection and the shared cubic interpolation |
-| [`multipoles_pk.h`](multipoles_pk.h) | Moment-row order, coefficient-column order and the projection arguments |
-| [`rept_interface.cpp`](rept_interface.cpp) | The production call, written with the Armadillo C++ linear-algebra library: it reads the installed cold power and runs the preparation, moment and projection kernels for every tracer |
-| [`rept_interface.hpp`](rept_interface.hpp) | The `ReptAnchor` record and the two interface declarations |
+| [`rept.c`](rept.c) | Every C kernel, in calling order: the peak-average smooth spectrum (`peakaverage_rept`), the power-law continuation of the input power (`continue_rept_power`), the top-hat rms (`sigma8_rept`), the FFTLog radial transforms with the 31 one-loop moments and the BAO displacement variance at the anchor redshift (`pt_rept_moments`), and the growth scaling, BAO damping, Alcock–Paczyński remapping and Legendre projection (`multipoles_rept_grid`); also the shared cubic interpolation and the 64-byte-aligned scratch rows |
+| [`rept.h`](rept.h) | Declarations of the C kernels: the moment-row order, the coefficient-column order, the projection arguments and the rms and loop workspace resets |
+| [`rept_interface.cpp`](rept_interface.cpp) | Grid sizes and the angular order, resolved from the global and local accuracy factors of Table 6, and the production call, written with the Armadillo C++ linear-algebra library: it reads the installed cold power and runs the preparation, moment and projection kernels for every tracer |
+| [`rept_interface.hpp`](rept_interface.hpp) | Declarations of the accuracy setter, reset and getters, the `ReptAnchor` record and the two interface declarations |
 | [`rept_wrapper.cpp`](rept_wrapper.cpp) | Named notebook views of the prepared spectra and anchor moment tables |
 | [`rept_wrapper.hpp`](rept_wrapper.hpp) | Declaration of the notebook view |
 | [`likelihood_interface.cpp`](likelihood_interface.cpp) | The `IPk` measurement block: window, covariance factor and $`\chi^2`$ |
 | [`likelihood_interface.hpp`](likelihood_interface.hpp) | Declaration of the `IPk` class |
-| [`scratch_pk.h`](scratch_pk.h) | 64-byte-aligned scratch rows shared by the C kernels |
 
 ## Which density and velocity fields enter? <a name="fields"></a>
 
@@ -134,7 +127,7 @@ uniform grid and $`\ln P`$, with redshift varying fastest within each
 wavenumber. A project calls `set_linear_power_spectrum` first and
 `set_linear_power_spectrum_cb` second: the cold table uses the grid of the
 total table, and a changed total spectrum removes the old cold table.
-[Theory interface](rept_interface.cpp) · [Shared setters](../generic_interface.cpp)
+[Theory interface, `prepare_rept_interface`](rept_interface.cpp) · [Shared setters](../generic_interface.cpp)
 
 ## How is the smooth spectrum constructed? <a name="smooth"></a>
 
@@ -158,7 +151,7 @@ The peak and trough positions of the DESI Data Release 1 (DR1) fiducial
 cosmology are fixed in the code. At each redshift the filter rescales
 their wavenumbers by the trial $`h r_d`$ over its fiducial value. The
 supplied $`r_d`$, not the Eisenstein–Hu continuum, sets the BAO distance scale.
-[Native filter](prepare_pk.c) · [Brieden, Gil-Marín & Verde, Appendix D](https://arxiv.org/abs/2204.11868) ·
+[Native filter, `peakaverage_rept`](rept.c) · [Brieden, Gil-Marín & Verde, Appendix D](https://arxiv.org/abs/2204.11868) ·
 [cosmoprimo peak-average implementation](https://github.com/cosmodesi/cosmoprimo/blob/fec335417f23d43e87be54aded6cc50a4c43f382/cosmoprimo/bao_filter.py#L519-L589) ·
 [cosmoprimo Eisenstein–Hu model](https://github.com/cosmodesi/cosmoprimo/blob/fec335417f23d43e87be54aded6cc50a4c43f382/cosmoprimo/eisenstein_hu_nowiggle.py)
 
@@ -175,7 +168,7 @@ Outside an endpoint $`k_e`$ the endpoint derivative fixes the power law
 A small change $`\delta s`$ multiplies the continued power by
 $`(k/k_e)^{\delta s}`$. Resolving the endpoint derivative matters even
 when every fitted $`k`$ is inside the intermediate grid, because a loop
-also samples modes above $`k_e`$. [Native continuation](prepare_pk.c) ·
+also samples modes above $`k_e`$. [Native continuation, `continue_rept_power`](rept.c) ·
 [velocileptors continuation](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/Utils/loginterp.py)
 
 ## Where do the 31 moments come from? <a name="loops"></a>
@@ -191,7 +184,7 @@ coefficients. The native C implementation ports the Eulerian perturbation
 theory (EPT) and moment calculation in **velocileptors**. EPT expands the
 density and velocity fields at fixed positions in space. The code
 computes the moments from both the full and the smooth spectrum at the
-anchor redshift, the first tracer redshift. [Native moment calculation](pt_rept.c) ·
+anchor redshift, the first tracer redshift. [Native moment calculation, `pt_rept_moments`](rept.c) ·
 [velocileptors EPT implementation](https://github.com/sfschen/velocileptors/tree/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/EPT)
 
 **Table 3.** The 31 moment rows of the anchor tables, in C row order.
@@ -221,7 +214,7 @@ native calculation subtracts them with the linear power on the output
 nodes, evaluated with the natural-cubic and power-law continuation of the
 input. The projection then adds the analytic tree-level (linear)
 contribution once.
-[Array contract](pt_rept.h) ·
+[Array contract, `pt_rept_moments`](rept.h) ·
 [velocileptors correlation functions](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/Utils/qfuncfft.py)
 
 **How the moments enter the anisotropy.** Let $`u=f(k,z)\,k`$ and take each
@@ -245,7 +238,7 @@ second Legendre polynomial is $`\mathcal L_2(\mu)=(3\mu^2-1)/2`$.
 
 The powers of $`u`$ convert the velocity moments into power-spectrum
 units. Each group is then scaled in redshift and its BAO part damped.
-[Native angular coefficients](multipoles_pk.c) ·
+[Native angular coefficients, `multipoles_rept_grid`](rept.c) ·
 [Chen, Vlah & White on one-loop velocity statistics](https://doi.org/10.1088/1475-7516/2020/07/062)
 
 ## How do redshift evolution and BAO damping work? <a name="resummation"></a>
@@ -261,7 +254,7 @@ The linear full and smooth powers already refer to the target redshift.
 This factorization uses a single growth amplitude for the time evolution
 of the loops, while keeping the linear density and velocity scale
 dependence at each redshift. It is an approximation in a cosmology with
-scale-dependent growth, including massive neutrinos. [Native evolution](rept_interface.cpp) ·
+scale-dependent growth, including massive neutrinos. [Native evolution, `prepare_rept_interface`](rept_interface.cpp) ·
 [DESI DR1 wrapper](https://github.com/cosmodesi/desi-kp-cosmological-likelihoods/blob/7d51f4f86dc3bee6bf10f1a684913c943a89a844/dr1/cobaya/reptvelocileptors.py)
 
 Large displacements blur the acoustic peak. For two points a distance
@@ -289,7 +282,7 @@ full and from the smooth anchor spectrum. The tree contributes
 $`(b_1+f\mu^2)^2P_{\rm tree}`$. The factor $`1+S`$ cancels the term linear
 in $`S`$ on expanding its damping factor, retaining the intended one-loop
 expansion. Counterterms multiply $`k^2P_{\rm ct}`$.
-[Native redshift-space assembly](multipoles_pk.c) ·
+[Native redshift-space assembly, `multipoles_rept_grid`](rept.c) ·
 [Reference REPT implementation with redshift and neutrino dependence](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/EPT/ept_fullresum_varyDz_nu_fftw.py)
 
 ## How are angles, wavenumbers and multipoles related? <a name="projection"></a>
@@ -336,8 +329,8 @@ $`\ell=0,2,4`$ from the table onto the requested wavenumbers.
 
 In the DESI project these are the theory wavenumbers of the survey window,
 which can mix the hexadecapole into the measured monopole and quadrupole.
-[Intrinsic-grid coverage](rept_interface.cpp) ·
-[AP projection](multipoles_pk.c) · `tests/data_vector/test_ap_coverage.py`
+[Intrinsic-grid coverage, `prepare_rept_interface`](rept_interface.cpp) ·
+[AP projection, `multipoles_rept_grid`](rept.c) · `tests/data_vector/test_ap_coverage.py`
 
 ## What do the 19 coefficients mean? <a name="coefficients"></a>
 
@@ -349,7 +342,7 @@ column order $`j`$.
 The four bias symbols describe linear density bias ($`b_1`$), quadratic
 density bias ($`b_2`$), tidal bias ($`b_s`$) and the cubic combination
 ($`b_3`$) in the velocileptors convention. Their normalizations belong to
-this basis. [Coefficient order](multipoles_pk.h) ·
+this basis. [Coefficient order, `multipoles_rept`](rept.h) ·
 [Reference Eulerian bias conversion](https://github.com/sfschen/velocileptors/blob/83d82aec331fc2e19ffac3891e2f2bf27927a722/velocileptors/EPT/ept_fftw.py)
 
 **Table 4.** The 19 coefficient columns of the projected basis, counting from zero.
@@ -485,8 +478,8 @@ the interfaces of Table 5, according to the inputs already available.
 | [`rept_power_templates_interface`](rept_interface.hpp) | Tracer redshifts, velocity power, requested observed wavenumbers, one AP pair per tracer, spectral index and $`r_d`$; it reads the installed cold density | The production result: the projected basis as an Armadillo cube $`(n_k,19,3n_z)`$ with slice $`3i_z+i_\ell`$, and the two rms values per tracer |
 | [`prepare_rept_interface`](rept_interface.hpp) | The same inputs, with the extreme AP dilations in place of one pair per tracer | Full and smooth spectra, growth, normalizations and both anchor moment tables, on the intrinsic grid that covers the AP queries |
 | [`rept_spectra_wrapper`](rept_wrapper.cpp) | The same inputs without AP dilations; it calls the preparation with unit dilation bounds | The prepared quantities by name, for notebooks, on the requested, unmapped interval |
-| [`pt_rept_moments`](pt_rept.h) | Explicit endpoint-inclusive, log-uniform anchor arrays and the linear power on the output grid for the subtractions | Two loop-only tables in C row order $`[31][n_k]`$ and the BAO variance |
-| [`multipoles_rept`](multipoles_pk.h) | Caller-supplied tables, powers, $`f(k)`$, growth ratio, BAO variance and AP factors for one tracer | The three multipoles of the 19 columns, projected on the supplied grid and interpolated to the requested wavenumbers |
+| [`pt_rept_moments`](rept.h) | Explicit endpoint-inclusive, log-uniform anchor arrays and the linear power on the output grid for the subtractions | Two loop-only tables in C row order $`[31][n_k]`$ and the BAO variance |
+| [`multipoles_rept`](rept.h) | Caller-supplied tables, powers, $`f(k)`$, growth ratio, BAO variance and AP factors for one tracer | The three multipoles of the 19 columns, projected on the supplied grid and interpolated to the requested wavenumbers |
 | [`IPk`](likelihood_interface.hpp) | One measurement through `set_data`, a raw basis through `set_basis`, then the coefficients | The windowed model and its $`\chi^2`$ |
 
 The second rms is the velocity rms $`\sigma_{8,\theta}`$, stored as
@@ -508,7 +501,7 @@ calls does not matter and each factor applies exactly once.
 The angular rule uses the separate global `integration_accuracy` level.
 Table 6 lists the local options and their node counts at unit factors. A
 project sets its own factors in its likelihood yaml
-(`likelihood/full_shape_bao.yaml` in DESI). [Resolution rules](accuracy_pk.cpp)
+(`likelihood/full_shape_bao.yaml` in DESI). [Resolution rules, `init_pk_accuracy` and its getters](rept_interface.cpp)
 
 **Table 6.** The local sampling options and their node counts with every factor at one and `integration_accuracy: 0`.
 
@@ -590,7 +583,7 @@ boundary.
 
 Products of correlations at a common separation supply the loop
 integrands. A second set of radial transforms takes those products back
-to wavenumber. [Native transforms](pt_rept.c) ·
+to wavenumber. [Native transforms, `pt_rept_moments`](rept.c) ·
 [Hamilton, 2000, FFTLog appendix](https://arxiv.org/abs/astro-ph/9905191) ·
 [Schmittfull, Vlah & McDonald on radial transforms in perturbation theory](https://arxiv.org/abs/1603.04405)
 
@@ -606,7 +599,7 @@ logical length, the inverse crop uses the right padding, one sample
 shorter than the left.
 [FFTW new-array execution contract](https://www.fftw.org/fftw3_doc/New_002darray-Execute-Functions.html) ·
 [CosmoLike non-Limber implementation](../cosmo2D.c) ·
-[Temporary row storage](scratch_pk.h)
+[Temporary row storage, `pk_scratch_rows`](rept.c)
 
 ## What can be reused safely? <a name="state"></a>
 
@@ -622,8 +615,9 @@ Callers serialize computation, reconfiguration and reset: they run one at
 a time. The Python binding retains Python's global interpreter lock, which
 lets one thread run Python at a time, while calling the shared workspace.
 
-A new project’s `initial_setup` binding must call `reset_pk_accuracy`
-to restore every local factor, `reset_pt_rept` to release the loop
+The shared `initial_setup` resets this module through `reset_pk_1loop`
+in `rept_interface.cpp`. That function calls `reset_pk_accuracy` to
+restore every local factor, `reset_pt_rept` to release the loop
 workspace and its plans, and `reset_rept_sigma8` to release the rms
 workspace and its plans.
 
@@ -639,7 +633,7 @@ factorization with exceptions, which the Python binding raises as Python
 errors. A missing total or cold power table and tracer redshifts that do
 not increase are two examples. Low-level C kernels also contain fatal
 checks, including invalid grids, nested OpenMP entry to the loop kernel
-and nonfinite transforms. [Loop input checks](pt_rept.c) ·
+and nonfinite transforms. [Loop input checks, `pt_rept_moments`](rept.c) ·
 [Survey input checks](likelihood_interface.cpp)
 
 > [!WARNING]

@@ -33,11 +33,11 @@ decomposes the input into power laws whose Bessel transforms are analytic
 (a Mellin transform) and sums the pieces with FFTLog, a fast Fourier
 transform on a logarithmically spaced grid, applied in two dimensions.
 
-`fftlog_3pcf.c` implements that method; `coupling_3pcf.c` and
-`transform_3pcf.c` organize angular modes and shear rotations. The serial
-FFTW plan preparation, the worker storage kept across calls and the
-explicit SIMD arithmetic follow the local CosmoLike implementation
-patterns.
+The 2D-FFTLog section of `transform_3pcf.c` implements that method; its
+angular-coupling and transform-plan sections organize angular modes and
+shear rotations. The serial FFTW plan preparation, the worker storage
+kept across calls and the explicit SIMD arithmetic follow the local
+CosmoLike implementation patterns.
 
 The aperture equations come from Jarvis et al. (2004),
 [arXiv:astro-ph/0307393](https://arxiv.org/abs/astro-ph/0307393), and

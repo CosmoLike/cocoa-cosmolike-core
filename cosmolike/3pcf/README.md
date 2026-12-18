@@ -900,15 +900,11 @@ choice from precision-matrix expansion.
 
 | File | Responsibility |
 |---|---|
-| [physics_3pcf.c](physics_3pcf.c), [header](physics_3pcf.h) | Owned physical tables, the required supplied matter bispectrum, TATT/velocity shear, projection and full-filter aperture mean |
-| [physics_reference_3pcf.c](physics_reference_3pcf.c), [header](physics_reference_3pcf.h) | Not-a-knot coefficients and interval search for explicit upstream comparisons; production uses the shared uniform-grid solver |
-| [physics_grid_3pcf.c](physics_grid_3pcf.c), [header](physics_grid_3pcf.h) | Shared source-triplet preparation, uniform triangle/multipole tables and SIMD linear reads |
-| [feedback_3pcf.c](feedback_3pcf.c), [response header](feedback_3pcf.h), [baseline header](baseline_3pcf.h) | Baryonic response ratios (Section 13) and the supplied absolute bispectrum (Section 14); each table keeps its own owner, and both reuse the same uniform preparation and reads |
-| [coupling_3pcf.c](coupling_3pcf.c), [header](coupling_3pcf.h), [fftlog_3pcf.c](fftlog_3pcf.c), [header](fftlog_3pcf.h), [transform_3pcf.c](transform_3pcf.c), [header](transform_3pcf.h) | Angular coupling, two-Bessel transforms and natural-component reconstruction |
-| [aperture_3pcf.c](aperture_3pcf.c), [header](aperture_3pcf.h) | Finite aperture geometry, contractions and the bin-averaged xi mean |
-| [covariance_3pcf.c](covariance_3pcf.c), [header](covariance_3pcf.h) | Filtered pairs, Gaussian map contractions and response matrices |
-| [covariance_physics_3pcf.c](covariance_physics_3pcf.c), [header](covariance_physics_3pcf.h) | Halo preparation and physical joint covariance, including actual xi-bin spin weights |
-| [threepcf_core_bridge.c](threepcf_core_bridge.c), [header](threepcf_core_bridge.h) | Bridge between the ordinary core's global structs and the three-point physics model: reads the installed cosmology, sources and IA amplitudes, adapts units and layout, and assembles the model input |
+| [physics_3pcf.c](physics_3pcf.c), [header](physics_3pcf.h) | Owned physical tables, the required supplied matter bispectrum, TATT/velocity shear, projection and full-filter aperture mean; also the not-a-knot coefficients and interval search for explicit upstream comparisons, while production uses the shared uniform-grid solver |
+| [physics_grid_3pcf.c](physics_grid_3pcf.c), [header](physics_grid_3pcf.h) | Shared source-triplet preparation, uniform triangle/multipole tables and SIMD linear reads; also the baryonic response ratios (Section 13) and the supplied absolute bispectrum (Section 14), each in its own table, which reuse the same uniform preparation and reads |
+| [transform_3pcf.c](transform_3pcf.c), [header](transform_3pcf.h) | Two-Bessel 2D-FFTLog transforms, angular coupling and natural-component reconstruction |
+| [threepcf.c](threepcf.c), [header](threepcf.h) | Bridge between the ordinary core's global structs and the three-point physics model: reads the installed cosmology, sources and IA amplitudes, adapts units and layout, and assembles the model input; also the finite aperture geometry, contractions and the bin-averaged xi mean |
+| [covariance_3pcf.c](covariance_3pcf.c), [header](covariance_3pcf.h) | Filtered pairs, Gaussian map contractions and response matrices; halo preparation and the physical joint covariance, including actual xi-bin spin weights |
 | [threepcf_interface.cpp](threepcf_interface.cpp), [header](threepcf_interface.hpp) | Creates the `production` and `notebook` pybind submodules and registers the aperture and covariance contraction functions in both; the notebook entries copy inputs and delegate to the wrapper |
 | [threepcf_wrapper.cpp](threepcf_wrapper.cpp), [header](threepcf_wrapper.hpp) | Notebook adapter with owned Armadillo arrays |
 | [physics_interface.cpp](physics_interface.cpp), [header](physics_interface.hpp) | Registers the physical model and projection grids in both submodules; production entries borrow contiguous inputs |
@@ -922,9 +918,10 @@ choice from precision-matrix expansion.
 Fixed quadrature, xi-bin weights, source-pair shear spectra and `xi_from_power`
 compute the data-vector mean. They are registered in `threepcf_interface.cpp`
 and remain available when `COSMOLIKE_NO_COVARIANCE` excludes covariance
-generation. The xi kernel lives in `aperture_3pcf.c`; its Armadillo adapter
-lives in `threepcf_wrapper.cpp`. Reading a supplied covariance for the joint
-likelihood is also independent of compiling a covariance generator.
+generation. The xi kernel, `covariance_xi_from_power_3pcf`, lives in
+`threepcf.c`; its Armadillo adapter lives in `threepcf_wrapper.cpp`.
+Reading a supplied covariance for the joint likelihood is also
+independent of compiling a covariance generator.
 
 The project registers these adapters under `production` and `notebook`.
 Both call the same C functions. The production path requires C-contiguous
@@ -973,8 +970,8 @@ Table 5 gives reading paths through the sources for common tasks.
 | Reading task | Follow these stages |
 |---|---|
 | One aperture mean from matter | `physics_3pcf.h` model and projection contracts; `physics_grid_3pcf.c` preparation; direct full-filter contraction or the transform/aperture chain |
-| Natural-component signs and source order | `coupling_3pcf.c`; `fftlog_3pcf.c`; `transform_3pcf.c`; the independent phase tests in the project |
-| One physical covariance block | The estimator and family definitions in `COVARIANCE.md`; `covariance_physics_3pcf.h`; the corresponding assembly in its C file |
+| Natural-component signs and source order | The angular-coupling, 2D-FFTLog and transform-plan sections of `transform_3pcf.c`; the independent phase tests in the project |
+| One physical covariance block | The estimator and family definitions in `COVARIANCE.md`; `covariance_3pcf.h`; the corresponding assembly in its C file |
 | A notebook input or returned output | The matching `*_wrapper.cpp` and `*_interface.cpp`; the C header's ownership contract; setting-sequence tests |
 
 ### What the physical-model file does <a name="what-the-physical-model-file-does"></a>
@@ -1248,13 +1245,16 @@ lifetime.
 
 ### Upstream interpolation comparisons <a name="upstream-interpolation-comparisons"></a>
 
-`physics_reference_3pcf.c` owns the not-a-knot solver and binary interval search
-used by `source_readers=True`. These functions retain the upstream boundary
-condition and its interpolation in distance. Production preparation uses
-`basics.c::spline_coeffs_uniform` on declared uniform segments and arithmetic
-cell lookup. Refinement then supplies the linear tables used by repeated
-physical queries. The comparison code is compiled into the same library, but
-production does not select it. Neither route uses mutable GSL accelerators.
+The source-comparison splines of `physics_3pcf.c` (`reference_spline_coeffs_3pcf`
+and `reference_interval_3pcf`) own the not-a-knot solver and binary interval
+search used by `source_readers=True`. These functions retain the upstream boundary
+condition and its interpolation in distance.
+
+Production preparation uses `basics.c::spline_coeffs_uniform` on declared
+uniform segments and arithmetic cell lookup. Refinement then supplies the
+linear tables used by repeated physical queries. The comparison code is
+compiled into the same library, but production does not select it. Neither
+route uses mutable GSL accelerators.
 
 ### Relation to the ordinary radial kernels <a name="relation-to-the-ordinary-radial-kernels"></a>
 

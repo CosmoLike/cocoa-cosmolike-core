@@ -2,7 +2,7 @@
 
 The bridge is the C layer that reads CosmoLike's global structs and
 assembles the plain-array inputs of the three-point physics model
-(`cosmolike/3pcf/threepcf_core_bridge.c`). A change to an
+(the bridge half of `cosmolike/3pcf/threepcf.c`). A change to an
 intrinsic-alignment amplitude or feedback strength changes
 how the bridge queries the model. It should reuse the prepared tables.
 A change to the physical inputs can require a new model. Keep the numerical

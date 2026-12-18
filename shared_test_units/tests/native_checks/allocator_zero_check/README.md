@@ -9,7 +9,7 @@ positive-size row padding and pointer offsets are preserved.
 
 This case occurs in the three-point covariance. A request containing only
 two-point rows has no cubic-row entities, and its contraction list can be
-empty. `covariance_physics_3pcf.c` can then call `malloc1d_int(0)` or
+empty. `covariance_3pcf.c` can then call `malloc1d_int(0)` or
 `calloc1d(0)`. A zero-byte `posix_memalign` call is allowed to succeed with
 a NULL pointer; using an explicit nonzero allocation avoids that
 platform-dependent outcome before initialization and cleanup.

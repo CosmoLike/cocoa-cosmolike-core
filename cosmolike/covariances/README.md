@@ -76,6 +76,7 @@ Covariance integration choices stay separate from the data-vector calculation.
 
 # File guide <a name="files"></a>
 
+The C code sits in four files, one for each part of the calculation.
 Each C file has a matching header containing its public interfaces.
 Function comments explain equations, units and array contents. Table 1
 lists the C files and the physical role of each.
@@ -84,23 +85,13 @@ lists the C files and the physical role of each.
 
 | Implementation and interface | Physical role |
 | --- | --- |
-| [ia_cov.c](ia_cov.c), [header](ia_cov.h) | All-pairs TATT E corrections and B-mode spectra using the core FAST-PT tables. |
-| [nonlimber_cov.c](nonlimber_cov.c), [header](nonlimber_cov.h) | All-pairs separable-linear spectra and their matched Limber subtraction for Gaussian gg/gs corrections, with an optional lens Kaiser term; an entry point accepts caller-built snapshots with more density fields. |
-| [nonlimber_cluster_cov.c](nonlimber_cluster_cov.c), [header](nonlimber_cluster_cov.h) | The same correction for the joint cluster forecast: selected clusters inserted as density fields, every pair with a galaxy or cluster leg. |
-| [fftlog_cov.c](fftlog_cov.c), [header](fftlog_cov.h) | Reusable spherical-Bessel transforms for density, lensing and redshift-space radial functions. |
-| [spectra_cov.c](spectra_cov.c), [header](spectra_cov.h) | Radial geometry, galaxy and lensing windows, all lens/source Limber cross spectra, and their one-loop galaxy-bias terms. |
-| [gaussian_cov.c](gaussian_cov.c), [header](gaussian_cov.h) | Gaussian pairings, projection of their covariance, and analytic pair noise. |
-| [assembly_cov.c](assembly_cov.c), [header](assembly_cov.h) | Shared Gaussian matrix assembly and connected radial projections, including block scheduling. |
-| [halo_cov.c](halo_cov.c), [header](halo_cov.h) | Mass integrals of halo profiles, abundance and bias. |
-| [perturbation_cov.c](perturbation_cov.c), [header](perturbation_cov.h) | Angular averages of leading-order gravitational mode coupling. |
-| [non_gaussian_cov.c](non_gaussian_cov.c), [header](non_gaussian_cov.h) | Halo trispectrum terms and the power-spectrum response to a background density change. |
-| [ssc_cov.c](ssc_cov.c), [header](ssc_cov.h) | Survey-averaged background fluctuations and the response of projected observables. |
-| [counts_cluster_cov.c](counts_cluster_cov.c), [header](counts_cluster_cov.h) | Shell volumes convert supplied selected cluster abundances and their density responses into count quantities. |
-| [spectra_cluster_cov.c](spectra_cluster_cov.c), [header](spectra_cluster_cov.h) | Project supplied cluster windows, biases and mass profiles into every cluster–galaxy, cluster–shear and cluster–cluster spectrum. |
-| [moments_cluster_cov.c](moments_cluster_cov.c), [header](moments_cluster_cov.h) | Integrate supplied selected halo populations, their abundance responses and one-, two- and three-profile mass moments. |
-| [halo_cluster_cov.c](halo_cluster_cov.c), [header](halo_cluster_cov.h) | Sample the initialized halo and richness model on a supplied covariance mass rule, for use by the selected-moment integrator. |
-| [operators_cov.c](operators_cov.c), [header](operators_cov.h) | Full-sky transformations into angular bins and weights for multipole bands. |
-| [mask_cov.c](mask_cov.c), [header](mask_cov.h) | Available galaxy-pair area within the survey footprint. |
+| [spectra_cov.c](spectra_cov.c), [header](spectra_cov.h) | Radial geometry, galaxy and lensing windows, all lens/source Limber cross spectra, and their one-loop galaxy-bias terms. All-pairs separable-linear spectra and their matched Limber subtraction for Gaussian gg/gs corrections, with an optional lens Kaiser term and the optional SVD projection of gg; one entry point accepts caller-built snapshots with more density fields. Reusable spherical-Bessel (FFTLog) transforms for density, lensing and redshift-space radial functions. All-pairs TATT E corrections and B-mode spectra using the core FAST-PT tables. |
+| [gaussian_cov.c](gaussian_cov.c), [header](gaussian_cov.h) | Gaussian pairings, projection of their covariance, analytic pair noise, and the available galaxy-pair area within the survey footprint. Full-sky transformations into angular bins and weights for multipole bands. Shared Gaussian matrix assembly and connected radial projections, including block scheduling. |
+| [nongaussian_cov.c](nongaussian_cov.c), [header](nongaussian_cov.h) | Mass integrals of halo profiles, abundance and bias. Angular averages of leading-order gravitational mode coupling. Halo trispectrum terms and the power-spectrum response to a background density change. Survey-averaged background fluctuations and the response of projected observables (SSC). |
+| [cluster_cov.c](cluster_cov.c), [header](cluster_cov.h) | Shell volumes that convert supplied selected cluster abundances and their density responses into count quantities. Samples of the initialized halo and richness model on a supplied covariance mass rule, and the selected-moment integrator that uses them. The projection of supplied cluster windows, biases and mass profiles into every cluster–galaxy, cluster–shear and cluster–cluster spectrum. The non-Limber correction of the joint cluster forecast: selected clusters inserted as density fields, every pair with a galaxy or cluster leg. |
+
+The opening comment of `spectra_cov.c`, the longest file, lists its
+functions in reading order.
 
 ## Production interface and notebook wrappers
 
@@ -124,38 +115,39 @@ notebook conversions. Table 2 lists its four sources.
 
 | Production source | Inputs and outputs |
 | --- | --- |
-| [production_interface_cov.cpp](production_interface_cov.cpp) | All-pairs spectra and radial geometry. |
-| [components_interface_cov.cpp](components_interface_cov.cpp) | Transforms, halo moments, masks and responses. |
-| [matrix_interface_cov.cpp](matrix_interface_cov.cpp) | Calls to the shared Gaussian and connected matrix assemblers. |
-| [cluster_interface_cov.cpp](cluster_interface_cov.cpp) | Cluster spectra, selected moments and counts. |
+| [spectra_interface_cov.cpp](spectra_interface_cov.cpp), [header](spectra_interface_cov.hpp) | All-pairs spectra and radial geometry (`covariance_limber_spectra`, also named `covariance_spectra`). It also defines `bind_covariance`, the registration entry point. |
+| [gaussian_interface_cov.cpp](gaussian_interface_cov.cpp), [header](gaussian_interface_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise; calls to the shared Gaussian matrix assembler (`covariance_gaussian_real`, `covariance_gaussian_fourier`). It also holds the input checks that the other production sources share. |
+| [nongaussian_interface_cov.cpp](nongaussian_interface_cov.cpp), [header](nongaussian_interface_cov.hpp) | Matter power, halo moments, tree-level angle averages, halo trispectra and responses, the SSC mask variance and shell response; calls to the shared connected matrix assembler (`covariance_project_connected`). |
+| [cluster_interface_cov.cpp](cluster_interface_cov.cpp), [header](cluster_interface_cov.hpp) | Cluster count shells, halo samples, selected moments, spectra and their non-Limber correction, and the catalog readers `phi_cluster`, `ncl_richness`, `bcl_richness` and `pcm_1h_richness`. It also defines `bind_covariance_cluster`, the cluster registration entry point. |
 
 All four share the borrowed-input/owned-output array contract written in
-[production_interface_cov.hpp](production_interface_cov.hpp).
+[spectra_interface_cov.hpp](spectra_interface_cov.hpp).
 
 The **notebook wrappers** expose intermediate steps with Armadillo
 vectors, matrices and cubes. Their axes have physical meanings rather
-than flattened storage indices. Table 3 lists their sources.
+than flattened storage indices. Table 3 lists their sources. Each
+`*_wrapper_cov.cpp` file holds both the Python bindings and the Armadillo
+wrappers they call.
 
 **Table 3.** The notebook wrapper sources and the quantities they expose.
 
 | Notebook source | Quantities to inspect |
 | --- | --- |
-| [components_wrapper_cov.cpp](components_wrapper_cov.cpp), [header](covariance_wrapper_cov.hpp) | Spectra, windows, transforms, halo moments and responses. |
-| [covariance_wrapper_cov.cpp](covariance_wrapper_cov.cpp) | Armadillo inputs and outputs for the shared C matrix assemblers. |
-| [cluster_wrapper_cov.cpp](cluster_wrapper_cov.cpp), [header](cluster_wrapper_cov.hpp) | Count shells, cluster spectra and named selected halo moments. |
+| [spectra_wrapper_cov.cpp](spectra_wrapper_cov.cpp), [header](spectra_wrapper_cov.hpp) | Spectra, windows and radial geometry (`covariance_limber_spectra`, also named `covariance_spectra`). |
+| [gaussian_wrapper_cov.cpp](gaussian_wrapper_cov.cpp), [header](gaussian_wrapper_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise, and Armadillo inputs and outputs for the shared C Gaussian matrix assembler. |
+| [nongaussian_wrapper_cov.cpp](nongaussian_wrapper_cov.cpp), [header](nongaussian_wrapper_cov.hpp) | Matter power, halo moments, angle averages, trispectrum terms and responses, the SSC ingredients, and Armadillo inputs and outputs for the shared C connected matrix assembler. |
+| [cluster_wrapper_cov.cpp](cluster_wrapper_cov.cpp), [header](cluster_wrapper_cov.hpp) | Count shells, halo samples, cluster spectra and their non-Limber correction, and named selected halo moments. |
+| [notebook_bindings_cov.hpp](notebook_bindings_cov.hpp) | The conversion helper `notebook_input_cov`, which copies each NumPy argument into an owning Armadillo container and keeps the caller's array unchanged, including sliced views. |
 
 The wrappers only validate and convert arrays around C calls. They do not
 own a separate integration or matrix-assembly algorithm.
 
-[generic_interface_cov.cpp](generic_interface_cov.cpp),
-[generic_interface_cluster_cov.cpp](generic_interface_cluster_cov.cpp)
-and [python_components_cov.cpp](python_components_cov.cpp) register the
-Python calls; the registration entry points are declared in
-[generic_interface_cov.hpp](generic_interface_cov.hpp) and
-[generic_interface_cluster_cov.hpp](generic_interface_cluster_cov.hpp).
-
-The [notebook conversion helper](notebook_bindings_cov.hpp)
-keeps the caller's arrays unchanged, including sliced views.
+Each project interface calls `bind_covariance` once. It creates the
+production submodule `covariance` and then registers the notebook
+functions, with the same names, on the project module itself. A project
+with cluster support then calls `bind_covariance_cluster`, which adds the
+production cluster functions to the submodule and the notebook cluster
+functions to the project module.
 
 Project `covariance/compute_covariance.py` scripts select the production
 interface. `EXAMPLE_EVALUATE_COVARIANCE.ipynb` uses the notebook wrappers
@@ -164,23 +156,23 @@ survey assembly and the same C kernels.
 
 # Reading paths through the module <a name="reading_paths"></a>
 
-The covariance separates into layers. Each layer owns a few files;
-Table 4 lists them.
+The covariance separates into layers. Each layer lives in one or two
+files; Table 4 lists them, with the functions that hold each layer.
 
 **Table 4.** The layers of the module and the files that own each.
 
-| Layer | Files | What the layer supplies |
+| Layer | Files and functions | What the layer supplies |
 | --- | --- | --- |
-| Radial geometry and Limber spectra | [spectra_cov.c](spectra_cov.c) | Distances, windows, lensing efficiencies and every Limber field cross spectrum. |
-| Non-Limber correction | [fftlog_cov.c](fftlog_cov.c), [nonlimber_cov.c](nonlimber_cov.c), [nonlimber_cluster_cov.c](nonlimber_cluster_cov.c) | Spherical-Bessel transforms and the exact-minus-Limber linear correction for gg/gs, and for the cluster pairs of the joint forecast. |
-| Intrinsic alignment in G | [ia_cov.c](ia_cov.c) | NLA windows live in spectra_cov.c; the one-loop TATT E and B spectra live here. |
-| Gaussian part | [gaussian_cov.c](gaussian_cov.c), [mask_cov.c](mask_cov.c) | Wick pairings with noise, pair-count pure noise and the footprint pair area. |
-| Halo model | [halo_cov.c](halo_cov.c) | The mass integrals I11, I02, I12, I13, I04 over abundance, bias and profiles. |
-| Mode coupling | [perturbation_cov.c](perturbation_cov.c) | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
-| Connected non-Gaussian part | [non_gaussian_cov.c](non_gaussian_cov.c) | The five halo-trispectrum terms and the power response dP/d(delta_b). |
-| Super-sample part | [ssc_cov.c](ssc_cov.c) | The mask-averaged background strength and the shell response Phi_AB. |
-| Projection to measured bins | [operators_cov.c](operators_cov.c), [assembly_cov.c](assembly_cov.c) | Angular-bin and band operators, and the shared Gaussian/connected matrix assembly. |
-| Cluster blocks | [counts_cluster_cov.c](counts_cluster_cov.c), [spectra_cluster_cov.c](spectra_cluster_cov.c), [moments_cluster_cov.c](moments_cluster_cov.c), [halo_cluster_cov.c](halo_cluster_cov.c) | Count shells, cluster cross spectra and selected halo moments. |
+| Radial geometry and Limber spectra | [spectra_cov.c](spectra_cov.c): `radial_inputs_cov`, `limber_spectra_cov` | Distances, windows, lensing efficiencies and every Limber field cross spectrum. |
+| Non-Limber correction | [spectra_cov.c](spectra_cov.c): `fftlog_execute_cov`, `nonlimber_pairs_cov`, `apply_nonlimber_cov`; [cluster_cov.c](cluster_cov.c): `cluster_nonlimber_cov` | Spherical-Bessel transforms and the exact-minus-Limber linear correction for gg/gs, and for the cluster pairs of the joint forecast. |
+| Intrinsic alignment in G | [spectra_cov.c](spectra_cov.c): `tatt_spectra_cov` | The one-loop TATT E and B spectra; the NLA windows are part of the radial windows of the same file. |
+| Gaussian part | [gaussian_cov.c](gaussian_cov.c): `gaussian_wick_cov`, `gaussian_noise_pair_cov`, `mask_pair_area_cov` | Wick pairings with noise, pair-count pure noise and the footprint pair area. |
+| Halo model | [nongaussian_cov.c](nongaussian_cov.c): `halo_moments_cov` | The mass integrals I11, I02, I12, I13, I04 over abundance, bias and profiles. |
+| Mode coupling | [nongaussian_cov.c](nongaussian_cov.c): `tree_averages_cov` | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
+| Connected non-Gaussian part | [nongaussian_cov.c](nongaussian_cov.c): `halo_trispectrum_cov`, `halo_response_cov` | The five halo-trispectrum terms and the power response dP/d(delta_b). |
+| Super-sample part | [nongaussian_cov.c](nongaussian_cov.c): `ssc_mask_variance_cov`, `ssc_shell_response_cov` | The mask-averaged background strength and the shell response Phi_AB. |
+| Projection to measured bins | [gaussian_cov.c](gaussian_cov.c): `realspace_operator_cov`, `bandpower_operator_cov`, `gaussian_project_cov`, `gaussian_matrix_cov`, `connected_matrix_cov` | Angular-bin and band operators, and the shared Gaussian/connected matrix assembly. |
+| Cluster blocks | [cluster_cov.c](cluster_cov.c): `counts_shell_cluster_cov`, `limber_cluster_cov`, `moments_cluster_cov`, `halo_samples_cluster_cov` | Count shells, cluster cross spectra and selected halo moments. |
 | Interfaces | the `*_interface_cov.cpp` and `*_wrapper_cov.cpp` files | Production NumPy bindings and Armadillo notebook wrappers over the same C. |
 
 Figure 1 draws how the layers feed each other, from inputs to the saved
@@ -189,16 +181,16 @@ matrices.
 ```mermaid
 flowchart TB
   A["CAMB tables and survey inputs"] --> B["spectra_cov.c: windows and all-pairs Limber C_l"]
-  B --> C["nonlimber_cov.c + fftlog_cov.c: non-Limber gg and gs"]
-  B --> D["ia_cov.c: TATT E and B spectra"]
-  B --> F["halo_cov.c: mass moments I11 to I04"]
-  C --> E["gaussian_cov.c + mask_cov.c: Wick pairings and pair noise"]
+  B --> C["spectra_cov.c: FFTLog and non-Limber gg and gs"]
+  B --> D["spectra_cov.c: TATT E and B spectra"]
+  B --> F["nongaussian_cov.c: mass moments I11 to I04"]
+  C --> E["gaussian_cov.c: Wick pairings, pair noise and pair area"]
   D --> E
-  F --> G["perturbation_cov.c: planar tree angle averages"]
-  G --> H["non_gaussian_cov.c: five trispectrum terms"]
-  F --> I["non_gaussian_cov.c: response dP/d delta_b"]
-  I --> J["ssc_cov.c: mask variance and shell response"]
-  E --> K["operators_cov.c + assembly_cov.c: project to measured bins"]
+  F --> G["nongaussian_cov.c: planar tree angle averages"]
+  G --> H["nongaussian_cov.c: five trispectrum terms"]
+  F --> I["nongaussian_cov.c: response dP/d delta_b"]
+  I --> J["nongaussian_cov.c: mask variance and shell response"]
+  E --> K["gaussian_cov.c: bin operators and projection to measured bins"]
   H --> K
   J --> K
   K --> L["Gaussian + SSC + cNG totals"]
@@ -216,44 +208,44 @@ headers inside each file carry the equations and units.
 | To understand | Read, in order |
 | --- | --- |
 | How a Limber cross spectrum is built | [The spectra section](#spectra); `spectra_cov.c` (radial grid, efficiencies, windows, then `limber_spectra_cov`). |
-| The non-Limber gg/gs calculation | [The spectra section](#spectra); `fftlog_cov.c` (what one transform does); `nonlimber_cov.c` (component transforms, pair assembly, the matched Limber subtraction). |
+| The non-Limber gg/gs calculation | [The spectra section](#spectra); in `spectra_cov.c`, `fftlog_execute_cov` (what one transform does), then `nonlimber_pairs_cov` and `apply_nonlimber_cov` (component transforms, pair assembly, the matched Limber subtraction). |
 | Why covariance needs unmeasured cross spectra | [The Gaussian pairing subsection](#gaussian_pairings) in this guide; then `gaussian_cov.c` (`gaussian_wick_cov`). |
-| Shape/shot noise and the footprint | [The noise section](#noise); `gaussian_cov.c` (analytic pair noise); `mask_cov.c` (pair areas from the mask spectrum). |
-| The halo trispectrum (cNG) | [The connected section](#connected); `halo_cov.c` (the moments); `perturbation_cov.c` (the angle averages); `non_gaussian_cov.c` (the five-term assembly); then the projection path (Figure 4). |
-| The SSC term | [The SSC section](#ssc); `non_gaussian_cov.c` (`halo_response_cov`); `ssc_cov.c` (mask variance, shell response); `assembly_cov.c` (the weighted outer-product projection). |
-| Intrinsic alignment in the Gaussian part | [The IA subsection](#ia_gaussian); `spectra_cov.c` (the signed NLA window); `ia_cov.c` (TATT E/B); `assembly_cov.c` (B-mode signs in xi+/xi-). |
-| Projection: from C_ell to measured bins | [The operators section](#operators); `operators_cov.c` (bin and band operators); `assembly_cov.c` (both-side contraction and block scheduling). |
-| The cluster blocks | [The counts](#counts), [cluster spectra](#cluster_spectra) and [moments](#cluster_moments) sections; `halo_cluster_cov.c`; `moments_cluster_cov.c`; `counts_cluster_cov.c`; `spectra_cluster_cov.c`. |
-| How Python drives the calculation | [Running the calculation](#notebooks); the [shared Python guide](../../cosmolike_notebook_utils/covariance/README.md); then `components_interface_cov.cpp` (production bindings) or `python_components_cov.cpp` (notebook bindings) with `components_wrapper_cov.cpp` (their Armadillo wrappers). |
+| Shape/shot noise and the footprint | [The noise section](#noise); in `gaussian_cov.c`, `gaussian_noise_pair_cov` (analytic pair noise), then `mask_pair_area_cov` (pair areas from the mask spectrum). |
+| The halo trispectrum (cNG) | [The connected section](#connected); in `nongaussian_cov.c`, `halo_moments_cov` (the moments), `tree_averages_cov` (the angle averages) and `halo_trispectrum_cov` (the five-term assembly); then the projection path (Figure 4). |
+| The SSC term | [The SSC section](#ssc); in `nongaussian_cov.c`, `halo_response_cov`, then `ssc_mask_variance_cov` and `ssc_shell_response_cov` (mask variance, shell response); `gaussian_project_cov` in `gaussian_cov.c` (the weighted outer-product projection). |
+| Intrinsic alignment in the Gaussian part | [The IA subsection](#ia_gaussian); `spectra_cov.c` (the signed NLA window, then `tatt_spectra_cov` for TATT E/B); `gaussian_matrix_cov` in `gaussian_cov.c` (B-mode signs in xi+/xi-). |
+| Projection: from C_ell to measured bins | [The operators section](#operators); in `gaussian_cov.c`, `realspace_operator_cov` and `bandpower_operator_cov` (bin and band operators), then `gaussian_matrix_cov` (both-side contraction and block scheduling). |
+| The cluster blocks | [The counts](#counts), [cluster spectra](#cluster_spectra) and [moments](#cluster_moments) sections; in `cluster_cov.c`, `halo_samples_cluster_cov`, `moments_cluster_cov`, `counts_shell_cluster_cov` and `limber_cluster_cov`. |
+| How Python drives the calculation | [Running the calculation](#notebooks); the [shared Python guide](../../cosmolike_notebook_utils/covariance/README.md); then one production source, such as `gaussian_interface_cov.cpp`, or its notebook counterpart, such as `gaussian_wrapper_cov.cpp` (notebook bindings with their Armadillo wrappers). |
 
 Figures 2 to 4 draw three of those paths as the order in which a student
 reads the files. Every arrow is "then read".
 
 ```mermaid
 flowchart TB
-  A["This guide: the connected section"] --> B["halo_cov.c: the mass moments"]
-  B --> C["perturbation_cov.c: the angle averages"]
-  C --> D["non_gaussian_cov.c: the five-term assembly"]
-  D --> E["assembly_cov.c: the radial projection"]
+  A["This guide: the connected section"] --> B["nongaussian_cov.c, halo_moments_cov: the mass moments"]
+  B --> C["nongaussian_cov.c, tree_averages_cov: the angle averages"]
+  C --> D["nongaussian_cov.c, halo_trispectrum_cov: the five-term assembly"]
+  D --> E["gaussian_cov.c, connected_matrix_cov: the radial projection"]
 ```
 
 **Figure 2.** The reading order for the halo trispectrum (cNG).
 
 ```mermaid
 flowchart TB
-  A["This guide: the spectra section"] --> B["fftlog_cov.c: one spherical-Bessel transform"]
-  B --> C["nonlimber_cov.c: component transforms and pair assembly"]
-  C --> D["nonlimber_cov.c: subtract the Limber projection of the same linear field"]
-  D --> E["spectra_cov.c: add the nonlinear Limber spectrum"]
+  A["This guide: the spectra section"] --> B["spectra_cov.c, fftlog_execute_cov: one spherical-Bessel transform"]
+  B --> C["spectra_cov.c, nonlimber_pairs_cov: component transforms and pair assembly"]
+  C --> D["spectra_cov.c, apply_nonlimber_cov: subtract the Limber projection of the same linear field"]
+  D --> E["spectra_cov.c, apply_nonlimber_cov: add the nonlinear Limber spectrum"]
 ```
 
 **Figure 3.** The reading order for the non-Limber gg/gs correction.
 
 ```mermaid
 flowchart TB
-  A["This guide: the operators section"] --> B["operators_cov.c: angular-bin and band operators"]
-  B --> C["assembly_cov.c: contract both covariance sides"]
-  C --> D["gaussian_cov.c: pair-count pure noise on the diagonal"]
+  A["This guide: the operators section"] --> B["gaussian_cov.c, realspace_operator_cov and bandpower_operator_cov: angular-bin and band operators"]
+  B --> C["gaussian_cov.c, gaussian_matrix_cov: contract both covariance sides"]
+  C --> D["gaussian_cov.c, gaussian_noise_pair_cov: pair-count pure noise on the diagonal"]
 ```
 
 **Figure 4.** The reading order for the projection to measured bins.
@@ -431,14 +423,14 @@ The third-order bias $`b_3`$ and the $`k^2`$ bias counterterm $`b_K`$ are
 not modeled; the process stops if either is nonzero in any lens bin
 ([the numerics section](#numerics) describes these fatal stops).
 
-These terms are Limber only: the non-Limber correction of
-`nonlimber_cov.c` remains linear, so the one-loop part carries the Limber
+These terms are Limber only: the non-Limber correction
+(`apply_nonlimber_cov`) remains linear, so the one-loop part carries the Limber
 error at the lowest multipoles of narrow bins. SSC and cNG keep their
 linear-bias halo-model galaxies. The shared Python adds the terms when the
 settings contain nonzero per-bin `bias2` and `bias_s2`; the spectrum
 bindings take `include_oneloop=True`.
 
-## Spherical-Bessel transforms: `fftlog_cov.c`
+## Spherical-Bessel transforms: `spectra_cov.c`
 
 A non-Limber projection retains the radial oscillations of a matter mode.
 For density the radial kernel is $`j_\ell(k\chi)`$, where $`j_\ell`$ is a
@@ -456,11 +448,12 @@ in [Leonard et al.](https://arxiv.org/abs/2212.04291).
 The caller prepares a workspace once and reuses its Fourier coefficients
 for successive multipole blocks. FFTW, the fast Fourier transform library
 the core uses, prepares each transform as a plan. Plans are created
-serially; workers execute the same plan with separate buffers. This component supplies
-transforms to `nonlimber_cov.c`; it does not choose the survey cutoff or
-alter SSC/cNG.
+serially; workers execute the same plan with separate buffers. The
+transform functions (`fftlog_create_cov`, `fftlog_execute_cov`,
+`fftlog_free_cov`) supply the non-Limber spectra of the same file; they
+do not choose the survey cutoff or alter SSC/cNG.
 
-## Non-Limber galaxy spectra: `nonlimber_cov.c`
+## Non-Limber galaxy spectra: `spectra_cov.c`
 
 The Gaussian contractions can use non-Limber clustering and galaxy–shear
 spectra, including crossed pairs absent from the measured data vector.
@@ -496,7 +489,8 @@ decomposition (SVD) writes a table of numbers as a sum of modes, each a
 product of one function of each variable, ordered by size. The Gaussian
 covariance uses every galaxy auto and cross spectrum in its Wick
 contractions.
-`apply_svd_gg_cov` in [nonlimber_cov.c](nonlimber_cov.c) replaces these
+
+`apply_svd_gg_cov` in [spectra_cov.c](spectra_cov.c) replaces these
 spectra through the inclusive covariance cutoff. Each lens bin keeps its
 own signed, linearly biased density window. For bin $`i`$ the transfer is
 
@@ -546,7 +540,7 @@ unequal-time assumption.
 The joint cluster forecast calls the Python binding
 `covariance_cluster_nonlimber` instead; its C function,
 `cluster_nonlimber_cov`, lives in
-[nonlimber_cluster_cov.c](nonlimber_cluster_cov.c).
+[cluster_cov.c](cluster_cov.c).
 
 That function inserts the selected cluster catalogs after the lenses as
 density fields with window $`q_c b_c`$, the normalized distance
@@ -565,7 +559,8 @@ FFTLog writes the radial input as a sum of powers $`\chi^s`$, with
 complex $`s=1+i\eta`$ and real frequency $`\eta`$. Each power needs the
 Mellin integral $`M_\ell(s)=\int_0^\infty dt\,t^{s-1}j_\ell(t)`$, and two
 integrations by parts turn the $`j_\ell''`$ integral into that factor
-times the lensing integral ([fftlog_cov.c](fftlog_cov.c)).
+times the lensing integral (`fftlog_execute_cov` in
+[spectra_cov.c](spectra_cov.c)).
 
 The matched Limber term has no RSD, so the hybrid contains the exact
 Kaiser contribution below the cutoff and none above it, as the
@@ -593,7 +588,7 @@ and the total covariance for every new survey, a lower-noise one in
 particular, rather than clipping negative modes. The module has no
 non-Limber shear–shear spectrum.
 
-## Intrinsic shapes in Gaussian covariance: `ia_cov.c` <a name="ia_gaussian"></a>
+## Intrinsic shapes in Gaussian covariance: `spectra_cov.c` <a name="ia_gaussian"></a>
 
 Observed shapes contain gravitational shear, labeled G in spectrum
 names, and intrinsic alignment (IA), labeled I. The nonlinear alignment
@@ -604,12 +599,14 @@ alignment. `include_ia=True` reads the configured core amplitudes for
 these terms.
 
 The tidal alignment and tidal torquing model (TATT) adds density-weighted
-tidal alignment, quadratic tidal torquing and
-their cross correlations. These are the one-loop spectra described by
-[Blazek et al.](https://arxiv.org/abs/1708.09247). The implementation reads
-the core's dense FAST-PT tables with linear interpolation, retaining its
-normalization and growth convention. It computes every source pair and
-galaxy–source pair, independently of the measured-row selection.
+tidal alignment, quadratic tidal torquing and their cross correlations.
+These are the one-loop spectra described by
+[Blazek et al.](https://arxiv.org/abs/1708.09247).
+
+The implementation, `tatt_spectra_cov`, reads the core's dense FAST-PT
+tables with linear interpolation, retaining its normalization and growth
+convention. It computes every source pair and galaxy–source pair,
+independently of the measured-row selection.
 
 A shear pattern splits into E modes, gradient-like patterns that weak
 lensing produces, and B modes, curl-like patterns that lensing does not
@@ -695,7 +692,7 @@ over nearby separations instead of representing it exactly.
 while the projected harmonic part retains the other terms. For harmonic
 band powers, `gaussian_wick_cov` can retain the full noise–noise term.
 
-## Pair area: `mask_cov.c`
+## Pair area: `gaussian_cov.c`
 
 Let $`W(\hat n)`$ be one inside the observed footprint and zero outside.
 For an angular bin $`b`$, the ordered-pair area is
@@ -726,14 +723,16 @@ and Appendix C, explain the noise and survey-pair geometry.
 The mask spectrum is **raw**, with
 $`C_L^W=\sum_m|w_{Lm}|^2/(2L+1)`$ and
 $`C_0^W=\Omega_s^2/(4\pi)`$; $`w_{Lm}`$ are its spherical-harmonic
-coefficients. The same normalization is used by `ssc_cov.c`.
+coefficients. The SSC mask variance `ssc_mask_variance_cov` uses the
+same normalization.
+
 Mask multipoles describe the footprint, so their monopole and dipole
 are retained even when an estimator removes those modes from the
 cosmological signal.
 
 # Nonlinear structure: the connected four-point function <a name="connected"></a>
 
-## Halo mass integrals: `halo_cov.c`
+## Halo mass integrals: `nongaussian_cov.c`
 
 In the halo model, matter is grouped into collapsed objects with
 normalized Fourier profiles $`u(k|M,a)`$, where $`u(0|M,a)=1`$.
@@ -757,7 +756,7 @@ review the halo-model construction.
 
 The compact names in the code and in the tables of this guide write the
 bias order first and the number of density factors second
-([halo_cov.h](halo_cov.h)): `I11` is $`I_1^1`$, `I02` is $`I_2^0`$,
+([nongaussian_cov.h](nongaussian_cov.h)): `I11` is $`I_1^1`$, `I02` is $`I_2^0`$,
 `I12` is $`I_2^1`$, `I13` is $`I_3^1`$ and `I04` is $`I_4^0`$.
 
 Here $`\bar\rho_{cb}`$ is the mean comoving density of cold dark matter
@@ -871,7 +870,7 @@ wavenumbers to measure a logarithmic slope, while its other moments are
 evaluated at the central wavenumber. All requested integrals retain the
 same mass quadrature and low-mass completion.
 
-## Gravitational mode coupling: `perturbation_cov.c`
+## Gravitational mode coupling: `nongaussian_cov.c`
 
 Gravitational evolution couples initially independent density modes.
 At leading order, perturbation theory predicts their bispectrum
@@ -905,7 +904,7 @@ existing nodes. Redshift samples and the physical
 k range stay fixed. This preparation reduces numerical interpolation error;
 it does not change the halo model or add information to the CAMB input.
 
-## Combining halo contributions: `non_gaussian_cov.c`
+## Combining halo contributions: `nongaussian_cov.c`
 
 Four density factors can belong to one, two, three or four halos.
 Two halos allow two distinct allocations: one factor in one halo and
@@ -966,7 +965,7 @@ their weighted sums while preserving the radial addition order. This
 organization changes neither the supplied matter model nor the Limber
 approximation, and it does not add SSC or discrete-catalog noise terms.
 
-# Super-sample covariance: `ssc_cov.c` <a name="ssc"></a>
+# Super-sample covariance: `nongaussian_cov.c` <a name="ssc"></a>
 
 A survey can lie in a region whose mean density is slightly above or
 below the cosmic mean. That background fluctuation changes the abundance
@@ -977,11 +976,11 @@ background mode is too large to measure within the footprint.
 The power response $`D=\partial P/\partial\delta_b`$ quantifies this effect:
 a small background overdensity $`\delta_b`$ changes the power by
 $`D\,\delta_b`$ to first order. In this section $`D`$ is the response,
-named as in `ssc_cov.c`; it is not the growth factor of the earlier
+named as in `ssc_shell_response_cov`; it is not the growth factor of the earlier
 sections. The response approach is developed by
 [Takada & Hu](https://arxiv.org/abs/1302.6994).
 
-`halo_response_cov` in `non_gaussian_cov.c` supplies a halo-model response.
+`halo_response_cov` in `nongaussian_cov.c` supplies a halo-model response.
 It combines the one-halo abundance response with the growth and dilation
 of the two-halo power; dilation means that a fixed observed scale samples
 a shifted physical wavenumber. Its coefficients and power-spectrum slope
@@ -1082,7 +1081,7 @@ beyond the scalar density change used above.
 derive density and tidal SSC, including curved-sky predictions beyond
 Limber for the long modes.
 
-# Cluster counts and their common background: `counts_cluster_cov.c` <a name="counts"></a>
+# Cluster counts and their common background: `cluster_cov.c` <a name="counts"></a>
 
 A cluster count is an absolute number of objects, whereas a clustering
 field is a density contrast normalized by a mean. Their radial weights
@@ -1098,9 +1097,10 @@ S_i(\chi)=\frac{d\bar N_i}{d\chi}
 
 Let $`B_i=\partial n_i/\partial\delta_b`$ describe the selected
 abundance's response to a background overdensity. The count response is
-$`\Phi_i^N=\Omega_s f_K^2B_i`$. The C function accepts both abundances
-and derivatives explicitly: a bias fitted to cluster lensing need not
-describe how environmental selection changes the counts.
+$`\Phi_i^N=\Omega_s f_K^2B_i`$. The C function
+`counts_shell_cluster_cov` accepts both abundances and derivatives
+explicitly: a bias fitted to cluster lensing need not describe how
+environmental selection changes the counts.
 
 For exclusive observed bins and Poisson sampling at fixed background,
 the long-mode Limber model, with the shell weight $`s_b`$ defined above,
@@ -1145,7 +1145,7 @@ declared approximations listed in
 [Running the calculation](#notebooks); the physical terms it omits are
 recorded with each result, not shown to vanish.
 
-# Cluster cross spectra: `spectra_cluster_cov.c` <a name="cluster_spectra"></a>
+# Cluster cross spectra: `cluster_cov.c` <a name="cluster_spectra"></a>
 
 A cluster catalog supplies a normalized distance distribution $`q_c`$
 and a selected halo bias $`b_c`$. For an abundance-weighted selection,
@@ -1169,8 +1169,9 @@ the distinct mean models of
 Their accuracy and joint consistency must be checked on the intended
 scales; they do not define a complete nonlinear cluster covariance.
 
-The function applies the common Limber measure $`d\chi/f_K^2`$ to every
-pair, including different cluster redshift and richness categories.
+`limber_cluster_cov` applies the common Limber measure $`d\chi/f_K^2`$
+to every pair, including different cluster redshift and richness
+categories.
 Only a source partner receives $`P_{cm}^{1h}`$ and the harmonic shear
 transfer factor. Inputs have zero IA, magnification and RSD. Angular
 catalog noise is added separately, using $`1/\bar n_c`$ per steradian
@@ -1184,7 +1185,7 @@ matrix for negative modes as well as the final measured covariance.
 This component supplies neither cluster SSC/cNG nor count–spectrum
 covariance, and does not replace those terms by zeros in a joint result.
 
-# Selected halo mass integrals: `moments_cluster_cov.c` <a name="cluster_moments"></a>
+# Selected halo mass integrals: `cluster_cov.c` <a name="cluster_moments"></a>
 
 The matter surrounding a selected cluster depends on its halo mass.
 Let $`dn=(dn/d\ln M)d\ln M`$ be the comoving halo abundance in a mass
@@ -1229,7 +1230,7 @@ no low-mass completion for unobserved clusters. Angular projection,
 catalog normalization, environmental selection changes and assembly of
 the complete cluster covariance remain separate calculations.
 
-`halo_cluster_cov.c` prepares those inputs from the initialized massless
+`halo_samples_cluster_cov` prepares those inputs from the initialized massless
 halo model and lognormal richness relation. It reads the cold variance,
 halo bias, concentration and NFW profile through public core functions.
 
@@ -1249,7 +1250,7 @@ are not added. The supported setting has `selection_model=0`; fitted
 lensing-selection factors cannot be identified with a count response
 without a physical model for that relation.
 
-# From spectra to measured bins: `operators_cov.c` <a name="operators"></a>
+# From spectra to measured bins: `gaussian_cov.c` <a name="operators"></a>
 
 Measurements average over finite angular intervals. For an angular bin
 $`b`$, the code constructs an operator

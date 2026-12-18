@@ -11,8 +11,8 @@ and the full requested set of binned shear correlation functions $`\xi_+`$
 and $`\xi_-`$. The calculation does not replace the two-point rows by
 aperture variances. Their separation nodes and normalized bin weights enter
 the shear-spin kernels directly. Both `production.physical_covariance` and
-`notebook.physical_covariance` call
-[the same C implementation](covariance_physics_3pcf.c).
+`notebook.physical_covariance` call the same C function,
+`covariance_physical_3pcf` in [covariance_3pcf.c](covariance_3pcf.c).
 
 1. [Which field and estimator are calculated?](#estimator)
 2. [The six returned covariance families](#families)
