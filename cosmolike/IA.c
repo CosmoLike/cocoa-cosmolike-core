@@ -374,7 +374,7 @@ double IA_A1_Z1(const double a, const double growfac_a, const int n1)
 // / (Omega_m,fid D^2), positive for A2 > 0 (no minus sign, unlike C1).
 // This amplitude leaves out the 5, which the callers apply (5 C2 in the
 // terms linear in C2, 25 in the C2^2 term; cosmo2D.c,
-// covariances/ia_cov.c), and carries one power of Omega_m, the scaling
+// covariances/spectra_cov.c), and carries one power of Omega_m, the scaling
 // the DES Y1 cosmic-shear analysis adopted for C1 and C2 alike (Troxel et
 // al. 2018, as noted by Blazek et al. 2019). C2_TT of the original
 // CosmoLike TATT code (cosmo2D_fullsky_TATT.c, not part of this

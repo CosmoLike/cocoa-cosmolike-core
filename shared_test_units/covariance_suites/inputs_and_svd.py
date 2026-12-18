@@ -59,7 +59,7 @@ from shared_test_units.covariance_fom_and_checks import (
 #     T_l(k) = integral dln(chi) f(chi) j_l(k chi)/(k chi)^2   (power 2,
 #              the lensing form, where f carries a factor chi^2),
 #
-# computed with FFTLog (cosmolike/covariances/fftlog_cov.c): f is Fourier
+# computed with FFTLog (cosmolike/covariances/spectra_cov.c): f is Fourier
 # transformed in ln(chi), and each Fourier mode's Bessel integral is known
 # analytically. For f(chi) = chi^(l+3+p) exp(-alpha (chi^2 - 1)) the
 # integral has a closed form, which the first test compares with; the
@@ -787,7 +787,7 @@ def build_fftlog(
 # covariance needs as integrals over halo mass M of the halo abundance
 # dn/dlnM, the linear halo bias b(M) and the Fourier transform u(k|M) of
 # the halo density profile (NFW). The C function halo_moments_cov
-# (cosmolike/covariances/halo_cov.c) computes these mass integrals, the
+# (cosmolike/covariances/nongaussian_cov.c) computes these mass integrals, the
 # moments I11(k) and the five pair moments I02, I12, I13 (two orderings)
 # and I04, on a Gauss-Legendre rule in ln M.
 #
@@ -1499,7 +1499,7 @@ def build_ia(
 # survey footprint whose separation falls in the bin. On the full sky it is
 # 4 pi x 2 pi (cos theta_low - cos theta_high); a finite footprint loses
 # the pairs that cross its boundary, which mask_pair_area_cov
-# (cosmolike/covariances/mask_cov.c) computes from the harmonic spectrum of
+# (cosmolike/covariances/gaussian_cov.c) computes from the harmonic spectrum of
 # the mask. The tests compare it with the full-sky formula and with an
 # independent high-precision calculation for a spherical cap (a circular
 # footprint) in cosmolike_notebook_utils/covariance/reference/. The C

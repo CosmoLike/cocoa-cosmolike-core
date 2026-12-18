@@ -9,7 +9,7 @@ recursion of Bernardeau et al. (2002), astro-ph/0112551,
 Eqs. 43-44; the four-point tree diagrams are Takada & Hu (2013),
 arXiv:1302.6994, Section III. No compiled project is imported.
 The direct reference enumerates diagrams and six permutations rather than
-using the reduced, cancellation-free angular formula of perturbation_cov.c.
+using the reduced, cancellation-free angular formula of nongaussian_cov.c.
 reduced_averages is a NumPy form of that reduced formula; it is checked
 against the explicit diagrams, since agreement with C alone would not be
 an independent physics validation.

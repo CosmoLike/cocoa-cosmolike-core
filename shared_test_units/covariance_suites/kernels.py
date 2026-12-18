@@ -652,7 +652,7 @@ def build_halo(
 
     # Validate halo response conventions and the five trispectrum partitions.
     #
-    # Two C routines of cosmolike/covariances/non_gaussian_cov.c are checked:
+    # Two C routines of cosmolike/covariances/nongaussian_cov.c are checked:
     #
     #   halo_trispectrum_cov: the connected matter trispectrum T(k, q) (the
     #     four-point function the non-Gaussian covariance needs) as five
@@ -1119,7 +1119,7 @@ def build_halo(
 # The covariance of the power spectrum at wavenumbers k and q depends only
 # on their magnitudes K and Q, so the connected non-Gaussian (cNG) terms
 # are averaged over the angle between k and q. tree_averages_cov
-# (cosmolike/covariances/perturbation_cov.c) returns three such averages
+# (cosmolike/covariances/nongaussian_cov.c) returns three such averages
 # of tree-level perturbation theory: the power term (AvgP), the
 # bispectrum term (AvgB) and the trispectrum term (AvgT), built from the
 # second- and third-order kernels F2 and F3.
@@ -2326,7 +2326,7 @@ def build_primitives(ci):
 # -(b_A + b_B) P from their response (ssc_shell_response_cov). The
 # projection reuses gaussian_project_cov; a general background covariance
 # between shells (S K S^T) is checked as well. The C functions live in
-# cosmolike/covariances/ssc_cov.c and are called through ctypes (argtypes
+# cosmolike/covariances/nongaussian_cov.c and are called through ctypes (argtypes
 # and restype declare their C signatures).
 #
 # The independent NumPy/mpmath reference is independent of the compiled code.

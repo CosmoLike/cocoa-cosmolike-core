@@ -16,21 +16,21 @@ Each module, and the C file in cosmolike/covariances that it checks:
     gaussian_reference      Gaussian (Wick) covariance, its projection and
                             annulus kernels; gaussian_cov.c
     operators_reference     bin-averaged Legendre and spin-2 angular
-                            kernels; operators_cov.c
+                            kernels; gaussian_cov.c
     mask_reference          ordered pair area of a spherical-cap footprint;
-                            mask_cov.c
+                            gaussian_cov.c
     ssc_reference           super-sample covariance (SSC): cap mask
                             spectrum, shell weight, shell response and
-                            projection; ssc_cov.c
+                            projection; nongaussian_cov.c
     spectra_reference       Limber field spectra and lensing efficiency;
                             spectra_cov.c
     halo_reference          halo mass moments I11 and the five pair
-                            moments; halo_cov.c
+                            moments; nongaussian_cov.c
     cng_reference           tree-level kernels, Wick-diagram sums and
                             planar angle averages for the connected
-                            non-Gaussian (cNG) term; perturbation_cov.c
+                            non-Gaussian (cNG) term; nongaussian_cov.c
     non_gaussian_reference  halo partitions of the cNG trispectrum;
-                            non_gaussian_cov.c
+                            nongaussian_cov.c
     projected_ng_reference  line-of-sight projection of supplied cNG, SSC
                             and Gaussian inputs at selected multipoles
 """

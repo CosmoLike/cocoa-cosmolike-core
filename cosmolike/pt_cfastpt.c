@@ -812,7 +812,7 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 // convolutions.
 //
 // FPTIA.tab layout (12 rows x FPTIA.N columns; k in H0/c, spectra in
-// (c/H0)^3 at a = 1, which cosmo2D.c and covariances/ia_cov.c scale by
+// (c/H0)^3 at a = 1, which cosmo2D.c and covariances/spectra_cov.c scale by
 // D(a)^4, each term being quadratic in P_lin):
 //   [0] tt_E,    [1] tt_B     - (s s) auto power, E and B
 //   [2] ta_dE1,  [3] ta_dE2   - delta with (delta s): A_{0|0E}, C_{0|0E}
@@ -836,7 +836,7 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 // (generic_interface.cpp) frees the table and installs the Python
 // FAST-PT one, with its own k grid and size; cosmo2D.c then stops
 // calling this function. When it runs again (cosmo2D.c with IA_code = 0,
-// or covariances/ia_cov.c, which calls it whatever IA_code says), it
+// or covariances/spectra_cov.c, which calls it whatever IA_code says), it
 // finds the foreign table, frees it and rebuilds its own grid and
 // spectra.
 // ---------------------------------------------------------------------------

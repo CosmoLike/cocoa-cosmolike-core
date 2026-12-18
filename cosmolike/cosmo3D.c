@@ -728,7 +728,7 @@ double p_lin_cb(const double k, const double a)
 // Omega_cb = Omega_m - Omega_nu, the density parameter of cold dark
 // matter plus baryons, the matter that makes up halos. rho_crit Omega_cb
 // is the rho/M factor of the mass function dn/dlnM (the callers in
-// halo.c, halo_cluster.c and covariances/halo_cov.c), and the same
+// halo.c, halo_cluster.c and covariances/nongaussian_cov.c), and the same
 // density sets the Lagrangian radius of the cb variance (formed directly
 // in sigma2_fields_build). Free-streaming neutrinos contribute to the
 // background and to lensing, but not to the mass in these halos. The

@@ -2,7 +2,7 @@
 
 Super-sample covariance (SSC) comes from density modes longer than the
 survey: the survey-averaged background delta_b(chi) shifts every measured
-spectrum together. The functions check the SSC steps of ssc_cov.c and the
+spectrum together. The functions check the SSC steps of nongaussian_cov.c and the
 projection that reuses gaussian_project_cov:
 
     cap_mask            raw mask spectrum C_L of a spherical cap

@@ -5,7 +5,7 @@ function averaged over one angular bin: xi(bin) = sum_ell K_ell C_ell.
 For unit-normalized observed fields, K_ell is the small Wigner rotation
 matrix d^ell_{m m'}(theta) times (2 ell+1)/(4 pi), averaged over the bin:
 d^ell_22 for xi+, d^ell_2,-2 for xi-, d^ell_20 for gamma_t and
-d^ell_00 = P_ell for w. operators_cov.c builds the same kernels with its
+d^ell_00 = P_ell for w. gaussian_cov.c builds the same kernels with its
 own Jacobi recurrence.
 
 SciPy evaluates the Jacobi polynomials at independently generated Gaussian

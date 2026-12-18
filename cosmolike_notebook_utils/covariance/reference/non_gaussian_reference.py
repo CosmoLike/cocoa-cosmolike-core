@@ -9,7 +9,7 @@ bispectrum among three and the tree trispectrum among four.
 This reference starts with four labelled density legs and enumerates their
 halo partitions. It uses the explicit tree diagrams in cng_reference,
 not the five reduced expressions implemented by the production assembler
-in non_gaussian_cov.c.
+in nongaussian_cov.c.
 """
 
 from itertools import combinations
@@ -50,7 +50,7 @@ def partition_terms(
         tree_reference       = the cng_reference module, supplied explicitly.
         nquad                = Gauss-Legendre nodes over (0,pi).
     Returns: float64 [5], the 1h, 2h(1+3), 2h(2+2), 3h and 4h terms in
-        length^9, in the term order of non_gaussian_cov.c.
+        length^9, in the term order of nongaussian_cov.c.
     Discrete mass samples make the moment definition exact for this test;
     they do not specify a cosmological mass-function calibration.
     """

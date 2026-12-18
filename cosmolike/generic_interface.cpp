@@ -427,7 +427,7 @@ std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
 static void reset_boost_baselines(void);
 
 // Reset hook of the three-point core bridge
-// (cosmolike/3pcf/threepcf_core_bridge.c): it frees the bridge's
+// (cosmolike/3pcf/threepcf.c): it frees the bridge's
 // cached-model state and supplied copies, which live outside the
 // structs exactly like the gg cross-pair list cleared below. The
 // reference is weak because only builds that compile the 3PCF module

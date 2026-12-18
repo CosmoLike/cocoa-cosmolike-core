@@ -1,6 +1,6 @@
 """Direct spherical-cap geometry, independent of the harmonic mask expansion.
 
-mask_cov.c computes the ordered pair area of the survey footprint in each
+gaussian_cov.c computes the ordered pair area of the survey footprint in each
 angular bin from the raw mask power spectrum C_L, normalized so that
 C_0=area^2/(4*pi), and the bin-averaged Legendre operator. This module
 computes the same area for a spherical-cap footprint from spherical
@@ -33,7 +33,7 @@ def cap_pair_area(
     a ring of measure 2*pi*sin(theta) dtheta, and integrating the
     ring-averaged pair indicator over the cap gives overlap(theta). The
     ordered pair area is therefore the bin integral of
-    2*pi*sin(theta)*overlap(theta). mask_cov.c evaluates the same bin
+    2*pi*sin(theta)*overlap(theta). gaussian_cov.c evaluates the same bin
     integral in harmonic form, with overlap(theta) replaced by
     sum_L (2L+1) C_L P_L(cos(theta)).
 

@@ -1,6 +1,6 @@
 """Independent contractions of supplied halo abundances and profiles.
 
-halo_cov.c builds the halo-model mass moments of the cold dark matter
+nongaussian_cov.c builds the halo-model mass moments of the cold dark matter
 plus baryon (cb) field. A moment I<beta><mu> has mu profile legs and
 beta (0 or 1) powers of the linear halo bias b:
 
@@ -43,11 +43,11 @@ def moments(
     Returns: I11 [na,nk] and five moments [5,na,npair], with i-major pairs.
         A pair (K,Q) takes the profile k indices i <= j, so
         npair = nk*(nk+1)/2. The rows are I02(K,Q), I12(K,Q), I13(K,Q,Q),
-        I13(K,K,Q) and I04(K,K,Q,Q), the role order of halo_cov.h.
+        I13(K,K,Q) and I04(K,K,Q,Q), the role order of nongaussian_cov.h.
     Only I11 receives the missing low-mass completion on the supplied rule:
     the remainder 1 - sum (dn/dlnM) dlnM b M/rho_cb of the bias
     normalization takes the profile at the cutoff, so I11(k=0)=1.
-    halo_cov.c applies the same completion when its mass panels use
+    nongaussian_cov.c applies the same completion when its mass panels use
     ordinary finite quadrature; the Wynn-extrapolated I11 tail of its
     default panels is outside this oracle.
     """

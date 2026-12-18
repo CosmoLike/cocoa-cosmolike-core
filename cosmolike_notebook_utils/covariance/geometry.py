@@ -105,8 +105,8 @@ def cap_mask(
     (P_{L-1}(x_c)-P_{L+1}(x_c))/(2L+1) for L >= 1, and C_L is pi times
     its square. Rotating the cap changes its coefficients but not C_L.
     This is a chosen idealized footprint, not a reconstruction of a real
-    survey mask. It follows the raw-mask convention used by ssc_cov.c and
-    mask_cov.c.
+    survey mask. It follows the raw-mask convention used by nongaussian_cov.c and
+    gaussian_cov.c.
     """
     if not np.isfinite(area_sr) or not 0 < area_sr <= 4*np.pi:
         raise ValueError("area_sr must be finite and inside (0,4*pi]")
