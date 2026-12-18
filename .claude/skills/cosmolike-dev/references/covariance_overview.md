@@ -377,7 +377,7 @@ Published covariance timings use the **production CLI** and each project's
 shipped evaluate YAML. Measure complete G + SSC + cNG construction,
 including first-use tables, on a quiet machine with sequential runs.
 Distinguish that interval from startup/CAMB and file writing. Label a
-joint cluster Limber example separately from galaxy/shear non-Limber
+joint cluster example separately from galaxy/shear-only
 examples. Notebook wrapper timings are a different baseline; quantify
 conversion overhead with matched inputs and identical output checks.
 Current seven-project measurements and the matched interface comparison

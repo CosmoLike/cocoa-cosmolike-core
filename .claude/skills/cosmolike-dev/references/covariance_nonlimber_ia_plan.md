@@ -6,7 +6,7 @@ DESIGN RECORD — read before changing covariance non-Limber spectra
 Design record of the implemented Gaussian non-Limber and IA support. The
 Gaussian model combines non-Limber gg/gs with NLA/TATT. Shear-shear
 remains Limber. This support does not extend the physical model of SSC/cNG
-or the selected-cluster joint forecast. Component checks, survey
+or add IA to the selected-cluster joint forecast. Component checks, survey
 measurements and the design conditions the implementation satisfies — which
 any extension must satisfy again — are separated below.
 
@@ -56,7 +56,9 @@ signed NLA with a common z=0 power anchor and the supplied growth table. Its
 matched Limber term uses exactly D(a)^2 P(k,1). The notebook and direct
 production `covariance_spectra` entries add this correction to all
 galaxy-containing pairs through an explicit cutoff. Shear-shear stays Limber.
-RSD and massive-neutrino requests are rejected. No SSC/cNG function was changed.
+Massive neutrinos stop the run. `include_rsd` adds the lens
+redshift-distortion transfer (the j_l'' kernel); with it, a nonzero alpha_2
+counterterm in any lens bin stops the run. No SSC/cNG function was changed.
 
 Nine optimized LSST component tests pass, including the existing radial
 spectrum tests. A two-lens/two-source survey with nonzero signed
@@ -124,8 +126,8 @@ interval count. Other integration/interpolation settings remain fixed.
 
 All 28 base/refined matrices are positive definite without likelihood
 cuts or eigenvalue repair. DES cluster here means its galaxy/shear adapter,
-not joint 6x2pt+N. The joint adapter rejects non-Limber or IA until its
-cluster transfers are implemented. DESxPlanck still excludes CMB fields.
+not joint 6x2pt+N, whose non-Limber spectra (`cluster_nonlimber_cov`) these
+values do not test. DESxPlanck still excludes CMB fields.
 These values test the new non-Limber controls at zero IA, not convergence
 of all quadratures, angular transforms, interpolation, cosmologies or
 Fisher derivatives.
@@ -170,8 +172,8 @@ Sequential optimized project runs passed 174 covariance tests: LSST 119,
 Roman real/Fourier/KL and DES Y3/DESxPlanck one adapter test each, and DES
 cluster 50. The adapter checks compare real/Fourier notebook and production
 outputs, one/eight OpenMP threads, positivity and saved settings on reduced
-assembly grids with the actual catalogs. DES cluster includes an explicit
-rejection of unsupported joint non-Limber/NLA requests.
+assembly grids with the actual catalogs. DES cluster included an explicit
+rejection of joint NLA requests.
 
 The frozen `test_example1.py` and `test_example2.py` suites passed in all
 seven projects: 52 tests including repeated-cosmology race checks. The
@@ -461,8 +463,9 @@ their supplied likelihood covariances.
 The implemented non-Limber correction supplies spectra used by Gaussian
 covariance. It does not remove the long-mode Limber approximation from
 SSC or unequal-time approximations from cNG. Selected-cluster non-Limber
-transfers and the connected NLA model described above remain separate
-extensions. A single “fully non-Limber” label would conceal these limits.
+transfers exist (`cluster_nonlimber_cov`); the connected NLA model described
+above remains a separate extension. A single “fully non-Limber” label
+would conceal these limits.
 
 Gaussian TATT E/B support includes its stated Limber loop terms. Stochastic
 IA and IA-specific nonlinear/tidal responses require additional physics.

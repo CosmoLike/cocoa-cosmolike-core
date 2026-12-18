@@ -11,8 +11,8 @@ contractions. It is one part of the joint 6x2pt+N generator:
 - `counts_shell_cluster_cov` (`cluster_cov.c/h`): count-shell volume conversion,
   unconditional SIMDe, independent (bin,node-pair) OpenMP work with collapse(2).
 - `covariance_counts_shell` (`cluster_interface_cov.cpp`): checked NumPy
-  access, linked only by des_cluster; no cluster data-vector globals
-  are read or mutated.
+  access, linked only by projects with cluster code; no cluster
+  data-vector globals are read or mutated.
 - `covariance/counts_cluster.py::count_statistics`: mean counts, exclusive
   count-bin Poisson noise, count SSC and optional count-two-point SSC,
   using the existing C weighted contraction.

@@ -12,7 +12,8 @@ project's three observed-redshift/four richness categories and the
 initialization. Algorithms remain in the shared core notebook package.
 All C work reuses existing covariance components; no data-vector C changes.
 
-The model is massless, Limber, linear galaxy bias, zero IA/magnification/RSD,
+The model is massless, Limber or non-Limber Gaussian spectra (RSD only
+with non-Limber), linear galaxy bias, zero IA and magnification,
 fixed lognormal selection with selection_model=0, abundance-weighted
 cluster windows, fixed NFW profiles and isotropic SSC. The Gaussian mean
 model is the hybrid DES prescription: cc/cg from biased nonlinear power;
@@ -29,10 +30,11 @@ exists separately, but integrating it with discrete cluster partners and
 observed-catalog normalization remains open. Do not silently call those
 missing terms zero in a purported complete discrete-halo calculation.
 
-The output always records these omissions, including non-Limber, nonlinear
-bias, tidal and environmental-selection responses. The exported forecast
-is a complete matrix only within this stated approximation. Positivity
-and numerical refinement cannot validate the omitted physical terms.
+The output always records these omissions, including nonlinear bias,
+tidal and environmental-selection responses, and non-Limber and RSD when
+they are off. The exported forecast is a complete matrix only within this
+stated approximation. Positivity and numerical refinement cannot validate
+the omitted physical terms.
 
 The [DES implementation audit](covariance_des_physics_audit.md) separates
 missing DES ingredients from extensions of the adopted approximation.

@@ -53,8 +53,9 @@ calculations are used for covariance between different tomographic bins.
 The inspected Lighthouse Gaussian cluster-lensing covariance calls
 `C_clusterxclusterclustering_mix_interp`, whose implementation builds
 non-Limber-to-Limber mixed density spectra. This does not establish that
-every shear cross spectrum uses non-Limber. The current all-Limber joint
-forecast is consequently missing a documented DES covariance ingredient.
+every shear cross spectrum uses non-Limber. The joint forecast has
+non-Limber Gaussian spectra (`cluster_nonlimber_cov`); shear-shear, SSC
+and cNG stay Limber.
 
 ## Higher responses and selection effects
 
@@ -68,6 +69,6 @@ DES nevertheless models selection bias, and Lighthouse's windows carry
 its effective `weighted_bias`. This must not be described as DES omitting
 selection effects altogether. Likewise, the Y6 paper's nonlinear-bias
 tests do not by themselves establish a nonlinear-bias covariance response.
-The current fixed-selection, zero-IA/magnification/RSD forecast is not a
+The current fixed-selection, zero-IA/magnification forecast is not a
 reproduction of every DES model setting. Keep adoption claims tied to
 the paper's stated covariance choices and the inspected active routines.

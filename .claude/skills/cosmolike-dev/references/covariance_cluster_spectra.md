@@ -8,7 +8,7 @@ DESIGN RECORD — read before changing the cluster all-pairs Limber projection.
 selected cluster biases, nonlinear matter power and one-halo cluster mass
 profiles. It reads no global state and does not choose a selection or mass
 function. The existing cluster covariance C++ file exposes
-`covariance_cluster_spectra`, linked only by DES cluster.
+`covariance_cluster_spectra`, linked only by projects with cluster code.
 
 Output is every cluster-base and cluster-cluster spectrum, including
 different redshift and richness categories. The mean model follows
