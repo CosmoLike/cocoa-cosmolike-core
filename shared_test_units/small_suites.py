@@ -9,10 +9,9 @@ and provider checks to a project's interface. Skip C structure declarations
 and worker launch code on a first reading. A test factory returns tests
 for project pytest files; importing this module does not run a survey.
 
-Read the check for the relevant quantity below. The cache, projection,
-grid and emulator tests each receive their own inputs from the project.
-A test factory returns functions or classes to the project file where
-pytest discovers them. No survey model is constructed during import.
+For cluster surveys, build_cluster_input_tests checks the measurement
+files and the numerical kernels. Its synthetic catalog has one cluster
+redshift bin and one richness bin, independent of either survey release.
 """
 
 from ctypes import (
@@ -30,6 +29,7 @@ from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import tempfile
 
 import pytest
 import numpy as np
@@ -695,6 +695,409 @@ def check_fiducial_likelihood_matches_its_vector(likelihood, u):
         rtol=1e-12,
         atol=1e-9,
     )
+
+
+# Cluster counts, correlations and lensing have one native implementation
+# for the surveys that enable them. Check the measurement and the numerical
+# kernels separately so a bad mask cannot hide a projection error.
+
+
+def _cluster_files(
+    folder,  # temporary measurement directory
+    mask,  # one flag per row
+    data,  # values in the original row order
+    covariance,  # full symmetric matrix
+    columns=3,  # number of fields in each text row
+    npy_version=None,  # NumPy archive version for a packed upper triangle
+):
+    """Write a synthetic measurement in any supported covariance format."""
+    n = len(mask)
+    mask_file, data_file = folder / "mask.txt", folder / "data.txt"
+    np.savetxt(mask_file, np.column_stack((np.arange(n), mask)), fmt="%.17g")
+    np.savetxt(data_file, np.column_stack((np.arange(n), data)), fmt="%.17g")
+    upper = np.triu_indices(n)
+    values = covariance[upper]
+    # Packed NumPy files store only the upper triangle. Text files
+    # give both indices and either one total or two additive terms.
+    if npy_version is not None:
+        cov_file = folder / "cov.npy"
+        with cov_file.open("wb") as stream:
+            np.lib.format.write_array(stream, values, version=(npy_version, 0))
+    else:
+        cov_file = folder / "cov.txt"
+        if 3 == columns:
+            rows = np.column_stack((*upper, values))
+        elif 4 == columns:
+            rows = np.column_stack((*upper, values * 0.25, values * 0.75))
+        elif 10 == columns:
+            rows = np.zeros((len(values), 10))
+            rows[:, 0], rows[:, 1] = upper
+            rows[:, 8], rows[:, 9] = values * 0.25, values * 0.75
+        else:
+            raise ValueError(columns)
+        np.savetxt(cov_file, rows, fmt="%.17g")
+    return cov_file, mask_file, data_file
+
+
+def build_cluster_input_tests(ci):
+    """Bind IPCluster and early bounds checks to either compiled interface."""
+    from .common import assert_aborts
+
+    class TestClusterInput(unittest.TestCase):
+        """Check the compiled count and correlation paths on synthetic data."""
+
+        def setUp(self):
+            """Build one count and five angular samples, all initially retained."""
+            tempdir = tempfile.TemporaryDirectory()
+            self.addCleanup(tempdir.cleanup)
+            self.folder = Path(tempdir.name)
+            ci.initial_setup()
+            self.addCleanup(ci.initial_setup)
+            ci.init_probes_cluster(possible_probes="N_CC")
+            ci.init_binning(ntheta_bins=5, theta_min_arcmin=1.0, theta_max_arcmin=10.0)
+            ci.init_cluster_richness_bins(
+                lambda_min=np.array([20.0]), lambda_max=np.array([30.0]))
+            ci.set_cluster_zdist(
+                nofz=np.array([[0.1, 1.0], [0.2, 1.0], [0.3, 0.0]]),
+                zbin_min=np.array([0.1]), zbin_max=np.array([0.3]))
+            self.n = int(np.asarray(ci.compute_data_vector_cluster_sizes()).sum())
+            self.assertGreater(self.n, 1)
+            # A non-diagonal matrix reveals rounding differences between
+            # the two triangles of an independently solved inverse.
+            self.mask = np.ones(self.n)
+            self.data = np.zeros(self.n)
+            basis = np.random.default_rng(1302).normal(size=(self.n, self.n))
+            self.covariance = basis.T @ basis + np.eye(self.n)
+
+        def write(self, mask=None, data=None, covariance=None, **format_args):
+            """Replace the selected inputs and keep the other valid ones."""
+            return _cluster_files(
+                self.folder,
+                self.mask if mask is None else mask,
+                self.data if data is None else data,
+                self.covariance if covariance is None else covariance,
+                **format_args)
+
+        def test_covariance_formats_and_inverse(self):
+            """All six layouts give one exactly symmetric inverse."""
+
+            for format_args in (
+                {"columns": 3}, {"columns": 4}, {"columns": 10},
+                {"npy_version": 1}, {"npy_version": 2}, {"npy_version": 3},
+            ):
+                with self.subTest(format=format_args):
+                    cov_file, mask_file, data_file = self.write(**format_args)
+                    ci.init_data_cluster(
+                        COV=str(cov_file), MASK=str(mask_file),
+                        DATA=str(data_file))
+                    np.testing.assert_array_equal(
+                        np.asarray(ci.get_cov_masked_cluster()), self.covariance)
+                    inverse = np.asarray(ci.get_inv_cov_masked_cluster())
+                    np.testing.assert_array_equal(inverse, inverse.T)
+                    np.testing.assert_allclose(
+                        inverse, np.linalg.inv(self.covariance), rtol=1e-12,
+                        atol=1e-12)
+
+        def test_malformed_inputs_are_refused(self):
+            """Invalid measurements must be refused even in masked rows."""
+            cases = (
+                ("fractional mask", "mask", -1, 0.5),
+                ("rounded mask", "mask", -1, 1.9),
+                ("NaN mask", "mask", -1, np.nan),
+                ("infinite mask", "mask", -1, np.inf),
+                ("masked NaN data", "data_masked", -1, np.nan),
+                ("infinite data", "data", 0, np.inf),
+                ("masked NaN covariance", "cov_masked", -1, np.nan),
+                ("NaN covariance", "cov", 0, np.nan),
+            )
+            for label, target, index, value in cases:
+                with self.subTest(case=label):
+                    mask, data, covariance = (
+                        self.mask.copy(), self.data.copy(), self.covariance.copy())
+                    if target == "mask":
+                        mask[index] = value
+                    elif target in ("data", "data_masked"):
+                        data[index] = value
+                    else:
+                        covariance[index, index] = value
+                    if target.endswith("_masked"):
+                        mask[index] = 0
+                    paths = self.write(mask=mask, data=data, covariance=covariance)
+                    assert_aborts(lambda paths=paths: ci.init_data_cluster(
+                        COV=str(paths[0]), MASK=str(paths[1]),
+                        DATA=str(paths[2])))
+
+            cov_file, mask_file, data_file = self.write()
+            for label, row in (("fractional covariance index", "0.5 0 1\n"),
+                               ("NaN covariance index", "nan 0 1\n"),
+                               ("infinite covariance index", "inf 0 1\n")):
+                with self.subTest(case=label):
+                    with cov_file.open("a") as stream:
+                        stream.write(row)
+                    assert_aborts(lambda: ci.init_data_cluster(
+                        COV=str(cov_file), MASK=str(mask_file),
+                        DATA=str(data_file)))
+                    cov_file, mask_file, data_file = self.write()
+
+            # Refuse truncated length fields and impossible allocations
+            # before trying to read the covariance entries.
+            for label, header_bytes in (
+                ("truncated NumPy lead", b"\x93NUMPY\x02"),
+                ("truncated v1 length", b"\x93NUMPY\x01\x00\x01"),
+                ("truncated NumPy header length", b"\x93NUMPY\x02\x00\x01\x00"),
+                ("oversized NumPy header",
+                 b"\x93NUMPY\x02\x00" + (2**30).to_bytes(4, "little")),
+            ):
+                with self.subTest(case=label):
+                    bad = self.folder / "bad.npy"
+                    bad.write_bytes(header_bytes)
+                    assert_aborts(lambda: ci.init_data_cluster(
+                        COV=str(bad), MASK=str(mask_file),
+                        DATA=str(data_file)))
+
+            ci.init_data_cluster(COV=str(cov_file), MASK=str(mask_file),
+                                 DATA=str(data_file))
+            # A finite prediction can also overflow when squared.
+            for value in (np.nan, np.inf, 1.e200):
+                with self.subTest(theory=value):
+                    theory = np.zeros(self.n)
+                    theory[0] = value
+                    assert_aborts(lambda: ci.compute_chi2_cluster(theory.tolist()))
+
+        def test_cluster_kernels(self):
+            """Exercise independent probes before testing invalid inputs."""
+            _cluster_kernel_checks(ci=ci, directory=self.folder)
+
+            for value in (0.0, -1.0, np.nan, np.inf):
+                with self.subTest(k=value):
+                    assert_aborts(lambda value=value: ci.pcm_1h_richness(
+                        k=value, a=0.5, nl=0))
+                    assert_aborts(lambda value=value: ci.pcm_1h_richness(
+                        k=np.array([value]), a=np.array([0.5])))
+            assert_aborts(lambda: ci.pcm_1h_richness(
+                k=1.0, a=np.nan, nl=0))
+            for method in (ci.ncl_richness, ci.bcl_richness):
+                with self.subTest(method=method.__name__):
+                    assert_aborts(lambda method=method: method(a=np.nan, nl=0))
+            assert_aborts(lambda: ci.phi_cluster(z=np.nan, ni=0))
+            assert_aborts(lambda: ci.nz_cluster(z=np.nan, ni=0, nl=0))
+            for value in (0.0, 1.0, np.nan, np.inf):
+                with self.subTest(a=value):
+                    assert_aborts(lambda value=value: ci.W_cluster(
+                        a=value, ni=0, nl=0))
+                    assert_aborts(lambda value=value: ci.W_mag_cluster(
+                        a=value, ni=0, nl=0))
+            for value in (-0.5, 0.0, np.nan, np.inf):
+                with self.subTest(ell=value):
+                    for method, indices in (
+                        (ci.C_cc_tomo_limber, {"nl1": 0, "nl2": 0, "ni": 0}),
+                        (ci.C_cg_tomo_limber, {"nl": 0, "ni": 0, "ng": 0}),
+                        (ci.C_cs_tomo_limber, {"nl": 0, "ni": 0, "ns": 0}),
+                    ):
+                        assert_aborts(lambda method=method, indices=indices:
+                                      method(l=value, **indices))
+                        assert_aborts(lambda method=method: method(
+                            l=np.array([value])))
+
+
+    return TestClusterInput
+
+
+def _cluster_kernel_checks(ci, directory):
+    """Exercise the cluster-only paths and the Python array boundary.
+
+    The small, synthetic survey supplies only background and power tables.
+    Reinstalling them after initial_setup leaves zero galaxy lens bins.
+    """
+    import json
+
+    from .covariance_suites import survey_and_cli
+
+    survey_and_cli.create_inputs(directory=directory, area_deg2=4000.)
+    metadata = json.loads((directory / "configuration.json").read_text())
+    with np.load(directory / "camb.npz") as archive:
+        inputs = dict(archive)
+    for name in ("omegam", "omegab", "H0"):
+        inputs[name] = metadata["cosmology"][name]
+    inputs["omegan2"] = float(inputs["omegan2"])
+
+    # Read the same two-column selection table as a typical user.
+    z = np.linspace(0., 1., 101)
+    phi = np.maximum(0., 1. - ((z - 0.4) / 0.2)**2)**2
+    path = directory / "kernel.txt"
+    np.savetxt(path, np.column_stack((z, phi)))
+    table = np.loadtxt(path)
+    saved = table.copy()
+    view = table[:, 1]
+    strides = table.strides
+    mor = [4.26, 0.943, 0.15, 0.207]
+
+    def install(probe):
+        """Set one cluster bin with no alignment or magnification."""
+        ci.init_probes_cluster(possible_probes=probe)
+        ci.init_cluster_model(
+            mor_model=0,
+            kernel_mode=1,
+            selection_model=2,
+            ytransform=0,
+            include_ia=0,
+            magnification=0.,
+        )
+        ci.init_cluster_richness_bins(lambda_min=[20.], lambda_max=[30.])
+        ci.set_cluster_zdist(nofz=table, zbin_min=[0.2], zbin_max=[0.6])
+        np.testing.assert_array_equal(table, saved)
+        np.testing.assert_array_equal(view, saved[:, 1])
+        assert table.strides == strides
+        ci.init_cluster_pairs(cg_lens_bin=[0 if probe == "6x2pt_N" else -1])
+        ci.set_nuisance_cluster_mor(MOR=mor)
+
+    # No angular binning or selection-bias parameters for a count.
+    ci.initial_setup()
+    ci.init_cosmo_runmode(is_linear=False)
+    ci.init_survey_parameters(surveyname="test", area=4000., sigma_e=0.)
+    install("N")
+    ci.set_cosmology(**inputs)
+    size = sum(ci.compute_data_vector_cluster_sizes())
+    index = np.arange(size)
+    mask = directory / "mask"
+    data = directory / "data"
+    cov = directory / "cov"
+    np.savetxt(mask, np.column_stack((index, np.ones(size))))
+    np.savetxt(data, np.column_stack((index, np.zeros(size))))
+    np.savetxt(cov, np.column_stack((index, index, np.ones(size))))
+    ci.init_data_cluster(COV=str(cov), MASK=str(mask), DATA=str(data))
+    vector = np.asarray(ci.compute_data_vector_cluster_masked())
+    assert 1 == np.count_nonzero(vector)
+    assert np.isfinite(vector[0]) and vector[0] > 0.
+    np.testing.assert_equal(vector[0], ci.N_cluster_tomo()[0, 0])
+
+    # Neither the measurement nor a changed radial endpoint may survive
+    # a full setup. No explicit cluster reset should be needed.
+    ci.init_nonlimber_zmax(zmax=5.)
+    assert 5. == ci.get_nonlimber_zmax()
+    ci.initial_setup()
+    assert 4. == ci.get_nonlimber_zmax()
+    assert 0 == len(ci.get_mask_cluster())
+
+    # Clustering with no lens sample still needs the cluster density
+    # and its redshift-space distortion, but has no galaxy radial rows.
+    ci.init_binning(ntheta_bins=5, theta_min_arcmin=2.5, theta_max_arcmin=250.)
+    ci.init_cosmo_runmode(is_linear=False)
+    ci.init_lmax_nonlimber(lmax=150)
+    ci.init_survey_parameters(surveyname="test", area=4000., sigma_e=0.)
+    install("cc")
+    ci.set_cosmology(**inputs)
+    cc = ci.w_cc_tomo(limber=0)
+    assert np.isfinite(cc).all() and np.any(cc)
+
+    # Grow both FFTLog axes and return to the first grid in the same
+    # process. A stale radial table would change the repeated prediction.
+    for cap, boost in ((200, 2.), (150, 1.)):
+        ci.init_lmax_nonlimber(lmax=cap)
+        ci.init_nonlimber_accuracy_boost(nonlimber_boost=boost)
+        repeated = ci.w_cc_tomo(limber=0)
+        assert np.isfinite(repeated).all()
+    np.testing.assert_array_equal(repeated, cc)
+
+    # The same radial inputs also support cluster lensing and the
+    # cross-correlation with a galaxy sample.
+    survey_and_cli.initialize(ci=ci, directory=directory, lens_stretch=(1., 1.))
+    install("6x2pt_N")
+    _check_cluster_arrays(ci=ci, directory=directory, table=table, mor=mor)
+
+
+def _check_cluster_arrays(ci, directory, table, mor):
+    """Check inputs and angular spectra after installing both catalogs."""
+    z = table[:, 0].copy()
+    # A sliced selection table must work without making the caller's
+    # array writable. The same rule applies to the area and nuisances.
+    def readonly(values):
+        """Return a strided view whose underlying values are unchanged."""
+        view = np.repeat(values, 2, axis=0)[::2]
+        view.flags.writeable = False
+        return view
+
+    ci.init_cluster_richness_bins(lambda_min=readonly([20.]), lambda_max=readonly([30.]))
+    ci.set_cluster_zdist(
+        nofz=readonly(table), zbin_min=readonly([0.2]), zbin_max=readonly([0.6]),
+    )
+    area = np.array([[0., 4000.], [0.5, 3950.], [1., 3000.]])
+    before = area.copy()
+    layout = area.strides
+    ci.set_cluster_area(area=area)
+    np.testing.assert_array_equal(area, before)
+    assert area.strides == layout
+    ci.set_cluster_area(area=readonly(area))
+    ci.set_nuisance_cluster_mor(MOR=readonly(mor))
+    ci.set_nuisance_cluster_selection(SEL=readonly([1., 0., 1., 0.]))
+    ell = np.array([100., 200.])
+    a = 1. / (1. + z[30:50:10])
+    columns = (
+        (ci.prob_richness_bin_given_m, [np.log([2.e14, 5.e14]), z[30:50:10]]),
+        (ci.ncl_richness, [a]),
+        (ci.bcl_richness, [a]),
+        (ci.pcm_1h_richness, [np.array([300., 1000.]), a]),
+        (ci.phi_cluster, [z[30:50:10]]),
+        (ci.nz_cluster, [z[30:50:10]]),
+        (ci.g_cluster, [a]),
+        (ci.W_cluster, [a]),
+        (ci.W_mag_cluster, [a]),
+        (ci.C_cs_tomo_limber, [ell]),
+        (ci.C_cc_tomo_limber, [ell]),
+        (ci.C_cg_tomo_limber, [ell]),
+    )
+    for function, args in columns:
+        reference = function(*args)
+        views = [readonly(values) for values in args]
+        np.testing.assert_array_equal(function(*views), reference)
+
+    _check_disabled_alignment(ci=ci, directory=directory)
+    for function in (ci.C_cs_tomo_limber, ci.C_cc_tomo_limber, ci.C_cg_tomo_limber):
+        assert function(100, 0, 0, 0) == function(100., 0, 0, 0)
+
+
+def _check_disabled_alignment(ci, directory):
+    """An inactive intrinsic alignment model must never be evaluated."""
+    import ctypes
+    import shlex
+
+    # The Python setter accepts only supported IA models. Use the native
+    # structure definition to insert a sentinel and restore it after the call.
+    source = directory / "ia_mode.c"
+    library = directory / "ia_mode.so"
+    source.write_text(
+        '#include "cosmolike/structs.h"\n'
+        'int change_ia(nuisanceparams *state, int mode) {\n'
+        '  int previous = state->IA;\n'
+        '  state->IA = mode;\n'
+        '  return previous;\n'
+        '}\n'
+    )
+    compiler = shlex.split(os.environ.get("C_COMPILER", "cc"))
+    mode = "-dynamiclib" if sys.platform == "darwin" else "-shared"
+    code = Path(__file__).resolve().parents[2]
+    run_worker(
+        args=compiler + [
+            mode, "-fPIC",
+            "-I", str(code / "cosmolike_core"),
+            "-I", str(code.parents[1] / ".local/include"),
+            "-I", str(Path(os.environ["CONDA_PREFIX"]) / "include"),
+            str(source), "-o", str(library),
+        ],
+        check=True,
+    )
+    probe = ctypes.CDLL(str(library))
+    probe.change_ia.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    probe.change_ia.restype = ctypes.c_int
+    state = ctypes.c_byte.in_dll(ctypes.CDLL(ci.__file__), "nuisance")
+    address = ctypes.addressof(state)
+    baseline = ci.C_cs_tomo_limber(np.array([100.]))
+    previous = probe.change_ia(address, -7)
+    try:
+        actual = ci.C_cs_tomo_limber(np.array([100.]))
+    finally:
+        probe.change_ia(address, previous)
+    np.testing.assert_array_equal(actual, baseline)
 
 
 # Check each real-space projection's quadrature control and native setter.
