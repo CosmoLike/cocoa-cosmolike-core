@@ -1,6 +1,5 @@
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
-#include "gaussian_interface_cov.hpp"
 #include <armadillo>
 #include <cmath>
 #include <cstdlib>

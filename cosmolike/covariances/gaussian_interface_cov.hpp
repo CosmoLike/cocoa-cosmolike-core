@@ -6,12 +6,9 @@
 #include <vector>
 
 namespace cosmolike_interface {
-// Register the Gaussian components and matrices. The production
-// functions receive the covariance submodule; the Armadillo notebook
-// function receives the project module itself.
+// Register the Gaussian production functions on the covariance submodule.
 void bind_production_gaussian_cov(pybind11::module_& module);
 void bind_production_gaussian_matrices_cov(pybind11::module_& module);
-void bind_covariance_gaussian_notebook(pybind11::module_& module);
 
 // NumPy arrays that the production bindings borrow without conversion:
 // C-contiguous (row-major) float64 and int32.

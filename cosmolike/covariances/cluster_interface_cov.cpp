@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 #include <vector>
 #include "cluster_interface_cov.hpp"
+#include "cluster_wrapper_cov.hpp"
 #include "cluster_cov.h"
 #include "cosmolike/halo.h"
 #include "cosmolike/halo_cluster.h"

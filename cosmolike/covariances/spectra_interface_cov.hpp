@@ -37,7 +37,5 @@ void bind_covariance(pybind11::module_& module);
 // Create parent.covariance; register the components, the matrix
 // assemblers and covariance_limber_spectra (alias covariance_spectra).
 void bind_covariance_production(pybind11::module_& parent);
-
-void bind_covariance_spectra_notebook(pybind11::module_& module);
 }
 #endif

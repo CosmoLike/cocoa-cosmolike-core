@@ -5,11 +5,14 @@
 #include <spdlog/spdlog.h>
 #include <vector>
 #include "spectra_interface_cov.hpp"
+#include "spectra_wrapper_cov.hpp"
 #include "cosmolike/IA.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
 #include "gaussian_interface_cov.hpp"
+#include "gaussian_wrapper_cov.hpp"
 #include "nongaussian_interface_cov.hpp"
+#include "nongaussian_wrapper_cov.hpp"
 #include "spectra_cov.h"
 
 // Abort on invalid input like the data-vector layer: print through

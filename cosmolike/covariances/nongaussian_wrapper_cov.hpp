@@ -1,12 +1,20 @@
 #ifndef COSMOLIKE_NONGAUSSIAN_WRAPPER_COV_HPP
 #define COSMOLIKE_NONGAUSSIAN_WRAPPER_COV_HPP
 
-#include <carma.h>
-#include <armadillo>
 #include <pybind11/pybind11.h>
+
+// Registration needs only the type names. The wrapper implementation
+// includes CARMA before Armadillo to define the array conversions.
+namespace arma {
+template<typename eT> class Col;
+template<typename eT> class Mat;
+template<typename eT> class Cube;
+}
 
 namespace cosmolike_interface {
 
+// Register the notebook functions on the project module.
+void bind_covariance_nongaussian_notebook(pybind11::module_& module);
 
 // Long-mode Limber background strength (ssc_mask_variance_cov)
 //   sigma_b^2(chi) = sum_L (2L+1) C_L^W P_lin((L+1/2)/f_K) / (area^2 f_K^2):

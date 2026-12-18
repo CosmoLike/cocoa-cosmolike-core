@@ -40,6 +40,5 @@ namespace cosmolike_interface {
 // Call bind_covariance(module) first; it creates that submodule.
 void bind_covariance_cluster(pybind11::module_& module);
 void bind_production_cluster_cov(pybind11::module_& module);
-void bind_covariance_cluster_notebook(pybind11::module_& module);
 }
 #endif

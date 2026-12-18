@@ -1,12 +1,20 @@
 #ifndef COSMOLIKE_GAUSSIAN_WRAPPER_COV_HPP
 #define COSMOLIKE_GAUSSIAN_WRAPPER_COV_HPP
 
-#include <carma.h>
-#include <armadillo>
 #include <pybind11/pybind11.h>
+
+// Registration needs only the type names. The wrapper implementation
+// includes CARMA before Armadillo to define the array conversions.
+namespace arma {
+template<typename eT> class Col;
+template<typename eT> class Mat;
+template<typename eT> class Cube;
+}
 
 namespace cosmolike_interface {
 
+// Register the notebook functions on the project module.
+void bind_covariance_gaussian_notebook(pybind11::module_& module);
 
 // GSL Gauss-Legendre rule on [-1,1]: arma::Mat [2,nquad], nodes in row 0
 // and positive weights, summing to 2, in row 1.

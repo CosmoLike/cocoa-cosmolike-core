@@ -1,11 +1,21 @@
 #ifndef COSMOLIKE_CLUSTER_WRAPPER_COV_HPP
 #define COSMOLIKE_CLUSTER_WRAPPER_COV_HPP
 
-#include <carma.h>
-#include <armadillo>
 #include <pybind11/pybind11.h>
 
+// Registration needs only the type names. The wrapper implementation
+// includes CARMA before Armadillo to define the array conversions.
+namespace arma {
+template<typename eT> class Col;
+template<typename eT> class Mat;
+template<typename eT> class Cube;
+}
+
 namespace cosmolike_interface {
+
+// Register the notebook functions on the project module.
+void bind_covariance_cluster_notebook(pybind11::module_& module);
+
 // ---------------------------------------------------------------------------
 // Armadillo notebook wrappers of the cluster covariance components.
 //
