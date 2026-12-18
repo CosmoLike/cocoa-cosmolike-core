@@ -37,8 +37,8 @@ namespace cosmolike_interface {
 //        into a padded malloc2d/malloc3d C workspace with contiguous rows
 //     -> shared C routine: every integral, SIMD loop and OpenMP team, the
 //        same routine that the production interface calls
-//     -> copy back into Armadillo; CARMA exports the result to NumPy,
-//        where it owns its memory independently of later calls.
+//     -> copy back into Armadillo; CARMA exports the result to NumPy.
+//        A Python capsule keeps its storage alive across later calls.
 //
 // Checks print through the shared logger and end the process (critical
 // and exit), exactly as the C routines do on the inputs they check
@@ -90,7 +90,7 @@ void notebook_quadrature_cov(const int nquad)
       && nquad != 4096
       && nquad != 8192) {
     critical("{}: unsupported quadrature rule",
-      "quadrature_cov");
+      "notebook_quadrature_cov");
     exit(1);
   }
 }
@@ -772,7 +772,8 @@ void bind_covariance_gaussian_notebook(py::module_& module)
       py::arg("edges_rad"), py::arg("mask_cl"),
       py::arg("area_sr"), py::arg("scalar_kernel"));
 
-  // mask_cl [nmask], distance [nnode], power [nnode,nmask] -> [nnode].
+  // left [nleft,nnode], right [nright,nnode], weight [nnode]
+  // -> [nleft,nright].
   module.def("covariance_project", [](
           const py::object& left,
           const py::object& right,
@@ -787,7 +788,7 @@ void bind_covariance_gaussian_notebook(py::module_& module)
             left_input, right_input,
             weight_input);
       },
-      "Contract rows through common weights; return an owned matrix.",
+      "Contract rows through common weights; return a capsule-backed matrix.",
       py::arg("left"), py::arg("right"),
       py::arg("weight"));
 
@@ -864,7 +865,13 @@ void bind_covariance_gaussian_notebook(py::module_& module)
       "Pure real-space count/shape noise for one angular-bin pair area.",
       py::arg("probe_left"), py::arg("probe_right"),
       py::arg("fields"), py::arg("noise_ab"),
-      py::arg("pair_area_sr2"));  module.def("covariance_gaussian_real",
+      py::arg("pair_area_sr2"));
+
+  // spectra [ell,field,field], noise [field], rows [observable,3],
+  // operators [4,bin,ell] and pair_area_sr2 [bin]. The optional B modes
+  // use the same layout as spectra. Each output axis lists bins within
+  // each observable.
+  module.def("covariance_gaussian_real",
       [](
           const py::object& spectra,
           const py::object& noise,
@@ -909,7 +916,7 @@ kernels and positive ordered-pair areas pair_area_sr2[bin]. area_sr is
 survey area in steradians. All numeric arrays are float64;
 rows is int32. Every internal crossed field pair is required.
 
-Returns an owned symmetric [nobservable*nbin,nobservable*nbin] matrix,
+Returns a capsule-backed symmetric [nobservable*nbin,nobservable*nbin] matrix,
 with bins inside each observable. Pure noise is added analytically;
 the multipole sum contains signal and mixed noise only. No likelihood
 state is changed and no input is modified. This is a Gaussian fsky
@@ -952,7 +959,7 @@ may overlap. area_sr is the common survey area in steradians.
 Use float64 arrays and int32 pairs. Internal crossed spectra
 are required even when excluded from the measured bandpower vector.
 
-Returns an owned symmetric [nobservable*nband,nobservable*nband] matrix,
+Returns a capsule-backed symmetric [nobservable*nband,nobservable*nband] matrix,
 with bands inside each observable. The harmonic Wick sum includes pure
 noise. No state or input is changed. This fsky Gaussian calculation does
 not include SSC, cNG or exact cut-sky mode coupling.

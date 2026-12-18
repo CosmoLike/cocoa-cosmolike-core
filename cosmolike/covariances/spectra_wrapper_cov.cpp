@@ -385,10 +385,9 @@ py::dict covariance_limber_spectra_cpp(
     }
   }
 
-  // All returned arrays now own their values independently of the C state.
-  // These local Armadillo objects are not const, so CARMA moves their
-  // storage into a heap object that the NumPy array owns through a
-  // capsule, without copying the elements.
+  // Results no longer depend on the C state. These non-const Armadillo
+  // objects let CARMA move their storage into a Python capsule without
+  // copying the elements; the NumPy arrays use that capsule as their base.
   py::dict result;
   result["spectra"] = carma::cube_to_arr(spectra);
   result["b_spectra"] = py::none();
@@ -405,7 +404,6 @@ py::dict covariance_limber_spectra_cpp(
 // --- Notebook registration ------------------------------------------------
 // Copy NumPy values into Armadillo before calling the typed wrappers.
 // CARMA keeps each returned allocation alive through a Python capsule.
-// A column has shape [n,1]. reshape(-1) exposes the same data as [n].
 void bind_covariance_spectra_notebook(py::module_& module)
 {
   // Notebook covariance_limber_spectra: the lambda converts the Python
@@ -465,7 +463,7 @@ Arguments:
         nonlimber_lmax, and zero one-loop bias, RSD and lens magnification.
         Galaxy-shear and source-source spectra retain their existing models.
 
-Returns a dict of owned arrays:
+Returns a dict of capsule-backed arrays:
     spectra [nell,nfield,nfield], dimensionless E, core C_ell convention;
     b_spectra: same axes for TATT B; None for NLA or disabled IA;
     geometry [4,nnode]: a, chi, f_K, positive dchi quadrature weights;

@@ -528,7 +528,7 @@ static cov_array covariance_tree_averages_logk(
 // callers can examine their scale dependence before projecting their sum.
 // All supplied moments and powers must refer to the same density field.
 // Arrays (one column per (K,Q,a) point): pk[2,npoint] linear P(K), P(Q);
-// i11[2,npoint] I11(K), I11(Q); moments[5,npoint] in halo_cov order
+// i11[2,npoint] I11(K), I11(Q); moments[5,npoint] in nongaussian_cov.h order
 // I02, I12, I13(K,Q,Q), I13(K,K,Q), I04 (I02 unused); tree[3,npoint]
 // <P>, <B>, <T> from covariance_tree_averages. Output [5,npoint]: 1h,
 // 2h(1+3), 2h(2+2), 3h, 4h, each in (c/H0)^9. Validation: finite values
@@ -538,7 +538,7 @@ static cov_array covariance_tree_averages_logk(
 static cov_array covariance_halo_trispectrum(
     const cov_array& pk,      // [2,npoint], linear power at K,Q
     const cov_array& i11,     // [2,npoint], one-profile moments
-    const cov_array& moments, // [5,npoint], pair moments in halo_cov order
+    const cov_array& moments, // [5,npoint], nongaussian_cov.h order
     const cov_array& tree     // [3,npoint], angular P/B/T averages
   )
 {

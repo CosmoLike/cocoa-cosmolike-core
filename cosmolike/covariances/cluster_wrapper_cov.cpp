@@ -34,7 +34,7 @@ namespace cosmolike_interface {
 // integral, SIMD loop and OpenMP team stays in C, in the same routines
 // that the production interface (cluster_interface_cov.cpp) calls. The
 // results return to Armadillo by physical indices and leave as a Python
-// dict of NumPy arrays that own their memory through CARMA.
+// dict of NumPy arrays whose storage Python capsules keep alive.
 //
 // Checks print through the shared logger and end the process (critical
 // and exit, the data-vector layer's pattern); the C routines trust the
@@ -51,7 +51,7 @@ namespace cosmolike_interface {
 // shell volume. Shape and value checks precede C; a malformed notebook
 // input stops the process (critical + exit) with a message naming it,
 // before any partial C computation.
-// Returned arrays own their data and remain valid after subsequent calls.
+// A Python capsule keeps each result alive across later calls.
 // No likelihood, nuisance parameter or cosmology state is read or changed.
 //
 // With n_i the selected comoving abundance of count bin i and
@@ -151,9 +151,9 @@ py::dict covariance_counts_shell_cpp(
 //
 // All arrays share the same radial nodes. The caller obtains normalized
 // cluster windows, selected biases and one-halo profiles from its model.
-// This wrapper checks shapes before copying the C workspace; returned
-// cross and auto spectra own their data. The galaxy/shear block is supplied
-// separately by the ordinary covariance spectrum builder.
+// This wrapper checks shapes before copying the C workspace. Each
+// returned spectrum has a Python capsule that keeps its buffer alive.
+// The ordinary covariance calculation supplies the galaxy/shear block.
 //
 // With q_c the normalized cluster window (integral q_c dchi = 1), b_c its
 // selected bias and F_ell the core harmonic shear spin factor, the C
@@ -350,7 +350,7 @@ py::dict covariance_cluster_spectra_cpp(
 // nquad and nwindow as the caller's Limber spectra, so the matched term
 // uses their windows and nodes. Input checks stop the process (critical +
 // exit) before any allocation. Returns ell [nell] = 2..nonlimber_lmax and
-// correction [nell,nfield,nfield], both owned NumPy arrays.
+// correction [nell,nfield,nfield], both backed by Python capsules.
 // ---------------------------------------------------------------------------
 py::dict covariance_cluster_nonlimber_cpp(
     const arma::Col<double>& a_edges, // [npanel+1] scale-factor panel edges
@@ -601,7 +601,7 @@ py::dict covariance_cluster_moments_cpp(
 // This is separate from the supplied-weight moment integrator: notebooks
 // can inspect the abundance/profile samples or pass an independent model
 // to that integrator. All state and shape guards precede lazy core reads,
-// allocation and parallel work. The output arrays own their storage.
+// allocation and parallel work. Python capsules retain the output buffers.
 //
 // For every state a, richness bin and mass node the C routine
 // halo_samples_cluster_cov evaluates the selected abundance measure
@@ -739,7 +739,6 @@ py::dict covariance_cluster_halo_samples_cpp(
 // --- Notebook registration ------------------------------------------------
 // Copy NumPy values into Armadillo before calling the typed wrappers.
 // CARMA keeps each returned allocation alive through a Python capsule.
-// A column has shape [n,1]. reshape(-1) exposes the same data as [n].
 void bind_covariance_cluster_notebook(py::module_& module)
 {
   module.def("covariance_cluster_halo_samples",
@@ -768,7 +767,8 @@ Arguments (float64):
     lnm: [mass], ln(M/[Msun/h]) inside the core sigma mass range.
     dlnm: [mass], positive quadrature weights for dlnM.
 Returns:
-    Owned weight[state,richness,mass], selected dn in (c/H0)^-3;
+    Python capsules keep the three output buffers alive.
+    weight[state,richness,mass], selected dn in (c/H0)^-3;
     bias[state,mass], dimensionless linear halo bias;
     profile[state,k,mass], (M/rho_m)*u_NFW in (c/H0)^3.
     Pass these arrays to covariance_cluster_moments for mass integration.
@@ -810,7 +810,7 @@ Returns:
     J01[state,selection,k] and J11[state,selection,k], dimensionless.
     J02[state,selection,kpair], J03_KKQ[state,selection,kpair] and
         J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6.
-        Each named array owns its values. Pair order is the k-grid's
+        Each named array uses capsule-backed storage. Pair order is the k-grid's
         upper triangle: (0,0),(0,1),...,(1,1),... .
     J_beta_mu = integral dn S_i b_beta product(profile), b_0=1, b_1=b.
 Scope:
@@ -874,7 +874,7 @@ Units:
     One length unit L for distance/dchi; windows L^-1; power/profile L^3.
     Bias and the returned angular spectra are dimensionless.
 Returns:
-    Owned arrays cluster_base[nell,ncluster,nbase] and
+    Capsule-backed arrays cluster_base[nell,ncluster,nbase] and
     cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric.
 Model:
     cc and cg use biased nonlinear matter power. Only cluster lensing
@@ -934,7 +934,7 @@ Arguments (float64 arrays):
         selection this is the selected, bias-weighted halo abundance.
     area_sr: angular area, in steradians, inside (0,4*pi].
 Returns:
-    Dict with owned shell_density and shell_response arrays, both
+    Dict with capsule-backed shell_density and shell_response arrays, both
     [ncount,nnode] in L^-1. Neither contains radial quadrature weights.
     Integrating shell_density over dchi gives the expected counts.
     Use shell_response with the same background kernel and two-point

@@ -38,8 +38,8 @@ namespace cosmolike_interface {
 //        into a padded malloc2d/malloc3d C workspace with contiguous rows
 //     -> shared C routine: every integral, SIMD loop and OpenMP team, the
 //        same routine that the production interface calls
-//     -> copy back into Armadillo; CARMA exports the result to NumPy,
-//        where it owns its memory independently of later calls.
+//     -> copy back into Armadillo; CARMA exports the result to NumPy.
+//        A Python capsule keeps its storage alive across later calls.
 //
 // Checks print through the shared logger and end the process (critical
 // and exit), exactly as the C routines do on the inputs they check
@@ -870,6 +870,7 @@ arma::Mat<double> covariance_project_connected_cpp(
 // A column has shape [n,1]. reshape(-1) exposes the same data as [n].
 void bind_covariance_nongaussian_notebook(py::module_& module)
 {
+  // mask_cl [nmask], distance [nnode], power [nnode,nmask] -> [nnode].
   module.def("covariance_ssc_mask_variance", [](
           const py::object& mask_cl,
           const double area_sr,
@@ -1062,8 +1063,6 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
       py::arg("inputs"), py::arg("growth_coefficient"),
       py::arg("dilation_coefficient"), py::arg("fractional") = true);
 
-  // left [nleft,nnode], right [nright,nnode], weight [nnode]
-  // -> [nleft,nright].
   module.def("covariance_project_connected", [](
           const py::object& probes,
           const py::object& pair_window,
@@ -1093,17 +1092,12 @@ are float64 and share their radial nodes. Signed inputs are
 retained. The common matter model and its approximations belong to the
 caller; this operation does not compute halo physics or add SSC/noise.
 
-Returns an owned symmetric [nobservable*nbin,nobservable*nbin] matrix,
+Returns a capsule-backed symmetric [nobservable*nbin,nobservable*nbin] matrix,
 with bin inside observable. Every entry retains increasing radial-node
 sum order. No input or cosmology/likelihood state is changed.
 )doc",
       py::arg("probes"), py::arg("pair_window"),
       py::arg("projected"), py::arg("measure"));
-
-  // spectra [nell,nfield,nfield], noise [nfield], rows [nobs,3] int32,
-  // operators [4,nbin,nell], pair_area_sr2 [nbin], optional b_spectra
-  // like spectra -> [nobs*nbin,nobs*nbin]. noise holds white-noise powers
-  // in steradians: 1/n and sigma_e^2/n, with n per steradian.
 }
 
 } // namespace cosmolike_interface

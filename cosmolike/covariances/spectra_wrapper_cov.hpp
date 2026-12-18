@@ -13,8 +13,8 @@ namespace cosmolike_interface {
 // The notebook bindings in each *_wrapper_cov.cpp file copy NumPy
 // inputs with notebook_input_cov into owning Armadillo containers. These
 // wrappers check shapes and domains, copy into C workspaces, and call the
-// shared covariance routines. CARMA exports the results to owned NumPy
-// arrays. Production interfaces call the same C routines on borrowed,
+// shared covariance routines. CARMA exports the results to NumPy arrays
+// backed by Python capsules. Production interfaces use borrowed,
 // contiguous NumPy inputs.
 //
 // Axes are listed [first,second,...] in Armadillo index order, which is
