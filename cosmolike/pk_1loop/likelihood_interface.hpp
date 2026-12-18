@@ -42,9 +42,9 @@ class IPk
     arma::vec inv_sigma_;  // [ndata] inverse measurement standard deviations
     arma::mat chol_corr_;  // [ndata, ndata] lower factor of the correlation
     // At fixed cosmology the 19 columns carry all nuisance dependence.
-    arma::mat windowed_basis_;
-    arma::vec windowed_bao_;
-    unsigned int nbao_ = 0;
+    arma::mat windowed_basis_; // [ndata,19] projected power templates
+    arma::vec windowed_bao_;   // [ndata] projected BAO contribution
+    unsigned int nbao_ = 0;    // number of BAO ratios in the input
 };
 
 } // namespace cosmolike_interface

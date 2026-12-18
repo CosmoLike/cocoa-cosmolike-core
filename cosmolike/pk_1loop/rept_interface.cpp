@@ -21,6 +21,15 @@ constexpr int max_grid = 16777216;
 constexpr int base_order = 8;
 constexpr int max_order = 8192;
 
+// Wavenumbers in h/Mpc. The BAO filter and sigma8 share endpoints.
+// Loop convolutions need a wider high-k tail than the observed modes.
+constexpr double filter_kmin = 1.e-7;
+constexpr double filter_kmax = 100.;
+constexpr double loop_kmin = 1.e-4;
+constexpr double loop_kmax = 1.e3;
+constexpr double input_kmin = 5.e-4;
+constexpr double growth_pivot = 1.;
+
 // Only the full-shape component owns these controls. Global sampling and
 // integration controls remain in the existing Ntable and are read when a
 // size is resolved. Setter order therefore cannot compound the boosts.
@@ -222,9 +231,14 @@ static arma::vec log_power(const arma::vec& k,
     arma::vec padded_lnp(n + 4);
     padded_lnk.subvec(2, n + 1) = lnk;
     padded_lnp.subvec(2, n + 1) = lnp;
-    padded_lnk[0] = std::min(std::log(1e-7), lnk[0] + std::log1p(-1e-9));
+    // Place the inner padding node 90% of the way to the outer
+    // one in log k. The fractional gap keeps both nodes distinct
+    // even when a provider already spans the entire filter range.
+    constexpr double gap = 1.e-9;
+    padded_lnk[0] = std::min(std::log(filter_kmin), lnk[0] + std::log1p(-gap));
     padded_lnk[1] = 0.1 * lnk[0] + 0.9 * padded_lnk[0];
-    padded_lnk[n + 3] = std::max(std::log(100.), lnk[n - 1] + std::log1p(1e-9));
+    padded_lnk[n + 3] =
+        std::max(std::log(filter_kmax), lnk[n - 1] + std::log1p(gap));
     padded_lnk[n + 2] = 0.1 * lnk[n - 1] + 0.9 * padded_lnk[n + 3];
     const double left = (lnp[1] - lnp[0]) / (lnk[1] - lnk[0]);
     const double right = (lnp[n - 1] - lnp[n - 2]) / (lnk[n - 1] - lnk[n - 2]);
@@ -311,12 +325,12 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   // Use the fixed DESI fiducial k limits for the filter and top-hat.
   // The intermediate power grid covers the release band and a margin for
   // remapping the observed modes under an AP distortion.
-  const arma::vec kfilter = log_grid(1e-7, 100., filter_count);
-  const arma::vec knorm = log_grid(1e-7, 100., norm_count);
+  const arma::vec kfilter = log_grid(filter_kmin, filter_kmax, filter_count);
+  const arma::vec knorm = log_grid(filter_kmin, filter_kmax, norm_count);
   const double low = k_observed_h[0];
   const double high = k_observed_h[k_observed_h.n_elem - 1];
-  const arma::vec kloop = log_grid(1e-4, 1e3, loop_count);
-  const arma::vec kunit = {1.};
+  const arma::vec kloop = log_grid(loop_kmin, loop_kmax, loop_count);
+  const arma::vec kunit = {growth_pivot};
   const double units = std::pow(cosmology.coverH0, 3);
   ReptAnchor data;
 
@@ -343,12 +357,15 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   for (int j = 1; j <= static_cast<int>(right); j++) {
     data.k[data.first_observed + nobs - 1 + j] = high * std::exp(j * step);
   }
+  // A Bessel order can shift the FFTLog output by up to two cells.
+  // Keep those last two nodes available for the interpolation back to k.
   if (data.k[0] < kloop[0] || data.k[true_count - 1] > kloop[loop_count - 3]) {
     throw std::invalid_argument("REPT AP grid exceeds the FFTLog domain");
   }
   const arma::vec kin =
-      log_grid(std::min({5e-4, low / 2, data.k[0]}),
-               std::max({1., 2 * high, data.k[true_count - 1]}), input_count);
+      log_grid(std::min({input_kmin, low / 2, data.k[0]}),
+               std::max({growth_pivot, 2 * high, data.k[true_count - 1]}),
+               input_count);
 
   data.pcb.set_size(true_count, nz);
   data.smooth.set_size(true_count, nz);

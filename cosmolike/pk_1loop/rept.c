@@ -14,6 +14,10 @@
 #include "log.c/src/log.h"
 #include "rept.h"
 
+// ===========================================================================
+// [SECTION] ALIGNED SCRATCH ROWS
+// ===========================================================================
+
 // One 64-byte-aligned row, in elements. Check its byte size before
 // multiplying by the span of a row. malloc1d_generic checks all rows.
 static inline size_t pk_scratch_stride(size_t count, size_t element_size)
@@ -41,6 +45,12 @@ static inline void pk_scratch_rows(double** rows, int nrows, int cols)
     rows[i] = rows[0] + (size_t)i * stride;
   }
 }
+
+
+
+// ===========================================================================
+// [SECTION] BAO SMOOTHING AND POWER CONTINUATION
+// ===========================================================================
 
 // DESI peak-average filtering and spherical top-hat normalization follow
 // cosmoprimo (LICENSE.cosmoprimo). The EPT endpoint continuation follows
@@ -79,6 +89,8 @@ void peakaverage_rept(int n,
   const int high_start = 795;
   const int fiducial_nodes = 1024;
   const int high_nodes = fiducial_nodes - high_start;
+  const double log10k_min = -7.;
+  const double decades = 9.;
 
   // The release's EH continuum uses cold matter plus baryons in omega_m.
   // The fitting formula for the drag scale here controls T_EH(k); the
@@ -88,6 +100,9 @@ void peakaverage_rept(int n,
   const double baryon_fraction = omega_b_h2 / omega_cb_h2;
   const double theta2 = (temperature_K / 2.7) * (temperature_K / 2.7);
   const double theta4 = theta2 * theta2;
+  // The Eisenstein-Hu fit uses equality and drag redshifts to set the
+  // baryon loading R(z) = 31500 omega_b h^2/[theta^4 (1+z)].
+  // Here R = 3 rho_b/(4 rho_gamma) measures baryon inertia.
   const double one_plus_z_eq = 2.5e4 * omega_cb_h2 / theta4;
   const double k_eq = 0.0746 * omega_cb_h2 / theta2;
   const double eh_b1 =
@@ -100,9 +115,13 @@ void peakaverage_rept(int n,
   const double R_eq = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
   const double sound = 2.0 / (3 * k_eq) * sqrt(6 / R_eq)
       * log((sqrt(1 + R_drag) + sqrt(R_drag + R_eq)) / (1 + sqrt(R_eq)));
+  // The baryon fraction changes the broadband transfer via alpha.
+  // The fitted sound horizon sets the scale of this transition.
   const double alpha =
       1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction +
       0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
+  // Convert the supplied sound horizon to Mpc/h before comparing
+  // it with the fixed fiducial peak grid in the same units.
   const double dilation = rdrag_mpc * h / fiducial_drag;
   double* data[5];
   pk_scratch_rows(data, 5, n);
@@ -111,6 +130,8 @@ void peakaverage_rept(int n,
   double* continuum = data[2];
   double* upper = data[3];
   double* lower = data[4];
+  // Each input k is in h/Mpc. Divide P by a smooth EH98 shape
+  // so interpolation follows BAO peaks rather than broadband tilt.
   for (int i = 0; i < n; i++) {
     const double k_mpc = k[i] * h;
     const double shape =
@@ -126,11 +147,14 @@ void peakaverage_rept(int n,
     lnratio[i] = log(power[i] / continuum[i]);
   }
 
-  // Join the displaced extrema to the unchanged ends of the filter.
-  // The two outer ramps return the dilation to unity at the endpoints.
+  // Each side samples one fixed set of BAO extrema, with eight
+  // maxima or nine minima. The non-BAO tails use nodes [0,455)
+  // and [795,1024); their ramps return dilation to one at each end.
+  // Thus a shifted extremum cannot move the filter endpoints.
   for (int side = 0; side < 2; side++) {
     const int* peaks = side ? minima : maxima;
-    const int npeak = side ? 9 : 8;
+    const int npeak = side ? sizeof(minima) / sizeof(minima[0])
+                           : sizeof(maxima) / sizeof(maxima[0]);
     const int nodes = low_nodes + npeak + high_nodes;
     double* lnk_knots = malloc1d(nodes);
     double* lnratio_knots = malloc1d(nodes);
@@ -148,8 +172,11 @@ void peakaverage_rept(int n,
         index = high_start + j;
         scale = dilation + (1 - dilation) * j / (high_nodes - 1);
       }
+      // The fiducial log grid spans 10^-7 to 10^2 h/Mpc.
+      // Subtract ln(scale) so k_new * r_d = k_fid * r_d,fid.
       lnk_knots[i] =
-          log(10.) * (-7. + 9. * index / (fiducial_nodes - 1.)) - log(scale);
+          log(10.) * (log10k_min + decades * index / (fiducial_nodes - 1.))
+          - log(scale);
       if (i && !(lnk_knots[i] > lnk_knots[i - 1])) {
         log_fatal("peakaverage_rept: acoustic dilation %g reverses knots",
                   dilation);
@@ -162,6 +189,8 @@ void peakaverage_rept(int n,
     free(lnratio_knots);
     free(lnk_knots);
   }
+  // Average the two fitted envelopes in linear power, then
+  // restore the broadband EH98 shape that was divided out.
   for (int i = 0; i < n; i++) {
     smooth[i] = 0.5 * (exp(upper[i]) + exp(lower[i])) * continuum[i];
     if (!(smooth[i] > 0) || !isfinite(smooth[i])) {
@@ -215,6 +244,12 @@ void continue_rept_power(int n,
   free(lnk);
 }
 
+
+
+// ===========================================================================
+// [SECTION] SPHERICAL TOP-HAT NORMALIZATION
+// ===========================================================================
+
 static struct {
   int count; // samples before padding
   int padded; // real FFT length
@@ -247,7 +282,16 @@ void reset_rept_sigma8(void)
 
 static double complex tophat_mellin(double omega)
 {
-  // Mellin transform of [3 j1(x)/x]^2 at z=3/2+i*w.
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // W(x) = 3 j1(x)/x is the Fourier top-hat window. Writing
+  // sigma^2(R) in d ln k lets us expand the power in Fourier modes
+  // of ln k. With x=kR the window contributes one integral per mode,
+  // M(z) = integral dx x^(z-1) W(x)^2. At z=3/2+i*omega,
+  // M = (9 sqrt(pi)/4)(z-2)/(z-6)
+  //     * Gamma((z-4)/2)/Gamma((5-z)/2).
+  // Here j1(x) = sqrt(pi/(2x)) J_(3/2)(x). Integrating its square
+  // and using Gamma(a+1) = a Gamma(a) gives the ratio above.
+  // The gamma arguments are -1.25+i omega/2 and 1.75-i omega/2.
   const double complex z = 1.5 + I * omega;
   gsl_sf_result ln_abs_num;
   gsl_sf_result arg_num;
@@ -291,6 +335,8 @@ double sigma8_rept(int n, const double* power)
       padded *= 2;
     }
     const double delta = log(k_ratio) / (n - 1);
+    // At the Nyquist frequency pi/delta, the kernel phase fixes
+    // the reciprocal-grid shift so the periodic FFT rings less.
     const double lnxy = delta / M_PI * carg(tophat_mellin(M_PI / delta));
     norm.count = n;
     norm.padded = padded;
@@ -316,6 +362,8 @@ double sigma8_rept(int n, const double* power)
       const double omega = (2. * M_PI / padded / delta) * j;
       norm.kernel[j] = tophat_mellin(omega) * cexp(-I * omega * lnxy);
     }
+    // Tilt by k^(3/2) before the FFT and remove r^(3/2)
+    // afterward; 1/(2 pi^2) is the variance Fourier measure.
     for (int i = 0; i < n; i++) {
       const double k = exp(log(k_min) + delta * i);
       const double r = exp(lnxy - delta - log(k_max) + delta * i);
@@ -333,6 +381,8 @@ double sigma8_rept(int n, const double* power)
     norm.real[left + i] = norm.pre[i] * power[i];
   }
   fftw_execute(norm.forward);
+  // Conjugation reflects the inverse buffer. Its physical
+  // samples begin after the original right padding, padded-n-left.
   for (int j = 0; j <= padded / 2; j++) {
     norm.freq[j] = conj(norm.freq[j] * norm.kernel[j]);
   }
@@ -351,6 +401,12 @@ double sigma8_rept(int n, const double* power)
   return sqrt(value);
 }
 
+
+
+// ===========================================================================
+// [SECTION] ONE-LOOP DENSITY AND VELOCITY MOMENTS
+// ===========================================================================
+
 // REPT one-loop density and velocity moments, following the Eulerian
 // implementation of Chen, Vlah and White. See LICENSE.velocileptors.
 
@@ -365,49 +421,53 @@ enum {
   FOURTH = 28
 };
 
+// xi_l^m(q) = integral dk k^(2+m) P(k) j_l(kq)/(2 pi^2).
+// Each name records spherical-Bessel order l and power m.
 enum rept_correlation {
-  XI00,
-  XI20,
-  XI40,
-  XI0M2,
-  XI2M2,
-  XI1M1,
-  XI3M1,
-  XI11,
-  XI31,
+  XI00,   // l=0, m=0: ordinary density correlation
+  XI20,   // l=2, m=0: density quadrupole
+  XI40,   // l=4, m=0: density hexadecapole
+  XI0M2,  // l=0, m=-2: displacement trace input
+  XI2M2,  // l=2, m=-2: displacement anisotropy input
+  XI1M1,  // l=1, m=-1: density-displacement input
+  XI3M1,  // l=3, m=-1: higher angular contraction
+  XI11,   // l=1, m=1: derivative-weighted contraction
+  XI31,   // l=3, m=1: derivative-weighted contraction
   REPT_NXI
 };
+// Each term is formed at separation q, then transformed to k.
+// Subscripts on P2-P4 and U2/SHEAR mark angular components.
 enum rept_term {
-  B2B2,
-  B2BS,
-  BSBS,
-  Q1,
-  Q2,
-  Q5,
-  R10,
-  R12,
-  R14,
-  R21,
-  R23,
-  P1_B1B2,
-  P1_B1BS,
-  P2_0,
-  P2_2,
-  P3_1,
-  P3_3,
-  P4_0,
-  P4_2,
-  P4_4,
-  Q8,
-  QS2,
-  U2_0,
-  U2_2,
-  SHEAR_0,
-  SHEAR_2,
-  GAMMA_TRACE_U1,
-  KAPPA_A0,
-  KAPPA_B0,
-  KAPPA_B2,
+  B2B2,          // quadratic density x quadratic density
+  B2BS,          // quadratic density x tidal bias
+  BSBS,          // tidal bias x tidal bias
+  Q1,            // product of even density correlations
+  Q2,            // even and mixed correlation products
+  Q5,            // even and mixed correlation products
+  R10,           // xi_0^0 divided by 4 pi q
+  R12,           // xi_2^0 divided by 4 pi q
+  R14,           // xi_4^0 divided by 4 pi q
+  R21,           // xi_1^-1 divided by 4 pi q
+  R23,           // xi_3^-1 divided by 4 pi q
+  P1_B1B2,       // first-order displacement x density bias
+  P1_B1BS,       // first-order displacement x tidal bias
+  P2_0,          // two displacement factors, l=0
+  P2_2,          // two displacement factors, l=2
+  P3_1,          // three displacement factors, l=1
+  P3_3,          // three displacement factors, l=3
+  P4_0,          // four displacement factors, l=0
+  P4_2,          // four displacement factors, l=2
+  P4_4,          // four displacement factors, l=4
+  Q8,            // xi_0^0 and xi_2^0 squares
+  QS2,           // weighted even-correlation squares
+  U2_0,          // displacement-bias square, l=0
+  U2_2,          // displacement-bias square, l=2
+  SHEAR_0,       // tidal-velocity square, l=0
+  SHEAR_2,       // tidal-velocity square, l=2
+  GAMMA_TRACE_U1, // third-moment trace with bias
+  KAPPA_A0,      // rank-four X/Y contraction A
+  KAPPA_B0,      // rank-four X/Y contraction B, l=0
+  KAPPA_B2,      // rank-four X/Y contraction B, l=2
   REPT_NTERM
 };
 
@@ -462,9 +522,13 @@ void reset_pt_rept(void)
   rept = (rept_workspace){0};
 }
 
-// The Fourier modes in ln k require the spherical-Bessel Mellin transform
-// U_l(z) = sqrt(pi) 2^(z-2) Gamma[(l+z)/2] / Gamma[(3+l-z)/2],
-// with z = tilt + i omega. The gamma phases determine the low-ringing grid.
+// PHYSICAL DERIVATION & LOGIC FLOW
+// A radial Fourier transform integrates j_l(kq) against a power
+// of k. In ln k, a mode k^z transforms by the Mellin factor
+// U_l(z) = sqrt(pi) 2^(z-2) Gamma[(l+z)/2]
+//          / Gamma[(3+l-z)/2], z = tilt + i omega.
+// Its phase at the highest frequency sets the low-ringing
+// reciprocal grid; the weights in rept_prepare remove the tilt.
 static double complex rept_mellin(int ell, double tilt, double omega)
 {
   gsl_sf_result ln_abs_num;
@@ -582,8 +646,14 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   rept.q[0] = 1.0 / kmax;
   rept.q[n - 1] = 1.0 / kmin;
 
-  // Choose the reciprocal grid separately for each Bessel order.
-  // Store its offset and interpolation fraction relative to the common grid.
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // Each Bessel order has a different kernel phase, hence a
+  // different low-ringing reciprocal grid. The chosen tilt
+  // max(3/2-l, 0) lies in the Mellin convergence strip
+  // -l < tilt < 2 for l=0..4. Map each result to the common grid.
+  // For a log-cell fraction f, the two distances from the left knot
+  // scale as exp(f*delta)-1 and exp(delta)-1. Their ratio gives the
+  // linear weight in physical q or k.
   for (int ell = 0; ell < 5; ell++) {
     const double tilt = fmax(1.5 - ell, 0.0);
     const double lnxy =
@@ -601,8 +671,10 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
     kernel[half] = creal(kernel[half]);
   }
 
-  // The forward and inverse transforms use different Fourier conventions.
-  // For orders two and higher the same zero tilt applies.
+  // After angular integration, d^3k/(2 pi)^3 reduces to
+  // dk k^2/(2 pi^2). The inverse carries 4 pi q^2 dq.
+  // Input/output powers of k or q implement the selected tilt.
+  // Orders two and higher share zero tilt.
   for (int from_k = 0; from_k < 2; from_k++) {
     const double* axis = from_k ? rept.k : rept.q;
     const double* dual = from_k ? rept.q : rept.k;
@@ -699,6 +771,12 @@ static void rept_integrands(int shape)
     rows[term] =
         rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
   }
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // One separation q supplies all xi_l^m correlations. Products
+  // of their density, displacement and tidal pieces represent
+  // Fourier-space loop convolutions after the inverse Hankel step.
+  // X delta_ij + Y qhat_i qhat_j is the displacement tensor;
+  // U is its cross-correlation with density.
   for (int i = 0; i < n; i++) {
     const double xi00 = xi[XI00 * row_stride + i];
     const double xi20 = xi[XI20 * row_stride + i];
@@ -752,6 +830,8 @@ static void rept_integrands(int shape)
     rows[KAPPA_A0][i] = 15 * X * X + 10 * X * Y + 3 * Y * Y;
     rows[KAPPA_B0][i] = 5 * X * X + X * Y + (7 * X * Y + 3 * Y * Y) / 3;
     rows[KAPPA_B2][i] = (-2.0 / 3.0) * (7 * X * Y + 3 * Y * Y);
+    // The tidal tensor couples to the displacement through three
+    // contractions of xi_1^-1 and xi_3^-1.
     const double tidal_j2 = 2 * xi1m1 / 15 - xi3m1 / 5;
     const double tidal_j3 = -(xi1m1 + xi3m1) / 5;
     const double tidal_j4 = xi3m1;
@@ -766,9 +846,26 @@ static void rept_integrands(int shape)
 
 static void rept_transform_term(int shape, int term)
 {
-  static const int ell[REPT_NTERM] = {0, 0, 0, 0, 0, 0, 0, 2, 4, 1,
-                                      3, 1, 1, 0, 2, 1, 3, 0, 2, 4,
-                                      0, 0, 0, 2, 0, 2, 1, 0, 0, 2};
+  // Each pair gives the Bessel order and whether to subtract the
+  // large-separation endpoint. Key both choices by the physical term.
+  static const struct {
+    int ell; // spherical Bessel order
+    int subtract; // remove the last sample before transforming
+  } rule[REPT_NTERM] = {
+    [B2B2] = {0, 1}, [B2BS] = {0, 1}, [BSBS] = {0, 1},
+    [Q1] = {0, 0}, [Q2] = {0, 0}, [Q5] = {0, 0},
+    [R10] = {0, 0}, [R12] = {2, 0}, [R14] = {4, 0},
+    [R21] = {1, 0}, [R23] = {3, 0},
+    [P1_B1B2] = {1, 1}, [P1_B1BS] = {1, 1},
+    [P2_0] = {0, 1}, [P2_2] = {2, 1},
+    [P3_1] = {1, 1}, [P3_3] = {3, 1},
+    [P4_0] = {0, 1}, [P4_2] = {2, 1}, [P4_4] = {4, 1},
+    [Q8] = {0, 0}, [QS2] = {0, 0},
+    [U2_0] = {0, 1}, [U2_2] = {2, 1},
+    [SHEAR_0] = {0, 1}, [SHEAR_2] = {2, 1},
+    [GAMMA_TRACE_U1] = {1, 1},
+    [KAPPA_A0] = {0, 1}, [KAPPA_B0] = {0, 1}, [KAPPA_B2] = {2, 1}
+  };
 
   const int n = rept.n;
   const size_t row_stride = rept.row_stride;
@@ -776,13 +873,13 @@ static void rept_transform_term(int shape, int term)
       rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
   // The disconnected correlators approach a constant at large q. Subtract
   // the sampled endpoint before the inverse transform, as in the EPT tables.
-  if (term <= BSBS || (term >= P1_B1B2 && term <= P4_4) || term >= U2_0) {
+  if (rule[term].subtract) {
     const double endpoint = data[n - 1];
     for (int i = 0; i < n; i++) {
       data[i] -= endpoint;
     }
   }
-  rept_hankel(ell[term], 0, data, data);
+  rept_hankel(rule[term].ell, 0, data, data);
 }
 
 static void rept_assemble_moments(int shape)
@@ -794,6 +891,13 @@ static void rept_assemble_moments(int shape)
     rows[term] =
         rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
   }
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // At each k, combine transformed Q and R convolutions into
+  // 31 coefficients: seven density, seven velocity, ten second,
+  // four third and three fourth velocity moments. The bias
+  // rotation uses b1^L = b1 - 1, b2^L = b2 - 8 b1^L/21,
+  // and bs^L = bs + 2 b1^L/7. This produces the 8/21 and
+  // 2/7 mixing coefficients in the Eulerian output rows.
   for (int i = 0; i < n; i++) {
     const double k = rept.k[i];
     const double k2 = k * k;
@@ -855,8 +959,10 @@ static void rept_assemble_moments(int shape)
     out[(VELOCITY + 6) * row_stride] =
         v1 - v0 - v2 - 8.0 / 21 * (v3 - v4) + 2.0 / 7 * (vs - vbs);
 
-    // Project the trace and line-of-sight contractions of the velocity
-    // dispersion tensor onto its monopole and quadrupole in the k direction.
+    // A rank-two tensor splits into trace/3 and an anisotropic
+    // piece. Its monopole is trace/3; the coefficient of
+    // L_2(mu) is longitudinal - trace/3. Project each of the
+    // five bias combinations before rotating to Eulerian bias.
     const double common = -2 * p - 2 * (36.0 / 98 * q1 + 30.0 / 21 * r1);
     const double kap_b = rows[KAPPA_B0][i] + rows[KAPPA_B2][i];
     const double kap_c = 24 * p4;
@@ -887,8 +993,10 @@ static void rept_assemble_moments(int shape)
       dispersion[4 * row_stride] = raw[4];
     }
 
-    // Rank-three moments have two angular components and rank four has
-    // three. These coefficients reconstruct their line-of-sight powers.
+    // Rank three supplies mu and mu^3 components; rank four
+    // supplies mu^0, mu^2 and mu^4 inside the fourth-moment
+    // prefactor. The trace and longitudinal contractions below
+    // solve for those angular coefficients.
     const double gamma1 = 36.0 / 7 * (q2 + 2 * r2) / k3 + k * kap_c;
     const double gamma2 =
         -12.0 / 7 * (2 * r1 - 6 * r2 + q1 - 3 * q2) / k3 + k * kap_b;
@@ -1049,8 +1157,10 @@ void pt_rept_moments(int n,
 #pragma omp parallel for schedule(static) reduction(min:first_bad)
   for (int shape = 0; shape < 2; shape++) {
     rept_assemble_moments(shape);
-    // Match EPT's exterior subtraction at exactly the requested k. The
-    // four tree-bearing rows use the caller's input interpolation there.
+    // The pieces of matter, v0 and the two dispersions that are linear
+    // in P contribute P, -2 P/k, -2 P/(3 k^2) and -4 P/(3 k^2).
+    // Remove these tree terms using the caller's P at the requested k.
+    // The redshift-space projection adds them back once.
     const double* plin = shape == 0 ? plin_full_out : plin_smooth_out;
     double* output = shape == 0 ? out_full : out_smooth;
     int j = 0;
@@ -1117,10 +1227,25 @@ static const int moment_indices[12][4] = {
   {7, 0, 0, 0}   // b1 b3
 };
 
+
+
+// ===========================================================================
+// [SECTION] NOT-A-KNOT CUBIC INTERPOLATION
+// ===========================================================================
+
 // The release splines in linear wavenumber using not-a-knot end conditions.
 // Eliminate the endpoint curvatures and factor the shared tridiagonal system
 // once on the irregular k axis. Each angle, physical column and final survey
 // interpolation then uses that same geometry.
+// PHYSICAL DERIVATION & LOGIC FLOW
+// Let M_i be the cubic second derivative at node i. Interior
+// nodes obey h_L M_(i-1)+2(h_L+h_R)M_i+h_R M_(i+1)
+// = 6[(y_(i+1)-y_i)/h_R-(y_i-y_(i-1))/h_L].
+// Not-a-knot makes the third derivative continuous at the
+// first and last interior knots. Eliminate M_0 and M_(n-1)
+// to leave a tridiagonal system for the interior curvatures.
+// factor[0] stores elimination multipliers, factor[1] inverse
+// pivots, and factor[2] the retained superdiagonal.
 static void factor_spline_pk(
   const int count,
   const double* k,
@@ -1160,6 +1285,8 @@ static void spline_curvature_pk(
   double* curve
 )
 {
+  // The right side is six times the change in adjacent slopes.
+  // Forward and backward substitution recover interior M_i.
   double previous_slope = (value[1]-value[0])/(k[1]-k[0]);
   curve[0] = 0.0;
   for (int index=1; index<count-1; index++) {
@@ -1167,11 +1294,15 @@ static void spline_curvature_pk(
     curve[index] = 6.0*(slope-previous_slope) - factor[0][index]*curve[index-1];
     previous_slope = slope;
   }
+  // Zero the sentinel for the absent last superdiagonal. After
+  // back substitution, recover M_(n-1) from not-a-knot.
   curve[count-1] = 0.0;
   for (int index=count-2; index>=1; index--) {
     curve[index] = (curve[index]-factor[2][index]*curve[index+1])
                  * factor[1][index];
   }
+  // At each end, equal third derivatives in adjacent cells
+  // extrapolate the endpoint curvature from interior values.
   curve[0] = curve[1] + (k[1]-k[0])/(k[2]-k[1])*(curve[1]-curve[2]);
   curve[count-1] = curve[count-2]
     + (k[count-1]-k[count-2])/(k[count-2]-k[count-3])
@@ -1190,6 +1321,7 @@ static void spline_map_pk(
   double** weights
 )
 {
+  // Four weights per target multiply the two values and curvatures.
   int lower = 0;
   for (int out=0; out<nout; out++) {
     const double target = kout[out]*scale;
@@ -1216,6 +1348,8 @@ static inline double sample_spline_pk(
 )
 {
   const int lower = cell[out];
+  // S(x) combines endpoint values with h^2 M/6 corrections;
+  // linear interpolation is recovered when both M values vanish.
   return weights[0][out]*value[lower] + weights[1][out]*value[lower+1]
        + weights[2][out]*curve[lower] + weights[3][out]*curve[lower+1];
 }
@@ -1237,6 +1371,8 @@ void interpolate_rept_spline(int n, const double* x, const double* y,
   double* weights[4];
   pk_scratch_rows(weights, 4, nout);
   int* cell = malloc1d_int(nout);
+  // Factor the source geometry once, solve its curvatures for y,
+  // then evaluate all sorted targets on that same cubic.
   factor_spline_pk(n, x, factor);
   spline_curvature_pk(n, x, y, factor, curve);
   spline_map_pk(n, x, nout, xout, 1., cell, weights);
@@ -1248,6 +1384,12 @@ void interpolate_rept_spline(int n, const double* x, const double* y,
   free(curve);
   free(factor[0]);
 }
+
+
+
+// ===========================================================================
+// [SECTION] REDSHIFT-SPACE MULTIPOLE PROJECTION
+// ===========================================================================
 
 void multipoles_rept_grid(
   const int nk,
@@ -1269,8 +1411,11 @@ void multipoles_rept_grid(
   const int nproject
 )
 {
+  // Limit the full Gauss-Legendre table to 8192 nodes. Only half
+  // need storage because the projected multipoles are even.
+  const int max_hemisphere_nodes = 4096;
   if (nproject < 4 || nproject > nk || first < 0 || first > nk - nproject
-      || nk < 4 || nout < 1 || nmu < 1 || nmu > 4096
+      || nk < 4 || nout < 1 || nmu < 1 || nmu > max_hemisphere_nodes
       || k == NULL || kout == NULL
       || loop_full == NULL || loop_smooth == NULL || pcb == NULL || pnw == NULL
       || growth_rate == NULL || poles == NULL
@@ -1312,6 +1457,9 @@ void multipoles_rept_grid(
     }
   }
 
+  // A k slice contains the 31 loop moments and linear spectra.
+  // The projection evaluates their angular sum in true Fourier
+  // coordinates, then integrates it in observed coordinates.
   const double* kproject = k + first;
   double* factor[3];
   pk_scratch_rows(factor, 3, nk);
@@ -1319,6 +1467,8 @@ void multipoles_rept_grid(
   double* directions[2];
   pk_scratch_rows(directions, 2, nmu);
   gsl_integration_glfixed_table* rule = malloc_gslint_glfixed(2*nmu);
+  // Even multipoles need only one hemisphere of a
+  // symmetric 2*nmu-point Gauss-Legendre rule on [-1,1].
   for (int angle=0; angle<nmu; angle++) {
     gsl_integration_glfixed_point(-1.0, 1.0, angle, &directions[0][angle],
                                   &directions[1][angle], rule);
@@ -1360,8 +1510,9 @@ void multipoles_rept_grid(
   // Each worker reuses its intrinsic rows and stores a distinct angle.
   #pragma omp parallel for schedule(static)
   for (int angle=0; angle<nmu; angle++) {
-    // The quadrature integrates observed angles. AP gives the true angle
-    // and scales the true k queried by the redshift-space spectrum.
+    // Alcock-Paczynski dilation divides k_parallel by qparallel and
+    // k_perp by qperp. Their norm gives k_true = k_obs*stretch/qperp.
+    // Dividing the true parallel component by that norm gives mu.
     const double muobs = directions[0][angle];
     const double muobs2 = muobs*muobs;
     const double stretch = sqrt(1.0+muobs2*(1.0/(ratio*ratio)-1.0));

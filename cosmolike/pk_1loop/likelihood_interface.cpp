@@ -44,7 +44,10 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   IPk next;
   next.inv_sigma_ = 1.0 / arma::sqrt(covariance.diag());
   const arma::mat corr = covariance % (next.inv_sigma_ * next.inv_sigma_.t());
-  if (!corr.is_finite() || arma::abs(corr - corr.t()).max() > 1.0e-12) {
+  constexpr double symmetry_tolerance = 1.0e-12;
+  constexpr double factor_tolerance = 1.0e-8;
+  if (!corr.is_finite()
+      || arma::abs(corr - corr.t()).max() > symmetry_tolerance) {
     throw std::invalid_argument(
       "IPk: covariance must give a finite, symmetric correlation matrix");
   }
@@ -54,7 +57,7 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   // Check the factor used in the likelihood before accepting a new block.
   const double residual =
     arma::abs(corr - next.chol_corr_ * next.chol_corr_.t()).max();
-  if (!(residual < 1.0e-8)) {
+  if (!(residual < factor_tolerance)) {
     throw std::runtime_error(
       "IPk: correlation matrix Cholesky residual exceeds tolerance");
   }
@@ -169,7 +172,10 @@ double IPk::get_chi2(const arma::vec& model) const
     throw std::invalid_argument(
       "IPk: expected one finite model value per measurement");
   }
-  // If C = D L L^T D, the whitened residual is L^-1 D^-1 (model - data).
+  // Write C = D L L^T D. Dividing by the standard deviations D puts
+  // all residuals in the same units. Solve L w = D^-1 (model - data)
+  // to remove their correlations. Then w dot w is chi-squared without
+  // forming the inverse of C.
   // This conditional likelihood uses the sampled nuisance amplitudes in
   // the input model. The joint solve includes the FS-BAO cross covariance.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
