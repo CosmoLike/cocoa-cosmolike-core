@@ -90,6 +90,24 @@ static int omp_get_thread_num(void) { return 0; }
 // [SECTION] MODEL STORAGE AND SPLINE TABLES
 // ===========================================================================
 
+// Internal helpers for the explicit upstream-comparison reader. Callers
+// validate increasing finite coordinates, finite samples and count>=2.
+// Production uses basics.c uniform coefficients and arithmetic indexing.
+// No helper retains state; independent models and readers may run in parallel.
+
+static void reference_spline_coeffs_3pcf(
+  const double* x, // increasing coordinates [count]
+  const double* y, // finite samples [count]
+  int count, // at least two nodes
+  double* curvature // zero-initialized output [count], S'' convention
+);
+
+static int reference_interval_3pcf(
+  const double* grid, // increasing coordinates [count]
+  int count, // at least two nodes
+  double coordinate // finite query; returned cell clamps to an edge
+);
+
 // Two doubles side by side in one 128-bit register. The SIMD code
 // below applies one operation to two independent values at a time;
 // each value occupies a vector position called a lane.
@@ -381,6 +399,24 @@ static physics_spline make_natural_spline(
 }
 
 // ---------------------------------------------------------------------------
+// The interpolating cubic is the line between two samples plus a
+// correction from the endpoint curvatures. The correction vanishes at
+// both knots. Use the same formula for one read and for a whole table.
+static inline double cubic_value(
+  const double* y, // values at the knots
+  const double* second, // second derivatives at the knots
+  const int index, // left knot of this interval
+  const double width, // distance between the two knots
+  const double right // fractional distance from the left knot
+)
+{
+  const double left = 1.0 - right;
+  return left*y[index] + right*y[index + 1]
+    + width*width/6.0*((left*left*left - left)*second[index]
+    + (right*right*right - right)*second[index + 1]);
+}
+
+// ---------------------------------------------------------------------------
 // read_spline: evaluate one spline. A uniform table (positive
 // inverse_spacing) interpolates linearly inside the cell its index
 // arithmetic selects and follows the edge segments outside the grid.
@@ -423,13 +459,10 @@ static double read_spline(
   }
   const double width = spline->x[index + 1] - spline->x[index];
   const double right = (coordinate - spline->x[index])/width;
-  const double left = 1.0 - right;
   if (NULL == spline->second) {
     return LERP(spline->y, index, right);
   }
-  return left*spline->y[index] + right*spline->y[index + 1]
-    + width*width/6.0*((left*left*left - left)*spline->second[index]
-    + (right*right*right - right)*spline->second[index + 1]);
+  return cubic_value(spline->y, spline->second, index, width, right);
 }
 
 
@@ -533,6 +566,8 @@ static void refine_axis_physics(
   }
 }
 
+// Replace the coarse cubic by linear reads on a refined grid. The
+// original power-law slopes still govern extrapolation at either end.
 static void uniformize_spline(
   physics_spline* spline, // owned coarse cubic, replaced after preparation
   const int boost // refinement of each interval in each uniform segment
@@ -603,7 +638,28 @@ static void prepare_uniform_readers(physics_model_3pcf* model)
       model->nonlinear[0].x[nk - 1]);
   }
 
-  double* column = calloc1d(old_count);
+  // The same redshifts bracket every k column. Keep the actual cell
+  // widths, including roundoff at a join, just as read_spline does.
+  const physics_axis* axis = &model->power_axis;
+  typedef struct {
+    int index; // lower knot in the original redshift table
+    double width; // redshift span of this cell
+    double right; // distance from the lower knot in units of width
+  } redshift_cell;
+  redshift_cell* cells = malloc1d_generic(new_count, sizeof(redshift_cell));
+  for (int row=0; row<new_count; row++) {
+    const int index = piecewise_index(new_z[row], axis->count, axis->start,
+      axis->length, axis->lower, axis->inverse, old_count);
+    const double width = model->power_z[index + 1] - model->power_z[index];
+    cells[row].index = index;
+    cells[row].width = width;
+    cells[row].right = (new_z[row] - model->power_z[index])/width;
+  }
+  double* factor = malloc1d(old_count);
+  spline_factors_3pcf(old_count, factor);
+  double* column = malloc1d(old_count);
+  double* second = malloc1d(old_count);
+
   // Two extra columns carry the endpoint power-law slopes, so each
   // refined redshift row extrapolates in k with slopes interpolated
   // along redshift exactly like its interior values.
@@ -615,11 +671,26 @@ static void prepare_uniform_readers(physics_model_3pcf* model)
         column[redshift] = wave == nk ? model->nonlinear[redshift].slope_low
           : model->nonlinear[redshift].slope_high;
       }
+      if (!isfinite(column[redshift])) {
+        log_fatal("physics_3pcf: nonfinite uniform spline sample");
+        exit(1);
+      }
     }
-    physics_spline along_z = make_natural_spline(
-      model->power_z, column, old_count);
+
+    // Fit each segment independently. Both solves at a shared endpoint
+    // set its curvature to zero. Convert S''/2 to S'' only once per knot.
+    for (int segment=0; segment<axis->count; segment++) {
+      const int start = axis->start[segment];
+      spline_line_3pcf(column + start, axis->length[segment],
+        1.0/axis->inverse[segment], factor, second + start);
+    }
+    for (int row=0; row<old_count; row++) {
+      second[row] *= 2.0;
+    }
     for (int redshift=0; redshift<new_count; redshift++) {
-      const double value = read_spline(&along_z, new_z[redshift], 0);
+      const redshift_cell cell = cells[redshift];
+      const double value = cubic_value(column, second, cell.index,
+        cell.width, cell.right);
       if (wave < nk) {
         dense[redshift].y[wave] = value;
       } else if (wave == nk) {
@@ -628,8 +699,10 @@ static void prepare_uniform_readers(physics_model_3pcf* model)
         dense[redshift].slope_high = value;
       }
     }
-    destroy_spline(&along_z);
   }
+  free(second);
+  free(factor);
+  free(cells);
 
   for (int redshift=0; redshift<old_count; redshift++) {
     destroy_spline(model->nonlinear + redshift);
@@ -4018,7 +4091,7 @@ void physics_aperture_full_3pcf(
 // one back substitution (the Thomas algorithm) solve it here, during
 // preparation; evaluation then only reads and needs no mutable GSL
 // accelerator object.
-void reference_spline_coeffs_3pcf(
+static void reference_spline_coeffs_3pcf(
   const double* x, // validated increasing source coordinates [count]
   const double* y, // validated finite source samples [count]
   const int count, // at least two nodes
@@ -4108,7 +4181,7 @@ void reference_spline_coeffs_3pcf(
 // grid[i] <= coordinate < grid[i+1], clamped to the valid range.
 // Only source-comparison readers call this function. Production preparation
 // and evaluation find cells by arithmetic on declared uniform segments.
-int reference_interval_3pcf(
+static int reference_interval_3pcf(
   const double* grid, // increasing node coordinates [count]
   const int count, // number of nodes
   const double coordinate // query position

@@ -769,6 +769,8 @@ static int grid_interval(
 //
 // Parameters:
 //   values - [count0,count1,count2] table in C order
+//   ratios - optional signed NLA/GGG table at exactly the same nodes
+//   ratio_out - receives the interpolated ratio when ratios is supplied
 //   axis0, axis1, axis2 - the three node axes, each strictly increasing
 //   count0, count1, count2 - node counts per axis
 //   coordinate0..coordinate2 - the query position on each axis
@@ -779,6 +781,8 @@ static int grid_interval(
 // ---------------------------------------------------------------------------
 static double trilinear_grid(
   const double* values, // [count0,count1,count2] table in C order
+  const double* ratios, // signed ratios with the same layout, or NULL
+  double* ratio_out, // output for the optional second table
   const double* axis0, // [count0], strictly increasing nodes
   const int count0, // first-axis node count
   const double* axis1, // [count1], strictly increasing nodes
@@ -809,19 +813,29 @@ static double trilinear_grid(
   const double fraction2 = (coordinate2 - axis2[index2])
     /(axis2[index2 + 1] - axis2[index2]);
 
+  // GGG and NLA/GGG use the same triangle. Use each corner weight
+  // twice, keeping the original summation order in both tables.
   double sum = 0.0;
+  double signed_sum = 0.0;
   for (int shift0=0; shift0<2; shift0++) {
     for (int shift1=0; shift1<2; shift1++) {
       for (int shift2=0; shift2<2; shift2++) {
         const size_t index = ((size_t)(index0 + shift0)*count1
           + index1 + shift1)*count2 + index2 + shift2;
-        sum += (shift0 ? fraction0 : 1.0 - fraction0)
+        const double weight = (shift0 ? fraction0 : 1.0 - fraction0)
           *(shift1 ? fraction1 : 1.0 - fraction1)
-          *(shift2 ? fraction2 : 1.0 - fraction2)*values[index];
+          *(shift2 ? fraction2 : 1.0 - fraction2);
+        sum += weight*values[index];
+        if (ratios) {
+          signed_sum += weight*ratios[index];
+        }
       }
     }
   }
 
+  if (ratios) {
+    *ratio_out = signed_sum;
+  }
   return sum;
 }
 
@@ -902,18 +916,17 @@ double physics_grid_projected_3pcf(
       fmin(fmax(ell1, ell2), ell3));
     const double ratio = minimum/middle;
     const double difference = fmax(0.0, fmin(1.0, (maximum - middle)/minimum));
-    baseline = exp(trilinear_grid(grid->log_baseline,
+    // Interpolate the positive spectrum in log units. A signed NLA
+    // baseline carries the sign in NLA/GGG, outside the logarithm.
+    double signed_ratio = 1.0;
+    const double* ratios = settings->signed_baseline
+      ? grid->baseline_ratio : NULL;
+    baseline = exp(trilinear_grid(grid->log_baseline, ratios, &signed_ratio,
       grid->log_r, grid->nr, grid->log_u, grid->nu,
       grid->v, grid->nv, log(middle), log(ratio), difference,
       settings->reference_mode));
     if (settings->signed_baseline) {
-      // GGG stays positive, so only this dimensionless ratio determines
-      // the sign; the code never takes log of an absolute NLA value and
-      // never replaces a negative one.
-      baseline *= trilinear_grid(grid->baseline_ratio,
-        grid->log_r, grid->nr, grid->log_u, grid->nu,
-        grid->v, grid->nv, log(middle), log(ratio), difference,
-        settings->reference_mode);
+      baseline *= signed_ratio;
     }
   }
 
@@ -927,7 +940,7 @@ double physics_grid_projected_3pcf(
     const double shape2 = settings->reference_mode ? ratio2
       : shape_to_coordinate(ratio2, grid->shape_min, settings->shape_stretch);
 
-    residual = trilinear_grid(grid->residual,
+    residual = trilinear_grid(grid->residual, NULL, NULL,
       grid->log_p, grid->np, grid->shape_coordinate, grid->npu,
       grid->shape_coordinate, grid->npu, log(perimeter), shape1, shape2,
       settings->reference_mode);
@@ -2740,6 +2753,16 @@ static double* dense_table(
     const double h = (axes[axis][old_count - 1] - axes[axis][0])
       /(old_count - 1);
 
+    // Every line uses the same knots and offsets. Prepare both before
+    // workers start so no spline solve allocates memory in the team.
+    double* factor = malloc1d(old_count);
+    spline_factors_3pcf(old_count, factor);
+    double* offsets = malloc1d(boost);
+    for (int step=1; step<boost; step++) {
+      offsets[step] = step*h/boost;
+    }
+    int nonfinite = 0;
+
     // Each worker writes four separate spline lines. Padding keeps
     // neighboring workers from writing the same cache line.
     const size_t slot = ((size_t)old_count + 7)/8*8;
@@ -2748,7 +2771,7 @@ static double* dense_table(
       exit(1);
     }
     double* scratch = malloc1d((int)(slot*4*(size_t)workers));
-    #pragma omp parallel
+    #pragma omp parallel reduction(|:nonfinite)
     {
       int worker = 0;
 #ifdef _OPENMP
@@ -2778,7 +2801,7 @@ static double* dense_table(
           // q the cubic is S(x_q + del) = y_q + b_q del + c_q del^2
           // + d_q del^3: b_q makes it reach y_{q+1} at the right node, and
           // d_q makes the curvature change linearly from 2 c_q to 2 c_{q+1}.
-          spline_coeffs_uniform(line, old_count, h, c);
+          spline_line_3pcf(line, old_count, h, factor, c);
           for (int q=0; q<old_count - 1; q++) {
             b[q] = (line[q + 1] - line[q])/h - h*(c[q + 1] + 2.0*c[q])/3.0;
             d[q] = (c[q + 1] - c[q])/(3.0*h);
@@ -2797,12 +2820,11 @@ static double* dense_table(
               // offset inside that interval is (node % boost) h/boost:
               // arithmetic only, no search.
               const int q = node/boost;
-              const double del = (node%boost)*h/boost;
+              const double del = offsets[node%boost];
               value = line[q] + del*(b[q] + del*(c[q] + del*d[q])); // Horner
             }
-            if (!(isfinite(value))) {
-              log_fatal("3pcf logarithmic table: nonfinite prepared value");
-              exit(1);
+            if (!isfinite(value)) {
+              nonfinite = 1;
             }
             output[(block*new_count + node)*stride + inner] = value;
           }
@@ -2811,7 +2833,12 @@ static double* dense_table(
 
     }
     free(scratch);
-
+    free(offsets);
+    free(factor);
+    if (nonfinite) {
+      log_fatal("3pcf logarithmic table: nonfinite prepared value");
+      exit(1);
+    }
     free(table);
     table = dense;
   }

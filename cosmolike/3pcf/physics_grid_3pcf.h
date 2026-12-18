@@ -7,6 +7,44 @@
 extern "C" {
 #endif
 
+// Natural cubics for many rows of the same 3PCF table. The elimination
+// weights depend only on the row length. A shorter uniform segment uses
+// the same prefix, starting again at zero to impose its own boundary.
+static inline void spline_factors_3pcf(
+  const int count, // number of knots, at least two
+  double* factor // caller's buffer [count], last entry unused
+)
+{
+  factor[0] = 0.0;
+  for (int node=1; node<count - 1; node++) {
+    factor[node] = 1.0/(4.0 - factor[node - 1]);
+  }
+}
+
+// Apply the [1,4,1] solve of basics.c's spline_coeffs_uniform with the
+// prepared weights. Only the output changes, so independent lines can
+// share the factors inside an OpenMP loop without allocating scratch.
+static inline void spline_line_3pcf(
+  const double* values, // one contiguous line [count]
+  const int count, // number of knots on this uniform segment
+  const double spacing, // distance between consecutive knots
+  const double* factor, // elimination weights from spline_factors_3pcf
+  double* curve // half the second derivative at each knot [count]
+)
+{
+  const double scale = 3.0/(spacing*spacing);
+  curve[0] = 0.0;
+  for (int node=1; node<count - 1; node++) {
+    const double rhs = scale*(values[node - 1] - 2.0*values[node]
+      + values[node + 1]);
+    curve[node] = (rhs - curve[node - 1])*factor[node];
+  }
+  curve[count - 1] = 0.0;
+  for (int node=count - 2; node>0; node--) {
+    curve[node] -= factor[node]*curve[node + 1];
+  }
+}
+
 typedef struct feedback_3pcf feedback_3pcf;
 
 // Build the immutable response object from one loaded input pair. A
