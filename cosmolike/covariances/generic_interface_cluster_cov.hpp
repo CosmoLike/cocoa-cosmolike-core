@@ -3,6 +3,35 @@
 
 #include <pybind11/pybind11.h>
 
+// The Python docstring of covariance_cluster_nonlimber, shared by the
+// notebook and the production bindings.
+#define CLUSTER_NONLIMBER_DOC R"doc(Non-Limber correction of every joint cluster-forecast spectrum.
+
+Arguments:
+    a_edges: float64 [npanel+1], the scale-factor panels of the Limber
+        spectra it corrects, increasing inside (0,1); a_edges[0] is also
+        the far end of the FFTLog distance grid.
+    nquad, nwindow: Gauss-Legendre nodes per panel and uniform-a
+        efficiency samples, as for those Limber spectra.
+    include_rsd: add the linear redshift-space (Kaiser) term to every
+        lens and cluster field.
+    nonlimber_lmax: last corrected multipole (>= 2).
+    nonlimber_nchi, nonlimber_chi_min: FFTLog samples (2^n+1 >= 65,
+        default 4097) and near distance in c/H0 (default 1e-6), the
+        defaults of covariance_limber_spectra.
+Returns:
+    ell [nell] = 2..nonlimber_lmax and correction [nell,nfield,nfield],
+    exact minus matched-Limber separable linear spectra of every pair of
+    lenses, clusters (redshift bin major, richness minor) and sources,
+    zero for source-source pairs; add it to the nonlinear Limber spectra
+    of the same fields (Fang et al. arXiv:1911.11947). Dimensionless,
+    exactly symmetric, in the core harmonic convention.
+Requires:
+    initialized lens, source and cluster samples, cluster magnification
+    0, a flat cosmology with massless neutrinos. Invalid input stops the
+    process. No global state changes.
+)doc"
+
 namespace cosmolike_interface {
 // Register the cluster covariance bindings: production functions in the
 // existing submodule module.covariance, notebook functions on module.

@@ -1,5 +1,7 @@
+#include <climits>
 #include <cmath>
 #include <vector>
+#include <memory>
 #include <cstdlib>
 #include <spdlog/spdlog.h>
 
@@ -10,7 +12,9 @@ using std::exit;
 
 #include <pybind11/numpy.h>
 #include "production_interface_cov.hpp"
-#include "cluster_wrapper_cov.hpp"
+#include "generic_interface_cluster_cov.hpp"
+#include "spectra_cov.h"
+#include "nonlimber_cluster_cov.h"
 #include "cosmolike/halo_cluster.h"
 #include "cosmolike/redshift_spline_cluster.h"
 #include "counts_cluster_cov.h"
@@ -857,9 +861,8 @@ Model:
       py::arg("power").noconvert(), py::arg("profile").noconvert(),
       py::arg("richness").noconvert(), py::arg("nlens"));
 
-  // The non-Limber correction has no large input: its only array, a_edges,
-  // is a short vector copied into the Armadillo argument of the notebook
-  // wrapper, which builds the radial snapshot and calls the C routine.
+  // The non-Limber correction uses the caller's scale-factor edges without
+  // a notebook or Armadillo conversion. NumPy owns both output arrays.
   module.def("covariance_cluster_nonlimber", [](
           const cluster_cov_array& a_edges,
           const int nquad,
@@ -868,15 +871,78 @@ Model:
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min) {
-        if (a_edges.ndim() != 1) {
-          critical("{}: a_edges must be a vector",
+        if (a_edges.ndim() != 1
+            || a_edges.size() < 2
+            || a_edges.size() > INT_MAX
+            || nwindow < 2) {
+          critical("{}: need at least two a_edges and nwindow >= 2",
             "covariance_cluster_nonlimber");
           exit(1);
         }
-        const arma::Col<double> edges(a_edges.data(),
-            static_cast<arma::uword>(a_edges.size()));
-        return covariance_cluster_nonlimber_cpp(edges, nquad, nwindow,
-            include_rsd, nonlimber_lmax, nonlimber_nchi, nonlimber_chi_min);
+        if (nonlimber_lmax < 2
+            || nonlimber_nchi < 65
+            || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
+            || !std::isfinite(nonlimber_chi_min)
+            || nonlimber_chi_min <= 0.0) {
+          critical("{}: non-Limber requires lmax >= 2, nchi=2^n+1 >= 65, "
+            "chi_min > 0", "covariance_cluster_nonlimber");
+          exit(1);
+        }
+        if (cosmology.chi == nullptr
+            || cosmology.G == nullptr
+            || cosmology.lnPL == nullptr
+            || redshift.clustering_nbin < 1
+            || redshift.shear_nbin < 1
+            || cluster.zdist_nbin < 1
+            || cluster.richness_nbin < 1) {
+          critical("{}: initialize lens/source/cluster samples and "
+            "set_cosmology first", "covariance_cluster_nonlimber");
+          exit(1);
+        }
+        if (cosmology.Omega_nu != 0.0
+            || cluster.magnification != 0.0) {
+          critical("{}: non-Limber requires massless neutrinos and zero "
+            "cluster magnification", "covariance_cluster_nonlimber");
+          exit(1);
+        }
+
+        std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
+            radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
+                              nwindow, 0), &free_radial_cov);
+        const int ncount = cluster.zdist_nbin*cluster.richness_nbin;
+        const int nfield = radial->nlens+ncount+radial->nsource;
+        const int npair = nfield*(nfield+1)/2;
+        const int nell = nonlimber_lmax-1;
+        cluster_cov_array triangular({npair, nell});
+        std::vector<double*> rows(npair);
+        for (int pair=0; pair<npair; pair++) {
+          rows[pair] = triangular.mutable_data(pair, 0);
+        }
+        cluster_nonlimber_cov(radial.get(), a_edges.data()[0], nwindow,
+            include_rsd ? 1 : 0, nonlimber_lmax, nonlimber_nchi,
+            nonlimber_chi_min, rows.data());
+
+        cluster_cov_array ell(nell);
+        cluster_cov_array correction({nell, nfield, nfield});
+        for (int index=0; index<nell; index++) {
+          ell.mutable_data()[index] = index+2.0;
+        }
+        int pair = 0;
+        for (int first=0; first<nfield; first++) {
+          for (int second=first; second<nfield; second++) {
+            for (int index=0; index<nell; index++) {
+              *correction.mutable_data(index, first, second) =
+                  *triangular.data(pair, index);
+              *correction.mutable_data(index, second, first) =
+                  *triangular.data(pair, index);
+            }
+            pair++;
+          }
+        }
+        py::dict result;
+        result["ell"] = ell;
+        result["correction"] = correction;
+        return result;
       },
       CLUSTER_NONLIMBER_DOC,
       py::arg("a_edges").noconvert(), py::arg("nquad"), py::arg("nwindow"),

@@ -412,6 +412,12 @@ py::dict covariance_cluster_nonlimber_cpp(
       "set_cosmology first", "covariance_cluster_nonlimber_cpp");
     exit(1);
   }
+  if (cosmology.Omega_nu != 0.0
+      || cluster.magnification != 0.0) {
+    critical("{}: non-Limber requires massless neutrinos and zero "
+      "cluster magnification", "covariance_cluster_nonlimber_cpp");
+    exit(1);
+  }
 
   // unique_ptr owns the temporary snapshot; free_radial_cov releases it
   // when this function returns.
