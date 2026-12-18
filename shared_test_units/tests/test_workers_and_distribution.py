@@ -57,6 +57,7 @@ from shared_test_units.emulator_inputs_and_ee2 import (
     timing_capacity,
     timing_thread_counts,
 )
+from shared_test_units.diagnose_ee2_threads import benchmark, check_team, saved_binary
 from shared_test_units.terminal_output import show_step
 from shared_test_units.cost_and_memory import (
     _batch_size,
@@ -670,7 +671,7 @@ def test_refinement_cache_identity_and_timed_promotion():
 # the mask. Nothing here runs the emulator.
 #
 # A failure points at emulator_inputs_and_ee2.py (or
-# dev_scripts/diagnose_ee2_threads.py for the team diagnostic).
+# diagnose_ee2_threads.py for the replay and team diagnostic).
 
 
 @pytest.mark.parametrize(
@@ -821,6 +822,86 @@ def test_cpu_siblings_share_a_core_place(tmp_path):
     assert (1, 4, 5) == timing_thread_counts(capacity)
 
 
+def test_ee2_replay_selects_the_cocoa_binary():
+    """Thread labels can vary, but every Cocoa row must use one binary."""
+    upstream = {"implementation": "upstream serial", "binary_sha256": "a" * 64}
+    cocoa = {"implementation": "Cocoa", "binary_sha256": "b" * 64}
+    timings = {"original": upstream, "team_five": cocoa}
+    assert "b" * 64 == saved_binary(timings=timings)
+
+    # A missing Cocoa measurement cannot be replaced with the serial binary.
+    with pytest.raises(ValueError, match="0 Cocoa binaries"):
+        saved_binary(timings={"original": upstream})
+    timings["team_two"] = {"implementation": "Cocoa"}
+    with pytest.raises(ValueError, match="binary_sha256"):
+        saved_binary(timings=timings)
+    timings["team_two"]["binary_sha256"] = "c" * 64
+    with pytest.raises(ValueError, match="2 Cocoa binaries"):
+        saved_binary(timings=timings)
+
+
+def test_ee2_replay_identifies_survey(tmp_path):
+    """The request, survey directory and saved project must agree when present."""
+    projects = tmp_path / "projects"
+    tests = projects / "survey" / "tests"
+    published = tests / "data_vector/figures/ee2_modifications"
+    published.mkdir(parents=True)
+    (tests / "cocoa_test_utils.py").touch()
+    checksum = "b" * 64
+    cocoa = {"implementation": "Cocoa", "binary_sha256": checksum}
+    record = {"timings": {"team_five": cocoa}}
+    for directory in (published, tmp_path):
+        (directory / "ee2_predictions.npz").touch()
+        (directory / "ee2_timing.json").write_text(json.dumps(record))
+
+    # Some saved surveys identify the project only by the folder name.
+    found = benchmark(
+        projects=projects,
+        directory=published,
+        project=None,
+    )
+    assert (published.resolve(), "survey", checksum) == found
+    selected = benchmark(
+        projects=projects,
+        directory=None,
+        project="survey",
+    )
+    assert found == selected
+    with pytest.raises(ValueError, match="conflicts"):
+        benchmark(
+            projects=projects,
+            directory=published,
+            project="another",
+        )
+
+    # A copied run needs a project either in the record or on the command line.
+    with pytest.raises(ValueError, match="--project"):
+        benchmark(
+            projects=projects,
+            directory=tmp_path,
+            project=None,
+        )
+    explicit = benchmark(
+        projects=projects,
+        directory=tmp_path,
+        project="survey",
+    )
+    record["project"] = "survey"
+    (tmp_path / "ee2_timing.json").write_text(json.dumps(record))
+    inferred = benchmark(
+        projects=projects,
+        directory=tmp_path,
+        project=None,
+    )
+    assert explicit == inferred
+    with pytest.raises(ValueError, match="record names"):
+        benchmark(
+            projects=projects,
+            directory=tmp_path,
+            project="another",
+        )
+
+
 def test_affinity_diagnostic_rejects_missing_or_shared_places():
     """Check the team diagnostic that validates a running OpenMP team.
 
@@ -832,8 +913,6 @@ def test_affinity_diagnostic_rejects_missing_or_shared_places():
     """
     # The probe must reject workers sharing one place or escaping the rank mask before
     # reporting parallel speed.
-    from dev_scripts.diagnose_ee2_threads import check_team
-
     cpus = frozenset({49, 50})
     good = {"places": 2, "active": [[49], [50]]}
     check_team(result=good, cpus=cpus, threads=2)
