@@ -2646,9 +2646,10 @@ static void cluster_limber_split_rows(
 // row n*richness_nbin + nl (cg pair n = (ZC_cg(n), ZG_cg(n))).
 //
 // Cache invalidation: the chi grid, the work arrays and the FFTLog
-// configuration rebuild when Ntable.random or the number of radial rows
-// changes. Kernels and transforms are recomputed at every call (the
-// caller, real_space_cluster_update, caches its output instead).
+// configuration rebuild on a grid change or when more radial rows are
+// needed. Only cg uses the extra galaxy rows. The smaller cc calculation
+// reuses the first rows without changing their strides. Kernels and
+// transforms are recomputed on every call.
 //
 // Parameters:
 //   stat - CLUSTER_CC or CLUSTER_CG
@@ -2666,7 +2667,7 @@ static void C_cluster_nonlimber_core(
   )
 {
   static uint64_t cache_ntable = 0;
-  static int nrad_built = 0;
+  static int nrad_cap = 0;
   static int nchi_built = 0;
   static int LNL_built = 0;
   static double* x = NULL;
@@ -2700,7 +2701,7 @@ static void C_cluster_nonlimber_core(
   // --- 1. GEOMETRY: chi grid, work arrays, FFTLog configuration ---
   if (NULL == x ||
       fdiff2(cache_ntable, Ntable.random) ||
-      nrad != nrad_built ||
+      nrad > nrad_cap ||
       nchi != nchi_built ||
       LNL != LNL_built)
   {
@@ -2736,7 +2737,7 @@ static void C_cluster_nonlimber_core(
     cfg[2].derivative = 0;
     cfg[2].N_pad = (long) ceil(500.0*nchi/512.0);
     cache_ntable = Ntable.random;
-    nrad_built = nrad;
+    nrad_cap = nrad;
     nchi_built = nchi;
     LNL_built = LNL;
   }
