@@ -15,86 +15,113 @@
 #include <omp.h>
 #endif
 
+// ---------------------------------------------------------------------------
+// Covariance of aperture-mass statistics and shear correlation functions.
+//
+// The file has two parts:
+//
+//   - Generic contractions (filtered_pair_3pcf, connected_gram_3pcf,
+//     gaussian_aperture_covariance_3pcf): kernels for any filtered
+//     scalar fields, with no survey, cosmology or halo model inside.
+//   - The physical covariance (covariance_physical_3pcf and the helpers
+//     after it): six covariance terms of aperture-mass moments and
+//     binned shear correlations in a pure-lensing halo model.
+//
+// Conventions shared by both parts:
+//
+//   - Arrays use contiguous C order: the last index changes fastest.
+//   - size_t is an unsigned type large enough for any array offset.
+//     Each dimension is cast to size_t before a product, so index
+//     arithmetic cannot overflow int.
+//   - Errors stop through log_fatal; tables come from the core
+//     allocators (malloc1d, calloc1d, malloc1d_int).
+//   - No function changes its inputs, and outputs overlap no input.
+//   - Quadrature sums keep their input order, so results do not depend
+//     on the number of OpenMP threads.
+//
+// SIMD (single instruction, multiple data) applies one arithmetic
+// operation to several numbers held in positions called lanes. A v2d
+// (defined in halo_profile.h) holds two doubles, lane 0 and lane 1.
+// SIMDe, a portable header library, maps these SSE2 intrinsics to the
+// vector instructions of each processor (NEON included).
+//
+// In this file the lanes hold separate outputs or separate quadrature
+// nodes; they never reorder a sum. Unaligned loads and stores (loadu,
+// storeu) accept ordinary buffers, which make no alignment promise.
+// ---------------------------------------------------------------------------
+
 // Critical density at z = 0 in (Msun/h)/(Mpc/h)^3.
 static const double critical_density_3pcf = 2.77536627e11;
 
-// ===========================================================================
-// Covariance contractions for filtered scalar fields
-// ===========================================================================
-// A circular aperture filter turns a map into a scalar value at each
-// aperture center. Correlations of these values are easier to assemble
-// than a six-wavevector integral when the fields are Gaussian: Wick's
-// theorem expresses a six-field expectation as products of two-field
-// correlations. A model for the connected part of a covariance - the
-// part that no product of two-field correlations accounts for -
-// allows a different reduction: when its covariance is an integral
-// dnu H_i(nu) H_j(nu), with nu the integration label and H_i the
-// response of observable i, the covariance is a weighted Gram matrix
-// of those responses, the matrix whose entry (i,j) is the weighted
-// inner product of response i with response j. The functions below
-// provide these two contractions and the radial pair transform.
-//
-// Linke et al. (aperture-statistics covariances, arXiv 2212.04485)
-// discuss the Gaussian aperture covariance and the survey-window
-// distinction; the sums below implement their stated equations
-// directly. The functions import no survey, no cosmology, no halo
-// profiles and no galaxy-catalogue estimator. In particular, the
-// connected response contraction does not supply the
-// bispectrum-squared or power-times-trispectrum covariance
-// contributions.
-//
-// This file is integrated with the core utilities: it reports errors
-// through log_fatal and allocates its one temporary Bessel table
-// through the core allocator malloc1d, like the rest of the module.
-//
-// All arrays use contiguous C order, with the last index changing
-// fastest. size_t is an unsigned type large enough for an array
-// offset; casting each dimension to size_t before multiplying keeps
-// the intermediate index products from overflowing int. The caller
-// checks array lengths, finite values and physical domains; the guards
-// below catch invalid dimensions, pointers and field labels. The pair
-// transform fills one temporary Bessel table (an OpenMP team computes
-// the table itself) before the field-pair contraction workers start;
-// the other contractions need no heap storage. The functions keep no
-// global state, leave every input unchanged, and require that the
-// output storage overlap no input.
 
-// SIMD performs the same arithmetic on several values in positions
-// called lanes. A v2d holds two doubles side by side. The loops below
-// use lanes for separate outputs or radial samples, never to reorder a
-// sum over integration nodes. SIMDe supplies the same intrinsic
-// interface across supported processors. Unaligned loads and stores
-// accept ordinary caller buffers, which make no alignment promise.
-// halo_profile.h defines the two-double type v2d.
+// ============================================================================
+// [SECTION] GENERIC CONTRACTIONS FOR FILTERED SCALAR FIELDS
+// ============================================================================
+//
+// A circular aperture filter turns a map into one scalar value at each
+// aperture center. These functions build covariances of such values in
+// two ways:
+//
+//   - Gaussian fields: Wick's theorem writes a six-field expectation as
+//     a sum of products of two-field correlations
+//     (gaussian_aperture_covariance_3pcf).
+//   - Connected part, the part of a covariance that no product of
+//     two-field correlations accounts for: when a model writes it as an
+//     integral over responses (below), the covariance is a weighted
+//     Gram matrix (connected_gram_3pcf).
+//
+// The connected form is
+//
+//   C_ij = integral dnu H_i(nu) H_j(nu),
+//
+// with nu the integration label and H_i the response of observable i.
+// A Gram matrix has entry (i,j) equal to the weighted inner product of
+// response i with response j. filtered_pair_3pcf supplies the radial
+// pair correlation that the Gaussian contraction reads.
+//
+// Linke et al. (2023), arXiv:2212.04485, discuss the Gaussian aperture
+// covariance and the survey-window distinction; the sums below
+// implement their stated equations directly. The connected contraction
+// does not supply the bispectrum-squared or power-times-trispectrum
+// terms.
+//
+// The caller checks array lengths, finite values and physical domains;
+// the guards below catch invalid dimensions, pointers and field labels.
+// Only the pair transform allocates: one temporary J0 Bessel table,
+// filled by an OpenMP team before the field-pair workers start.
 
 
 // ---------------------------------------------------------------------------
 // Radial pair correlation from an angular power spectrum.
 //
 // Derivation and logic:
-// The Fourier convention is X(theta) = integral d^2ell/(2*pi)^2 X(ell)
-// exp(i ell.theta), with theta the angular position and ell the
-// angular wavevector. Isotropy makes the power depend on ell's length
-// alone. Integrating the polar angle of ell gives 2*pi*J0(ell*r), with
-// J0 the Bessel function of the first kind of order zero and r the
-// separation, so the remaining measure is dell*ell/(2*pi). Each of the
-// two fields contributes one real circular filter U. The quadrature
-// the caller supplies approximates precisely that integral, and the
-// result is the pair correlation K_ij(r) of the two filtered fields.
-// A finite ell interval returns a finite-interval correlation; the
-// caller must test that the interval and spacing resolve the
-// separations it requests.
+// The Fourier convention is
+//
+//   X(theta) = integral d^2ell/(2*pi)^2 X(ell) exp(i ell.theta),
+//
+// with theta the angular position and ell the angular wavevector.
+// Isotropy makes the power depend on ell's length alone. Integrating
+// the polar angle of ell gives 2*pi*J0(ell*r), with J0 the Bessel
+// function of the first kind of order zero and r the separation, so
+// the remaining measure is dell*ell/(2*pi).
+//
+// Each of the two fields contributes one real circular filter U. The
+// caller's quadrature approximates that integral, and the result is
+// the pair correlation K_ij(r) of the two filtered fields. A finite ell
+// interval returns a finite-interval correlation; the caller must test
+// that the interval and spacing resolve the separations it requests.
 //
 // A field label can combine a source bin and an aperture radius. power
 // may repeat the same source-bin spectrum for several radii. Noise,
 // when present, already lives inside power; adding it again here would
 // double count it. With angles in radians, ell*r is dimensionless, and
-// K carries the units of the product of the two filtered fields under
-// the Fourier convention above.
+// K carries the units of the product of the two filtered fields.
 //
 // Cache invalidation:
-// The temporary J0 table belongs to this call's ell and separation grids.
-// Every source/filter pair shares it, and the call frees it on return.
+// The temporary J0 table belongs to this call's ell and separation
+// grids. Every source/filter pair shares it, and the call frees it on
+// return.
+//
 // Thread safety:
 // Each worker owns one ordered field-pair output row. The ell sum is
 // serial within each radial sample, so scheduling does not change it.
@@ -221,27 +248,34 @@ void filtered_pair_3pcf(
 // Symmetric weighted Gram matrix of connected responses.
 //
 // Derivation and logic:
-// Suppose a connected covariance has the form C_ij = integral dnu
-// H_i(nu) H_j(nu), with nu the integration label and H_i the response
-// of observable i. Quadrature replaces dnu by weights[node], and H_i
-// by one row of responses. For a Poisson one-halo model the node
-// labels halo mass and distance; H_i is then that halo's estimator
-// response integrated over its center, and dnu carries the
-// number-density measure and the inverse survey area. That
-// interpretation requires deriving H_i for the actual estimator. This
-// routine only performs the contraction the caller supplies, and any
-// other response model with the same mathematical form can use it.
+// Suppose a connected covariance has the form
+//
+//   C_ij = integral dnu H_i(nu) H_j(nu),
+//
+// with nu the integration label and H_i the response of observable i.
+// Quadrature replaces dnu by weights[node], and H_i by one row of
+// responses.
+//
+// Example: in a Poisson one-halo model the node labels halo mass and
+// distance; H_i is that halo's estimator response integrated over its
+// center, and dnu carries the number-density measure and the inverse
+// survey area. Deriving H_i for the actual estimator is the caller's
+// task. This routine only performs the contraction, so any response
+// model of the same mathematical form can use it.
 //
 // For nonnegative weights, the quadratic form x_i C_ij x_j of any test
 // vector x equals a sum of nonnegative squares,
-// sum_node weights[node]*(sum_i x_i H_i[node])^2, so the matrix is
-// positive semidefinite in exact arithmetic. Roundoff may still
-// produce small negative eigenvalues; this code does not repair or
-// invert the matrix, and it inserts no factor of two and no survey
-// area.
+//
+//   sum_node weights[node]*(sum_i x_i H_i[node])^2,
+//
+// so the matrix is positive semidefinite in exact arithmetic. Roundoff
+// may still produce small negative eigenvalues; this code does not
+// repair or invert the matrix, and it inserts no factor of two and no
+// survey area.
 //
 // Cache invalidation:
 // No cache. Responses and all measure factors come from the caller.
+//
 // Thread safety:
 // Worker i computes columns j>=i and writes their symmetric partners.
 // No other worker owns either member of those pairs. Each node sum keeps
@@ -337,41 +371,50 @@ void connected_gram_3pcf(
 // and row J describe M_d(y) M_e(y) M_f(y), where M_a is the filtered
 // map of field label a and every M has zero mean. For a Gaussian field
 // the cubic mean vanishes, and Wick's theorem gives the six-field
-// expectation as 15 pairings. A pairing divides the six labeled
-// positions into three pairs. It has either three cross-pairs between
-// x and y (3! = 6 choices), or one cross-pair (3*3 = 9 choices). With
-// one cross-pair, the two fields left behind at each center pair with
-// each other at that center. Those within-center pairs contribute the
-// zero-separation correlation K(0), while each cross-pair contributes
-// K(r) at the center separation r = |x-y|. Repeated field labels do
-// not remove these choices.
+// expectation as 15 pairings.
+//
+// A pairing divides the six labeled positions into three pairs:
+//
+//   - three cross-pairs between x and y: 3! = 6 choices;
+//   - one cross-pair: 3*3 = 9 choices. The two fields left behind at
+//     each center pair with each other there.
+//
+// A within-center pair contributes the zero-separation correlation
+// K(0); a cross-pair contributes K(r) at the center separation
+// r = |x-y|. Repeated field labels do not remove these choices.
 //
 // The resulting integrand for triplets a[3], b[3] is
+//
 //   sum_permutation product_p K_{a[p],b[permutation[p]]}(r)
 //   + sum_pq K_{a[p],b[q]}(r)
 //       *K_{a[remaining p,0],a[remaining p,1]}(0)
 //       *K_{b[remaining q,0],b[remaining q,1]}(0).
+//
 // For six identical labels this becomes 6*K(r)^3 + 9*K(r)*K(0)^2.
+//
 // The caller's radial_weights integrate this expression together with
 // the center window; for a uniform large area A they approximate
 // 2*pi*r*dr/A. A finite common center window can instead supply its
 // angular-averaged overlap measure, provided the filtered map
 // correlations remain stationary. Masking the field before filtering
-// generally breaks that stationarity; changing radial_weights alone
-// does not account for such a mask.
+// generally breaks that stationarity, and radial_weights cannot fix it.
 //
-// This is the covariance of raw map products, including any noise in
-// K. A catalogue statistic that excludes repeated galaxies removes
-// particular internal noise contractions and requires its own overlap
-// counting. Likewise, a finite-triangle shear estimator is not
-// automatically the complete aperture map product. This routine makes
-// neither change. Connected non-Gaussian cumulants and spin-2
-// xi-plus/minus rows require additional kernels. The result carries
-// the units of the product of the two cubic observables when the
-// caller's radial measure is dimensionless.
+// Scope. This is the covariance of raw map products, including any
+// noise in K. This routine does not cover:
+//
+//   - a catalogue statistic that excludes repeated galaxies (it removes
+//     some internal noise contractions and needs its own overlap
+//     counting);
+//   - a finite-triangle shear estimator, which is not automatically the
+//     complete aperture map product;
+//   - connected non-Gaussian cumulants and spin-2 xi-plus/minus rows.
+//
+// The result carries the units of the product of the two cubic
+// observables when the caller's radial measure is dimensionless.
 //
 // Cache invalidation:
 // No cache. pair_zero is explicit, independent of the radial grid.
+//
 // Thread safety:
 // One worker owns each upper-triangle entry and its mirror. SIMD forms
 // integrands at two r values, then adds them to the scalar integral in
@@ -536,106 +579,99 @@ void gaussian_aperture_covariance_3pcf(
   }
 }
 
-// ---------------------------------------------------------------------------
-// covariance_3pcf.c: the physical covariance of aperture-mass
-// statistics and shear correlation functions measured on the same
-// lensing fields.
+// ============================================================================
+// [SECTION] PHYSICAL COVARIANCE: ROWS, TERMS AND NOTATION
+// ============================================================================
 //
-// The requested observables arrive as rows. A quadratic row is second
-// order in the shear field: the aperture-mass second moment Map^2 at one
-// filter radius, or a binned shear correlation function xi+ / xi-, whose
-// estimator averages the product of two shears measured at points
-// displaced by -theta/2 and +theta/2 from a common center. A cubic row
-// is third order in the shear field: the aperture-mass third moment
-// Map^3. For every pair of rows the engine fills six covariance terms,
-// one per family of the joint-cumulant partition. Connected means the
-// part of a joint correlation that no product of lower-order
-// correlations accounts for; a Gaussian field has no connected
-// correlations beyond second order. The six families, in their slab
-// order, are:
+// The rest of the file computes the physical covariance of
+// aperture-mass statistics and shear correlation functions measured on
+// the same lensing fields. The requested observables arrive as rows:
 //
-//   Gaussian     products of two-point functions alone, from Wick's
-//                theorem applied to the Gaussian part of the fields.
-//   BB           products of two connected three-field correlations -
-//                two bispectrum factors. The name abbreviates
-//                bispectrum times bispectrum; it is not the Gaussian
-//                term, and it has nothing to do with the shear B mode.
-//   P*T          a two-point function P times a connected four-field
-//                correlation T (a trispectrum), here from the one-halo
-//                model; it crosses two cubic rows.
-//   P*B          a two-point function times one connected three-field
-//                correlation; it crosses a quadratic row with a cubic
-//                row.
-//   connected one-halo   the fully connected cumulant of all the
-//                fields of the two rows, every field sourced by the
-//                same halo.
-//   halo-abundance response   the covariance from survey-scale
-//                density modes modulating how many halos the survey
-//                volume contains.
+//   - A quadratic row is second order in the shear: the aperture-mass
+//     second moment Map^2 at one filter radius, or a binned shear
+//     correlation function xi+ / xi-. The xi estimator averages the
+//     product of two shears at points displaced by -theta/2 and
+//     +theta/2 from a common center.
+//   - A cubic row is third order: the aperture-mass third moment Map^3.
 //
-// The partitions follow the aperture-statistics covariance of Linke
-// et al. (2023), arXiv:2212.04485, with the xi rows entering through
-// their actual separation-bin weights as in Wielders et al. (2025),
-// arXiv:2509.20443. This implementation is written from those
-// equations and the flat-sky Fourier rules; it does not translate the
-// GPL threepoint implementation.
+// For every pair of rows the engine fills six covariance terms, one per
+// family of the joint-cumulant partition. A connected correlation is
+// the part of a joint correlation that no product of lower-order
+// correlations accounts for; a Gaussian field has none beyond second
+// order. The six families, in their slab order:
+//
+//   0 Gaussian    products of two-point functions alone (Wick's theorem
+//                 on the Gaussian part of the fields)
+//   1 BB          bispectrum times bispectrum: two connected
+//                 three-field factors; not the shear B mode
+//   2 P*T         a two-point function P times a connected four-field
+//                 correlation T (a trispectrum) from the one-halo
+//                 model; crosses two cubic rows
+//   3 P*B         a two-point function times one bispectrum; crosses a
+//                 quadratic row with a cubic row
+//   4 one-halo    the fully connected cumulant of all the fields of the
+//                 two rows, every field sourced by the same halo
+//   5 abundance   the halo-abundance response: survey-scale density
+//                 modes change how many halos the survey volume holds
+//
+// The partitions follow the aperture-statistics covariance of Linke et
+// al. (2023), arXiv:2212.04485; the xi rows enter through their
+// separation-bin weights as in Wielders et al. (2025), arXiv:2509.20443.
+// This code is written from those equations and the flat-sky Fourier
+// rules; it does not translate the GPL threepoint implementation.
 //
 // Notation shared by the helpers and assemblers below:
 //
-//   U_R(ell)    the compensated aperture filter of radius R
-//               (covariance_filter_3pcf).
-//   Q(p,q,phi)  the quadratic kernel of one row: the weight its
-//               estimator gives a pair of shear Fourier modes with
-//               magnitudes p and q and relative angle phi
-//               (covariance_quadratic_3pcf).
-//   K_ab(r)     the two-point function of the two filtered fields a and
-//               b, shape noise included, transformed to the separation r
-//               of two estimator centers; K_ab(0) is its value at
-//               coincident centers (work->pair, work->pair_zero).
-//   S_ab|c(q)   the projected bispectrum of fields a, b and source bin c
+//   U_R(ell)    compensated aperture filter of radius R
+//               (covariance_filter_3pcf)
+//   Q(p,q,phi)  quadratic kernel of one row: the weight its estimator
+//               gives two shear Fourier modes of magnitudes p and q at
+//               relative angle phi (covariance_quadratic_3pcf)
+//   K_ab(r)     two-point function of filtered fields a and b, shape
+//               noise included, at center separation r; K_ab(0) is its
+//               value at coincident centers (work->pair, pair_zero)
+//   S_ab|c(q)   projected bispectrum of fields a, b and source bin c,
 //               with the filters of a and b attached and their angles
-//               integrated out, leaving the magnitude q of the third leg
-//               open (work->bspec). B_ab|c(r) is its transform to the
-//               center separation r once the third filter is attached
-//               (work->breal).
+//               integrated out; q is the magnitude of the open third
+//               leg (work->bspec)
+//   B_ab|c(r)   S transformed to center separation r with the third
+//               filter attached (work->breal)
 //   closure     the third side -(q+p) that closes a Fourier triangle
-//               built from two vectors of magnitudes q and p
-//               (covariance_closure_3pcf returns its magnitude |q+p|).
+//               with sides q and p (covariance_closure_3pcf gives
+//               its magnitude |q+p|)
 //
-// The field model is pure gravitational lensing with independent
-// Gaussian E/B shape noise. Shape noise is the white
-// (scale-independent) power that the random intrinsic ellipticities
-// of the finitely many source galaxies add to the measured shear; it
-// feeds the E and B spectra alike. The connected four-, five- and
-// six-field cumulants use a Poisson one-halo model. The extra
-// long-mode term is
-// the halo-abundance response, not a complete growth, dilation or tidal
-// response. Finite center windows keep the full filters inside each
-// aperture. A galaxy mask inside a filter, or a finite triangle
-// selection, defines a different estimator with its own covariance.
+// Field model and its limits:
 //
-// The one piece of lazily built process state is the shared NFW
-// transform table (its banner below): universal numbers that depend
-// only on their node count, built on one thread before any parallel
-// reader starts. Everything else is call-owned: the call prepares its
-// temporary physical tables before any parallel reader starts and
-// releases them before returning. Input arrays are borrowed: they
-// belong to the caller, and the engine reads them for the length of
-// one call without copying, resizing or freeing them. Each parallel
-// task owns complete
-// rows or upper-triangle cells. Quadrature sums keep their input
-// order, so results do not depend on the thread count.
-// ---------------------------------------------------------------------------
-
-// The planar Fourier measure d^2ell/(2*pi)^2 splits into
-// ell dell/(2*pi) times dphi/(2*pi); each split factor below carries one
-// (0.5*M_1_PI) = 1/(2*pi). Halving M_1_PI, the nearest double to 1/pi,
+//   - Pure gravitational lensing plus independent Gaussian E/B shape
+//     noise. Shape noise is the white (scale-independent) power that
+//     the random intrinsic ellipticities of the finitely many source
+//     galaxies add to the measured shear; it feeds E and B alike.
+//   - The connected four-, five- and six-field cumulants use a Poisson
+//     one-halo model.
+//   - The long-mode term is the halo-abundance response only. It is not
+//     a full super-sample covariance (SSC: the covariance from density
+//     modes larger than the survey), which adds growth, dilation and
+//     tidal responses.
+//   - Finite center windows keep the full filters inside each aperture.
+//     A galaxy mask inside a filter, or a finite triangle selection,
+//     defines a different estimator with its own covariance.
+//
+// State and threading:
+//
+//   - The one lazily built process state is the shared NFW
+//     (Navarro-Frenk-White halo profile) transform table, described at
+//     its definition below. It depends only on its node count and is
+//     built on one thread before any parallel reader starts.
+//   - Everything else is call-owned: the call prepares its tables before
+//     any parallel reader starts and frees them before returning.
+//   - Input arrays are borrowed: the engine reads them for one call
+//     without copying, resizing or freeing them.
+//   - Each parallel task owns complete rows or upper-triangle cells.
+//
+// Fourier measure. The planar measure d^2ell/(2*pi)^2 splits into
+// ell dell/(2*pi) times dphi/(2*pi), and each split factor below carries
+// one 0.5*M_1_PI = 1/(2*pi). Halving M_1_PI, the nearest double to 1/pi,
 // is exact and gives the nearest double to 1/(2*pi).
-
-// A v2d packs two doubles into one 128-bit register (SSE2 through
-// SIMDe, so the same source also builds on NEON); the typedef comes
-// from halo_profile.h, included above for the shared NFW table.
-
 
 
 // ============================================================================
@@ -647,8 +683,10 @@ void gaussian_aperture_covariance_3pcf(
 // malloc1d_int take. Every multidimensional extent below passes through
 // this helper first, so no allocation can silently truncate its count,
 // and the flattened offsets inside the worker loops stay inside their
-// allocations. Returns the product when it fits; otherwise the call
-// stops with log_fatal.
+// allocations.
+//
+// Returns the product when it fits; otherwise the call stops with
+// log_fatal.
 static size_t covariance_product_3pcf(
   size_t first, // first array extent
   size_t second // second array extent; must be positive
@@ -675,10 +713,11 @@ static size_t covariance_product_3pcf(
 // adjacent quadrature nodes at a time. The lanes only evaluate; they do
 // not reorder the accumulation: after each two-node step the low lane's
 // value joins the running sum first and the high lane's value second,
-// exactly the order a scalar loop would use. Every node forms w*(a*b)
-// with the product a*b rounded before the weight multiplies it - the
-// scalar tail included - so moving a node between lanes cannot change a
-// single bit of the result.
+// exactly the order a scalar loop would use.
+//
+// Every node, the scalar tail included, forms w*(a*b) with the product
+// a*b rounded before the weight multiplies it, so moving a node between
+// lanes cannot change a single bit of the result.
 //
 // Parameters:
 //   count   - number of quadrature nodes
@@ -701,8 +740,8 @@ static inline double covariance_dot_3pcf(
   // scalar: for every pair of adjacent nodes,
   //   sum += weights[node]*(first[node]*second[node]);
   //   sum += weights[node + 1]*(first[node + 1]*second[node + 1]);
-  // The vector step forms both weighted products at once - lane 0 holds
-  // node, lane 1 holds node + 1 - and then adds them in that same order.
+  // The vector step forms both weighted products at once (lane 0 holds
+  // node, lane 1 holds node + 1) and then adds them in that same order.
   for (; node + 1 < count; node += 2) {
     // Load weights[node] and weights[node + 1]; loadu reads two valid
     // array elements and needs no aligned address.
@@ -747,10 +786,11 @@ static inline double covariance_dot_3pcf(
 // arXiv:astro-ph/0012336) that the aperture-mass covariances of
 // Linke et al. (2023), arXiv:2212.04485, use. Compensated means the
 // real-space filter integrates to zero, so U_R(0) = 0 and a uniform
-// mass sheet drops out of every aperture statistic. The convention
-// R = 0 returns 1: an xi shear leg carries no aperture filter, and
-// evaluating U with R = 0 lets the same kernel tables serve filtered
-// and unfiltered legs alike.
+// mass sheet drops out of every aperture statistic.
+//
+// The convention R = 0 returns 1: an xi shear leg carries no aperture
+// filter, and evaluating U with R = 0 lets the same kernel tables serve
+// filtered and unfiltered legs alike.
 //
 // Parameters:
 //   ell    - angular multipole
@@ -818,14 +858,17 @@ static inline void covariance_tophat_3pcf(
 // resolution choice here can never resize the table that halo.c and
 // its intrinsic-alignment readers hold.
 //
-// 524288 ln t nodes, four times the ordinary halo default: the
-// module's radial-integral test compares u(k) against an independent
-// 256-node Gauss-Legendre integral of the real density at relative
-// tolerance 3e-10, which the 131072-node default misses (largest
-// relative error 3.5e-9) while this resolution passes (2e-10). The
-// table depends on nothing but the node count - no cosmology, mass or
-// redshift - so the descriptor's key slot stays 0 and the one rebuild
-// condition is the node count itself.
+// Resolution: 524288 ln t nodes, four times the ordinary halo default.
+// The module's radial-integral test compares u(k) against an
+// independent 256-node Gauss-Legendre integral of the real density at
+// relative tolerance 3e-10:
+//
+//   - the 131072-node default misses it (largest relative error 3.5e-9);
+//   - this resolution passes (2e-10).
+//
+// The table depends on nothing but the node count (no cosmology, mass
+// or redshift), so the descriptor's key slot stays 0 and the one
+// rebuild condition is the node count itself.
 //
 // Thread safety: covariance_nfw_table_3pcf must finish on one thread
 // before any parallel region reads the table (halo_profile.h). The
@@ -850,7 +893,9 @@ static void covariance_nfw_table_3pcf(void)
 }
 
 
-// Python callers warm the same table while they still hold the GIL.
+// Python callers build the same table while they still hold the GIL
+// (global interpreter lock: only the thread holding it runs Python).
+// The binding then releases the lock for the parallel C work.
 void covariance_nfw_warmup_3pcf(void)
 {
   covariance_nfw_table_3pcf();
@@ -891,7 +936,8 @@ static inline double covariance_nfw_3pcf(
 
 // Check a supplied variance snapshot before any quadrature or parallel
 // read. Keeping its coordinates alongside its values makes a changed
-// mass/LOS grid an explicit mismatch, rather than a silently stale table.
+// mass or line-of-sight (LOS) grid an explicit mismatch, rather than a
+// table that silently describes another grid.
 static void covariance_variance_check_3pcf(
   const covariance_input_3pcf* input, // grids and optional variance snapshot
   const int nz, // redshift count of the actual halo request
@@ -939,11 +985,14 @@ static void covariance_variance_check_3pcf(
 
 // ---------------------------------------------------------------------------
 // covariance_halos_3pcf: tabulate, for every requested (redshift, mass)
-// node, the halo ingredients that the connected covariance terms read -
-// the variance sigma^2(M,z) of the smoothed linear density field, the
-// halo mass function dn/dM, the linear halo bias b_1, the NFW
-// concentration c - and, when nk_profile > 0, the normalized NFW
-// transform u(k) at the requested profile wavenumbers.
+// node, the halo ingredients that the connected covariance terms read:
+//
+//   - the variance sigma^2(M,z) of the smoothed linear density field;
+//   - the halo mass function dn/dM;
+//   - the linear halo bias b_1;
+//   - the NFW concentration c;
+//   - when nk_profile > 0, the normalized NFW transform u(k) at the
+//     requested profile wavenumbers.
 //
 // Power input. The model's linear provider supplies P_linear(k, z=0)
 // times the squared growth factor D(z)^2. That is one scale-independent
@@ -996,9 +1045,10 @@ void covariance_halos_3pcf(
 )
 {
   // 2.77536627e11 is today's critical density rho_crit = 3H_0^2/(8 pi G)
-  // expressed in (Msun/h)/(Mpc/h)^3 - in these h-scaled units its value
+  // expressed in (Msun/h)/(Mpc/h)^3; in these h-scaled units its value
   // carries no leftover factor of h. Multiplied by Omega_m it is today's
-  // comoving mean matter density, the rho_m of the M200m halo definition.
+  // comoving mean matter density, the rho_m of the M200m halo definition
+  // (the mass inside the radius that encloses 200 rho_m).
   if (!(model && input && redshifts && sigma2 && dndm && bias
         && concentration && (nk_profile == 0 || (k_profile && profile)))) {
     log_fatal("physical 3pcf covariance: missing halo-table input or output");
@@ -1019,8 +1069,8 @@ void covariance_halos_3pcf(
   const size_t halo_count = covariance_product_3pcf(nz, nmass);
   if (nk_profile > 0) {
     covariance_product_3pcf(halo_count, nk_profile);
-    // serial first build of the shared NFW table (its banner): the
-    // profile fills of the parallel loop below only read it
+    // Serial first build of the shared NFW table (see its definition
+    // above): the profile fills of the parallel loop below only read it.
     covariance_nfw_table_3pcf();
   }
   double* power = NULL;
@@ -1041,6 +1091,7 @@ void covariance_halos_3pcf(
 
   // Each (redshift, mass) pair owns its variance, abundance and profile
   // row, so the collapsed loop parallelizes with no shared writes.
+  //
   // PHYSICAL DERIVATION & LOGIC FLOW
   // 1. Smoothing radius from the mass: R = (3M/(4 pi rho_m))^(1/3).
   // 2. Top-hat variance and its logarithmic slope by quadrature:
@@ -1143,12 +1194,16 @@ void covariance_halos_3pcf(
 // Workspace of one covariance call: the tables covariance_prepare_3pcf
 // and covariance_halo_terms_3pcf build before the assemblers read them.
 // Pointers an option does not need stay NULL from the initial memset,
-// and free(NULL) is harmless in covariance_release_3pcf. Dimension
-// shorthand in the member comments: ns source bins, nz redshift nodes,
-// nf = in->nfield field labels, nl = in->nell Fourier nodes, nr =
-// in->nr center-separation nodes, ng = nl*nl*nphi Fourier triangles.
+// and free(NULL) is harmless in covariance_release_3pcf.
+//
+// Dimension shorthand in the member comments:
+//
+//   ns = source bins            nz = redshift nodes
+//   nf = in->nfield labels      nl = in->nell Fourier nodes
+//   nr = in->nr separations     ng = nl*nl*nphi Fourier triangles
+//
 // The physical symbols U_R, Q, K_ab, S_ab|c and B_ab|c are the ones the
-// file head defines.
+// physical-covariance section head defines.
 typedef struct {
   const physics_model_3pcf* model;    // borrowed matter and source model
   const covariance_input_3pcf* in;    // borrowed grids and row definitions
@@ -1201,22 +1256,33 @@ typedef struct {
 //
 // Real space. The covariance averages over positions of two centers a
 // distance r apart, both inside the survey, so the weight is the
-// density of such center pairs. For a circular survey of radius
-// S = sqrt(A/pi) that density is the overlap area of two circles of
-// radius S whose centers sit r apart, divided by A^2. With x = r/(2S)
-// the overlap area is 2 S^2 (acos x - x sqrt(1 - x^2)); dividing by
-// A^2 = (pi S^2) A gives the returned
-// (2/pi)(acos x - x sqrt(1 - x^2))/A, which vanishes for r >= 2S.
-// For a square of side L = sqrt(A) the pair density factorizes into
-// one triangle overlap per axis, (1 - |dx|/L)(1 - |dy|/L)/A, and it
-// depends on the direction of the separation; the square branch
-// therefore averages the offsets (r cos phi, r sin phi) over the same
-// relative-angle quadrature phi/dphi that the Fourier triangles use.
+// density of such center pairs: the area of first-center positions
+// that keep both centers inside the survey, divided by A^2.
+//
+// Circle of radius S = sqrt(A/pi). The pair density is the overlap of
+// two circles of radius S whose centers sit r apart. With x = r/(2S),
+//
+//   overlap area   = 2 S^2 (acos x - x sqrt(1 - x^2)),
+//   returned value = (2/pi)(acos x - x sqrt(1 - x^2))/A,
+//
+// using A^2 = (pi S^2) A. The value vanishes for r >= 2S.
+//
+// Square of side L = sqrt(A). The pair density factorizes into one
+// triangle overlap per axis,
+//
+//   (1 - |dx|/L)(1 - |dy|/L)/A,
+//
+// and depends on the direction of the separation. The square branch
+// therefore averages the offsets (dx, dy) = (r cos phi, r sin phi) over
+// the same relative-angle quadrature phi/dphi that the Fourier
+// triangles use.
 //
 // Fourier space. G(q) = |w~(q)|^2/A^2, with w~ the window transform.
-// The circle gives the squared Airy amplitude [2 J1(qS)/(qS)]^2; the
-// square gives one squared sinc factor per axis, again averaged over
-// the orientation quadrature.
+//
+//   - Circle: the squared Airy amplitude [2 J1(qS)/(qS)]^2, with J1
+//     the Bessel function of order one.
+//   - Square: one squared sinc factor per axis, again averaged over the
+//     orientation quadrature.
 //
 // Callers apply the large-area approximation themselves when they want
 // it; the long-mode variance always keeps the finite survey shape the
@@ -1373,11 +1439,14 @@ static inline double covariance_power_value_3pcf(
 // exp(2i phi_k) of its wavevector, and a B-mode shear carries an extra
 // factor i. The real part of the product of the two shear phases gives
 // a cosine factor when both modes have the same parity and a sine
-// factor when one is E and one is B: *ee multiplies two E spectra (or
-// two B spectra) in the Gaussian assembler, and *eb multiplies one E
-// with one B spectrum. At antiparallel vectors q = -p the sine factor
-// vanishes, the mixed kernel is zero, and *ee reduces to the usual
-// binned J0/J4 kernel.
+// factor when one is E and one is B:
+//
+//   - *ee multiplies two E spectra (or two B spectra) in the Gaussian
+//     assembler;
+//   - *eb multiplies one E with one B spectrum.
+//
+// At antiparallel vectors q = -p the sine factor vanishes, the mixed
+// kernel is zero, and *ee reduces to the usual binned J0/J4 kernel.
 //
 // Parameters:
 //   in    - row definitions, field radii and separation bins
@@ -1705,12 +1774,15 @@ static void covariance_prepare_geometry_3pcf(
 
   // Fill the per-triangle tables: each geometry node fixes the closure
   // side |q+p|, and one worker owns one node, filling every field's
-  // closure filter and - for a finite window - the window value and the
-  // kernel of every quadratic shape there. The zero-closure node (the
-  // antiparallel equal-length triangle) is harmless here and handled
-  // downstream: the bispectrum loop skips it through its closure > 0
-  // guard, a compensated aperture filter stores U(0) = 0 at it, and an
-  // unfiltered leg (radius 0) stores 1.
+  // closure filter and, for a finite window, the window value and the
+  // kernel of every quadratic shape there.
+  //
+  // The zero-closure node (the antiparallel equal-length triangle) is
+  // harmless here and handled downstream:
+  //
+  //   - the bispectrum loop skips it through its closure > 0 guard;
+  //   - a compensated aperture filter stores U(0) = 0 at it;
+  //   - an unfiltered leg (radius 0) stores 1.
   if (work->has_cubic || !in->large_area) {
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
     for (size_t geometry_index=0; geometry_index<ngeometry; geometry_index++) {
@@ -1875,12 +1947,14 @@ static void covariance_prepare_bispectrum_3pcf(
 
 // Build every geometric and spectral table the assemblers read: the
 // source projection weights, the aperture filters and quadratic
-// kernels, the Limber spectra, and - when a cubic row is requested -
-// the shared bispectrum tables. The physical matter bispectrum is
-// evaluated once per (z, q, p, phi) node, before any source weight is
-// attached. Each projected spectrum and bispectrum gets its own full
-// Limber integral: the product terms never share a line-of-sight
-// distance between their two factors.
+// kernels, the Limber spectra, and, when a cubic row is requested, the
+// shared bispectrum tables.
+//
+// The physical matter bispectrum is evaluated once per (z, q, p, phi)
+// node, before any source weight is attached. Each projected spectrum
+// and bispectrum gets its own full Limber integral: the product terms
+// never share a line-of-sight distance between their two factors.
+//
 // PHYSICAL DERIVATION & LOGIC FLOW
 // Prepare one geometric basis, project P and B separately through
 // Limber integrals, then form the spatial tables shared by covariance
@@ -2095,11 +2169,17 @@ static inline size_t covariance_radius_pair_3pcf(
 // Geometry of the halo shear lookup, owned by one covariance call. A
 // natural cubic spline of the shear profile is prepared on the
 // coordinate x = log(1 + r/r_scale), which includes r = 0, and then
-// sampled onto a uniform grid in x. Every displaced xi endpoint stores
-// its fine-grid cell and fractional position before the halo loop
-// starts, so the repeated per-halo reads need neither a binary search
-// nor a logarithm. This follows the preparation / linear-read
-// separation used in cosmo2D.c; the input quadrature may be nonuniform.
+// sampled onto a uniform grid in x.
+//
+// Every displaced xi endpoint stores its fine-grid cell and fractional
+// position before the halo loop starts, so the repeated per-halo reads
+// need neither a binary search nor a logarithm. This follows the
+// preparation / linear-read separation used in cosmo2D.c; the input
+// quadrature may be nonuniform.
+//
+// The Thomas solver members hold the factored tridiagonal system of
+// the spline (the Thomas algorithm is Gaussian elimination specialized
+// to tridiagonal matrices; see the preparation below).
 typedef struct {
   int coarse;              // input profile nodes nc = in->nprofile
   int fine;                // uniform fine nodes (nc-1)*upsample + 1
@@ -2121,7 +2201,7 @@ typedef struct {
 
 
 // Build the plan: the shared spline factorization, the fine-grid cell
-// map, and - for every xi shape - each displaced endpoint's cell,
+// map, and, for every xi shape, each displaced endpoint's cell,
 // fractional position and estimator weight. A request without xi rows
 // leaves the plan empty.
 static void covariance_profile_plan_3pcf_prepare(
@@ -2278,12 +2358,14 @@ static void covariance_profile_plan_3pcf_prepare(
           // Spin-2 projection phase. The halo's shear at an endpoint is
           // tangential about the halo center, so it carries the phase
           // 2*ph of that endpoint's polar angle ph (phm for the minus
-          // endpoint, php for the plus endpoint). xi+ multiplies one
-          // shear by the conjugate of the other after rotating both to
-          // the line joining the endpoints, so the line direction
-          // cancels and the product keeps cos(2(phm - php)). xi-
-          // multiplies the two shears without conjugation, so the line
-          // direction phi survives: the phase is 2(phm + php) - 4 phi.
+          // endpoint, php for the plus endpoint). Both shears are
+          // rotated to the line joining the endpoints, at angle phi:
+          //
+          //   xi+  one shear times the conjugate of the other; the line
+          //        direction cancels: phase = 2(phm - php)
+          //   xi-  the two shears without conjugation; the line
+          //        direction survives: phase = 2(phm + php) - 4 phi
+          //
           // The imaginary parts average to zero over the full
           // orientation quadrature, so only the cosine is stored.
           const double phm = atan2(-dy, xm);
@@ -2301,11 +2383,12 @@ static void covariance_profile_plan_3pcf_prepare(
 
 // Spline one halo's shear profile onto the fine grid. Only the spline
 // ordinates change from halo to halo; every geometric factor and
-// destination interval was prepared once above. The coefficients c are
-// one half of the spline's second derivative at each node, and the
-// natural boundary condition keeps c = 0 at both ends throughout the
-// call. Accuracy is controlled by refining both the coarse input nodes
-// and the fine sampling grid.
+// destination interval was prepared once above.
+//
+// The coefficients c are one half of the spline's second derivative at
+// each node, and the natural boundary condition keeps c = 0 at both
+// ends throughout the call. Accuracy is controlled by refining both the
+// coarse input nodes and the fine sampling grid.
 static void covariance_profile_fill_3pcf(
   covariance_profile_plan_3pcf* plan, // fixed geometry and owned scratch
   const double* shear               // coarse gamma_t [plan->coarse]
@@ -2330,10 +2413,15 @@ static void covariance_profile_fill_3pcf(
       - plan->upper[radial_node]*plan->coefficient[radial_node + 1];
   }
 
-  // Evaluate the cubic on every fine node with Horner's scheme. The
-  // linear coefficient b and cubic coefficient d follow from the
-  // standard cubic-spline interval formulas; dx is the prepared offset
-  // inside the interval.
+  // Evaluate the cubic on every fine node with Horner's scheme: the
+  // nested form
+  //
+  //   a + dx*(b + dx*(c + dx*d))
+  //
+  // needs three multiplications and three additions and avoids explicit
+  // powers of dx. The linear coefficient b and cubic coefficient d
+  // follow from the standard cubic-spline interval formulas; dx is the
+  // prepared offset inside the interval.
   for (int radial_node=0; radial_node<plan->fine; radial_node++) {
     const int i = plan->cell[radial_node];
     const double width = plan->x[i + 1] - plan->x[i];
@@ -2352,11 +2440,12 @@ static void covariance_profile_fill_3pcf(
 // One halo-offset node's xi response: the weighted sum, over separation
 // nodes and orientations, of the product of the two endpoint shear
 // values. The endpoint samples were planned above, so each read is a
-// linear interpolation on the fine grid. Two consecutive endpoint
-// samples share the SIMD lanes; the sum adds the low lane before the
-// high lane, keeping one fixed node order for any OpenMP thread count.
-// The final odd sample runs in scalar code, so no vector load ever
-// extends past the endpoint arrays. Returns that weighted sum.
+// linear interpolation on the fine grid. Returns that weighted sum.
+//
+// Two consecutive endpoint samples share the SIMD lanes; the sum adds
+// the low lane before the high lane, keeping one fixed node order for
+// any OpenMP thread count. The final odd sample runs in scalar code, so
+// no vector load ever extends past the endpoint arrays.
 static inline double covariance_profile_response_3pcf(
   const covariance_profile_plan_3pcf* plan, // prepared halo and geometry
   size_t start                            // first endpoint for this radius
@@ -2928,12 +3017,14 @@ static void covariance_halo_node_responses_3pcf(
           *response_real[(size_t)shape_index*nradial + radial_node];
       }
     }
-    // A quadratic shape's zero mode has the direct Fourier
-    // expression sum_l (ell dell/2pi) Q(l,l,pi) u^2(l) - u(l) the
-    // amplitude-carrying stored profile nfw at Fourier nodes - which
-    // replaces the radial sum here: it avoids truncating the
-    // halo-offset quadrature and is the same expression the
-    // large-area branch above uses.
+    // A quadratic shape's zero mode has the direct Fourier expression
+    //
+    //   sum_l (ell dell/2pi) Q(l,l,pi) u^2(l),
+    //
+    // with u(l) the amplitude-carrying stored profile nfw at Fourier
+    // nodes. It replaces the radial sum here: it avoids truncating the
+    // halo-offset quadrature and is the same expression the large-area
+    // branch above uses.
     if (1 != kind) {
       zero_mode = covariance_dot_3pcf(nmultipole, work->fourier_measure,
         work->quadratic_zero + (size_t)row*nmultipole, nfw_square);
@@ -3085,10 +3176,11 @@ static void covariance_halo_node_covariance_3pcf(
           }
           // Six more choices close P inside one estimator; the
           // compensated filters remove them only in the large-area
-          // limit, so a finite window keeps them. The internal pair
-          // contributes its coincident K(0), while the estimator's
-          // separated field couples to the other row's full
-          // response through the survey window: three placements
+          // limit, so a finite window keeps them.
+          //
+          // The internal pair contributes its coincident K(0), while
+          // the estimator's separated field couples to the other row's
+          // full response through the survey window: three placements
           // with row i's pair internal (first addition) and three
           // with row j's pair internal (second).
           if (!in->large_area) {
@@ -3125,8 +3217,9 @@ static void covariance_halo_squeezed_3pcf(
   const int nrow = in->nrow;
   const int nwindow = in->nwindow;
   const size_t matrix = covariance_product_3pcf(nrow, nrow);
-  // This survey-window variance overlaps SSC prescriptions. Mode 0
-  // reads the linear power of the long modes that modulate abundance.
+  // This survey-window variance overlaps super-sample covariance (SSC)
+  // prescriptions. Mode 0 reads the linear power of the long modes that
+  // modulate abundance.
   for (int iz=0; iz<work->nz; iz++) {
     const double chi = work->chi[iz];
     if (chi <= 0.0) {
@@ -3157,18 +3250,23 @@ static void covariance_halo_squeezed_3pcf(
 // response. The mean is untouched here.
 //
 // The common object is one halo's estimator response as a function of
-// its angular offset u from the estimator center. An aperture row
-// multiplies radial filtered convergence profiles of the halo; an xi
-// row multiplies two spin-2 shear values at the actual displaced
-// endpoints, averaged with the separation-bin and orientation weights
-// the input carries. The halo's shear profile is first tabulated on a wider
-// radial grid, so those displaced samples are interpolated instead of
-// transformed again and again; that interpolation grid is refined
-// independently of the quadratures.
+// its angular offset u from the estimator center:
+//
+//   - an aperture row multiplies radial filtered convergence profiles
+//     of the halo;
+//   - an xi row multiplies two spin-2 shear values at the actual
+//     displaced endpoints, averaged with the separation-bin and
+//     orientation weights the input carries.
+//
+// The halo's shear profile is first tabulated on a wider radial grid,
+// so those displaced samples are interpolated instead of transformed
+// again and again; that interpolation grid is refined independently of
+// the quadratures.
 //
 // Parameters:
 //   work  - prepared workspace; the halo tables are allocated here
 //   terms - output [6, nrow, nrow]; slabs 2, 4 and 5 are accumulated
+//
 // PHYSICAL DERIVATION & LOGIC FLOW
 // Integrate each halo's weighted row response over mass and distance;
 // contract profile pairs for P*T and response pairs for one-halo terms.
@@ -3203,14 +3301,15 @@ static void covariance_halo_terms_3pcf(
   covariance_halos_3pcf(work->model, in, work->nz, work->z, 0, NULL,
     work->sigma2, work->abundance, work->bias, work->concentration, NULL);
 
-  // serial first build of the shared NFW table (its banner): the halo
-  // traversal below reads it at every (redshift, mass) node
+  // Serial first build of the shared NFW table (see its definition
+  // above): the halo traversal below reads it at every (redshift, mass)
+  // node.
   covariance_nfw_table_3pcf();
 
   // Deduplicate the aperture radii. Equality means equality of the
   // numerical radii the input carries; no tolerance ever merges two
-  // different observables. The source labels stay outside every halo transform,
-  // carried by field_lens and row_lens below.
+  // different observables. The source labels stay outside every halo
+  // transform, carried by field_lens and row_lens below.
   int* radius_index = malloc1d_int(nfield);
   memset(radius_index, 0, sizeof(int)*(size_t)nfield);
   double* unique_radius = calloc1d(nfield);
@@ -3463,26 +3562,47 @@ static void covariance_halo_terms_3pcf(
 // splits the four-field cumulant into two pairings, and each pairing
 // joins one field of row i to one field of row j, so the covariance
 // integrates the two kernels Q_i and Q_j against products of two
-// spectra. A finite window keeps both Fourier magnitudes independent
-// and ties them together with the window G at the closure vector. The
-// second Wick pairing reverses which of row j's legs receives which
-// vector; an unequal-radius Map^2 kernel changes under that exchange,
-// so the loop forms its swapped filter product explicitly.
+// spectra.
+//
+//   - Large-area limit: both pairings collapse onto one ell integral.
+//   - Finite window: the two Fourier magnitudes stay independent, and
+//     the window G at the closure vector ties them together. The second
+//     Wick pairing reverses which of row j's legs receives which
+//     vector; an unequal-radius Map^2 kernel changes under that
+//     exchange, so the loop forms its swapped filter product.
 //
 // Parity. E and B spectra are diagonal in parity space. Shape noise
 // supplies equal E and B spectra, and treating that noise as E-mode
 // alone would bias every xi variance, so the B rows of each pairing are
 // kept throughout.
 //
-// noise_mode = 1 declares continuous xi annuli weighted uniformly by
-// area, in the large-area limit. The purpose of this mode is accuracy
-// of the dominant noise block: the completeness of the Hankel transform
-// gives int ell dell/(2*pi) Jbar_i Jbar_j = overlap/(Omega_i Omega_j),
-// with Omega the annulus areas, so the pure-noise block has the closed
-// form NN = 2 (N_ac N_bd + N_ad N_bc) overlap/(A Omega_i Omega_j),
-// added after the spectral loop. Inside the loop only the CC and CN
-// pieces are formed: evaluating a large finite-band NN there and
-// subtracting it later would lose the small signal pieces to rounding.
+// noise_mode = 1. For the sources a, b of row i and c, d of row j, the
+// spectral products split by content, with C the lensing E spectrum
+// and N the white shape-noise spectrum of a source pair:
+//
+//   CC  signal x signal   C_ac C_bd + C_ad C_bc
+//   CN  signal x noise    C_ac N_bd + N_ac C_bd + C_ad N_bc + N_ad C_bc
+//   NN  noise x noise     N_ac N_bd + N_ad N_bc
+//
+// This mode declares continuous xi annuli weighted uniformly by area,
+// in the large-area limit; it exists for the accuracy of the dominant
+// NN block. Let Jbar_i be row i's Bessel kernel (J0 for xi+, J4 for
+// xi-) averaged over its annulus of area Omega_i. The Bessel functions
+// form a complete set (completeness of the Hankel transform, the 2D
+// Fourier transform of a radially symmetric function), so
+//
+//   int ell dell/(2*pi) Jbar_i Jbar_j = overlap/(Omega_i Omega_j),
+//
+// with overlap the area the two annuli share. The NN block then has the
+// closed form
+//
+//   2 (N_ac N_bd + N_ad N_bc) overlap/(A Omega_i Omega_j),
+//
+// where the factor 2 adds the equal E and B noise pairings. The loop
+// forms only CC and CN, and the closed form is added after it:
+// evaluating a large finite-band NN inside the loop and subtracting it
+// later would lose the small signal pieces to rounding.
+//
 // Between opposite xi parities the noise cancels, so only equal-kind
 // cells receive the closed form. Every other Gaussian block keeps its
 // finite-band filters.
@@ -3629,9 +3749,9 @@ static double covariance_gaussian_two_3pcf(
         const double qj = work->quadratic[jj];
         // The second pairing hands row j's legs the vectors in the
         // opposite order. An xi kernel and an equal-radius Map^2 kernel
-        // are symmetric under that exchange - the estimator weighs its
+        // are symmetric under that exchange (the estimator weighs its
         // two legs identically, and the kernel depends on the two
-        // vectors only through exchange-symmetric combinations - so qj
+        // vectors only through exchange-symmetric combinations), so qj
         // already serves both pairings. Only an unequal-radius Map^2
         // kernel changes: its swapped filter product is formed here.
         const double swapped = 0 == in->row_kind[j]
@@ -3650,7 +3770,7 @@ static double covariance_gaussian_two_3pcf(
     }
   }
 
-  // Closed-form NN block of noise_mode = 1 (see the header).
+  // Closed-form NN block of noise_mode = 1 (see the function header).
   // Omega = pi (hi^2 - lo^2) is each row's annulus area and the overlap
   // is the area of the annulus intersection. Only equal xi kinds
   // receive it: between xi+ and xi- the E and B noise cancel.
@@ -3680,15 +3800,19 @@ static double covariance_gaussian_two_3pcf(
 
 // P*B cross-covariance of one quadratic row with one cubic row. After
 // mean subtraction the five-field cumulant leaves nine positional
-// choices. Six of them connect one leg of the quadratic estimator to
-// one leg of the cubic estimator through the two-point function P; the
-// cubic estimator's remaining two legs are already integrated into S,
-// which leaves two Fourier vectors and their relative angle. The other
-// three choices close one pair of the cubic estimator's legs into its
-// coincident K(0), while the two quadratic fields and the remaining
-// cubic field span the full bispectrum triangle. The compensated
-// filters remove those internal choices only in the large-area limit,
-// so a finite window keeps them.
+// choices:
+//
+//   - Six cross choices connect one leg of the quadratic estimator to
+//     one leg of the cubic estimator through the two-point function P.
+//     The cubic estimator's remaining two legs are already integrated
+//     into S, which leaves two Fourier vectors and their relative
+//     angle.
+//   - Three internal choices close one pair of the cubic estimator's
+//     legs into its coincident K(0), while the two quadratic fields and
+//     the remaining cubic field span the full bispectrum triangle.
+//
+// The compensated filters remove the internal choices only in the
+// large-area limit, so a finite window keeps them.
 //
 // Parameters:
 //   work      - prepared kernels, spectra, S and bispectrum tables
@@ -3817,20 +3941,24 @@ static double covariance_pb_3pcf(
 // inside the survey. For statistically stationary fields, the
 // correlation of a field at one center with a field at the other
 // depends only on the offset r between the centers, and is exactly the
-// transformed two-point function K(r) of the file head. The survey
-// window supplies the density of center pairs at each offset
-// (covariance_window_3pcf), so every disconnected term becomes one
-// radial integral of products of K factors against that pair density.
+// transformed two-point function K(r) of the section head.
 //
-// Gaussian: Wick pairing of the six fields with no pair inside a
-// single estimator gives six all-cross choices, a product of three
-// cross K(r) factors for each way of matching the legs. A finite
-// window keeps nine more one-cross choices, where each estimator
-// closes one internal pair - contributing its coincident K(0) - and a
-// single cross K(r) connects the remaining legs. BB: after the product
-// of the two estimator means is removed, nine splits into two field
-// triples remain, each the product of two B_ab|c factors. All
-// positional choices are kept even when field labels repeat.
+// The survey window supplies the density of center pairs at each
+// offset (covariance_window_3pcf), so every disconnected term becomes
+// one radial integral of products of K factors against that pair
+// density:
+//
+//   - Gaussian: Wick pairing of the six fields with no pair inside a
+//     single estimator gives six all-cross choices, a product of three
+//     cross K(r) factors for each way of matching the legs. A finite
+//     window keeps nine more one-cross choices: each estimator closes
+//     one internal pair, contributing its coincident K(0), and a single
+//     cross K(r) connects the remaining legs.
+//   - BB: after the product of the two estimator means is removed, nine
+//     splits into two field triples remain, each the product of two
+//     B_ab|c factors.
+//
+// All positional choices are kept even when field labels repeat.
 //
 // Parameters:
 //   work     - prepared K and B tables
@@ -4201,10 +4329,10 @@ void covariance_physical_3pcf(
 
   covariance_halo_terms_3pcf(&work, terms);
 
-  // Every term was filled on the upper triangle only. Check each cell
-  // is finite - one invalid physical table would otherwise propagate
-  // silently - and mirror it, so each slab returns as a full symmetric
-  // matrix.
+  // Every term was filled on the upper triangle only. Check that each
+  // cell is finite (one invalid physical table would otherwise
+  // propagate silently) and mirror it, so each slab returns as a full
+  // symmetric matrix.
   for (int term=0; term<6; term++) {
     for (int i=0; i<nrow; i++) {
       for (int j=i; j<nrow; j++) {

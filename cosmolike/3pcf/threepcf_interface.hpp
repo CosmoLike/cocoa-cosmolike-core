@@ -72,24 +72,25 @@ inline size_t input_count_3pcf(
 // One validated input array, as a borrowed view or a private copy.
 //
 // The object must be a NumPy array of the dtype Number and the
-// requested rank (in notebook mode an integer array of another width
-// is range-checked and converted; production requires the exact
-// dtype). In production (notebook = false) the function
-// returns a view, an array object that shares the caller's memory: it
-// checks that the buffer is contiguous C order (row-major, the last
-// index changing fastest) and aligned for the element type, and the
-// returned object holds a Python reference that keeps the caller's
-// buffer alive while the adapter reads it. In notebook mode the
-// function returns a copy that owns its storage, so slices and
-// transposed views are welcome.
+// requested rank. In notebook mode an integer array of another width is
+// range-checked and converted; production requires the exact dtype.
+//
+// - Production (notebook = false) returns a view, an array object that
+//   shares the caller's memory. It checks that the buffer is contiguous
+//   C order (row-major, the last index changing fastest) and aligned for
+//   the element type. The returned object holds a Python reference that
+//   keeps the caller's buffer alive while the adapter reads it.
+// - Notebook mode returns a copy that owns its storage, so slices and
+//   transposed views are welcome.
 //
 // The copy loop walks the flat output index and decodes it into one
-// coordinate per axis, like reading a mixed-radix number: the
-// remainder modulo the last dimension is the last coordinate, and the
-// quotient continues with the next axis. Each coordinate then
-// multiplies that axis's stride - NumPy strides count bytes, not
-// elements - to find the source element wherever the view scattered
-// it.
+// coordinate per axis, like reading a mixed-radix number: the remainder
+// modulo the last dimension is the last coordinate, and the quotient
+// continues with the next axis.
+//
+// Each coordinate then multiplies that axis's stride (NumPy strides
+// count bytes, not elements) to find the source element wherever the
+// view scattered it.
 //
 // Parameters:
 //   object   - the Python object the dictionary supplied
@@ -274,15 +275,18 @@ inline void lower_bound_3pcf(
 }
 
 
-// Convert a notebook input into an owning Armadillo array. This
-// converter insists on a NumPy array and rejects everything else,
-// because a long Python list that enters through the binding-level
-// caster can arrive zero-filled; a caller converts a list safely with
-// numpy.asarray first. A private Fortran-order copy matches
-// Armadillo's first-index-fastest storage, and a second explicit copy
-// gives Armadillo ownership, including for small cubes whose elements
-// would otherwise live inside the C++ temporary. No input caster of
-// CARMA, the NumPy-Armadillo bridge library, runs on this route.
+// Convert a notebook input into an owning Armadillo array.
+//
+// This converter insists on a NumPy array and rejects everything else:
+// a long Python list that enters through a binding-level caster (the
+// automatic Python-to-C++ conversion of a binding argument) can arrive
+// zero-filled. A caller converts a list safely with numpy.asarray first.
+//
+// A private Fortran-order copy matches Armadillo's first-index-fastest
+// storage, and a second explicit copy gives Armadillo ownership, also
+// for small cubes whose elements would otherwise live inside the C++
+// temporary. No input caster of CARMA, the NumPy-Armadillo bridge
+// library, runs on this route.
 template <typename Array>
 Array notebook_input_3pcf(
     const py::object& input, // NumPy array; may be strided or read-only
@@ -347,6 +351,8 @@ Array notebook_input_3pcf(
 // Clear the joint measurement singleton; the project calls this when
 // it resets native state.
 void reset_threepcf_joint_data();
+// Full reset: drop the cached core-bridge model and clear the joint
+// measurement singleton.
 void reset_threepcf_state();
 
 // The native preparation stages share one refinement arithmetic:
@@ -358,7 +364,7 @@ pybind11::dict init_accuracy_3pcf(
 );
 int accuracy_count_3pcf(
   const pybind11::dict& accuracy, // validated refinement multipliers
-  double baseline, // unboosted count; never reuse a previously refined count
+  double baseline, // unboosted count; never pass an already refined count
   const std::string& stage, // individual stage name
   bool integration, // select integration rather than sampling global factor
   bool endpoints // refine N-1 intervals while retaining both endpoints
@@ -388,12 +394,12 @@ pybind11::tuple xi_bin_weights_3pcf(
   const pybind11::object& pair_weight // uniform_area or explicit weights
 );
 
-// bind_threepcf registers three Python submodules whose entry points
-// run the same C kernels - production borrows NumPy arrays without
-// copying them, notebook copies every input through Armadillo first,
-// and core bridges the global Cosmolike structs - plus top-level
-// helpers on the module itself. The project extension calls this
-// function once, during module import.
+// bind_threepcf registers top-level helpers on the module and three
+// Python submodules whose entry points run the same C kernels:
+//   - production borrows NumPy arrays without copying them;
+//   - notebook copies every input through Armadillo first;
+//   - core bridges the global Cosmolike structs (threepcf.h).
+// The project extension calls this function once, during module import.
 void bind_threepcf(
     pybind11::module_& module // owning Python extension module
   );

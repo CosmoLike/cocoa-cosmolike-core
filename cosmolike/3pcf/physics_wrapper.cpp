@@ -14,10 +14,12 @@ namespace cosmolike_interface {
 // The notebook adapter receives private Armadillo arrays. Armadillo is
 // column-major: it stores each column contiguously, so the first (row)
 // index runs fastest in memory. The C model reads row-major tables,
-// where the last index runs fastest. The loops here copy between those
-// layouts; they neither evaluate a physical kernel nor choose an
-// integration rule. physics_3pcf.h and physics_grid_3pcf.h hold the
-// physics these calls reach.
+// where the last index runs fastest.
+//
+// The loops here copy between those layouts; they neither evaluate a
+// physical kernel nor choose an integration rule. physics_3pcf.h and
+// physics_grid_3pcf.h hold the physics these calls reach, and
+// physics_wrapper.hpp defines the terms IA, TATT, NLA and DMO.
 // ---------------------------------------------------------------------------
 
 
@@ -38,6 +40,9 @@ const physics_model_3pcf* physics_owner_3pcf::get() const
 }
 
 
+// Build the table of one ordered source triplet through
+// physics_grid_create_3pcf (physics_grid_3pcf.h); maximum_order keeps
+// settings.lmax for the multipole readers.
 physics_grid_owner_3pcf::physics_grid_owner_3pcf(
   // physical model retained while the grid is prepared
   const std::shared_ptr<physics_owner_3pcf>& model,
@@ -127,7 +132,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const physics_baseline_table_cpp_3pcf* baseline,
   // exact matter fraction on z; required (nullptr aborts in C)
   const arma::Col<double>* omega_m_z,
-  const physics_variance_tables_cpp_3pcf* variance, // optional fit anchors
+  // compatibility snapshots; validated, never read by the C model
+  const physics_variance_tables_cpp_3pcf* variance,
   const arma::Col<double>* omega_m_redshift // optional fraction axis
 )
 {
@@ -147,10 +153,11 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     std::exit(1);
   }
 
-  // One chained cross-table check: the linear power lives on the k
-  // axis; the nonlinear power is [nz,nk]; chi, dz/dchi and the growth
-  // factor live on the z axis; each source row holds one density per
-  // source-coordinate node.
+  // Cross-table shapes of physics_input_3pcf (physics_3pcf.h), in one
+  // chained check:
+  //   p_linear0 [nk], p_nonlinear [nz,nk];
+  //   chi, dz_dchi and growth [nz];
+  //   sources [nbin,nsource], one density per source-coordinate node.
   if (!(p_linear0.n_elem == k.n_elem
         && p_nonlinear.n_rows == z.n_elem && p_nonlinear.n_cols == k.n_elem
         && chi.n_elem == z.n_elem && dz_dchi.n_elem == z.n_elem
@@ -207,11 +214,9 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   input.ns = ns;
   input.sigma8 = sigma8;
 
-  // Legacy smoothing snapshots; physics_wrapper.hpp defines R_NL,
-  // n_eff and the anchor sigma8. The four arrays must share one
-  // anchor count of at least four. The adapter validates them, but
-  // the C constructor ignores the field (physics_3pcf.h marks
-  // variance a retained ABI field).
+  // Compatibility smoothing snapshots (physics_wrapper.hpp): the four
+  // arrays must share one anchor count of at least four. The adapter
+  // validates them; the C model never reads them.
   physics_variance_input_3pcf fit = {};
   if (nullptr != variance) {
     const arma::uword count = variance->z.n_elem;
@@ -250,10 +255,10 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     const size_t nu = feedback->logu.n_elem;
     const size_t nv = feedback->v.n_elem;
 
-    // One chained check: each axis needs at least four nodes for cubic
-    // preparation; each division guard proves the next multiplication
-    // cannot wrap around SIZE_MAX; the flattened tables must then match
-    // their axis products exactly.
+    // Feedback table checks, in one chained condition:
+    //   - at least four nodes per axis, for cubic preparation;
+    //   - division guards: no product of axis counts wraps SIZE_MAX;
+    //   - each flattened table matches its axis product exactly.
     if (!(4 <= nz && 4 <= nk && 4 <= nu && 4 <= nv
           && nz <= SIZE_MAX/nk && nz*nk <= SIZE_MAX/nu
           && nz*nk*nu <= SIZE_MAX/nv
@@ -292,12 +297,9 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     input.window = pixel_window->memptr();
   }
 
-  // Omega_m(z) is the exact matter density fraction that the
-  // halo-model covariance reads; the theory provider computes it,
-  // because the C side reconstructs no expansion history. The
-  // fraction lives on the background z grid by default, an optional
-  // omega_m_redshift axis replaces that default, and an axis that
-  // arrives without its fraction is refused.
+  // omega_m_z holds Omega_m(z) (physics_3pcf.h). It lives on the
+  // background z grid unless omega_m_redshift supplies its own axis;
+  // an axis that arrives without its fraction is refused.
   if (nullptr != omega_m_redshift && nullptr == omega_m_z) {
     throw std::invalid_argument("omega_m_redshift requires omega_m_z");
   }
@@ -316,11 +318,10 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
 
   // The supplied absolute matter bispectrum (physics_3pcf.h defines
   // the table and its units) requires Omega_m(z), because the C side
-  // reconstructs no background of its own. Natural cubic preparation
-  // needs at least four nodes per axis, and the running product of
-  // the axis counts is bounded by INT_MAX before each multiplication,
-  // so the flattened size can neither wrap nor overflow the C int
-  // fields.
+  // reconstructs no background of its own. Its table checks:
+  //   - at least four nodes per axis, for natural cubic preparation;
+  //   - the running product of the axis counts stays within INT_MAX
+  //     at each step, so the flattened size fits the C int fields.
   baseline_input_3pcf supplied = {};
   if (nullptr != baseline) {
     if (!(nullptr != omega_m_z)) { spdlog::critical(
@@ -357,30 +358,25 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
 
 // ---------------------------------------------------------------------------
 // Notebook point evaluator: the Armadillo twin of the production
-// dispatch in physics_interface.cpp. One integer selects the physical
-// operation, and physics_3pcf.h holds each C function it reaches:
-// 0 evaluates the matter bispectrum, 1 the nineteen IA bispectra,
-// 2 the projected bispectrum through a shared projector (three source
-// bins instead of redshifts), 3 the nineteen IA bispectra for
-// triangles of one common shape, and 4 the baryon-feedback bispectrum
-// response.
+// dispatch points_physics in physics_interface.cpp. One integer
+// selects the C function of physics_3pcf.h:
+//
+//   0 - matter bispectrum
+//   1 - the nineteen IA bispectra
+//   2 - projected bispectrum; three source bins replace the redshifts
+//   3 - the nineteen IA bispectra for triangles of one common shape
+//   4 - baryon-feedback bispectrum response
 //
 // This route stays serial on purpose, while the production route
 // parallelizes over triangles: the notebook adapter serves interactive
 // exploration, where a plain serial loop is worth more than speed.
 //
 // Parameters:
-//   owner      - the immutable model
-//   sides      - [point,3] triangle sides: k in h/Mpc, or multipoles
-//                ell for operation 2
-//   redshifts  - [point] evaluation redshifts (operations 0, 1, 3, 4)
-//   bins       - [3] ordered source bins (operation 2 only)
-//   parameters - IA parameter choice (physics_ia_3pcf)
-//   operation, component, remove_alignment - see above and
-//                physics_3pcf.h
+//   documented argument by argument in physics_wrapper.hpp
 //
 // Returns:
-//   [point,ncomponent] matrix, checked finite
+//   [point,ncomponent] matrix (ncomponent = 19 for operations 1 and 3,
+//   else 1), checked finite
 // ---------------------------------------------------------------------------
 arma::Mat<double> physics_points_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -415,9 +411,9 @@ arma::Mat<double> physics_points_cpp_3pcf(
     std::exit(1);
   }
 
-  // Operations 1 and 3 return the nineteen density/E/B leg combinations
-  // that physics_ia_bispectra_3pcf lists in physics_3pcf.h; every other
-  // operation returns one value per triangle.
+  // Operations 1 and 3 fill nineteen columns, the density/E/B leg
+  // order of physics_ia_bispectra_3pcf (physics_3pcf.h); the others
+  // fill one.
   const int ncomponent = 1 == operation || 3 == operation ? 19 : 1;
   arma::Mat<double> result(sides.n_rows, ncomponent);
 
@@ -539,9 +535,10 @@ arma::Col<double> physics_feedback_power_cpp_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Direct Legendre multipoles b_L(ell1,ell2) of the projected
-// bispectrum, through the mu quadrature of physics_multipoles_3pcf;
-// physics_3pcf.h displays the defining integral.
+// Notebook twin of multipoles_physics: physics_multipoles_3pcf
+// (physics_3pcf.h) evaluates the Legendre multipoles b_L(ell1,ell2)
+// of the projected bispectrum; this wrapper sizes the C buffer and
+// unpacks it into an Armadillo cube.
 //
 // Parameters:
 //   documented argument by argument in physics_wrapper.hpp
@@ -569,12 +566,10 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
 
   const size_t nell = ell.n_elem;
 
-  // Overflow guards before allocating [lmax+1,nell,nell]: first
-  // nell*nell, then the full element count with lmax+1. The byte bound
-  // uses SIZE_MAX/sizeof(double) to keep the byte count representable;
-  // the production twin in
-  // physics_interface.cpp bounds the same count by NumPy's signed
-  // ssize_t instead.
+  // Guard each product before the [lmax+1,nell,nell] allocation:
+  // nell*nell, then (lmax+1) times it, then the byte count against
+  // SIZE_MAX/sizeof(double) for the Armadillo buffer. (The production
+  // twin bounds the same count by NumPy's signed ssize_t instead.)
   if (!(nell <= SIZE_MAX/nell
         && static_cast<size_t>(lmax + 1) <= SIZE_MAX/(nell*nell)
         && static_cast<size_t>(lmax + 1)*nell*nell
@@ -614,10 +609,10 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Full third-order aperture statistic by the direct (ell, phi)
-// quadrature of physics_aperture_full_3pcf; physics_3pcf.h gives the
-// compensated-Gaussian filter U. One value comes back per
-// filter-radius triple.
+// Notebook twin of aperture_full_physics: physics_aperture_full_3pcf
+// (physics_3pcf.h) evaluates the third-order aperture statistic by
+// direct (ell, phi) quadrature. This wrapper packs the radii into C
+// order and returns one value per filter-radius triple.
 //
 // Parameters:
 //   documented argument by argument in physics_wrapper.hpp; phi, dphi
@@ -675,8 +670,9 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Interpolated projected bispectrum: one read of the prepared grid
-// table (physics_grid_3pcf.h) per row of multipole triangles.
+// Notebook twin of projected_grid_physics: one serial read of the
+// prepared table (physics_grid_projected_3pcf in physics_grid_3pcf.h)
+// per row of multipole triangles.
 //
 // Parameters:
 //   sides     - [point,3] angular Fourier triangles

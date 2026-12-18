@@ -34,18 +34,29 @@ namespace cosmolike_interface {
 //        kernels)
 //
 // Each compute binding registers twice, with one input convention per
-// submodule. The production submodule borrows: it takes a view, an
-// array object that shares the caller's memory, so the caller must
-// pass contiguous C-order float64/int32 arrays, and the adapter holds
-// a Python reference that keeps each buffer alive for the length of
-// the call. The notebook submodule copies: it accepts sliced or
-// strided arrays and writes each one into a private buffer the adapter
-// owns. The notebook request keeps owned Armadillo input copies while
-// the C kernels run. The two input builders, shape_noise and
-// covariance_inputs, register once on the parent module and always
-// copy: they assemble the dictionary the compute bindings consume.
-// Neither adapter changes a physical equation, adds a halo term, or
-// performs a numerical integral.
+// submodule:
+//
+// - production borrows: it takes a view (an array object that shares
+//   the caller's memory), so the caller must pass contiguous C-order
+//   float64/int32 arrays. A Python reference keeps each buffer alive
+//   for the length of the call.
+// - notebook copies: it accepts sliced or strided arrays and writes
+//   each one into a private buffer. The notebook request keeps owned
+//   Armadillo copies while the C kernels run.
+//
+// The two input builders, shape_noise and covariance_inputs, register
+// once on the parent module and always copy: they assemble the
+// dictionary the compute bindings consume. Neither adapter changes a
+// physical equation, adds a halo term, or performs a numerical
+// integral.
+//
+// Terms this file uses:
+//   GIL   - Python's global interpreter lock: only the thread that
+//           holds it may run Python code or touch a Python object.
+//           The physical-covariance and halo-table engines run with
+//           the lock released, so other Python threads can proceed.
+//   CARMA - the library that converts Armadillo matrices and cubes
+//           into NumPy arrays; the notebook twins return through it.
 //
 // Field labels name (source bin, aperture radius) pairs. Row labels
 // name observables built from two or three such fields. Keeping these
@@ -184,10 +195,12 @@ static array_3pcf connected_gram_production_3pcf(
 // Gaussian covariance of raw cubic aperture fields. For Gaussian
 // fields, Wick's theorem splits the expectation of a product of six
 // fields into products of pair expectations; these splittings are the
-// Wick pairings, and the C kernel keeps all fifteen of them, the pairs
-// joining two fields at the same aperture center included. A catalogue
-// estimator over distinct galaxies drops its self-pair noise terms,
-// which this kernel does not subtract.
+// Wick pairings.
+//
+// The C kernel keeps all fifteen pairings (covariance_3pcf.h), the
+// pairs joining two fields at the same aperture center included. A
+// catalogue estimator over distinct galaxies drops those self-pair
+// noise terms; this kernel does not subtract them.
 // ---------------------------------------------------------------------------
 static array_3pcf gaussian_covariance_production_3pcf(
     const int_array_3pcf& triplets, // [row,3], zero-based field labels
@@ -282,9 +295,10 @@ static void covariance_finite(
 //
 // The constructor reads the Python dictionary once, and the object
 // then owns every validated view or copy. The raw pointers inside its
-// public covariance_input_3pcf member point into those owned arrays,
-// so the struct stays valid exactly as long as this object lives; the
-// struct's fields are documented in covariance_3pcf.h.
+// public covariance_input_3pcf member (covariance_3pcf.h documents its
+// fields) point into those owned arrays, so the struct stays valid
+// exactly as long as this object lives.
+//
 // validate() checks every physical and numerical domain before any
 // expensive C calculation starts.
 // ---------------------------------------------------------------------------
@@ -463,12 +477,13 @@ class covariance_arguments {
     }
 
     // An optional snapshot supplies the halo mass variance
-    // sigma^2(M,z) - the variance of the linear density field smoothed
-    // on the scale that encloses the mass M - with its logarithmic
-    // mass slope and the density that defines those mass radii. Its
-    // five keys must arrive together or not at all. The mass axis is
-    // retained even though mass already appears above: the C consumer
-    // compares them before using these prepared values.
+    // sigma^2(M,z): the variance of the linear density field smoothed
+    // on the scale that encloses the mass M. It also carries the slope
+    // d ln sigma / d ln M and the density that defines those radii.
+    //
+    // Its five keys must arrive together or not at all. The snapshot
+    // keeps its own mass axis although mass already appears above: the
+    // C consumer compares the two before it uses these values.
     const char* variance_names[5] = {"halo_z", "halo_mass",
       "halo_sigma2", "halo_dlnsigma_dlnm", "halo_reference_rho"};
     int variance_keys = 0;
@@ -536,20 +551,23 @@ class covariance_arguments {
     // estimator selects how the aperture statistics are measured. The
     // compiled covariance codes only the full-filter estimator
     // (estimator = 0), which averages complete filtered maps over
-    // aperture centers. A finite side-angle-side (SAS) estimator
-    // instead selects finite triangle configurations; that is a
-    // different estimator, and its covariance is not implemented, so
+    // aperture centers.
+    //
+    // A finite side-angle-side (SAS) estimator instead selects finite
+    // triangle configurations. Its covariance is not implemented, so
     // validate() refuses every other value.
     input.estimator = integer_scalar(values, "estimator", 0);
     input.ia_model = integer_scalar(values, "ia_model", 0);
     input.noise_mode = integer_scalar(values, "noise_mode", 0);
 
-    // Sheth-Tormen halo mass function parameters (ellipsoidal collapse,
-    // arXiv astro-ph/9901122): a = 0.707 rescales the peak height,
-    // p = 0.3 shapes the low-mass tail, and the normalization 0.3222
-    // makes the multiplicity function integrate to one, so that all
-    // mass sits in halos. delta_c = 1.686 is the spherical-collapse
-    // overdensity threshold.
+    // Halo mass function defaults of the ellipsoidal-collapse model of
+    // Sheth & Tormen (1999), arXiv:astro-ph/9901122:
+    //
+    //   st_a    = 0.707  - rescales the peak height
+    //   st_p    = 0.3    - shapes the low-mass tail
+    //   st_norm = 0.3222 - makes the multiplicity function integrate
+    //                      to one, so that all mass sits in halos
+    //   delta_c = 1.686  - spherical-collapse overdensity threshold
     input.st_a = scalar(values, "st_a", 0.707);
     input.st_p = scalar(values, "st_p", 0.3);
     input.st_norm = scalar(values, "st_norm", 0.3222);
@@ -557,9 +575,11 @@ class covariance_arguments {
     input.collapse_model = integer_scalar(values, "collapse_model", 0);
     input.profile_upsample = integer_scalar(values, "profile_upsample", 8);
 
-    // Duffy et al. concentration-mass relation for M200m halos
-    // (arXiv 0804.2486, full-sample fit):
-    // c = 10.14 (M/M_pivot)^-0.081 (1+z)^-1.01, pivot 2.0e12 Msun/h.
+    // Concentration-mass relation for M200m halos of Duffy et al.
+    // (2008), arXiv:0804.2486 (full-sample fit), with the pivot mass
+    // M_pivot = 2.0e12 Msun/h:
+    //
+    //   c = 10.14 (M/M_pivot)^-0.081 (1+z)^-1.01.
     input.concentration_a = scalar(values, "concentration_a", 10.14);
     input.concentration_b = scalar(values, "concentration_b", -0.081);
     input.concentration_c = scalar(values, "concentration_c", -1.01);
@@ -1095,11 +1115,11 @@ static py::tuple halos_binding(
     // A notebook may retain these arrays until interpreter shutdown.
     // Give NumPy ownership so no Armadillo destructor needs the Python
     // allocator while the interpreter is tearing down its modules.
+    //
     // The wrapper returns each table as one flat Armadillo column
     // already in C row-major order (covariance_wrapper.hpp), so a
     // plain byte copy lands every element in its [z,M] or [z,M,k]
-    // slot. No two-dimensional Armadillo matrix enters, so no
-    // column-major transpose can occur.
+    // slot; no column-major transpose can occur.
     std::memcpy(result[0].mutable_data(), computed.sigma2.memptr(),
       static_cast<size_t>(result[0].size())*sizeof(double));
     std::memcpy(result[1].mutable_data(), computed.dndm.memptr(),
@@ -1145,11 +1165,14 @@ static py::tuple halos_binding(
 //
 // Shape noise is the random part of a measured galaxy shape: the
 // intrinsic ellipticity that remains after the lensing shear is taken
-// out. For uncorrelated shapes it is white - the same at every
-// multipole - and bin i carries the power sigma_i^2/n_i, with sigma_i
-// the rms of one ellipticity component and n_i the effective source
-// density per steradian. Different bins hold different galaxies, so
-// the matrix is diagonal.
+// out. For uncorrelated shapes it is white, the same at every
+// multipole, and bin i carries the power
+//
+//   N_i = sigma_i^2 / n_i,
+//
+// with sigma_i the rms of one ellipticity component and n_i the
+// effective source density per steradian. Different bins hold
+// different galaxies, so the matrix is diagonal.
 //
 // Parameters:
 //   density    - [nsource] effective sources per square arcminute
@@ -1203,14 +1226,18 @@ static py::array_t<double> shape_noise_3pcf(
 // per-row description of the measurement.
 //
 // The caller names each covariance row by its observable, its source
-// bins and its angles; this builder expands that description into the
-// arrays the covariance engine needs: the six quadrature rules with
-// every accuracy boost applied, the refined halo-profile grid, the
-// shared field labels, the xi separation nodes and weights, and, in
-// analytic-noise mode, the exact bin edges. The result is a plain
-// dictionary, so a notebook can inspect or override any entry before
-// the covariance call, and covariance_arguments revalidates every
-// entry it receives.
+// bins and its angles. This builder expands that description into the
+// arrays the covariance engine needs:
+//
+// - the six quadrature rules, with every accuracy boost applied;
+// - the refined halo-profile grid;
+// - the shared field labels;
+// - the xi separation nodes and weights;
+// - in analytic-noise mode, the exact bin edges.
+//
+// The result is a plain dictionary, so a notebook can inspect or
+// override any entry before the covariance call; covariance_arguments
+// revalidates every entry it receives.
 //
 // Parameters:
 //   kind        - observable per row: "map3" (the third moment of the
@@ -1233,11 +1260,13 @@ static py::array_t<double> shape_noise_3pcf(
 // Returns:
 //   the completed input dictionary of physical_covariance
 //
-// Refuses a malformed row description, a missing quadrature, a
-// non-increasing profile grid, a boost product beyond 1024 profile
-// subdivisions, a theta refinement under measured pair weights, and
-// analytic xi noise without uniform-area weights in the large-area
-// limit.
+// Refuses:
+//   - a malformed row description or a missing quadrature;
+//   - a non-increasing profile grid, or a boost product beyond 1024
+//     profile subdivisions;
+//   - a theta refinement under measured pair weights;
+//   - analytic xi noise without uniform-area weights in the
+//     large-area limit.
 // ---------------------------------------------------------------------------
 static py::dict covariance_inputs_3pcf(
   const std::vector<std::string>& kind, // measurement type per row
@@ -1268,9 +1297,10 @@ static py::dict covariance_inputs_3pcf(
   // which therefore never changes. Each of the six integration grids
   // becomes a Gauss-Legendre rule (quadrature_3pcf), with its bounds
   // taken from grids and its order multiplied by the global and
-  // per-stage accuracy boosts (accuracy_quadrature_3pcf). The window
-  // grid keys its boost as covariance_window_boost; the other five
-  // follow the covariance_<name>_boost pattern.
+  // per-stage accuracy boosts (accuracy_quadrature_3pcf).
+  //
+  // The window grid keys its boost as covariance_window_boost; the
+  // other five follow the covariance_<name>_boost pattern.
   auto result = py::dict(physical.attr("copy")());
   const auto controls = init_accuracy_3pcf(accuracy);
   const char* names[] = {"ell", "phi", "radius", "k", "mass", "window_ell"};
@@ -1298,9 +1328,10 @@ static py::dict covariance_inputs_3pcf(
   // count, so boosting it means subdividing its intervals. The
   // subdivision count is the smallest power of two at or above the
   // product of the global and profile boosts, which keeps every
-  // original node a node of the refined grid. The cap of 1024
-  // subdivisions per interval stops a runaway boost product before it
-  // allocates an enormous grid.
+  // original node a node of the refined grid.
+  //
+  // The cap of 1024 subdivisions per interval stops a runaway boost
+  // product before it allocates an enormous grid.
   if (!grids.contains("profile_radius")) {
     throw py::value_error("Missing covariance profile_radius grid.");
   }
@@ -1328,7 +1359,7 @@ static py::dict covariance_inputs_3pcf(
     }
   }
   // The last node is written directly from the input, so no
-  // accumulated roundoff shifts the grid's upper end - the coverage
+  // accumulated roundoff shifts the grid's upper end: the coverage
   // check in covariance_arguments compares against it exactly.
   refined.mutable_data()[refined.size()-1] = profile.data()[profile.size()-1];
   covariance_finite(refined);
@@ -1342,14 +1373,17 @@ static py::dict covariance_inputs_3pcf(
 
   // --- 4. NOISE AND FIELD LABELS ---
   // The noise matrix is copied so later changes to the caller's array
-  // cannot leak into this input set. Each distinct (source bin,
-  // aperture radius) pair then becomes one field label: the linear
-  // search reuses the first occurrence, so legs that share a source
-  // and radius share a label and the engine computes each filtered
-  // field once. A xi leg carries radius zero, the bare (unfiltered)
-  // shear field. The row tables record each row's observable code
-  // (1 = Map3, 2 = xi+, 3 = xi-, the codes of
-  // covariance_3pcf.h) and the field labels of its legs.
+  // cannot leak into this input set.
+  //
+  // Each distinct (source bin, aperture radius) pair then becomes one
+  // field label. The linear search reuses the first occurrence, so
+  // legs that share a source and radius share a label and the engine
+  // computes each filtered field once. A xi leg carries radius zero,
+  // the bare (unfiltered) shear field.
+  //
+  // The row tables record each row's observable code (1 = Map3,
+  // 2 = xi+, 3 = xi-, the codes of covariance_3pcf.h) and the field
+  // labels of its legs.
   result["noise"] = py::array(noise.attr("copy")());
   std::vector<std::pair<int,double>> fields;
   py::array_t<int> row_fields({nrow, 3}), row_kind(nrow);
@@ -1443,13 +1477,14 @@ static py::dict covariance_inputs_3pcf(
 //
 // The input builders shape_noise and covariance_inputs register once,
 // on the module itself: they always copy, so no input-convention split
-// applies to them. The two-pass loop then runs the same compute
-// registrations twice: copying = false defines the production
-// versions, which borrow contiguous buffers, and copying = true
-// defines the notebook versions, which copy any view. Each lambda
-// captures only that flag and forwards to its binding above, so the
-// two submodules expose identical signatures with different input
-// conventions.
+// applies to them.
+//
+// The two-pass loop then runs the same compute registrations twice:
+// copying = false defines the production versions, which borrow
+// contiguous buffers, and copying = true defines the notebook
+// versions, which copy any view. Each lambda captures only that flag
+// and forwards to its binding above, so the two submodules expose
+// identical signatures with different input conventions.
 //
 // Parameters:
 //   module - the extension module; its production and notebook
@@ -1506,6 +1541,9 @@ void bind_threepcf_covariance(
       py::arg("pair_zero").noconvert(),
       py::arg("radial_weights").noconvert());
 
+  // The notebook twins copy each input into Armadillo storage
+  // (notebook_input_3pcf), run the wrapper of covariance_wrapper.cpp
+  // and hand the Armadillo result to NumPy through CARMA.
   notebook.def("filtered_pair", [](
       const py::object& ell, // [nell], angular multipoles
       const py::object& ell_weights, // [nell], d ell quadrature

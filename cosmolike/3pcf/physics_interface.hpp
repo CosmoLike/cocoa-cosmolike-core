@@ -7,10 +7,17 @@
 
 namespace cosmolike_interface {
 
-// Shared readers used by existing projection and transform bindings.
+// Dictionary readers shared with the transform and threepcf bindings.
+// parameters_physics fills physics_ia_3pcf (physics_3pcf.h) and
+// settings_physics_grid fills physics_grid_settings_3pcf
+// (physics_grid_3pcf.h); absent keys keep the C defaults, and an
+// unknown key stops the program.
 physics_ia_3pcf parameters_physics(const pybind11::dict& values);
 physics_grid_settings_3pcf settings_physics_grid(const pybind11::dict& values);
 
+// Registers PhysicsModel, ProjectionGrid and the model factories on
+// the module, then aliases the model constructors into the production
+// and notebook submodules, which bind_threepcf must create first.
 void bind_threepcf_physics(
   pybind11::module_& module // Python module receiving the bindings
 );

@@ -22,20 +22,40 @@
 #include <omp.h>
 #endif
 
+// threepcf.c: the C functions of the three-point (3PCF) module that sit
+// outside the physics model of physics_3pcf.c. Four uppercase banners
+// divide the file into two halves.
+//
+// - Bridge (first two banners). These functions read and write
+//   Cosmolike's global structs (cosmology, redshift, nuisance, Ntable)
+//   and this file's static bridge state. They assemble the input that
+//   the immutable physics model is created from.
+// - Kernels (last two banners). The aperture-mass and bin-averaged xi
+//   functions read only their arguments, flat C arrays the caller owns,
+//   and write only the caller's outputs. They read no global struct.
+//
+// SIMD (single instruction, multiple data) applies one operation to
+// several numbers at once; each number occupies a vector position
+// called a lane. The kernels use v2d, two doubles side by side, through
+// SIMDe: a header library that maps each operation to the processor's
+// vector instructions when they exist and to portable C otherwise.
+
 // ===========================================================================
 // CORE-STRUCT BRIDGE OF THE THREE-POINT PHYSICS MODEL
 // ===========================================================================
-// threepcf.h states the contract: this file reads the
-// global Cosmolike structs, adapts units and layout once at the
-// boundary, and assembles the physics_input_3pcf that the immutable
-// three-point model is created from. The model's own files stay
-// untouched; everything specific to the struct world lives here.
+// threepcf.h states the contract. The bridge reads the global Cosmolike
+// structs, adapts units and layout once at the boundary, and assembles
+// the physics_input_3pcf that the immutable three-point model is created
+// from. Everything that depends on the struct layout lives here, not in
+// the model files.
 //
-// The file has five parts, in order: the variance snapshot, the small
-// local helpers together with the variance-sampling controls, the
-// supplied-tier setters, the struct-read conversions with the cached
-// input factory, and the core struct installers the standalone module
-// uses in place of generic_interface.cpp.
+// The bridge has five parts, in order:
+//   1. the variance snapshot;
+//   2. local helpers and the variance-sampling controls;
+//   3. the supplied-tier setters;
+//   4. the struct-read conversions and the cached-input factory;
+//   5. the core struct installers, which fill the structs without
+//      generic_interface.cpp.
 
 // ---------------------------------------------------------------------------
 // Variance snapshot: copy smoothing quantities out of the shared
@@ -49,11 +69,14 @@
 // cosmology moves on, and halo callers can request their own redshift
 // and mass nodes without a second interpolation layer.
 //
-// reference_rho fixes the smoothing-radius convention R^3 =
-// 3 M / (4 pi reference_rho): each query mass is rescaled by
-// core_rho / reference_rho so that sigma(M) is evaluated at the
-// radius the caller's convention implies. Zero selects the core
-// matter density itself, which makes the rescaling factor one.
+// reference_rho fixes the smoothing-radius convention
+//
+//   R^3 = 3 M / (4 pi reference_rho).
+//
+// Each query mass is rescaled by core_rho / reference_rho, so sigma(M)
+// is evaluated at the radius the caller's convention implies. Zero
+// selects the core matter density itself, which makes the rescaling
+// factor one.
 //
 // Refuses (log_fatal + exit): a call inside an OpenMP parallel
 // region, a request with no output at all, missing output buffers for
@@ -148,7 +171,7 @@ double threepcf_core_variance_snapshot(
 
   // Reading on this thread builds each required table once. All returned
   // arrays are explicit copies, so the consuming covariance can later run
-  // in parallel while another retained model still owns earlier results.
+  // in parallel while another live model still owns earlier results.
   for (int iz=0; iz<nz; iz++) {
     const double a = 1.0/(1.0 + z[iz]);
     if (1 == include_fit) {
@@ -174,12 +197,13 @@ double threepcf_core_variance_snapshot(
 // Process-unique cache keys and nonces. A nonce is a fresh unique
 // number drawn whenever an input changes, so a cache that still holds
 // the previous number can tell, by one comparison, that its input
-// moved. The full core draws its keys from the C++ RandomNumber
-// singleton in generic_interface.cpp; this C file cannot reach it, so
-// a monotonic counter stands in. Uniqueness is the only property the
-// cache guards need: a key must never repeat a value a consumer may
-// still hold. The counter therefore never resets, not even in
-// reset_threepcf_core_bridge.
+// moved.
+//
+// The full core draws its keys from the C++ RandomNumber singleton in
+// generic_interface.cpp; this C file cannot reach it, so a monotonic
+// counter stands in. Uniqueness is the only property the cache guards
+// need: a key must never repeat a value a consumer may still hold. The
+// counter therefore never resets, not even in reset_threepcf_core_bridge.
 static uint64_t bridge_draw(void)
 {
   static uint64_t counter = 0;
@@ -189,12 +213,13 @@ static uint64_t bridge_draw(void)
 
 // The current node counts of the shared variance tables, read from
 // Ntable. They are the same counts the ordinary core's accuracy
-// initializer sets. A caller that wants a finer table should read a
-// baseline right after initial_setup, derive new counts from that
-// saved value, and install the complete set with the setter below
-// before requesting a variance snapshot: deriving from a saved
-// baseline keeps repeated refinements of one axis from multiplying
-// each other.
+// initializer sets.
+//
+// To refine a table, read a baseline right after initial_setup, derive
+// new counts from that saved value, and install the complete set with
+// the setter below before requesting a variance snapshot. Deriving from
+// a saved baseline keeps repeated refinements of one axis from
+// multiplying each other.
 threepcf_variance_sampling threepcf_core_variance_sampling(void)
 {
   const threepcf_variance_sampling sampling = {
@@ -235,9 +260,9 @@ void threepcf_core_set_variance_sampling(
   }
   // Every count was validated above, so the five fields change
   // together or not at all. The fresh Ntable.random tells every
-  // consumer keyed on it - the shared variance tables and the bridge
-  // guard - that the sampling moved; model owners already returned
-  // keep their immutable copies and stay valid.
+  // consumer keyed on it (the shared variance tables and the bridge
+  // guard) that the sampling moved; model owners already returned keep
+  // their immutable copies and stay valid.
   Ntable.N_M[NODES_DENSE] = sampling->mass_nodes;
   Ntable.N_a = sampling->scale_factor_nodes;
   Ntable.sigma_gauss_nr = sampling->gaussian_radius_nodes;
@@ -246,13 +271,16 @@ void threepcf_core_set_variance_sampling(
   Ntable.random = bridge_draw();
 }
 
-// Exact element-wise difference test for the supplied tier. The
-// supplied setters compare exact values on purpose: a rounded tolerance
-// (the fdiff of basics.h) could leave the nonce unchanged after a
-// genuine sub-tolerance parameter step, and the cached model would
-// silently keep the previous physics. Nonfinite values never reach this loop:
-// every setter scans its input first. Signed zeros
-// compare equal here; this is value comparison, not byte comparison.
+// Exact element-wise difference test for the supplied tier.
+//
+// The supplied setters compare exact values on purpose: a rounded
+// tolerance (the fdiff of basics.h) could leave the nonce unchanged
+// after a genuine sub-tolerance parameter step, and the cached model
+// would silently keep the previous physics.
+//
+// Nonfinite values never reach this loop: every setter scans its input
+// first. Signed zeros compare equal here; this is value comparison, not
+// byte comparison.
 static int bridge_differs(
   const double* stored, // [n] values the bridge holds
   const double* incoming, // [n] values a setter received
@@ -337,11 +365,14 @@ static struct {
     double* log_power;
     double* log_bispectrum;
   } feedback;
+  // Compatibility: physics_input_3pcf keeps a sigma8 field that never
+  // rescales the supplied power (physics_3pcf.h). The bridge forwards
+  // baseline.sigma8 into that field and compares it in the change test.
   struct {
     baseline_input_3pcf input; // required owned B; nz=0 means not installed
     int nz; // number of supplied background matter fractions
     double* omega_m_z; // matter fraction on the core background z
-    double sigma8; // retained interface scalar, part of the change test
+    double sigma8; // compatibility scalar, part of the change test
     uint64_t cosmology_key; // power/background state supplied with this B
     int stale; // set when a background scalar changes; B must be resupplied
   } baseline;
@@ -396,28 +427,35 @@ static void supplied_clear(void)
   supplied.suppress_only = 0;
 }
 
-// The bin count redshift.shear_zdist_table was allocated with is
-// redshift.shear_zdist_table_nbin (structs.h). The table holds one
-// n(z) row per bin plus the z row, so reading it under a larger
-// redshift.shear_nbin would run past the allocation; the model
-// refresh refuses that mismatch. A table installed under another
-// count is also reloaded without an entry-by-entry comparison, as in
-// generic_interface.cpp. The record lives with the table, not here:
-// generic_interface.cpp installs the same table, and a private copy
-// here would go out of date when it does.
+// Source-table bookkeeping. redshift.shear_zdist_table holds one n(z)
+// row per bin plus the z row, allocated for the bin count recorded in
+// redshift.shear_zdist_table_nbin (structs.h). Reading it under a larger
+// redshift.shear_nbin would run past the allocation, so the model
+// refresh refuses that mismatch.
+//
+// A table installed under another count is also reloaded without an
+// entry-by-entry comparison, as in generic_interface.cpp. The record
+// lives with the table, not here: generic_interface.cpp installs the
+// same table, and a private copy here would go out of date when it does.
 
 // ---------------------------------------------------------------------------
-// Supplied-tier setters. Shared discipline (threepcf.h):
-// Finite-value scan first, exact comparison against the stored copy, owned
-// replacement and one nonce redraw only when a model input changed.
-// Query-only selectors and amplitudes are read afresh by the IA adapter.
+// Supplied-tier setters. Each one follows the same steps (threepcf.h):
+//   1. scan the input for nonfinite values;
+//   2. compare it exactly with the stored copy;
+//   3. on a change of a model input, replace the owned copy and redraw
+//      the nonce once.
+// Query-only selectors and amplitudes redraw no nonce: the IA
+// translation reads them afresh at each query.
 // ---------------------------------------------------------------------------
 
-// The four background scalars must be finite, and sigma8 must be positive.
-// A change also flags the supplied matter bispectrum
-// as out of date (the refresh then demands a resupply): that table
-// is computed outside the bridge for one specific background, so new
-// scalars silently kept with the old table would mix two cosmologies.
+// The four background scalars must be finite, and sigma8 must be
+// positive. The model input reads none of them; the bridge keeps them
+// for its change test.
+//
+// A change flags the supplied matter bispectrum as out of date, and the
+// refresh then demands a resupply. That table is computed outside the
+// bridge for one specific background, so new scalars kept with the old
+// table would mix two cosmologies.
 void threepcf_bridge_set_scalars(
   const double ns, // primordial spectral index
   const double sigma8, // linear fluctuation amplitude at z = 0
@@ -701,17 +739,18 @@ void threepcf_bridge_set_feedback(
 
 // Install the theory-supplied absolute matter bispectrum B and the
 // matter fraction Omega_m(z), and certify them against the current
-// power/background state (cosmology.random). Every scalar, size and
-// array participates in the exact change test, so a caller that
-// resends identical tables keeps the cached model while still
-// renewing the certification for a new state; the bridge never
-// derives a cosmological background from B itself. A NULL baseline
-// clears the stored table, and the model then refuses to build.
+// power/background state (cosmology.random). A NULL baseline clears the
+// stored table, and the model then refuses to build.
+//
+// Every scalar, size and array enters the exact change test, so a caller
+// that resends identical tables keeps the cached model while still
+// renewing the certification for a new state. The bridge never derives a
+// cosmological background from B itself.
 void threepcf_bridge_set_baseline_bispectrum(
   const baseline_input_3pcf* baseline, // borrowed absolute B, NULL clears
   const double* omega_m_z, // matter fraction on background z [nz]
   const int nz, // background count
-  const double sigma8 // positive retained interface scalar (physics_3pcf.h)
+  const double sigma8 // positive compatibility scalar (physics_3pcf.h)
 )
 {
   if (NULL == baseline) {
@@ -816,22 +855,25 @@ void threepcf_bridge_set_prescriptions(
 
 // ---------------------------------------------------------------------------
 // IA (intrinsic alignment) parameters use the same convention in the
-// two-point core and the three-point module.
+// two-point core and the three-point module. Both codes write the
+// tidal-alignment coefficient as
 //
-// Both codes write C_1(z) = -A_1 c1rho Omega_m / D(z) times
-// ((1+z)/(1+z_pivot))^eta_1, with A_1 the tidal-alignment amplitude,
-// D(z) the growth factor and eta_1 the redshift exponent. C_2 has
-// its own amplitude A_2, exponent eta_2 and the common factor of
-// five. The module copies c1rho, pivot, amplitudes and exponents
+//   C_1(z) = -A_1 c1rho Omega_m / D(z) * [(1 + z)/(1 + z_pivot)]^eta_1,
+//
+// with A_1 the tidal-alignment amplitude, c1rho = C_1 rho_crit the
+// standard normalization, D(z) the growth factor and eta_1 the redshift
+// exponent. C_2 has its own amplitude A_2, exponent eta_2 and the common
+// factor of five.
+//
+// The module copies c1rho, the pivot, the amplitudes and the exponents
 // directly from the ordinary core; production defaults are
-// c1rho = 0.01389 and z_pivot = 0.62. Conversion from fastnc's older
-// normalization is confined to explicit upstream-comparison
-// notebooks.
+// c1rho = 0.01389 and z_pivot = 0.62. fastnc normalizes C_1 another way;
+// any conversion to its convention stays in comparison notebooks.
 //
 // The remaining slots translate without factors: b_TA (ia[2][0]) and
 // the velocity-shear amplitude C_t (ia[1][2]) are dimensionless
-// amplitudes defined by the same Gomes et al. (arXiv:2601.09133)
-// convention in both codes, and no two-point path reads C_t at all.
+// amplitudes defined by the same convention in both codes (Gomes et al.
+// (2026), arXiv:2601.09133). No two-point path reads C_t at all.
 // ---------------------------------------------------------------------------
 void threepcf_bridge_ia_from_core(
   physics_ia_3pcf* parameters // receives the translated parameters
@@ -873,13 +915,15 @@ void threepcf_bridge_ia_from_core(
     exit(1);
   }
   // One scalar b_TA serves the whole model. A leftover per-bin table
-  // (an earlier IA_REDSHIFT_BINNING setup in the same process) whose
-  // entries differ cannot be represented; refuse instead of silently
-  // collapsing it to bin 0. Under IA_REDSHIFT_EVOLUTION the setter
-  // writes slot 0 only, so untouched slots hold their reset zeros.
-  // threepcf_core_init_ia zeroes the rows on every mode change, so
-  // its own route never leaves such a table; the check stays for
-  // installers that do not reset (the full core's init_IA).
+  // whose entries differ (from an IA_REDSHIFT_BINNING setup earlier in
+  // the same process) cannot be represented; refuse it instead of
+  // silently collapsing it to bin 0.
+  //
+  // Under IA_REDSHIFT_EVOLUTION the setter writes slot 0 only, so
+  // untouched slots hold their reset zeros. threepcf_core_init_ia zeroes
+  // the rows on every mode change, so its own route never leaves such a
+  // table; the check guards installers that do not reset (the full
+  // core's init_IA).
   for (int i=1; i<redshift.shear_nbin; i++) {
     if (0.0 != nuisance.ia[2][i]
         && nuisance.ia[2][i] != nuisance.ia[2][0]) {
@@ -1000,15 +1044,19 @@ static void guard_current(
 }
 
 // dz/dchi at a node of the chi table, from the same finite-difference
-// derivative chi_all (cosmo3D.c) interpolates: inside bracket
-// [j, j+1], dchi/dz = down + dy (up - down), with up the centered
-// slope over (j, j+2), down the centered slope over (j-1, j+1) (one-
-// sided at j = 0) and dy the bracket fraction. Evaluated exactly at a
-// node, dy vanishes for every interior node, so the derivative is the
-// plain centered difference there; the last two nodes inherit
-// chi_all's clamped bracket (dy = 1 and dy ~ 2). hoverh0 is the
-// reciprocal of this same derivative, which is why the model's
-// dz/dchi row is defined as its inverse.
+// derivative that chi_all (cosmo3D.c) interpolates. Inside the bracket
+// [j, j+1] that derivative is
+//
+//   dchi/dz = down + dy (up - down),
+//
+// with up the centered slope over (j, j+2), down the centered slope
+// over (j-1, j+1) (one-sided at j = 0) and dy the bracket fraction.
+//
+// At every interior node dy vanishes, so the derivative is the plain
+// centered difference there; the last two nodes inherit chi_all's
+// clamped bracket (dy = 1 and dy ~ 2). hoverh0 is the reciprocal of
+// this same derivative, which is why the model's dz/dchi row is defined
+// as its inverse.
 static double bridge_dzdchi_node(
   const double* z, // [nz] redshift nodes of the chi table
   const double* c, // [nz] comoving distance chi at those nodes
@@ -1036,11 +1084,13 @@ uint64_t threepcf_bridge_generation(void)
 // ---------------------------------------------------------------------------
 // The cached-input factory. While the guard snapshot still matches
 // every table count and cache key, it returns NULL and the caller
-// keeps its current model. Otherwise it validates everything the
-// assembly reads, assembles a fresh physics_input_3pcf in the scratch
-// buffers, commits the new snapshot and returns the input; the caller
-// must create the model from it before touching the bridge again
-// (threepcf.h states the ownership and threading rules).
+// keeps its current model.
+//
+// Otherwise it validates everything the assembly reads, assembles a
+// fresh physics_input_3pcf in the scratch buffers, commits the new
+// snapshot and returns the input. The caller must create the model from
+// it before touching the bridge again (threepcf.h states the ownership
+// and threading rules).
 // ---------------------------------------------------------------------------
 const physics_input_3pcf* threepcf_bridge_refresh(void)
 {
@@ -1364,20 +1414,22 @@ void reset_threepcf_core_bridge(void)
   // The source table and its bin count belong to the redshift struct
   // (reset_redshift_struct clears both), so nothing source-related is
   // kept here.
+  //
   // guard.generation stays monotonic on purpose: a consumer that
   // cached a generation number across the reset must still observe
   // the next build as new.
 }
 
 // ===========================================================================
-// CORE STRUCT INSTALLERS (standalone-module equivalents)
+// CORE STRUCT INSTALLERS OF THE BRIDGE
 // ===========================================================================
 // Each installer mirrors its generic_interface.cpp original: the same
 // units, the same validation, the same fdiff change detection on the
 // stored values and the same cache-key bump on change (bridge_draw
-// stands in for the RandomNumber singleton). Deliberate divergences,
-// each tied to machinery the bridge does not exercise (cosmo3D.c
-// itself is compiled and linked - the variance tables below call it):
+// stands in for the RandomNumber singleton). A likelihood that fills
+// the structs through generic_interface.cpp does not call them.
+//
+// Deliberate differences, each tied to machinery the bridge never reads:
 //   - set_distances calls no set_chi_bucket_index (cosmo3D.c): the
 //     bridge walks the stored z axis directly;
 //   - set_growth leaves the growth-rate row f at zero (f_growth in
@@ -1385,9 +1437,7 @@ void reset_threepcf_core_bridge(void)
 //   - set_source_sample runs no nz_source_photoz warm-up and keeps no
 //     spline-convention caches (redshift_spline.c);
 //   - no OpenMP fill loops: these tables install once per model, and
-//     the serial fill keeps this file free of parallel regions.
-// In a full-core build the original installers run instead and these
-// stay unused.
+//     the serial fill keeps the bridge free of parallel regions.
 
 // set_cosmological_parameters equivalent: the background densities
 // and H0, with the same fdiff change test as the original.
@@ -1828,8 +1878,8 @@ void threepcf_core_set_source_sample(
               redshift.shear_zdist_zall[RANGE_MAX]);
     exit(1);
   }
-  // no nz_source_photoz warm-up: the spline machinery lives in
-  // redshift_spline.c, which this module does not compile
+  // no nz_source_photoz warm-up: the bridge never reads the spline
+  // caches of redshift_spline.c
   redshift.random_shear = bridge_draw();
 }
 
@@ -1885,10 +1935,11 @@ void threepcf_core_init_ia(
     // (structs.h): under IA_REDSHIFT_BINNING, ia[1][2] is the A_2
     // amplitude of bin 2, while under IA_REDSHIFT_EVOLUTION it is the
     // velocity-shear amplitude C_t. A value left by the old mode would
-    // be read with the new meaning. The rule is therefore: a mode
-    // change resets every IA amplitude to zero, and the caller
-    // installs them again under the new mode. A change of IA_MODEL
-    // alone keeps the amplitudes, since their meaning stays the same.
+    // be read with the new meaning.
+    //
+    // Rule: a mode change resets every IA amplitude to zero, and the
+    // caller installs them again under the new mode. A change of
+    // IA_MODEL alone keeps the amplitudes, since their meaning stays.
     if (nuisance.IA != ia_redshift_evolution) {
       for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
         nuisance.ia[0][i] = 0.0;
@@ -1916,8 +1967,8 @@ void threepcf_core_init_ia(
               ia_redshift_evolution);
     exit(1);
   }
-  // CFASTPT, the C FAST-PT implementation: the Python FAST-PT
-  // dispatch of the full core does not exist in this module.
+  // IA_code = 0 selects CFASTPT, the C FAST-PT implementation; the
+  // bridge never uses the Python FAST-PT dispatch of the full core.
   nuisance.IA_code = 0;
 }
 
@@ -2060,64 +2111,65 @@ void threepcf_core_initial_setup(void)
 // ===========================================================================
 // FINITE TRIANGLE INTEGRATION FOR APERTURE MASS
 // ===========================================================================
-// Aperture mass averages the projected mass density inside a circular
-// window with a compensated filter: the filter integrates to zero, so
-// a constant density sheet contributes nothing. The third moment of
-// the aperture mass measures the skewness of the projected density
-// field, and the four complex three-point correlations of the shear
-// contain the information to rebuild that moment. The kernels in this
-// file belong to the Gaussian aperture filter, whose Fourier transform
-// is U(ell*R) = (ell*R)^2 exp[-(ell*R)^2/2]/2, with ell the angular
-// multipole and R the aperture radius.
+// From here to the end of the file the functions read only their
+// arguments: flat C arrays the caller owns. They read no global struct
+// and no bridge state. The caller checks units, bin definitions, sizes,
+// finite inputs and that no two buffers overlap.
 //
-// The physical equations come from Schneider, Kilbinger & Lombardi
-// (2005), A&A 431, 9, Eqs. (62)-(69),
-// https://arxiv.org/abs/astro-ph/0308328. Their equal-radius limit is
-// the aperture statistic of Jarvis, Bernstein & Jain (2004), MNRAS
-// 352, 338. TreeCorr's _calculateT/calculateMap3 implementation by
-// Mike Jarvis provides the centroid/SAS convention. The application to
-// fastnc natural components follows the work of Sunao Sugiyama and
-// Rafael Gomes; repository credits and license notices accompany this
-// module. These routines implement the published math in C.
+// Aperture mass averages the projected mass density inside a circular
+// window with a compensated filter: the filter integrates to zero, so a
+// constant density sheet contributes nothing. Its third moment measures
+// the skewness of the projected density field.
+//
+// The four complex three-point correlations of the shear (the natural
+// components Gamma_0..Gamma_3) contain the information to rebuild that
+// moment. The kernels belong to the Gaussian aperture filter, whose
+// Fourier transform is
+//
+//   U(ell R) = (ell R)^2 exp[-(ell R)^2 / 2] / 2,
+//
+// with ell the angular multipole and R the aperture radius.
+//
+// Sources (CREDITS.md and the license notices give the full credits):
+//   - unequal-radius aperture statistics: Schneider, Kilbinger &
+//     Lombardi (2005), A&A 431, 9, arXiv:astro-ph/0308328;
+//   - equal-radius limit: Jarvis, Bernstein & Jain (2004), MNRAS 352,
+//     338;
+//   - centroid and SAS conventions: TreeCorr's _calculateT and
+//     calculateMap3 (Jarvis);
+//   - natural components: fastnc, Sugiyama et al. (2024),
+//     arXiv:2407.01798, and the aperture workflow of Gomes et al.
+//     (2025), arXiv:2503.03964.
+// These routines implement the published math in C.
 //
 // A finite side-angle-side (SAS) grid labels a triangle by two side
-// lengths and the angle between them. The aperture entry points
-// integrate the triangle bins the caller passes in, and nothing else;
-// a last entry point serves the covariance pipeline by bin-averaging
-// the two-point functions xi+ and xi- from caller-supplied spectra. A
-// finite set of bins is not the infinite-domain aperture statistic.
+// lengths and the angle between them. The aperture functions integrate
+// the triangle bins the caller passes in, and nothing else; a finite
+// set of bins is not the infinite-domain aperture statistic.
+//
 // Finite coverage and quadrature can therefore mix E modes (the
 // curl-free shear pattern that gravitational lensing produces) with B
 // modes (the divergence-free pattern), even when the physical field
 // carries E modes only.
 //
-// Arrays are flat, caller-owned C buffers, and this file reads no core
-// cosmology state. The caller checks units, bin definitions, sizes,
-// finite inputs and the absence of overlap between buffers. In
-// particular, the opening angle phi lies strictly between zero and pi.
-// That bound excludes collinear triangles, whose centroid can coincide
-// with a vertex; at such a vertex the direction that projects the
-// spin-2 shear is undefined. Nearly collinear triangles stay inside
-// the domain, so the caller still needs to check their numerical
-// accuracy.
+// The opening angle phi lies strictly between zero and pi. That bound
+// excludes collinear triangles, whose centroid can coincide with a
+// vertex; at such a vertex the direction that projects the spin-2 shear
+// is undefined. Nearly collinear triangles stay inside the domain, so
+// the caller still checks their numerical accuracy.
 
-// SIMD (single instruction, multiple data) applies one operation to
-// several numbers at once; each number occupies a vector position
-// called a lane. The type v2d holds two doubles side by side. Each
-// loop below says what its two lanes carry: the aperture contraction
-// gives each lane a separate output, whose triangle sum accumulates
-// in a fixed order and never mixes with the other lane, while the
-// two-point quadrature gives the lanes adjacent nodes of one sum and
-// adds them back in the scalar order. SIMDe translates each operation
-// into the processor's vector instructions when they exist, and into
-// portable C when they do not. This file keeps no optional scalar
-// implementation.
+// v2d holds two doubles, one per SIMD lane (the file header defines
+// SIMD). The aperture contraction gives each lane a separate output,
+// whose triangle sum accumulates in a fixed order and never mixes with
+// the other lane. The two-point quadrature gives the lanes adjacent
+// nodes of one sum and adds them back in the scalar order. No optional
+// scalar implementation exists.
 typedef simde__m128d v2d;
 
 
 // A positive physical length can still overflow or underflow the
-// dimensionless products below. The checks in this file stop the
-// program before a zero or infinite denominator enters a kernel,
+// dimensionless products below. The checks below stop the program
+// before a zero or infinite denominator enters a kernel,
 // because replacing such a value by a clipped one would change the
 // kernel silently. Each check names the arithmetic stage that failed
 // through log_fatal and then exits.
@@ -2127,22 +2179,24 @@ typedef simde__m128d v2d;
 // Four complex kernels for one ordered set of aperture radii.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
-// Work in units of the first aperture radius R1. The triangle then has
-// its vertices at x_0 = 0 (the vertex of radius R1), at the complex
-// number x_1 = other = (d3/R1) exp(i phi) (the vertex of radius R2),
-// and at the real number x_2 = side = d2/R1 (the vertex of radius R3).
-// Each vertex carries a complex offset q_i = c - x_i pointing from the
-// vertex to the centroid c = (side + other)/3 (the code's centroid[i]),
-// and the three offsets add to zero because the centroid is the mean
-// of the vertices.
+// Work in units of the first aperture radius R1. The triangle vertices
+// are complex numbers:
+//   x_0 = 0                            the vertex of radius R1;
+//   x_1 = other = (d3/R1) exp(i phi)   the vertex of radius R2;
+//   x_2 = side = d2/R1 (real)          the vertex of radius R3.
 //
-// The offsets carry the two pieces of the kernel. Their squared
-// lengths |q_i|^2 feed the Gaussian aperture convolution, and these
-// are invariant when the whole triangle rotates. Their phases record
-// how each vertex is oriented around the centroid. A shear is a
-// spin-2 quantity: rotating the reference direction shifts its
-// complex phase by twice the rotation angle, and the phases of the
-// q_i supply exactly that rotation at each vertex.
+// Each vertex carries a complex offset q_i = c - x_i pointing from the
+// vertex to the centroid c = (side + other)/3 (the code's centroid[i]).
+// The three offsets add to zero because the centroid is the mean of the
+// vertices.
+//
+// The offsets carry the two pieces of the kernel:
+//   - their squared lengths |q_i|^2 feed the Gaussian aperture
+//     convolution and stay the same when the whole triangle rotates;
+//   - their phases record how each vertex is oriented around the
+//     centroid. A shear is a spin-2 quantity: rotating the reference
+//     direction shifts its complex phase by twice the rotation angle,
+//     and the phases of the q_i supply exactly that rotation.
 //
 // Unequal radii (R1, R2, R3) enter through the dimensionless weights
 //
@@ -2152,18 +2206,19 @@ typedef simde__m128d v2d;
 // where Theta2 averages the three pairwise products of squared radii
 // and takes a square root: an effective squared radius in units of
 // R1^2, so for equal radii every a_i is 1. The weights build the
-// dimensionless filter functions f_i and g_i of Schneider, Kilbinger
-// & Lombardi 2005 (astro-ph/0308328, Eqs. 65 and 69), which carry the
-// whole effect of the unequal filter sizes.
+// dimensionless filter functions f_i and g_i of Schneider, Kilbinger &
+// Lombardi (2005), which carry the whole effect of the unequal filter
+// sizes.
 //
 // The four kernels differ only in which shear is conjugated. Kernel 0
-// conjugates none. Kernel i (i = 1, 2, 3) conjugates the shear at the
-// vertex with centroid offset q_i. The loop below cycles through the
-// vertices because each kernel evaluates the same published
-// expression, read from a different starting vertex.
+// conjugates none. Kernel i (i = 1, 2, 3) conjugates the shear at
+// vertex x_{i-1}, whose centroid offset is q_{i-1}. The loop below
+// cycles through the vertices because each kernel evaluates the same
+// published expression, read from a different starting vertex.
 //
 // Cache invalidation: no cache. The inputs describe one triangle and
 // one ordered radius triplet, so there is nothing to reuse.
+//
 // Thread safety: the helper writes only local arrays and the caller's
 // four output values. static keeps it private to this file; inline
 // lets the compiler expand calls while an unoptimized debug build
@@ -2249,11 +2304,12 @@ static inline void aperture_kernel_3pcf(
 
   // Loop overview: one iteration computes, for one vertex, its squared
   // distance from the centroid and the two filter values f_i and g_i
-  // that encode the unequal aperture radii. The indices next and last
-  // walk the other two vertices in cyclic order, because the published
-  // filter at a vertex mixes the aperture weights a_i of its two
-  // neighbors. conj changes i to -i and therefore reverses a complex
-  // phase.
+  // that encode the unequal aperture radii.
+  //
+  // The indices next and last walk the other two vertices in cyclic
+  // order, because the published filter at a vertex mixes the aperture
+  // weights a_i of its two neighbors. conj changes i to -i and therefore
+  // reverses a complex phase.
   for (int vertex=0; vertex<3; vertex++) {
     const int next = (vertex + 1)%3;
     const int last = (vertex + 2)%3;
@@ -2286,7 +2342,7 @@ static inline void aperture_kernel_3pcf(
 
   // Integrating the triangle over the common aperture center leaves a
   // Gaussian in the centroid offsets; exponent is its argument, the Z
-  // of Schneider, Kilbinger & Lombardi 2005 (astro-ph/0308328). The
+  // of Schneider, Kilbinger & Lombardi (2005). The
   // division by theta4 in the prefactor restores the area
   // normalization in units of the first aperture radius R1.
   const double exponent =
@@ -2321,11 +2377,12 @@ static inline void aperture_kernel_3pcf(
   // Loop overview: one iteration builds the kernel that conjugates the
   // shear at one vertex. Conjugating one shear brings in the
   // lower-degree Gaussian moments of Schneider, Kilbinger & Lombardi
-  // 2005 (astro-ph/0308328, Eq. 68): the three terms below have
-  // degrees six, four and two in the centroid offset lengths. phase_b
-  // is the paper's quantity b, the conjugated-squared centroid offset
-  // of this vertex times the offsets of the other two; it carries the
-  // phase difference that the conjugated vertex introduces.
+  // (2005): the three terms below have degrees six, four and two in the
+  // centroid offset lengths.
+  //
+  // phase_b is the paper's quantity b: the conjugated-squared centroid
+  // offset of this vertex times the offsets of the other two. It carries
+  // the phase difference that the conjugated vertex introduces.
   for (int vertex=0; vertex<3; vertex++) {
     const int next = (vertex + 1)%3;
     const int last = (vertex + 2)%3;
@@ -2356,11 +2413,13 @@ static inline void aperture_kernel_3pcf(
 // PHYSICAL DERIVATION & LOGIC FLOW
 // The aperture third moment integrates the shear correlations over all
 // triangle shapes. Write the first side as the real length s and the
-// second side as the complex number t; the integral then runs over s
-// and over the two-dimensional t with the polar area measure
-// s ds d^2t/(2 pi), where d^2t = |t| d|t| dphi. Both side grids bin
-// logarithmically, so ds = s dlnd and d|t| = |t| dlnd, and one
-// triangle bin carries the measure
+// second side as the complex number t. The integral runs over s and
+// over the two-dimensional t with the polar area measure
+//
+//   s ds d^2t / (2 pi),   d^2t = |t| d|t| dphi.
+//
+// Both side grids bin logarithmically, so ds = s dlnd and
+// d|t| = |t| dlnd, and one triangle bin carries the measure
 //
 //   measure = s^2 |t|^2 dlnd^2 dphi/(2 pi).
 //
@@ -2375,23 +2434,27 @@ static inline void aperture_kernel_3pcf(
 // tomographic permutation identity.
 //
 // The four kernels T_mu pair with the four natural components Gamma_mu
-// of the shear three-point correlation, and the real part of
-// (1/4) sum_mu T_mu Gamma_mu is the real aperture third moment. This
-// function folds the bin measure and the factor 1/4 into the weights,
-// so applying them later is one complex dot product. The input Gamma
-// must already carry the projection and the component ordering that
-// threepcf.h documents.
+// of the shear three-point correlation, and the real aperture third
+// moment is
+//
+//   <M_ap^3> = Re[ (1/4) sum_mu T_mu Gamma_mu ].
+//
+// This function folds the bin measure and the factor 1/4 into the
+// weights, so applying them later is one complex dot product. The input
+// Gamma must already carry the projection and the component ordering
+// that threepcf.h documents.
 //
 // Cache invalidation: this function always overwrites every weight. A
 // caller who keeps the weights must rebuild them after any change of
 // coordinates, bin widths, radii or conventions, even when the array
-// dimensions stay the same. Cosmology alone never changes these
-// purely geometric weights.
+// dimensions stay the same. Cosmology alone never changes these purely
+// geometric weights.
+//
 // Thread safety: each OpenMP worker owns one (filter, first-side-bin)
-// slice of the output. All workers read the same inputs, and no two
-// workers write the same slice. When an enclosing OpenMP team is
-// already active this function runs inside it without opening a
-// nested team, so concurrent callers must pass separate outputs.
+// slice of the output; all workers read the same inputs. When an
+// enclosing OpenMP team is already active, this function runs on the
+// calling thread without opening a nested team, so concurrent callers
+// must pass separate outputs.
 // ---------------------------------------------------------------------------
 void aperture_weights_3pcf(
   const int nd2,                 // first-side count
@@ -2464,17 +2527,19 @@ void aperture_weights_3pcf(
           *other_length*other_length;
 
         // Loop overview: each angle fixes one triangle. The first side
-        // lies along the positive real axis, and the second side sits
-        // at other_length*(cos(phi) + i sin(phi)) = other_length*
-        // exp(i*phi): in this file the opening angle rotates the
-        // second side counterclockwise from the first. transform_3pcf.c
-        // draws the same angle clockwise because it follows fastnc,
-        // whose angle is minus TreeCorr's (arXiv:2407.01798); the
-        // correlations that meet these weights arrive in the TreeCorr
-        // component order and sign, so each file draws its own
-        // convention. phi stays the fastest-changing index, so the
-        // flat triangle index below matches the layout the header
-        // documents.
+        // lies along the positive real axis and the second side at
+        //
+        //   other_length exp(i phi) = other_length (cos phi + i sin phi),
+        //
+        // so the opening angle turns the second side counterclockwise
+        // from the first. phi stays the fastest-changing index, so the
+        // flat triangle index below matches the layout of threepcf.h.
+        //
+        // transform_3pcf.c draws the same angle clockwise because it
+        // follows fastnc, whose angle is minus TreeCorr's (Sugiyama et
+        // al. (2024), arXiv:2407.01798). The correlations that meet
+        // these weights arrive in the TreeCorr component order and
+        // sign, so each file draws its own convention.
         for (int angle=0; angle<nphi; angle++) {
           const double complex other = other_length
             *(cos(phi[angle]) + I*sin(phi[angle]));
@@ -2513,21 +2578,25 @@ void aperture_weights_3pcf(
 // PHYSICAL DERIVATION & LOGIC FLOW
 // Write one weight as w = wr + i*wi and one correlation value as
 // gamma = gr + i*gi. The real part of their product is
+//
 //   Re(w gamma) = wr*gr - wi*gi,
+//
 // and the aperture moment sums this expression over the four natural
 // components and over every triangle. Each source combination is an
 // independent sum, and all of them share the same geometric weights.
+//
 // Any multiplicative shear calibration belongs in the correlations the
 // caller passes in, or in a calibration the caller applies to the
 // result afterward.
 //
 // Cache invalidation: no cache and no allocation. This function
 // borrows the weights and correlations read-only.
+//
 // Thread safety: one worker owns one source combination and one pair
 // of aperture outputs. The two SIMD lanes hold those two outputs and
 // accumulate components, then triangles, in a fixed order. No
-// horizontal sum and no OpenMP reduction mixes the lanes, so the
-// thread count cannot change the summation order of any output.
+// horizontal sum (a sum across lanes) and no OpenMP reduction mixes the
+// lanes, so the thread count cannot change the summation order.
 // ---------------------------------------------------------------------------
 void aperture_apply_3pcf(
   const int nfilter,             // aperture-triplet count
@@ -2548,12 +2617,14 @@ void aperture_apply_3pcf(
   const int filter_pairs = nfilter/2 + nfilter%2;
 
   // Scalar meaning of each independent output lane:
+  //
   //   sum += wr[row]*gamma_real[row] - wi[row]*gamma_imag[row];
+  //
   // Both lanes read the same correlation values and apply different
   // aperture weights. When nfilter is odd, the last pair loads its
   // single aperture into both lanes, and the guarded store at the end
-  // discards the duplicate lane; the duplication keeps every weight
-  // read inside the arrays.
+  // discards the duplicate lane; the duplication keeps every weight read
+  // inside the arrays.
 #ifdef _OPENMP
   // A single source combination often asks for only a few aperture
   // radii, and workers beyond the number of independent output pairs
@@ -2639,14 +2710,16 @@ void aperture_apply_3pcf(
 //   xi[row] = integral ell dell/(2*pi) Jbar(ell) [C_E(ell) + sign*C_B(ell)],
 //
 // from E-mode and B-mode angular power spectra the caller already
-// evaluated on the quadrature nodes. Jbar is the cylindrical Bessel
-// function J_0 (for xi+, sign = +1) or J_4 (for xi-, sign = -1)
-// averaged over the row's separation nodes with the row's own weights;
-// the E and B spectra add for xi+ and subtract for xi-. The function
-// performs no ell interpolation and no binary search, so the caller
-// controls the quadrature completely. The additive noise bias of the
-// estimator is not removed. Argument shapes and units: see the
-// declaration in threepcf.h.
+// evaluated on the quadrature nodes. Jbar is a cylindrical Bessel
+// function averaged over the row's separation nodes with the row's own
+// weights:
+//   - sign = +1, xi+: Jbar averages J_0, and the E and B spectra add;
+//   - sign = -1, xi-: Jbar averages J_4, and the B spectrum subtracts.
+//
+// The function performs no ell interpolation and no binary search, so
+// the caller controls the quadrature completely. The additive noise
+// bias of the estimator is not removed. Argument shapes and units: see
+// the declaration in threepcf.h.
 // ---------------------------------------------------------------------------
 void covariance_xi_from_power_3pcf(
   int nrow, // number of xi rows
@@ -2734,11 +2807,13 @@ void covariance_xi_from_power_3pcf(
   }
 
   // Contract each row's spectra with its kernel; one worker owns a row.
-  // scalar: for every ell node l,
+  // The scalar calculation, for every ell node l, is
+  //
   //   sum += kernel[l]*(ce[l] + sign*cb[l]);
-  // The vector loop runs two consecutive nodes per pass - lane 0 holds
-  // node l, lane 1 holds node l + 1 - and adds lane 0 before lane 1,
-  // the scalar accumulation order.
+  //
+  // The vector loop runs two consecutive nodes per pass (lane 0 holds
+  // node l, lane 1 holds node l + 1) and adds lane 0 before lane 1, the
+  // scalar accumulation order.
   #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
   for (int row=0; row<nrow; row++) {
     const double* kernel = kernels + (size_t)row_kernel[row]*nell;
@@ -2773,9 +2848,12 @@ void covariance_xi_from_power_3pcf(
     }
 
     if (l < nell) {
-      // Round the product before the final addition, as every SIMD
-      // lane does; without the volatile the strict build may fuse this
-      // scalar tail into an FMA with a different rounding.
+      // An odd nell leaves this last node. An FMA (fused multiply-add)
+      // computes a*b + c with one rounding, while the SIMD lanes above
+      // round the product and the sum separately. volatile makes the
+      // compiler store the rounded product in memory before the
+      // addition, so it cannot fuse the two into an FMA, and this node
+      // rounds exactly like the lanes.
       volatile double weighted = kernel[l]*(ce[l] + sign[row]*cb[l]);
       sum += weighted;
     }

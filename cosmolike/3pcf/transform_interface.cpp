@@ -30,17 +30,22 @@ using transform_indices = py::array_t<int, py::array::c_style>;
 // ---------------------------------------------------------------------------
 // transform_interface.cpp: the pybind entry points of the transform stage
 // of the shear three-point pipeline. Python supplies bispectrum Legendre
-// coefficients - or a prepared physical grid that evaluates them - and
+// coefficients (or a prepared physical grid that evaluates them) and
 // receives the natural components of the shear three-point function on
 // a fixed triangle grid, plus their aperture-moment contractions.
 //
-// Two routes reach the same C engines. The production route borrows
-// C-contiguous float64 NumPy arrays after dtype, layout, alignment and
-// finiteness checks, and allocates NumPy results directly. The notebook
-// route copies arbitrary NumPy-compatible input through Armadillo, so
-// sliced, Fortran-order and read-only arrays also work. The C plan
-// copies all geometry at construction, so mutating the original NumPy
-// arrays afterwards cannot invalidate a running or later transform.
+// Two routes reach the same C engines:
+//
+// - production borrows C-contiguous float64 NumPy arrays after dtype,
+//   layout, alignment and finiteness checks, and allocates NumPy
+//   results directly;
+// - notebook copies arbitrary NumPy-compatible input through
+//   Armadillo, so sliced, Fortran-order and read-only arrays also
+//   work, and returns its results through CARMA (see the terms below).
+//
+// The C plan copies all geometry at construction, so mutating the
+// original NumPy arrays afterwards cannot invalidate a running or
+// later transform.
 //
 // Every call keeps the GIL - Python's global interpreter lock, which
 // serializes Python threads - because each plan owns one set of mutable
@@ -79,6 +84,12 @@ using transform_indices = py::array_t<int, py::array::c_style>;
 //       source triplet, that tabulates the projected bispectrum; the
 //       plan rereads the table instead of repeating the line-of-sight
 //       projection quadrature for every triangle.
+//   CARMA - the library that converts Armadillo containers into NumPy
+//       arrays.
+//   FFTW - the FFT library of the C plans; an FFTW plan (a recipe)
+//       fixes the length and memory layout of one transform.
+//   TATT, NLA - the tidal alignment and tidal torquing model of
+//       intrinsic alignments, and its nonlinear alignment baseline.
 // ---------------------------------------------------------------------------
 
 
@@ -177,13 +188,16 @@ static int projection_transform(
 // Convert any notebook input into an owning Armadillo array of the
 // requested rank. numpy.asarray performs the conversion inside Python
 // itself, so this helper accepts whatever asarray accepts: lists,
-// sliced views, read-only and Fortran-order arrays. The threepcf
-// notebook converter instead insists on a NumPy array, because a long
-// Python list that enters through the binding-level caster can arrive
-// zero-filled; asarray runs before any caster and does not share that
-// hazard. astype(copy=True, order="F") then yields an aligned owning
-// temporary whose storage order matches Armadillo, and one further
-// copy gives Armadillo ownership, so no borrowed lifetime escapes.
+// sliced views, read-only and Fortran-order arrays.
+//
+// The threepcf notebook converter instead insists on a NumPy array,
+// because a long Python list that enters through the binding-level
+// caster can arrive zero-filled. asarray runs before any caster and
+// does not share that hazard.
+//
+// astype(copy=True, order="F") then yields an aligned owning temporary
+// whose storage order matches Armadillo, and one further copy gives
+// Armadillo ownership, so no borrowed lifetime escapes.
 template <typename Array>
 static Array notebook_transform_input(
     const py::object& values, // any NumPy-compatible notebook input
@@ -230,7 +244,8 @@ static Array notebook_transform_input(
 
 // ---------------------------------------------------------------------------
 // Retained double-Bessel preparation for repeated integrands on one grid.
-// A workspace contains two FFTW recipes and the Mellin and bias tables.
+// A workspace contains two FFTW plans and the Mellin-kernel and bias
+// tables of the FFTLog algorithm (transform_3pcf.c derives them).
 // Those depend on the fixed grid and settings, while the Fourier
 // coefficients depend on the latest input. Keeping the workspace therefore
 // avoids repeated preparation without treating old coefficients as new data.
@@ -362,7 +377,7 @@ class bessel_owner_3pcf {
   }
 
   // Notebook twin of inverse: the Armadillo result returns through
-  // carma as an independently owned NumPy array.
+  // CARMA as an independently owned NumPy array.
   py::object inverse_notebook(
       const int order1, // first cylindrical Bessel order
       const int order2 // second cylindrical Bessel order
@@ -470,9 +485,9 @@ class bessel_owner_3pcf {
 
 // ---------------------------------------------------------------------------
 // transform_owner_3pcf: the Python-visible transform plan. A plan is the
-// precomputed geometry of one triangle configuration - the Fourier
+// precomputed geometry of one triangle configuration (the Fourier
 // grid, the radial bins the caller picks, the opening angles and the
-// angular-coupling table - together with the FFTW scratch that turns
+// angular-coupling table) together with the FFTW scratch that turns
 // b_L into natural components on that geometry.
 //
 // Ownership and lifetime. The constructor builds the C plan, which
@@ -672,6 +687,7 @@ class transform_owner_3pcf {
     return output;
   }
 
+  // Lower edges theta_ of the selected radial bins, [ntheta], radians.
   transform_array theta() const
   {
     // Return an independent copy, so a Python-side write cannot reach
@@ -748,6 +764,8 @@ class transform_owner_3pcf {
     return output.attr("reshape")(py::make_tuple(real_copy.n_rows));
   }
 
+  // Independent copy of the full reversed grid theta = xy/ell, [nell],
+  // radians.
   transform_array theta_full() const
   {
     transform_array result(nell_);
@@ -757,12 +775,13 @@ class transform_owner_3pcf {
 
   // Prepare the finite-SAS aperture measurement on this plan's fixed
   // triangle grid. Each requested data-vector row names an ordered
-  // source triplet and one triplet of aperture radii, and this method
+  // source triplet and one triplet of aperture radii. This method
   // stores everything aperture_vector later needs: the deduplicated
   // triplet and radius lists, the finite-bin integration weights and
-  // the resolved projection settings. Repeated triplets then share
-  // one projection and repeated radius triplets share one weight
-  // table, however many rows request them.
+  // the resolved projection settings.
+  //
+  // Repeated triplets then share one projection and repeated radius
+  // triplets share one weight table, however many rows request them.
   //
   // Returns nothing; it only fills this plan's aperture_* members.
   // Refuses row tables whose bin and radius counts disagree, a side
@@ -856,6 +875,7 @@ class transform_owner_3pcf {
     // unique radius triplet, so aperture_vector later projects each
     // distinct triplet once and contracts each distinct radius set
     // once, whatever the number of rows that reuse them.
+    //
     // The row tables are built in locals and installed only after every
     // row passed its checks, so a refused request leaves the plan as it
     // was. The settings dictionary is converted first for the same
@@ -945,14 +965,16 @@ class transform_owner_3pcf {
   // Evaluate the aperture data vector for one physical model:
   // project each unique ordered source triplet once, transform it to
   // natural components, contract it with each unique weight table
-  // and assign the values back to their original rows. Physical
-  // grids are rebuilt on every call, so no cosmology-dependent table
-  // survives between likelihood evaluations; only geometry and FFT
-  // scratch persist in this plan.
+  // and assign the values back to their original rows.
   //
-  // component selects the physical content: 0 the total prediction,
-  // 1 the NLA (nonlinear linear alignment) baseline alone, 2 the
-  // intrinsic-alignment residual beyond that baseline.
+  // Physical grids are rebuilt on every call, so no cosmology-dependent
+  // table survives between likelihood evaluations; only geometry and
+  // FFT scratch persist in this plan.
+  //
+  // component selects the physical content:
+  //   0 - the total prediction
+  //   1 - the NLA baseline alone
+  //   2 - the intrinsic-alignment residual beyond that baseline
   //
   // Returns one aperture moment per initialized row, scaled by the
   // optional shear-calibration factor of that row's sources. Refuses
@@ -1073,21 +1095,25 @@ class transform_owner_3pcf {
 
   // Decompose the aperture prediction along two axes at once: the
   // physical operator and the placement of the intrinsic shapes. A
-  // placement label such as GGI reads leg by leg - G marks a
-  // gravitationally lensed shear, I an intrinsic shape - so GGI puts
+  // placement label such as GGI reads leg by leg (G marks a
+  // gravitationally lensed shear, I an intrinsic shape), so GGI puts
   // the intrinsic shape on the third leg and IIG on the first two.
+  //
   // Each (operator, placement) term is evaluated directly, by
   // selecting legs inside the C engine, because subtracting two
   // near-equal totals would lose the small intrinsic-alignment terms
   // to cancellation.
   //
-  // Returns a dict: "operators" and "placements" name the first two
-  // axes of "values" [5, 8, nrow]; "total" is the full prediction
-  // and "closure" the sum of all terms minus that total, a
-  // cross-check that must vanish to rounding. Refuses a preselected
-  // operator or leg placement in ia and, on the prepared route, an
-  // unsigned baseline, because the decomposition must control both
-  // choices itself.
+  // Returns a dict:
+  //   operators, placements - names of the first two axes of values
+  //   values  - [5, 8, nrow] terms
+  //   total   - [nrow] full prediction
+  //   closure - [nrow] sum of all terms minus total; a cross-check
+  //             that must vanish to rounding
+  //
+  // Refuses a preselected operator or leg placement in ia and, on the
+  // prepared route, an unsigned baseline, because the decomposition
+  // must control both choices itself.
   py::dict aperture_components(
     const py::object& model, // same physical input as the total prediction
     const py::dict& ia, // full IA choice, without a preselected operator
@@ -1171,6 +1197,8 @@ class transform_owner_3pcf {
 
   // Diagnostic arrays are copies: notebook edits cannot change retained FFT
   // geometry or the triangle selection used by later likelihood calls.
+  // weights_real returns the real parts of the finite-bin aperture
+  // weights, [nfilter, 4, ntheta*ntheta*nphi].
   transform_array weights_real() const
   {
     transform_array result({aperture_nfilter_, 4, ntheta_*ntheta_*nphi_});
@@ -1179,6 +1207,7 @@ class transform_owner_3pcf {
     return result;
   }
 
+  // Imaginary parts of the same weights, same shape.
   transform_array weights_imag() const
   {
     transform_array result({aperture_nfilter_, 4, ntheta_*ntheta_*nphi_});
@@ -1270,7 +1299,7 @@ class transform_owner_3pcf {
 // Returns the pair (ell, indices): the grid [length] and, for each
 // side edge, the index of its node in the reversed grid. Refuses
 // nonpositive or disordered bounds, side edges that are not equally
-// log-spaced at width dlnt, and a grid beyond 65536 nodes - a cap
+// log-spaced at width dlnt, and a grid beyond 65536 nodes, a cap
 // that keeps the quadratic [nell, nell] transform stages affordable.
 // ---------------------------------------------------------------------------
 static py::tuple aligned_fft_grid_3pcf(
@@ -1627,18 +1656,13 @@ static void bind_transform_notebook_3pcf(
 // ============================================================================
 
 // ---------------------------------------------------------------------------
-// Angular coupling table G_ML(psi). The C routine evaluates
+// Angular coupling table G_ML(psi) at the query opening angles psi in
+// [0, pi/2]: legendre_coupling_3pcf (transform_3pcf.h) defines G_ML,
+// which couples Legendre degree L to angular Fourier mode M.
 //
-//   G_ML(psi) = 4 pi integral_0^pi P_L(cos delta)
-//               cos(2 beta_bar + M delta) d delta,
-//
-// where P_L is the Legendre polynomial of degree L, M is the angular
-// Fourier mode, delta is the integration angle and beta_bar is the
-// triangle phase that the coupling geometry fixes (transform_3pcf.c
-// derives it). The query angle psi lies in [0, pi/2]. npsi = 0
-// evaluates the exact finite Fourier sum at every query; npsi >= 2
-// interpolates a uniform table of that length, matching fastnc's
-// tabulation convention.
+// npsi = 0 evaluates the exact finite Fourier sum at every query;
+// npsi >= 2 interpolates a uniform table of that length, matching
+// fastnc's tabulation convention.
 //
 // The cutoff guard also keeps lmax + mmax within int range, because
 // the coupling's Fourier sum reaches the combined harmonic M + L.
@@ -1681,15 +1705,13 @@ static transform_array coupling_production(
 //   g(theta1, theta2) = integral dln(ell1) dln(ell2) f(ell1, ell2)
 //                       J_order1(ell1 theta1) J_order2(ell2 theta2),
 //
-// with J_n the cylindrical Bessel function of the first kind. FFTLog
-// evaluates it: the bias nu divides a power-law tilt out of the
-// integrand so the logarithmic-grid integral becomes a convolution,
-// which the FFT turns into a product of coefficients; xy places the
-// output grid through theta = xy/ell on the reversed grid; the
-// optional taper suppresses the highest log-frequency coefficients to
-// damp the ringing the FFT's periodic assumption causes. A positive
-// dlnt averages each output over the radial bin [theta, theta e^dlnt]
-// with measure theta dtheta instead of returning point values.
+// with J_n the cylindrical Bessel function of the first kind.
+// transform_3pcf.c derives the FFTLog algorithm; the settings nu, xy
+// and taper are defined in the terms at the top of this file.
+//
+// A positive dlnt averages each output over the radial bin
+// [theta, theta e^dlnt] with measure theta dtheta instead of returning
+// point values.
 //
 // Returns:
 //   NumPy array [nell, nell]: g on the theta = xy/reversed(ell) grid.
@@ -1804,10 +1826,10 @@ void bind_threepcf_transform(
   py::class_<bessel_owner_3pcf>(production, "TwoBesselPlan")
       .def(py::init<const transform_array&, int, double, double, double,
           double, int, bool, double>(),
-          "Immutable double-Bessel FFTLog geometry, kernels and FFTW "
-          "plans. max_order prepares every cylindrical Bessel order "
-          "from zero through that value. Each object owns separate "
-          "scratch; a new grid or numerical setting needs a new object.",
+          "Retained double-Bessel FFTLog plan on one logarithmic grid ell: "
+          "forward() stores an integrand's Fourier coefficients and inverse() "
+          "reuses them for any Bessel order pair in [0, max_order]. Each plan "
+          "owns its scratch; a new grid or setting needs a new plan.",
           py::arg("ell").noconvert(), py::arg("max_order"),
           py::arg("nu1")=1.01, py::arg("nu2")=1.01, py::arg("xy")=1.0,
           py::arg("dlnt")=0.0, py::arg("padding")=0,
@@ -1827,8 +1849,8 @@ void bind_threepcf_transform(
           py::arg("integrand").noconvert(), py::arg("order1"),
           py::arg("order2"))
       .def_property_readonly("theta", &bessel_owner_3pcf::theta,
-          "Independent copy of theta = xy/reversed(ell); with dlnt>0 "
-          "these are lower radial-bin edges.");
+          "float64 [nell] copy of theta = xy/reversed(ell), increasing, in "
+          "radians; with dlnt > 0 these are the lower radial-bin edges.");
 
   module.def("aligned_fft_grid", &aligned_fft_grid_3pcf,
     py::arg("theta_lower"), py::arg("dlnt"), py::arg("ell_min"),
@@ -1841,19 +1863,19 @@ void bind_threepcf_transform(
                     const transform_indices&, int, int, double, double, double,
                     double, int, bool, double, int, double, const std::string&,
                     const std::string&, bool>(),
-           "A transform plan: immutable triangle geometry with private "
-           "FFT scratch. theta holds the lower edges of the radial bins "
-           "that indices pick from the grid theta = xy/reversed(ell); "
-           "the plan never interpolates to a nearest node. projection "
-           "names the phase convention: centroid and centroid_tatt give "
-           "the TATT reference centroid phase, centroid_main its "
-           "explicit conjugate, and X the X-mode projection. dphi > 0 "
-           "averages the X modes over the opening-angle bin before the "
-           "plan applies the centroid phase at the bin center. "
-           "ordered_legs=True keeps a general b_L with ordered multipole "
-           "legs; False assumes b_L symmetric in its two legs and uses "
-           "the finite-FFT transpose shortcut of the fastnc reference "
-           "code.",
+           "Transform plan: turns bispectrum multipoles b_L into the four "
+           "natural components on a fixed triangle grid, with private FFT "
+           "scratch. theta holds the lower edges of the radial bins that "
+           "indices pick from the grid theta = xy/reversed(ell); the plan "
+           "never interpolates to a nearest node. projection names the "
+           "phase convention: centroid and centroid_tatt give the TATT "
+           "reference centroid phase, centroid_main its explicit "
+           "conjugate, and X the X-mode projection. dphi > 0 averages the "
+           "X modes over the opening-angle bin before the plan applies "
+           "the centroid phase at the bin center. ordered_legs=True keeps "
+           "a general b_L with ordered multipole legs; False assumes b_L "
+           "symmetric in its two legs and uses the finite-FFT transpose "
+           "shortcut of the fastnc code.",
            py::arg("ell").noconvert(), py::arg("phi").noconvert(),
            py::arg("indices").noconvert(), py::arg("lmax"), py::arg("mmax"),
            py::arg("nu1") = 1.01, py::arg("nu2") = 1.01, py::arg("xy") = 1.0,
@@ -1880,30 +1902,30 @@ void bind_threepcf_transform(
       .def("aperture_vector", &transform_owner_3pcf::aperture_vector,
            py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none(),
            py::arg("component") = 0,
-           "Return aperture moments for one selected physical component.")
+           "Aperture moments [nrow]; component 0=total, 1=NLA, 2=IA residual.")
       .def("aperture_components", &transform_owner_3pcf::aperture_components,
            py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none(),
-           "Return the aperture contributions of the physical components.")
+           "Dict: operators, placements, values [5, 8, nrow], total, closure.")
       .def_property_readonly("weights_real",
                              &transform_owner_3pcf::weights_real,
-                             "Real weights by filter, component and "
-                             "triangle.")
+           "Real aperture weights, float64 [nfilter, 4, ntheta*ntheta*nphi], "
+           "dimensionless copy; empty for a plan not built by for_aperture.")
       .def_property_readonly("weights_imag",
                              &transform_owner_3pcf::weights_imag,
-                             "Imaginary weights by filter, component "
-                             "and triangle.")
+           "Imaginary weights, same shape. Axes: unique radius triplet, "
+           "TreeCorr component, triangle (i*ntheta + j)*nphi + k.")
       .def_property_readonly("side_keep", &transform_owner_3pcf::side_keep,
-                             "Mask of radial bins used by the weights.")
+           "bool [ntheta] copy: True for side bins that enter the weights.")
       .def_property_readonly("representative_sides",
                              &transform_owner_3pcf::representative_sides,
-                             "Representative sides in radians for "
-                             "radial bins.")
+           "float64 [ntheta] copy: the representative side of each radial "
+           "bin in radians, after the rule and offset of for_aperture.")
       .def_property_readonly("ell", &transform_owner_3pcf::ell,
-                             "Independent copy of the multipole nodes.")
+           "float64 [nell] copy of the increasing log-spaced multipoles ell.")
       .def_property_readonly("projection_settings",
                              &transform_owner_3pcf::projection_settings,
-                             "Resolved settings used for the physical "
-                             "projection.")
+           "dict copy of the resolved projection-grid settings (the settings "
+           "keys of PhysicsModel.projection_grid); empty without for_aperture.")
       .def("natural_components", &transform_owner_3pcf::natural,
            "Natural components from bispectrum multipoles: return the "
            "pair (real, imag) of arrays [4, theta, theta, phi] holding "
@@ -1932,11 +1954,11 @@ void bind_threepcf_transform(
            py::arg("grid"), py::arg("weights_real").noconvert(),
            py::arg("weights_imag").noconvert())
       .def_property_readonly("theta", &transform_owner_3pcf::theta,
-                             "Lower edges of the selected radial bins "
-                             "in radians.")
+           "float64 [ntheta] copy: lower edges of the selected radial "
+           "bins, in radians; indices pick them from theta_full.")
       .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full,
-                             "Independent copy of the full radial transform "
-                             "grid.");
+           "float64 [nell] copy of the full radial grid theta "
+           "= xy/reversed(ell), increasing, in radians.");
 
   bind_transform_notebook_3pcf(module);
 }

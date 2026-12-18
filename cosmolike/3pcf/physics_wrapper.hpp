@@ -10,6 +10,12 @@
 
 namespace cosmolike_interface {
 
+// Notebook (Armadillo) twins of the 3PCF physics bindings; the physics
+// lives in physics_3pcf.h and physics_grid_3pcf.h. Terms: IA means
+// intrinsic alignment of galaxy shapes, TATT the tidal alignment and
+// tidal torquing IA model, NLA (nonlinear alignment) its
+// linear-alignment baseline, and DMO dark-matter-only.
+
 // Owned copies of the paired hydro/DMO response tables for the notebook
 // route. The axes follow feedback_input_3pcf in physics_3pcf.h: for
 // sorted triangle sides a <= b <= c, r = b, u = a/b and v = (c - b)/a.
@@ -36,15 +42,13 @@ struct physics_baseline_table_cpp_3pcf {
   int clamp = 0; // reject out-of-domain queries by default
 };
 
-// Copied legacy smoothing snapshots for the notebook constructor: at
-// each anchor redshift, rnl holds the radius R_NL at which the linear
-// density variance, smoothed with a Gaussian filter, reaches one, and
-// neff holds n_eff, the effective slope of the linear power spectrum
-// at that radius. The anchor redshifts are piecewise uniform - a few
-// consecutive uniform stretches, so a reader finds a segment by index
-// arithmetic instead of a search. The adapters validate these arrays,
-// but the C constructor ignores the field (physics_3pcf.h marks
-// variance a retained ABI field).
+// Copied smoothing snapshots for the notebook constructor. This is a
+// compatibility input: the adapters validate it, but the C model never
+// reads it (physics_3pcf.h).
+//
+// At each anchor redshift, rnl is the radius R_NL where the
+// Gaussian-smoothed linear density variance reaches one, and neff the
+// slope n_eff of the linear power spectrum at that radius.
 struct physics_variance_tables_cpp_3pcf {
   arma::Col<double> z; // piecewise-uniform fit redshifts
   arma::Col<double> rnl; // nonlinear radii R_NL, Mpc/h
@@ -111,7 +115,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const arma::Mat<double>& sources, // [nbin,nsource] densities per unit z
   double omega_m, // matter density parameter today
   double omega_de, // compatibility scalar; never read (the supplied
-                   // flat background owns the expansion history)
+                   // flat background owns the expansion history;
+                   // physics_3pcf.h lists the compatibility fields)
   double w0, // compatibility scalar; never read
   double wa, // compatibility scalar; never read
   double ns, // compatibility scalar; never read
@@ -128,7 +133,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const physics_baseline_table_cpp_3pcf* baseline = nullptr,
   // exact matter fraction; required at the C layer (nullptr aborts)
   const arma::Col<double>* omega_m_z = nullptr,
-  const physics_variance_tables_cpp_3pcf* variance = nullptr, // fit anchors
+  // compatibility snapshots; validated, never read by the C model
+  const physics_variance_tables_cpp_3pcf* variance = nullptr,
   const arma::Col<double>* omega_m_redshift = nullptr // optional fraction axis
 );
 

@@ -31,14 +31,13 @@ namespace cosmolike_interface {
 // Two routes lead to the same C model:
 //
 //   1. Production methods borrow the caller's NumPy buffers: they read
-//      the array's memory in place (a view - the same bytes, no copy),
-//      so the array must already be contiguous float64. Every
-//      production argument carries .noconvert(), which tells pybind11
-//      to refuse an array of another dtype or layout instead of
-//      converting it silently; a silent conversion would hide a copy
-//      and could truncate values. The borrow ends with the call:
-//      model creation copies the physical values into immutable C
-//      tables before it returns.
+//      the array's memory in place (a view: the same bytes, no copy),
+//      so the array must already be contiguous float64.
+//      - Every production argument carries .noconvert(), which tells
+//        pybind11 to refuse an array of another dtype or layout; a
+//        silent conversion would hide a copy and could truncate values.
+//      - The borrow ends with the call: model creation copies the
+//        physical values into immutable C tables before it returns.
 //
 //   2. Notebook factories and *_notebook methods accept sliced or
 //      Fortran-order arrays, copy them element by element into
@@ -46,18 +45,39 @@ namespace cosmolike_interface {
 //      physics_wrapper.cpp. This route trades the cost of a copy for
 //      convenience in interactive work.
 //
-// CARMA transfers each owned result to NumPy. The physics_array type
-// requests C order so the public axes and strides match the production
-// arrays even when Armadillo computed the result in column-major order.
-//
 // Storage orders. NumPy arrays and the C tables are row-major: the
 // last index runs fastest in memory. Armadillo is column-major: the
-// first index runs fastest. The conversion preserves each physical index.
+// first index runs fastest. The conversion preserves each physical
+// index.
+//
+// Terms this file uses:
+//   GIL   - Python's global interpreter lock: only the thread that
+//           holds it may run Python code or touch a Python object.
+//           The adapters release it around long C calls.
+//   CARMA - the library that converts Armadillo containers into NumPy
+//           arrays; the notebook route returns its results through it.
+//   IA    - intrinsic alignment of galaxy shapes. TATT (tidal
+//           alignment and tidal torquing) is the IA model of the C
+//           code; NLA (nonlinear alignment) is its linear-alignment
+//           baseline.
+//   DMO   - dark-matter-only, the reference of a paired hydro/DMO
+//           simulation.
 //
 // This file computes no interpolation, normalization, projection or
 // cosmology; its routines check shapes, arrange storage and manage
 // lifetime.
 // ---------------------------------------------------------------------------
+
+// Array types of the two routes. py::array_t<T, Flags> is a NumPy
+// array of element type T; the flag c_style asks for C-contiguous
+// (row-major, gap-free) memory. With .noconvert(), an array that is
+// not already float64 and C-contiguous is refused, never copied.
+//
+// The notebook types set the flags to 0, no layout requirement:
+// sliced and Fortran-order arrays arrive as they are, and the copy
+// helpers below walk their strides. physics_array also turns each
+// CARMA result into C order, so both routes return the same axes and
+// strides even when Armadillo computed in column-major order.
 
 using physics_array = py::array_t<double, py::array::c_style>;
 using physics_int_array = py::array_t<int, py::array::c_style>;
@@ -67,13 +87,17 @@ using physics_notebook_int = py::array;
 
 // ---------------------------------------------------------------------------
 // Check an array's rank and axis sizes before any allocation uses them.
-// Each axis must be positive and fit a C int. The division guards
-// protect against size_t wrap-around: unsigned arithmetic wraps at
-// SIZE_MAX instead of failing, so a huge shape could silently produce
-// a small product. Checking length <= SIZE_MAX/product before each
-// multiplication proves the running product stays representable, and
-// the last guard bounds the byte count (product times the element
-// size) the same way.
+// Each axis must be positive and fit a C int.
+//
+// The division guards protect against size_t wrap-around: unsigned
+// arithmetic wraps at SIZE_MAX instead of failing, so a huge shape
+// could silently produce a small product. Checking
+//
+//   length <= SIZE_MAX/product
+//
+// before each multiplication proves the running product stays
+// representable; the last guard bounds the byte count (product times
+// the element size) the same way.
 //
 // Parameters:
 //   values - borrowed NumPy array of any dtype
@@ -141,10 +165,12 @@ static void aligned_physics(
 // ---------------------------------------------------------------------------
 // Purpose of this check: keep NaN and Inf out of the immutable C
 // tables, and out of Python. The adapter runs it on every borrowed
-// input before the C side reads it, and again on every output after
-// the GIL scope closes, so a NaN produced inside C cannot reach Python
-// silently. The alignment check comes first because this scan itself
-// reads the data through a double pointer.
+// input before the C side reads it, and again on every output once
+// the GIL is held again, so a NaN produced inside C cannot reach
+// Python silently.
+//
+// The alignment check comes first because this scan itself reads the
+// data through a double pointer.
 // ---------------------------------------------------------------------------
 static void finite_physics(
   // double array scanned for NaN or infinite entries
@@ -237,9 +263,10 @@ static arma::Mat<Number> copy_matrix_physics(
 // Inspect source-bin labels before NumPy converts their dtype. A
 // force-cast parameter type would already have truncated fractional
 // values or wrapped wide integers by the time this function received
-// them, so the function takes the raw array and checks it first: the
-// labels must carry an integer dtype, may arrive sliced, and must fit
-// in int32 before the copy into Armadillo storage. The aperture
+// them, so the function takes the raw array and checks it first.
+//
+// The labels must carry an integer dtype, may arrive sliced, and must
+// fit in int32 before the copy into Armadillo storage. The aperture
 // adapter in threepcf_interface.cpp applies the same rule.
 //
 // Returns:
@@ -295,9 +322,9 @@ static arma::Mat<int> copy_matrix_physics(
 // ---------------------------------------------------------------------------
 // Read the IA (intrinsic alignment) parameter dictionary into the C
 // struct physics_ia_3pcf, starting from its defaults. The keys follow
-// the TATT model - tidal alignment plus tidal torquing, the model
-// introduced by Blazek et al. (arXiv:1708.09247) - extended by the
-// velocity-shear operator of Gomes et al. (arXiv:2601.09133):
+// the TATT model (tidal alignment plus tidal torquing) of Blazek et
+// al. (2019), arXiv:1708.09247, extended by the velocity-shear
+// operator of Gomes et al. (2026), arXiv:2601.09133:
 //
 //   a1, eta1 - the tidal-alignment amplitude A_1 and the exponent of
 //              its (1+z)/(1+z_pivot) redshift power law
@@ -378,13 +405,14 @@ physics_ia_3pcf parameters_physics(
 // ---------------------------------------------------------------------------
 // Read the projection-grid resolution dictionary into the C struct
 // physics_grid_settings_3pcf, starting from its defaults. Every key
-// names one field of that struct - the angular range ell_min/ell_max,
+// names one field of that struct: the angular range ell_min/ell_max,
 // the node counts of each table axis, the interpolation-chart choices
-// and the Legendre cutoff lmax - and physics_grid_3pcf.h documents
-// them field by field. Real-valued settings must be finite. Counts
-// must arrive as Python integers, because accepting a float such as
-// 64.5 would silently drop its fraction. An unknown key stops the
-// program.
+// and the Legendre cutoff lmax (physics_grid_3pcf.h documents them).
+//
+// - Real-valued settings must be finite.
+// - Counts must arrive as Python integers: accepting a float such as
+//   64.5 would silently drop its fraction.
+// - An unknown key stops the program.
 //
 // Parameters:
 //   values - Python dictionary; absent keys keep their defaults
@@ -465,9 +493,18 @@ physics_grid_settings_3pcf settings_physics_grid(
 // chi in Mpc/h, P in (Mpc/h)^3, a redshift grid that includes zero.
 //
 // The model carries no internal matter-bispectrum fit, so the
-// baseline dictionary - the theory-supplied absolute bispectrum table
-// of physics_3pcf.h - is mandatory, and an empty one is refused
+// baseline dictionary (the theory-supplied absolute bispectrum table
+// of physics_3pcf.h) is mandatory, and an empty one is refused
 // before any array is read.
+//
+// Compatibility inputs. The scalars omega_de, w0, wa and ns and the
+// variance dictionary keep their place in every model signature, but
+// the C model never reads them (physics_3pcf.h); sigma8 never rescales
+// the supplied power.
+//
+// variance holds smoothing snapshots at anchor redshifts: R_NL, where
+// the Gaussian-smoothed linear variance reaches one, the slope n_eff
+// of the linear power there, and the rms amplitude sigma8.
 //
 // Parameters:
 //   k, p_linear0      - wavenumbers and the z=0 linear power on them
@@ -475,7 +512,8 @@ physics_grid_settings_3pcf settings_physics_grid(
 //   chi, dz_dchi, growth - comoving distance, dz/dchi and the linear
 //                       growth factor, all on the z grid
 //   sources           - [nbin,nsource] source densities per unit z
-//   omega_m..sigma8   - background and amplitude scalars
+//   omega_m           - matter density parameter today
+//   omega_de..sigma8  - compatibility scalars (see above)
 //   los_zmin, nlos    - lower redshift end and Gauss-Legendre order of
 //                       the line-of-sight integral (physics_3pcf.h)
 //   kernel_nz, source_readers, table_boost - preparation
@@ -487,8 +525,8 @@ physics_grid_settings_3pcf settings_physics_grid(
 //                       dictionary (physics_3pcf.h); never empty
 //   omega_m_z         - exact matter fraction Omega_m(z); required
 //                       with the supplied bispectrum
-//   variance          - legacy smoothing snapshots; validated, then
-//                       ignored by the C constructor
+//   variance          - compatibility snapshots; validated, never
+//                       read by the C model
 //   omega_m_redshift  - optional separate redshift axis of omega_m_z
 //
 // Returns:
@@ -525,7 +563,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   const py::object& pixel_window,
   const py::dict& baseline, // required theory-supplied absolute B
   const py::object& omega_m_z, // required provider matter fraction
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_redshift = py::none() // optional fraction axis
 )
 {
@@ -548,7 +586,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // the other production arrays, and the C constructor copies it before
   // returning. check_ asks whether the Python object already satisfies
   // the array type without converting it; reinterpret_borrow then wraps
-  // that same object - a borrowed view, not a copy - so the adapter can
+  // that same object (a borrowed view, not a copy), so the adapter can
   // read it through the typed interface.
   physics_array source_axis;
   py::ssize_t nsource = z.size();
@@ -710,12 +748,12 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   physics_array matter_fraction;
   physics_array matter_axis;
 
-  // Omega_m(z) is the exact matter density fraction that the
-  // halo-model covariance reads; the theory provider computes it,
-  // because this adapter reconstructs no expansion history. The
-  // fraction lives on the background z grid by default, an optional
-  // omega_m_redshift axis replaces that default, and an axis that
-  // arrives without its fraction is refused.
+  // omega_m_z is the exact matter fraction Omega_m(z) that the
+  // halo-model covariance reads (physics_3pcf.h); the provider
+  // computes it, because C reconstructs no expansion history.
+  // - It lives on the background z grid unless omega_m_redshift
+  //   supplies its own axis.
+  // - An axis that arrives without its fraction is refused.
   if (!omega_m_redshift.is_none() && omega_m_z.is_none()) {
     throw py::value_error("omega_m_redshift requires omega_m_z");
   }
@@ -746,8 +784,9 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // The supplied absolute matter bispectrum arrives as a dictionary
   // of exactly seven entries: the four uniform axes z, logk, logu and
   // v, the flattened table log_bispectrum, plus the two integers
-  // boost and clamp (physics_3pcf.h documents each field). Natural
-  // cubic preparation needs at least four nodes per axis, and the
+  // boost and clamp (physics_3pcf.h documents each field).
+  //
+  // Natural cubic preparation needs at least four nodes per axis. The
   // running product of the axis counts is bounded by INT_MAX before
   // each multiplication, so the flattened size can neither wrap nor
   // overflow the C int fields.
@@ -796,17 +835,11 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     input.baseline = &supplied;
   }
 
-  // Legacy smoothing snapshots of the removed internal fit: at each
-  // anchor redshift, rnl holds the radius R_NL at which the linear
-  // density variance, smoothed with a Gaussian filter, reaches one;
-  // neff holds n_eff, the effective slope of the linear power
-  // spectrum at that radius; and sigma8 holds the top-hat rms in
-  // spheres of 8 Mpc/h. The adapter still validates the arrays, but
-  // the C constructor ignores the field (physics_3pcf.h marks
-  // variance a retained ABI field). The borrowed arrays stay alive in
-  // fit_arrays until physics_create_3pcf returns, and the dictionary
-  // is deliberately small and exact so a misspelled field cannot
-  // silently omit a quantity.
+  // The compatibility variance dictionary (see the header above) must
+  // hold exactly z, rnl, neff and sigma8, so a misspelled field cannot
+  // silently drop a quantity. The adapter validates the arrays and
+  // keeps them alive in fit_arrays until physics_create_3pcf returns;
+  // the C model never reads them.
   physics_variance_input_3pcf fit = {};
   std::vector<physics_array> fit_arrays;
   if (!variance.empty()) {
@@ -872,7 +905,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
   const py::object& source_z, // optional source z axis
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_z, // exact matter fraction (required)
   const py::object& omega_m_redshift, // optional fraction axis
   const py::dict& baseline // required theory-supplied matter bispectrum
@@ -891,10 +924,11 @@ static std::shared_ptr<physics_owner_3pcf> model_physics(
 // ---------------------------------------------------------------------------
 // Production factory behind PhysicsModelWithBispectrum: the explicit
 // route for a model built from a supplied matter bispectrum. The
-// caller provides the absolute B table and Omega_m(z), and the
-// signature drops the dark-energy and tilt scalars, because the
+// caller provides the absolute B table and Omega_m(z).
+//
+// The signature drops the dark-energy and tilt scalars, because the
 // supplied tables already carry the whole expansion history; the
-// forwarder passes zeros into those retained ABI fields. A missing
+// forwarder passes zeros into those compatibility fields. A missing
 // baseline dictionary or a missing Omega_m(z) is refused before any
 // array is read.
 // ---------------------------------------------------------------------------
@@ -908,7 +942,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   const physics_array& growth, // linear D(z), normalized to one today
   const physics_array& sources, // density [nbin,nsource] per z
   const double omega_m, // matter fraction today for lensing and IA
-  const double sigma8, // legacy scalar; does not rescale power
+  const double sigma8, // compatibility scalar; does not rescale power
   const py::dict& baseline, // absolute ln B and its four uniform axes
   const py::object& omega_m_z, // matter fraction on background z [nz]
   const double los_zmin, // lower redshift end of the line of sight
@@ -919,12 +953,13 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_redshift // optional fraction axis
 )
 {
-  // Empty is never a request to reconstruct an internal fit here. The four
-  // unused legacy scalars are zero-initialized fields, not a background.
+  // An empty baseline is refused: the C model has no bispectrum of its
+  // own. The four zeros below fill compatibility fields that the C
+  // model never reads; they are not a background.
   if (baseline.empty()) { throw py::value_error(
     "supplied B requires a nonempty baseline dictionary"); }
   if (omega_m_z.is_none()) { throw py::value_error(
@@ -942,7 +977,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
 
 // ---------------------------------------------------------------------------
 // Notebook model factory: the copying twin of model_physics. It copies
-// every array - sliced and Fortran-order inputs included - into
+// every array, sliced and Fortran-order inputs included, into
 // Armadillo storage and defers validation and repacking to
 // physics_model_cpp_3pcf in physics_wrapper.cpp. The arguments match
 // model_physics.
@@ -981,7 +1016,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const py::object& pixel_window,
   const py::dict& baseline, // required theory-supplied absolute B
   const py::object& omega_m_z, // required provider matter fraction
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_redshift = py::none() // optional fraction axis
 )
 {
@@ -1091,9 +1126,9 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
     supplied.clamp = py::cast<int>(baseline["clamp"]);
   }
 
-  // The legacy smoothing snapshots copy like every other notebook
-  // column; the production block above defines R_NL, n_eff and the
-  // anchor sigma8, and the C constructor ignores the field.
+  // The compatibility variance snapshots copy like every other
+  // notebook column (model_physics_common defines them); the C model
+  // never reads them.
   physics_variance_tables_cpp_3pcf fit;
   if (!variance.empty()) {
     const char* names[4] = {"z", "rnl", "neff", "sigma8"};
@@ -1156,7 +1191,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
   const py::object& source_z, // optional source z axis
   const py::dict& feedback, // optional paired responses
   const py::object& pixel_window, // optional integer-ell window
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_z, // exact matter fraction (required)
   const py::object& omega_m_redshift, // optional fraction axis
   const py::dict& baseline // required theory-supplied matter bispectrum
@@ -1174,7 +1209,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics(
 // ---------------------------------------------------------------------------
 // Notebook factory behind the copying PhysicsModelWithBispectrum
 // route: the twin of model_physics_with_bispectrum, with the same
-// dropped scalars, the same zeros in the retained ABI fields and the
+// dropped scalars, the same zeros in the compatibility fields and the
 // same refusals.
 // ---------------------------------------------------------------------------
 static std::shared_ptr<physics_owner_3pcf>
@@ -1188,7 +1223,7 @@ model_notebook_physics_with_bispectrum(
   const physics_notebook_array& growth, // linear D(z), normalized to one today
   const physics_notebook_array& sources, // density [nbin,nsource] per z
   const double omega_m, // matter fraction today for lensing and IA
-  const double sigma8, // legacy scalar; does not rescale power
+  const double sigma8, // compatibility scalar; does not rescale power
   const py::dict& baseline, // absolute ln B and its four uniform axes
   const py::object& omega_m_z, // matter fraction on background z [nz]
   const double los_zmin, // lower redshift end of the line of sight
@@ -1199,12 +1234,12 @@ model_notebook_physics_with_bispectrum(
   const py::object& source_z, // optional independent source redshift axis
   const py::dict& feedback, // optional independent hydro/DMO ratios
   const py::object& pixel_window, // optional integer-ell angular window
-  const py::dict& variance, // legacy fit inputs; unused by the projection model
+  const py::dict& variance, // compatibility snapshots; never read by C
   const py::object& omega_m_redshift // optional fraction axis
 )
 {
-  // Empty is never a request to reconstruct an internal fit here. The four
-  // unused legacy scalars are zero-initialized fields, not a background.
+  // Same refusals and the same four compatibility zeros as
+  // model_physics_with_bispectrum.
   if (baseline.empty()) { throw py::value_error(
     "supplied B requires a nonempty baseline dictionary"); }
   if (omega_m_z.is_none()) { throw py::value_error(
@@ -1305,14 +1340,11 @@ static physics_array points_physics(
 
   if (3 == operation) {
     {
-      // Python's global interpreter lock (the GIL) lets only one thread
-      // run Python code at a time. py::gil_scoped_release hands the
-      // lock back for the duration of this scope, so other Python
-      // threads can run while the long C evaluation works, and so an
-      // OpenMP region never starts while the adapter still holds the
-      // lock. While the lock is released no Python object may be
-      // touched - that is why the finite check on the output waits
-      // until the scope closes and the lock returns.
+      // py::gil_scoped_release hands back the GIL for this scope:
+      // other Python threads run while the long C evaluation works,
+      // and no OpenMP region starts while the adapter holds the lock.
+      // No Python object may be touched inside the scope, so the
+      // finite check on the output waits until the lock returns.
       py::gil_scoped_release release;
       physics_ia_same_shape_3pcf(owner.get(), &parameters, count, triangles,
         redshift_values, remove_alignment ? 1 : 0, result);
@@ -1333,14 +1365,15 @@ static physics_array points_physics(
         : nullptr,
       physics_projector_destroy_3pcf);
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
+    // Release the GIL for the C work, as in the operation-3 branch
+    // above; no Python object may be touched until the scope closes.
     py::gil_scoped_release release;
 
     // Each iteration evaluates one physical triangle: three sides plus
     // its redshift, or the shared projector for operation 2. The
     // triangles are independent because the model and the projector
     // are read-only here, so the loop parallelizes over points.
+    //
     // if(!omp_in_parallel()) keeps this loop serial when the caller
     // already runs inside an OpenMP region: nested parallel regions
     // would oversubscribe the cores.
@@ -1461,8 +1494,8 @@ static physics_array multipoles_physics(
   // Overflow guards before allocating [lmax+1,nell,nell]: first
   // nell*nell, then the full element count with lmax+1. The byte bound
   // uses PY_SSIZE_T_MAX because NumPy measures its allocations with
-  // the signed ssize_t; the notebook twin in physics_wrapper.cpp
-  // bounds the same count by std::vector's unsigned size_t instead.
+  // the signed ssize_t. (The notebook twin allocates an Armadillo
+  // buffer and bounds the same count by SIZE_MAX instead.)
   if (!(nell <= SIZE_MAX/nell
         && static_cast<size_t>(lmax + 1) <= SIZE_MAX/(nell*nell)
         && static_cast<size_t>(lmax + 1)*nell*nell
@@ -1840,10 +1873,12 @@ const physics_grid_3pcf* borrow_physics_grid_3pcf(
 // Register the 3PCF physics classes on the Python module. pybind11
 // builds the Python classes from the functions and lambdas above; each
 // def(...) call below attaches one method together with its argument
-// names and defaults (most also carry a docstring). The function
-// proceeds in bannered stages: projection-grid table bindings, model
-// construction, point and angular queries, projection-grid factories,
-// notebook point queries, power diagnostics, and the submodule aliases.
+// names, defaults and docstring.
+//
+// The function proceeds in bannered stages: projection-grid table
+// bindings, model construction, point and angular queries,
+// projection-grid factories, notebook point queries, power
+// diagnostics, and the submodule aliases.
 //
 // Parameters:
 //   module - the extension module under construction
@@ -1978,9 +2013,9 @@ void bind_threepcf_physics(
   // PhysicsModel owns one immutable C model: the supplied matter
   // bispectrum, the TATT intrinsic-alignment vertices, radial kernels
   // and power tables that every later query reads. The production
-  // constructor borrows NumPy arrays and
-  // the notebook factory copies them; both end in physics_create_3pcf,
-  // which owns its data, so Python may discard the inputs afterwards.
+  // constructor borrows NumPy arrays and the notebook factory copies
+  // them; both end in physics_create_3pcf, which owns its data, so
+  // Python may discard the inputs afterwards.
   py::class_<physics_owner_3pcf, std::shared_ptr<physics_owner_3pcf>> model(
     module, "PhysicsModel",
     "One immutable matter and TATT intrinsic-alignment model, built "

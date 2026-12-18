@@ -12,6 +12,11 @@
 
 namespace cosmolike_interface {
 
+// Notebook twins of the covariance kernels of covariance_3pcf.h. Each
+// copies its Armadillo inputs into C order, calls the kernel and
+// returns an Armadillo container with the same physical axes.
+
+// Returns K[field, field, r], the filtered pair correlations.
 arma::Cube<double> filtered_pair_cpp_3pcf(
     const arma::Col<double>& ell, // [nell], angular multipoles
     const arma::Col<double>& ell_weights, // [nell], integration d ell
@@ -20,11 +25,14 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
     const arma::Cube<double>& power // [field,field,nell], angular power
   );
 
+// Returns the [row, row] weighted contraction of the responses.
 arma::Mat<double> connected_gram_cpp_3pcf(
     const arma::Mat<double>& responses, // [row,node], halo responses
     const arma::Col<double>& weights // [node], nonnegative measure
   );
 
+// Returns the [row, row] Gaussian covariance of the cubic aperture
+// fields; pair and pair_zero must be symmetric.
 arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
     const arma::Mat<int>& triplets, // [row,3], field labels
     const arma::Cube<double>& pair, // [field,field,r], pair correlations

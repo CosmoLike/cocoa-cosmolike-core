@@ -10,17 +10,23 @@ namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
 // transform_wrapper.cpp: notebook adapters for the transform stage of the
-// shear three-point pipeline - the angular coupling table, the
+// shear three-point pipeline: the angular coupling table, the
 // double-Bessel FFTLog transform, the natural-component reconstruction
 // and the prepared-grid aperture contraction.
 //
 // Each wrapper exists to bridge two storage orders. The C kernels read
 // flat row-major buffers, where the last index changes fastest, while
-// Armadillo stores its first index fastest. Every function here owns the
-// Armadillo copies it receives from the pybind layer, packs them into
-// explicit row-major work buffers, calls the same C routine the
-// production path calls, and unpacks the row-major result. The physical
-// meaning of each axis never changes; only the memory order does.
+// Armadillo stores its first index fastest.
+//
+// Every function here owns the Armadillo copies it receives from the
+// pybind layer, packs them into explicit row-major work buffers, calls
+// the same C routine the production path calls, and unpacks the
+// row-major result. The physical meaning of each axis never changes;
+// only the memory order does.
+//
+// transform_wrapper.hpp defines the terms psi, b_L, nu, xy and taper;
+// transform_3pcf.h and transform_3pcf.c own the physics and the FFTLog
+// algorithm.
 //
 // Cache invalidation:
 // Every result owns its values, so a later call cannot replace an earlier
@@ -32,17 +38,9 @@ namespace cosmolike_interface {
 
 
 // ---------------------------------------------------------------------------
-// Angular coupling table G_ML(psi). The C routine evaluates
-//
-//   G_ML(psi) = 4 pi integral_0^pi P_L(cos delta)
-//               cos(2 beta_bar + M delta) d delta,
-//
-// where P_L is the Legendre polynomial of degree L, M is the angular
-// Fourier mode, delta is the integration angle and beta_bar is the
-// triangle phase that the coupling geometry fixes (transform_3pcf.c
-// derives it). The query variable psi is the opening angle
-// arctan(ell2/ell1) in [0,pi/2]: it encodes the ratio of the two
-// multipole legs, but it is itself an angle, not a ratio.
+// Angular coupling table G_ML(psi) at the query opening angles psi:
+// legendre_coupling_3pcf (transform_3pcf.h) defines G_ML, which couples
+// Legendre degree L to angular Fourier mode M.
 //
 // npsi = 0 evaluates the exact finite Fourier sum at every query angle;
 // npsi >= 2 builds a uniform table of that length and interpolates it
@@ -102,24 +100,14 @@ arma::Cube<double> coupling_cpp_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Double-Bessel transform of a tabulated integrand. The C workspace
-// evaluates
+// One-shot double-Bessel transform of an integrand f sampled on the
+// logarithmic grid ell: the integral F(theta1, theta2) that
+// transform_3pcf.h defines, with Bessel orders order1 and order2.
+// transform_3pcf.c derives the FFTLog algorithm; nu, xy and the taper
+// are the settings of the glossary in transform_wrapper.hpp.
 //
-//   g(theta1, theta2) = integral dln(ell1) dln(ell2) f(ell1, ell2)
-//                       J_order1(ell1 theta1) J_order2(ell2 theta2),
-//
-// where J_n is the cylindrical Bessel function of the first kind and f
-// arrives sampled on the logarithmic grid ell. FFTLog evaluates this
-// integral as follows: the bias nu is a power-law tilt divided out of
-// the integrand so the remaining integral on the logarithmic grid
-// becomes a convolution, which the FFT turns into a product of
-// coefficients. The constant xy fixes where the output grid lands,
-// through theta = xy/ell on the reversed grid. The optional taper
-// suppresses the highest log-frequency coefficients, damping the
-// ringing that the FFT's periodic assumption causes; window enables it
-// and window_width sets the suppressed fraction. A positive dlnt
-// averages each output over the radial bin [theta, theta e^dlnt] with
-// measure theta dtheta instead of returning point values.
+// dlnt > 0 returns bin averages over [theta, theta e^dlnt], with
+// measure theta dtheta; dlnt = 0 returns point values.
 //
 // Returns:
 //   arma::Mat [nell, nell] of g on the theta = xy/reversed(ell) grid.
@@ -172,10 +160,10 @@ arma::Mat<double> bessel_cpp_3pcf(
 // Replace a retained workspace's input and Fourier coefficients with
 // a new integrand. Armadillo stores its first index fastest while
 // the C buffer stores its second index fastest, so the loop writes
-// cell (first, second) at the row-major offset first*nell + second;
-// the physical axes never change, only the memory order. The copy
-// covers every cell because an earlier inverse overwrites the
-// workspace's input buffer with its own output, and nothing from
+// cell (first, second) at the row-major offset first*nell + second.
+//
+// The copy covers every cell because an earlier inverse overwrites
+// the workspace's input buffer with its own output, and nothing from
 // that output may leak into the next forward transform.
 //
 // Returns nothing; the new coefficients live in the workspace.
@@ -211,10 +199,11 @@ void bessel_forward_cpp_3pcf(
 // coefficients for one pair of Bessel orders. The inverse overwrites
 // the workspace's scratch and output buffers but preserves the
 // forward coefficients, so repeated calls serve several order pairs
-// from a single forward. The returned Armadillo matrix copies every
-// value before another inverse can overwrite that output; its
-// physical axes are [theta1, theta2], the same order as the
-// row-major C result.
+// from a single forward.
+//
+// The returned Armadillo matrix copies every value before another
+// inverse can overwrite that output; its physical axes are
+// [theta1, theta2], the same order as the row-major C result.
 //
 // Refuses a null workspace and a grid shorter than two nodes, and
 // aborts on a nonfinite transform.
@@ -248,14 +237,13 @@ arma::Mat<double> bessel_inverse_cpp_3pcf(
 
 // ---------------------------------------------------------------------------
 // Natural components from bispectrum multipoles, on a prepared plan.
-// The input cube holds b_L, the Legendre coefficients in mu of the
-// projected E-mode bispectrum; mu is the cosine in the triangle closure
-// ell3^2 = ell1^2 + ell2^2 - 2 ell1 ell2 mu. The C transform turns them
-// into the four natural components Gamma_0..Gamma_3 of the shear
-// three-point function: the complex correlators that differ by which of
-// the three shears is conjugated (Gamma_0 none, Gamma_i the shear at
-// vertex i; Schneider & Lombardi, arXiv:astro-ph/0207454). The result
-// travels split-complex: real and imaginary parts in two real cubes.
+// The input cube holds b_L [L, ell1, ell2]; the C transform
+// (transform_natural_3pcf in transform_3pcf.h) turns it into the four
+// natural components Gamma_0..Gamma_3, the complex three-shear
+// correlators of the shear three-point function.
+//
+// The result travels split-complex: real and imaginary parts in two
+// real cubes.
 //
 // The output pair axis has length ntheta*ntheta and packs the two
 // radial bins (first, second) as first*ntheta + second; the caller
@@ -327,10 +315,12 @@ natural_result_cpp_3pcf natural_cpp_3pcf(
 // Aperture moments from a prepared physical grid. The plan reads fresh
 // bispectrum multipoles from the grid, transforms them to natural
 // components and contracts them with the caller's aperture weights, all
-// inside the C engine; this wrapper only validates the weights and
-// converts their storage order. The weight cubes carry the real and
-// imaginary parts of the integration weights for the four natural
-// components on every triangle bin.
+// inside the C engine (transform_aperture_grid_3pcf).
+//
+// This wrapper only validates the weights and converts their storage
+// order. The weight cubes carry the real and imaginary parts of the
+// integration weights for the four natural components on every
+// triangle bin.
 // ---------------------------------------------------------------------------
 arma::Col<double> aperture_grid_cpp_3pcf(
     // retained transform geometry and scratch owned by the caller
@@ -360,7 +350,7 @@ arma::Col<double> aperture_grid_cpp_3pcf(
   // The cubes are dense owned Armadillo copies, stored with the first
   // index fastest, while the C engine reads the last index fastest.
   // Pack the weights explicitly into the row-major order the C engine
-  // reads - pack_cube_3pcf's rule in threepcf_wrapper.cpp - so the
+  // reads (pack_cube_3pcf's rule in threepcf_wrapper.cpp), so the
   // identical C kernel serves both routes.
   arma::Col<double> packed_real(real.n_elem);
   arma::Col<double> packed_imag(imag.n_elem);

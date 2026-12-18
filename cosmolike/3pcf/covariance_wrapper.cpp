@@ -14,23 +14,27 @@ namespace cosmolike_interface {
 // Notebook wrappers of the 3PCF covariance kernels. A notebook wrapper
 // takes Armadillo-typed inputs (Armadillo is the C++ linear-algebra
 // library the interactive bindings use), copies them into buffers it
-// owns, calls the C kernel, and returns Armadillo containers. The
-// wrappers keep no state between calls, so an interactive session can
-// slice, move or overwrite its arrays freely between calls.
+// owns, calls the C kernel, and returns Armadillo containers.
+//
+// The wrappers keep no state between calls, so an interactive session
+// can slice, move or overwrite its arrays freely between calls. The
+// physics lives in covariance_3pcf.h; this file checks shapes, copies
+// storage and converts axis order.
+//
+// GIL means Python's global interpreter lock: only the thread that
+// holds it may run Python code or touch a Python object.
+// covariance_physical_cpp_3pcf and covariance_halos_cpp_3pcf release
+// it only around the C call.
 // ---------------------------------------------------------------------------
 
 // The Gaussian kernel fills one covariance triangle and mirrors it, so
-// it requires symmetric field correlations. This check accepts only
-// rounding-scale differences relative to the entries themselves; an
-// absolute tolerance of order one would hide real asymmetry in small
-// correlations.
+// it requires symmetric field correlations, K_ij = K_ji. This notebook
+// check uses the same tolerance as the production check in
+// covariance_interface.cpp, which explains the choice:
 //
-// Why 64 machine epsilons: the caller typically builds K_ij and K_ji by
-// two separate floating-point sums (filtered_pair_3pcf evaluates every
-// ordered pair independently), so the two orderings can disagree by a
-// few dozen roundings even for an exactly symmetric model. The factor
-// 64 leaves that accumulation headroom while still rejecting genuine
-// asymmetry, which enters at a far larger scale.
+//   |K_ij - K_ji| <= 64 eps max(|K_ij|, |K_ji|),
+//
+// with eps the machine epsilon (the gap between 1 and the next double).
 static bool symmetric_values_3pcf(
     const double first, // K_ij or its zero-separation value
     const double second // K_ji at the same separation
@@ -43,10 +47,12 @@ static bool symmetric_values_3pcf(
 
 
 
-// Pair correlation of filtered fields: the C kernel transforms the
-// caller's filtered angular power with J0, the cylindrical Bessel
-// function of the first kind and order zero. The caller supplies the
-// d ell quadrature weights; C inserts the factor ell/(2 pi).
+// Pair correlation K_ij(r) of filtered fields; covariance_3pcf.h
+// defines it as a J0 (Bessel, first kind, order zero) transform of
+// the filtered angular power. The caller supplies the d ell
+// quadrature weights; C inserts the factor ell/(2 pi).
+//
+// Returns the cube K[field, field, r], unpacked from the C order.
 arma::Cube<double> filtered_pair_cpp_3pcf(
     const arma::Col<double>& ell, // [nell], angular multipoles
     const arma::Col<double>& ell_weights, // [nell], d ell weights
@@ -140,13 +146,14 @@ arma::Mat<double> connected_gram_cpp_3pcf(
 }
 
 
-// Gaussian covariance of raw cubic aperture fields. For Gaussian
-// fields, Wick's theorem splits the expectation of a product of six
-// fields into products of pair expectations; these splittings are the
-// Wick pairings. The C kernel keeps all fifteen position pairings of
-// two field triplets, including the pairs that join two fields at the
-// same aperture center. A catalogue estimator over distinct galaxies
-// drops its self-pair noise terms, which this kernel does not subtract.
+// Notebook Gaussian covariance of raw cubic aperture fields. Wick's
+// theorem writes a Gaussian six-field expectation as a sum of products
+// of pair expectations, the Wick pairings. The C kernel keeps all
+// fifteen of them (covariance_3pcf.h counts them by type).
+//
+// The kernel keeps the self-pair noise terms that a distinct-galaxy
+// catalogue estimator drops. This wrapper checks symmetry, packs the
+// Armadillo inputs into C order and returns the [row, row] matrix.
 arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
     const arma::Mat<int>& triplets, // [row,3], field labels
     const arma::Cube<double>& pair, // [field,field,r], correlations
@@ -178,8 +185,8 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
     std::exit(1);
   }
 
-  // The C loop fills one covariance triangle and reflects it. That is
-  // the same Gaussian covariance only for symmetric field correlations.
+  // Refuse asymmetric correlations before the C call: the kernel
+  // mirrors one triangle (see symmetric_values_3pcf above).
   for (int first=0; first<nfield; first++) {
     for (int second=0; second<first; second++) {
       if (!(symmetric_values_3pcf(pair_zero(first, second),
@@ -264,12 +271,10 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
     request.theta_edges = real.at("theta_edges").memptr();
   }
 
-  // The optional halo-variance snapshot carries the halo mass variance
-  // sigma^2(M,z) - the variance of the linear density field smoothed
-  // on the scale that encloses the mass M - and its logarithmic mass
-  // slope, both tabulated on fixed (z, M) nodes. Its arrays copy like
-  // every other input, so the notebook caller may change or discard
-  // them as soon as this request exists.
+  // The optional halo-variance snapshot holds the mass variance
+  // sigma^2(M,z) and its slope d ln sigma / d ln M on fixed (z, M)
+  // nodes (covariance_3pcf.h). Its arrays copy like every other
+  // input, so the caller may change or discard them at once.
   if (0 < input.nhalo_z) {
     const size_t count = (size_t)input.nhalo_z*input.nmass;
     real.emplace("halo_z", arma::Col<double>(input.halo_z, input.nhalo_z));
@@ -353,6 +358,10 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   arma::Col<double> mean(n);
   arma::Col<double> packed(6*n*n);
 
+  // Build the shared table of the NFW (Navarro-Frenk-White) halo
+  // profile while the GIL is still held (covariance_3pcf.h), then
+  // release the GIL only for the C engine, which touches no Python
+  // object.
   covariance_nfw_warmup_3pcf();
   double* mean_data = mean.memptr();
   double* packed_data = packed.memptr();
@@ -403,6 +412,7 @@ covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
 
   covariance_halo_tables_cpp_3pcf result(count, k_profile.n_elem);
 
+  // Same GIL pattern as covariance_physical_cpp_3pcf above.
   covariance_nfw_warmup_3pcf();
   const int nz = (int)z.n_elem;
   const int nk = (int)k_profile.n_elem;

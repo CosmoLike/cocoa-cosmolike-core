@@ -12,6 +12,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #else
+// Serial build without OpenMP: one thread, never in a parallel region.
 static int omp_in_parallel(void) { return 0; }
 static int omp_get_max_threads(void) { return 1; }
 static int omp_get_thread_num(void) { return 0; }
@@ -21,73 +22,129 @@ static int omp_get_thread_num(void) { return 0; }
 // Prepared projected-bispectrum and Legendre tables
 // ===========================================================================
 // Direct line-of-sight evaluation is useful as a reference, but it
-// repeats the same physical fit at every point of the transform grid.
-// fastnc removes that cost in two stages. First it samples the projected
-// bispectrum on a small triangle table and interpolates that table. Then
-// it integrates the table's angular dependence into the Legendre
-// multipoles b_L(ELL,PSI) and interpolates those. This file implements
-// both stages in C from the MIT-licensed fastnc tatt sources (revision
-// 7b2336ce..., bispectrum.py and multipole.py); the fastnc method paper
-// (Sugiyama, Gomes and Jarvis, arXiv:2407.01798) introduces the method,
-// and the TATT three-point analysis (Gomes et al., arXiv:2601.09133)
-// defines the intrinsic-alignment model whose tables this file prepares.
+// repeats the same physical calculation at every point of the
+// transform grid. fastnc, the Python three-point code this file ports,
+// removes that cost in two stages:
 //
-// Three model names recur below. NLA is the nonlinear-alignment
-// intrinsic-alignment model, and TATT is the tidal-alignment-tidal-torque
-// model that extends it. GGG is the pure-gravity three-shear correlation,
-// with no intrinsic alignment at all.
+// 1. Sample the projected bispectrum on a small triangle table and
+//    interpolate that table.
+// 2. Integrate the table's angular dependence into the Legendre
+//    multipoles b_L(ELL,PSI) and interpolate those.
 //
-// The baseline table stores log B on sorted triangles in the RUV
-// coordinates: r is the middle side, u = smallest/middle, and
-// v = (largest-middle)/smallest. The baseline's radial weight is a
-// product of three NLA kernels, so sorting the sides loses nothing: this
-// baseline is invariant under side exchange. With signed_baseline=1 the
-// storage splits in two: a positive gravity-only GGG table supplies the
-// logarithmic dynamic range, and a separate NLA/GGG ratio carries the
-// negative values and zero crossings. The split changes only the
-// numerical representation, never the product of physical NLA kernels.
+// This file implements both stages in C. Sources:
 //
-// The signed TATT residual keeps its source-bin association, so its
-// table uses the PUV coordinates without side sorting: p is the sum of
-// the sides, u = ell1/p and v = ell2/p. With residual_scaling=1 the
-// preparation divides the signed value by a positive gravity-only
-// equilateral B at the same perimeter before interpolating; splitting
-// the amplitude this way limits the radial variation each table must
-// track, and it changes neither the PUV shape grid nor its continuation.
-// The rectangular PUV fill extends the integrand outside the physical
-// triangle domain through the source's rectangular continuation
-// (puv_extension 1); physical queries stay inside the triangle.
+// - the MIT-licensed fastnc tatt sources (revision 7b2336ce...,
+//   bispectrum.py and multipole.py);
+// - the fastnc method paper, Sugiyama, Gomes and Jarvis
+//   (arXiv:2407.01798);
+// - the TATT three-point analysis, Gomes et al. (arXiv:2601.09133),
+//   which defines the intrinsic-alignment (IA) model of these tables.
 //
-// The multipole stage samples polar coordinates of the two Fourier
-// legs: ELL = sqrt(ell1^2+ell2^2) is the two-leg magnitude, and PSI =
-// atan2(ell2,ell1) is the opening angle arctan(ell2/ell1) in [0, pi/2]
-// - an angle that encodes the ratio of the two multipole legs, not
-// itself a ratio. b_L are the Legendre coefficients of the projected
-// E-mode bispectrum in mu, the cosine of the angle between the two
-// legs; the mu axis stops at the cap mu <= 1 - epmu, which keeps the
-// closing third side away from its degenerate limit. The source fastnc
-// folds PSI to <= pi/4, and folding assumes symmetry under exchanging
-// the legs; the TATT residual of unequal source bins has no such
-// symmetry, so this file stores two independent charts, PSI =
-// small_angle and PSI = pi/2 - small_angle. Both charts use the same
-// physical small-angle range and preserve the ordered legs, and no
-// transpose or implicit bin swap creates the second residual chart.
+// Model names used below:
 //
-// Production grids with psi_scale > 0 sample PSI uniformly in the mixed
-// coordinate x = log(PSI) + PSI/psi_scale: at small PSI the logarithm
-// dominates and gives logarithmic resolution, while at large PSI the
-// linear term gives nearly uniform angular resolution. psi_scale = 0
-// keeps the original uniform log-PSI coordinate. Only reference_mode=1
-// retains the source's irregular sampling; production uses the uniform
-// PSI chart and a uniform bounded-tanh coordinate for the PUV shape,
-// upsamples the tables with natural cubics, and reads them back with
-// arithmetic-index linear interpolation.
+//   NLA  = nonlinear-alignment model of intrinsic alignment
+//   TATT = tidal-alignment-tidal-torque model, which extends NLA
+//   GGG  = pure-gravity three-shear correlation, with no IA at all
+//
+// Baseline table (RUV chart). The baseline stores log B on sorted
+// triangles in the coordinates
+//
+//   r = middle side
+//   u = smallest/middle
+//   v = (largest - middle)/smallest.
+//
+// The baseline's radial weight is a product of three NLA kernels, so
+// the baseline is invariant under side exchange and sorting the sides
+// loses nothing.
+//
+// With signed_baseline = 1 the storage splits in two: a positive
+// gravity-only GGG table carries the logarithmic dynamic range, and a
+// separate NLA/GGG ratio carries the negative values and zero
+// crossings. The split changes only the numerical representation,
+// never the product of physical NLA kernels.
+//
+// Residual table (PUV chart). The signed TATT residual keeps its
+// source-bin association, so its table uses ordered sides:
+//
+//   p = ell1 + ell2 + ell3 (the perimeter)
+//   u = ell1/p
+//   v = ell2/p.
+//
+// With residual_scaling = 1, preparation divides the signed value by a
+// positive gravity-only equilateral B at the same perimeter before
+// interpolating. This limits the radial variation each table must
+// track; it changes neither the PUV shape grid nor its continuation.
+//
+// Rectangular continuation. The PUV table is a rectangle in (u, v), but
+// only the part with u + v >= 1/2 (every side at most half the
+// perimeter) holds closed triangles. Interpolation cells that straddle
+// the triangle edge still read the corners outside it.
+//
+// puv_extension = 1 fills those corners as fastnc does: the IA vertex
+// cosines are clipped to [-1, 1], and a zero closing side returns zero.
+// Physical queries stay inside the triangle.
+//
+// Multipole stage. It samples polar coordinates of the two Fourier
+// legs:
+//
+//   ELL = sqrt(ell1^2 + ell2^2), the two-leg magnitude
+//   PSI = atan2(ell2, ell1), the opening angle, in [0, pi/2]
+//
+// PSI encodes the ratio of the two legs but is itself an angle. b_L are
+// the Legendre coefficients of the projected E-mode bispectrum in mu,
+// the cosine of the angle between the two legs. The mu axis stops at
+// the cap mu <= 1 - epmu, which keeps the closing third side away from
+// its degenerate (zero-length) limit.
+//
+// fastnc folds PSI to <= pi/4, which assumes symmetry under exchanging
+// the legs. The TATT residual of unequal source bins has no such
+// symmetry, so this file stores two independent charts over the same
+// physical small-angle range:
+//
+//   chart 0: PSI = small_angle
+//   chart 1: PSI = pi/2 - small_angle
+//
+// Both charts keep the ordered legs; no transpose or implicit bin swap
+// creates the second residual chart.
+//
+// Angular coordinate. Production grids with psi_scale > 0 sample PSI
+// uniformly in the mixed coordinate
+//
+//   x = log(PSI) + PSI/psi_scale.
+//
+// At small PSI the logarithm dominates and gives logarithmic
+// resolution; at large PSI the linear term gives nearly uniform angular
+// resolution. psi_scale = 0 samples uniformly in log(PSI).
+//
+// Reading modes:
+//
+// - reference_mode = 1 keeps fastnc's irregular sampling.
+// - Production uses the uniform PSI chart and a uniform bounded-tanh
+//   coordinate for the PUV shape, upsamples the tables with natural
+//   cubic splines, and reads them back by linear interpolation with
+//   the cell found from the uniform spacing (no search).
 //
 // These tables own their arrays and borrow their immutable model only
 // during construction. Changing any cosmology, IA parameter, source
 // distribution, source triplet, grid or interpolation choice creates a
 // new table. There is no pointer-identity cache and no mutable global.
+//
+// The last section holds the uniform log tables that physics_3pcf.c
+// reads for the baryonic-feedback responses and for the supplied matter
+// bispectrum.
 
+// Vector arithmetic. SIMD (single instruction, multiple data) applies
+// one operation to several numbers at once; each number occupies a
+// vector position called a lane. grid_v2d holds two doubles in one
+// 128-bit register, and the simde_mm_* calls are the portable SIMDe
+// versions of the x86 SSE2 instructions.
+//
+// Equal bits in vector and scalar paths. A compiler may contract
+// a*b + c into one fused multiply-add (FMA), which rounds once instead
+// of twice. The vector loops here round each product and each sum
+// separately. Their scalar tails store each product in a volatile
+// double, which the compiler must write and read as written, so the
+// product cannot fuse with the addition.
 typedef simde__m128d grid_v2d;
 
 struct physics_grid_3pcf {
@@ -297,13 +354,19 @@ static int dense_grid_count(
 //
 // whose right-hand side is six times the second difference of the data.
 // The natural boundary condition sets the curvature to zero at both
-// ends, M_0 = M_{count-1} = 0. The Thomas algorithm solves the system
-// in two sweeps: forward elimination subtracts each row's share of the
-// row above it, leaving the modified pivots
-// diagonal[i] = 4 - 1/diagonal[i-1] and a modified right-hand side,
-// and back substitution walks from the last interior node to the first,
-// turning that right-hand side into M_i. The caller prepares the pivots
-// once per axis.
+// ends, M_0 = M_{count-1} = 0.
+//
+// The Thomas algorithm solves this system. It is Gaussian elimination
+// for a tridiagonal matrix (nonzero entries only on the diagonal and
+// its two neighbors), done in two sweeps of O(count) operations:
+//
+// - Forward elimination subtracts from each row its share of the row
+//   above, leaving the modified pivots
+//   diagonal[i] = 4 - 1/diagonal[i-1] and a modified right-hand side.
+// - Back substitution walks from the last interior node to the first,
+//   turning that right-hand side into M_i.
+//
+// The caller prepares the pivots once per axis.
 //
 // The standard uniform-spacing identities then give the coefficients on
 // interval i:
@@ -442,10 +505,11 @@ static double* upsample_uniform_grid(
       // fixing every other index and letting this axis run. before
       // counts the index combinations left of the axis and after those
       // right of it, so line/after and line%after recover the fixed
-      // outer and inner indices. Each worker gathers its line into
-      // private scratch, solves the one-dimensional spline there, and
-      // scatters the dense result, so no two workers touch the same
-      // output element.
+      // outer and inner indices.
+      //
+      // Each worker gathers its line into private scratch, solves the
+      // one-dimensional spline there, and scatters the dense result, so
+      // no two workers touch the same output element.
       #pragma omp for schedule(static)
       for (size_t line=0; line<before*after; line++) {
         const size_t outer = line/after;
@@ -474,12 +538,13 @@ static double* upsample_uniform_grid(
 
 
 // Map a side/perimeter ratio onto the bounded-tanh interpolation chart.
-// The residual varies fastest near the edges of the shape domain -
-// ratios near the floor and near the equal-split value 0.5 - so the
-// chart compresses those edges: uniform samples of the coordinate t in
-// [-1,1] crowd toward both ends of the physical ratio in [minimum,0.5],
-// and the uniform coordinate keeps arithmetic cell indexing, with no
-// binary search on irregular physical ratios. A larger stretch resolves
+// The residual varies fastest near the edges of the shape domain:
+// ratios near the floor and near the equal-split value 0.5. Uniform
+// samples of the coordinate t in [-1,1] therefore crowd toward both
+// ends of the physical ratio in [minimum,0.5].
+//
+// The uniform coordinate keeps arithmetic cell indexing, with no binary
+// search on irregular physical ratios. A larger stretch resolves
 // smaller edge ratios at the price of more nodes for the same central
 // resolution.
 static double shape_to_coordinate(
@@ -554,9 +619,10 @@ static double* linear_axis(
 // coordinate. A positive scale selects x = log(PSI) + PSI/scale, which
 // spaces samples logarithmically below that angle and nearly uniformly
 // in angle above it; the coordinate is monotone because its derivative
-// 1/PSI + 1/scale stays positive. A zero scale keeps the original
-// log(PSI) expression, including its floating-point rounding and the
-// reference arrays built from it.
+// 1/PSI + 1/scale stays positive.
+//
+// A zero scale returns log(PSI) itself, so the coordinate rounds
+// exactly as the reference arrays built from log(PSI).
 static double psi_grid_coordinate(
   const double psi, // opening angle PSI, radians, positive
   const double scale // zero keeps log(PSI); positive adds PSI/scale
@@ -570,12 +636,14 @@ static double psi_grid_coordinate(
 // Recover the physical log-angles of a uniform coordinate axis by
 // inverting x = t + exp(t)/scale for t = log(PSI), only while preparing
 // the axis. Each interior node needs one root of this monotone
-// function, and the known physical endpoints bracket it. The fixed
-// count of 64 bisection steps halves the bracket more times than the
-// 52 fractional mantissa bits of a double, so the result resolves the
-// root to the last bit without any convergence tolerance that could
-// change the sampled nodes; no root search survives into a production
-// reader. The endpoints keep the exact bits the caller passed.
+// function, and the known physical endpoints bracket it.
+//
+// The fixed count of 64 bisection steps halves the bracket more times
+// than the 52 fractional mantissa bits of a double, so the result
+// resolves the root to the last bit without a convergence tolerance
+// that could change the sampled nodes. No root search survives into a
+// production reader. The endpoints keep the exact bits the caller
+// passed.
 static double* physical_psi_axis(
   const double* coordinates, // [count] uniform interpolation coordinates
   const int count, // number of nodes
@@ -627,10 +695,11 @@ static double* physical_psi_axis(
 // Build the fastnc mixed axis: a logarithmic block from lower to the
 // join, continued by a linear block from the join to upper. The log
 // block stops one node short of the join, which the linear block then
-// supplies, so the two blocks never duplicate a node. When a narrower
-// requested domain starts above the join, the axis skips the
-// logarithmic block entirely; keeping it would produce duplicate or
-// decreasing nodes at that boundary.
+// supplies, so the two blocks never duplicate a node.
+//
+// When a narrower requested domain starts above the join, the axis
+// skips the logarithmic block entirely; keeping it would produce
+// duplicate or decreasing nodes at that boundary.
 static double* loglinear_axis(
   const double lower, // first node, positive
   const double join, // where the log block hands over to the linear one
@@ -689,16 +758,19 @@ static double corrected_coordinate(
   const int reference_mode // nonzero: fastnc edge tolerance; 0: 64 epsilons
 )
 {
-  // The reference branch reproduces fastnc's edge_correction, which
-  // calls numpy.isclose(x, bound, atol, rtol) with its local variables
+  // Reference branch. fastnc's edge_correction calls
+  // numpy.isclose(x, bound, atol, rtol) with its local variables
   // atol = 1e-8 and rtol = 1e-5 passed positionally. numpy's signature
   // is isclose(a, b, rtol, atol), so numpy receives rtol = 1e-8 and
-  // atol = 1e-5, and its test |x - bound| <= atol + rtol*|bound|
-  // becomes |x - bound| <= 1e-5 + 1e-8*|bound|. The expressions below
-  // keep those effective values exactly. The production branch instead
-  // allows 64 machine epsilons, scaled by 1 + |bound| so the tolerance
-  // is absolute near zero and relative at large bounds, and it never
-  // extrapolates farther.
+  // atol = 1e-5, and its test |x - bound| <= atol + rtol*|bound| becomes
+  //
+  //   |x - bound| <= 1e-5 + 1e-8*|bound|.
+  //
+  // The expressions below keep those effective values exactly.
+  //
+  // Production branch. It allows 64 machine epsilons, scaled by
+  // 1 + |bound| so the tolerance is absolute near zero and relative at
+  // large bounds, and it never extrapolates farther.
   const double lower_tolerance = reference_mode
     ? 1.0e-5 + 1.0e-8*fabs(lower) : 64.0*DBL_EPSILON*(1.0 + fabs(lower));
   const double upper_tolerance = reference_mode
@@ -757,11 +829,13 @@ static int grid_interval(
 // Trilinear interpolation on a three-dimensional table. Each axis
 // contributes an interval index and a fraction, the position inside
 // that interval in [0,1]. The value is the weighted sum over the
-// cell's eight corners: each corner's weight is a product of one
-// factor per axis, the fraction for the far face (shift 1) or one
-// minus the fraction for the near face (shift 0). Those products are
-// the volumes of the sub-boxes opposite each corner, so they sum to
-// one and the interpolant reproduces the corner values exactly.
+// cell's eight corners.
+//
+// Each corner's weight is a product of one factor per axis: the
+// fraction for the far face (shift 1) or one minus the fraction for the
+// near face (shift 0). Those products are the volumes of the sub-boxes
+// opposite each corner, so they sum to one and the interpolant
+// reproduces the corner values exactly.
 //
 // Every coordinate first passes through corrected_coordinate, which
 // snaps boundary roundoff and aborts on a genuine miss, so this reader
@@ -860,10 +934,11 @@ static double trilinear_grid(
 // Residual read (component 0 or 2, when the IA parameters produce a
 // residual at all). The coordinates are log(perimeter) and the two side
 // fractions ell1/perimeter and ell2/perimeter, each mapped onto the
-// bounded-tanh chart in production. With residual_scaling=1 a
-// one-dimensional positive scale table - the gravity-only equilateral B
-// at the same perimeter - multiplies the interpolated ratio back to a
-// physical value.
+// bounded-tanh chart in production.
+//
+// With residual_scaling = 1 a one-dimensional positive scale table, the
+// gravity-only equilateral B at the same perimeter, multiplies the
+// interpolated ratio back to a physical value.
 //
 // Parameters:
 //   grid - prepared immutable tables
@@ -1045,14 +1120,19 @@ static double* source_legendre_weights(
   }
 
   // Accumulate the endpoint weights. One outer iteration owns one
-  // Legendre degree; the inner loop walks the mu intervals, forms the
-  // moments J0 and J1 of that interval from the identities in the
-  // header, and adds (upper*J0 - J1)/width to the left endpoint's
-  // weight and (J1 - lower*J0)/width to the right one's, so an interior
-  // node collects contributions from both neighboring intervals.
-  // Degree zero takes both moments from the explicit integrals of 1
-  // and mu, and degree one takes its first moment from the explicit
-  // integral of mu^2, because the difference identities would need the
+  // Legendre degree; the inner loop walks the mu intervals and forms
+  // the moments J0 and J1 of each interval from the identities in the
+  // header. It adds
+  //
+  //   (upper*J0 - J1)/width  to the left endpoint's weight,
+  //   (J1 - lower*J0)/width  to the right endpoint's weight,
+  //
+  // so an interior node collects contributions from both neighboring
+  // intervals.
+  //
+  // Degree zero takes both moments from the explicit integrals of 1 and
+  // mu, and degree one takes its first moment from the explicit integral
+  // of mu^2, because the difference identities would need the
   // polynomials P_{L-1} and P_{L-2} that do not exist there.
   for (int order=0; order<=lmax; order++) {
     for (int node=0; node<count - 1; node++) {
@@ -1161,7 +1241,7 @@ static void prepare_multipole_grid(
   // load below fills both lanes: entry [pair,node,0] holds degree
   // 2*pair and entry [pair,node,1] degree 2*pair + 1. The mu sequence
   // and every coefficient stay unchanged; only the storage order
-  // differs. The original rows remain for the scalar tail degree when
+  // differs. The unpaired rows serve the scalar tail degree when
   // lmax + 1 is odd, including the lmax = 0 case with no pairs at all.
   const int npair = (lmax + 1)/2;
   double* paired_weights = NULL;
@@ -1190,17 +1270,20 @@ static void prepare_multipole_grid(
     double* baseline = scratch + (size_t)omp_get_thread_num()*worker_stride;
     double* residual = baseline + count;
 
-    // One iteration owns one (ELL,PSI) sample of the multipole table:
-    // it builds the two legs from that polar sample, closes the
+    // One iteration owns one (ELL,PSI) sample of the multipole table.
+    // It builds the two legs from that polar sample, closes the
     // triangle at every mu node, reads the projected B there, and
     // contracts the sampled curve B(mu) with the prepared Legendre
-    // weights, which integrates the linear interpolant into b_L for
-    // every degree at once. Workers write disjoint (scale,angle)
-    // columns of every output plane, so the loop needs no
-    // synchronization beyond its own schedule. The vector lanes inside
-    // pair adjacent Legendre degrees L and L+1: both degrees reuse the
-    // same sampled B(mu), so one pass over the nodes accumulates two
-    // independent Legendre sums side by side.
+    // weights; this integrates the linear interpolant into b_L for
+    // every degree at once.
+    //
+    // Workers write disjoint (scale,angle) columns of every output
+    // plane, so the loop needs no synchronization beyond its own
+    // schedule.
+    //
+    // The vector lanes inside pair adjacent Legendre degrees L and L+1:
+    // both degrees reuse the same sampled B(mu), so one pass over the
+    // nodes accumulates two independent Legendre sums side by side.
     #pragma omp for collapse(2) schedule(static)
     for (int scale=0; scale<nell; scale++) {
       for (int angle=0; angle<npsi; angle++) {
@@ -1231,12 +1314,16 @@ static void prepare_multipole_grid(
 
           for (int node=0; node<count; node++) {
             // The closing side follows the law of cosines, rearranged
-            // as (ell1 - ell2)^2 + 2 ell1 ell2 (1 - mu). Near the cap
-            // mu -> 1 the direct form ell1^2 + ell2^2 - 2 ell1 ell2 mu
-            // subtracts two nearly equal numbers and loses the small
-            // closing side to cancellation; the rearranged form adds
-            // two nonnegative terms, and the difference of two close
-            // legs is itself exact in floating point.
+            // as
+            //
+            //   ell3^2 = (ell1 - ell2)^2 + 2 ell1 ell2 (1 - mu).
+            //
+            // Near the cap mu -> 1 the direct form
+            // ell1^2 + ell2^2 - 2 ell1 ell2 mu subtracts two nearly
+            // equal numbers and loses the small closing side to
+            // cancellation. The rearranged form adds two nonnegative
+            // terms, and the difference of two close legs is itself
+            // exact in floating point.
             const double difference = first - second;
             const double third = sqrt(difference*difference
               + 2.0*first*second*(1.0 - grid->mu[node]));
@@ -1321,13 +1408,11 @@ static void prepare_multipole_grid(
             if (order <= lmax) {
               double sum = 0.0;
               for (int node=0; node<count; node++) {
-                // Force the same rounding as the vector path: volatile
-                // keeps the product and the addition separately
-                // rounded, so the compiler cannot contract them into a
-                // fused multiply-add. Without this, extending lmax by
-                // one would move this degree from a fused scalar tail
-                // into a separately rounded vector lane and change the
-                // stored bits.
+                // Round the product before the addition, as the vector
+                // lanes do (volatile; see the note at grid_v2d).
+                // Otherwise extending lmax by one would move this
+                // degree from a fused scalar tail into a separately
+                // rounded vector lane and change the stored bits.
                 volatile double term =
                   weights[(size_t)order*count + node]*values[node];
                 sum += term;
@@ -1360,58 +1445,74 @@ static void prepare_multipole_grid(
 // Domain bounds. The multipole stage samples triangles whose legs are
 //
 //   ell1 = ELL cos(PSI),  ell2 = ELL sin(PSI),
-//   ell3^2 = ell1^2 + ell2^2 - 2 ell1 ell2 mu,
+//   ell3^2 = ell1^2 + ell2^2 - 2 ell1 ell2 mu.
 //
-// with the two-leg magnitude ELL in [sqrt(2) ell_min, sqrt(2) ell_max]
-// (each leg runs over [ell_min, ell_max], so ELL runs from the
-// equal-minimal to the equal-maximal pair), the opening angle PSI no
-// smaller than psi_min = atan2(ell_min, ell_max), the most unequal leg
-// pair, and mu, the cosine of the angle between the legs, capped at
-// mu_max = 1 - epmu. The RUV and PUV axes must cover the sorted sides
-// of every such triangle:
+// The sampled ranges are:
 //
-//   rmin, the smallest middle side. It arises in the mu -> 1 limit
-//     where the triangle closes onto itself with one leg twice the
-//     other, ell1 = 2 ell2 and ell3 = ell2: there the middle side is
-//     ELL/sqrt(5). The expression reproduces the pinned fastnc bound
-//     verbatim, including its companion sqrt(1 - 2 mu_max/5); fastnc
-//     does not document the companion, and for every permitted epmu
-//     (below 0.05) it exceeds 1/sqrt(5), so the fmin always selects
-//     the closing-limit value.
-//   rmax, the largest middle side: the longer leg at the widest
-//     magnitude, ELL cos(psi_min), which the closing side can exceed
-//     when mu < 0. The companion 1/sqrt(2) is the equal-leg value and
-//     is only a floor, because cos(psi_min) >= cos(pi/4).
-//   umin, the smallest smallest/middle ratio, from the two mechanisms
-//     that squeeze a triangle: the mu cap closing an equal-leg pair,
-//     where the ratio is ell3/ell1 = sqrt(2 epmu), and the most
-//     unequal leg pair, where it is ell2/ell1 = tan(psi_min).
-//   log_p, the PUV perimeter axis, runs from the smallest middle side,
-//     a floor below any sampled perimeter, to 3 rmax, the perimeter of
-//     the equilateral triangle with the largest middle side, as in
-//     fastnc.
-//   shape_min, the smallest side/perimeter fraction of the PUV chart.
-//     The fastnc reference fixes it at 1e-6. Production also admits
-//     0.25 ell_min/ell_max, a bound below ell_min/(3 ell_max), the
-//     smallest fraction a triangle with all legs in range can reach,
-//     so a very wide leg range extends the chart below the fastnc
-//     floor.
+//   ELL = two-leg magnitude, in [sqrt(2) ell_min, sqrt(2) ell_max],
+//         from the equal-minimal to the equal-maximal leg pair
+//   PSI = opening angle, at least psi_min = atan2(ell_min, ell_max),
+//         the most unequal leg pair
+//   mu  = cosine of the angle between the legs, at most
+//         mu_max = 1 - epmu
 //
-// Node layouts. The reference PUV shape axis reproduces the pinned
-// fastnc layout: one node at the floor 1e-6, npu_log log-spaced nodes
-// from 1e-4 up to 3e-2 (the factor 300 in the code), npu_linear
-// uniform nodes from 0.047 to 0.453, the mirrored log nodes
-// approaching the equal-split value 0.5 from below, and one node at
-// 0.5 itself; production replaces this layout with the uniform
-// bounded-tanh chart. The mu axis applies loglinear_axis to the
-// variable 1 - mu with the fastnc joins: logarithmic from epmu to
-// 0.05, which crowds nodes against the cap mu_max where the closing
-// side degenerates and the integrand varies fastest, then linear from
-// 0.05 to 2.0, the value of 1 - mu at mu = -1 (anti-parallel legs);
-// reversing and mapping back gives mu ascending from -1 to mu_max.
-// The opening-angle axis joins its logarithmic and linear blocks at
-// 1e-3 radians, again the fastnc value, before the production chart
-// replaces it.
+// The RUV and PUV axes must cover the sorted sides of every such
+// triangle. Each bound below is the extreme over those ranges.
+//
+// - rmin, the smallest middle side, arises in the mu -> 1 limit, where
+//   the triangle closes onto itself with ell1 = 2 ell2 and ell3 = ell2;
+//   the middle side is then ELL/sqrt(5).
+//
+//   The code copies the fastnc bound verbatim, including its
+//   undocumented companion sqrt(1 - 2 mu_max/5). For every permitted
+//   epmu (below 0.05) the companion exceeds 1/sqrt(5), so the fmin
+//   always selects the closing-limit value.
+//
+// - rmax, the largest middle side: the longer leg at the widest
+//   magnitude, ELL cos(psi_min), which the closing side can exceed
+//   when mu < 0. The companion 1/sqrt(2) is the equal-leg value and is
+//   only a floor, because cos(psi_min) >= cos(pi/4).
+//
+// - umin, the smallest smallest/middle ratio, from the two ways a
+//   triangle gets squeezed: the mu cap closing an equal-leg pair gives
+//   ell3/ell1 = sqrt(2 epmu), and the most unequal leg pair gives
+//   ell2/ell1 = tan(psi_min).
+//
+// - log_p, the PUV perimeter axis, runs from rmin, a floor below any
+//   sampled perimeter, to 3 rmax, the perimeter of the equilateral
+//   triangle with the largest middle side, as in fastnc.
+//
+// - shape_min, the smallest side/perimeter fraction of the PUV chart.
+//   The fastnc reference fixes it at 1e-6. Production takes the
+//   smaller of 1e-6 and 0.25 ell_min/ell_max. The latter lies below
+//   ell_min/(3 ell_max), the smallest fraction a triangle with all legs
+//   in range can reach, so a very wide leg range extends the chart
+//   below the fastnc floor.
+//
+// Node layouts. Three axes use fixed fastnc constants.
+//
+// PUV shape axis (reference mode; production replaces it with the
+// uniform bounded-tanh chart), in increasing order:
+//
+//   1e-6              one floor node
+//   1e-4 .. 3e-2      npu_log log-spaced nodes (3e-2 = 300 x 1e-4)
+//   0.047 .. 0.453    npu_linear uniform nodes
+//   0.5 - (log block) the mirrored log nodes, approaching 0.5
+//   0.5               one node at the equal-split value
+//
+// mu axis (both modes): loglinear_axis applied to the variable 1 - mu,
+//
+//   epmu .. 0.05      logarithmic, crowding nodes against the cap
+//                     mu_max, where the closing side degenerates and
+//                     the integrand varies fastest
+//   0.05 .. 2.0       linear; 2.0 is 1 - mu at mu = -1
+//                     (anti-parallel legs)
+//
+// Reversing and mapping back gives mu ascending from -1 to mu_max.
+//
+// Opening-angle axis (reference mode; production replaces it with the
+// psi_grid_coordinate chart): logarithmic from psi_min up to the join
+// at 1e-3 radians, then linear up to pi/4.
 //
 // Parameters:
 //   settings - validated and copied into the grid
@@ -1561,9 +1662,8 @@ static physics_grid_3pcf* allocate_grid(
     grid->log_psi = physical_psi_axis(grid->psi_coordinate, grid->npsi,
       log(psi_min), log(maximum), scale);
   } else {
-    // Reference sampling keeps its original irregular log-PSI
-    // intervals, and setting psi_scale does not change its coordinate
-    // definition.
+    // Reference sampling keeps fastnc's irregular log-PSI intervals,
+    // and setting psi_scale does not change its coordinate definition.
     grid->psi_coordinate = calloc1d(grid->npsi);
     memcpy(grid->psi_coordinate, grid->log_psi,
       (size_t)grid->npsi*sizeof(double));
@@ -1739,6 +1839,7 @@ static void finish_grid(
 // both need a positive pure-gravity reference, so the batch builds a
 // second set of projectors with every intrinsic-shape coefficient set
 // to zero: that is GGG, the pure-gravity three-shear correlation.
+//
 // Cosmology, source distributions and the matter prescription stay
 // identical, so each stored ratio compares two projected observables.
 // The companion also holds its feedback amplitude at DMO
@@ -1895,12 +1996,14 @@ void physics_grid_create_many_3pcf(
       ? values + (size_t)ntriplet : NULL;
 
     // Fill the sorted RUV baseline. One iteration owns one (r,u,v)
-    // cell: it decodes the flattened index into the three axis
-    // indices, rebuilds the sorted sides by inverting the definitions
-    // u = smallest/middle and v = (largest-middle)/smallest - largest
-    // is r*(1 + u*v), middle is r, smallest is r*u - and evaluates the
-    // batch there, so one line-of-sight pass serves every triplet's
-    // table at that cell.
+    // cell: it decodes the flattened index into the three axis indices
+    // and rebuilds the sorted sides by inverting the definitions of u
+    // and v,
+    //
+    //   largest = r (1 + u v),   middle = r,   smallest = r u.
+    //
+    // It then evaluates the batch there, so one line-of-sight pass
+    // serves every triplet's table at that cell.
     #pragma omp for schedule(static)
     for (size_t index=0; index<nbaseline; index++) {
       const int iv = index%(size_t)first->nv;
@@ -2141,11 +2244,12 @@ void physics_grid_destroy_3pcf(
 // Fourier multipoles. For every ordered leg pair (ell1,ell2) the
 // evaluation reads the b_L table at the magnitude coordinate
 // log(sqrt(ell1^2 + ell2^2)) and at the angular coordinate of the
-// folded opening angle. This routine computes those transforms, the
-// chart choice, the flattened lower-left cell and the four bilinear
-// corner weights once, so the per-component evaluation later contains
-// neither a logarithm nor a binary search nor repeated index
-// arithmetic.
+// folded opening angle.
+//
+// This routine computes those transforms, the chart choice, the
+// flattened lower-left cell and the four bilinear corner weights once,
+// so the per-component evaluation later contains neither a logarithm
+// nor a binary search nor repeated index arithmetic.
 //
 // The query owns copies of the complete interpolation axes instead of
 // borrowing the grid; the header declares the matching rules that let
@@ -2282,10 +2386,12 @@ physics_grid_query_3pcf* physics_grid_query_create_3pcf(
 // Decide whether a query's stored geometry matches a grid exactly.
 // The first group compares sizes, the Legendre cutoff and the chart
 // switches; the memcmp block then compares every axis value byte for
-// byte. Physical values are deliberately not a key: a query exists to
-// serve many physical grids of identical geometry. Any mismatch, or
-// any NULL or b_L-less input, returns zero rather than aborting, so a
-// caller can probe before it commits to an evaluation.
+// byte.
+//
+// Physical values are deliberately not a key: a query exists to serve
+// many physical grids of identical geometry. Any mismatch, or any NULL
+// or b_L-less input, returns zero rather than aborting, so a caller can
+// probe before it commits to an evaluation.
 int physics_grid_query_matches_3pcf(
   const physics_grid_query_3pcf* query, // complete immutable geometry key
   const physics_grid_3pcf* grid // physical values are deliberately not a key
@@ -2366,7 +2472,7 @@ int physics_grid_query_lmax_3pcf(
 //   query - immutable interpolation geometry for one fixed ell array
 //   grid - matching axes, current physical multipoles
 //   component - total=0, NLA baseline=1, residual IA=2
-//   out - [lmax+1,nell,nell]; must not alias grid or query storage
+//   out - [lmax+1,nell,nell]; must not overlap grid or query storage
 //
 // Returns:
 //   Nothing; out holds b_L at every ordered (ell1,ell2) pair.
@@ -2403,9 +2509,10 @@ void physics_grid_query_evaluate_3pcf(
 
   // One iteration owns one (L,ell1) output row and walks the ell2
   // entries two at a time. The vector lanes hold adjacent ell2 outputs
-  // of that same row: both lanes run the identical four-corner
-  // bilinear sum, each with its own prepared cell and weights, and the
-  // lanes never interact until the paired results store into the
+  // of that same row: both lanes run the identical four-corner bilinear
+  // sum, each with its own prepared cell and weights.
+  //
+  // The lanes never interact until the paired results store into the
   // contiguous row. Workers write disjoint rows, so the loop shares
   // nothing.
   #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
@@ -2479,13 +2586,11 @@ void physics_grid_query_evaluate_3pcf(
           const size_t base = ((size_t)(part*2 + charts[point])*(lmax + 1)
             + order)*plane + cells[point];
           for (int corner=0; corner<4; corner++) {
-            // Force the separate rounding of the vector path: volatile
-            // keeps the product and the addition separately rounded,
-            // so the compiler cannot contract them into a fused
-            // multiply-add - strict flags alone do not forbid that.
-            // Without this, a query with one more ell value would
-            // change earlier outputs when a former scalar tail becomes
-            // a vector lane.
+            // Round the product before the addition, as the vector
+            // lanes do (volatile; see the note at grid_v2d); strict
+            // floating-point flags alone do not forbid the fusion.
+            // Otherwise a query with one more ell value would change
+            // earlier outputs when a scalar tail becomes a vector lane.
             volatile double term =
               fractions[point*4 + corner]*tables[base + offsets[corner]];
             sum += term;
@@ -2588,30 +2693,42 @@ void physics_grid_axis_3pcf(
   *values = axes[axis];
 }
 
-// Baryonic feedback - gas cooling and the energetic outflows from
-// active galactic nuclei and supernovae - moves matter around inside
-// halos, so a hydrodynamical simulation predicts slightly different
-// clustering than a dark-matter-only (DMO) simulation of the same
-// cosmology. This file stores that difference as two response ratios:
-// a power spectrum response R_P = P_hydro/P_DMO and a bispectrum
-// response R_B = B_hydro/B_DMO. The two responses constrain different
-// moments of the matter redistribution, so neither determines the
-// other, and the tables keep both as natural logarithms.
+
+
+// ============================================================================
+// [SECTION] BARYONIC FEEDBACK AND SUPPLIED MATTER BISPECTRUM TABLES
+// ============================================================================
+
+// Baryonic feedback (gas cooling and the energetic outflows from active
+// galactic nuclei and supernovae) moves matter around inside halos, so
+// a hydrodynamical simulation predicts slightly different clustering
+// than a dark-matter-only (DMO) simulation of the same cosmology.
 //
-// A single amplitude A scales both responses through
-// R_X(A) = exp(A ln R_X): A = 0 reproduces the DMO prediction and
-// A = 1 reproduces the response pair the caller loaded. Interpolating
-// in A between those anchors is a model assumption, not a new
-// simulation calibration. The intrinsic alignment (IA) residual terms
-// never read these tables; only their nonlinear-alignment baseline
-// receives the feedback ratio.
+// This section stores that difference as two response ratios:
 //
-// Preparation splits its independent spline lines across OpenMP
-// workers and ends in one immutable response object. After creation,
-// worker threads read uniform arrays through
-// arithmetic index calculations: no GSL calls, no allocations and no
-// mutable state remain on the query path. Storage is flat and
-// unpadded, in the row order the header documents.
+//   R_P = P_hydro/P_DMO   (power spectrum response)
+//   R_B = B_hydro/B_DMO   (bispectrum response)
+//
+// The two responses constrain different moments of the matter
+// redistribution, so neither determines the other; the tables keep both
+// as natural logarithms.
+//
+// A single amplitude A scales both responses,
+//
+//   R_X(A) = exp(A ln R_X),
+//
+// so A = 0 reproduces the DMO prediction and A = 1 the response pair
+// the caller loaded. Interpolating in A between those anchors is a
+// model assumption, not a new simulation calibration.
+//
+// The intrinsic alignment (IA) residual terms never read these tables;
+// only their nonlinear-alignment baseline receives the feedback ratio.
+//
+// Preparation splits its independent spline lines across OpenMP workers
+// and ends in one immutable response object. After creation, worker
+// threads read uniform arrays through index arithmetic: no GSL calls,
+// no allocations and no mutable state remain on the query path. Storage
+// is flat and unpadded, in the row order the header documents.
 struct feedback_3pcf {
   int count[4]; // dense node counts on the z, log(k)=log(r), log(u), v axes
   double lower[4]; // first coordinate on each axis
@@ -2660,10 +2777,12 @@ static size_t table_size(
 // The query path uses multilinear interpolation, because linear
 // weights are cheap and branch-free inside parallel workers. Linear
 // interpolation on the loaded grid alone would lose the curvature of
-// the tabulated function between nodes. This preparation recovers that
-// curvature once, at creation: it runs a natural cubic spline through the
-// loaded nodes and evaluates it on a grid with boost intervals per
-// loaded interval, so the later linear reads follow the cubic shape.
+// the tabulated function between nodes.
+//
+// This preparation recovers that curvature once, at creation: it runs a
+// natural cubic spline through the loaded nodes and evaluates it on a
+// grid with boost intervals per loaded interval, so the later linear
+// reads follow the cubic shape.
 //
 // The resampling is a tensor product, taken one axis at a time. A
 // line is the set of table entries that share every coordinate except
@@ -2708,19 +2827,23 @@ static double* dense_table(
   // Loop overview: each pass densifies one axis while every other axis
   // keeps its current count. To reach every line of the current axis,
   // the pass views the flat table as [blocks][old_count][stride]:
-  // stride is the product of the counts of all later (faster-varying)
-  // axes, so the entries of one line sit stride elements apart, and
-  // blocks is the product of the counts of all earlier axes, so each
-  // block interleaves stride lines. The two inner loops enumerate
-  // every (block, inner) pair, gather that line into a contiguous
-  // buffer, spline it, and scatter the dense result into the new
-  // table. The pass grows the axis count to boost*(old_count - 1) + 1,
-  // and the next pass reads the denser table as its input.
+  //
+  //   stride = product of the counts of all later (faster-varying)
+  //            axes, so the entries of one line sit stride apart
+  //   blocks = product of the counts of all earlier axes; each block
+  //            interleaves stride lines
+  //
+  // The two inner loops enumerate every (block, inner) pair, gather
+  // that line into a contiguous buffer, spline it, and scatter the
+  // dense result into the new table. The pass grows the axis count to
+  // boost*(old_count - 1) + 1, and the next pass reads the denser table
+  // as its input.
   //
   // Threading: inside one pass, every (block, inner) line reads only
   // the finished input table and writes only its own dense entries, so
-  // the lines are shared among OpenMP workers with no locks. The passes
-  // themselves depend on each other (pass a+1 reads what pass a wrote),
+  // the lines are shared among OpenMP workers with no locks.
+  //
+  // The passes depend on each other (pass a+1 reads what pass a wrote),
   // so each pass has its own parallel region, and the region's closing
   // barrier finishes every line before the table/dense swap publishes
   // the result. Each line runs the same serial arithmetic whichever
@@ -2795,12 +2918,15 @@ static double* dense_table(
             line[node] = input[(block*old_count + node)*stride + inner];
           }
 
-          // Natural cubic spline through this line, in the house form of
+          // Natural cubic spline through this line, in the same form as
           // spline2d_upsample_uniform (basics.c). The uniform solver
           // returns c_q, half the curvature at loaded node q. On interval
-          // q the cubic is S(x_q + del) = y_q + b_q del + c_q del^2
-          // + d_q del^3: b_q makes it reach y_{q+1} at the right node, and
-          // d_q makes the curvature change linearly from 2 c_q to 2 c_{q+1}.
+          // q the cubic is
+          //
+          //   S(x_q + del) = y_q + b_q del + c_q del^2 + d_q del^3,
+          //
+          // where b_q makes it reach y_{q+1} at the right node and d_q
+          // makes the curvature change linearly from 2 c_q to 2 c_{q+1}.
           spline_line_3pcf(line, old_count, h, factor, c);
           for (int q=0; q<old_count - 1; q++) {
             b[q] = (line[q + 1] - line[q])/h - h*(c[q + 1] + 2.0*c[q])/3.0;
@@ -2819,6 +2945,10 @@ static double* dense_table(
               // node's interval is the integer quotient node/boost and its
               // offset inside that interval is (node % boost) h/boost:
               // arithmetic only, no search.
+              //
+              // Horner's scheme evaluates the cubic in the nested form
+              // y + del*(b + del*(c + del*d)): three multiplications
+              // and no explicit powers.
               const int q = node/boost;
               const double del = offsets[node%boost];
               value = line[q] + del*(b[q] + del*(c[q] + del*d[q])); // Horner
@@ -2849,12 +2979,12 @@ static double* dense_table(
 
 // prepare_axes validates the uniform coordinates and derives the
 // per-axis constants (dense count, first and last coordinate, inverse
-// spacing) that turn each later query into pure arithmetic. The paired
-// response ratios and the supplied absolute-B baseline below both run
-// their axes through this function because they share the same
-// uniform-grid machinery; each keeps its own owner object, and each
-// keeps its own meaning (a dimensionless ratio versus a bispectrum in
-// (Mpc/h)^6).
+// spacing) that turn each later query into pure arithmetic.
+//
+// The paired response ratios and the supplied absolute-B baseline below
+// both run their axes through this function because they share the
+// same uniform-grid machinery. Each keeps its own owner object and its
+// own meaning: a dimensionless ratio versus a bispectrum in (Mpc/h)^6.
 static void prepare_axes(
   const int* counts, // source counts [4]
   const double* const* axes, // source coordinate vectors [4]
@@ -2892,14 +3022,14 @@ static void prepare_axes(
     }
 
     // Purpose of this uniformity check: the query path converts a
-    // coordinate to a grid index by multiplying with one stored
-    // inverse spacing, and that shortcut is correct only on a uniform
-    // axis. A file written with rounded decimals is uniform only to
-    // roundoff, so the comparison allows a slack of 64 machine
-    // epsilons scaled by the largest axis magnitude: tens of
-    // last-digit rounding errors pass, while a genuinely nonuniform
-    // axis, whose node offsets are comparable to the spacing itself,
-    // still fails clearly.
+    // coordinate to a grid index by multiplying with one stored inverse
+    // spacing, and that shortcut is correct only on a uniform axis.
+    //
+    // A file written with rounded decimals is uniform only to roundoff,
+    // so the comparison allows a slack of 64 machine epsilons scaled by
+    // the largest axis magnitude. Tens of last-digit rounding errors
+    // pass, while a genuinely nonuniform axis, whose node offsets are
+    // comparable to the spacing itself, still fails clearly.
     //
     // An accepted axis is then read as the ideal uniform grid its
     // endpoints define: the dense preparation never sees the roundoff
@@ -2934,13 +3064,14 @@ static void prepare_axes(
 // Build the immutable response object from the caller's loaded tables.
 //
 // Creation validates everything the query path later takes for
-// granted: both log-response tables exist, every axis carries at
-// least four strictly increasing uniform nodes (a cubic spline needs
-// four), and the z, log(u) and v axes describe physical sorted
-// triangles (z >= 0, u <= 1 so log(u) <= 0, and 0 <= v <= 1). It then
-// densifies both tables with dense_table and stores the per-axis
-// constants (dense count, first and last coordinate, inverse spacing)
-// that turn each later query into pure arithmetic.
+// granted: both log-response tables exist, every axis carries at least
+// four strictly increasing uniform nodes (a cubic spline needs four),
+// and the z, log(u) and v axes describe physical sorted triangles
+// (z >= 0, u <= 1 so log(u) <= 0, and 0 <= v <= 1).
+//
+// It then densifies both tables with dense_table and stores the
+// per-axis constants (dense count, first and last coordinate, inverse
+// spacing) that turn each later query into pure arithmetic.
 //
 // Parameters:
 //   input - description of the loaded tables; physics_3pcf.h defines
@@ -3013,8 +3144,7 @@ void feedback_destroy_3pcf(
 // read_log_table reads one logarithmic value from a prepared uniform
 // table by multilinear interpolation. The paired responses and the
 // supplied baseline B both call it, so both walk the cell corners in
-// the same order and reproduce the existing feedback arithmetic
-// exactly.
+// the same order and round identically.
 static double read_log_table(
   const int* count, // prepared counts [dimensions]
   const double* lower, // first coordinates [dimensions]
@@ -3035,13 +3165,14 @@ static double read_log_table(
     const double value = coordinates[axis];
 
     // Purpose of this domain tolerance: a caller often queries exactly
-    // at a table edge, and the coordinate it computed - a log(k), for
-    // example - can land a few rounding errors outside the stored
-    // boundary. With clamp = 0 the check accepts a coordinate within
-    // 64 machine epsilons (scaled by its magnitude) of the boundary
-    // and refuses a query genuinely outside the domain. With
-    // clamp = 1 every finite query passes, and the fmin/fmax below
-    // hold the boundary value.
+    // at a table edge, and the coordinate it computed (a log(k), for
+    // example) can land a few rounding errors outside the stored
+    // boundary.
+    //
+    // With clamp = 0 the check accepts a coordinate within 64 machine
+    // epsilons (scaled by its magnitude) of the boundary and refuses a
+    // query genuinely outside the domain. With clamp = 1 every finite
+    // query passes, and the fmin/fmax below hold the boundary value.
     const double tolerance = 64.0*DBL_EPSILON*fmax(1.0, fabs(value));
     if (!(isfinite(value)
           && (clamp
@@ -3059,18 +3190,20 @@ static double read_log_table(
 
   double logarithm = 0.0;
 
-  // A 2D cell has four corners and a 4D cell has sixteen. Products of
-  // one-dimensional linear weights sum to one and preserve constant ratios.
-  // Loop overview: multilinear interpolation averages the values at
-  // the 2^dimensions corners of the grid cell around the query point.
+  // Loop overview: multilinear interpolation averages the values at the
+  // 2^dimensions corners of the grid cell around the query point (four
+  // corners in 2D, sixteen in 4D). Products of one-dimensional linear
+  // weights sum to one and preserve constant ratios.
+  //
   // The counter corner enumerates those corners through its binary
-  // digits: bit number axis of corner says whether this corner sits
-  // at the lower (0) or upper (1) node of that axis, and the
-  // expression (corner >> axis)&1 extracts that digit. The corner's
-  // flat index accumulates digit by digit in the table's row order,
-  // and its weight is the product of the per-axis linear weights: the
-  // fraction for an upper node, one minus the fraction for a lower
-  // node.
+  // digits: bit number axis of corner says whether this corner sits at
+  // the lower (0) or upper (1) node of that axis, and the expression
+  // (corner >> axis)&1 extracts that digit.
+  //
+  // The corner's flat index accumulates digit by digit in the table's
+  // row order, and its weight is the product of the per-axis linear
+  // weights: the fraction for an upper node, one minus the fraction for
+  // a lower node.
   for (int corner=0; corner<(1 << dimensions); corner++) {
     size_t index = 0;
     double weight = 1.0;

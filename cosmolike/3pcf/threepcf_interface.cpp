@@ -33,29 +33,32 @@ namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
 // threepcf_interface.cpp: the pybind entry points of the aperture and
-// mean stage of the shear three-point pipeline. Python supplies
-// natural components - the four complex three-shear correlators
-// Gamma_0..Gamma_3, distinguished by which of the three shears is
-// complex-conjugated (Gamma_0 conjugates none, Gamma_i the shear at
-// vertex i; Schneider & Lombardi, arXiv:astro-ph/0207454) - together
-// with aperture weights and pair correlations, and receives aperture
-// moments - third moments of circularly filtered aperture fields -
-// and bin-averaged xi means. Complex quantities travel
-// split-complex: the real and imaginary parts go as two separate real
-// arrays; the bindings name them wr/wi for the integration weights
-// and gr/gi for the natural-component grid.
+// mean stage of the shear three-point pipeline.
+//
+// Python supplies aperture weights, pair correlations and natural
+// components: the four complex three-shear correlators Gamma_0..Gamma_3,
+// which differ by which shear is complex-conjugated (Gamma_0 none,
+// Gamma_i the shear at vertex i; Schneider & Lombardi,
+// arXiv:astro-ph/0207454). It receives aperture moments (third moments
+// of circularly filtered aperture fields) and bin-averaged xi means.
+//
+// Complex quantities travel split-complex: the real and imaginary parts
+// go as two separate real arrays. The bindings name them wr/wi for the
+// integration weights and gr/gi for the natural-component grid.
 //
 // Two routes reach the same C kernels; C++ owns no numerical integral.
-// The production route borrows C-contiguous float64 (and int32 index)
-// arrays and allocates its own NumPy results; noconvert() on most
-// arguments stops pybind from copying a different dtype or layout
-// silently (xi_from_power instead validates through the shared adapter
-// and copies its optional bins and calibration inputs on both routes).
-// The notebook route copies every input into Armadillo instead, so
-// sliced and Fortran-order arrays work unchanged. A borrowed array stays
-// owned by the caller - the binding only holds a Python reference that
-// keeps the buffer alive during the call - while a copied array is
-// owned by the binding and outlives the caller's buffer.
+//   - production: borrows C-contiguous arrays (one unbroken row-major
+//     block) of float64, or int32 for indices, and allocates its own
+//     NumPy results. noconvert() on most arguments stops pybind from
+//     silently copying a different dtype or layout. xi_from_power
+//     instead validates through the shared adapter and copies its
+//     optional bins and calibration inputs on both routes.
+//   - notebook: copies every input into Armadillo, so sliced and
+//     Fortran-order arrays work unchanged.
+//
+// A borrowed array stays owned by the caller: the binding only holds a
+// Python reference that keeps the buffer alive during the call. A
+// copied array is owned by the binding and outlives the caller's buffer.
 //
 // Beyond the aperture and xi kernels, this file registers the
 // core-struct bridge submodule (threepcf.h), the joint
@@ -63,14 +66,14 @@ namespace cosmolike_interface {
 // and log-likelihood, and the accuracy-resolution helpers that the
 // native preparation stages share.
 //
-// Cache invalidation:
-// The aperture and xi bindings keep no array or model state;
-// prepared aperture weights belong to the caller, who must rebuild
-// them after changing bins or filters. The two stateful pieces guard
-// themselves: the cached core-bridge model rebuilds when the bridge's
-// two-tier guard reports a change, and the joint measurement singleton
-// replaces its contents only through init_joint_data and
-// reset_joint_data.
+// Cache invalidation: the aperture and xi bindings keep no array or
+// model state; prepared aperture weights belong to the caller, who must
+// rebuild them after changing bins or filters.
+//
+// The two stateful pieces guard themselves: the cached core-bridge
+// model rebuilds when the bridge's two-tier guard reports a change, and
+// the joint measurement singleton replaces its contents only through
+// init_joint_data and reset_joint_data.
 // ---------------------------------------------------------------------------
 
 
@@ -109,11 +112,12 @@ static bool same_shape_3pcf(
 // ---------------------------------------------------------------------------
 // Finite triangle-bin aperture weights. The C kernel returns the real
 // and imaginary parts of the integration weights [filter, 4, triangle]
-// that contract natural components into aperture moments. A triangle's
-// flat index orders (d2 index, d3 index, phi index), with phi adjacent
-// in memory. The kernel already includes both mirrored triangle
-// configurations and the final factor 1/4, so callers apply no extra
-// factor.
+// that contract natural components into aperture moments.
+//
+// A triangle's flat index orders (d2 index, d3 index, phi index), with
+// phi adjacent in memory. The kernel already includes both mirrored
+// triangle configurations and the final factor 1/4, so callers apply no
+// extra factor.
 // ---------------------------------------------------------------------------
 static py::tuple aperture_weights_production_3pcf(
     const array_3pcf& d2, // [nd2], positive centers in radians
@@ -193,12 +197,14 @@ static py::tuple aperture_weights_production_3pcf(
 
 // ---------------------------------------------------------------------------
 // Contract prepared aperture weights with natural components for
-// several source triplets or model samples at once. The C routine
-// takes the real part of the product weight*gamma without conjugating
-// either factor, so the caller passes both imaginary halves as well:
-// the real part of a complex product mixes them with the real parts.
-// The output [sample, filter] holds one real aperture moment per
-// sample and radius triplet.
+// several source triplets or model samples at once. The output
+// [sample, filter] holds one real aperture moment per sample and radius
+// triplet.
+//
+// The C routine takes the real part of the product weight*gamma without
+// conjugating either factor, so the caller passes both imaginary halves
+// as well: the real part of a complex product mixes them with the real
+// parts.
 // ---------------------------------------------------------------------------
 static array_3pcf aperture_apply_production_3pcf(
     const array_3pcf& weights_real, // [filter,4,triangle], real weights
@@ -249,7 +255,7 @@ static array_3pcf aperture_apply_production_3pcf(
 // Fix the OpenMP team size for later C calls. openblas_set_num_threads
 // pins BLAS to one thread first: the C kernels parallelize their own
 // loops with OpenMP, and a BLAS call that spawned its own team inside
-// an OpenMP region would oversubscribe the cores - more threads than
+// an OpenMP region would oversubscribe the cores: more threads than
 // cores, all competing for them.
 static void set_threads_3pcf(
     const int nthreads // positive requested OpenMP team size
@@ -301,23 +307,26 @@ static const double* bridge_vector_3pcf(
 static std::shared_ptr<physics_owner_3pcf> cached_model_3pcf;
 
 // The cached model owner. The C bridge owns the two-tier guard, the
-// key snapshot and the assembled input; this adapter owns the Python-
-// facing PhysicsModel. One shared owner is cached at file scope and
-// handed out unchanged while the guard reports no change, so repeated
-// factory calls during a chain never rebuild and downstream grids
-// keep borrowing one model. When the guard reports a change the
-// existing physics_owner_3pcf constructor rebuilds through
-// physics_create_3pcf - the same factory path the direct Python
-// constructor uses - and the previous owner lives on until its last
-// Python reference drops, which keeps borrowed projections valid.
+// key snapshot and the assembled input; this adapter owns the
+// Python-facing PhysicsModel.
 //
-// Cache invalidation:
-// threepcf_bridge_refresh decides; reset_threepcf_core_bridge clears
-// its snapshot, so the first factory call after a reset rebuilds.
-// This factory keeps the GIL - Python's global interpreter lock, the
-// one lock a thread must hold to run Python code - through refresh and
-// copying: the setters run under that same lock, so no Python thread
-// can replace the shared power or scratch arrays halfway through
+// One shared owner is cached at file scope and handed out unchanged
+// while the guard reports no change, so repeated factory calls during a
+// chain never rebuild and downstream grids keep borrowing one model.
+//
+// When the guard reports a change, the physics_owner_3pcf constructor
+// rebuilds through physics_create_3pcf, the same factory path the
+// direct Python constructor uses. The previous owner lives on until its
+// last Python reference drops, which keeps borrowed projections valid.
+//
+// Cache invalidation: threepcf_bridge_refresh decides;
+// reset_threepcf_core_bridge clears its snapshot, so the first factory
+// call after a reset rebuilds.
+//
+// The GIL (Python's global interpreter lock) is the one lock a thread
+// must hold to run Python code. This factory keeps it through refresh
+// and copying: the setters run under that same lock, so no Python
+// thread can replace the shared power or scratch arrays halfway through
 // preparation. The C OpenMP workers never touch Python objects and do
 // not need the GIL.
 // ---------------------------------------------------------------------------
@@ -484,23 +493,29 @@ static void bridge_feedback_3pcf(
 // ---------------------------------------------------------------------------
 // Supplied baseline bispectrum. The matter bispectrum
 // B(k_1, k_2, k_3; z) enters the model as a table over four axes in
-// the sorted-triangle convention of physics_3pcf.h: with the sides
-// sorted as a <= b <= c, the axes are the redshift z, logk for the
-// middle side k = b, logu for the side ratio u = a/b, and the shape
-// coordinate v = (c - b)/a. The dictionary carries those four axis
-// arrays, the flattened table log_bispectrum, and the two switches
-// boost (dense intervals per loaded interval) and clamp (1 clamps an
-// out-of-domain evaluation to the table edge instead of refusing it).
+// the sorted-triangle convention of physics_3pcf.h. With the sides
+// sorted as a <= b <= c, the axes are
+//   z    - the redshift;
+//   logk - log k of the middle side, k = b;
+//   logu - log u of the side ratio u = a/b;
+//   v    - the shape coordinate v = (c - b)/a.
+//
+// The dictionary carries those four axis arrays, the flattened table
+// log_bispectrum, and two switches: boost (dense intervals per loaded
+// interval) and clamp (1 clamps an out-of-domain evaluation to the
+// table edge instead of refusing it).
+//
 // omega_m_z supplies the matter fraction Omega_m(z) on the core
-// background redshift grid, and sigma8 - the rms linear fluctuation
-// in spheres of 8 Mpc/h at z = 0 - is the legacy normalization scalar
-// the bridge stores alongside the table.
+// background redshift grid. sigma8 is the rms linear fluctuation in
+// spheres of 8 Mpc/h at z = 0. Compatibility: the bridge stores sigma8
+// with the table and forwards it to the model input, which never uses
+// it to rescale power (physics_3pcf.h).
 //
 // The C bridge copies every array before returning, exactly as the
-// direct model factories do, so the caller may free or reuse its
-// NumPy buffers afterwards. Passing None clears only the bispectrum
-// override; the stored legacy fit scalars keep their values, and
-// model owners built earlier stay valid.
+// direct model factories do, so the caller may free or reuse its NumPy
+// buffers afterwards. Passing None clears only the bispectrum override:
+// the background scalars of set_scalars keep their values, and model
+// owners built earlier stay valid.
 //
 // Refuses: a dictionary without omega_m_z and sigma8, missing or
 // extra dictionary keys, non-contiguous or nonfinite arrays, an axis
@@ -584,21 +599,26 @@ static void bridge_baseline_3pcf(
 
 // ---------------------------------------------------------------------------
 // Owned variance snapshot from the installed linear power. The matter
-// variance sigma^2(R, z) - the variance of the density field smoothed
-// on the scale R - drives both the halo model and the bispectrum fit.
+// variance sigma^2(R, z), the variance of the density field smoothed on
+// the scale R, drives both the halo model and the bispectrum fit.
 // This adapter copies the derived quantities out of the shared core
 // tables into arrays the caller owns, so a later cosmology change can
 // never alter a snapshot the caller already holds.
 //
-// At each requested redshift the fit block holds R_nl, the radius
-// where the Gaussian-smoothed variance reaches one; n_eff, the
-// effective spectral slope at that radius; and sigma8, the top-hat
-// rms in spheres of 8 Mpc/h. The halo block holds, for every
-// (z, mass) pair, the top-hat variance sigma^2(M) and its logarithmic
-// slope d ln sigma / d ln M, with the mass mapped to a smoothing
-// radius through R^3 = 3 M / (4 pi reference_rho). A reference_rho of
-// zero selects the core matter density, which the result reports as
-// core_rho either way.
+// At each requested redshift the fit block holds
+//   rnl    - R_nl, the radius where the Gaussian-smoothed variance
+//            reaches one;
+//   neff   - n_eff, the effective spectral slope at that radius;
+//   sigma8 - the top-hat rms in spheres of 8 Mpc/h.
+//
+// The halo block holds, for every (z, mass) pair, the top-hat variance
+// sigma^2(M) and its logarithmic slope d ln sigma / d ln M. The mass
+// maps to a smoothing radius through
+//
+//   R^3 = 3 M / (4 pi reference_rho);
+//
+// a reference_rho of zero selects the core matter density, which the
+// result reports as core_rho either way.
 //
 // This serial entry keeps the GIL: the lazy shared builders read the
 // global power tables, and another Python thread must not replace
@@ -699,12 +719,12 @@ static void bind_threepcf_core_bridge(
   core.def("variance_snapshot", &bridge_variance_snapshot_3pcf,
       py::arg("z").noconvert(), py::arg("mass") = py::none(),
       py::arg("reference_rho") = 0.0, py::arg("include_fit") = true,
-      "Copy owned total-matter variance arrays from the installed "
-      "linear power; no cosmology is installed or changed. "
-      "reference_rho fixes the mass-to-radius convention "
-      "R^3 = 3 M/(4 pi rho); zero selects the core matter density. "
-      "include_fit=False skips the Gaussian fit outputs. Halo slopes "
-      "are d ln sigma/d ln M.");
+      "Copy total-matter variance quantities from the installed linear "
+      "power into new arrays that later cosmology changes cannot alter; "
+      "no cosmology is installed or changed. reference_rho fixes the "
+      "mass-to-radius convention R^3 = 3 M/(4 pi rho); zero selects the "
+      "core matter density. include_fit=False skips the Gaussian fit "
+      "outputs. Halo slopes are d ln sigma/d ln M.");
 
   core.def("variance_sampling", []() {
     const auto sampling = threepcf_core_variance_sampling();
@@ -1006,12 +1026,13 @@ static void bind_threepcf_core_bridge(
 // disagree, then average them.
 //
 // Each difference C_ij - C_ji is compared with sqrt(C_ii C_jj), the
-// size of its own rows and columns: in correlation units the test does
-// not depend on the units of each observable. A tolerance in the
-// matrix's own units would refuse an asymmetric matrix in one unit
-// system and accept the same matrix after a change of units. Map3
-// entries are many orders of magnitude below xi entries, so a single
-// absolute scale cannot serve both blocks.
+// size of its own rows and columns: in these correlation units the test
+// does not depend on the units of each observable.
+//
+// A tolerance in the matrix's own units would refuse an asymmetric
+// matrix in one unit system and accept the same matrix after a change
+// of units. Map3 (aperture third moment) entries are many orders of
+// magnitude below xi entries, so one absolute scale cannot serve both.
 //
 // The diagonal must be positive first, or that scale is undefined. The
 // dimensionless bound 1e-10 is far above the roundoff of a product such
@@ -1045,11 +1066,15 @@ static void symmetric_covariance_3pcf(
 
 // ---------------------------------------------------------------------------
 // IP3PCF: the joint measurement state for the combined two-point plus
-// three-point likelihood. It follows the ordinary IP singleton of
-// generic_interface.cpp: one active dataset per process, replaced as
-// a whole or not at all. The full vector stacks the rows as
-// [two-point rows, three-point rows] in the supplied order, and the
-// caller selects the rows that enter the likelihood by index.
+// three-point likelihood. It follows IP, the measurement class of
+// generic_interface.hpp (mask, data vector and covariance). Both are
+// singletons: classes with exactly one instance per process, reached
+// through get_instance(). The one dataset is replaced as a whole or not
+// at all.
+//
+// The full vector stacks the rows as [two-point rows, three-point rows]
+// in the supplied order, and the caller selects the rows that enter the
+// likelihood by index.
 //
 // Row selection happens on both covariance axes before any inversion.
 // The order matters: cutting rows and columns out of the covariance
@@ -1059,23 +1084,28 @@ static void symmetric_covariance_3pcf(
 // distribution.
 //
 // After selection an optional compression matrix T maps the kept
-// vector to a shorter one, with covariance T C T^T; everything
+// vector to a shorter one, with covariance T C T^T. Everything
 // downstream (Cholesky, chi-squared, likelihood) sees only the
-// compressed quantities. The likelihood is Gaussian when the
-// covariance is analytic (mock_count = 0) and the Percival et al.
-// t-distribution (arXiv:2108.10402) when it is estimated from
-// mock_count simulated catalogues, which widens the tails to account
-// for the noise in that estimate.
+// compressed quantities.
+//
+// The likelihood is
+//   - Gaussian when the covariance is analytic (mock_count = 0);
+//   - the t-distribution of Percival et al., arXiv:2108.10402, when the
+//     covariance is estimated from mock_count simulated catalogues. It
+//     widens the tails to account for the noise in that estimate.
 // ---------------------------------------------------------------------------
 class IP3PCF
 {
 public:
+  // Return the one process-wide instance; C++ builds it on first use.
   static IP3PCF& get_instance()
   {
     static IP3PCF instance;
     return instance;
   }
 
+  // Forget the dataset: clear every stored array and scalar and mark the
+  // state as not ready, so every query refuses until set_data runs.
   void reset()
   {
     ready_ = false;
@@ -1091,10 +1121,13 @@ public:
     log_normalization_ = 0.0;
   }
 
+  // Validate and install one dataset: select rows, symmetrize, apply the
+  // optional compression, factor the covariance and fix the likelihood
+  // normalization. A refused input leaves no dataset.
   void set_data(
     const array_3pcf& data, // measured joint vector before selection
     const array_3pcf& covariance, // full C22, C23, C32 and C33 blocks
-    const int_array_3pcf& indices, // retained row indices, in requested order
+    const int_array_3pcf& indices, // selected row indices, in requested order
     const array_3pcf& compression, // optional [Ncompressed,Nselected] matrix
     const int mock_count, // zero: Gaussian; otherwise raw sample covariance
     const int parameter_count // varied mean parameters for Percival exponent
@@ -1189,9 +1222,10 @@ public:
     // itself noisy. Percival et al. (arXiv:2108.10402) account for
     // that noise by replacing the Gaussian with a t-distribution
     // whose power m (exponent_ here) is set by the mock, data and
-    // parameter counts; its normalization needs the log-Gamma
-    // function. The guards keep m in the range where the density is
-    // normalizable.
+    // parameter counts.
+    //
+    // Its normalization needs the log-Gamma function. The guards keep m
+    // in the range where the density is normalizable.
     if (mock_count != 0) {
       if (mock_count <= dimension+4 || parameter_count < 1
           || parameter_count > dimension) {
@@ -1226,6 +1260,8 @@ public:
     ready_ = true;
   }
 
+  // Pick the selected rows of a full joint theory vector, in the stored
+  // order, and apply the stored compression matrix when there is one.
   arma::vec select(
     const array_3pcf& prediction // full joint theory vector
   ) const
@@ -1246,6 +1282,8 @@ public:
     return selected;
   }
 
+  // Chi-squared of a selected (and compressed) mean against the stored
+  // data, computed with the stored Cholesky factor.
   double get_chi2(
     const arma::vec& prediction // selected and optionally compressed mean
   ) const
@@ -1266,6 +1304,8 @@ public:
     return arma::dot(whitened, whitened);
   }
 
+  // Log likelihood for one chi-squared value, with the stored
+  // normalization: Gaussian, or the Percival t-distribution.
   double get_loglike(
     const double chi2 // residual contraction, without parameter priors
   ) const
@@ -1279,6 +1319,7 @@ public:
            0.5 * exponent_ * std::log1p(chi2 / (mock_count_ - 1.0));
   }
 
+  // Refuse every query until set_data has installed a dataset.
   void require_data() const
   {
     if (!ready_) {
@@ -1286,9 +1327,13 @@ public:
     }
   }
 
+  // Copy of the selected (and compressed) data vector.
   arma::vec data() const { require_data(); return data_; }
+  // Copy of the selected (and compressed) covariance matrix.
   arma::mat covariance() const { require_data(); return covariance_; }
+  // Percival exponent m; zero for an analytic covariance.
   double exponent() const { require_data(); return exponent_; }
+  // Log normalization constant of the likelihood.
   double normalization() const { require_data(); return log_normalization_; }
 
 private:
@@ -1312,18 +1357,21 @@ private:
 // [SECTION] ACCURACY RESOLUTION
 // ============================================================================
 // Numerical controls are resolved here in the interface, as in the
-// two-point library, so Python keeps only ordinary dictionaries. A
-// boost is a refinement multiplier of at least one: it scales a
+// two-point library, so Python keeps only ordinary dictionaries.
+//
+// A boost is a refinement multiplier of at least one: it scales a
 // sampling or integration count above its baseline without touching
-// any physical range or model parameter. Two global factors
-// (accuracy_boost for sampling grids, integration_accuracy_boost for
-// quadratures) multiply with one individual factor per stage - the
-// line-of-sight stage alone applies both global factors together with
-// its chi multiplier - so one knob can refine everything while a
-// single stage stays tunable on its own. Every helper below derives
-// its count from the original
-// baseline, never from a previously refined count, so repeating
-// initialization cannot square a boost.
+// any physical range or model parameter. Each count uses
+//   - one global factor: accuracy_boost for sampling grids, or
+//     integration_accuracy_boost for quadratures;
+//   - times one individual factor for its stage.
+// The line-of-sight stage alone applies both global factors together
+// with chi_boost. One knob can refine everything, while a single stage
+// stays tunable on its own.
+//
+// Every helper below derives its count from the original baseline,
+// never from an already refined count, so repeating initialization
+// cannot square a boost.
 
 // ---------------------------------------------------------------------------
 // Validated accuracy dictionary. The result holds every recognized
@@ -1442,10 +1490,13 @@ int accuracy_count_3pcf(
 // the line of sight with a fixed Gauss-Legendre rule in the scale
 // factor (physics_3pcf.h), so refinement raises the order of that
 // rule, as malloc_gslint_glfixed_scaled (basics.c) does for the Limber
-// integrals of cosmo2D.c: the order becomes ceil(count*factor), with
-// factor = accuracy_boost * integration_accuracy_boost * chi_boost.
-// A refined rule places all its nodes anew; it does not keep the
-// nodes of the baseline rule.
+// integrals of cosmo2D.c:
+//
+//   order  = ceil(count * factor),
+//   factor = accuracy_boost * integration_accuracy_boost * chi_boost.
+//
+// A refined rule places all its nodes anew; it does not keep the nodes
+// of the baseline rule.
 //
 // The product is formed in double, so a large factor cannot overflow
 // an int before the range check. The negated comparisons also reject
@@ -1501,11 +1552,14 @@ static py::dict accuracy_model_3pcf(
 
 // ---------------------------------------------------------------------------
 // Resolved shared variance sampling. The five counts feed
-// set_variance_sampling, whose tables interpolate on closed grids,
-// so each count refines as (N - 1)*multiplier + 1 with the
-// multiplier rounded up to a power of two: original nodes survive at
-// their positions, which keeps a refined table comparable to its
-// baseline. The boost is capped at 16 so a mistyped global factor
+// set_variance_sampling, whose tables interpolate on closed grids, so
+// each count refines as
+//
+//   N_new = (N - 1) * multiplier + 1,
+//
+// with the multiplier rounded up to a power of two: original nodes
+// survive at their positions, which keeps a refined table comparable to
+// its baseline. The boost is capped at 16 so a mistyped global factor
 // cannot allocate runaway shared tables.
 //
 // Refuses: a baseline without exactly the five counts, a count below
@@ -1548,13 +1602,15 @@ static py::dict accuracy_variance_3pcf(
 // ---------------------------------------------------------------------------
 // Resolved projection-grid controls. The baseline dictionary carries
 // the physical ranges untouched; only the thirteen known counts are
-// refined, each through the stage that matches its role: the seven
-// triangle-grid counts through triangle_boost, the four multipole
-// counts through multipole_boost, and the two angular-integration
-// counts through angular_boost (an integration stage, so the global
-// integration factor applies there). A missing count starts from the
-// documented default, and npsi_log = 0 is a valid switch-off that no
-// boost may turn back on.
+// refined, each through the stage that matches its role:
+//   - the seven triangle-grid counts through triangle_boost;
+//   - the four multipole counts through multipole_boost;
+//   - the two angular-integration counts through angular_boost, an
+//     integration stage, so the global integration factor applies.
+// The first eleven refine as closed grids that keep both endpoints.
+//
+// A missing count starts from physics_grid_defaults_3pcf, and
+// npsi_log = 0 is a valid switch-off that no boost may turn back on.
 // ---------------------------------------------------------------------------
 py::dict accuracy_projection_3pcf(
   const py::dict& accuracy, // interpolation and angular-integration multipliers
@@ -1628,12 +1684,14 @@ void reset_threepcf_joint_data()
 // Bin-averaged shear correlation functions from E/B angular spectra.
 //
 // For each row the C kernel integrates its spectra against a Bessel
-// kernel at every separation node and averages over the bin: sign +1
-// forms xi+ from J0 and C_ell^E + C_ell^B, and sign -1 forms xi- from
-// J4 and C_ell^E - C_ell^B, with C_ell^E and C_ell^B the E/B-mode
-// angular power spectra and J0, J4 Bessel functions of the first
-// kind. This binding validates shapes and domains; the physics lives
-// in covariance_xi_from_power_3pcf.
+// kernel at every separation node and averages over the bin. J0 and J4
+// are Bessel functions of the first kind, and C_ell^E, C_ell^B the
+// E/B-mode angular power spectra:
+//   - sign +1 forms xi+ from J0 and C_ell^E + C_ell^B;
+//   - sign -1 forms xi- from J4 and C_ell^E - C_ell^B.
+//
+// This binding validates shapes and domains; the physics lives in
+// covariance_xi_from_power_3pcf.
 //
 // Parameters:
 //   ell_object    - multipole nodes [nell], increasing and positive
@@ -1784,11 +1842,13 @@ static py::array_t<double> xi_binding(
 // ---------------------------------------------------------------------------
 // Fixed Gauss-Legendre rule, with nodes and weights supplied by GSL.
 // The rule comes from GSL's fixed Legendre workspace rather than from
-// glfixed_table_alloc, because the latter loses about 3e-10 of the
-// weight sum at order 4096 in the installed GSL, while the fixed
-// workspace reproduces independent polynomial and oscillatory
-// reference integrals to 2e-11. Preparation happens once per
-// requested rule, outside any physical integration loop.
+// glfixed_table_alloc: the latter loses about 3e-10 of the weight sum
+// at order 4096 in the installed GSL, while the fixed workspace
+// reproduces independent polynomial and oscillatory reference
+// integrals to 2e-11.
+//
+// Preparation happens once per requested rule, outside any physical
+// integration loop.
 //
 // With logarithmic = true the rule integrates uniformly in t = ln(x):
 // the returned nodes are x = exp(t), and each weight absorbs the
@@ -1843,14 +1903,16 @@ py::tuple quadrature_3pcf(
 // Separation nodes and normalized weights for bin-averaged xi rows.
 // A measured xi+ or xi- value averages the correlation function over
 // its angular bin, so each row receives quadrature nodes across
-// [lower, upper] and weights that perform that average. The name
-// uniform_area weights each node by theta dtheta, the area measure
-// of a thin annulus: every piece of sky area in the bin then counts
-// equally, which is the average an ideal uniform catalogue measures.
-// An explicit [row, count] table instead replaces the weights at
-// those same quadrature nodes, for example with weights built from
-// measured pair counts. Either way each row's weights are
-// renormalized to sum to one.
+// [lower, upper] and weights that perform that average.
+//
+// Weight choices:
+//   - uniform_area: each node weighs theta dtheta, the area measure of
+//     a thin annulus. Every piece of sky area in the bin then counts
+//     equally, which is the average an ideal uniform catalogue measures.
+//   - an explicit [row, count] table replaces the weights at those same
+//     quadrature nodes, for example with weights from measured pair
+//     counts.
+// Either way each row's weights are renormalized to sum to one.
 //
 // map3 rows take part only in the combined covariance call, whose
 // fixed argument layout still expects a theta row, so they carry
@@ -1935,14 +1997,15 @@ py::tuple xi_bin_weights_3pcf(
 }
 
 // ---------------------------------------------------------------------------
-// Shear angular power for the requested source-bin pairs. The
-// ordinary two-point batch C_ss_tomo_limber_cpp evaluates every
-// tomographic E/B-mode spectrum at the supplied multipoles -
-// preparing its interpolation tables serially before its OpenMP read
-// loops - and this binding copies out the rows the joint covariance
-// needs. Reusing that batch keeps one TATT spectrum (TATT: the tidal
-// alignment and tidal torquing intrinsic-alignment model of the
-// ordinary core) and one IA convention in the process. Bin pairs are
+// Shear angular power for the requested source-bin pairs. The ordinary
+// two-point batch C_ss_tomo_limber_cpp evaluates every tomographic
+// E/B-mode spectrum at the supplied multipoles (preparing its
+// interpolation tables serially before its OpenMP read loops), and this
+// binding copies out the rows the joint covariance needs.
+//
+// Reusing that batch keeps one TATT spectrum and one IA convention in
+// the process; TATT is the tidal alignment and tidal torquing
+// intrinsic-alignment model of the ordinary core. Bin pairs are
 // symmetrized through (min, max) because C_ij equals C_ji for shear.
 //
 // Returns:
@@ -1991,13 +2054,16 @@ static py::tuple shear_power_rows_3pcf(
 
 // ---------------------------------------------------------------------------
 // Isolated NLA shear power for validation notebooks. NLA, the
-// nonlinear linear-alignment intrinsic-alignment model, keeps only
-// the linear alignment amplitude A_1. This route evaluates that case
-// through the same native source kernels the aperture-moment (Map3)
-// pipeline uses, so a notebook can compare a xi built here with one
-// built from the Map3 machinery node by node. Production joint TATT
-// goes through shear_power_rows above instead. A repeated (bin, bin)
-// pair copies the first computed row rather than recomputing it.
+// nonlinear linear-alignment intrinsic-alignment model, keeps only the
+// linear alignment amplitude A_1.
+//
+// This route evaluates that case through the same native source kernels
+// the aperture-moment (Map3) pipeline uses, so a notebook can compare a
+// xi built here with one built from the Map3 machinery node by node.
+// Production joint TATT goes through shear_power_rows above instead.
+//
+// A repeated (bin, bin) pair copies the first computed row rather than
+// recomputing it.
 //
 // Returns:
 //   spectra [row, ell]
@@ -2051,9 +2117,13 @@ static py::array_t<double> nla_power_rows_3pcf(
 // Register every binding of this stage. Python names repeat across
 // the production and notebook submodules; only ownership and storage
 // conversion differ between the two routes. Results keep the
-// documented physical axes. CARMA can export column-major storage,
-// while the physics adapters request C order. Read the shape and
-// strides of each result before passing its storage to native code.
+// documented physical axes.
+//
+// CARMA is the library that converts Armadillo matrices to NumPy
+// arrays. It can export column-major storage (first index fastest),
+// while the physics adapters request C order (last index fastest). Read
+// the shape and strides of each result before passing its storage to
+// native code.
 // ---------------------------------------------------------------------------
 void bind_threepcf(
     py::module_& module // project extension receiving both interfaces
@@ -2192,8 +2262,8 @@ void bind_threepcf(
   }, "Return the maximum OpenMP team size for subsequent C calls.");
 
   py::module_ production = module.def_submodule("production",
-      "C-contiguous float64/int32 NumPy interface; the bindings borrow "
-      "the caller's arrays without copying them.");
+      "Interface for float64/int32 NumPy arrays in one unbroken C-order "
+      "block; the bindings read the caller's arrays without copying.");
 
   production.def("aperture_weights", &aperture_weights_production_3pcf,
       "Finite triangle-bin aperture weights. The pair (wr, wi) holds "
@@ -2216,7 +2286,7 @@ void bind_threepcf(
       py::arg("gr").noconvert(), py::arg("gi").noconvert());
 
   py::module_ notebook = module.def_submodule("notebook",
-      "Armadillo-owned copies of every input, over the same C kernels.");
+      "Copies every input into Armadillo, then runs the same C kernels.");
 
   // One lambda registers xi_from_power on both routes: copying false
   // binds the production borrow, copying true the notebook copy. Both

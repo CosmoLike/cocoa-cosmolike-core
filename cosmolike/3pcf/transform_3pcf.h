@@ -19,17 +19,20 @@ typedef struct fftlog_workspace_3pcf fftlog_workspace_3pcf;
 // the real grid f once; one forward FFT then serves inverse transforms
 // for many order pairs (a,b). The shear three-point transform uses
 // these integrals to turn bispectrum multipoles into the multipoles of
-// the natural components.
+// the natural components. transform_3pcf.c derives the 2D-FFTLog
+// method.
 
 // Build one workspace. The constructor copies every grid and setting,
-// so the caller may free its own arrays afterward. Creation and
-// destruction must stay serial because FFTW planning is not thread
-// safe; the numerical calls below may then run concurrently on
-// distinct worker slices. The grid ell must be positive, increasing
-// and uniformly spaced in the logarithm, with an even length. The
-// biases nu1 and nu2 are the power-law tilts that FFTLog divides out
-// of f, one per axis, and must lie strictly inside (0.5,2.5) so that
-// every kernel table entry stays finite.
+// so the caller may free its own arrays afterward.
+//
+//   - Creation and destruction must stay serial: FFTW planning is not
+//     thread safe. The numerical calls below may then run concurrently
+//     on distinct worker slices.
+//   - ell must be positive, increasing and uniformly spaced in the
+//     logarithm, with an even length.
+//   - The biases nu1 and nu2 are the power-law tilts that FFTLog divides
+//     out of f, one per axis. They must lie strictly inside (0.5,2.5) so
+//     that every kernel table entry stays finite.
 fftlog_workspace_3pcf* fftlog_create_3pcf(
   int n, // unpadded length on each axis, even
   const double* ell, // [n], logarithmic Fourier grid
@@ -45,6 +48,7 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
   double window_width // tapered fraction of the half spectrum, [0,1]
 );
 
+// Free the workspace and everything it owns. Call serially.
 void fftlog_destroy_3pcf(
   fftlog_workspace_3pcf* work // owning workspace, NULL is allowed
 );
@@ -58,11 +62,15 @@ void fftlog_select_3pcf(
   const int* indices // increasing positions on the unpadded output grid
 );
 
+// Returns the worker's private [n,n] input grid. The caller writes
+// f(ell1,ell2) there, row-major, before fftlog_forward_3pcf.
 double* fftlog_input_3pcf(
   fftlog_workspace_3pcf* work, // owning workspace
   int worker // private slice, 0<=worker<workers
 );
 
+// Divide the power-law tilts out of the worker's input and store its
+// forward Fourier coefficients in the worker's slice.
 void fftlog_forward_3pcf(
   fftlog_workspace_3pcf* work, // workspace whose input the caller filled
   int worker // private slice holding f(ell1,ell2)
@@ -90,12 +98,17 @@ const double* fftlog_inverse_3pcf(
 // the angular integral. The fastnc method paper (Sugiyama, Gomes and
 // Jarvis, arXiv:2407.01798) introduces this coupling.
 //
-// psi is the opening angle arctan(ell2/ell1) in [0, pi/2] - an angle
-// that encodes the ratio of the two multipole legs, not itself a ratio.
-// delta is the integration angle between the two legs, whose cosine the
-// Legendre polynomial takes, and beta_bar is the phase angle between the
-// resultant of the two legs and their bisector; transform_3pcf.c derives
-// both the phase and the finite sum that evaluates the integral.
+// The angles:
+//
+//   psi       opening angle arctan(ell2/ell1) in [0, pi/2]: an angle
+//             that encodes the ratio of the two multipole legs
+//   delta     integration angle between the two legs; the Legendre
+//             polynomial takes its cosine
+//   beta_bar  phase angle between the resultant of the two legs and
+//             their bisector
+//
+// transform_3pcf.c derives the phase and the finite sum that evaluates
+// the integral.
 //
 // The output array has C shape [mmax+1,lmax+1,nquery]. npsi=0 evaluates
 // the finite sum exactly at every query. npsi>=2 instead interpolates a
@@ -114,19 +127,22 @@ void legendre_coupling_3pcf(
 typedef struct transform_plan_3pcf transform_plan_3pcf;
 
 // The plan turns bispectrum multipoles into the four natural
-// components of the shear three-point correlation function - the
-// complex three-shear correlators Gamma_0..Gamma_3 of Schneider &
-// Lombardi (arXiv:astro-ph/0207454) - on a fixed triangle grid, with
-// the multipole method of the fastnc paper by Sugiyama, Gomes & Jarvis
-// (arXiv:2407.01798). The input values b_L(ell1,ell2) are the Legendre
-// coefficients of the projected E-mode bispectrum B in mu, the cosine
-// of the angle between the two Fourier multipole legs in the
-// convention ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu:
+// components of the shear three-point correlation function on a fixed
+// triangle grid. The natural components are the complex three-shear
+// correlators Gamma_0..Gamma_3 of Schneider & Lombardi
+// (arXiv:astro-ph/0207454); the method is the multipole expansion of
+// the fastnc paper by Sugiyama, Gomes & Jarvis (arXiv:2407.01798).
+//
+// The input values b_L(ell1,ell2) are the Legendre coefficients of the
+// projected E-mode bispectrum B in mu, the cosine of the angle between
+// the two Fourier multipole legs in the convention
+// ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu:
 //
 //   b_L = (2L+1)/2 integral[-1,1] B(mu) P_L(mu) dmu.
 //
 // The plan stores geometry only; no model or cosmology value survives
-// inside it between calls.
+// inside it between calls. In the projection option below, TATT means
+// tidal alignment and tidal torquing, an intrinsic-alignment model.
 transform_plan_3pcf* transform_create_3pcf(
   int nell, // even Fourier grid length
   const double* ell, // [nell], positive logarithmic grid
@@ -137,7 +153,7 @@ transform_plan_3pcf* transform_create_3pcf(
   int lmax, // highest Legendre degree
   int mmax, // highest angular Fourier mode
   int workers, // private scratch slices, fixed for the plan's lifetime
-  double nu1, // first FFTLog bias (power-law tilt; transform_3pcf.h)
+  double nu1, // first FFTLog bias (power-law tilt; fftlog_create_3pcf)
   double nu2, // second FFTLog bias
   double xy, // Fourier/radial grid alignment constant
   double dlnt, // radial logarithmic bin width; zero means point samples
@@ -159,10 +175,13 @@ transform_plan_3pcf* transform_create_3pcf(
                    // shortcut, for b_L symmetric under leg exchange
 );
 
+// Free the plan and everything it owns. Call serially.
 void transform_destroy_3pcf(
   transform_plan_3pcf* plan // owned plan; NULL is accepted
 );
 
+// Natural components Gamma_0..Gamma_3 on every triangle of the plan's
+// grid. One call at a time per plan: the call uses the plan's scratch.
 void transform_natural_3pcf(
   transform_plan_3pcf* plan, // geometry and private worker scratch
   const double* multipoles, // [lmax+1,nell,nell], real b_L
@@ -170,6 +189,8 @@ void transform_natural_3pcf(
   double* gamma_imag // same axes as the real part
 );
 
+// Real aperture-mass third moments: the natural components contracted
+// with the caller's per-triangle weights, one result per filter.
 void transform_aperture_3pcf(
   transform_plan_3pcf* plan, // must have centroid projection
   const double* multipoles, // [lmax+1,nell,nell]

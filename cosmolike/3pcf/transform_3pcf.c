@@ -17,12 +17,36 @@
 #include <omp.h>
 #endif
 
-// Two-dimensional FFTLog for the double-Bessel projection integrals of
-// the shear three-point transform. The algorithm is the two-Bessel
-// 2D-FFTLog of Xiao Fang, in the form Sunao Sugiyama gives it in
-// fastnc, MIT revision 7b2336ce37a909bed51f07f32a2a4f096e71b6ce,
-// fastnc/twobessel.py. See LICENSE.fastnc-TreeCorr.txt for the
-// distributed source notices.
+// ---------------------------------------------------------------------------
+// The shear three-point transform: from bispectrum multipoles to the
+// natural components of the shear three-point correlation function.
+//
+// The file has three sections, in this order:
+//
+//   - 2D-FFTLog engine (fftlog_*_3pcf): double-Bessel projection
+//     integrals on a logarithmic grid.
+//   - Angular coupling (legendre_coupling_3pcf): the table G_ML(psi)
+//     that couples Legendre degrees L to Fourier orders M.
+//   - Transform plan (transform_*_3pcf): couples the bispectrum
+//     multipoles in angle, runs the 2D-FFTLog transforms, resums the
+//     opening angle and applies the projection phases.
+//
+// The method is the multipole expansion of Sugiyama, Gomes & Jarvis
+// (2024), arXiv:2407.01798. The code follows fastnc (Sugiyama, MIT
+// license), revision 7b2336ce37a909bed51f07f32a2a4f096e71b6ce:
+// fastnc/twobessel.py for the engine, fastnc/coupling.py for the
+// coupling and fastnc.py:319-409 for the plan.
+// LICENSE.fastnc-TreeCorr.txt keeps the distributed source notices.
+// ---------------------------------------------------------------------------
+
+
+// ============================================================================
+// [SECTION] 2D-FFTLOG ENGINE FOR DOUBLE-BESSEL INTEGRALS
+// ============================================================================
+//
+// The two-Bessel 2D-FFTLog of Fang, Eifler & Krause (2020),
+// arXiv:2004.04833, in the form of fastnc/twobessel.py. This section
+// is the reference derivation of the method in the 3pcf module.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 // The target is the projection integral
@@ -60,32 +84,38 @@
 //    the constant xy, so that every product ell*theta stays on one
 //    fixed logarithmic lattice.
 //
-// Both axes share one grid of length n; the natural-component
-// transform only ever needs this square geometry. The input is real,
-// so the FFT runs in FFTW's real-to-complex (r2c) layout: the second
-// axis stores only its padded/2+1 nonnegative frequencies, because the
-// missing negative-frequency coefficients are complex conjugates of
-// the stored ones. The first axis keeps all of its rows, and a row
-// index above padded/2 means a negative frequency. The row Nyquist
-// frequency - the highest frequency the grid resolves, shared between
-// +padded/2 and -padded/2 - appears once, and this module assigns it
-// the positive sign exactly as fastnc does, so ported results agree
-// with fastnc coefficient by coefficient.
+// Grid layout. Both axes share one grid of length n; the
+// natural-component transform only needs this square geometry. The
+// input is real, so the FFT runs in FFTW's real-to-complex (r2c)
+// layout:
+//
+//   - The second axis stores only its padded/2+1 nonnegative
+//     frequencies; the negative-frequency coefficients are complex
+//     conjugates of the stored ones.
+//   - The first axis keeps all of its rows; a row index above padded/2
+//     is a negative frequency.
+//   - The row Nyquist frequency (the highest frequency the grid
+//     resolves, shared by +padded/2 and -padded/2) appears once. This
+//     module gives it the positive sign, as fastnc does, so ported
+//     results agree with fastnc coefficient by coefficient.
 //
 // Cache invalidation:
 // A workspace owns immutable copies of every transform setting and
 // grid; create a new workspace after changing any of them. Each worker
 // slice holds its own numerical input and output, and the workspace
-// stores no cosmology. FFTW planning and destruction must stay serial.
-// Concurrent executions go through FFTW's new-array calls, which reuse
-// one plan on separate arrays with identical aligned strides.
+// stores no cosmology.
+//
+// Thread safety:
+// FFTW planning and destruction must stay serial. Concurrent executions
+// go through FFTW's new-array calls, which reuse one plan on separate
+// arrays with identical aligned strides.
 
-// SIMD applies one operation to several numbers held in positions
-// called lanes. A v2d holds two doubles. In this file the two lanes
-// carry either two adjacent grid cells or the real and imaginary parts
-// of one complex coefficient; each loop below says which. SIMDe maps
-// the operations to the processor's vector instructions or to its
-// portable implementation.
+// SIMD (single instruction, multiple data) applies one operation to
+// several numbers held in positions called lanes. A v2d holds two
+// doubles. In this file the two lanes carry either two adjacent grid
+// cells or the real and imaginary parts of one complex coefficient;
+// each loop below says which. SIMDe, a portable header library, maps
+// the operations to the processor's vector instructions or to plain C.
 typedef simde__m128d v2d;
 
 struct fftlog_workspace_3pcf {
@@ -121,21 +151,23 @@ struct fftlog_workspace_3pcf {
 //
 // The FFT treats the tilted input as periodic in ln(ell), so any
 // mismatch between the two ends of the finite grid acts like a sharp
-// feature. Sharp features live in the highest log-frequencies, and
-// keeping those coefficients at full weight spreads oscillatory
-// artifacts - ringing - across the output. Tapering suppresses the
-// highest-frequency coefficients smoothly instead: coefficients below
-// the taper region pass unchanged and the window rolls off to zero at
-// the Nyquist frequency. The shape is the FAST-PT smoothing window of
-// McEwen, Fang, Hirata & Blazek (arXiv:1603.04826),
+// feature. Sharp features live in the highest log-frequencies; at full
+// weight those coefficients spread oscillatory artifacts (ringing)
+// across the output.
+//
+// Tapering suppresses the highest-frequency coefficients smoothly:
+// coefficients below the taper region pass unchanged, and the window
+// rolls off to zero at the Nyquist frequency. The shape is the
+// smoothing window of FAST-PT (the fast perturbation-theory code of
+// McEwen, Fang, Hirata & Blazek, arXiv:1603.04826),
 //
 //   W(x) = x - sin(2*pi*x)/(2*pi),
 //
 // with x rising from 0 at the Nyquist frequency to 1 at the inner edge
 // of the taper region; W joins both ends with zero slope. width sets
 // the tapered fraction of the half spectrum. enabled=0 returns one for
-// every frequency - the untapered upstream fastnc window - so
-// comparison runs reproduce fastnc's coefficients exactly.
+// every frequency (the untapered upstream fastnc window), so comparison
+// runs reproduce fastnc's coefficients exactly.
 // ---------------------------------------------------------------------------
 static double taper_fftlog_3pcf(
   const int frequency, // signed or nonnegative discrete frequency
@@ -173,29 +205,36 @@ static double taper_fftlog_3pcf(
 // mode.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
+//
 // After the forward FFT, each Fourier mode of the tilted input is a
 // pure power law in one Fourier variable, ell^(nu-1/2+i*eta). Here nu
-// is this axis's FFTLog bias - the real power-law tilt divided out of
-// the integrand - and eta is the logarithmic Fourier frequency, the
-// mode's rate of oscillation in ln(ell). Write the full power as
-// s = nu - 1/2 + i*eta. Projecting one such mode on a cylindrical
-// Bessel function J_n reduces, after substituting x = ell*theta, to a
-// Mellin transform with the closed form
+// is this axis's FFTLog bias (the real power-law tilt divided out of
+// the integrand), and eta is the logarithmic Fourier frequency, the
+// mode's rate of oscillation in ln(ell).
+//
+// Write the full power as s = nu - 1/2 + i*eta. Projecting one such
+// mode on a cylindrical Bessel function J_n reduces, after
+// substituting x = ell*theta, to a Mellin transform with the closed
+// form
 //
 //   integral_0^inf dx x^(s-1) J_n(x)
 //       = 2^(s-1) Gamma((n+s)/2) / Gamma((n+2-s)/2),
 //
 // the standard result that the 2D-FFTLog covariance paper of Fang,
-// Eifler & Krause (arXiv:2004.04833) applies in this same role. The
-// code works with exponent = nu + i*eta = s + 1/2 and multiplies by
-// 2^exponent rather than 2^(s-1), so every entry carries an extra
-// factor of 2^(3/2); fftlog_inverse_3pcf divides both axes' extra
-// factors out again, following fastnc's normalization split. Both
-// Gamma factors come from gsl_sf_lngamma_complex_e as log magnitude
-// plus phase, so their ratio never overflows at large order. The
-// phase -eta*phase_origin aligns the mode with the output grid:
-// phase_origin equals log(ell_min*theta_min) on the padded grid, so
-// the inverse FFT lands exactly on the radii theta = xy/reversed(ell).
+// Eifler & Krause (arXiv:2004.04833) applies in this same role.
+//
+// Code conventions for this formula:
+//
+//   - The code works with exponent = nu + i*eta = s + 1/2 and multiplies
+//     by 2^exponent rather than 2^(s-1), so every entry carries an extra
+//     factor of 2^(3/2). fftlog_inverse_3pcf divides both axes' extra
+//     factors out again, following fastnc's normalization split.
+//   - Both Gamma factors come from gsl_sf_lngamma_complex_e as log
+//     magnitude plus phase, so their ratio never overflows at large
+//     order.
+//   - The phase -eta*phase_origin aligns the mode with the output grid:
+//     phase_origin equals log(ell_min*theta_min) on the padded grid, so
+//     the inverse FFT lands exactly on the radii theta = xy/reversed(ell).
 //
 // Radial bin averaging. With dlnt > 0 each output radius theta names
 // the lower edge of a logarithmic bin of width dlnt, and the caller
@@ -276,9 +315,10 @@ static double complex kernel_fftlog_3pcf(
 // workspace without changing it, so many workers can share one
 // workspace through their private slices.
 //
-// Inputs are described per parameter below; the file head explains the
-// role each one plays in the transform. Returns the workspace; every
-// failure aborts with a message rather than returning NULL.
+// Inputs are described per parameter below; the section head explains
+// the role each one plays in the transform. Returns the workspace;
+// every failure aborts with a message rather than returning NULL.
+//
 // Ownership: the workspace copies all geometry, and
 // fftlog_destroy_3pcf frees everything it allocated.
 // Thread safety: creation must stay serial, because FFTW planning
@@ -362,7 +402,7 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
 
   // --- 2. STRIDES AND ALLOCATION ---
   // Round each worker's slice up to a whole number of 64-byte cache
-  // lines - 8 doubles, or 4 of the 16-byte fftw_complex values - so
+  // lines (8 doubles, or 4 of the 16-byte fftw_complex values), so
   // the slices of different workers never share a cache line. The
   // overflow checks run before any multiplication that could wrap.
   fftlog_workspace_3pcf* work = calloc1d_generic(1, sizeof(*work));
@@ -437,7 +477,7 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
   }
 
   // --- 3. BIAS TABLES ---
-  // The bias rows divide the power-law tilt out of the input (file
+  // The bias rows divide the power-law tilt out of the input (section
   // head, step 1) and the output rows restore the matching powers
   // theta^(1/2-nu) on the output radii; axis 0 lives at offset 0 and
   // axis 1 at offset n of each table. Output node index points at
@@ -452,11 +492,13 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
 
   // --- 4. KERNEL TABLES ---
   // Tabulate the analytic Bessel integral of every Fourier mode, for
-  // every order up to max_order. The kernel table's axis 0 block
-  // covers the first axis, whose rows carry all signed frequencies;
-  // the axis 1 block, at offset axis1 inside the same table, covers
-  // the second axis, which the r2c layout keeps at nonnegative
-  // frequencies only.
+  // every order up to max_order, in one table with two blocks:
+  //
+  //   - axis 0 block: the first axis, whose rows carry all signed
+  //     frequencies;
+  //   - axis 1 block, at offset axis1: the second axis, which the r2c
+  //     layout keeps at nonnegative frequencies only.
+  //
   // frequency_step is the spacing of the discrete logarithmic
   // frequencies, 2*pi over the periodic length nfft*step, and origin
   // is the phase anchor log(ell_min*theta_min) of the padded grid.
@@ -467,7 +509,7 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
   for (int order=0; order<=max_order; order++) {
     for (int index=0; index<work->padded; index++) {
       // Rows above padded/2 hold negative frequencies; the Nyquist row
-      // itself takes the positive sign (file head).
+      // itself takes the positive sign (section head).
       const int frequency = index <= work->padded/2
           ? index : index-work->padded;
       const double taper = taper_fftlog_3pcf(
@@ -659,12 +701,15 @@ double* fftlog_input_3pcf(
 //
 // The worker's input slice holds f(ell1,ell2). This function
 // multiplies each cell by the bias factors ell1^(1/2-nu1) and
-// ell2^(1/2-nu2) - the tilt division of the file head's step 1 -
+// ell2^(1/2-nu2) (the tilt division of step 1 in the section head),
 // writes the result into the zero-padded real FFT buffer, and runs the
-// real-to-complex FFT. The coefficients stay in the worker's forward
-// slice, where fftlog_inverse_3pcf reads them once per Bessel-order
-// pair, so the forward FFT runs once per filled grid rather than once
-// per order pair.
+// real-to-complex FFT.
+//
+// The coefficients stay in the worker's forward slice, where
+// fftlog_inverse_3pcf reads them once per Bessel-order pair, so the
+// forward FFT runs once per filled grid rather than once per order
+// pair.
+//
 // Thread safety: each worker touches only its own slices.
 // ---------------------------------------------------------------------------
 void fftlog_forward_3pcf(
@@ -698,7 +743,7 @@ void fftlog_forward_3pcf(
   for (int first=0; first<work->n; first++) {
     // Broadcast this row's factor ell1^(1/2-nu1) into both lanes.
     const v2d first_bias = simde_mm_set1_pd(work->bias[first]);
-    // n is even - fftlog_create_3pcf enforces it - so column pairs
+    // n is even (fftlog_create_3pcf enforces it), so column pairs
     // cover every row exactly and no scalar remainder is needed.
     for (int second=0; second<work->n; second+=2) {
       const size_t target =
@@ -731,20 +776,21 @@ void fftlog_forward_3pcf(
 //
 // For one pair of Bessel orders the projection integral is the double
 // sum, over all Fourier modes, of coefficient times first-axis kernel
-// times second-axis kernel - and evaluating that sum on every radial
-// pair is itself a Fourier transform, which one complex-to-real FFT
-// performs. The loop below builds the combined coefficients, the FFT
-// reassembles the grid, and the output stage applies the normalization
-// together with the theta^(1/2-nu) factors that restore the tilt
-// divided out on input.
+// times second-axis kernel. Evaluating that sum on every radial pair is
+// itself a Fourier transform, which one complex-to-real FFT performs.
 //
-// The wanted mode sum carries the opposite complex-exponential sign
-// from FFTW's backward transform. Its value is real, because every
-// negative frequency contributes the complex conjugate of its positive
-// partner, so conjugating each combined coefficient flips the sign
-// convention while leaving that real value unchanged; the plain c2r
-// transform then produces the wanted sum. fastnc builds its inverse
-// coefficients the same way.
+//   - The loop below builds the combined coefficients.
+//   - The FFT reassembles the grid.
+//   - The output stage applies the normalization and the theta^(1/2-nu)
+//     factors that restore the tilt divided out on input.
+//
+// Sign convention. The wanted mode sum carries the opposite
+// complex-exponential sign from FFTW's backward transform. Its value is
+// real, because every negative frequency contributes the complex
+// conjugate of its positive partner. Conjugating each combined
+// coefficient therefore flips the sign convention and leaves that real
+// value unchanged, and the plain c2r transform produces the wanted sum.
+// fastnc builds its inverse coefficients the same way.
 //
 // Returns the worker's private output: [n,n], or [ntheta,ntheta] after
 // fftlog_select_3pcf. The next inverse on this worker overwrites it;
@@ -779,19 +825,21 @@ const double* fftlog_inverse_3pcf(
   // Scalar meaning for each coefficient c = forward[index] and the
   // combined kernel k = (axis 0 kernel at the row frequency)*(axis 1
   // kernel at the column frequency):
+  //
   //   a = creal(c); b = cimag(c);
   //   p = creal(k); q = cimag(k);
   //   scratch.real = (a*p) + (b*(-q));
   //   scratch.imag = ((b*p) + (a*q))*(-1.0);
-  // The SIMD path makes the two products separately, adds their lanes,
-  // and multiplies the imaginary lane by -1 for the conjugate.
+  //
   // Rows carry the signed first-axis frequencies, so axis 0 reads at
   // the row index directly; columns hold the nonnegative second-axis
-  // frequencies of the r2c layout. The SIMD lanes hold the real part
-  // (lane 0) and imaginary part (lane 1) of one complex value - the
-  // memory order of fftw_complex - and the block computes the complex
-  // product from (a+ib)(p+iq) = (ap-bq) + i(bp+aq), then negates the
-  // imaginary lane to conjugate.
+  // frequencies of the r2c layout.
+  //
+  // The SIMD lanes hold the real part (lane 0) and imaginary part
+  // (lane 1) of one complex value, the memory order of fftw_complex.
+  // The block forms the two products separately, adds their lanes to
+  // get (a+ib)(p+iq) = (ap-bq) + i(bp+aq), then multiplies the
+  // imaginary lane by -1 to conjugate.
   for (int first=0; first<work->padded; first++) {
     const double complex row_kernel =
         work->kernel[(size_t)order1*work->padded+first];
@@ -877,8 +925,8 @@ const double* fftlog_inverse_3pcf(
       // Store the finished pair into the worker's compact output.
       simde_mm_storeu_pd(output+cell, second);
     }
-    // The pair loop stops one short when the kept-cell count is odd -
-    // ntheta*ntheta is odd exactly when ntheta is - and this scalar
+    // The pair loop stops one short when the kept-cell count is odd
+    // (ntheta*ntheta is odd exactly when ntheta is), and this scalar
     // tail finishes the single remaining cell.
     for (; cell<work->selected_count; cell++) {
       output[cell] = normalization*real[work->selected_offsets[cell]]
@@ -925,14 +973,18 @@ const double* fftlog_inverse_3pcf(
   return output;
 }
 
-// Angular-coupling convention: fastnc by Sunao Sugiyama, MIT, revision
-// 7b2336ce37a909bed51f07f32a2a4f096e71b6ce, fastnc/coupling.py.
-// The accompanying LICENSE.fastnc-TreeCorr.txt preserves its notices.
-// The fastnc method paper (Sugiyama, Gomes and Jarvis, arXiv:2407.01798)
-// introduces this coupling function for the multipole evaluation of the
-// shear three-point correlation. fastnc integrates the opening angle
-// numerically for every table entry; this file evaluates the same
-// integral through a finite Fourier sum.
+
+
+// ============================================================================
+// [SECTION] ANGULAR COUPLING G_ML(PSI)
+// ============================================================================
+//
+// Source: fastnc/coupling.py at the revision of the file head. The
+// fastnc method paper (arXiv:2407.01798) introduces this coupling
+// function for the multipole evaluation of the shear three-point
+// correlation. fastnc integrates the opening angle numerically for
+// every table entry; this section evaluates the same integral through
+// a finite Fourier sum.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 //
@@ -942,12 +994,15 @@ const double* fftlog_inverse_3pcf(
 //   G_ML(psi) = 4*pi integral_0^pi P_L(cos delta)
 //                        cos(2 beta_bar + M delta) d delta,
 //
-// where L is the Legendre degree that pairs with the bispectrum
-// multipoles b_L, M is the nonnegative Fourier order of the real-space
-// natural shear components, psi is the opening angle arctan(ell2/ell1)
-// in [0, pi/2] - an angle that encodes the ratio of the two multipole
-// legs, not itself a ratio - and delta, the integration variable, is
-// the angle between the two legs.
+// with
+//
+//   L      the Legendre degree that pairs with the bispectrum
+//          multipoles b_L
+//   M      the nonnegative Fourier order of the real-space natural
+//          shear components
+//   psi    the opening angle arctan(ell2/ell1) in [0, pi/2]: an angle
+//          that encodes the ratio of the two multipole legs
+//   delta  the integration variable, the angle between the two legs
 //
 // beta_bar is the triangle's shear-rotation phase. Write t = tan(psi)
 // and z = exp(i delta). Drawing leg one along the x axis and leg two at
@@ -984,7 +1039,8 @@ const double* fftlog_inverse_3pcf(
 //
 // Cache invalidation:
 // None here. The transform plan stores the resulting geometry table,
-// and this file releases every temporary allocation before returning.
+// and legendre_coupling_3pcf frees its temporary Legendre table before
+// returning.
 
 
 // ---------------------------------------------------------------------------
@@ -1019,14 +1075,19 @@ static double coefficient_3pcf(
 
 // ---------------------------------------------------------------------------
 // Evaluate G_ML(psi) for one Legendre degree and Fourier order through
-// the finite sum of the file head. Both series branches share one code
-// path. Below the fold psi = pi/4 the expansion variable is
-// t = tan(psi), and the series term n couples the coefficient c_L,M+n,
-// so harmonics stop at n = L - M. Above the fold the variable is
-// 1/t = tan(pi/2 - psi), the series runs over z^-n, a term couples
-// c_L,M-n, and harmonics stop at n = L + M. In both branches the n = 0
-// term contributes t*c_LM, and the n >= 1 terms carry the common
-// amplitude (1 - t*t) and the alternating power (-t)^(n-1).
+// the finite sum of the section head. Both series branches share one
+// code path, split at the fold psi = pi/4:
+//
+//   - Below the fold the expansion variable is t = tan(psi); the series
+//     term n couples the coefficient c_L,M+n, so harmonics stop at
+//     n = L - M.
+//   - Above the fold the variable is 1/t = tan(pi/2 - psi); the series
+//     runs over z^-n, a term couples c_L,M-n, and harmonics stop at
+//     n = L + M.
+//
+// In both branches the n = 0 term contributes t*c_LM, and the n >= 1
+// terms carry the common amplitude (1 - t*t) and the alternating power
+// (-t)^(n-1).
 //
 // Parameters:
 //   coefficients - Fourier row c_Ln of P_L at this degree
@@ -1072,7 +1133,7 @@ static double coupling_value_3pcf(
 // Tabulate G_ML(psi) for every Fourier order M = 0..mmax and Legendre
 // degree L = 0..lmax at nquery opening angles. The routine first builds
 // the Fourier coefficients of every Legendre polynomial once, then
-// evaluates the finite sum of the file head - exactly at each query
+// evaluates the finite sum of the section head: exactly at each query
 // when npsi is zero, or through linear interpolation of a uniform
 // [0,pi/2] table with npsi nodes, which reproduces fastnc's tabulation
 // convention.
@@ -1164,10 +1225,11 @@ void legendre_coupling_3pcf(
   // the prepared Fourier row of P_L and writes G_ML at every query
   // angle, so no two workers ever touch the same output element. Every
   // value is pure triangle geometry, with no dependence on the physical
-  // bispectrum, which is why the transform can reuse this table across
-  // models. The if clause skips the OpenMP team when lmax and mmax are
-  // both zero: the collapsed loop then has a single row and a team
-  // would only add startup overhead.
+  // bispectrum, so the transform can reuse this table across models.
+  //
+  // The if clause skips the OpenMP team when lmax and mmax are both
+  // zero: the collapsed loop then has a single row and a team would
+  // only add startup overhead.
   #pragma omp parallel for collapse(2) if(lmax > 0 || mmax > 0) \
       schedule(static)
   for (int mode=0; mode<=mmax; mode++) {
@@ -1209,31 +1271,37 @@ void legendre_coupling_3pcf(
   free(coefficients);
 }
 
-// Natural components of the shear three-point correlation function.
-// The code follows Sunao Sugiyama's fastnc, MIT revision
-// 7b2336ce37a909bed51f07f32a2a4f096e71b6ce, fastnc.py:319-409; see
-// LICENSE.fastnc-TreeCorr.txt for the distributed source notices. The
-// method is the multipole expansion of the fastnc paper by Sugiyama,
-// Gomes & Jarvis (arXiv:2407.01798). The caller computes the physical
-// bispectrum multipoles; this file owns only the angular coupling, the
-// radial transforms and the projection phases.
+
+
+// ============================================================================
+// [SECTION] TRANSFORM PLAN: NATURAL COMPONENTS FROM BISPECTRUM MULTIPOLES
+// ============================================================================
+//
+// Source: fastnc.py:319-409 at the revision of the file head. The
+// caller computes the physical bispectrum multipoles; this section
+// applies the angular coupling of the section above, runs the radial
+// transforms of the 2D-FFTLog engine, and applies the projection
+// phases.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
+//
 // The natural components Gamma_0..Gamma_3 are the four complex
 // three-shear correlators of Schneider & Lombardi
 // (arXiv:astro-ph/0207454): a rotation only multiplies each one by a
 // phase, so they carry the full three-point information without
 // mixing. Gamma_0 conjugates no shear; Gamma_i conjugates the shear
-// at vertex i. A triangle is labeled by two side lengths theta1 and
-// theta2 and the opening angle phi between them. The pipeline from
-// bispectrum to Gamma runs in four steps.
+// at vertex i.
+//
+// A triangle is labeled by two side lengths theta1 and theta2 and the
+// opening angle phi between them. The pipeline from bispectrum to
+// Gamma runs in four steps.
 //
 // 1. Legendre multipoles of the bispectrum. The projected E-mode
 //    bispectrum depends on its two Fourier legs ell1 and ell2 and on
 //    mu, the cosine of the angle between them in the triangle
 //    convention ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu. The caller
 //    expands it in Legendre polynomials P_L(mu); the coefficients
-//    b_L(ell1,ell2) arrive as this file's input.
+//    b_L(ell1,ell2) arrive as this section's input.
 // 2. Angular coupling. Integrating out the Fourier-plane angles
 //    couples each real-space multipole index M to every Legendre
 //    degree L:
@@ -1242,40 +1310,45 @@ void legendre_coupling_3pcf(
 //
 //    where psi = arctan(ell2/ell1) is the opening angle in [0,pi/2]
 //    that encodes the ratio of the two multipole legs, and G_LM(psi)
-//    is the geometric coupling function of transform_3pcf.c. The
-//    coupling integral runs over the angle between the two Fourier
-//    wave vectors, which is pi minus the angle that mu describes, and
-//    the Legendre parity P_L(-x) = (-1)^L P_L(x) supplies the factor
-//    (-1)^L of that conversion.
+//    is the geometric coupling function of the angular-coupling
+//    section above. The coupling integral runs over the angle between
+//    the two Fourier wave vectors, which is pi minus the angle that mu
+//    describes; the Legendre parity P_L(-x) = (-1)^L P_L(x) supplies
+//    the factor (-1)^L of that conversion.
 // 3. Radial double-Bessel transforms. Four pairs of cylindrical
 //    Bessel orders turn H_M into the four component multipoles
 //    Gamma_mu^(M)(theta1,theta2); one forward FFT of the weighted
 //    kernel ell1^2 ell2^2 H_M serves all four inverse transforms
-//    (transform_3pcf.c). The order table inside transform_natural_3pcf
-//    lists the pairs.
+//    (fftlog_forward_3pcf, fftlog_inverse_3pcf). The order table in
+//    transform_mode_bessel_3pcf lists the pairs.
 // 4. Opening-angle resummation. The finite Fourier sum
 //
 //      Gamma_mu = (1/(2*pi)) sum_M Gamma_mu^(M) exp(i*M*phi)
 //
 //    restores the phi dependence on every triangle.
 //
-// Ordered tomographic legs need independent positive and negative M
-// transforms: exchanging ell1 and ell2 without exchanging the source
-// labels changes a tomographic TATT bispectrum, so its b_L lacks the
-// leg symmetry that ties -M to +M. The fastnc main-branch transpose
-// shortcut, which rebuilds the negative-M terms from transposed
-// positive-M values, stays available as an explicit option for b_L
-// symmetric under leg exchange.
+// Ordered legs. A tomographic bispectrum has one source bin per leg.
+// With TATT intrinsic alignments (tidal alignment and tidal torquing),
+// exchanging ell1 and ell2 without exchanging the source labels
+// changes the bispectrum, so its b_L lacks the leg symmetry that ties
+// -M to +M, and positive and negative M need independent transforms.
+//
+// The fastnc main-branch transpose shortcut, which rebuilds the
+// negative-M terms from transposed positive-M values, stays available
+// as an explicit option for b_L symmetric under leg exchange.
 //
 // Cache invalidation and ownership:
 // All geometric arrays belong to this immutable plan; a different
 // grid, multipole cutoff, worker capacity or numerical setting needs
 // a new plan. Only the multipoles change between calls, and the plan
-// stores no global cosmology state and no initial_setup hook. The
-// plan is not reentrant: the Python binding keeps the interpreter
-// lock, and one call owns the plan's scratch until it returns. FFTW
-// plans exist before any OpenMP region, and each worker executes
-// one-thread FFTs.
+// stores no global cosmology state and no initial_setup hook.
+//
+// Thread safety:
+// The plan is not reentrant: it cannot serve a second call while one
+// call is running, because each call owns the plan's scratch until it
+// returns. The Python binding keeps the interpreter lock for this
+// reason. FFTW plans exist before any OpenMP region, and each worker
+// executes one-thread FFTs.
 
 struct transform_plan_3pcf {
   int nell; // Fourier grid length per axis, even
@@ -1308,12 +1381,14 @@ struct transform_plan_3pcf {
 // A shear is a spin-2 quantity: projecting it along a direction at
 // angle beta from the x axis multiplies it by exp(-2i*beta), so
 // converting an x-projected shear to this direction costs the phase
-// exp(2i*beta). Dividing the complex side by its length gives the
-// unit direction exp(i*beta); squaring that unit gives exactly the
-// spin-2 phase. The length drops out, which is why callers may scale
-// the direction arbitrarily, and an overall sign of the direction
-// drops out with it. A zero or nonfinite length leaves the direction
-// undefined, so the helper stops instead of guessing one.
+// exp(2i*beta).
+//
+// Dividing the complex side by its length gives the unit direction
+// exp(i*beta); squaring that unit gives exactly the spin-2 phase. The
+// length drops out, so callers may scale the direction arbitrarily,
+// and an overall sign of the direction drops out with it. A zero or
+// nonfinite length leaves the direction undefined, so the helper stops
+// instead of guessing one.
 // ---------------------------------------------------------------------------
 static double complex spin_phase_3pcf(
   const double complex side // centroid direction, arbitrarily scaled
@@ -1339,12 +1414,13 @@ static double complex spin_phase_3pcf(
 // validation; sizes and allocation; the radial selection and the FFT
 // workspace; the angular coupling in psi; the opening-angle Fourier
 // table; and the projection phases. Everything here depends only on
-// geometry and numerical settings - no cosmology enters - so one plan
+// geometry and numerical settings (no cosmology enters), so one plan
 // serves every likelihood evaluation on this triangle grid.
 //
 // Inputs are described per parameter below; transform_3pcf.h states
 // the input multipole convention. Returns the plan; every failure
 // aborts with a message.
+//
 // Ownership: the plan copies all geometry, and transform_destroy_3pcf
 // frees it.
 // Thread safety: creation must stay serial because FFTW planning
@@ -1521,10 +1597,11 @@ transform_plan_3pcf* transform_create_3pcf(
   // The coupling G_LM depends on the two legs only through the
   // opening angle psi = arctan(ell2/ell1). On a logarithmic grid the
   // ratio ell[j]/ell[i] = exp((j-i)*step) depends only on the index
-  // difference j-i, so psi takes just 2*nell-1 distinct values - one
-  // per difference from 1-nell to nell-1 - instead of nell*nell. The
-  // table stores them at index (j-i)+nell-1, and the transform reads
-  // the coupling with that same offset.
+  // difference j-i, so psi takes just 2*nell-1 distinct values (one
+  // per difference from 1-nell to nell-1) instead of nell*nell.
+  //
+  // The table stores them at index (j-i)+nell-1, and the transform
+  // reads the coupling with that same offset.
   double* psi = calloc1d((int)nratio);
 
   for (int difference=1-nell; difference<nell; difference++) {
@@ -1542,7 +1619,7 @@ transform_plan_3pcf* transform_create_3pcf(
 
   // Fold the Legendre parity factor (-1)^L into the stored coupling.
   // The factor converts the Legendre expansion in mu to the coupling
-  // integral's own angle variable (file head, step 2); it is pure
+  // integral's own angle variable (section head, step 2); it is pure
   // geometry, so applying it once here spares every prediction from
   // repeating the sign at every cell.
   for (int mode=0; mode<=mmax; mode++) {
@@ -1558,14 +1635,18 @@ transform_plan_3pcf* transform_create_3pcf(
   free(psi);
 
   // --- 5. OPENING-ANGLE FOURIER TABLE ---
-  // Store cos(M*phi) and sin(M*phi) for the resummation (file head,
-  // step 4). With dphi > 0 the table also averages each x-projected
-  // Fourier mode over its angle bin: averaging exp(i*M*phi) over a
-  // bin of width dphi centered on phi multiplies it by
-  // sin(M*dphi/2)/(M*dphi/2). That average is exact for the
-  // x-projected series only; a later centroid phase still uses the
-  // bin center, as this API specifies, and is not an exact average of
-  // the varying centroid-projected shear.
+  // Store cos(M*phi) and sin(M*phi) for the resummation (section
+  // head, step 4). With dphi > 0 the table also averages each
+  // x-projected Fourier mode over its angle bin: averaging
+  // exp(i*M*phi) over a bin of width dphi centered on phi multiplies
+  // it by
+  //
+  //   sin(M*dphi/2)/(M*dphi/2).
+  //
+  // That average is exact for the x-projected series only. A later
+  // centroid phase still uses the bin center, as this API specifies,
+  // and is not an exact average of the varying centroid-projected
+  // shear.
   for (int angle=0; angle<nphi; angle++) {
     if (!(isfinite(phi[angle])
           && phi[angle] > 0.0
@@ -1593,17 +1674,21 @@ transform_plan_3pcf* transform_create_3pcf(
   // once per triangle.
   //
   // Build the triangle in the complex plane. The first side lies on
-  // the real axis, side1 = theta1/scale, and this file places the
-  // second side at side2 = (theta2/scale)*exp(-i*phi), so the opening
-  // angle turns clockwise from side 1 to side 2. The aperture kernels
-  // of threepcf.c draw the same opening angle counterclockwise
-  // because they follow TreeCorr, whose angle is minus the fastnc one
-  // (arXiv:2407.01798); at equal (theta1,theta2,phi) arguments the
-  // two conventions differ only by the component order and sign of
-  // the TreeCorr conversion, so each drawing is right in its own
-  // file. Dividing both sides by scale = max(theta1,theta2) keeps the
+  // the real axis, side1 = theta1/scale, and the second side sits at
+  // side2 = (theta2/scale)*exp(-i*phi), so the opening angle turns
+  // clockwise from side 1 to side 2.
+  //
+  // The aperture kernels of threepcf.c draw the same opening angle
+  // counterclockwise because they follow TreeCorr, whose angle is
+  // minus the fastnc one (arXiv:2407.01798). At equal
+  // (theta1,theta2,phi) arguments the two conventions differ only by
+  // the component order and sign of the TreeCorr conversion, so each
+  // drawing is right in its own file.
+  //
+  // Dividing both sides by scale = max(theta1,theta2) keeps the
   // squares below well inside double range for any angular unit; the
   // scale drops out because spin_phase_3pcf normalizes its argument.
+  //
   // For the triangle whose vertex separations obey x_1 - x_2 = 3*side1
   // and x_1 - x_3 = 3*side2, the centroid-to-vertex offsets are
   //
@@ -1614,16 +1699,28 @@ transform_plan_3pcf* transform_create_3pcf(
   // and they sum to zero, as offsets from a centroid must. The common
   // factor 3 and any overall sign drop out in the squared unit phase.
   // spin_phase_3pcf turns each offset into the spin-2 phase
-  // exp(2i*beta) of its direction; component mu conjugates the phase
-  // of its conjugated vertex. rotation = exp(i*phi) is the unit phase
-  // of the opening angle itself and rotation3 = exp(3i*phi) its cube;
-  // each component carries its own power of this rotation to complete
-  // the x-to-centroid bookkeeping of fastnc.
+  // phase_k = exp(2i*beta_k) of its direction.
   //
-  // projection selects the stored value: 0 keeps the x projection
-  // (phase one); 1 applies this centroid phase in the convention of
-  // the upstream TATT comparison code; 2 applies its complex
-  // conjugate, which the fastnc main branch uses.
+  // Each component's stored phase multiplies the three vertex phases,
+  // with the conjugated vertex's phase conjugated, by a power of
+  // rotation = exp(i*phi), the unit phase of the opening angle:
+  //
+  //   Gamma_0:  phase1        phase2        phase3        rotation^3
+  //   Gamma_1:  conj(phase1)  phase2        phase3        rotation
+  //   Gamma_2:  phase1        conj(phase2)  phase3        rotation^3
+  //   Gamma_3:  phase1        phase2        conj(phase3)  rotation^-1
+  //
+  // The rotation powers are fastnc's convention for the x-projected
+  // multipoles (fastnc.py, file head); the code reproduces them as
+  // given.
+  //
+  // projection selects the stored value:
+  //
+  //   0  x projection (phase one)
+  //   1  this centroid phase, in the convention of the upstream TATT
+  //      comparison code (TATT: the intrinsic-alignment model of the
+  //      section head)
+  //   2  its complex conjugate, which the fastnc main branch uses
   for (int first=0; first<ntheta; first++) {
     const double theta1 = xy/ell[nell-1-indices[first]];
     for (int second=0; second<ntheta; second++) {
@@ -1704,24 +1801,28 @@ static void transform_mode_input_3pcf(
   const size_t nratio = 2*(size_t)nell-1;
 
   // Scalar meaning for one Fourier cell (first, second):
+  //
   //   sum = 0;
   //   for (degree = 0; degree <= lmax; degree++) {
   //     sum += coupling[|M|][degree][second-first+nell-1]
   //            *multipoles[degree][first][second];
   //   }
   //   input[first][second] = sum*ell2[first]*ell2[second];
-  // This is the coupling sum H_M of the file head weighted by the
+  //
+  // This is the coupling sum H_M of the section head weighted by the
   // squared leg radii of the logarithmic plane measure. For M < 0
   // the coupling comes from the mirrored table entry explained at
-  // the loads below. The two SIMD lanes hold the cells
-  // (first, second) and (first, second+1): adjacent second-leg
-  // nodes whose L sums advance together, lane by lane, with no
-  // horizontal reduction and no reassociation. Coupling and
-  // multipole values load contiguously; no gathers are needed.
+  // the loads below.
+  //
+  // The two SIMD lanes hold the cells (first, second) and
+  // (first, second+1): adjacent second-leg nodes whose L sums advance
+  // together, lane by lane, with no horizontal reduction and no
+  // reassociation. Coupling and multipole values load contiguously;
+  // no gathers are needed.
   for (int first=0; first<nell; first++) {
     int second = 0;
     // The four-wide loop advances two independent lane pairs per
-    // iteration - ordinary unrolling: while one pair's addition
+    // iteration (ordinary unrolling): while one pair's addition
     // completes, the processor starts the other pair's, hiding the
     // add latency. Each cell still visits L in its original order.
     for (; second + 3<nell; second+=4) {
@@ -1747,7 +1848,7 @@ static void transform_mode_input_3pcf(
           // mirrored ratio index nratio-1-r of the M >= 0 table.
           // Walking second upward therefore walks the mirrored
           // entries downward: load each needed pair contiguously
-          // from below its position - coupling0 takes the entries
+          // from below its position. coupling0 takes the entries
           // at (nratio-2-ratio, nratio-1-ratio), coupling1 the two
           // below them...
           coupling0 = simde_mm_loadu_pd(
@@ -1767,8 +1868,8 @@ static void transform_mode_input_3pcf(
         // The load reads b_L at
         // cells (second, second+1); mul multiplies each lane by its
         // coupling entry; add folds the products into sum0.
-        // Multiplication and addition round separately here - no
-        // fused step - matching the scalar example.
+        // Multiplication and addition round separately here (no
+        // fused step), matching the scalar example.
         const v2d multipole0 = simde_mm_loadu_pd(values);
         const v2d product0 = simde_mm_mul_pd(coupling0, multipole0);
         sum0 = simde_mm_add_pd(sum0, product0);
@@ -1873,17 +1974,22 @@ static void transform_mode_bessel_3pcf(
   //   Gamma_2^(M): J_(M+1)(ell1*theta1) J_(-M-3)(ell2*theta2)
   //   Gamma_3^(M): J_(M-3)(ell1*theta1) J_(-M+1)(ell2*theta2)
   //
-  // Conjugating the shear at vertex 2 or 3 flips that vertex's
-  // spin-2 projection phase, which raises the Bessel order of its
-  // leg by four: Gamma_2 raises the first-leg order and Gamma_3 the
-  // second-leg order relative to Gamma_0. Conjugating vertex 1
-  // instead flips the sign of the Fourier index: Gamma_1^(M)
-  // couples to H_(-M)(ell1, ell2) with the legs kept in order.
-  // (Writing that as H_M(ell2, ell1) needs the leg-exchange
-  // symmetry b_L(ell1, ell2) = b_L(ell2, ell1), which ordered
-  // tomographic TATT lacks - the file header; the symmetric
-  // transpose shortcut relies on it, this loop does not.) The loop
-  // transforms H_M for one signed M at a time, so it writes
+  // How conjugation changes the orders:
+  //
+  //   - Conjugating the shear at vertex 2 or 3 flips that vertex's
+  //     spin-2 projection phase, which raises the Bessel order of its
+  //     leg by four: Gamma_2 raises the first-leg order and Gamma_3
+  //     the second-leg order relative to Gamma_0.
+  //   - Conjugating vertex 1 instead flips the sign of the Fourier
+  //     index: Gamma_1^(M) couples to H_(-M)(ell1, ell2) with the legs
+  //     kept in order.
+  //
+  // Writing H_(-M)(ell1, ell2) as H_M(ell2, ell1) needs the
+  // leg-exchange symmetry b_L(ell1, ell2) = b_L(ell2, ell1), which
+  // ordered tomographic TATT lacks (section head). The symmetric
+  // transpose shortcut relies on it; this loop does not.
+  //
+  // The loop transforms H_M for one signed M at a time, so it writes
   // Gamma_1's orders at -M (the table rows below), and the result
   // lands in the -M slot (destination below).
   const int order1[4] = {mode-3, -mode-1, mode+1, mode-3};
@@ -1969,7 +2075,7 @@ static void transform_modes_3pcf(
   // Each job computes one signed multipole M: it fills the FFT input
   // with ell1^2 ell2^2 H_M, runs one forward FFT, and stores the four
   // transformed components in that M's block of plan->modes. Jobs are
-  // independent - each owns one worker slice and one output block -
+  // independent (each owns one worker slice and one output block),
   // and every L sum keeps its fixed order, so no OpenMP reduction can
   // change a cancellation-sensitive multipole sum when the worker
   // count changes.
@@ -2045,12 +2151,13 @@ static void transform_angles_3pcf(
   // iteration. A triangle is one (theta1-bin, theta2-bin, phi-bin)
   // cell of the flattened output; pair indexes its radial block and
   // transpose exchanges theta1 and theta2 inside that block, which
-  // the symmetric shortcut below needs. Each iteration reads the
-  // finished mode blocks, sums the finite Fourier series in phi - the
-  // angles table already carries cos/sin(M*phi) with the phi
-  // bin-average factor - and applies the projection phase and the
-  // component convention. Iterations write disjoint outputs, so a
-  // static schedule splits them evenly.
+  // the symmetric shortcut below needs.
+  //
+  // Each iteration reads the finished mode blocks, sums the finite
+  // Fourier series in phi (the angles table already carries
+  // cos/sin(M*phi) with the phi bin-average factor), and applies the
+  // projection phase and the component convention. Iterations write
+  // disjoint outputs, so a static schedule splits them evenly.
   #pragma omp parallel for num_threads(plan->workers) if(triangles > 1) \
       schedule(static)
   for (size_t triangle=0; triangle<triangles; triangle++) {
@@ -2091,14 +2198,18 @@ static void transform_angles_3pcf(
       //
       // so the mode loop rebuilds every negative-M value from a
       // transposed positive-M block, with components 2 and 3 trading
-      // places there. One storage detail carries over from the
-      // transform stage: each block keeps component 1 at -M, so for
-      // component 1 the roles of pair and transpose are exchanged
-      // relative to the other components. The M = 0 terms below read
-      // components 0 and 2 through that same transposed pattern and
-      // components 1 and 3 directly; at M = 0 the identities make the
-      // transposed and direct values agree for a leg-symmetric b_L,
-      // and this form mirrors the fastnc main branch exactly.
+      // places there.
+      //
+      // One storage detail carries over from the transform stage:
+      // each block keeps component 1 at -M, so for component 1 the
+      // roles of pair and transpose are exchanged relative to the
+      // other components.
+      //
+      // The M = 0 terms below read components 0 and 2 through that
+      // same transposed pattern and components 1 and 3 directly. At
+      // M = 0 the identities make the transposed and direct values
+      // agree for a leg-symmetric b_L, and this form mirrors the
+      // fastnc main branch exactly.
       real[0] = plan->modes[transpose];
       real[1] = plan->modes[radial_pairs+pair];
       real[2] = plan->modes[3*radial_pairs+transpose];
@@ -2163,7 +2274,7 @@ static void transform_angles_3pcf(
 // every triangle of the plan's grid.
 //
 // Stage one computes, for each real-space multipole M, the coupling
-// sum H_M = sum_L (-1)^L G_LM(psi) b_L of the file head, weights it
+// sum H_M = sum_L (-1)^L G_LM(psi) b_L of the section head, weights it
 // by ell1^2 ell2^2, and runs the radial double-Bessel transforms that
 // produce the component multipoles Gamma_mu^(M)(theta1,theta2). Stage
 // two resums the finite Fourier series in the opening angle and
@@ -2173,11 +2284,11 @@ static void transform_angles_3pcf(
 // convention ell3^2 = ell1^2 + ell2^2 - 2*ell1*ell2*mu stated in
 // transform_3pcf.h. The outputs receive the [4,ntheta,ntheta,nphi]
 // real and imaginary parts.
-// Thread safety: one call owns the plan's scratch until it returns;
-// the plan is not reentrant.
+// Thread safety: one call owns the plan's scratch until it returns,
+// so a plan serves one call at a time.
 // ---------------------------------------------------------------------------
 void transform_natural_3pcf(
-  transform_plan_3pcf* plan, // non-reentrant owning geometry plan
+  transform_plan_3pcf* plan, // owning geometry plan, one call at a time
   const double* multipoles, // [L,nell,nell], minus-cosine convention
   double* gamma_real, // [component,theta1,theta2,phi]
   double* gamma_imag // same shape
@@ -2308,8 +2419,9 @@ void transform_aperture_grid_3pcf(
   }
 
   // Keeping this buffer between calls reuses the allocation only: the
-  // query overwrites the entire prediction even when geometry, IA
-  // settings or source bins agree with the previous call.
+  // query overwrites the entire prediction even when geometry,
+  // intrinsic-alignment settings or source bins agree with the
+  // previous call.
   physics_grid_query_evaluate_3pcf(plan->query, grid, 0, plan->grid_multipoles);
 
   int finite = 1;

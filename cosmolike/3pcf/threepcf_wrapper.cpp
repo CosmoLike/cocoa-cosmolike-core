@@ -11,12 +11,14 @@ namespace cosmolike_interface {
 
 // ---------------------------------------------------------------------------
 // threepcf_wrapper.cpp: notebook adapters for the aperture and xi
-// kernels. Each wrapper exists to bridge two storage orders: the C
-// kernels read flat row-major buffers, where the last index changes
-// fastest, while Armadillo stores its first index fastest. An explicit
-// copy changes only the memory order - entry (field, field, ell) keeps
-// that meaning on both sides. Every integral, SIMD loop and OpenMP
-// region stays in C; these functions validate, repack and call.
+// kernels. Every integral, SIMD loop and OpenMP region stays in C;
+// these functions validate, repack and call.
+//
+// Each wrapper bridges two storage orders: the C kernels read flat
+// row-major buffers, where the last index changes fastest, while
+// Armadillo stores its first index fastest. An explicit copy changes
+// only the memory order: an entry such as (filter, component, triangle)
+// or (row, ell) keeps that meaning on both sides.
 //
 // Cache invalidation:
 // These wrappers keep no stored result and no mutable model state.

@@ -14,6 +14,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #else
+// Serial build without OpenMP: one thread, never in a parallel region.
 static int omp_in_parallel(void) { return 0; }
 static int omp_get_max_threads(void) { return 1; }
 static int omp_get_thread_num(void) { return 0; }
@@ -31,46 +32,61 @@ static int omp_get_thread_num(void) { return 0; }
 // effect: the tidal field that assembles a galaxy also aligns its
 // shape, so observed shapes correlate with the matter density.
 //
-// The file works in three stages. The first stage copies the physical
-// input tables and prepares fast interpolation readers. The second
-// stage reads the theory-supplied matter bispectrum and evaluates the
-// TATT (tidal alignment and tidal torquing) alignment bispectra in
-// fastnc's tensor formulation. The
-// third stage integrates them along the line of sight (LOS): in the
-// flat-sky Limber approximation, the angular bispectrum at multipoles
-// (ell1, ell2, ell3) is a single integral over the comoving distance
-// chi of three radial kernels against the three-dimensional bispectrum
-// at k_i = ell_i/chi, without the +1/2 multipole shift.
+// The file works in three stages:
 //
-// Provenance. The formulas and their software expression follow Sunao
-// Sugiyama's MIT-licensed fastnc package, tatt commit
-// 7b2336ce37a909bed51f07f32a2a4f096e71b6ce (halofit.py,
-// ia_bispectra.py and bispectrum.py); Rafael Gomes wrote parts of the
-// IA code. The external matter provider may use BiHalofit, the
-// fitted halo-model formula for the nonlinear matter bispectrum of
-// Takahashi et al. (arXiv:1911.07886).
-// The TATT and velocity-shear equations follow
-// Gomes et al. (arXiv:2601.09133). This port evaluates fastnc's
-// active tensor equations only, with one difference: ia_coefficients
-// gives the second-order vertices the weights of that paper's
-// equations, twice those of the tensor path at that commit. The
-// package also ships direct-equation IA helpers that it never calls;
-// their amplitude normalization differs from the active tensor path,
-// and this file does not implement them.
+// - Preparation copies the physical input tables and builds fast
+//   interpolation readers.
 //
-// Units: the wave number k is in h/Mpc, the comoving distance chi in
-// Mpc/h, the power spectrum P in (Mpc/h)^3 and the bispectrum B in
-// (Mpc/h)^6. Lensing angles and the Fourier multipoles are
-// dimensionless.
+// - The physical bispectra: the theory-supplied matter bispectrum, and
+//   the TATT (tidal alignment and tidal torquing) alignment bispectra
+//   in fastnc's tensor formulation.
 //
-// Ownership. The model copies every input table at creation and preserves
-// the supplied power amplitude; after that it reads
-// nothing from the caller. The production path resamples each copy
-// onto a uniform grid that never changes, so a query finds its cell by
-// index arithmetic and interpolates linearly. The one exception is the
-// source-comparison mode, which the caller requests explicitly: it
-// keeps cubic interpolation on the original tables, to match the
-// upstream numbers.
+// - Projection along the line of sight (LOS). In the flat-sky Limber
+//   approximation the angular bispectrum at multipoles (ell1, ell2,
+//   ell3) is one integral over the comoving distance chi of three
+//   radial kernels times the three-dimensional bispectrum at
+//   k_i = ell_i/chi, with no +1/2 multipole shift.
+//
+// Provenance:
+//
+// - The formulas and their software expression follow Sunao Sugiyama's
+//   MIT-licensed fastnc package, tatt commit
+//   7b2336ce37a909bed51f07f32a2a4f096e71b6ce (halofit.py,
+//   ia_bispectra.py and bispectrum.py); Rafael Gomes wrote parts of
+//   the IA code.
+//
+// - The TATT and velocity-shear equations follow Gomes et al.
+//   (arXiv:2601.09133).
+//
+// - The external matter provider may use BiHalofit, the fitted
+//   halo-model formula for the nonlinear matter bispectrum of
+//   Takahashi et al. (arXiv:1911.07886).
+//
+// This file evaluates fastnc's active tensor equations only, with one
+// difference: ia_coefficients gives the second-order vertices the
+// weights of the Gomes et al. equations, twice those of the tensor path
+// at that commit. fastnc also ships direct-equation IA helpers that it
+// never calls; their amplitude normalization differs from the tensor
+// path, and this file does not implement them.
+//
+// Units:
+//
+//   k   = wave number, h/Mpc
+//   chi = comoving distance, Mpc/h
+//   P   = power spectrum, (Mpc/h)^3
+//   B   = bispectrum, (Mpc/h)^6
+//
+// Lensing angles and the Fourier multipoles are dimensionless.
+//
+// Ownership. The model copies every input table at creation and never
+// rescales the supplied power amplitude; afterwards it reads nothing
+// from the caller. Each copy is resampled onto a fixed uniform grid, so
+// a query finds its cell from the uniform spacing (no search) and
+// interpolates linearly.
+//
+// The one exception is the source-comparison mode (source_readers = 1),
+// which the caller requests explicitly. It keeps fastnc's cubic
+// interpolation on the input tables, to reproduce fastnc's numbers.
 //
 // The model holds no file-scope mutable caches and builds nothing
 // lazily, so it cannot follow a parameter change. Build a new model
@@ -108,9 +124,22 @@ static int reference_interval_3pcf(
   double coordinate // finite query; returned cell clamps to an edge
 );
 
-// Two doubles side by side in one 128-bit register. The SIMD code
-// below applies one operation to two independent values at a time;
-// each value occupies a vector position called a lane.
+// Vector arithmetic. SIMD (single instruction, multiple data) applies
+// one operation to several numbers at once; each number occupies a
+// vector position called a lane. physics_v2d holds two doubles in one
+// 128-bit register, and the simde_mm_* calls are the portable SIMDe
+// versions of the x86 SSE2 instructions.
+//
+// Equal bits in vector and scalar paths. A compiler may contract
+// a*b + c into one fused multiply-add (FMA), which rounds once instead
+// of twice. The vector loops here round each product and each sum
+// separately, so scalar code that must match a vector lane does too.
+//
+// That scalar code stores each product in a volatile double. The
+// compiler must perform every write and read of a volatile variable as
+// written, so the product is rounded to a double and cannot fuse with
+// the addition. A value then keeps its bits whether it falls in a
+// vector pair or in the odd scalar remainder of a pair loop.
 typedef simde__m128d physics_v2d;
 
 // The same segment metadata used by the core power and background tables.
@@ -154,10 +183,11 @@ typedef struct {
 // Dimensionless factors of one triangle shape. Rescaling all three
 // sides by a common factor changes the physical k values but none of
 // these numbers, so a projection prepares them once per angular
-// triangle and reuses them at every LOS node. Frame convention: for
-// cyclic ordering c the output wavevector is leg (c+2)%3, placed on
-// the positive x axis, and triangle closure fixes the unit vectors of
-// the two input legs c and (c+1)%3 in that frame.
+// triangle and reuses them at every LOS node.
+//
+// Frame convention: for cyclic ordering c the output wavevector is leg
+// (c+2)%3, placed on the positive x axis, and triangle closure fixes
+// the unit vectors of the two input legs c and (c+1)%3 in that frame.
 typedef struct {
   double sides[3];        // side lengths over a common power of two
   double gravity[3];      // F2 density kernel of input legs c, c+1
@@ -349,18 +379,19 @@ static void destroy_spline(physics_spline* spline)
 // make_natural_spline: natural cubic splines on the declared uniform
 // segments, one independent spline per segment. An endpoint that two
 // segments share belongs to both of them, and the natural end condition
-// puts a zero second derivative on either side of it. The interpolated
-// values stay continuous there, because both segments pass through the
-// same sample, but the segments are solved independently, so nothing
-// makes their first derivatives match across the join. A refinement
-// test therefore has to include these joining points, not only the
-// segment interiors.
+// puts a zero second derivative on either side of it.
 //
-// The production coefficient tables live on uniform anchors, and
-// fastnc fits them with a natural cubic spline. The shared solver in
-// basics.c supplies c = S''/2, whereas read_spline uses S''. Multiplying
-// its coefficients by two keeps that reader's convention. There is no
-// need to construct an irregular spline before this uniform solve.
+// The interpolated values stay continuous at a join, because both
+// segments pass through the same sample. The segments are solved
+// independently, though, so nothing makes their first derivatives
+// match across the join. A refinement test therefore has to include
+// these joining points, not only the segment interiors.
+//
+// The coefficient tables live on uniform anchors, and fastnc fits them
+// with a natural cubic spline. The shared solver in basics.c supplies
+// c = S''/2, whereas read_spline uses S''. Multiplying its coefficients
+// by two keeps that reader's convention. No irregular spline is needed
+// before this uniform solve.
 static physics_spline make_natural_spline(
   const double* x, // piecewise-uniform coordinates [count]
   const double* y, // finite function samples [count]
@@ -417,15 +448,17 @@ static inline double cubic_value(
 }
 
 // ---------------------------------------------------------------------------
-// read_spline: evaluate one spline. A uniform table (positive
-// inverse_spacing) interpolates linearly inside the cell its index
-// arithmetic selects and follows the edge segments outside the grid.
-// Piecewise-uniform tables select a segment before that arithmetic. A
-// coarse table evaluates the cubic second-derivative form; its refined
-// replacement has no second derivatives and uses linear interpolation.
-// zero_outside = 1 instead returns zero beyond the grid; the radial
-// kernels use it so a query outside a source's support contributes
-// nothing.
+// read_spline: evaluate one spline.
+//
+// - A uniform table (positive inverse_spacing) interpolates linearly
+//   inside the cell found from the uniform spacing, and follows the
+//   edge segments outside the grid.
+// - A piecewise-uniform table first selects its segment. A coarse
+//   table then evaluates the cubic second-derivative form; its refined
+//   replacement has no second derivatives and interpolates linearly.
+// - zero_outside = 1 instead returns zero beyond the grid; the radial
+//   kernels use it so a query outside a source's support contributes
+//   nothing.
 static double read_spline(
   const physics_spline* spline, // prepared table to evaluate
   const double coordinate, // query position in the table's x units
@@ -596,14 +629,16 @@ static void uniformize_spline(
 
 
 // ---------------------------------------------------------------------------
-// prepare_uniform_readers: convert every production table to the
-// dense uniform representation. The background and power splines
-// refine in place. The nonlinear power needs more care: production
-// interpolates between redshift rows, so this routine also builds a
-// denser uniform redshift axis and fills each new row by splining
-// every fixed-k column, and both endpoint slopes, along redshift.
-// The source-comparison mode returns immediately and keeps cubic
-// reads of the original tables.
+// prepare_uniform_readers: convert every table to the dense uniform
+// representation. The background and power splines refine in place.
+//
+// The nonlinear power needs more care: queries interpolate between
+// redshift rows, so this routine also builds a denser uniform redshift
+// axis and fills each new row by splining every fixed-k column, and
+// both endpoint slopes, along redshift.
+//
+// The source-comparison mode returns immediately and keeps cubic reads
+// of the input tables.
 static void prepare_uniform_readers(physics_model_3pcf* model)
 {
   if (model->source_readers) {
@@ -957,8 +992,9 @@ static void prepare_radial(physics_model_3pcf* model)
 
     // Production interpolates in z, whose uniform pieces are supplied
     // explicitly. This changes only the lookup coordinate: LOS weights
-    // still integrate over chi. The comparison retains the upstream chi
-    // interpolation; either route vanishes beyond the source support.
+    // still integrate over chi. The source-comparison mode keeps
+    // fastnc's interpolation in chi; either route vanishes beyond the
+    // source support.
     physics_spline lens_spline = model->source_readers
       ? make_reference_spline(model->kernel_chi, lens, nkernel)
       : make_natural_spline(model->kernel_z, lens, nkernel);
@@ -1189,11 +1225,10 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   memcpy(model->source_z, source_z, (size_t)nsource*sizeof(double));
 
   // When the source grid is the background redshift grid itself, copy
-  // chi and dz/dchi directly, so this shared source/background grid
-  // preparation keeps its original arithmetic bit for bit. An
-  // independent source grid instead reads the background splines on
-  // its nodes here, once, before any triangle or covariance worker
-  // starts.
+  // chi and dz/dchi directly, so the source nodes carry exactly the
+  // background values. An independent source grid instead reads the
+  // background splines on its nodes here, once, before any triangle or
+  // covariance worker starts.
   const int same_source_grid = nsource == nz
     && memcmp(source_z, input->z, (size_t)nz*sizeof(double)) == 0;
   for (int index=0; index<nsource; index++) {
@@ -1239,8 +1274,8 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   }
 
   // An exact provider fraction may include non-pressureless massive
-  // neutrinos. Its optional axis allows comparison inputs to retain their
-  // original fit anchors without changing the power/background grids.
+  // neutrinos. Its optional axis lets comparison inputs keep their own
+  // fit anchors without changing the power/background grids.
   if (NULL != input->omega_m_z) {
     const int count = input->omega_m_redshift ? input->nomega : input->nz;
     const double* axis = input->omega_m_redshift
@@ -1339,12 +1374,17 @@ void physics_destroy_3pcf(physics_model_3pcf* model)
 
 // ---------------------------------------------------------------------------
 // physics_default_ia_3pcf: zero every IA parameter, then set the
-// CosmoLike defaults: the pivot redshift
-// zpivot = 0.62; the normalization c1rho = 0.01389, the C_1 rho_crit
-// value of the tidal-alignment literature; power_mode = 1, the z = 0
-// nonlinear power scaled by the squared growth factor; and
-// intrinsic_legs = -1, keeping every field placement. All amplitudes
-// stay zero, so the default model has no intrinsic alignment.
+// CosmoLike defaults:
+//
+//   zpivot         = 0.62, the pivot redshift
+//   c1rho          = 0.01389, the C_1 rho_crit normalization of the
+//                    tidal-alignment literature
+//   power_mode     = 1, the z = 0 nonlinear power scaled by the
+//                    squared growth factor D^2(z)
+//   intrinsic_legs = -1, keeping every field placement
+//
+// All amplitudes stay zero, so the default model has no intrinsic
+// alignment.
 void physics_default_ia_3pcf(physics_ia_3pcf* parameters)
 {
   if (!(parameters != NULL)) {
@@ -1414,12 +1454,14 @@ const double* physics_window_samples_3pcf(
 
 // ---------------------------------------------------------------------------
 // prepare_power_row: choose the P(k) tables for one power convention.
-// Mode 0 reads the linear power at z = 0 and scales it by the squared
-// growth factor D^2(z); mode 1 does the same with the nonlinear power
-// at z = 0; mode 2 interpolates log P between the two nonlinear
-// redshift rows that bracket z. Production finds the bracket by index
-// arithmetic within the producer's uniform redshift segments. Both
-// production and source comparisons share this core indexing rule.
+//
+//   mode 0 = linear power at z = 0 scaled by the squared growth D^2(z)
+//   mode 1 = nonlinear power at z = 0 scaled by D^2(z)
+//   mode 2 = log P interpolated between the two nonlinear redshift
+//            rows that bracket z
+//
+// The bracket comes from index arithmetic within the producer's uniform
+// redshift segments; the source-comparison mode uses the same rule.
 static physics_power_row prepare_power_row(
   const physics_model_3pcf* model, // owner of the power tables
   const double z, // redshift of the row
@@ -1564,12 +1606,13 @@ double physics_feedback_bispectrum_3pcf(
 // ===========================================================================
 
 // pair_cosine_physics: the cosine between two wavevectors whose sum
-// has the third side's length. The law of cosines subtracts nearly
-// equal squares in a squeezed triangle, so the code factors the
+// has the third side's length. In a squeezed triangle the law of
+// cosines subtracts nearly equal squares, so the code factors the
 // difference of the two large squared lengths before dividing by the
-// small side: for sides (epsilon, 1, 1) this keeps mu = -epsilon/2
-// even when epsilon squared falls below the precision of a number
-// near one.
+// small side.
+//
+// For sides (epsilon, 1, 1) this keeps mu = -epsilon/2 even when
+// epsilon squared falls below the precision of a number near one.
 static double pair_cosine_physics(
   const double first, // length of one input side
   const double second, // length of the other input side
@@ -1711,11 +1754,13 @@ static physics_triangle_geometry triangle_geometry(
       // PUV interpolation grid: the triangle-coordinate table over
       // the perimeter p = ell1 + ell2 + ell3 and the side fractions
       // u = ell1/p, v = ell2/p, whose rectangular corners include
-      // side combinations that close no triangle. The source clips
-      // the cosine and continues the vertex construction; the same
-      // branch absorbs closure error within the direct validator's
-      // roundoff tolerance. A valid triangle takes the area branch
-      // above instead.
+      // side combinations that close no triangle.
+      //
+      // fastnc clips the cosine to [-1, 1] and continues the vertex
+      // construction (the continuation that puv_extension selects).
+      // The same branch absorbs closure error within the direct
+      // validator's roundoff tolerance. A valid triangle takes the
+      // area branch above instead.
       const double cosine = fmax(-1.0, fmin(1.0,
         closing_cosine_physics(first, third, second)));
       geometry.first_x[cyclic] = -cosine;
@@ -1815,12 +1860,14 @@ static double tree_sum_physics(
 
 // ---------------------------------------------------------------------------
 // triangle_physics: require three positive finite lengths that close
-// into a triangle. The test allows a relative slack of
-// 32*DBL_EPSILON on the triangle inequality because callers often
-// build the third side in floating point - for example from the law
-// of cosines in the multipole integrator - and that construction can
-// overshoot a degenerate triangle by a few units in the last place.
-// A genuinely impossible triangle misses by far more than the slack.
+// into a triangle. The test allows a relative slack of 32*DBL_EPSILON
+// on the triangle inequality.
+//
+// Callers often build the third side in floating point, for example
+// from the law of cosines in the multipole integrator, and that
+// construction can overshoot a degenerate triangle by a few units in
+// the last place. A genuinely impossible triangle misses by far more
+// than the slack.
 static void triangle_physics(
   const double first, // first wavevector length
   const double second, // second wavevector length
@@ -1846,19 +1893,28 @@ static void triangle_physics(
 // baryon_physics: the baryonic correction ratio of the matter
 // bispectrum. Takahashi et al. (arXiv:1911.07886) fitted the ratio of
 // the bispectrum with baryons to the DMO one in the IllustrisTNG
-// simulation TNG300-1; every constant below copies that published
-// fit, a function of the scale factor a = 1/(1 + z) and of log10 k on
-// each leg. Per leg the ratio has three pieces: a mild enhancement
-// bump at intermediate k and low redshift (amplitude0), a Gaussian
-// depression near k = 10 h/Mpc (amplitude1), and a strong power-law
-// enhancement above the turnover scale. The simulation shows no
-// baryon effect in the fitted range above z = 5, so the published
-// ratio is one there and the function returns early.
+// simulation TNG300-1. Every constant below copies that published fit,
+// a function of the scale factor a = 1/(1 + z) and of log10 k on each
+// leg.
 //
-// fb interpolates between DMO and the full fitted ratio: the return
-// value is 1 + fb (transfer - 1), so fb = 0 keeps DMO and fb = 1
-// applies the complete fit. suppress_only = 1 caps the fitted ratio
-// at one before scaling, keeping only the suppression.
+// Per leg the ratio has three pieces:
+//
+// - a mild enhancement bump at intermediate k and low redshift
+//   (amplitude0);
+// - a Gaussian depression near k = 10 h/Mpc (amplitude1);
+// - a strong power-law enhancement above the turnover scale.
+//
+// The simulation shows no baryon effect in the fitted range above
+// z = 5, so the published ratio is one there and the function returns
+// early.
+//
+// fb interpolates between DMO and the full fitted ratio,
+//
+//   return value = 1 + fb (transfer - 1),
+//
+// so fb = 0 keeps DMO and fb = 1 applies the complete fit.
+// suppress_only = 1 caps the fitted ratio at one before scaling,
+// keeping only the suppression.
 static double baryon_physics(
   const double* sides, // three wave numbers, h/Mpc [3]
   const double z, // redshift; the fit sees no baryon effect above z = 5
@@ -2017,34 +2073,64 @@ static void check_ia(const physics_ia_3pcf* parameters)
 //   C_t    =  C_1(z) ct  (ct_mode 0, the fastnc convention)
 //          or ct alone   (ct_mode 1).
 //
-// A_1 is the tidal-alignment amplitude (parameters->a1) with its
-// redshift power eta1; A_2 is the tidal-torque amplitude (a2) with
-// eta2; bta is the density-weighting amplitude b_TA; ct scales the
-// velocity-shear term; c1rho is the C_1 rho_crit normalization,
-// 0.01389 by default. The combined vertex weights follow that
-// paper: its Eq. 49 gives c_1 = 2 C_1, c_{2,1} + c_{2,2} = 2 C_2 and
-// c_{2,3} = 2 C_1delta - 4 C_2/3 with C_1delta = b_TA C_1, and the
-// velocity shear enters through c_{2,1} = -4 C_t/5. So linear is
-// 2 C_1 for a linear shape on one leg, velocity is -4 C_t/5,
-// quadratic is 2 C_2, and density is 2 b_TA C_1 - 4 C_2/3, whose
-// second piece is the density-shaped trace part of the tidal-torque
-// operator. In the density-density-E bispectrum these weights yield
-// C_1delta Sigma_+ P_L P_L, C_2 Sigma_+ P_L P_L/3, and
-// -4 C_t sin^2(theta) P_L P_L/7 for density weighting, tidal torque,
-// and velocity shear (the paper's Eqs. 51 and 62). These are the
-// coefficients of the intrinsic shape
+// Public parameters entering these coefficients:
+//
+//   a1, eta1 = tidal-alignment amplitude A_1 and its redshift power
+//   a2, eta2 = tidal-torque amplitude A_2 and its redshift power
+//   bta      = density-weighting amplitude b_TA; C_1delta = b_TA C_1
+//   ct       = velocity-shear amplitude (see C_t above)
+//   c1rho    = the normalization C_1 rho_crit, 0.01389 by default
+//
+// Intrinsic-shape expansion. These are the coefficients of the TATT
+// expansion of the intrinsic shear used by the two-point TATT spectra
+// (Blazek et al. 2019, arXiv:1708.09247), so one set of amplitudes
+// means the same in the two-point and three-point calculations:
 //
 //   gamma^I_ij = C_1 s_ij + C_1delta (delta s_ij)
-//              + C_2 (s_ik s_kj - delta_ij s^2/3) + C_t t_ij
+//              + C_2 (s_ik s_kj - delta_ij s^2/3) + C_t t_ij.
 //
-// that the two-point TATT spectra use (Blazek et al.,
-// arXiv:1708.09247), so one set of amplitudes means the same in the
-// two-point and the three-point calculations. fastnc's tensor path,
-// at the commit named at the top of this file, builds each
-// second-order weight at half of these values: a comparison with its
-// output at equal a2, bta and ct finds the second-order terms here
-// twice as large, and equal ones when this code receives half of
-// those three amplitudes.
+// Symbols of the expansion (repeated indices are summed):
+//
+//   delta    = matter overdensity
+//   delta_ij = Kronecker delta (identity tensor)
+//   s_ij     = traceless tidal tensor; in Fourier space
+//              (k_i k_j/k^2 - delta_ij/3) delta
+//   s^2      = s_kl s_kl
+//   t_ij     = velocity-shear tensor: the traceless part of the
+//              difference between the normalized velocity divergence
+//              and delta; the difference vanishes at linear order, so
+//              t_ij starts at second order
+//
+// Vertex weights. The tensor equations read the combined weights of
+// the tree-level vertex expansion of Gomes et al.:
+//
+//   code name  value                  paper label
+//   linear     2 C_1                  c_1 (linear shape on one leg)
+//   quadratic  2 C_2                  c_{2,1} + c_{2,2} (tidal torque)
+//   density    2 b_TA C_1 - 4 C_2/3   c_{2,3} (density weighting)
+//   velocity   -4 C_t/5               velocity-shear part of c_{2,1}
+//
+// The -4 C_2/3 piece of density is the density-shaped trace part of the
+// tidal-torque operator.
+//
+// Check in the density-density-E bispectrum (ddE). Let P be the power
+// selected by power_mode (linear in the paper), theta the angle between
+// the density legs k_1 and k_2, and alpha_1, alpha_2 the angles of k_1
+// and k_2 from the E-mode leg k_3. With
+//
+//   Sigma_+ = cos(2 alpha_1) + cos(2 alpha_2),
+//
+// the weights above give the ddE terms of Gomes et al.:
+//
+//   density weighting:  C_1delta Sigma_+ P(k_1) P(k_2)
+//   tidal torque:       (C_2/3) Sigma_+ P(k_1) P(k_2)
+//   velocity shear:     -(4 C_t/7) sin^2(theta) P(k_1) P(k_2)
+//
+// fastnc's tensor path, at the commit named at the top of this file,
+// builds each second-order weight at half of these values. A comparison
+// at equal a2, bta and ct therefore finds the second-order terms here
+// twice as large, and equal ones when this code receives half of those
+// three amplitudes.
 
 static physics_ia_coefficients ia_coefficients(
   const physics_model_3pcf* model, // supplies Omega_m
@@ -2091,17 +2177,28 @@ static physics_ia_coefficients ia_coefficients(
 
 // ---------------------------------------------------------------------------
 // ia_vertices: the second-order shape vertices of the three cyclic
-// orderings. A shape tensor here has three helicity projections,
-// labelled 0, 1 and 2: the tensor components counted around the
-// output wavevector as the axis. For each cyclic ordering the output
-// wavevector sits on the positive x axis and triangle closure fixes
-// the two input vectors; vertices[c][m] is the helicity-m
-// second-order vertex of ordering c after removing the
-// linear-alignment part. The gravity part joins a common tree sum
-// later (ia_prepared adds it once at the end), which avoids
-// cancellation between large squeezed cyclic terms; the tree array
-// therefore stays zero here. Preparing three explicit vertices keeps
-// each leg and orientation visible.
+// orderings.
+//
+// Helicity. A rank-two shape tensor splits into three helicity parts,
+// labelled 0, 1 and 2 and measured about the output wavevector. The
+// label plays the role of |m| in the spherical harmonics Y_2m with that
+// wavevector as the pole: under a rotation by phi about it, part m
+// changes by the phase exp(+-i m phi).
+//
+//   helicity 0 = part along the wavevector (a linear shape has only
+//                this part)
+//   helicity 1 = mixed part, one index along and one across
+//   helicity 2 = part transverse to the wavevector
+//
+// Frame. For each cyclic ordering c the output wavevector sits on the
+// positive x axis and triangle closure fixes the two input vectors.
+// vertices[c][m] is the helicity-m second-order vertex of ordering c
+// after removing the linear-alignment part.
+//
+// The gravity part joins a common tree sum later (ia_prepared adds it
+// once at the end), which avoids cancellation between large squeezed
+// cyclic terms; the tree array therefore stays zero here. Preparing
+// three explicit vertices keeps each leg and orientation visible.
 static void ia_vertices(
   const physics_triangle_geometry* geometry, // prepared shape factors
   const double* power, // P(k) at the three side lengths [3]
@@ -2145,16 +2242,22 @@ static void ia_vertices(
 
 // ---------------------------------------------------------------------------
 // tensor002, tensor022, tensor222: the field contractions. The digit
-// labels describe the fields, not their perturbation orders: 0 is the
-// scalar density and 2 the rank-two intrinsic-shape tensor. Thus 002
-// contains two densities and one shape, 022 one density and two
-// shapes, and 222 three shapes. At tree order each contribution
-// places one second-order vertex on a leg and linear fields on the
-// remaining legs; the cyclic index tracks that leg placement. A
-// helicity argument instead selects a tensor component relative to
-// its wavevector and does not count perturbative powers. Linear
-// shapes occupy helicity zero only, which explains the conditional
-// factors in these contractions.
+// labels name the fields, not their perturbation orders:
+//
+//   0 = scalar density
+//   2 = rank-two intrinsic-shape tensor
+//
+// Thus 002 contains two densities and one shape, 022 one density and
+// two shapes, and 222 three shapes.
+//
+// At tree order each contribution places one second-order vertex on a
+// leg and linear fields on the remaining legs; the cyclic index tracks
+// that leg placement. A helicity argument instead selects a tensor
+// component relative to its wavevector and does not count perturbative
+// powers.
+//
+// Linear shapes occupy helicity zero only, which explains the factors
+// sqrt(2/3) that appear only when a helicity argument is zero.
 static double tensor002(
   const double vertices[3][3], // second-order vertices [cyclic][helicity]
   const double* tree, // gravity tree part per ordering [3]
@@ -2210,8 +2313,9 @@ static double tensor222(
 // ia_prepared: contract the tensor vertices into the 19 observable
 // E/B shape components. These equations keep the source's factors of
 // 1/2, sqrt(3/2) and 3/16: changing any of them changes the IA
-// amplitude convention, so none of this is a speed optimization. The
-// cyclic slot arrays below map output labels, not sorted side
+// amplitude convention, so none of this is a speed optimization.
+//
+// The cyclic slot arrays below map output labels, not sorted side
 // lengths; sorting only the k values would silently exchange
 // source-bin kernels.
 static void ia_prepared(
@@ -2265,18 +2369,26 @@ static void ia_prepared(
   const double linear = coefficients->linear;
   const double root_three_halves = sqrt(3.0/2.0);
 
-  // Slot arrays: map cyclic ordering c to the public 19-entry order
-  // ddE,dEd,Edd,dEE,EEd,EdE,EEE,ddB,dBd,Bdd,dEB,dBE,EBd,BEd,BdE,EdB,
-  // EEB,EBE,BEE, where d is density, E and B are the shape modes, and
-  // the three letters name legs 1, 2, 3 in order. In ordering c the
-  // helicity arguments sit on legs c, c+1, c+2 (mod 3): the single
-  // shape of a 002 term sits on leg c+2, the single density of a 022
-  // term on leg c, and the lone B of a mixed term on leg c+2 in the
-  // eb entries (helicities 0,1 on legs c+1, c+2) but on leg c+1 in
-  // the be entries (helicities 1,0). For example
-  // single_e = {0, 2, 1} sends c = 0, 1, 2 to ddE, Edd, dEd - the
-  // entries whose E sits on leg c+2; the other arrays follow the same
-  // placement rule.
+  // Slot arrays map cyclic ordering c to the public 19-entry order.
+  // Each label names the fields on legs 0, 1 and 2 in order (d is the
+  // density, E and B are the two shape modes):
+  //
+  //    0 ddE    1 dEd    2 Edd    3 dEE    4 EEd    5 EdE    6 EEE
+  //    7 ddB    8 dBd    9 Bdd   10 dEB   11 dBE   12 EBd   13 BEd
+  //   14 BdE   15 EdB   16 EEB   17 EBE   18 BEE
+  //
+  // In ordering c the helicity arguments sit on legs c, c+1, c+2
+  // (mod 3). Placement rules:
+  //
+  // - a 002 term has its single shape on leg c+2;
+  // - a 022 term has its single density on leg c;
+  // - the lone B of a mixed term sits on leg c+2 in the eb entries
+  //   (helicities 0, 1 on legs c+1, c+2) but on leg c+1 in the be
+  //   entries (helicities 1, 0).
+  //
+  // For example single_e = {0, 2, 1} sends c = 0, 1, 2 to ddE, Edd,
+  // dEd, the entries whose E sits on leg c+2; the other arrays follow
+  // the same placement rules.
   const int single_e[3] = {0, 2, 1};
   const int double_e[3] = {3, 5, 4};
   const int single_b[3] = {7, 9, 8};
@@ -2432,19 +2544,24 @@ void physics_ia_same_shape_3pcf(
 // ---------------------------------------------------------------------------
 // field_kernel_physics: one source bin's radial kernel on the LOS
 // nodes, with the common factor chi (1 + z) restored. The field
-// argument selects the content: -1 the combined G + C_1 W kernel of
-// the NLA baseline, 0 the lensing kernel G alone, 1 the intrinsic
-// kernel I = C_1 W alone, all on the same finite kernel grid. G is
-// the gravitational lensing efficiency, I the intrinsic-shape field,
-// and W the normalized source density per unit distance.
+// argument selects the content, all on the same finite kernel grid:
+//
+//   -1 = combined G + C_1 W kernel of the NLA baseline
+//    0 = lensing kernel G alone
+//    1 = intrinsic kernel I = C_1 W alone
+//
+// G is the gravitational lensing efficiency, I the intrinsic-shape
+// field, and W the normalized source density per unit distance.
 //
 // The NLA baseline splines G + C_1 W sampled on the lensing kernel
-// grid, while the TATT residual uses the pure G and the source-grid
-// W. Both represent the same continuum window, but their finite-grid
+// grid, while the TATT residual uses the pure G and the source-grid W.
+// Both represent the same continuum window, but their finite-grid
 // errors differ in fastnc, and this implementation keeps that
-// difference on purpose. G and I come out separately only when a
-// placement diagnostic asks for one field; the ordinary total keeps
-// its original combined-kernel arithmetic.
+// difference on purpose.
+//
+// G and I come out separately only when a placement diagnostic asks
+// for one field; the ordinary total keeps the combined-kernel
+// arithmetic.
 static void field_kernel_physics(
   const physics_model_3pcf* model, // owner of the kernel tables
   const physics_ia_3pcf* parameters, // supplies C_1(z) for the I field
@@ -2530,12 +2647,13 @@ void physics_nla_kernel_3pcf(
 //      needs every placement of the intrinsic kernel on one, two or
 //      three legs. The stored lensing and shape rows are each the
 //      full kernel divided by chi (1 + z), so a product of three
-//      rows is W_i W_j W_k / [chi^3 (1 + z)^3]; multiplying by the
-//      common measure dchi (1 + z)^3 / chi cancels the (1 + z)
-//      powers and completes the Limber factor 1/chi^4, leaving
-//      dchi W_i W_j W_k / chi^4 for every placement. The alignment
-//      amplitudes do not enter these kernels: they live in the
-//      tensor values that multiply the weights at evaluation time.
+//      rows is W_i W_j W_k / [chi^3 (1 + z)^3].
+//
+//      Multiplying by the common measure dchi (1 + z)^3 / chi cancels
+//      the (1 + z) powers and completes the Limber factor 1/chi^4,
+//      leaving dchi W_i W_j W_k / chi^4 for every placement. The
+//      alignment amplitudes do not enter these kernels: they live in
+//      the tensor values that multiply the weights at evaluation time.
 //   4. The placement bitmask below gates diagnostics that keep only
 //      one field placement.
 physics_projection_3pcf* physics_projector_create_3pcf(
@@ -2951,10 +3069,11 @@ static double projected_node_physics(
 // ---------------------------------------------------------------------------
 // physics_projected_batch_3pcf: project one triangle for many ordered
 // source triplets at once. The expensive three-dimensional physics
-// depends on the triangle and redshift only, whereas tomography
-// enters through the radial weights, so the function evaluates the
-// physics once per LOS node and contracts it with every triplet. It
-// keeps no array with dimensions [triangle, z, triplet, IA term]: a
+// depends on the triangle and redshift only, whereas tomography enters
+// through the radial weights, so the function evaluates the physics
+// once per LOS node and contracts it with every triplet.
+//
+// It keeps no array with dimensions [triangle, z, triplet, IA term]: a
 // caller supplies one output vector per worker, and each output
 // accumulates its LOS nodes in fixed order.
 void physics_projected_batch_3pcf(
@@ -3015,17 +3134,19 @@ void physics_projected_batch_3pcf(
 
     // Each source triplet projects the same three-dimensional matter
     // and intrinsic bispectra through its own radial kernels. For one
-    // triplet, the scalar calculation at this LOS node is:
+    // triplet, the scalar calculation at this LOS node is
+    //
     //   out[triplet] += projections[triplet]->weights[node]*baseline;
     //   out[triplet] += projections[triplet]->weights[index]
     //     *intrinsic[term];
-    // where index = (term + 1)*count + node for each of seven IA terms.
-    // The intrinsic tensor values are shared by all triplets. The
-    // vector loop runs those statements for two triplets at once:
-    // lane 0 holds triplet and lane 1 holds triplet + 1. The
-    // lanes never mix; each continues its own radial sum in node
-    // order, and the scalar branch below finishes an odd final
-    // triplet.
+    //
+    // with index = (term + 1)*count + node for each of the seven IA
+    // terms. The intrinsic tensor values are shared by all triplets.
+    //
+    // The vector loop runs those statements for two triplets at once:
+    // lane 0 holds triplet and lane 1 holds triplet + 1. The lanes
+    // never mix; each continues its own radial sum in node order, and
+    // the scalar branch below finishes an odd final triplet.
     int triplet = 0;
     for (; triplet + 1<nprojection; triplet += 2) {
       const double* restrict first_weights = projections[triplet]->weights;
@@ -3075,8 +3196,9 @@ void physics_projected_batch_3pcf(
     if (triplet < nprojection) {
       const double* restrict weights = projections[triplet]->weights;
       if (component != 2) {
-        // Match the vector lane's rounded product before accumulation.
-        // Adding another triplet must not change this triplet's value.
+        // Round the product before the addition, as a vector lane does
+        // (volatile; see the note at physics_v2d), so adding another
+        // triplet cannot change this triplet's value.
         volatile double term = weights[node]*baseline;
         out[triplet] += term;
       }
@@ -3104,7 +3226,7 @@ void physics_projection_batch_evaluate_3pcf(
   const double ell3, // closing side
   const int component, // total, baseline or residual
   const int puv_extension, // source continuation for residual grid corners
-  double* out // private [nprojection] output, never aliases inputs
+  double* out // private [nprojection] output, never overlaps inputs
 )
 {
   if (!(batch && out && component >= 0 && component <= 2)) {
@@ -3145,16 +3267,18 @@ void physics_projection_batch_evaluate_3pcf(
 
     // Each ordered source triplet has its own radial kernel, while
     // all triplets share the bispectrum evaluated at this LOS node.
-    // For one triplet the scalar calculation is:
+    // For one triplet the scalar calculation is
+    //
     //   out[triplet] += weights[triplet]*baseline;
     //   out[triplet] += weights[(term + 1)*nprojection + triplet]
     //     *intrinsic[term];
-    // The second line repeats for each of the seven IA terms. Lane 0
-    // carries triplet and lane 1 carries triplet + 1. The packed
-    // [node][term][triplet]
-    // layout makes both weights adjacent, so plain loads replace the
-    // gathers of the unpacked path, and the scalar branch below
-    // finishes an odd final triplet.
+    //
+    // where the second line repeats for each of the seven IA terms.
+    //
+    // Lane 0 carries triplet and lane 1 carries triplet + 1. The packed
+    // [node][term][triplet] layout makes both weights adjacent, so plain
+    // loads replace the gathers of the unpacked path, and the scalar
+    // branch below finishes an odd final triplet.
     int triplet = 0;
     for (; triplet + 1<nprojection; triplet += 2) {
       // Each lane continues one triplet's existing sum: load
@@ -3193,7 +3317,8 @@ void physics_projection_batch_evaluate_3pcf(
     if (triplet < nprojection) {
       if (component != 2) {
         // The odd triplet rounds its product before adding, exactly as
-        // the separate multiply/add SIMD instructions do for a full pair.
+        // the separate multiply/add SIMD instructions do for a full pair
+        // (volatile; see the note at physics_v2d).
         volatile double term = weights[triplet]*baseline;
         out[triplet] += term;
       }
@@ -3268,7 +3393,7 @@ void physics_multipoles_3pcf(
   double* nodes = calloc1d(nmu);
   double* weights = calloc1d(nmu);
   double* legendre = calloc1d((int)((size_t)(lmax + 1)*nmu));
-  // Prepare the house fixed-node rule before launching triangle workers.
+  // Prepare the nmu-point Gauss-Legendre rule before launching workers.
   // Copying the nodes keeps all worker reads independent of GSL storage.
   gsl_integration_glfixed_table* rule = malloc_gslint_glfixed(nmu);
   for (int node=0; node<nmu; node++) {
@@ -3298,16 +3423,19 @@ void physics_multipoles_3pcf(
   // evaluates the costly projected bispectrum only nmu times and
   // shares those values across every order L. SIMD lanes accumulate
   // neighboring orders with the same node sequence,
-  // sum_L += LegendreWeight[L,node]*B[node], and no reduction tree or
-  // scheduling choice changes that order.
+  //
+  //   sum_L += LegendreWeight[L,node]*B[node],
+  //
+  // and no reduction tree or scheduling choice changes that order.
   //
   // Each worker owns one padded slice of scratch. The stride rounds
   // nmu up to a multiple of 8 doubles (one 64-byte cache line) and
-  // adds a spare line, so two workers never write the same cache
-  // line; without the padding, neighboring slices would share a line
-  // and every write would bounce it between cores (false sharing).
-  // The allocation happens before parallel work, including for the
-  // direct scientific reference path.
+  // adds a spare line, so two workers never write the same cache line.
+  //
+  // Without the padding, neighboring slices would share a line and
+  // every write would bounce it between cores (false sharing). The
+  // allocation happens before parallel work, including for the direct
+  // scientific reference path.
   const size_t worker_stride = (((size_t)nmu + 7)/8 + 1)*8;
   const size_t workers = (size_t)omp_get_max_threads();
   if (!(workers > 0 && worker_stride <= (size_t)INT_MAX/workers)) {
@@ -3371,7 +3499,8 @@ void physics_multipoles_3pcf(
           double sum = 0.0;
           for (int node=0; node<nmu; node++) {
             // The same L keeps its bits when a higher requested order
-            // moves this scalar tail into a two-lane accumulation.
+            // moves this scalar tail into a two-lane accumulation
+            // (volatile; see the note at physics_v2d).
             volatile double term =
               legendre[(size_t)order*nmu + node]*values[node];
             sum += term;
@@ -3461,10 +3590,11 @@ double physics_omega_m_z_3pcf(
 // nla_power_pair: read the nonlinear power at two neighboring ell
 // values from one prepared redshift bracket. Both redshift rows share
 // the same uniform log-k nodes, and the caller supplies the prepared
-// integer cells. Gathers load the two cell endpoints; SIMD lanes
-// represent independent ell values, not partial pieces of a radial
-// sum. The source-comparison and endpoint extrapolation cases keep
-// their scalar physical readers.
+// integer cells.
+//
+// Gathers load the two cell endpoints; SIMD lanes represent independent
+// ell values, not partial pieces of a radial sum. The source-comparison
+// and endpoint extrapolation cases keep their scalar physical readers.
 static physics_v2d nla_power_pair(
   const physics_power_row* row, // bracketing nonlinear redshift rows
   const int* indices, // prepared cells; negative marks a scalar read [2]
@@ -3479,9 +3609,14 @@ static physics_v2d nla_power_pair(
       } else {
         const int index = indices[lane];
         const double fraction = fractions[lane];
-        // The other lane's extrapolation must not alter this valid
-        // cell's interpolation. Round the same subtraction, product
-        // and addition as the vector reader below, without scalar FMA.
+        // This lane holds a valid cell while the other lane needs a
+        // scalar read, so both take this scalar branch. The valid cell
+        // must still return the bits of the vector reader below.
+        //
+        // Each volatile temporary rounds one subtraction, product or
+        // addition on its own, as the vector instructions do, so the
+        // compiler cannot fuse a product and a sum into one FMA (see
+        // the note at physics_v2d).
         volatile double lower_delta = row->lower->y[index + 1]
           - row->lower->y[index];
         volatile double upper_delta = row->upper->y[index + 1]
@@ -3562,11 +3697,13 @@ static physics_v2d nla_power_pair(
 //
 // with K = G + C_1 W from physics_nla_kernel_3pcf (chi (1 + z)
 // included) and P the nonlinear power interpolated in redshift (mode
-// 2). The Gauss-Legendre LOS sum reuses the model's prepared power rows,
-// and a nonzero feedback amplitude multiplies the power by its baryon
-// response ratio per ell. The function rejects TATT loop parameters
-// and a nonzero bispectrum-only fb, which could not act on a power
-// spectrum: this spectrum is strictly NLA.
+// 2). The Gauss-Legendre LOS sum reuses the model's prepared power
+// rows, and a nonzero feedback amplitude multiplies the power by its
+// baryon response ratio per ell.
+//
+// The function rejects TATT loop parameters and a nonzero
+// bispectrum-only fb, which could not act on a power spectrum: this
+// spectrum is strictly NLA.
 void physics_nla_power_batch_3pcf(
   const physics_model_3pcf* model,   // immutable physical tables
   const physics_ia_3pcf* parameters, // NLA parameters; TATT rejected
@@ -3783,13 +3920,16 @@ double physics_nla_power_3pcf(
 // ===========================================================================
 
 // aperture_filter_physics: the compensated-Gaussian aperture filter
-// in Fourier space, U(x) = (x^2/2) exp(-x^2/2) with x = ell R. The
-// early return protects the far tail: at (ell R)^2 = 1500 the factor
-// exp(-750) is near 1e-326, below the smallest normal double (about
-// 2.2e-308), so the product would pass through slow subnormal
-// arithmetic on its way to a value that contributes nothing.
-// Returning zero above the threshold keeps every operation on normal
-// numbers and changes no digit of any integral.
+// in Fourier space,
+//
+//   U(x) = (x^2/2) exp(-x^2/2),   x = ell R.
+//
+// The early return protects the far tail. At (ell R)^2 = 1500 the
+// factor exp(-750) is near 1e-326, below the smallest normal double
+// (about 2.2e-308). Such subnormal numbers carry reduced precision and
+// most processors handle them slowly, all for a value that contributes
+// nothing. Returning zero above the threshold keeps every operation on
+// normal numbers and changes no digit of any integral.
 static double aperture_filter_physics(
   const double ell, // angular multipole
   const double radius // aperture radius; the filter argument is ell*radius
@@ -3995,8 +4135,9 @@ void physics_aperture_integrate_3pcf(
             *table[((size_t)filter*2 + 1)*nell + second]
             *aperture_filter_physics(closure[offset],
               filters[(size_t)3*filter + 2]);
-          // Retain the vector path's product/addition rounding when
-          // this is the last unpaired filter in the request.
+          // Keep the vector path's separate product and addition
+          // rounding when this is the last unpaired filter in the
+          // request (volatile; see the note at physics_v2d).
           volatile double term = values[offset]*weight;
           sum += term;
         }
@@ -4064,11 +4205,18 @@ void physics_aperture_full_3pcf(
   physics_projector_destroy_3pcf(projection);
 }
 
-// Upstream-comparison interpolation for the physical model. The production
-// preparation uses uniform segments and the house natural-cubic solver.
-// These routines retain fastnc's not-a-knot boundary condition and searches
-// on distance coordinates solely when source_readers is explicitly selected.
-// They own no static state and require no mutable GSL accelerator.
+
+
+// ===========================================================================
+// [SECTION] SOURCE-COMPARISON SPLINES
+// ===========================================================================
+
+// Reference interpolation for the source-comparison mode. The default
+// preparation uses uniform segments and the natural-cubic solver of
+// basics.c. These routines keep fastnc's not-a-knot boundary condition
+// and its searches on distance coordinates, and run only when
+// source_readers is selected. They own no static state and need no
+// mutable GSL accelerator.
 
 // reference_spline_coeffs_3pcf: build a not-a-knot cubic spline on an
 // irregular grid.
@@ -4082,15 +4230,20 @@ void physics_aperture_full_3pcf(
 //     = 6 (slope_right - slope_left),
 //
 // with M the second derivatives, h the interval widths and slope the
-// finite-difference slope of each interval. Two boundary conditions
-// close the system. The not-a-knot choice of scipy's
-// InterpolatedUnivariateSpline makes the first two intervals share
-// one cubic polynomial, and likewise the last two; eliminating M[0]
-// and M[n-1] folds that condition into the first and last interior
-// rows and leaves a tridiagonal system. One forward elimination and
-// one back substitution (the Thomas algorithm) solve it here, during
-// preparation; evaluation then only reads and needs no mutable GSL
-// accelerator object.
+// finite-difference slope of each interval.
+//
+// Two boundary conditions close the system. The not-a-knot choice of
+// scipy's InterpolatedUnivariateSpline makes the first two intervals
+// share one cubic polynomial, and likewise the last two. Eliminating
+// M[0] and M[n-1] folds that condition into the first and last interior
+// rows and leaves a tridiagonal system: nonzero entries only on the
+// diagonal and its two neighbors.
+//
+// The Thomas algorithm solves it. It is Gaussian elimination for a
+// tridiagonal matrix: a forward sweep removes the subdiagonal row by
+// row, and back substitution then finds M from the last row upward, in
+// O(n) operations. The solve happens once, during preparation;
+// evaluation only reads and needs no mutable GSL accelerator object.
 static void reference_spline_coeffs_3pcf(
   const double* x, // validated increasing source coordinates [count]
   const double* y, // validated finite source samples [count]

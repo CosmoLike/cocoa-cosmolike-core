@@ -8,29 +8,42 @@
 extern "C" {
 #endif
 
-// These routines operate on flat, contiguous, row-major arrays. The last
-// index changes fastest: pair[i,j,k] lives at (i*nfield + j)*nr + k.
-// The caller owns every array and supplies finite inputs, valid lengths,
-// positive dimensions, and an output buffer that overlaps no input.
-// Read-only inputs may share storage. The pair transform allocates one
-// temporary geometric table for the length of the call and frees it
-// before returning. The contractions keep no state between calls.
+// Covariances of aperture-mass statistics and shear correlation
+// functions: three generic contractions for filtered scalar fields and
+// the physical covariance engine. covariance_3pcf.c owns the
+// derivations.
+//
+// Array conventions shared by every routine:
+//
+//   - Arrays are flat, contiguous and row-major: the last index changes
+//     fastest, so pair[i,j,k] lives at (i*nfield + j)*nr + k.
+//   - The caller owns every array and supplies finite inputs, valid
+//     lengths, positive dimensions, and an output buffer that overlaps
+//     no input. Read-only inputs may share storage.
+//   - The pair transform allocates one temporary geometric table and
+//     frees it before returning. The contractions keep no state between
+//     calls.
 
-// Filtered correlation of two real, statistically isotropic scalar fields:
+// Filtered correlation of two real, statistically isotropic scalar
+// fields:
+//
 //   K_ij(r) = integral dell ell/(2*pi) U_i(ell) U_j(ell) P_ij(ell) J0(ell*r),
+//
 // with U_i the real circular filter of field i, P_ij the total angular
-// power of fields i and j, and J0 the Bessel function of the first
-// kind of order zero. ell [nell] is nonnegative angular wavenumber;
-// r [nr] is nonnegative separation in radians. Their product must be
-// dimensionless. ell_weights [nell] holds the quadrature weights for
-// dell alone; the code supplies the 1/(2*pi). For an integral sampled
-// in log(ell), include the extra ell in these weights. filters
-// [nfield,nell] holds the real dimensionless U_i. power
-// [nfield,nfield,nell] holds the angular power, including any noise
-// once. Each field label may specify a source bin and a filter. The
-// function overwrites out [nfield,nfield,nr] and evaluates every
-// ordered pair. The sum imposes no symmetry, no infinite ell range and
-// no convergence.
+// power of fields i and j, and J0 the Bessel function of the first kind
+// of order zero. Each field label may combine a source bin and a filter.
+//
+//   - ell [nell]: nonnegative angular wavenumbers; r [nr]: nonnegative
+//     separations in radians, so ell*r is dimensionless.
+//   - ell_weights [nell]: quadrature weights for dell alone; the code
+//     supplies the 1/(2*pi). For a grid uniform in log(ell), put the
+//     extra factor ell into these weights.
+//   - filters [nfield,nell]: the real, dimensionless U_i.
+//   - power [nfield,nfield,nell]: angular power, any noise included once.
+//   - out [nfield,nfield,nr]: overwritten for every ordered pair.
+//
+// The sum imposes no symmetry and checks no convergence; a finite ell
+// range gives a finite-range correlation.
 void filtered_pair_3pcf(
   int nfield,                  // number of field/filter labels
   int nell,                    // number of multipole quadrature nodes
@@ -59,20 +72,24 @@ void connected_gram_3pcf(
   double* out                  // symmetric covariance [nrow,nrow]
 );
 
-// Gaussian covariance of spatial averages of raw cubic scalar-map products.
-// triplets [nrow,3] lists zero-based field indices for each product.
-// pair [nfield,nfield,nr] is K_ij(r); pair_zero [nfield,nfield] is K_ij(0).
-// Both describe symmetric correlations of real, zero-mean, isotropic
-// Gaussian fields. The caller supplies pair_zero explicitly, so r need
-// not start at zero. radial_weights [nr] is finite and nonnegative and
-// includes the full radial quadrature and estimator window measure,
-// e.g. 2*pi*r*dr/area in the large-area approximation; the function
-// adds no extra area or angular factor. The function overwrites out
-// [nrow,nrow] with all 15 positional Wick pairings: six with three
-// cross-pairs and nine with one cross-pair. Repeated labels keep their
-// multiplicity. This is not a distinct-galaxy catalogue estimator (the
-// sum keeps the internal noise self-pairs), and it adds no connected
-// non-Gaussian term and no xi-plus/minus cross-covariance.
+// Gaussian covariance of spatial averages of raw cubic scalar-map
+// products, for real, zero-mean, isotropic Gaussian fields.
+//
+//   - triplets [nrow,3]: zero-based field indices of each product.
+//   - pair [nfield,nfield,nr]: the symmetric K_ij(r).
+//   - pair_zero [nfield,nfield]: K_ij(0), given explicitly, so r need
+//     not start at zero.
+//   - radial_weights [nr]: finite, nonnegative, the full radial
+//     quadrature and estimator window measure, e.g. 2*pi*r*dr/area in
+//     the large-area approximation. No other area or angular factor is
+//     added.
+//   - out [nrow,nrow]: overwritten with all 15 positional Wick pairings
+//     (six with three cross-pairs, nine with one). Repeated labels keep
+//     their multiplicity.
+//
+// Not covered: a distinct-galaxy catalogue estimator (the sum keeps the
+// internal noise self-pairs), connected non-Gaussian terms, and the
+// xi-plus/minus cross-covariance.
 void gaussian_aperture_covariance_3pcf(
   int nfield,                  // number of field/filter labels
   int nr,                      // number of radial quadrature nodes
@@ -86,12 +103,16 @@ void gaussian_aperture_covariance_3pcf(
 
 // Fixed quadrature and observable definitions for the physical
 // covariance. Every array is contiguous C order, and the engine borrows
-// it for one call without copying it. Distances are in Mpc/h, masses in
-// Msun/h, wavenumbers in h/Mpc and angles in radians. The matter model
-// supplies the redshift nodes, the distances and the source windows.
-// Each integration-weight array already contains its differential -
-// d(ell), dr, dk, dM or dphi, as its name says - and none hides an
-// extra Fourier factor. All node arrays increase.
+// it for one call without copying it. The matter model supplies the
+// redshift nodes, the distances and the source windows.
+//
+//   - Units: distances in Mpc/h, masses in Msun/h, wavenumbers in h/Mpc,
+//     angles in radians.
+//   - Each integration-weight array already holds its differential
+//     (d(ell), dr, dk, dM or dphi, as its name says) and hides no extra
+//     Fourier factor. All node arrays increase.
+//   - M200m is the halo mass inside the radius that encloses 200 times
+//     the mean matter density.
 typedef struct {
   int nell;                       // Fourier radial nodes
   int nwindow;                    // independent low-q survey-window nodes
@@ -133,6 +154,7 @@ typedef struct {
   int large_area;                 // 1 uses large-area short-mode contractions
   int estimator;                  // only 0: full filters and map products
   int ia_model;                   // only 0: pure gravitational lensing
+  // NN is the noise-times-noise part of the Gaussian xi covariance.
   int noise_mode;                 // 0=finite-band NN; 1=uniform-area xi NN
   double st_a;                    // Sheth-Tormen a, normally 0.707
   double st_p;                    // Sheth-Tormen p, normally 0.3
@@ -156,16 +178,20 @@ typedef struct {
   double halo_reference_rho;       // density defining snapshot mass radii
 } covariance_input_3pcf;
 
-// Full physical covariance. terms has shape [6,nrow,nrow] and holds,
-// in order: the Gaussian term (products of two-point functions), the
-// BB term (a product of two connected three-field correlations - two
-// bispectrum factors, not a shear B mode), the P*T one-halo cross
-// term (a two-point function times a connected four-point function),
-// the P*B term (a two-point function times a bispectrum), the
-// connected one-halo term, and the halo-abundance response. That
-// response is the squeezed two-halo model
-// alone; it is not a complete growth/dilation/tidal SSC. mean has shape
-// [nrow] and excludes the additive noise mean of the quadratic rows.
+// Full physical covariance. mean [nrow] excludes the additive noise
+// mean of the quadratic rows. terms [6,nrow,nrow] holds, in order:
+//
+//   0 Gaussian     products of two-point functions
+//   1 BB           two connected three-field correlations (two
+//                  bispectrum factors), not a shear B mode
+//   2 P*T          a two-point function times a connected four-point
+//                  function, from the one-halo model
+//   3 P*B          a two-point function times a bispectrum
+//   4 one-halo     the connected one-halo term
+//   5 abundance    the halo-abundance response: the squeezed two-halo
+//                  model alone, not a complete super-sample covariance
+//                  (SSC) with growth, dilation and tidal parts
+//
 // The same Fourier and radial rules define every term, so accuracy is
 // established by refining each grid the caller passes in. The call
 // allocates its workspaces serially and frees them before returning.
@@ -176,13 +202,16 @@ void covariance_physical_3pcf(
   double* terms                // output [6,nrow,nrow]
 );
 
-// Build the shared NFW table serially before a caller releases the GIL.
+// Build the shared NFW (Navarro-Frenk-White halo profile) transform
+// table serially. Python callers run it while they still hold the GIL
+// (global interpreter lock: only the thread holding it runs Python),
+// before they release the lock for the parallel C work.
 void covariance_nfw_warmup_3pcf(void);
 
 // Independent halo-table entry point; the covariance engine calls it
 // too. sigma2, dndm, bias and concentration have shape [nz,nmass].
-// profile has shape [nz,nmass,nk_profile] and holds the normalized
-// truncated-NFW transform, with u(k=0) = 1.
+// profile [nz,nmass,nk_profile] holds the normalized truncated-NFW
+// transform, with u(k=0) = 1.
 void covariance_halos_3pcf(
   const physics_model_3pcf* model, // linear power and cosmology
   const covariance_input_3pcf* input, // k/dk, M/dM and the halo prescription

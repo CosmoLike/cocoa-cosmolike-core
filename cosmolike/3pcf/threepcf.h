@@ -9,54 +9,60 @@ extern "C" {
 #endif
 
 // Bridge between Cosmolike's global structs and the three-point (3PCF)
-// physics model. The model itself (physics_3pcf.h) owns immutable
-// copies of plain physical tables and knows nothing about the global
-// structs; this bridge reads those structs, adapts units and layout at
-// the boundary, and assembles the physics_input_3pcf that
-// physics_create_3pcf consumes. Nothing here changes the model's
-// internals.
+// physics model. The model (physics_3pcf.h) owns immutable copies of
+// plain physical tables and does not depend on the struct layout. This
+// bridge reads the structs, adapts units and layout at the boundary,
+// and assembles the physics_input_3pcf that physics_create_3pcf
+// consumes.
 //
-// Two input tiers feed the model and the separate IA translation:
+// Two input tiers feed the model and the separate IA (intrinsic
+// alignment) translation:
 //
 //   struct-read tier - quantities an ordinary Cosmolike likelihood
-//     already installs into the global structs: the nonlinear power
-//     and the z = 0 linear power row (cosmology.lnP / lnPL), the
-//     comoving distance and its redshift derivative (cosmology.chi),
-//     the growth factor (cosmology.G), the matter density
-//     (cosmology.Omega_m), the source densities
-//     (redshift.shear_zdist_table) and the intrinsic-alignment (IA)
-//     amplitudes (nuisance.ia).
+//     already installs into the global structs:
+//       - nonlinear power and the z = 0 linear power row
+//         (cosmology.lnP, cosmology.lnPL);
+//       - comoving distance and its redshift derivative (cosmology.chi);
+//       - growth factor (cosmology.G), matter density (cosmology.Omega_m);
+//       - source densities (redshift.shear_zdist_table);
+//       - IA amplitudes (nuisance.ia).
 //
-//   supplied tier - quantities no global struct holds: the
-//     line-of-sight start and order, the model resolution controls, the scalars
-//     ns / sigma8 / w0 / wa, the pixel window, the paired
-//     baryonic-feedback response, the shifted source densities when
-//     photo-z shifts are active, and the IA prescription selectors.
-//     Each setter below stores an owned copy (owned meaning the
-//     bridge alone frees it, on replacement and on reset), compares
-//     the incoming values against the stored ones exactly (without a
-//     tolerance) and redraws the bridge nonce when a model input
-//     changed. A nonce is a fresh unique number drawn whenever an
-//     input changes, so a cache that still holds the previous number
-//     can tell, by one comparison, that its input moved. Query-only
-//     IA choices do not rebuild the model.
+//   supplied tier - quantities no global struct holds:
+//       - line-of-sight start and order, model resolution controls;
+//       - the scalars ns, sigma8, w0 and wa;
+//       - pixel window and paired baryonic-feedback response;
+//       - shifted source densities when photo-z shifts are active;
+//       - IA prescription selectors.
 //
-// Cache invalidation:
-// threepcf_bridge_refresh guards the assembled input with two tiers:
-// an allocation tier comparing every table count as integers, and a
-// refill tier comparing cosmology.random, redshift.random_shear,
-// nuisance.random_photoz_shear, Ntable.random and
-// the bridge nonce against the values snapshotted at the previous
-// assembly. reset_threepcf_core_bridge (called by initial_setup in
-// full-core builds, and by the standalone module's initial_setup
-// binding) clears the supplied tier, the snapshot and the nonce, so a
-// fresh setup can never read a previous model's state.
+// Each supplied-tier setter stores an owned copy (the bridge alone frees
+// it, on replacement and on reset). It compares the incoming values with
+// the stored ones exactly, without a tolerance, and redraws the bridge
+// nonce when a model input changed. Query-only IA choices do not rebuild
+// the model.
+//
+// A nonce is a fresh unique number drawn whenever an input changes, so
+// a cache that still holds the previous number can tell, by one
+// comparison, that its input moved.
+//
+// Cache invalidation: threepcf_bridge_refresh guards the assembled input
+// with two tiers:
+//   - allocation tier: every table count, compared as integers;
+//   - refill tier: cosmology.random, redshift.random_shear,
+//     nuisance.random_photoz_shear, Ntable.random and the bridge nonce,
+//     compared with the values saved at the previous assembly.
+//
+// reset_threepcf_core_bridge clears the supplied tier, the snapshot and
+// the nonce, so a fresh setup can never read a previous model's state.
+// initial_setup calls it in full-core builds, and so does the module's
+// own initial_setup binding.
 //
 // Units at the boundary: the structs store log10 k with k in h/Mpc,
 // ln P with P in (Mpc/h)^3, and chi in Mpc/h, which are already the
-// model's units, so the only numeric conversions are pow(10, log10 k),
-// exp(ln P), the dz/dchi finite difference, the D = G * a growth
-// conversion. IA amplitudes use the same convention. No c/H0 (coverH0)
+// model's units. The only numeric conversions are
+//   - pow(10, log10 k) and exp(ln P);
+//   - the dz/dchi finite difference;
+//   - the growth conversion D = G * a.
+// IA amplitudes use the same convention in both codes. No c/H0 (coverH0)
 // rescaling enters: the power and distance structs never store those
 // units.
 //
@@ -67,22 +73,26 @@ extern "C" {
 // ---------------------------------------------------------------------------
 // Supplied tier. Each setter validates its input (NaN and size checks
 // abort through log_fatal), stores an owned copy, and redraws the
-// model-input nonce only when a model input actually changed, so an MCMC
-// that resends identical arrays never invalidates the cached model.
+// model-input nonce only when a model input actually changed. An MCMC
+// (Markov chain Monte Carlo) sampler that resends identical arrays
+// therefore never invalidates the cached model.
+//
 // IA amplitudes, the feedback amplitude and the IA prescription
-// selectors belong to queries: after changing them, translate the IA
-// state again (threepcf_bridge_ia_from_core), while
-// threepcf_bridge_refresh keeps returning NULL because the immutable
-// model's inputs are unchanged. The standalone module's Python
-// bindings expose the pair as ia_parameters_from_core and
-// model_from_core.
+// selectors belong to queries. After changing them, translate the IA
+// state again (threepcf_bridge_ia_from_core); threepcf_bridge_refresh
+// keeps returning NULL because the immutable model's inputs did not
+// change. The module's Python bindings expose the pair as
+// ia_parameters_from_core and model_from_core.
 // ---------------------------------------------------------------------------
 
 // Background scalars the structs do not hold: the spectral index ns,
 // the z = 0 amplitude sigma8, and the dark-energy equation of state
-// w(a) = w0 + wa (1 - a). The model refuses to build before this
-// setter has run at least once: these numbers have no safe default.
-// Call it before requesting a model from the bridge.
+// w(a) = w0 + wa (1 - a). The model input reads none of them; the
+// bridge keeps them for its change test.
+//
+// A change marks the supplied matter bispectrum as out of date: the
+// next threepcf_bridge_refresh refuses to build until
+// threepcf_bridge_set_baseline_bispectrum supplies a table again.
 void threepcf_bridge_set_scalars(
   double ns,     // primordial spectral index
   double sigma8, // linear fluctuation amplitude at z = 0
@@ -108,16 +118,16 @@ void threepcf_bridge_set_resolution(
   int table_boost     // dense-grid refinement factor; zero means eight
 );
 
-// Shifted source densities on their own redshift axis. The project's
-// photo-z convention (des3pcf.inputs.shifted_sources) interpolates
-// n(z - delta z), pins the observer sample and renormalizes with
-// NumPy's pairwise-summed trapezoid; that reduction order is a NumPy
-// implementation detail, so the bridge never reproduces it in C.
-// Python applies the shifts and supplies the result here instead.
+// Shifted source densities on their own redshift axis. Python applies
+// the photo-z shifts: it interpolates n(z - delta z), pins the observer
+// sample and renormalizes with NumPy's pairwise-summed trapezoid. That
+// reduction order is a NumPy implementation detail, so the bridge never
+// reproduces it in C and stores the shifted result instead.
+//
 // While a supplied set is stored, the model uses it and ignores
-// redshift.shear_zdist_table; passing (NULL, NULL, 0, 0) clears the
-// override, and the struct-read path then requires every stored
-// photo-z shift nuisance.photoz[0][0][i] to be exactly zero.
+// redshift.shear_zdist_table. Passing (NULL, NULL, 0, 0) clears the
+// override; the struct-read path then requires every stored photo-z
+// shift nuisance.photoz[0][0][i] to be exactly zero.
 void threepcf_bridge_set_sources(
   const double* source_z, // source redshifts [nsource], increasing
   const double* sources,  // densities per unit z [nbin, nsource]
@@ -133,15 +143,17 @@ void threepcf_bridge_set_pixel_window(
   int n                 // sample count, or zero
 );
 
-// Paired hydro/DMO feedback response tables (physics_3pcf.h documents
-// every axis) plus the shared log-response amplitude the downstream IA
-// dictionary carries. Passing NULL axes with zero counts clears the
-// response. amplitude only travels into
-// threepcf_bridge_ia_from_core's output; the model tables themselves
-// stay dark-matter-only, as the module requires.
-// An amplitude-only change retains the stored arrays and model. A table
-// replacement copies all inputs before releasing previous storage, so
-// a borrowed bridge view may be resubmitted with a new boost.
+// Paired hydro/DMO feedback response tables (hydro: a hydrodynamic
+// simulation with baryons; DMO: its dark-matter-only twin;
+// physics_3pcf.h documents every axis) plus the shared log-response
+// amplitude the downstream IA dictionary carries. Passing NULL axes
+// with zero counts clears the response.
+//
+// amplitude only travels into threepcf_bridge_ia_from_core's output;
+// the model tables themselves stay dark-matter-only, as the module
+// requires. An amplitude-only change keeps the stored arrays and model.
+// A table replacement copies all inputs before releasing the previous
+// storage, so a borrowed bridge view may be resubmitted with a new boost.
 void threepcf_bridge_set_feedback(
   const double* z,              // redshift nodes [nz]
   int nz,                       // redshift count
@@ -159,15 +171,18 @@ void threepcf_bridge_set_feedback(
 );
 
 // Install an absolute matter bispectrum B table and the matter
-// fraction Omega_m(z) on the core nonlinear-power redshift axis.
-// Every input is copied. sigma8 is a retained interface scalar that
-// never rescales P (physics_3pcf.h); ns/w0/wa are unused by the
-// model. A NULL baseline clears B and leaves the bridge incomplete.
+// fraction Omega_m(z) on the core nonlinear-power redshift axis. Every
+// input is copied. A NULL baseline clears B and leaves the bridge
+// incomplete.
+//
+// Compatibility: sigma8 fills the sigma8 field of physics_input_3pcf,
+// which never rescales P (physics_3pcf.h); the bridge also compares it
+// in the change test.
 void threepcf_bridge_set_baseline_bispectrum(
   const baseline_input_3pcf* baseline, // supplied absolute B, or NULL
   const double* omega_m_z, // Omega_m(z) on the core background z [nz]
   int nz, // background count; zero when clearing
-  double sigma8 // positive retained scalar; unused when clearing
+  double sigma8 // positive compatibility scalar; unused when clearing
 );
 
 // IA prescription selectors of physics_ia_3pcf (physics_3pcf.h
@@ -185,33 +200,41 @@ void threepcf_bridge_set_prescriptions(
 // ---------------------------------------------------------------------------
 
 // Copy the ordinary core's IA amplitudes, normalization and pivot.
-// Both probes use c1rho=0.01389 and z_pivot=0.62 by default; no
+// Both probes use c1rho = 0.01389 and z_pivot = 0.62 by default; no
 // normalization conversion takes place at the production boundary.
 //
 // Guards: requires nuisance.IA == IA_REDSHIFT_EVOLUTION and
-// nuisance.IA_MODEL == IA_MODEL_TATT (TATT: the tidal alignment and
-// tidal torquing model; NLA, the nonlinear linear alignment model,
-// is its tidal-alignment-only limit). Under IA_REDSHIFT_BINNING the
-// slot nuisance.ia[1][2] holds the per-bin tidal-torque amplitude A_2
-// of shear bin 2, not the velocity-shear amplitude C_t, so that mode
-// is refused rather than silently misread. A leftover per-bin b_TA
-// table whose entries differ is refused as well: one scalar b_TA
-// cannot represent it.
+// nuisance.IA_MODEL == IA_MODEL_TATT. TATT is the tidal alignment and
+// tidal torquing model; NLA, the nonlinear linear alignment model, is
+// its tidal-alignment-only limit.
+//
+// Refused (log_fatal, exit) rather than silently misread:
+//   - IA_REDSHIFT_BINNING: the slot nuisance.ia[1][2] then holds the
+//     per-bin tidal-torque amplitude A_2 of shear bin 2, not the
+//     velocity-shear amplitude C_t;
+//   - a leftover per-bin b_TA table whose entries differ: one scalar
+//     b_TA cannot represent it.
 void threepcf_bridge_ia_from_core(
   physics_ia_3pcf* parameters // receives the translated parameters
 );
 
 // Assemble the model input from the two tiers when the two-tier guard
-// says the previous assembly is out of date. Returns NULL when the
-// stored snapshot still matches every count and cache key: the caller
-// keeps its current model. Returns the assembled input otherwise; the
-// bridge then owns the pointed-to scratch arrays until the next
-// refresh or reset, has snapshotted the new keys and has advanced the
-// build generation. The caller must create the new model from the
-// returned input before calling any bridge function again, and must do
-// so outside parallel regions (physics_create_3pcf's contract).
-// IA/query-only changes return NULL here; translate the current IA state
-// separately even when the model owner and generation stay unchanged.
+// says the previous assembly is out of date.
+//   - Returns NULL when the stored snapshot still matches every count
+//     and cache key: the caller keeps its current model. IA/query-only
+//     changes also return NULL; translate the current IA state
+//     separately even when the model owner and generation stay the same.
+//   - Otherwise returns the assembled input. The bridge then owns the
+//     pointed-to scratch arrays until the next refresh or reset, has
+//     saved the new keys and has advanced the build generation.
+//
+// The caller must create the new model from the returned input before
+// calling any bridge function again, and must do so outside parallel
+// regions (physics_create_3pcf's contract).
+//
+// Refuses (log_fatal, exit): a missing or out-of-date matter bispectrum,
+// a missing line of sight, missing power, distance or growth tables,
+// and redshift or wave-number grids that disagree.
 const physics_input_3pcf* threepcf_bridge_refresh(void);
 
 // Build generation: starts at zero, advances on every non-NULL
@@ -233,19 +256,27 @@ typedef struct {
   int gaussian_inverse_nodes; // ln(R) as a function of ln(sigma_G^2)
 } threepcf_variance_sampling;
 
+// Return the five current node counts of the shared variance tables.
 threepcf_variance_sampling threepcf_core_variance_sampling(void);
 
+// Install all five node counts together; each must be at least two.
+// Unchanged counts keep the shared tables. A change redraws Ntable.random,
+// so the variance tables and the bridge guard rebuild on next use.
 void threepcf_core_set_variance_sampling(
   const threepcf_variance_sampling* sampling // complete desired node counts
 );
 
-// Copy variance quantities from the installed total-matter power table.
-// This serial preparation may fill the shared cosmo3D caches. The output
-// buffers belong to the caller; later cosmology changes cannot alter them.
+// Copy variance quantities from the installed total-matter power table
+// into buffers the caller owns; later cosmology changes cannot alter
+// them. This serial preparation may fill the shared cosmo3D caches.
+//
 // include_fit = 0 skips the Gaussian tables and all three fit outputs.
-// With masses, reference_rho fixes the smoothing-radius convention:
-// R^3 = 3 M/(4 pi reference_rho). Zero selects the core matter density.
-// The returned value is that core density, in (Msun/h)/(Mpc/h)^3.
+// With masses, reference_rho fixes the smoothing-radius convention
+//
+//   R^3 = 3 M / (4 pi reference_rho);
+//
+// zero selects the core matter density. The returned value is that core
+// density, in (Msun/h)/(Mpc/h)^3.
 double threepcf_core_variance_snapshot(
   int nz, // number of requested redshifts, at least one
   const double* z, // increasing nonnegative redshifts [nz]
@@ -262,27 +293,27 @@ double threepcf_core_variance_snapshot(
 
 // Clear every piece of bridge state: the supplied-tier copies and
 // scalars (back to their defaults), the assembled scratch, the guard
-// snapshot and the nonce. initial_setup calls this in full-core
-// builds through a weak reference, so a setup that never loads the
-// bridge is unaffected; the standalone 3PCF module calls it from its
-// own initial_setup binding. Without this call a second setup in the
-// same process would reuse the previous model through an out-of-date
-// guard snapshot.
+// snapshot and the nonce.
+//
+// initial_setup calls this in full-core builds through a weak reference
+// (a symbol that stays NULL when the 3PCF module is not linked), so a
+// setup that never loads the bridge is unaffected. The 3PCF module also
+// calls it from its own initial_setup binding. Without this call a
+// second setup in the same process would reuse the previous model
+// through an out-of-date guard snapshot.
 void reset_threepcf_core_bridge(void);
 
 // ---------------------------------------------------------------------------
-// Core struct installers. The standalone 3PCF module compiles neither
-// generic_interface.cpp nor the 2D/3D kernels, so the set_ functions
-// an ordinary likelihood uses to fill the global structs do not exist
-// there. These installers are their equivalents for exactly the
-// fields the bridge reads, with the same units, the same fdiff change
-// detection and the same cache-key bumps (a process-unique counter
-// stands in for the C++ RandomNumber singleton). In a full-core build
-// the original installers run instead and these are simply unused.
-// Divergences from the originals are deliberate and documented in the
-// .c file: no chi bucket index, no growth-rate row, no n(z) spline
-// warm-up - each belongs to kernels this module does not compile and
-// the bridge never reads.
+// Core struct installers. They fill exactly the struct fields the bridge
+// reads, so the three-point model can be built from plain arrays without
+// the set_ functions of generic_interface.cpp. A likelihood that fills
+// the structs through generic_interface.cpp does not call them.
+//
+// They keep the originals' units, fdiff change detection and cache-key
+// bumps (a process-unique counter stands in for the C++ RandomNumber
+// singleton). The .c file lists the deliberate differences: no chi
+// bucket index, no growth-rate row, no n(z) spline warm-up. The bridge
+// never reads any of them.
 // ---------------------------------------------------------------------------
 
 // set_cosmological_parameters equivalent: Omega_m (massive neutrinos
@@ -340,12 +371,12 @@ void threepcf_core_set_source_sample_size(
 //
 // This installer owns redshift.shear_zdist_table: it allocates the
 // table with ntomo + 1 rows and records the bin count it installed.
-// The model refresh refuses to read the table while that count
-// differs from redshift.shear_nbin, so a set_source_sample_size call
-// must be followed by a matching set_source_sample before the next
-// model. The recorded count describes only tables this installer
-// wrote; a future full-core route that fills the table elsewhere must
-// bring its own allocation metadata.
+// The model refresh refuses to read the table while that count differs
+// from redshift.shear_nbin, so a set_source_sample_size call must be
+// followed by a matching set_source_sample before the next model.
+//
+// The recorded count describes only tables this installer wrote; any
+// other route that fills the table must record its own allocation count.
 void threepcf_core_set_source_sample(
   const double* table, // row-major n(z) table [nzbins][ntomo+1]
   int nzbins,          // redshift rows
@@ -389,12 +420,34 @@ void threepcf_core_set_nuisance_ia_ct(
   double ct // velocity-shear alignment amplitude
 );
 
-// initial_setup equivalent for the standalone module: runs the
-// reset_*_struct family of structs.c and then
-// reset_threepcf_core_bridge. State the full core resets beyond the
-// structs (baryon scenarios, Pdelta dispatch, FAST-PT origins, point
-// masses, CMB products) does not exist in this module.
+// initial_setup equivalent for the three-point module. It runs the
+// reset_*_struct family of structs.c, clears the shared variance tables,
+// the baryon struct and the Pdelta dispatch, and then calls
+// reset_threepcf_core_bridge. It leaves alone the C++ singletons the
+// full core's initial_setup also clears (measurement, baryon principal
+// components, point masses, CMB products) and the FAST-PT origin flags.
 void threepcf_core_initial_setup(void);
+
+// Aperture weights on a finite side-angle-side (SAS) triangle grid. The
+// weights turn the four natural components Gamma_0..Gamma_3 of the shear
+// three-point function into the real aperture third moment of each
+// ordered radius triplet.
+//
+// Gamma_0 conjugates no shear; Gamma_i (i = 1, 2, 3) conjugates the
+// shear at vertex i. Vertex 1 joins the two sides, vertex 2 ends the
+// second side (d3) and vertex 3 ends the first side (d2);
+// filters[f, i - 1] is the aperture radius R_i of vertex i.
+//
+// Layout and conventions:
+//   - triangle = (i2*nd3 + i3)*nphi + iphi, so phi changes fastest, and
+//     ntriangle = nd2*nd3*nphi;
+//   - phi in (0, pi) turns the second side (d3) counterclockwise from
+//     the first side (d2);
+//   - Gamma must follow the TreeCorr centroid projection, component
+//     order and sign;
+//   - the weights include both mirrored-radius kernels, the bin measure
+//     and the factor 1/4, so the caller applies no further factor.
+// Side effects: writes only the two outputs; reads no global state.
 
 void aperture_weights_3pcf(
   int nd2,                       // number of first-side bins
@@ -411,6 +464,15 @@ void aperture_weights_3pcf(
   double* weights_imag           // imaginary weights, same shape
 );
 
+// Contract the aperture weights with natural components:
+//
+//   out[sample, filter] = sum over component and triangle of
+//                         (wr*gamma_real - wi*gamma_imag),
+//
+// the real part of w*gamma with neither factor conjugated. Each sample
+// (a source-bin combination or a model draw) is an independent sum in a
+// fixed order, so the thread count never changes a result. Side effects:
+// writes only out.
 void aperture_apply_3pcf(
   int nfilter,                   // number of ordered aperture triplets
   int ntriangle,                 // nd2*nd3*nphi from weight construction

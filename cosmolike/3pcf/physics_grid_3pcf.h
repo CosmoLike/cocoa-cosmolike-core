@@ -98,22 +98,24 @@ double baseline_bispectrum_3pcf(
 // Every setting contributes to a prepared table's identity. The object is
 // immutable: changing any setting, source bin, model or IA value requires
 // a new object. Counts specify nodes, except that a log portion hands its
-// last node to the linear portion that follows it, as in fastnc.
+// last node to the linear portion that follows it, as in fastnc (the
+// Python three-point code these tables port).
 //
-// The settings name two triangle charts that physics_grid_3pcf.c
-// derives. RUV sorts the triangle sides - r is the middle side,
-// u = smallest/middle and v = (largest-middle)/smallest - and holds the
-// baseline of the NLA model, the nonlinear-alignment intrinsic-alignment
-// model. PUV keeps the ordered sides - p is the perimeter, u = ell1/p
-// and v = ell2/p - and holds the residual of the TATT model, the
-// tidal-alignment-tidal-torque extension. GGG denotes the pure-gravity
-// three-shear correlation, which the signed storage modes use as a
-// positive reference. Two angles recur below: PSI, the opening angle
-// arctan(ell2/ell1) of the two Fourier multipole legs, and mu, the
-// cosine of the angle between those legs, in which the Legendre
-// multipoles b_L expand the projected bispectrum. epmu caps that cosine
-// at mu <= 1 - epmu, keeping the closing side of each sampled triangle
-// away from its degenerate limit.
+// Names used by the settings (physics_grid_3pcf.c derives the charts):
+//
+//   RUV  = sorted-side triangle chart of the NLA (nonlinear-alignment)
+//          baseline: r = middle side, u = smallest/middle and
+//          v = (largest - middle)/smallest
+//   PUV  = ordered-side triangle chart of the TATT (tidal-alignment-
+//          tidal-torque) residual: p = perimeter, u = ell1/p and
+//          v = ell2/p
+//   GGG  = pure-gravity three-shear correlation; the signed storage
+//          modes use it as a positive reference
+//   PSI  = opening angle arctan(ell2/ell1) of the two Fourier legs
+//   mu   = cosine of the angle between those legs; the Legendre
+//          multipoles b_L expand the projected bispectrum in mu
+//   epmu = caps mu at 1 - epmu, which keeps the closing side of each
+//          sampled triangle away from its degenerate (zero) limit
 typedef struct {
   double ell_min; // smallest Fourier multipole on either leg
   double ell_max; // largest Fourier multipole on either leg
@@ -213,12 +215,13 @@ void physics_grid_multipoles_3pcf(
 
 // A query owns interpolation geometry for one fixed caller ell array.
 // It borrows neither the source grid nor its physical multipoles, so the
-// caller may destroy the source grid after construction. Matching
-// compares the complete physical and chart axes, their sizes, L cutoff
-// and chart choice. A changed cosmology or source triplet can reuse this
-// geometry when those keys agree exactly; evaluation always reads fresh
-// b_L values from the grid the caller passes. Changing the caller's ell
-// values requires a new query even at the same size.
+// caller may destroy the source grid after construction.
+//
+// Matching compares the complete physical and chart axes, their sizes,
+// L cutoff and chart choice. A changed cosmology or source triplet can
+// reuse this geometry when those keys agree exactly; evaluation always
+// reads fresh b_L values from the grid the caller passes. Changing the
+// caller's ell values requires a new query even at the same size.
 physics_grid_query_3pcf* physics_grid_query_create_3pcf(
   const physics_grid_3pcf* grid, // prepared b_L grid defining interpolation
   int nell, // number of requested Fourier values on each ordered leg
@@ -242,7 +245,7 @@ void physics_grid_query_evaluate_3pcf(
   const physics_grid_query_3pcf* query, // immutable charts, cells and weights
   const physics_grid_3pcf* grid, // matching geometry, current physical values
   int component, // total=0, NLA baseline=1, residual IA=2
-  double* out // [lmax+1,nell,nell], must not alias grid or query storage
+  double* out // [lmax+1,nell,nell], must not overlap grid or query storage
 );
 
 void physics_grid_query_destroy_3pcf(
@@ -250,7 +253,12 @@ void physics_grid_query_destroy_3pcf(
 );
 
 // Expose the actual interpolation coordinates for diagnostics and records.
-// axis: 0=log_r,1=log_u,2=v,3=log_p,4=pu,5=log_ELL,6=log_small_PSI,7=mu.
+// axis selects one coordinate:
+//
+//   0 = log_r          4 = pu
+//   1 = log_u          5 = log_ELL
+//   2 = v              6 = log_small_PSI
+//   3 = log_p          7 = mu
 void physics_grid_axis_3pcf(
   const physics_grid_3pcf* grid, // prepared grid
   int axis, // 0..7, in the order listed above

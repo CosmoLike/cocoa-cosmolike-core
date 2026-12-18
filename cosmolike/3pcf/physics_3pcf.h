@@ -9,8 +9,11 @@ extern "C" {
 // dark-matter-only (DMO) simulation. A paired response describes that
 // change for two statistics independently: the power spectrum ratio
 // R_P = P_hydro/P_DMO and the bispectrum ratio R_B = B_hydro/B_DMO. A
-// single amplitude A scales both as R_X(A) = exp(A ln R_X), so A = 0
-// is the DMO limit and A = 1 reproduces the loaded pair.
+// single amplitude A scales both,
+//
+//   R_X(A) = exp(A ln R_X),   X = P or B,
+//
+// so A = 0 is the DMO limit and A = 1 reproduces the loaded pair.
 //
 // The same z and log(k) axes serve the power spectrum and the middle
 // bispectrum triangle side. With the triangle sides sorted
@@ -39,19 +42,25 @@ typedef struct {
 } feedback_input_3pcf;
 
 // A supplied matter bispectrum B. The caller tabulates ln B, where B is
-// the positive numerical value in (Mpc/h)^6, and the table must describe
+// the positive numerical value in (Mpc/h)^6. The table must describe
 // the same matter definition and cosmology as the power and background
-// tables of the physical model. This is an absolute baseline rather than
-// a feedback ratio: it stores B itself, not B relative to another model.
-// The coordinates follow the sorted-triangle convention: with the sides
-// sorted as a <= b <= c, the table is indexed by k = b, u = a/b and
-// v = (c - b)/a. Every axis is uniform and carries at least four nodes.
-// Preparation copies all arrays, upsamples them once with natural cubics
-// and afterwards reads them by linear arithmetic-index lookups, so every
-// query returns interpolated input and nothing else: no fitting formula
-// enters the table, and the code infers neither a background nor an
-// extrapolation from it. The one explicit boundary choice is clamp = 1,
-// which holds each boundary value constant outside the declared domain.
+// tables of the physical model. It is an absolute baseline: it stores B
+// itself, not B relative to another model as the feedback ratio does.
+//
+// The coordinates follow the sorted-triangle convention above: with the
+// sides sorted as a <= b <= c, the table is indexed by k = b, u = a/b
+// and v = (c - b)/a. Every axis is uniform and carries at least four
+// nodes.
+//
+// Preparation copies all arrays and upsamples them once with natural
+// cubic splines. Later queries interpolate linearly, and they find the
+// cell from the uniform spacing, with no search.
+//
+// A query therefore returns interpolated input and nothing else: no
+// fitting formula enters the table, and the code infers neither a
+// background nor an extrapolation from it. The one boundary option is
+// clamp = 1, which holds each boundary value constant outside the
+// declared domain.
 typedef struct {
   int nz; // redshift count
   int nk; // log(k/[h/Mpc]) count
@@ -70,20 +79,27 @@ typedef struct {
 // and intrinsic alignment (IA) bispectra and their flat-sky Limber
 // projection along the line of sight (LOS).
 //
-// Units and grids. Tables use the wave number k in h/Mpc, the
-// comoving distance chi in Mpc/h and the power spectrum P in
-// (Mpc/h)^3. The background redshift grid includes zero, where the
-// growth factor equals one. k is uniform in ln k; z and source_z are
-// piecewise uniform - a short run of abutting uniform segments, each
+// Units of the tables:
+//
+//   k   = wave number, h/Mpc
+//   chi = comoving distance, Mpc/h
+//   P   = power spectrum, (Mpc/h)^3
+//
+// Grids. The background redshift grid includes zero, where the growth
+// factor equals one. k is uniform in ln k. z and source_z are
+// piecewise uniform: a short run of abutting uniform segments, each
 // with its own spacing, at most MAX_GRID_SEGMENTS = 10 of them. The
-// producer generates each segment with the np.linspace convention,
-// and the shared grid detector accepts a relative spacing tolerance
-// of 1e-9. Production preparation fits natural cubic splines (zero
-// second derivative at the segment ends) within each segment;
-// source_readers = 1 keeps the original source interpolation for
-// comparisons. The model copies every buffer during creation and owns
-// its interpolation data afterwards, so the caller may free the
-// inputs once physics_create_3pcf returns.
+// producer builds each segment with the np.linspace convention, and the
+// shared grid detector accepts a relative spacing tolerance of 1e-9.
+//
+// Preparation fits natural cubic splines (zero second derivative at
+// the segment ends) within each segment; source_readers = 1 instead
+// keeps the cubic interpolation of fastnc, the Python three-point code
+// this model ports, for comparisons.
+//
+// The model copies every buffer during creation and owns its
+// interpolation data, so the caller may free the inputs once
+// physics_create_3pcf returns.
 //
 // The provider supplies Omega_m(z) for the halo collapse correction.
 // Pressureless matter permits Omega_m0*(1+z)^3/[H(z)/H0]^2 in the
@@ -108,9 +124,15 @@ typedef struct {
 // last background redshift z[nz-1]. The model places its nodes with a
 // fixed Gauss-Legendre rule in the scale factor a = 1/(1 + z), as the
 // Limber integrals of cosmo2D.c do, so nlos is the order of that rule.
+//
 // The input requires 0 < los_zmin < z[nz-1] and nlos >= 2. kernel_nz,
 // the resolution of the internal lensing-kernel grid, must be at least
 // four.
+//
+// Compatibility fields. omega_de, w0, wa, ns, sigma8 and variance keep
+// the layout that callers fill; this model never reads them. The
+// supplied flat background owns the expansion history, and supplied
+// power is never rescaled.
 typedef struct {
   int nk;        // wave-number nodes
   int nz;        // background redshift nodes
@@ -127,11 +149,11 @@ typedef struct {
   const double* sources; // densities per unit redshift [nbin,nsource]
   double los_zmin;       // lower redshift end of the line of sight
   double omega_m;  // matter density fraction today
-  double omega_de; // dark-energy density fraction today
-  double w0;       // dark-energy equation of state today
-  double wa;       // its evolution, w(a) = w0 + wa (1 - a)
-  double ns;       // primordial spectral index
-  double sigma8;   // compatibility scalar; never rescales supplied power
+  double omega_de; // dark-energy density fraction today; unread
+  double w0;       // dark-energy equation of state today; unread
+  double wa;       // its evolution, w(a) = w0 + wa (1 - a); unread
+  double ns;       // primordial spectral index; unread
+  double sigma8;   // compatibility field (unread)
   int source_readers; // 1 keeps cubic source reads for comparisons
   int table_boost; // dense-grid refinement factor; zero means eight
   // Optional independent source coordinates. A NULL source_z with
@@ -146,15 +168,13 @@ typedef struct {
   // Required theory-supplied matter B. The provider owns BiHalofit
   // (the fitted halo-model formula for the nonlinear matter bispectrum
   // of Takahashi et al., arXiv:1911.07886) or any replacement
-  // prescription. omega_de/w0/wa/ns are compatibility fields this
-  // model never reads; the supplied flat background owns the
-  // expansion history.
+  // prescription.
   const baseline_input_3pcf* baseline; // copied absolute matter B table
   const double* omega_m_z; // required exact matter fraction for halo covariance
   int nomega; // zero reuses nz; otherwise independent matter-fraction nodes
   const double* omega_m_redshift; // optional piecewise-uniform axis [nomega]
-  // Compatibility field; smoothing quantities belong to the theory producer.
-  const physics_variance_input_3pcf* variance; // unused by this model
+  // Smoothing quantities belong to the theory producer.
+  const physics_variance_input_3pcf* variance; // compatibility field (unread)
 } physics_input_3pcf;
 
 // TATT (tidal alignment and tidal torquing) parameters in the
@@ -175,12 +195,17 @@ typedef struct {
   int power_mode; // 0: linear D^2; 1: nonlinear(z=0) D^2; 2: nonlinear(z)
   int ct_mode; // 0: physical Ct=C1*ct (fastnc); 1: physical Ct=ct
   int suppress_only; // cap the baryon transfer at one before scaling fb
-  // Diagnostics select one physical operator before projection. Zero
-  // keeps the complete prediction; 1 = NLA (nonlinear alignment, the
-  // linear C_1 part alone), 2 = density weighting, 3 = tidal torque,
-  // 4 = velocity shear. NLA includes the matter term with three
-  // lensing legs (GGG; intrinsic_legs below defines the letters)
-  // until intrinsic_legs selects a single placement.
+  // Diagnostic selector of one physical operator before projection:
+  //
+  //   0 = complete prediction
+  //   1 = NLA (nonlinear alignment): the linear C_1 part alone
+  //   2 = density weighting
+  //   3 = tidal torque
+  //   4 = velocity shear
+  //
+  // NLA includes the matter term with three lensing legs (GGG;
+  // intrinsic_legs below defines the letters) until intrinsic_legs
+  // selects a single placement.
   int operator_component;
   // -1 keeps all placements. Bits 0, 1 and 2 put the intrinsic field
   // I on the corresponding ordered leg; an unset bit keeps the
@@ -211,6 +236,9 @@ const double* physics_window_samples_3pcf(
   int* count
 );
 
+// Matter power P(k, z) in (Mpc/h)^3 at k in h/Mpc. mode selects the
+// convention: 0 = linear P(k, 0) D^2(z), 1 = nonlinear P(k, 0) D^2(z),
+// 2 = nonlinear power interpolated in redshift.
 double physics_power_3pcf(
   const physics_model_3pcf* model,
   double k,
@@ -235,13 +263,18 @@ double physics_feedback_bispectrum_3pcf(
   double amplitude
 );
 
-// component: 0 = supplied full matter B, 1 = tree level from P_linear.
-// Components 2 and 3, the one- and three-halo pieces of a local
-// matter fit, are refused: C owns no matter-fit decomposition, and a
-// supplied full B cannot define them, so those requests stop
-// explicitly. The covariance's independent halo integrals never
-// request them. Optional fb still multiplies the selected B; a caller
-// whose table already contains that feedback keeps fb at zero.
+// component selects the matter bispectrum:
+//
+//   0    = supplied full matter B
+//   1    = tree level from P_linear
+//   2, 3 = refused (the one- and three-halo pieces of a matter fit)
+//
+// C owns no matter-fit decomposition and a supplied full B cannot
+// define the halo pieces, so requests for 2 or 3 stop with an error;
+// the covariance's own halo integrals never request them.
+//
+// Optional fb still multiplies the selected B; a caller whose table
+// already contains that feedback keeps fb at zero.
 double physics_matter_3pcf(
   const physics_model_3pcf* model,
   double k1,
@@ -252,14 +285,21 @@ double physics_matter_3pcf(
   double fb
 );
 
-// The 19 entries follow the active fastnc tensor calculation, in
-// order: ddE,dEd,Edd,dEE,EEd,EdE,EEE,ddB,dBd,Bdd,dEB,dBE,EBd,BEd,
-// BdE,EdB,EEB,EBE,BEE. d denotes matter density; E and B are the two
-// intrinsic shape modes. remove_alignment removes C1^p B_tree, with p
-// the number of shape legs, from the seven all-E entries only. A supplied
-// full matter B does not alter these perturbative IA templates. It enters
-// the projected NLA baseline, while the signed quadratic residuals keep
-// their existing power-spectrum prescription.
+// The 19 entries of out follow fastnc's active tensor calculation. Each
+// label names the fields on legs 1, 2 and 3 in order: d is the matter
+// density, E and B are the two intrinsic shape modes.
+//
+//    0 ddE    1 dEd    2 Edd    3 dEE    4 EEd    5 EdE    6 EEE
+//    7 ddB    8 dBd    9 Bdd   10 dEB   11 dBE   12 EBd   13 BEd
+//   14 BdE   15 EdB   16 EEB   17 EBE   18 BEE
+//
+// remove_alignment removes C_1^p B_tree from the seven all-E entries
+// 0..6 only, where B_tree is the tree-level matter bispectrum and p the
+// number of shape legs.
+//
+// A supplied full matter B does not alter these perturbative IA
+// templates. It enters the projected NLA baseline, while the signed
+// quadratic residuals keep their power-spectrum prescription.
 void physics_ia_bispectra_3pcf(
   const physics_model_3pcf* model,
   const physics_ia_3pcf* parameters,
@@ -304,13 +344,16 @@ double physics_projected_3pcf(
   int component // 0=total E, 1=matter with NLA kernels, 2=TATT residual
 );
 
-// Evaluation for corners of fastnc's rectangular PUV interpolation
-// grid: the triangle-coordinate table over the perimeter
+// Evaluation at corners of fastnc's rectangular PUV interpolation grid.
+// That grid is the triangle-coordinate table over the perimeter
 // p = ell1 + ell2 + ell3 and the side fractions u = ell1/p and
-// v = ell2/p, whose rectangular corners include side combinations
-// that close no triangle. Off-triangle corners follow the active IA
-// vector clipping, and the zero closing-side corner returns zero.
-// Physical direct queries keep the strict triangle guard above.
+// v = ell2/p; its rectangular corners include side combinations that
+// close no triangle.
+//
+// Off-triangle corners follow fastnc's continuation: the IA vertex
+// cosines are clipped to [-1, 1], and the corner with a zero closing
+// side returns zero. Physical direct queries keep the strict triangle
+// guard of physics_projected_3pcf.
 double physics_projected_puv_extension_3pcf(
   const physics_projection_3pcf* projection,
   double ell1,
@@ -336,10 +379,12 @@ void physics_projected_batch_3pcf(
 // Prepare one immutable batch before launching triangle workers. The
 // batch owns packed radial weights [node, 8 terms, triplet] and
 // borrows the first projector and its model, so destroy the batch
-// before either borrowed owner. Every projector must use that same
-// model and exactly equal IA settings; the ordered source bins may
-// differ. During evaluation only the output buffers are mutable, and
-// they must not overlap the packed weights or any physical input.
+// before either borrowed owner.
+//
+// Every projector must use that same model and exactly equal IA
+// settings; the ordered source bins may differ. During evaluation only
+// the output buffers are mutable, and they must not overlap the packed
+// weights or any physical input.
 physics_projection_batch_3pcf* physics_projection_batch_create_3pcf(
   int nprojection, // number of ordered source triplets
   physics_projection_3pcf* const* projections // consumed during construction
