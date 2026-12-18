@@ -4,6 +4,7 @@
 #include "nonlimber_cluster_cov.h"
 #include "nonlimber_cov.h"
 #include "cosmolike/basics.h"
+#include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo_cluster.h"
 #include "cosmolike/radial_weights.h"
@@ -153,6 +154,19 @@ void cluster_nonlimber_cov(
               "with cluster magnification 0");
     exit(1);
   }
+  // the covariance's RSD fields carry no redshift-space counterterm
+  if (include_rsd) {
+    for (int i=0; i<redshift.clustering_nbin; i++) {
+      if (0.0 != galpha2(i)) {
+        log_fatal("cluster_nonlimber_cov: alpha_2 = %g in lens bin %d, but "
+                  "the covariance omits the alpha_2 counterterm: set "
+                  "alpha_2 = 0 or turn RSD off for the covariance",
+                  galpha2(i), i);
+        exit(1);
+      }
+    }
+  }
+
   for (int source=0; source<radial->nsource; source++) {
     for (int node=0; node<radial->nnode; node++) {
       if (radial->window[2][radial->nlens+source][node] != 0.0) {
