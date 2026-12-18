@@ -3463,7 +3463,7 @@ def score_broad_baseline(
     recorded = accuracy.computation_identity(selected["provenance"])
     current = accuracy.computation_identity(source)
     if recorded != current:
-        raise ValueError("The scored model or candidate settings changed")
+        raise ValueError("Source files, physics or numerical settings changed since scoring")
     # the determinism record of the probe, as the scoring run (--run) checks it
     problem = accuracy.receipt_problem(
         folder / "preflight" / "runtime_preflight.json", source, ladder, finer)
@@ -3897,7 +3897,7 @@ def score(
     results = json.loads(results_path.read_text())
     if (accuracy.computation_identity(results["provenance"])
             != accuracy.computation_identity(source)):
-        raise ValueError(f"{results_path} used another w0wa ladder. Run fresh --preflight, "
+        raise ValueError(f"{results_path} has different inputs. Repeat --preflight, "
                          "--retime and --run before scoring Table 1.")
     accuracy.validate_production(probe, info, like, results)
     baseline = dict(ladder)["base"]

@@ -46,6 +46,7 @@ class W0waAccuracyCore:
     """
 
     PRE_CAMB_KMAX = None
+    CLUSTER_FREE_BUILD = False  # count every native dependency unless declared otherwise
 
     def __init__(self):
         """Track whether this process has reported its OpenMP placement."""
@@ -722,6 +723,13 @@ class W0waAccuracyCore:
           ValueError when a source folder is missing or holds no files.
         """
         from mcmc_w0wa_fisher import mcmc_support_hash
+        if self.CLUSTER_FREE_BUILD:
+            makefile = self.PROJECT / 'interface/MakefileCosmolike'
+            if '_cluster.' in makefile.read_text():
+                raise ValueError(
+                    f'{makefile} lists cluster code. Remove CLUSTER_FREE_BUILD '
+                    'from the w0wa driver and repeat preflight.'
+                )
         paths = [self.SCRIPT, self.TESTS / 'cocoa_test_utils.py',
                  self.TESTS / 'mcmc_w0wa_fisher.py']
         for root in [self.PROJECT / 'likelihood', self.PROJECT / 'interface', self.PROJECT / 'mcmc',
@@ -779,12 +787,20 @@ class W0waAccuracyCore:
           and the recorded times are checked against this part only (a record
           keeps its thread counts; timing_problem compares the timing count).
         """
+        native = Path('external_modules/code/cosmolike_core/cosmolike')
+        cluster = ('_cluster.c', '_cluster.h', '_cluster.cpp', '_cluster.hpp')
         files = {}
         for path in sorted(record['files']):
-            # the three-point (3PCF) module computes no two-point data vector,
-            # so its sources are left out (as in common.computation_sources_digest)
-            if path.startswith(self.COMPUTATION_ROOTS) and not path.startswith(self.THREE_POINT_ROOT):
-                files[path] = record['files'][path]
+            if not path.startswith(self.COMPUTATION_ROOTS) or path.startswith(
+                self.THREE_POINT_ROOT
+            ):
+                continue
+            # Keep the full record. Only the comparison omits the separate
+            # cluster kernels when the project's interface does not use them.
+            if (self.CLUSTER_FREE_BUILD and path.endswith(cluster)
+                    and Path(path).parent == native):
+                continue
+            files[path] = record['files'][path]
         return {'files': files,
                 'prior_physics_sha256': record['prior_physics_sha256'],
                 'candidates': record['candidates'],

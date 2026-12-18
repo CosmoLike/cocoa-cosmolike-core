@@ -1482,6 +1482,37 @@ def test_reuse_rows_of_replaced_sample(tmp_path):
     assert sorted(checked["rows"]) == [0, 2]
 
 
+def test_w0wa_cluster_sources_are_build_specific():
+    """A cluster edit invalidates only builds that can use those kernels."""
+    core = "external_modules/code/cosmolike_core/cosmolike/"
+
+    class Survey(W0waAccuracyCore):
+        COMPUTATION_ROOTS = ("projects/survey/", "external_modules/code/")
+        THREE_POINT_ROOT = core + "3pcf/"
+
+    class Optical(Survey):
+        CLUSTER_FREE_BUILD = True
+
+    saved = {"prior_physics_sha256": "model", "candidates": "base", "finer": "fine"}
+    saved["files"] = {}
+    for name in ("cosmo2D_cluster.c", "generic_interface_cluster.cpp",
+                 "generic_interface_cluster.hpp", "structs_cluster.h"):
+        saved["files"][core + name] = "old"
+    current = dict(saved, files=dict.fromkeys(saved["files"], "new"))
+    assert Survey().computation_identity(saved) != Survey().computation_identity(current)
+
+    identity = Optical().computation_identity
+    assert identity(saved) == identity(current)
+    assert "old" == saved["files"][core + "structs_cluster.h"]
+    for path in (core + "cosmo2D.c", core + "structs.h",
+                 core + "covariances/halo_cluster_cov.c",
+                 "projects/survey/interface/MakefileCosmolike",
+                 "projects/survey/likelihood/source_cluster.cpp"):
+        changed = dict(current, files=dict(current["files"]))
+        changed["files"][path] = "new"
+        assert identity(saved) != identity(changed), path
+
+
 def test_w0wa_reuse_all_rows(tmp_path):
     """A new ordering of the same cosmologies must reuse the correct rows.
 
