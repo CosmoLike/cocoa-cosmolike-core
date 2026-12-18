@@ -357,7 +357,7 @@ def main():
     specification.loader.exec_module(analytic)
     analytic_source = (
         "Exact Cartesian Gaussian moments for B=(ell1 ell2 ell3)^2 "
-        "exp[-a sum ell_i^2]; a=0.5 or0.7 arcmin^2; no DES model or C calls."
+        "exp[-a sum ell_i^2]; a=0.5 or 0.7 arcmin^2; no DES model or C calls."
     )
     theta = np.geomspace(
         0.3,

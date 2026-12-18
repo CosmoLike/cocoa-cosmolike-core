@@ -465,3 +465,105 @@ def test_label_check_sees_error_bars_and_filled_patches():
         with pytest.raises(ValueError, match=kind):
             plots.check_figure_labels(figure=figure)
         plt.close(figure)
+
+
+def test_requested_bin_label_position_is_preserved():
+    """A clear user position stays where the caller placed the panel name."""
+    coordinate = np.array([1.0, 2.0, 4.0])
+    figure, axes = plots.plot_Map3(
+        map3=[(coordinate, np.array([[1.0, 1.0, 1.0]]))],
+        triplets=np.array([[0, 0, 0]]),
+        bintextpos=(0.45, 0.45),
+        show=None,
+    )
+    assert (0.45, 0.45) == axes[0, 0].texts[0].get_position()
+    plt.close(figure)
+
+
+def test_derivative_template_legend_distinguishes_four_quantities():
+    """Templates and fitted residuals need four independently encoded entries."""
+    module = importlib.import_module("cosmolike_notebook_utils.3pcf.derivative_templates")
+    covariance = np.eye(4)
+    comparison = module.compare_templates(
+        target=np.array([1.0, 2.0, 0.5, 1.0]),
+        mimic=np.array([1.0, 1.0, 1.0, 0.5]),
+        covariance=covariance,
+        two_point=np.array([True, True, False, False]),
+    )
+    np.testing.assert_allclose(comparison["templates"][0], [1.0, 2.0, 0.5, 1.0])
+    panel = {
+        "coordinate": np.array([7.0, 14.0, 25.0]),
+        "templates": np.array([[1.0, 2.0, 3.0], [0.5, 1.0, 1.5]]),
+        "residuals": np.array([[0.2, 0.1, 0.3], [0.1, 0.2, 0.1]]),
+        "title": "Map3",
+        "coordinate_label": "radius [arcmin]",
+    }
+    figure, axes = module.plot_derivative_templates(
+        panels=[panel],
+        parameter_labels=["target", "mimic"],
+        show=None,
+    )
+    lines = figure.legends[0].get_lines()
+    assert 4 == len(lines)
+    assert 4 == len({(line.get_color(), line.get_marker()) for line in lines})
+    np.testing.assert_allclose(axes[0, 0].lines[0].get_ydata(), panel["templates"][0])
+    plt.close(figure)
+
+
+def test_merged_fisher_accuracy_plot_helpers():
+    """All four saved-array diagnostics retain their interpretation and units."""
+    module = importlib.import_module("cosmolike_notebook_utils.3pcf.derivative_templates")
+    figure, axes = module.plot_noise_contributions(
+        contributions=[3.0, 1.0],
+        names=["a", "b"],
+        selected=np.array([True, False]),
+        show=None,
+    )
+    heights = [patch.get_height() for patch in axes[0].patches]
+    np.testing.assert_allclose(heights, [75.0, 25.0])
+    plt.close(figure)
+    ratios = np.array([[1.0, 1.1], [1.0, 0.9]])
+    for function in (module.plot_accuracy_screen, module.plot_full_checks):
+        figure, axes = function(ratios=ratios, labels=["base", "trial"], show=None)
+        np.testing.assert_allclose(axes[0].lines[0].get_ydata(), [0.0, 10.0])
+        plt.close(figure)
+    figure, axes = module.plot_xi_preflight(
+        distances=[0.0, 1.0],
+        labels=["exact", "trial"],
+        show=None,
+    )
+    np.testing.assert_allclose(axes[0].lines[0].get_ydata(), [1.0])
+    plt.close(figure)
+
+
+def test_label_check_ignores_clipped_collection_and_patch():
+    """Off-axis marks must not collide with text after axis clipping."""
+    for kind in ("error bar", "filled patch"):
+        figure, axis = plt.subplots()
+        axis.set_xlim(0.0, 1.0)
+        axis.set_ylim(0.0, 1.0)
+        if "error bar" == kind:
+            axis.errorbar([0.5], [1.5], yerr=[0.1], fmt="none")
+        else:
+            axis.axhspan(1.4, 1.6)
+        axis.text(0.5, 1.5, "outside")
+        plots.check_figure_labels(figure=figure)
+        plt.close(figure)
+
+
+def test_bin_label_clears_alpha_annotation():
+    """An explicit low corner does not let the bin name cover the scale factor."""
+    coordinate = np.array([1.0, 2.0, 4.0])
+    figure, axes = plots.plot_Map3(
+        map3=[(coordinate, np.array([[1.e-9, 2.e-9, 3.e-9]]))],
+        triplets=np.array([[0, 0, 0]]),
+        bintextpos=(0.06, 0.06),
+        rescale=1,
+        show=None,
+    )
+    axis = axes[0, 0]
+    scale = [text for text in axis.texts if "alpha" in text.get_text()]
+    assert 1 == len(scale)
+    label = [text for text in axis.texts if "(1,1,1)" == text.get_text()]
+    assert not label or (0.06, 0.06) != label[0].get_position()
+    plt.close(figure)

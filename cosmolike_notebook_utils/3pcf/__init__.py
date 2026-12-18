@@ -11,6 +11,8 @@ from .plots import (
     plot_Gamma,
     plot_natural_components,
     plot_ia_components,
+    plot_ia_operator_placement,
+    check_figure_labels,
     plot_code_comparison,
     plot_parameter_errors,
 )
@@ -19,8 +21,6 @@ from ..plot_covariances import (
     plot_covariance_components,
     plot_covariance_diagonal,
 )
-from .ia_components import plot_ia_operator_placement
-from .figure_checks import check_figure_labels
 
 __all__ = [
     "plot_Map3",
