@@ -2329,32 +2329,32 @@ static inline double covariance_profile_response_3pcf(
     // lists the high lane first: lane 1 receives values[m1] (sample
     // a + 1) and lane 0 receives values[m0] (sample a), matching the
     // lane order of the contiguous loadu reads below.
-    const v2d ml = simde_mm_set_pd(plan->values[m1], plan->values[m0]);
+    const v2d minus_low = simde_mm_set_pd(plan->values[m1], plan->values[m0]);
     // Gather the shear at the upper edge of each minus cell, in the
     // same set_pd lane order: lane 1 from m1 + 1, lane 0 from m0 + 1.
-    const v2d mh = simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
+    const v2d minus_high = simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
     // Load the two prepared fractional positions inside those cells.
-    const v2d mf = simde_mm_loadu_pd(plan->minus_fraction + p);
+    const v2d minus_fraction = simde_mm_loadu_pd(plan->minus_fraction + p);
     // Subtract the cell edges to form each lane's interpolation slope.
-    const v2d md = simde_mm_sub_pd(mh, ml);
+    const v2d minus_delta = simde_mm_sub_pd(minus_high, minus_low);
     // Multiply each slope by its endpoint's fractional position.
-    const v2d ms = simde_mm_mul_pd(mf, md);
+    const v2d minus_step_pair = simde_mm_mul_pd(minus_fraction, minus_delta);
     // Add the lower edge back: the two minus-endpoint shear values.
-    const v2d minus = simde_mm_add_pd(ml, ms);
+    const v2d minus = simde_mm_add_pd(minus_low, minus_step_pair);
     // Gather the lower edge of each plus cell; set_pd lane order as
     // above, lane 1 from p1 and lane 0 from p0.
-    const v2d pl = simde_mm_set_pd(plan->values[p1], plan->values[p0]);
+    const v2d plus_low = simde_mm_set_pd(plan->values[p1], plan->values[p0]);
     // Gather the upper edge of each plus cell: lane 1 from p1 + 1,
     // lane 0 from p0 + 1.
-    const v2d ph = simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
+    const v2d plus_high = simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
     // Load the prepared plus-endpoint fractional positions.
-    const v2d pf = simde_mm_loadu_pd(plan->plus_fraction + p);
+    const v2d plus_fraction = simde_mm_loadu_pd(plan->plus_fraction + p);
     // Form the two plus-cell interpolation slopes.
-    const v2d pd = simde_mm_sub_pd(ph, pl);
+    const v2d plus_delta = simde_mm_sub_pd(plus_high, plus_low);
     // Scale the slopes by the fractional positions.
-    const v2d ps = simde_mm_mul_pd(pf, pd);
+    const v2d plus_step_pair = simde_mm_mul_pd(plus_fraction, plus_delta);
     // Add the lower edge back: the two plus-endpoint shear values.
-    const v2d plus = simde_mm_add_pd(pl, ps);
+    const v2d plus = simde_mm_add_pd(plus_low, plus_step_pair);
     // Multiply the shears at the two physical endpoints, one
     // orientation sample per lane.
     const v2d pair = simde_mm_mul_pd(minus, plus);

@@ -440,12 +440,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
 
     // unpack: C row-major [point,19] back into the Armadillo matrix
     for (arma::uword point=0; point<sides.n_rows; point++) {
-      // Warning: this loop index reuses the name component and hides
-      // the function parameter component inside the loop body. The
-      // parameter plays no role in operation 3, so the physics is
-      // unchanged; keep the shadowing in mind when editing.
-      for (int component=0; 19 > component; component++) {
-        result(point, component) = values[point*19 + component];
+      for (int term=0; term<19; term++) {
+        result(point, term) = values[point*19 + term];
       }
     }
 
