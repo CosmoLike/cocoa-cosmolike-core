@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_COVARIANCE_WRAPPER_3PCF_HPP
 #define COSMOLIKE_COVARIANCE_WRAPPER_3PCF_HPP
 
+#include <carma.h>
 #include <armadillo>
 #include "threepcf_wrapper.hpp"
 #include <map>

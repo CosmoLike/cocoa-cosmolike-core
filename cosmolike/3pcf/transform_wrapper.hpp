@@ -1,5 +1,6 @@
 #ifndef COSMOLIKE_TRANSFORM_WRAPPER_HPP
 #define COSMOLIKE_TRANSFORM_WRAPPER_HPP
+#include <carma.h>
 #include <armadillo>
 #include "transform_3pcf.h"
 #include "fftlog_3pcf.h"

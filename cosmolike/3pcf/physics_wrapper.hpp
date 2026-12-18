@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_PHYSICS_WRAPPER_HPP
 #define COSMOLIKE_PHYSICS_WRAPPER_HPP
 
+#include <carma.h>
 #include <armadillo>
 #include <memory>
 #include <vector>

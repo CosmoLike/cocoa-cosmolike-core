@@ -15,7 +15,6 @@
 #include <vector>
 #include <pybind11/numpy.h>
 #include <spdlog/spdlog.h>
-#include "cosmolike/cosmo2D_wrapper.hpp"
 #include "physics_interface.hpp"
 #include "covariance_wrapper.hpp"
 
@@ -40,8 +39,8 @@ namespace cosmolike_interface {
 // a Python reference that keeps each buffer alive for the length of
 // the call. The notebook submodule copies: it accepts sliced or
 // strided arrays and writes each one into a private buffer the adapter
-// owns, and the copies then travel through the Armadillo wrapper
-// (covariance_wrapper.cpp). The two input builders, shape_noise and
+// owns. The notebook request keeps owned Armadillo input copies while
+// the C kernels run. The two input builders, shape_noise and
 // covariance_inputs, register once on the parent module and always
 // copy: they assemble the dictionary the compute bindings consume.
 // Neither adapter changes a physical equation, adds a halo term, or
@@ -782,16 +781,8 @@ static py::tuple physical_covariance_binding(
       arguments.nsource);
     std::pair<arma::Col<double>, arma::Cube<double>> result;
 
-    // Python's global interpreter lock (the GIL) lets only one thread
-    // run Python code at a time. Releasing it here lets other Python
-    // threads run during the long C calculation. The price is a hard
-    // rule: while the lock is released, this code must not touch any
-    // Python object. The braces keep only pure C++ inside, and the
-    // lock returns before the loop below fills the NumPy outputs.
-    {
-      py::gil_scoped_release release;
-      result = covariance_physical_cpp_3pcf(model, request);
-    }
+    // The wrapper allocates under the GIL, then releases it only for C.
+    result = covariance_physical_cpp_3pcf(model, request);
 
     // Repack the Armadillo cube, indexed (row, column, term), into the
     // C layout [term,row,column] of the NumPy output, mirroring the
@@ -807,11 +798,12 @@ static py::tuple physical_covariance_binding(
       }
     }
   } else {
-    // Release the GIL while the C kernel runs (the note above states
-    // the rule this scope obeys).
-    py::gil_scoped_release release;
-    covariance_physical_3pcf(model, &arguments.input, mean.mutable_data(),
-      terms.mutable_data());
+    double* mean_data = mean.mutable_data();
+    double* terms_data = terms.mutable_data();
+    {
+      py::gil_scoped_release release;
+      covariance_physical_3pcf(model, &arguments.input, mean_data, terms_data);
+    }
   }
 
   covariance_finite(mean);
@@ -900,12 +892,8 @@ static py::tuple halos_binding(
     const arma::Col<double> wave(k.data(), k.size());
     std::vector<arma::Col<double>> computed;
 
-    // Release the GIL while the C engine runs; the paragraph in
-    // physical_covariance_binding states the rule this scope obeys.
-    {
-      py::gil_scoped_release release;
-      computed = covariance_halos_cpp_3pcf(model, request, redshift, wave);
-    }
+    // The wrapper allocates under the GIL, then releases it only for C.
+    computed = covariance_halos_cpp_3pcf(model, request, redshift, wave);
 
     // The wrapper returns each table as one flat Armadillo column
     // already in C row-major order (covariance_wrapper.hpp), so a
@@ -917,14 +905,20 @@ static py::tuple halos_binding(
         static_cast<size_t>(result[index].size())*sizeof(double));
     }
   } else {
-    // Release the GIL while the C engine runs (rule stated in
-    // physical_covariance_binding).
-    py::gil_scoped_release release;
-    covariance_halos_3pcf(model, &arguments.input, static_cast<int>(z.size()),
-      z.data(), static_cast<int>(k.size()), k.data(), result[0].mutable_data(),
-      result[1].mutable_data(), result[2].mutable_data(),
-      result[3].mutable_data(),
-      result[4].mutable_data());
+    const int nz = static_cast<int>(z.size());
+    const int nk = static_cast<int>(k.size());
+    const double* z_data = z.data();
+    const double* k_data = k.data();
+    double* sigma2_data = result[0].mutable_data();
+    double* dndm_data = result[1].mutable_data();
+    double* bias_data = result[2].mutable_data();
+    double* concentration_data = result[3].mutable_data();
+    double* profile_data = result[4].mutable_data();
+    {
+      py::gil_scoped_release release;
+      covariance_halos_3pcf(model, &arguments.input, nz, z_data, nk, k_data,
+        sigma2_data, dndm_data, bias_data, concentration_data, profile_data);
+    }
   }
 
   for (const auto& array : result) {

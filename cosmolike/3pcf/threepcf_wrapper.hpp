@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_THREEPCF_WRAPPER_HPP
 #define COSMOLIKE_THREEPCF_WRAPPER_HPP
 
+#include <carma.h>
 #include <armadillo>
 
 namespace cosmolike_interface {

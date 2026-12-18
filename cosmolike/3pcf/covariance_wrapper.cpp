@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <pybind11/pybind11.h>
 #include "covariance_wrapper.hpp"
 
 namespace cosmolike_interface {
@@ -150,7 +151,12 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   arma::Col<double> mean(n);
   arma::Col<double> packed(6*n*n);
 
-  covariance_physical_3pcf(model, &request, mean.memptr(), packed.memptr());
+  double* mean_data = mean.memptr();
+  double* packed_data = packed.memptr();
+  {
+    pybind11::gil_scoped_release release;
+    covariance_physical_3pcf(model, &request, mean_data, packed_data);
+  }
 
   arma::Cube<double> terms(n, n, 6);
   // The C output is [term,row,column], with columns contiguous. An
@@ -198,10 +204,20 @@ std::vector<arma::Col<double>> covariance_halos_cpp_3pcf(
   }
   result.emplace_back(count*k_profile.n_elem);
 
-  covariance_halos_3pcf(model, &request, (int)z.n_elem, z.memptr(),
-      (int)k_profile.n_elem, k_profile.memptr(), result[0].memptr(),
-      result[1].memptr(), result[2].memptr(), result[3].memptr(),
-      result[4].memptr());
+  const int nz = (int)z.n_elem;
+  const int nk = (int)k_profile.n_elem;
+  const double* z_data = z.memptr();
+  const double* k_data = k_profile.memptr();
+  double* sigma2_data = result[0].memptr();
+  double* dndm_data = result[1].memptr();
+  double* bias_data = result[2].memptr();
+  double* concentration_data = result[3].memptr();
+  double* profile_data = result[4].memptr();
+  {
+    pybind11::gil_scoped_release release;
+    covariance_halos_3pcf(model, &request, nz, z_data, nk, k_data,
+      sigma2_data, dndm_data, bias_data, concentration_data, profile_data);
+  }
 
   return result;
 }
