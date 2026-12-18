@@ -240,6 +240,7 @@ void reset_cluster()
   cluster_adopt_limber_cc = 1;
   cluster_adopt_limber_cg = 1;
 
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
 }
 

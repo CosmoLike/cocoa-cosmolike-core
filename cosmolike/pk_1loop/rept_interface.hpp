@@ -8,6 +8,8 @@
 #include <armadillo>
 #include <tuple>
 
+extern "C" void reset_pk_1loop(void);
+
 namespace cosmolike_interface {
 
 // Local sampling factors multiply the existing global accuracy boost.

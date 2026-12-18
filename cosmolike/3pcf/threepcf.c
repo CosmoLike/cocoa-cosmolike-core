@@ -2104,7 +2104,6 @@ void threepcf_core_initial_setup(void)
   reset_bary_struct();
   reset_pdelta_dispatch();
   reset_like_struct();
-  reset_cmb_struct();
   reset_threepcf_core_bridge();
 }
 

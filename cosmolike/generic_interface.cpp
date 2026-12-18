@@ -433,27 +433,6 @@ std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
 // declared here because initial_setup calls it before they appear.
 static void reset_boost_baselines(void);
 
-// Reset hook of the three-point core bridge
-// (cosmolike/3pcf/threepcf.c): it frees the bridge's
-// cached-model state and supplied copies, which live outside the
-// structs exactly like the gg cross-pair list cleared below. The
-// reference is weak because only builds that compile the 3PCF module
-// carry the bridge; in every other build the symbol stays unresolved,
-// the pointer compares equal to NULL and initial_setup skips the
-// call, leaving those builds bitwise unchanged.
-// Only DESI links the one-loop module. The cluster reset is a C++
-// function in this namespace, linked by the two cluster projects.
-#if defined(__APPLE__)
-extern "C" void reset_pk_1loop(void) __attribute__((weak_import));
-void reset_cluster() __attribute__((weak_import));
-extern "C" void reset_threepcf_core_bridge(void)
-    __attribute__((weak_import));
-#else
-extern "C" void reset_pk_1loop(void) __attribute__((weak));
-void reset_cluster() __attribute__((weak));
-extern "C" void reset_threepcf_core_bridge(void) __attribute__((weak));
-#endif
-
 // ---------------------------------------------------------------------------
 // Reset every Cosmolike global struct to a defined startup state.
 //
@@ -472,7 +451,6 @@ extern "C" void reset_threepcf_core_bridge(void) __attribute__((weak));
 // loaded measurement (IP::reset: mask, data vector, covariance and the
 // binning they were loaded with), the baryon principal components
 // (BaryonScenario::reset) and the CMB-lensing options (IPCMB::reset).
-// When linked, reset_cluster clears the cluster probes and measurement.
 //
 // Runs once, before any other init_/set_ call, so later writes land on a
 // defined state.
@@ -490,7 +468,7 @@ void initial_setup()
   spdlog::cfg::load_env_levels();
   debug("{}: {}", fname, errbegins);
 
-  // every probe off; init_probes and init_probes_cluster turn them on
+  // every probe off; init_probes turns the optical probes on
   for (int i=0; i<NPROBES; i++) {
     like.probe[i] = 0;
   }
@@ -546,18 +524,6 @@ void initial_setup()
   // never called set_IA_PS / set_bias_PS would read the previous
   // model's Python tables as its own
   reset_FPT_from_python();
-  // the three-point core bridge keeps a cached-model snapshot and
-  // supplied copies outside the structs; builds without the 3PCF
-  // module leave this weak reference unresolved (NULL) and skip it
-  if (reset_threepcf_core_bridge != NULL) {
-    reset_threepcf_core_bridge();
-  }
-  if (reset_pk_1loop != NULL) {
-    reset_pk_1loop();
-  }
-  if (reset_cluster != nullptr) {
-    reset_cluster();
-  }
 
   like.adopt_limber[LIMBER_GG] = 0;
   like.adopt_limber[LIMBER_GS] = 1;
