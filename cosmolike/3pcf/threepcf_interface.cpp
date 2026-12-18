@@ -2242,6 +2242,9 @@ py::tuple xi_bin_weights_3pcf(
     if (kind[row] != "xip" && kind[row] != "xim") {
       throw py::value_error("Unknown measurement row kind.");
     }
+    if (!(edges.data()[3*row] > 0.0)) {
+      throw py::value_error("Xi bin lower angle must be positive.");
+    }
     const auto rule = quadrature_3pcf(edges.data()[3*row],
       edges.data()[3*row+1], count, false);
     const auto x = rule[0].cast<py::array_t<double>>();
@@ -2283,12 +2286,18 @@ py::tuple xi_bin_weights_3pcf(
 // ---------------------------------------------------------------------------
 static py::tuple shear_power_rows_3pcf(
   const py::array_t<double>& ell, // angular Fourier multipoles
-  const py::array_t<int, py::array::c_style|py::array::forcecast>& bins
+  const py::array& pairs
 )
 {
   const auto nodes = input_array_3pcf<double>(ell, 1, true);
-  if (bins.ndim() != 2 || bins.shape(1) != 2 || bins.shape(0) == 0) {
+  const auto bins = input_array_3pcf<int>(pairs, 2, true);
+  if (bins.shape(1) != 2) {
     throw py::value_error("Shear pairs require a nonempty [row,2] array.");
+  }
+  for (py::ssize_t index=0; index<nodes.size(); index++) {
+    if (!std::isfinite(nodes.data()[index]) || nodes.data()[index] <= 0.) {
+      throw py::value_error("Shear multipoles must be finite and positive.");
+    }
   }
   const arma::Col<double> copied(nodes.data(), nodes.size());
   const auto cubes = C_ss_tomo_limber_cpp(copied);
@@ -2307,6 +2316,8 @@ static py::tuple shear_power_rows_3pcf(
       b.mutable_data()[row*nell+l] = odd.data()[(l*nbin+first)*nbin+second];
     }
   }
+  finite_3pcf(e, "shear E power");
+  finite_3pcf(b, "shear B power");
   return py::make_tuple(e,b);
 }
 
@@ -2331,7 +2342,7 @@ static py::tuple shear_power_rows_3pcf(
 static py::array_t<double> nla_power_rows_3pcf(
   const py::object& model, // immutable physical input owner
   const py::array_t<double>& ell, // Fourier multipoles
-  const py::array_t<int, py::array::c_style|py::array::forcecast>& bins,
+  const py::array& pairs,
   const py::dict& ia // NLA parameters; nonlinear IA requires CFASTPT
 )
 {
@@ -2341,7 +2352,8 @@ static py::array_t<double> nla_power_rows_3pcf(
     throw py::value_error("Isolated NLA xi cannot include quadratic IA or fb.");
   }
   const auto nodes = input_array_3pcf<double>(ell,1,true);
-  if (bins.ndim() != 2 || bins.shape(1) != 2 || bins.shape(0) == 0) {
+  const auto bins = input_array_3pcf<int>(pairs, 2, true);
+  if (bins.shape(1) != 2) {
     throw py::value_error("NLA source pairs require [row,2].");
   }
   const auto* physical = borrow_physics_model_3pcf(model);
@@ -2362,6 +2374,7 @@ static py::array_t<double> nla_power_rows_3pcf(
         result.mutable_data()+row*nell);
     }
   }
+  finite_3pcf(result, "NLA shear power");
   return result;
 }
 
@@ -2568,8 +2581,12 @@ void bind_threepcf(
         // (1 + m_i)(1 + m_j), with m_i the calibration offset of each
         // of its two source bins.
         if (!calibration.is_none()) {
+          if (bins.is_none()) {
+            throw py::value_error("Xi calibration requires source bins.");
+          }
           const auto sources = input_array_3pcf<int>(bins, 2, true);
           const auto shear = input_array_3pcf<double>(calibration, 1, true);
+          finite_3pcf(shear, "xi calibration");
           if (sources.shape(0) != result.size() || sources.shape(1) != 2) {
             throw py::value_error("Xi calibration needs [row,2] source bins.");
           }
@@ -2578,8 +2595,10 @@ void bind_threepcf(
             if (first < 0 || second < 0 || first >= shear.size() || second >= shear.size()) {
               throw py::value_error("Calibration omits a xi source bin.");
             }
-            result.mutable_data()[row] *= (1.0+shear.data()[first])*(1.0+shear.data()[second]);
+            result.mutable_data()[row] *=
+              (1.0+shear.data()[first])*(1.0+shear.data()[second]);
           }
+          finite_3pcf(result, "calibrated xi");
         }
         return result;
       }, py::arg("ell"), py::arg("dell"), py::arg("theta"),

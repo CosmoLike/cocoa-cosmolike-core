@@ -978,11 +978,16 @@ static py::array_t<double> shape_noise_3pcf(
   // converts n to a per-steradian density inside the division below.
   const double arcmin = M_PI/(180.0*60.0);
   for (int i=0; i<bins; i++) {
-    if (!(n.data()[i] > 0.0) || !(sigma.data()[i] > 0.0)) {
-      throw py::value_error("Density and component dispersion must be positive.");
+    if (!(std::isfinite(n.data()[i]) && n.data()[i] > 0.0
+          && std::isfinite(sigma.data()[i]) && sigma.data()[i] > 0.0)) {
+      throw py::value_error("Density and component dispersion must be finite and positive.");
     }
-    noise.mutable_data()[i*bins+i] =
-      sigma.data()[i]*sigma.data()[i]/(n.data()[i]/(arcmin*arcmin));
+    const double power = sigma.data()[i]*sigma.data()[i]
+      /(n.data()[i]/(arcmin*arcmin));
+    if (!std::isfinite(power)) {
+      throw py::value_error("Shape-noise power must be finite.");
+    }
+    noise.mutable_data()[i*bins+i] = power;
   }
   return noise;
 }
@@ -1031,7 +1036,7 @@ static py::array_t<double> shape_noise_3pcf(
 static py::dict covariance_inputs_3pcf(
   const std::vector<std::string>& kind, // measurement type per row
   // source-bin index of each leg, [nrow,3]
-  const py::array_t<int, py::array::c_style|py::array::forcecast>& bins,
+  const py::array& bins,
   const py::array_t<double>& angles, // [row,3], radians
   const py::array_t<double>& noise, // [source,source], angular power
   const py::dict& grids, // baseline quadratures and profile radii
@@ -1045,8 +1050,9 @@ static py::dict covariance_inputs_3pcf(
   // Every row brings three slots for source bins and angles, whatever
   // its observable; xi rows leave the third slot unused.
   const int nrow = kind.size();
+  const auto indices = input_array_3pcf<int>(bins, 2, true);
   const auto radii = input_array_3pcf<double>(angles, 2, true);
-  if (bins.ndim() != 2 || bins.shape(0) != nrow || bins.shape(1) != 3
+  if (indices.shape(0) != nrow || indices.shape(1) != 3
       || radii.shape(0) != nrow || radii.shape(1) != 3 || nrow == 0) {
     throw py::value_error("Covariance rows need [row,3] bins and angles.");
   }
@@ -1086,7 +1092,11 @@ static py::dict covariance_inputs_3pcf(
   // original node a node of the refined grid. The cap of 1024
   // subdivisions per interval stops a runaway boost product before it
   // allocates an enormous grid.
+  if (!grids.contains("profile_radius")) {
+    throw py::value_error("Missing covariance profile_radius grid.");
+  }
   const auto profile = input_array_3pcf<double>(grids["profile_radius"], 1, true);
+  covariance_finite(profile);
   if (profile.size() < 2 || profile.data()[0] != 0.0) {
     throw py::value_error("Profile radius needs increasing nodes from zero.");
   }
@@ -1099,8 +1109,8 @@ static py::dict covariance_inputs_3pcf(
   py::array_t<double> refined((profile.size()-1)*subdivision+1);
   for (int i=0; i<profile.size()-1; i++) {
     const double width = profile.data()[i+1]-profile.data()[i];
-    if (!(width > 0.0)) {
-      throw py::value_error("Profile radius must be increasing.");
+    if (!(std::isfinite(width) && width > 0.0)) {
+      throw py::value_error("Profile radius must be finite and increasing.");
     }
     for (int j=0; j<subdivision; j++) {
       refined.mutable_data()[i*subdivision+j] =
@@ -1111,6 +1121,7 @@ static py::dict covariance_inputs_3pcf(
   // accumulated roundoff shifts the grid's upper end - the coverage
   // check in covariance_arguments compares against it exactly.
   refined.mutable_data()[refined.size()-1] = profile.data()[profile.size()-1];
+  covariance_finite(refined);
   result["profile_radius"] = refined;
   result["profile_upsample"] = accuracy_count_3pcf(controls,
     physical.contains("profile_upsample") ? py::cast<int>(physical["profile_upsample"]) : 8,
@@ -1137,10 +1148,10 @@ static py::dict covariance_inputs_3pcf(
     }
     row_kind.mutable_data()[row] = aperture ? 1 : (kind[row] == "xip" ? 2 : 3);
     for (int leg=0; leg<(aperture ? 3 : 2); leg++) {
-      const int source = bins.data()[row*3+leg];
+      const int source = indices.data()[row*3+leg];
       const double radius = aperture ? radii.data()[row*3+leg] : 0.0;
-      if (source < 0 || radius < 0.0) {
-        throw py::value_error("Covariance fields require nonnegative bins/radii.");
+      if (source < 0 || !std::isfinite(radius) || radius < 0.0) {
+        throw py::value_error("Covariance fields require nonnegative bins and finite radii.");
       }
       const std::pair<int,double> field(source, radius);
       const auto found = std::find(fields.begin(), fields.end(), field);
