@@ -1,35 +1,9 @@
-#include <string>
-#include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
 #include <cmath>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
+#include <cstdlib>
 
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
-
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
 
 // cosmolike
-#include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/structs.h"
 
@@ -122,15 +96,14 @@ static void check_cluster_redshift_bins(const char* fname)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Abort unless the input array is non-empty.
+// Abort unless the scalar input is finite.
 //
 // Parameters:
 //   fname - name of the calling wrapper, for the message
-//   name  - name of the argument, for the message
-//   x     - the array
+//   value - scalar input
 //
 // Returns:
-//   nothing; an empty array aborts (spdlog::critical + exit)
+//   nothing; a non-finite value aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
 static void check_finite(const char* fname, const double value)
 {
@@ -140,7 +113,15 @@ static void check_finite(const char* fname, const double value)
   }
 }
 
-
+// Abort unless the input array has finite, non-empty samples.
+//
+// Parameters:
+//   fname - name of the calling wrapper, for the message
+//   name  - name of the argument, for the message
+//   x     - the array
+//
+// Returns:
+//   nothing; empty or non-finite samples abort (spdlog::critical + exit)
 static void check_samples(
     const char* fname,
     const char* name,

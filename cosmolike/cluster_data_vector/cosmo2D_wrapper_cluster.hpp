@@ -1,14 +1,10 @@
+#ifndef COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP
+#define COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP
+
 #include <carma.h>
 #include <armadillo>
-#include <map>
 
-// Python Binding
-#include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-
-#ifndef __COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP
-#define __COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP
 
 namespace cosmolike_interface
 {
@@ -146,4 +142,4 @@ pybind11::array_t<double,pybind11::array::f_style> C_cg_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 }  // namespace cosmolike_interface
-#endif // HEADER GUARD
+#endif // COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP

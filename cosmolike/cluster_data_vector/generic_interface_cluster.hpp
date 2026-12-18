@@ -1,8 +1,8 @@
+#pragma once
+#include <array>
+#include <cstdlib>
 #include <string>
-#include <vector>
-#include <cmath>
 #include <string_view>
-using namespace std::literals; // enables "sv" literal
 
 // SPDLOG
 #include <spdlog/spdlog.h>
@@ -10,19 +10,13 @@ using namespace std::literals; // enables "sv" literal
 // ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
 #include <carma.h>
 #include <armadillo>
+#include <pybind11/pybind11.h>
 
 // cosmolike: the core interface (RandomNumber, read_table, the Mx2pt sizes)
 #include "cosmolike/generic_interface.hpp"
 
 // cosmolike: the cluster contract (every header carries its extern "C" guard)
 #include "cosmolike/cluster_data_vector/structs_cluster.h"
-#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
-#include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
-#include "cosmolike/cluster_data_vector/halo_cluster.h"
-#include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
-
-#ifndef __COSMOLIKE_GENERIC_INTERFACE_CLUSTER_HPP
-#define __COSMOLIKE_GENERIC_INTERFACE_CLUSTER_HPP
 
 // ============================================================================
 // [SECTION] PYTHON INTERFACE OF THE 4x2pt + N CLUSTER ANALYSIS
@@ -125,7 +119,7 @@ class IPCluster
 {
   private:
     static constexpr std::string_view errornv =
-      "{}: idx i={} not supported (min={},max={})"sv;
+      "{}: idx i={} not supported (min={},max={})";
   public:
     static IPCluster& get_instance() {
       static IPCluster instance;
@@ -142,12 +136,6 @@ class IPCluster
     bool is_mask_set() const {
       return this->is_mask_set_;
     }
-    bool is_data_set() const {
-      return this->is_data_set_;
-    }
-    bool is_inv_cov_set() const {
-      return this->is_inv_cov_set_;
-    }
 
     // order: set_mask, then set_data and set_inv_cov (both use the mask)
     void set_mask(std::string mask_filename);
@@ -157,7 +145,7 @@ class IPCluster
     void set_inv_cov(std::string covariance_filename);
 
     int get_mask(const int ci) const {
-      static constexpr std::string_view fn = "IPCluster::get_mask"sv;
+      static constexpr std::string_view fn = "IPCluster::get_mask";
       if (ci >= this->ndata_ || ci < 0) [[unlikely]] {
         spdlog::critical(errornv, fn, ci, 0, this->ndata_ - 1);
         exit(1);
@@ -165,28 +153,12 @@ class IPCluster
       return this->mask_(ci);
     }
 
-    int get_index_sqzd(const int ci) const {
-      static constexpr std::string_view fn = "IPCluster::get_index_sqzd"sv;
-      if (ci >= this->ndata_ || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, this->ndata_ - 1);
-        exit(1);
-      }
-      return this->index_sqzd_(ci);
-    }
-
-    arma::Col<double> expand_theory_data_vector_from_sqzd(
-        arma::Col<double> input
-      ) const;
-
     arma::Col<double> sqzd_theory_data_vector(arma::Col<double> input) const;
 
     double get_chi2(arma::Col<double> datavector) const;
 
     int get_ndata() const {
       return this->ndata_;
-    }
-    int get_ndata_sqzd() const {
-      return this->ndata_sqzd_;
     }
     // the probe flags and the Y transform the mask was built with
     arma::Col<int>::fixed<cluster_block::count> get_enabled() const {
@@ -207,15 +179,6 @@ class IPCluster
     arma::Mat<double> get_inv_cov_masked() const {
       return this->inv_cov_masked_;
     }
-    arma::Col<double> get_dv_masked_sqzd() const {
-      return this->data_masked_sqzd_;
-    }
-    arma::Mat<double> get_cov_masked_sqzd() const {
-      return this->cov_masked_sqzd_;
-    }
-    arma::Mat<double> get_inv_cov_masked_sqzd() const {
-      return this->inv_cov_masked_sqzd_;
-    }
   private:
     bool is_mask_set_ = false;
     bool is_data_set_ = false;
@@ -227,9 +190,6 @@ class IPCluster
     int ytransform_ = 0;
     int ntheta_ = 0; // theta bins at set_mask (Ntable.Ntheta)
     std::array<double, 2> theta_range_ = {}; // Ntable.vt at set_mask, rad
-    std::string mask_filename_;
-    std::string cov_filename_;
-    std::string data_filename_;
     arma::Col<int> mask_;
     arma::Col<int> index_sqzd_;
     arma::Col<double> data_masked_;
@@ -246,10 +206,9 @@ class IPCluster
 // [SECTION] INIT AND SET FUNCTIONS
 // ============================================================================
 
-// reset_cluster_struct() plus fresh draws of five cluster cache keys
-// (random_area excluded; the survey-area setter draws it), the IPCluster
-// state and the interface-level Limber switches; call after
-// initial_setup()
+// Restore cluster defaults and draw fresh keys, including random_area.
+// initial_setup also clears the cluster measurement and Limber switches
+// through this entry point.
 void reset_cluster();
 
 // probe combination by name ("4x2pt_N", "6x2pt_N", ...): sets
@@ -332,7 +291,8 @@ void init_data_cluster(
 // block sizes and starts in the cluster_block order
 arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_sizes();
 
-arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_starts();
+arma::Col<int>::fixed<cluster_block::count>
+compute_data_vector_cluster_starts();
 
 // Park et al. 2021 matrix T = 2S + SD of the current theta binning
 // (Ntheta x Ntheta): Sigma = T gamma_t
@@ -347,4 +307,3 @@ arma::Mat<double> compute_cluster_selection_factor();
 arma::Col<double> compute_data_vector_cluster_masked();
 
 }  // namespace cosmolike_interface
-#endif // HEADER GUARD

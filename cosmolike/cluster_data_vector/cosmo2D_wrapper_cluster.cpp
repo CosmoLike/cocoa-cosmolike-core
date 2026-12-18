@@ -1,32 +1,8 @@
-#include <string>
-#include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
 #include <cmath>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
+#include <cstdlib>
+#include <memory>
 
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
-
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
 
 // cosmolike
 #include "cosmolike/basics.h"
@@ -39,7 +15,12 @@ namespace py = pybind11;
 // cosmolike: the cluster contract (every cluster C header, the Y transform
 // matrix and the selection-bias factor of the joint data vector)
 #include "cosmolike/cluster_data_vector/generic_interface_cluster.hpp"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
 #include "cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.hpp"
+
+namespace py = pybind11;
 
 // ---------------------------------------------------------------------------
 // Pybind-facing batch evaluators of the cluster 2D statistics: the
@@ -667,6 +648,7 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
     return result;
   }
   double*** tmp = (double***) malloc3d(npairs, nrichness, nell);
+  std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cs_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
   for (int n=0; n<npairs; n++) {
     const int ni = ZC_cs(n);
@@ -677,7 +659,6 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
       }
     }
   }
-  free(tmp);
   return result;
 }
 
@@ -796,6 +777,7 @@ static arma::field<arma::Cube<double>> C_cc_tomo_limber_cubes(
     return result;
   }
   double*** tmp = (double***) malloc3d(nbins, npairs, nell);
+  std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cc_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
   for (int ni=0; ni<nbins; ni++) {
     for (int n=0; n<npairs; n++) {
@@ -807,7 +789,6 @@ static arma::field<arma::Cube<double>> C_cc_tomo_limber_cubes(
       }
     }
   }
-  free(tmp);
   return result;
 }
 
@@ -926,6 +907,7 @@ static arma::field<arma::Cube<double>> C_cg_tomo_limber_cubes(
     return result;
   }
   double*** tmp = (double***) malloc3d(npairs, nrichness, nell);
+  std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cg_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
   for (int n=0; n<npairs; n++) {
     const int ni = ZC_cg(n);
@@ -936,7 +918,6 @@ static arma::field<arma::Cube<double>> C_cg_tomo_limber_cubes(
       }
     }
   }
-  free(tmp);
   return result;
 }
 

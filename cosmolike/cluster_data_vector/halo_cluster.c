@@ -1,11 +1,9 @@
 #include <float.h>
 #include <math.h>
-#include <omp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <gsl/gsl_integration.h>
-#include <gsl/gsl_sf.h>
 
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
@@ -100,12 +98,8 @@
 //                    nodes innermost; it fills n_nl, b_nl and the 1-halo
 //                    mass weights
 //   cluster_p1h_table = P1h on exact ln k nodes from those weights
-//   cluster_nfw_*  = a private copy of halo.c's NFW kernel (nfw_um and its
-//                    f, G table), verified against halo.c's u_nfw_c
-//   cluster_nfw_um4 = that kernel on four mass nodes per SIMDe vector
-//                    (a private copy of nfw_um4, halo_profile.h),
-//                    bitwise the scalar
-//                    kernel on each node
+//   cluster_nfw_*  = the cluster-owned NFW descriptor and consistency check;
+//                    halo_profile.h supplies its scalar and vector readers
 //   cluster_warmup = builds every lazy cluster table on one thread
 //
 // Tables and reads:
@@ -293,7 +287,8 @@ static void mor_check(void)
     if (!(cluster.richness[RANGE_MIN][nl] > 0.0) ||
         !(cluster.richness[RANGE_MAX][nl] > cluster.richness[RANGE_MIN][nl])) {
       log_fatal("richness bin %d = [%g, %g) is not a valid interval", nl,
-                cluster.richness[RANGE_MIN][nl], cluster.richness[RANGE_MAX][nl]);
+                cluster.richness[RANGE_MIN][nl],
+                cluster.richness[RANGE_MAX][nl]);
       exit(1);
     }
   }
@@ -330,8 +325,10 @@ double prob_richness_bin_given_m(
   const double inv_sqrt2_sigma = mor_inv_sqrt2_sigma(mu);
 
   // erf arguments at the two edges of the bin
-  const double x_min = (log(cluster.richness[RANGE_MIN][nl]) - mu)*inv_sqrt2_sigma;
-  const double x_max = (log(cluster.richness[RANGE_MAX][nl]) - mu)*inv_sqrt2_sigma;
+  const double x_min =
+      (log(cluster.richness[RANGE_MIN][nl]) - mu)*inv_sqrt2_sigma;
+  const double x_max =
+      (log(cluster.richness[RANGE_MAX][nl]) - mu)*inv_sqrt2_sigma;
 
   return richness_bin_probability(x_min, x_max);
 }
@@ -1235,8 +1232,9 @@ static struct {
 // ln k spacing of the P1h nodes (section header).
 static double cluster_p1h_lnk_spacing(void)
 {
-  const double dlnk_dense = (log(limits.k_cH0[RANGE_MAX]) - log(limits.k_cH0[RANGE_MIN]))
-                            /((double) Ntable.N_k_nlin - 1.0);
+  const double dlnk_dense =
+      (log(limits.k_cH0[RANGE_MAX]) - log(limits.k_cH0[RANGE_MIN])) /
+      ((double) Ntable.N_k_nlin - 1.0);
 
   const int accuracy = abs(Ntable.high_def_integration);
 
@@ -1278,7 +1276,8 @@ static void cluster_p1h_table(void)
   const int k_pad = Ntable.halo_spline_pad;
   const double dlnk = cluster_p1h_lnk_spacing();
   const double lnk_min = log(limits.k_cH0[RANGE_MIN]);
-  const int n_inside = (int) ceil((log(limits.k_cH0[RANGE_MAX]) - lnk_min)/dlnk) + 1;
+  const int n_inside =
+      (int) ceil((log(limits.k_cH0[RANGE_MAX]) - lnk_min)/dlnk) + 1;
   const int n_k = n_inside + 2*k_pad;
 
   int rebuilt = 0;
@@ -1301,24 +1300,19 @@ static void cluster_p1h_table(void)
       free(p1h_.n_active);
     }
 
-    const int K_PAD = k_pad;
-
     p1h_.nl_bins = cl_.nl_bins;
     p1h_.n_mass  = cl_.n_mass;
     p1h_.n_a     = cl_.n_a;
     p1h_.k_warned = 0; // a new table gets its own coverage warning
 
-    // uniform ln k nodes from ln k_min (node K_PAD) past ln k_max (node
-    // k_last), K_PAD pads beyond each end
+    // uniform ln k nodes from ln k_min (node k_pad) past ln k_max (node
+    // k_last), k_pad pads beyond each end
     p1h_.dlnk    = dlnk;
     p1h_.lnk_min = lnk_min;
 
-    const double lnk_span = log(limits.k_cH0[RANGE_MAX]) - p1h_.lnk_min;
-    const int n_inside = (int) ceil(lnk_span/p1h_.dlnk) + 1;
-
-    p1h_.n_k       = n_inside + 2*K_PAD;
-    p1h_.k_last    = K_PAD + n_inside - 1;
-    p1h_.lnk_first = p1h_.lnk_min - K_PAD*p1h_.dlnk;
+    p1h_.n_k       = n_k;
+    p1h_.k_last    = k_pad + n_inside - 1;
+    p1h_.lnk_first = p1h_.lnk_min - k_pad*p1h_.dlnk;
     p1h_.lnk_last  = p1h_.lnk_first + p1h_.k_last*p1h_.dlnk;
 
     p1h_.ln_p     = (double***) malloc3d(p1h_.nl_bins, p1h_.n_a, p1h_.n_k);
@@ -1488,8 +1482,8 @@ static void cluster_p1h_table(void)
         // scalar tail: n_active not a multiple of four (the reference
         // loop's body on the leftover nodes)
         for (; j<n_active; j++) {
-          const double um = nfw_um(&cluster_nfw_, conc[j], k*r_s[j], lnk + lnrs[j],
-                                           ln1c[j]);
+          const double um = nfw_um(&cluster_nfw_, conc[j], k*r_s[j],
+                                   lnk + lnrs[j], ln1c[j]);
 
           const double* restrict w = p1h_.weight[i][j];
           for (int nl=0; nl<nl_bins; nl++) {
@@ -1636,7 +1630,7 @@ double pcm_1h_richness(
 // and (c_j, c_{j+1}). They sit side by side in memory, so one 16-byte
 // load per lane fetches a pair; the four pairs are then regrouped into a
 // v4d of left values and a v4d of right values. This is the memory access
-// of cluster_nfw_read4 with one difference: there the four lanes read one
+// of nfw_read4 with one difference: there the four lanes read one
 // table row at four indices, here each lane has its own row as well (its
 // own a node), so the caller passes the four addresses.
 //
@@ -1809,7 +1803,8 @@ void pcm_1h_richness_fill(
   }
   for (int q=0; q<n; q++) {
     if (!isfinite(k[q]) || k[q] <= 0.0 || !isfinite(a[q])) {
-      log_fatal("pcm_1h_richness_fill requires finite k > 0 and finite a at q = %d", q);
+      log_fatal("pcm_1h_richness_fill requires finite k > 0 and "
+                "finite a at q = %d", q);
       exit(1);
     }
   }
@@ -1882,7 +1877,7 @@ void pcm_1h_richness_fill(
     // scalar: ra = (a - a_lo)/h_a;  i = min((int) ra, n_a - 2);
     //         t_a = ra - i
     // trunc and min in double, exact for the non-negative ra of a point
-    // inside the grid (cluster_nfw_pos4 header: why not a vector
+    // inside the grid (nfw_pos4 header: why not a vector
     // double-to-int conversion)
 
     // a of points q..q+3 (loadu reads four consecutive doubles from
@@ -2044,7 +2039,8 @@ void cluster_warmup(void)
 
   // --- 2. redshift_spline_cluster.c ---
   for (int ni=0; ni<cluster.zdist_nbin; ni++) {
-    const double z_mid = 0.5*(cluster.zdist_z[RANGE_MIN][ni] + cluster.zdist_z[RANGE_MAX][ni]);
+    const double z_mid = 0.5*(cluster.zdist_z[RANGE_MIN][ni] +
+                              cluster.zdist_z[RANGE_MAX][ni]);
     const double a_mid = 1.0/(1.0 + z_mid);
 
     (void) phi_cluster(z_mid, ni);

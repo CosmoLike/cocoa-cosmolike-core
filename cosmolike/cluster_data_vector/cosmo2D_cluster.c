@@ -233,7 +233,8 @@ enum {
 // init_accuracy_boost call). The lazy rebuild is not synchronized: call
 // it serially, before the parallel sums that read the nodes.
 // ---------------------------------------------------------------------------
-static const gsl_integration_glfixed_table* limber_gl_table_cluster(const int stat)
+static const gsl_integration_glfixed_table* limber_gl_table_cluster(
+    const int stat)
 {
   static gsl_integration_glfixed_table* w[CLUSTER_NSTATS];
   static uint64_t cache_ntable[CLUSTER_NSTATS];
@@ -242,9 +243,7 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(const int st
     const int hdi = abs(Ntable.high_def_integration);
 
     // the base ladder of the angular statistics (header above)
-    int nodes_per_panel = (hdi <= 4) ? 1024 :
-                          (hdi == 5) ? 2048 :
-                          (hdi == 6) ? 4096 : 8192;
+    int nodes_per_panel;
     if (0 == hdi) {
       nodes_per_panel = 128;
     }
@@ -253,6 +252,18 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(const int st
     }
     else if (2 == hdi) {
       nodes_per_panel = 512;
+    }
+    else if (hdi <= 4) {
+      nodes_per_panel = 1024;
+    }
+    else if (5 == hdi) {
+      nodes_per_panel = 2048;
+    }
+    else if (6 == hdi) {
+      nodes_per_panel = 4096;
+    }
+    else {
+      nodes_per_panel = 8192;
     }
 
     // the statistic's factor, its yaml name for error messages, and the
@@ -2693,13 +2704,21 @@ static void C_cluster_nonlimber_core(
       nchi != nchi_built ||
       LNL != LNL_built)
   {
-    if (x != NULL) free(x);
+    if (x != NULL) {
+      free(x);
+    }
     x = (double*) malloc1d(nchi);
-    if (fx != NULL) free(fx);
+    if (fx != NULL) {
+      free(fx);
+    }
     fx = (double***) malloc3d(nrad, SIZE2, nchi);
-    if (y != NULL) free(y);
+    if (y != NULL) {
+      free(y);
+    }
     y = (double***) malloc3d(nrad, LNL, nchi);
-    if (Fy != NULL) free(Fy);
+    if (Fy != NULL) {
+      free(Fy);
+    }
     Fy = (double****) malloc4d(nrad, SIZE2, LNL, nchi);
     // the three configurations of C_cl_tomo (density, RSD, magnification),
     // so the FFTW plans cached in cfftlog_ells_p1/p2 serve both files; the
@@ -3506,7 +3525,8 @@ static void cluster_counts_fill(
   const int nbin_cluster  = cluster.zdist_nbin;
   const int nbin_richness = cluster.richness_nbin;
 
-  const gsl_integration_glfixed_table* w = limber_gl_table_cluster(CLUSTER_COUNTS);
+  const gsl_integration_glfixed_table* w =
+    limber_gl_table_cluster(CLUSTER_COUNTS);
   const int nodes = (int) w->n;
 
   // survey solid angle in steradians

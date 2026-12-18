@@ -1,5 +1,11 @@
 #include "cosmolike/cluster_data_vector/generic_interface_cluster.hpp"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
 #include <algorithm>
+#include <cmath>
+#include <pybind11/numpy.h>
 #include <bit>
 #include <cctype>
 #include <cstring>
@@ -11,20 +17,26 @@ using namespace std::literals; // enables "sv" literal
 // boost library
 #include <boost/algorithm/string.hpp>
 
-// std::isnan: -ffast-math (through -ffinite-math-only) optimizes the
+// std::isfinite: -ffast-math (through -ffinite-math-only) optimizes the
 // check away at run time, so the NaN guards below need builds without
 // it; see stackoverflow.com/a/47703550/2472169
 
 static constexpr std::string_view errbegins = "Begins Execution"sv;
 static constexpr std::string_view errends = "Ends Execution"sv;
-static constexpr std::string_view errleii = "logical error, internal inconsistent"sv;
-static constexpr std::string_view erriiwz = "incompatible input vector with size = "sv;
-static constexpr std::string_view errnance = "common error if `params_values.get(p, None)` return None"sv;
-static constexpr std::string_view errnance2 = "{}: Nonfinite value at index {} ({})."sv;
-static constexpr std::string_view errorns = "{}: {}={} not supported (max={})"sv;
+static constexpr std::string_view errleii =
+  "logical error, internal inconsistent"sv;
+static constexpr std::string_view erriiwz =
+  "incompatible input vector with size = "sv;
+static constexpr std::string_view errnance =
+  "common error if `params_values.get(p, None)` return None"sv;
+static constexpr std::string_view errnance2 =
+  "{}: Nonfinite value at index {} ({})."sv;
+static constexpr std::string_view errorns =
+  "{}: {}={} not supported (max={})"sv;
 static constexpr std::string_view errorns2 = "{}: {} = {} not supported"sv;
 static constexpr std::string_view debugsel = "{}: {} = {} selected."sv;
-static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call"sv;
+static constexpr std::string_view errornset =
+  "{}: {} not set (?ill-defined) prior to this function call"sv;
 static constexpr std::string_view errorsz1d = "{}: {} {} (!= {})"sv;
 
 using vector = arma::Col<double>;
@@ -152,7 +164,8 @@ static void check_cluster_state(std::string_view fname)
     exit(1);
   }
   warmup_cluster_pair_maps();
-  if (1 == cluster.probe[CLUSTER_PROBE_CG] && 0 == cluster.cg_npowerspectra) [[unlikely]] {
+  if (1 == cluster.probe[CLUSTER_PROBE_CG] &&
+      0 == cluster.cg_npowerspectra) [[unlikely]] {
     critical("{}: w_cg is on but no cluster bin has a lens bin (call "
       "init_cluster_pairs after set_cluster_zdist)", fname);
     exit(1);
@@ -452,7 +465,8 @@ void init_cluster_richness_bins(vector lambda_min, vector lambda_max)
       critical(errnance2, fname, nl, errnance);
       exit(1);
     }
-    if (!(lambda_min(nl) > 0.0) || !(lambda_max(nl) > lambda_min(nl))) [[unlikely]] {
+    if (!(lambda_min(nl) > 0.0) ||
+        !(lambda_max(nl) > lambda_min(nl))) [[unlikely]] {
       critical("{}: richness bin {} = [{}, {}] not supported",
         fname, nl, lambda_min(nl), lambda_max(nl));
       exit(1);
@@ -699,7 +713,8 @@ void set_cluster_zdist(
     const int first_widened = (first > 0) ? first - 1 : 0;
     const int last_widened  = (last < nz - 1) ? last + 1 : nz - 1;
 
-    cluster.zdist_z[RANGE_MIN][k] = fmax(z_v[first_widened], cluster.zdist_zall[RANGE_MIN]);
+    cluster.zdist_z[RANGE_MIN][k] =
+      fmax(z_v[first_widened], cluster.zdist_zall[RANGE_MIN]);
     cluster.zdist_z[RANGE_MAX][k] = z_v[last_widened];
     cluster.zbin[RANGE_MIN][k] = zbin_min(k);
     cluster.zbin[RANGE_MAX][k] = zbin_max(k);
@@ -1004,7 +1019,8 @@ void init_data_cluster(std::string cov, std::string mask, std::string data)
 // ---------------------------------------------------------------------------
 arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_sizes()
 {
-  static constexpr std::string_view fname = "compute_data_vector_cluster_sizes"sv;
+  static constexpr std::string_view fname =
+    "compute_data_vector_cluster_sizes"sv;
   debug("{}: {}", fname, errbegins);
 
   // the pair counts below are written by the pair maps: bring them up to date
@@ -1092,7 +1108,8 @@ arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_starts()
 // ---------------------------------------------------------------------------
 matrix compute_cluster_ytransform_matrix()
 {
-  static constexpr std::string_view fname = "compute_cluster_ytransform_matrix"sv;
+  static constexpr std::string_view fname =
+    "compute_cluster_ytransform_matrix"sv;
   debug("{}: {}", fname, errbegins);
 
   const int N = Ntable.Ntheta;
@@ -1101,7 +1118,8 @@ matrix compute_cluster_ytransform_matrix()
       fname, ytransform_min_ntheta, N);
     exit(1);
   }
-  if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) || !(Ntable.vt[RANGE_MIN] > 0.0)) [[unlikely]] {
+  if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
+      !(Ntable.vt[RANGE_MIN] > 0.0)) [[unlikely]] {
     critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
@@ -1181,12 +1199,13 @@ matrix compute_cluster_ytransform_matrix()
 // ---------------------------------------------------------------------------
 matrix compute_cluster_selection_factor()
 {
-  static constexpr std::string_view fname = "compute_cluster_selection_factor"sv;
+  static constexpr std::string_view fname =
+    "compute_cluster_selection_factor"sv;
   debug("{}: {}", fname, errbegins);
 
   const int ntheta = Ntable.Ntheta;
   if (!(cluster.zdist_nbin > 0) || cosmology.chi == NULL) [[unlikely]] {
-    critical("{}: cluster z bins and comoving distance must be initialized", fname);
+    critical("{}: initialize cluster z bins and comoving distance", fname);
     exit(1);
   }
   matrix B(cluster.zdist_nbin, ntheta, arma::fill::ones);
@@ -1199,7 +1218,8 @@ matrix compute_cluster_selection_factor()
   const double r_0  = cluster.selection[2];  // comoving Mpc/h
   const double s3   = cluster.selection[3];
   if (!(r_0 > 0.0)) [[unlikely]] {
-    critical("{}: r_0 = {} must be positive (CLUSTER_SELECTION_Y6)", fname, r_0);
+    critical("{}: r_0 = {} must be positive (CLUSTER_SELECTION_Y6)",
+      fname, r_0);
     exit(1);
   }
 
@@ -1278,7 +1298,8 @@ static void compute_gs_block_masked(vector& dv, const int start)
     for (int i=0; i<ntheta; i++) {
       const int index = start + ntheta*nz + i;
       if (ipc.get_mask(index)) {
-        const double gammat = w_gammat_tomo(i, zl, zs, like.adopt_limber[LIMBER_GS]);
+        const double gammat =
+          w_gammat_tomo(i, zl, zs, like.adopt_limber[LIMBER_GS]);
         const double point_mass =
           PointMass::get_instance().get_pm(zl, zs, theta(i));
         dv(index) = (gammat + point_mass)*shear_calib;
@@ -1496,7 +1517,8 @@ static arma::Col<int>::fixed<cluster_block::count> cluster_enabled_blocks()
 // ---------------------------------------------------------------------------
 vector compute_data_vector_cluster_masked()
 {
-  static constexpr std::string_view fname = "compute_data_vector_cluster_masked"sv;
+  static constexpr std::string_view fname =
+    "compute_data_vector_cluster_masked"sv;
   debug("{}: {}", fname, errbegins);
 
   IPCluster& ipc = IPCluster::get_instance();
@@ -1596,9 +1618,6 @@ void IPCluster::reset()
   this->ytransform_ = 0;
   this->ntheta_ = 0;
   this->theta_range_ = {};
-  this->mask_filename_.clear();
-  this->cov_filename_.clear();
-  this->data_filename_.clear();
   this->mask_.reset();
   this->index_sqzd_.reset();
   this->data_masked_.reset();
@@ -1670,7 +1689,6 @@ void IPCluster::set_mask(std::string mask_filename)
     critical(errornset, fname, "data-vector size");
     exit(1);
   }
-  this->mask_filename_ = mask_filename;
   this->mask_.set_size(this->ndata_);
 
   // --- 1. READ AND VALIDATE ---
@@ -1776,7 +1794,6 @@ void IPCluster::set_data(std::string datavector_filename)
     critical(errornset, fname, "mask");
     exit(1);
   }
-  this->data_filename_ = datavector_filename;
 
   matrix table = read_table(datavector_filename);
   if (static_cast<int>(table.n_rows) != this->ndata_ ||
@@ -1811,7 +1828,8 @@ static bool is_npy_file(const std::string& file_name)
   std::ifstream input_file(file_name, std::ios::binary);
   char magic[6] = {0};
   input_file.read(magic, 6);
-  return (6 == input_file.gcount()) && (0 == std::memcmp(magic, "\x93NUMPY", 6));
+  return (6 == input_file.gcount()) &&
+      (0 == std::memcmp(magic, "\x93NUMPY", 6));
 }
 
 // ---------------------------------------------------------------------------
@@ -1838,7 +1856,10 @@ static bool is_npy_file(const std::string& file_name)
 // Returns:
 //   (n(n+1)/2 x 3) matrix of (i, j, cov) rows, i <= j
 // ---------------------------------------------------------------------------
-static matrix read_npy_packed_upper_cov(const std::string& file_name, const int n)
+static matrix read_npy_packed_upper_cov(
+    const std::string& file_name,
+    const int n
+  )
 {
   static constexpr std::string_view fname = "read_npy_packed_upper_cov"sv;
   if constexpr (std::endian::native != std::endian::little) {
@@ -1876,14 +1897,19 @@ static matrix read_npy_packed_upper_cov(const std::string& file_name, const int 
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
-    hlen = static_cast<size_t>(b[0])         | (static_cast<size_t>(b[1]) << 8) |
-           (static_cast<size_t>(b[2]) << 16) | (static_cast<size_t>(b[3]) << 24);
+    hlen = static_cast<size_t>(b[0])
+         | (static_cast<size_t>(b[1]) << 8)
+         | (static_cast<size_t>(b[2]) << 16)
+         | (static_cast<size_t>(b[3]) << 24);
   }
   else {
     critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
     exit(1);
   }
-  if (hlen == 0 || hlen > 1024*1024) [[unlikely]] {
+  // A packed vector header needs a dtype, one length and an order flag.
+  // Bound the allocation before trusting the length stored in the file.
+  constexpr size_t max_header_bytes = 1024*1024;
+  if (hlen == 0 || hlen > max_header_bytes) [[unlikely]] {
     critical("{}: {}: invalid .npy header length {}", fname, file_name, hlen);
     exit(1);
   }
@@ -1962,7 +1988,6 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     critical(errornset, fname, "mask");
     exit(1);
   }
-  this->cov_filename_ = cov_filename;
   matrix table = is_npy_file(cov_filename) ?
     read_npy_packed_upper_cov(cov_filename, this->ndata_) :
     read_table(cov_filename);
@@ -2017,14 +2042,16 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     double value = table(r, col_a);
     if (!std::isfinite(value) ||
         (col_b >= 0 && !std::isfinite(table(r, col_b)))) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite entry", fname, cov_filename, r);
+      critical("{}: cov file {} row {} has non-finite entry",
+        fname, cov_filename, r);
       exit(1);
     }
     if (col_b >= 0) {
       value += table(r, col_b);
     }
     if (!std::isfinite(value)) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite sum", fname, cov_filename, r);
+      critical("{}: cov file {} row {} has non-finite sum",
+        fname, cov_filename, r);
       exit(1);
     }
     if (j == k) {
@@ -2110,6 +2137,8 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     exit(1);
   }
   this->inv_cov_masked_sqzd_ = inv_corr % (inv_sigma*inv_sigma.t());
+  // A column-wise solve can leave the triangles a few bits apart.
+  // Use the lower triangle for both halves, matching the optical inverse.
   for (int a=0; a<this->ndata_sqzd_; a++) {
     for (int b=0; b<a; b++) {
       this->inv_cov_masked_sqzd_(b,a) = this->inv_cov_masked_sqzd_(a,b);
@@ -2173,26 +2202,7 @@ double IPCluster::get_chi2(vector datavector) const
 }
 
 
-// Scatter a squeezed vector back to the full layout (zeros off-mask).
-vector IPCluster::expand_theory_data_vector_from_sqzd(vector input) const
-{
-  static constexpr std::string_view fname =
-    "IPCluster::expand_theory_data_vector_from_sqzd"sv;
-  if (this->ndata_sqzd_ != static_cast<int>(input.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, input.n_elem, this->ndata_sqzd_);
-    exit(1);
-  }
-  vector result(this->ndata_, arma::fill::zeros);
-  for (int i=0; i<this->ndata_; i++) {
-    if (1 == this->mask_(i)) {
-      result(i) = input(this->index_sqzd_(i));
-    }
-  }
-  return result;
-}
-
-
-// Compact a full-layout vector to its unmasked entries.
+// Retain the unmasked rows in the same order as the inverse covariance.
 vector IPCluster::sqzd_theory_data_vector(vector input) const
 {
   static constexpr std::string_view fname =

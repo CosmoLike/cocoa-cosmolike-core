@@ -1,13 +1,8 @@
+#ifndef COSMOLIKE_HALO_WRAPPER_CLUSTER_HPP
+#define COSMOLIKE_HALO_WRAPPER_CLUSTER_HPP
+
 #include <carma.h>
 #include <armadillo>
-#include <map>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/pytypes.h>
-
-#ifndef __COSMOLIKE_HALO_WRAPPER_CLUSTER_HPP
-#define __COSMOLIKE_HALO_WRAPPER_CLUSTER_HPP
 
 namespace cosmolike_interface
 {
@@ -183,4 +178,4 @@ arma::Cube<double> W_mag_cluster_cpp(const arma::Col<double> a);
 // -----------------------------------------------------------------------------
 
 }  // namespace cosmolike_interface
-#endif // HEADER GUARD
+#endif // COSMOLIKE_HALO_WRAPPER_CLUSTER_HPP
