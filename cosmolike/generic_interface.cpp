@@ -438,9 +438,9 @@ static void reset_boost_baselines(void);
 //
 // First asks OpenBLAS for one thread (set_blas_single_threaded) and loads
 // the spdlog verbosity from the environment (SPDLOG_LEVEL). Then zeroes
-// every like.probe[] slot (ss, gs, gg, gk, kk, ks and the tSZ slots) and
+// every like.probe[] slot (ss, gs, gg and the tSZ slots) and
 // the Fourier binning (like.Ncl, like.lrange), runs the reset_*_struct
-// family (redshift, nuisance, cosmology, tomo, Ntable, like, cmb), and
+// family (redshift, nuisance, cosmology, tomo, Ntable, like), and
 // sets the defaults like.adopt_limber[LIMBER_GG] = 0,
 // like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode = "Halofit".
 // Module state outside the structs is cleared too: the accuracy-boost
@@ -5330,7 +5330,8 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
 // All offsets refer to the full file, including disabled probes. Compute
 // products in 64 bits and check them before converting to native row indices.
 DataVectorLayout::DataVectorLayout(Space mode, std::string name)
-    : space(mode), init_name(std::move(name)) {}
+    : space(mode), uses_band_centers(Space::fourier == mode),
+      init_name(std::move(name)) {}
 
 int DataVectorLayout::size() const
 {
@@ -5432,14 +5433,14 @@ int IP::get_ndata_sqzd() const
 
 void IP::check_layout(const DataVectorLayout& current) const
 {
-  const bool real = Space::real == current.space;
-  const bool same_bins = real ?
-    ntheta_ == Ntable.Ntheta && theta_range_[0] == Ntable.vt[RANGE_MIN] &&
-    theta_range_[1] == Ntable.vt[RANGE_MAX] :
-    like.Ncl > 0 && like.ell != nullptr &&
-    band_centers_.size() == static_cast<size_t>(like.Ncl) &&
-    std::equal(band_centers_.begin(), band_centers_.end(), like.ell);
-  if (!same_bins || layout_ != current || kept_.empty()) [[unlikely]] {
+  const bool same_angles = Space::real != current.space ||
+    (ntheta_ == Ntable.Ntheta && theta_range_[0] == Ntable.vt[RANGE_MIN] &&
+     theta_range_[1] == Ntable.vt[RANGE_MAX]);
+  const bool same_bands = !current.uses_band_centers ||
+    (like.Ncl > 0 && like.ell != nullptr &&
+     band_centers_.size() == static_cast<size_t>(like.Ncl) &&
+     std::equal(band_centers_.begin(), band_centers_.end(), like.ell));
+  if (!same_angles || !same_bands || layout_ != current || kept_.empty()) [[unlikely]] {
     critical("IP: the measurement binning changed, the layout changed or "
              "no mask is loaded: re-run init_data (call {} again)",
              current.init_name);
@@ -5470,7 +5471,7 @@ void IP::set(
     ntheta_ = Ntable.Ntheta;
     theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
   }
-  else {
+  if (layout_.uses_band_centers) {
     if (like.Ncl <= 0 || like.ell == nullptr) {
       critical("{}: set the multipole bins first", layout_.init_name);
       exit(1);

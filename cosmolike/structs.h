@@ -455,9 +455,8 @@ typedef struct
 } nuisanceparams;
 
 // Slots of like.probe[]: 1 = the probe is part of the data vector. The
-// probe strings of init_probes (generic_interface.cpp) and
-// init_probes_cluster (generic_interface_cluster.cpp) set them; the
-// cluster probes are cluster.probe[] (structs_cluster.h).
+// optical selections use the first three slots. The tSZ slot numbers
+// are unchanged so existing callers keep their indices.
 #define PROBE_SS 0           // cosmic shear (xi+-, C_ss)
 #define PROBE_GS 1           // galaxy-galaxy lensing (gamma_t, C_gs)
 #define PROBE_GG 2           // galaxy clustering (w, C_gg)

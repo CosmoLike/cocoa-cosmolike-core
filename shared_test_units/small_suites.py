@@ -810,6 +810,27 @@ def build_cluster_input_tests(
                         atol=1e-12)
 
         @own_process(test_file)
+        def test_failed_reload_clears_the_joint_measurement(self):
+            """A caught parse error must not leave an old or partial inverse."""
+            self.prepare()
+            for target in ("data", "covariance"):
+                cov, mask, data = self.write()
+                paths = dict(COV=str(cov), MASK=str(mask), DATA=str(data))
+                ci.init_data_cluster(**paths)
+                self.assertEqual(self.n, len(ci.get_mask_cluster()))
+                # The optical getters must never expose this joint vector.
+                self.assertEqual(0, len(ci.get_mask()))
+                self.assertEqual(0, len(ci.get_dv_masked()))
+
+                broken = data if "data" == target else cov
+                broken.write_text("bad 0 1\n")
+                with self.assertRaises(RuntimeError):
+                    ci.init_data_cluster(**paths)
+                self.assertEqual(0, len(ci.get_mask_cluster()))
+                self.assertEqual(0, len(ci.get_dv_masked_cluster()))
+                self.assertEqual(0, np.asarray(ci.get_inv_cov_masked_cluster()).size)
+
+        @own_process(test_file)
         def test_malformed_inputs_are_refused(self):
             """Invalid measurements must be refused even in masked rows."""
             # This process forks to check rejection. read_table must not
@@ -1360,7 +1381,7 @@ def _check_area_reset(
 # ``probe_quadrature_round_trip`` tests a finite multiplier and its reset;
 # ``invalid_probe_quadrature_factor`` checks native refusal in a child process.
 
-# The native setter accepts all ten factors, including inactive probes.
+# The combined setter accepts factors for every probe the project links.
 KNOWN_PROBES = ("ss", "gs", "gg", "gk", "ks", "kk", "cg", "cc", "cs", "n")
 FACTORS = {f"integration_accuracy_{probe}": 1.0 for probe in KNOWN_PROBES}
 EXAMPLE = "example2"

@@ -175,6 +175,9 @@ class DataVectorLayout {
     int size() const;
     bool operator==(const DataVectorLayout&) const = default;
     Space space;
+    // An angular measurement can also contain a spectrum evaluated
+    // directly at multipole centers. In that case both grids matter.
+    bool uses_band_centers;
     std::string init_name;
     std::vector<DataVectorBlock> blocks;
     // Different selections can retain the same number of bin pairs.
@@ -519,12 +522,10 @@ void init_nonlinear_kaiser_gg(
 // -1, which is read as 1). Each integration_accuracy_<probe> factor
 // multiplies that order for one probe, as ceil(order * factor) and
 // never below one node. Probes: ss shear x shear, gs lens x shear, gg
-// lens x lens, gk lens x CMB lensing, ks CMB lensing x shear, kk CMB
-// lensing auto.
+// lens x lens.
 // The gg factor also divides the chi step of the one-loop white-noise
 // correction of the k window (C_gg_kwindow_white_noise_ells, cosmo2D.c).
-// The counts factor multiplies the counts order after its 1024-node
-// minimum. The lensing-efficiency, halo and FFTLog grids follow only
+// The lensing-efficiency, halo and FFTLog grids follow only
 // the global controls. Default factor 1 = the rules of the ladder.
 void init_accuracy_boost(
     const double accuracy_boost,

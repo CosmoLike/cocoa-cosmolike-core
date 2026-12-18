@@ -163,9 +163,10 @@ void init_cmb_cross_correlation (
   debug("{}: {}", fname, errbegins);
   IPCMB& cmb = IPCMB::get_instance();
   // fwhm = beam size in arcmin - cmb.fwhm = beam size in rad
+  // Read the only file first, before changing the beam or its range.
+  cmb.set_wxk_healpix_window(healpixwin_filename);
   cmb.set_wxk_beam_size(fwhm*2.90888208665721580e-4);
   cmb.set_wxk_lminmax(lmin, lmax);
-  cmb.set_wxk_healpix_window(healpixwin_filename);
   cmb.update_cache(RandomNumber::get_instance().get());
   debug("{}: {}", fname, errends);
   return;
@@ -224,11 +225,19 @@ void init_cmb_auto_bandpower (
   if (!(alpha > 0.) || !std::isfinite(alpha)) {
     critical(erroric0, fname, "Hartlap factor"); exit(1);
   }
-  cmb.set_kk_binning_bandpower(nbins, lmin, lmax);
-  cmb.set_kk_binning_mat(binning_matrix);
-  cmb.set_kk_theory_offset(theory_offset);
-  cmb.set_alpha_Hartlap_cov_kkkk(alpha);
-  cmb.update_cache(RandomNumber::get_instance().get());
+  // A file error must not leave a previous matrix in use with the
+  // new multipole range, even when the number of bands is unchanged.
+  try {
+    cmb.set_kk_binning_bandpower(nbins, lmin, lmax);
+    cmb.set_kk_binning_mat(binning_matrix);
+    cmb.set_kk_theory_offset(theory_offset);
+    cmb.set_alpha_Hartlap_cov_kkkk(alpha);
+    cmb.update_cache(RandomNumber::get_instance().get());
+  }
+  catch (...) {
+    reset_cmb();
+    throw;
+  }
   debug("{}: Ends", fname);
   return;
 }
@@ -242,7 +251,10 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
 {
   const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
   const auto& bands = IPCMB::get_instance();
-  const bool binned = 1 == bands.is_kk_bandpower();
+  const bool binned = bands.is_kk_bandpower();
+  if (!binned && cmb.probe[CMB_PROBE_KK]) {
+    layout.uses_band_centers = true;
+  }
   layout.append("gk", bins*redshift.clustering_nbin, cmb.probe[CMB_PROBE_GK]);
   layout.append("ks", bins*redshift.shear_nbin, cmb.probe[CMB_PROBE_KS]);
   layout.append("kk", binned ? bands.get_nbins_kk_bandpower() : like.Ncl,

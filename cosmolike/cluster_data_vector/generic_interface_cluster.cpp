@@ -214,8 +214,8 @@ void init_accuracy_boost_cluster(
 // ---------------------------------------------------------------------------
 // Reset the cluster state to the defaults of structs_cluster.c.
 //
-// Draw fresh keys even for the default survey area. The shared
-// initial_setup calls this hook in builds with cluster support.
+// Draw fresh keys even for the default survey area. Each cluster
+// project calls this reset after the core initial_setup.
 // Reset the measurement and Limber switches along with the model.
 // ---------------------------------------------------------------------------
 void reset_cluster()
