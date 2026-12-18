@@ -1088,6 +1088,9 @@ class transform_owner_3pcf {
     const py::object& calibration // optional source shear offsets
   )
   {
+    if (aperture_filter_.empty()) {
+      throw py::value_error("Aperture rows must be configured before components.");
+    }
     const auto parameters = parameters_physics(ia);
     if (parameters.operator_component != 0 || parameters.intrinsic_legs != -1
         || (aperture_prepared_ && aperture_settings_.signed_baseline != 1)) {
@@ -1228,7 +1231,7 @@ class transform_owner_3pcf {
   std::vector<int> aperture_triplet_, aperture_filter_;
   // finite-bin weights [nfilter, 4, triangle], real and imaginary
   std::vector<double> aperture_real_, aperture_imag_;
-  physics_grid_settings_3pcf aperture_settings_; // resolved C controls
+  physics_grid_settings_3pcf aperture_settings_ = {}; // resolved C controls
   py::dict aperture_settings_record_; // Python copy for diagnostics
   // unique radius triplets; grids per batch; direct quadrature count
   int aperture_nfilter_=0, aperture_batch_=1, aperture_nmu_=0;
