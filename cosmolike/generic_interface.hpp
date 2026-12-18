@@ -208,10 +208,6 @@ class PointMass
 // ---------------------------------------------------------------------------
 
 
-void init_nonlimber_accuracy_boost(
-    const double nonlimber_boost
-  );
-
 // Integer multiplier of the intervals of the lensing-efficiency scale-factor
 // grid (Ntable.N_a), on top of the accuracy boost; 1 to 16, reset default 1.
 void init_lensing_efficiency_refinement(

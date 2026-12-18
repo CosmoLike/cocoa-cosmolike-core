@@ -4,6 +4,19 @@
 
 namespace cosmolike_interface
 {
+void init_nonlimber_accuracy_boost(
+    const double nonlimber_boost
+  );
+
+// Apply the global boost to the same radial grid. The caller,
+// init_accuracy_boost, redraws Ntable.random after updating all tables.
+void apply_nonlimber_accuracy_boost(
+    const double accuracy_boost
+  );
+
+// Forget the previous model's grid size and global boost at initial_setup.
+void reset_nonlimber_accuracy_baseline();
+
 // Upper redshift of the galaxy and cluster non-Limber FFTLog grids.
 // Finite and >= 4; reset default 4. Changing it invalidates radial tables.
 void init_nonlimber_zmax(

@@ -172,28 +172,6 @@ void initial_setup()
 // sits in the struct, not in this file, because the 3pcf bridge also
 // installs the source table: every installer writes the same record.
 
-// ---------------------------------------------------------------------------
-// The unboosted NL_Nchi and the last global accuracy boost, shared by
-// init_accuracy_boost and init_nonlimber_accuracy_boost so that the same
-// rule holds whichever of the two runs last (the baseline is captured
-// once per setup, by the first of them to run after initial_setup,
-// before either has scaled NL_Nchi).
-//
-// The non-Limber chi grid is endpoint-inclusive in log chi (cosmo2D.c:
-// dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1)), so only interval
-// doubling nests its nodes: NL_Nchi - 1 = (baseline - 1)*m with m a
-// power of two. The old ceil(baseline * boost) re-placed every node at
-// every boost, and two grids then differed by node placement as well as
-// resolution: a thin-bin survey measured delta chi2 = 1.3, 1.1 across
-// consecutive doublings 8192 -> 16384 -> 32768 - a placement floor, not
-// convergence. Nested refinement (the N_a scheme of init_accuracy_boost)
-// makes a higher boost strictly tighten the same grid, for the FKEM
-// paths and the low-rank engine alike. A combined factor at or below 1
-// keeps ceil(baseline * factor), as N_a does.
-// ---------------------------------------------------------------------------
-static int nl_nchi_base = 0;
-static double nl_accuracy_boost = 1.0;
-
 // The baselines init_accuracy_boost multiplies by the boost: boost_base
 // holds the unboosted table sizes, fpt_boost_base the unboosted
 // C-FAST-PT internal grid fraction (Ntable.FPT_internal_accuracy_boost).
@@ -202,8 +180,8 @@ static double nl_accuracy_boost = 1.0;
 // already boosted size.
 //
 // They last one setup, not the whole process: reset_boost_baselines,
-// called from initial_setup, clears them together with the shared
-// non-Limber baseline above. A second likelihood built in the same
+// called from initial_setup, clears them together with the
+// non-Limber radial-grid baseline. A second likelihood built in the same
 // process then scales its own values, including a value a dedicated
 // setter such as init_fpt_internal_boost wrote before the boost call;
 // baselines kept for the whole process would silently hand it the first
@@ -220,75 +198,8 @@ static void reset_boost_baselines(void)
     boost_base[i] = 0;
   }
   fpt_boost_base = 0.0;
-  nl_nchi_base = 0;
-  nl_accuracy_boost = 1.0;
+  reset_nonlimber_accuracy_baseline();
   n_a_accuracy_boost = 1.0;
-}
-
-static void set_nl_nchi(void)
-{
-  const double f = nl_accuracy_boost*Ntable.NL_Nchi_boost;
-  if (f > 1.0) {
-    const double m = pow(2.0, ceil(log2(f)));
-    if (m > 1024.0) {
-      critical("set_nl_nchi: the non-Limber chi-grid factor {} (the "
-               "accuracy and non-Limber boosts, rounded up to a power of "
-               "two) exceeds the cap 1024", m);
-      exit(1);
-    }
-    Ntable.NL_Nchi = (nl_nchi_base - 1)*((int) m) + 1;
-  }
-  else {
-    Ntable.NL_Nchi = (int) ceil(nl_nchi_base*f);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Refine the non-Limber FFTLog chi grid on top of the accuracy boost:
-// NL_Nchi - 1 = 511 * m, with m the combined accuracy_boost *
-// nonlimber_boost rounded up to a power of two (the nested rule at
-// set_nl_nchi; 512 = the baseline). The yaml key nonlimber_accuracyboost
-// of every likelihood.
-//
-// Why a separate knob: the non-Limber C_l (C_gs_tomo, C_cl_tomo and their
-// Fourier-space versions) sample the radial kernels on a log chi grid over
-// z = 0.002 - 4, and narrow lens bins need a finer grid than the rest of
-// cosmolike needs tables. Measured at the 3x2pt fiducial with
-// non-Limber gg: roman_kl (10 narrow bins) moves by delta^T C^-1 delta =
-// 8.4, 0.09, 1e-5 from NL_Nchi 512 to 1024, 2048, 4096, while roman_fourier,
-// roman_real and lsst_y1 move by <= 1e-4 already from 512 to 1024. Raising
-// the global accuracy boost would refine NL_Nchi too, together with every
-// other table; this refines it alone. The accuracy boost stays global: it
-// multiplies NL_Nchi as before, on top of this factor.
-//
-// Cache invalidation:
-// bumps Ntable.random.
-//
-// Validation: nonlimber_boost > 0, else critical() + exit(1).
-//
-// Parameters:
-//   nonlimber_boost - NL_Nchi multiplier on top of the accuracy boost (> 0)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_nonlimber_accuracy_boost(const double nonlimber_boost)
-{
-  static constexpr std::string_view fname = "init_nonlimber_accuracy_boost"sv;
-  debug("{}: {}", fname, errbegins);
-  if (!(nonlimber_boost > 0)) {
-    critical("{}: invalid nonlimber_boost = {}", fname, nonlimber_boost);
-    exit(1);
-  }
-  if (0 == nl_nchi_base) {
-    nl_nchi_base = Ntable.NL_Nchi;
-  }
-  Ntable.NL_Nchi_boost = nonlimber_boost;
-  set_nl_nchi();
-  debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
-  debug("{}: {}", fname, errends);
-  return;
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +207,7 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 // Ntable.N_a, from its unboosted value boost_base[0], the last accuracy
 // boost and Ntable.N_a_refinement. init_accuracy_boost and
 // init_lensing_efficiency_refinement both call it, so the same rule holds
-// whichever of the two runs last (the idiom of set_nl_nchi).
+// whichever of the two runs last.
 //
 // The grid is endpoint-inclusive, so N_a - 1 counts its intervals. The
 // boost multiplies them by m, a power of two up to 16; the refinement r
@@ -401,7 +312,7 @@ int get_lensing_efficiency_nodes()
 //   Ntable.sigma_gauss_ninv           the Gaussian variance tables)
 //   Ntable.NL_Nchi                 -> nested interval doubling of the
 //                                     combined boost * NL_Nchi_boost
-//                                     (the rule at set_nl_nchi)
+//                                     (apply_nonlimber_accuracy_boost)
 //   Ntable.nz_fine_sampling_factor -> ceil(baseline * boost)
 //   Ntable.FPT_internal_accuracy_boost -> baseline * boost (double)
 //
@@ -519,18 +430,10 @@ void init_accuracy_boost(
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
       static_cast<int>(ceil(boost_base[2]*accuracy_boost));
 
-  // NL_Nchi: the baseline shared with init_nonlimber_accuracy_boost (see
-  // nl_nchi_base); the combined boost refines by nested interval
-  // doubling (the rule at set_nl_nchi)
-  if (0 == nl_nchi_base) {
-    nl_nchi_base = Ntable.NL_Nchi;
-  }
-  nl_accuracy_boost = accuracy_boost;
-  set_nl_nchi();
-  // the same boost in the shared struct, where cosmo2D.c reads it: above 1
-  // it divides the non-Limber early-exit tolerances (nonlimber_tolerance_gg
-  // and _gs there); the Ntable.random bump at the end rebuilds the
-  // real-space caches that hold C_l of the old tolerance
+  apply_nonlimber_accuracy_boost(accuracy_boost);
+  // Above one, this boost also tightens the early-exit tolerances in
+  // cosmo2D_nonlimber.c. The final Ntable.random update invalidates
+  // the real-space spectra computed with the previous tolerances.
   Ntable.accuracy_boost = accuracy_boost;
   debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
 

@@ -17,6 +17,109 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
+// The unboosted NL_Nchi and the last global accuracy boost, shared by
+// init_accuracy_boost and init_nonlimber_accuracy_boost so that the same
+// rule holds whichever of the two runs last (the baseline is captured
+// once per setup, by the first of them to run after initial_setup,
+// before either has scaled NL_Nchi).
+//
+// The non-Limber engines include both ends of their log chi grid.
+// With dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1), only interval
+// doubling nests its nodes: NL_Nchi - 1 = (baseline - 1)*m with m a
+// power of two. The old ceil(baseline * boost) re-placed every node at
+// every boost, and two grids then differed by node placement as well as
+// resolution: a thin-bin survey measured delta chi2 = 1.3, 1.1 across
+// consecutive doublings 8192 -> 16384 -> 32768 - a placement floor, not
+// convergence. Nested refinement (the N_a scheme of init_accuracy_boost)
+// makes a higher boost strictly tighten the same grid, for the FKEM
+// paths and the low-rank engine alike. A combined factor at or below 1
+// keeps ceil(baseline * factor), as N_a does.
+// ---------------------------------------------------------------------------
+static int nl_nchi_base = 0;
+static double nl_accuracy_boost = 1.0;
+
+static void set_nl_nchi(void)
+{
+  const double f = nl_accuracy_boost*Ntable.NL_Nchi_boost;
+  if (f > 1.0) {
+    const double m = pow(2.0, ceil(log2(f)));
+    if (m > 1024.0) {
+      critical("set_nl_nchi: the non-Limber chi-grid factor {} (the "
+               "accuracy and non-Limber boosts, rounded up to a power of "
+               "two) exceeds the cap 1024", m);
+      exit(1);
+    }
+    Ntable.NL_Nchi = (nl_nchi_base - 1)*((int) m) + 1;
+  }
+  else {
+    Ntable.NL_Nchi = (int) ceil(nl_nchi_base*f);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The YAML key nonlimber_accuracyboost refines the FFTLog radial grid.
+// For a combined boost above one, NL_Nchi - 1 = 511 * m on the default
+// 512-point grid. Here m is accuracy_boost * nonlimber_boost rounded
+// up to a power of two. See set_nl_nchi for the sub-unity rule.
+//
+// Why a separate knob: the non-Limber C_l (C_gs_tomo, C_cl_tomo and their
+// Fourier-space versions) sample the radial kernels on a log chi grid over
+// z = 0.002 to Ntable.NL_zmax (default 4.0, set by init_nonlimber_zmax).
+// Narrow lens bins need finer radial sampling than the other tables.
+// Measured at the 3x2pt fiducial with
+// non-Limber gg: roman_kl (10 narrow bins) moves by delta^T C^-1 delta =
+// 8.4, 0.09, 1e-5 from NL_Nchi 512 to 1024, 2048, 4096, while roman_fourier,
+// roman_real and lsst_y1 move by <= 1e-4 already from 512 to 1024. Raising
+// the global accuracy boost would refine NL_Nchi too, together with every
+// other table; this refines it alone. The accuracy boost stays global: it
+// multiplies NL_Nchi as before, on top of this factor.
+//
+// Cache invalidation:
+// bumps Ntable.random.
+//
+// Validation: nonlimber_boost > 0, else critical() + exit(1).
+//
+// Parameters:
+//   nonlimber_boost - NL_Nchi multiplier on top of the accuracy boost (> 0)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_nonlimber_accuracy_boost(const double nonlimber_boost)
+{
+  static constexpr std::string_view fname = "init_nonlimber_accuracy_boost"sv;
+  debug("{}: {}", fname, errbegins);
+  if (!(nonlimber_boost > 0)) {
+    critical("{}: invalid nonlimber_boost = {}", fname, nonlimber_boost);
+    exit(1);
+  }
+  if (0 == nl_nchi_base) {
+    nl_nchi_base = Ntable.NL_Nchi;
+  }
+  Ntable.NL_Nchi_boost = nonlimber_boost;
+  set_nl_nchi();
+  debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
+  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+void apply_nonlimber_accuracy_boost(const double accuracy_boost)
+{
+  if (0 == nl_nchi_base) {
+    nl_nchi_base = Ntable.NL_Nchi;
+  }
+  nl_accuracy_boost = accuracy_boost;
+  set_nl_nchi();
+}
+
+void reset_nonlimber_accuracy_baseline()
+{
+  nl_nchi_base = 0;
+  nl_accuracy_boost = 1.0;
+}
+
+// ---------------------------------------------------------------------------
 // Set the upper redshift of the non-Limber FFTLog distance grids.
 // The lower endpoint stays at z = 0.002. Galaxy clustering, galaxy-galaxy
 // lensing and cluster clustering read this same upper endpoint; the YAML
