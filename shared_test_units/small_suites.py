@@ -739,15 +739,24 @@ def _cluster_files(
     return cov_file, mask_file, data_file
 
 
-def build_cluster_input_tests(ci):
+def build_cluster_input_tests(
+    ci,  # the project's compiled module
+    test_file,  # the project test module that runs each child
+):
     """Bind IPCluster and early bounds checks to either compiled interface."""
-    from .common import assert_aborts
+    from .common import assert_aborts, own_process, require_cocoa_environment
 
     class TestClusterInput(unittest.TestCase):
         """Check the compiled count and correlation paths on synthetic data."""
 
-        def setUp(self):
+        # unittest runs setUp in the parent before a decorated method.
+        # Keep all native setup and cleanup inside the isolated child.
+        def prepare(self):
             """Build one count and five angular samples, all initially retained."""
+            requested = os.environ.get("COCOA_TEST_INTERFACE_DIR")
+            if requested is not None and Path(ci.__file__).parent.resolve() != Path(requested).resolve():
+                raise RuntimeError(f"Expected the cluster interface in {requested}, got {ci.__file__}")
+            require_cocoa_environment()
             tempdir = tempfile.TemporaryDirectory()
             self.addCleanup(tempdir.cleanup)
             self.folder = Path(tempdir.name)
@@ -778,8 +787,10 @@ def build_cluster_input_tests(ci):
                 self.covariance if covariance is None else covariance,
                 **format_args)
 
+        @own_process(test_file)
         def test_covariance_formats_and_inverse(self):
             """All six layouts give one exactly symmetric inverse."""
+            self.prepare()
 
             for format_args in (
                 {"columns": 3}, {"columns": 4}, {"columns": 10},
@@ -798,8 +809,13 @@ def build_cluster_input_tests(ci):
                         inverse, np.linalg.inv(self.covariance), rtol=1e-12,
                         atol=1e-12)
 
+        @own_process(test_file)
         def test_malformed_inputs_are_refused(self):
             """Invalid measurements must be refused even in masked rows."""
+            # This process forks to check rejection. read_table must not
+            # start an OpenMP team in the child just to parse a bad file.
+            ci.set_omp_threads(n=1)
+            self.prepare()
             cases = (
                 ("fractional mask", "mask", -1, 0.5),
                 ("rounded mask", "mask", -1, 1.9),
@@ -807,7 +823,8 @@ def build_cluster_input_tests(ci):
                 ("infinite mask", "mask", -1, np.inf),
                 ("masked NaN data", "data_masked", -1, np.nan),
                 ("infinite data", "data", 0, np.inf),
-                ("masked NaN covariance", "cov_masked", -1, np.nan),
+                ("masked NaN diagonal", "cov_diag_masked", -1, np.nan),
+                ("masked NaN cross term", "cov_masked", -1, np.nan),
                 ("NaN covariance", "cov", 0, np.nan),
             )
             for label, target, index, value in cases:
@@ -819,7 +836,10 @@ def build_cluster_input_tests(ci):
                     elif target in ("data", "data_masked"):
                         data[index] = value
                     else:
-                        covariance[index, index] = value
+                        if "cov_masked" == target:
+                            covariance[0, index] = value
+                        else:
+                            covariance[index, index] = value
                     if target.endswith("_masked"):
                         mask[index] = 0
                     paths = self.write(mask=mask, data=data, covariance=covariance)
@@ -864,9 +884,22 @@ def build_cluster_input_tests(ci):
                     theory[0] = value
                     assert_aborts(lambda: ci.compute_chi2_cluster(theory.tolist()))
 
+        @own_process(test_file)
         def test_cluster_kernels(self):
             """Exercise independent probes before testing invalid inputs."""
+            self.prepare()
+            _check_cluster_batch_rejections(ci)
             _cluster_kernel_checks(ci=ci, directory=self.folder)
+
+            for redshift in (-1.0, -1.5):
+                with self.subTest(redshift=redshift):
+                    assert_aborts(lambda redshift=redshift:
+                                  ci.prob_richness_bin_given_m(
+                                      lnM=np.log(2.e14), z=redshift, nl=0))
+                    assert_aborts(lambda redshift=redshift:
+                                  ci.prob_richness_bin_given_m(
+                                      lnM=np.array([np.log(2.e14)]),
+                                      z=np.array([redshift])))
 
             for value in (0.0, -1.0, np.nan, np.inf):
                 with self.subTest(k=value):
@@ -899,6 +932,30 @@ def build_cluster_input_tests(ci):
                         assert_aborts(lambda method=method: method(
                             l=np.array([value])))
 
+            for sigma in (0.0, -0.1, 1.e-180, 1.e180):
+                with self.subTest(sigma_int=sigma):
+                    assert_aborts(lambda sigma=sigma:
+                                  ci.set_nuisance_cluster_mor(
+                                      MOR=[4.26, 0.943, sigma, 0.207]))
+
+            _check_area_reset(ci=ci, directory=self.folder)
+            # A representable scatter below the ordinary absolute comparison
+            # tolerance must replace zero, even on the first call after reset.
+            ci.init_cluster_richness_bins(lambda_min=[20.], lambda_max=[30.])
+            ci.set_nuisance_cluster_mor(MOR=[4.26, 0.943, 1.e-50, 0.207])
+            probability = ci.prob_richness_bin_given_m(lnM=32., z=0.4, nl=0)
+            assert np.isfinite(probability) and 0. <= probability <= 1.
+
+            # With no selection bias, only the setup guard can reject this.
+            ci.init_cluster_model(
+                mor_model=0,
+                kernel_mode=1,
+                selection_model=0,
+                ytransform=0,
+                include_ia=0,
+                magnification=0.,
+            )
+            assert_aborts(ci.get_cluster_selection_factor)
 
     return TestClusterInput
 
@@ -999,14 +1056,82 @@ def _cluster_kernel_checks(ci, directory):
         assert np.isfinite(repeated).all()
     np.testing.assert_array_equal(repeated, cc)
 
+    # A vanishing abundance gives no angular signal. Keep a positive
+    # selection in the input file but let its product with the density
+    # floor underflow, so this really tests a zero normalized kernel.
+    tiny = table.copy()
+    tiny[:, 1] *= 1.e-315
+    ci.set_nuisance_cluster_mor(MOR=[100., 0., 0.15, 0.])
+    ci.set_cluster_zdist(nofz=tiny, zbin_min=[0.2], zbin_max=[0.6])
+    assert 0. == ci.g_cluster(a=1., ni=0, nl=0)
+    np.testing.assert_array_equal(ci.w_cc_tomo(limber=0), np.zeros_like(cc))
+
+    # If only the first richness bin is empty, the second bin supplies the
+    # growth pivot. Its auto-correlation must agree with that bin on its own.
+    ci.set_nuisance_cluster_mor(MOR=mor)
+    single = ci.w_cc_tomo(limber=0).copy()
+    assert np.isfinite(single).all() and np.any(single)
+    ci.init_cluster_richness_bins(lambda_min=[1.e-4, 20.], lambda_max=[1.e-3, 30.])
+    ci.init_cluster_pairs(cg_lens_bin=[-1])
+    assert 0. == ci.g_cluster(a=1., ni=0, nl=0)
+    assert 0. < ci.g_cluster(a=1., ni=0, nl=1)
+    mixed = ci.w_cc_tomo(limber=0)
+    np.testing.assert_array_equal(mixed[:, 1, 1, :], single[:, 0, 0, :])
+    assert not np.any(mixed[:, 0, :, :])
+    assert not np.any(mixed[:, :, 0, :])
+
+    # A linear ramp ending at zero must return exactly the stored endpoint.
+    edge = np.linspace(0.12, 0.53, 9)
+    values = np.ones_like(edge)
+    values[-1] = 0.
+    ci.set_cluster_zdist(
+        nofz=np.column_stack((edge, values)),
+        zbin_min=[0.2],
+        zbin_max=[0.5],
+        zmid_convention=1,
+    )
+    assert 0. == ci.phi_cluster(z=edge[-1], ni=0)
+
     # The same radial inputs also support cluster lensing and the
     # cross-correlation with a galaxy sample.
     survey_and_cli.initialize(ci=ci, directory=directory, lens_stretch=(1., 1.))
+    ci.init_binning(ntheta_bins=5, theta_min_arcmin=2.5, theta_max_arcmin=250.)
+    ci.init_survey_parameters(surveyname="test", area=4000., sigma_e=0.)
+    ci.init_lmax_nonlimber(lmax=150)
     install("6x2pt_N")
     _check_cluster_arrays(ci=ci, directory=directory, table=table, mor=mor)
+    _check_alternating_cluster_probes(ci=ci, mor=mor)
 
 
-def _check_cluster_arrays(ci, directory, table, mor):
+def _check_alternating_cluster_probes(
+    ci,   # compiled cluster interface
+    mor,  # fiducial mass-richness parameters
+):
+    """The smaller cc and larger cg transforms reuse the same radial rows."""
+    # Vary the mass relation to force new transforms rather than reading
+    # cached correlations. A call to cg must not leave stale lens rows in cc.
+    cc = ci.w_cc_tomo(limber=0).copy()
+    cg = ci.w_cg_tomo(limber=0).copy()
+    changed = list(mor)
+    changed[0] += 0.03
+    ci.set_nuisance_cluster_mor(MOR=changed)
+    changed_cc = ci.w_cc_tomo(limber=0)
+    changed_cg = ci.w_cg_tomo(limber=0)
+    for values in (cc, cg, changed_cc, changed_cg):
+        assert np.isfinite(values).all()
+    assert not np.array_equal(cc, changed_cc)
+    assert not np.array_equal(cg, changed_cg)
+    ci.set_nuisance_cluster_mor(MOR=mor)
+    np.testing.assert_array_equal(ci.w_cc_tomo(limber=0), cc)
+    np.testing.assert_array_equal(ci.w_cg_tomo(limber=0), cg)
+
+
+def _check_cluster_arrays(
+    ci,         # compiled cluster interface
+    directory,  # private files of this survey
+    table,      # redshift and selection probability
+    mor,        # mass-richness parameters
+):
     """Check inputs and angular spectra after installing both catalogs."""
     z = table[:, 0].copy()
     # A sliced selection table must work without making the caller's
@@ -1051,13 +1176,115 @@ def _check_cluster_arrays(ci, directory, table, mor):
         views = [readonly(values) for values in args]
         np.testing.assert_array_equal(function(*views), reference)
 
-    _check_disabled_alignment(ci=ci, directory=directory)
-    for function in (ci.C_cs_tomo_limber, ci.C_cc_tomo_limber, ci.C_cg_tomo_limber):
+    masses = np.log(np.linspace(2.e14, 5.e14, 17)).tolist()
+    expected = ci.prob_richness_bin_given_m(
+        lnM=np.asarray(masses), z=np.array([0.3]))
+    np.testing.assert_array_equal(
+        ci.prob_richness_bin_given_m(lnM=masses, z=[0.3]), expected)
+    integer_ells = np.array([100, 200], dtype=np.int64)
+    np.testing.assert_array_equal(
+        ci.C_cc_tomo_limber(l=integer_ells),
+        ci.C_cc_tomo_limber(l=integer_ells.astype(float)))
+    float32_z = np.array([0.25, 0.5], dtype=np.float32)
+    np.testing.assert_array_equal(
+        ci.phi_cluster(z=float32_z),
+        ci.phi_cluster(z=float32_z.astype(float)))
+    np.testing.assert_array_equal(
+        ci.phi_cluster(z=np.array([[0.3], [0.4]])),
+        ci.phi_cluster(z=np.array([0.3, 0.4])))
+
+    with pytest.raises(ValueError, match="vector or a single column"):
+        ci.phi_cluster(z=np.ones((2, 2)))
+    with pytest.raises(ValueError, match="cluster table"):
+        ci.set_cluster_area(area=np.ones((2, 2, 2)))
+
+    _check_cluster_c_guards(ci)
+
+    variable = ci.N_cluster_tomo().copy()
+    ci.set_cluster_area(area=np.empty((0, 2)))
+    constant = ci.N_cluster_tomo()
+    assert np.all(constant > variable)
+    ci.set_cluster_area(area=area)
+    np.testing.assert_array_equal(ci.N_cluster_tomo(), variable)
+
+    for function in (
+        ci.C_cs_tomo_limber,
+        ci.C_cc_tomo_limber,
+        ci.C_cg_tomo_limber,
+    ):
         assert function(100, 0, 0, 0) == function(100., 0, 0, 0)
+    _check_disabled_alignment(ci=ci, directory=directory)
 
 
-def _check_disabled_alignment(ci, directory):
-    """An inactive intrinsic alignment model must never be evaluated."""
+def _check_cluster_c_guards(ci):
+    """Call exported C readers with valid and malformed arguments."""
+    from .common import assert_aborts
+
+    library = CDLL(ci.__file__)
+    probability = library.prob_richness_bin_given_m
+    probability.argtypes = [c_double, c_double, c_int]
+    probability.restype = c_double
+    assert 0. <= probability(np.log(2.e14), 0.3, 0) <= 1.
+    assert_aborts(lambda: probability(np.log(2.e14), -1.0, 0))
+    assert_aborts(lambda: probability(np.nan, 0.3, 0))
+    for name in ("ncl_richness", "bcl_richness", "phi_cluster", "nz_cluster"):
+        function = getattr(library, name)
+        bins = (0, 0) if "nz_cluster" == name else (0,)
+        function.argtypes = [c_double] + [c_int]*len(bins)
+        function.restype = c_double
+        assert np.isfinite(function(0.75, *bins))
+        assert_aborts(lambda function=function, bins=bins: function(np.nan, *bins))
+
+    for probe in ("cs", "cc", "cg"):
+        scalar = getattr(library, f"C_{probe}_tomo_limber")
+        scalar.argtypes = [c_double, c_int, c_int, c_int]
+        scalar.restype = c_double
+        assert np.isfinite(scalar(100., 0, 0, 0))
+        assert_aborts(lambda scalar=scalar: scalar(np.nan, 0, 0, 0))
+        assert_aborts(lambda scalar=scalar: scalar(0., 0, 0, 0))
+        if "cg" == probe:
+            # Lens bin one is not paired. Invalid multipoles must still fail.
+            assert 0. == scalar(100., 0, 0, 1)
+            assert_aborts(lambda: scalar(np.nan, 0, 0, 1))
+
+
+
+def _check_cluster_batch_rejections(ci):
+    """Reject malformed public batches before setup, allocation or OpenMP."""
+    from .common import assert_aborts
+
+    # There is no valid projection yet. Check the actual diagnostic so
+    # failing later on missing survey inputs cannot make this test pass.
+    ci.initial_setup()
+    library = CDLL(ci.__file__)
+    multipole = (c_double * 1)(100.)
+    output = cast(multipole, c_void_p)
+    for probe in ("cs", "cc", "cg"):
+        batch = getattr(library, f"C_{probe}_tomo_limber_nointerp_ells")
+        batch.argtypes = [POINTER(c_double), c_int, c_void_p]
+        batch.restype = None
+        cases = (
+            (multipole, -1, output),
+            (multipole, 0, output),
+            (multipole, 1, None),
+            (None, 1, output),
+        )
+        for arguments in cases:
+            with tempfile.TemporaryFile() as diagnostic:
+                def invalid_batch():
+                    os.dup2(diagnostic.fileno(), 2)
+                    batch(*arguments)
+
+                assert_aborts(invalid_batch)
+                diagnostic.seek(0)
+                assert b"invalid cluster multipole batch" in diagnostic.read()
+
+
+def _check_disabled_alignment(
+    ci,         # compiled cluster interface
+    directory,  # private folder for the native probe
+):
+    """Check inactive alignment and expose the native area cache key."""
     import ctypes
     import shlex
 
@@ -1066,24 +1293,31 @@ def _check_disabled_alignment(ci, directory):
     source = directory / "ia_mode.c"
     library = directory / "ia_mode.so"
     source.write_text(
+        '#include <stdint.h>\n'
         '#include "cosmolike/structs.h"\n'
+        '#include "cosmolike/cluster_data_vector/structs_cluster.h"\n'
         'int change_ia(nuisanceparams *state, int mode) {\n'
         '  int previous = state->IA;\n'
         '  state->IA = mode;\n'
         '  return previous;\n'
         '}\n'
+        'uint64_t read_random_area(clusterparams *state) {\n'
+        '  return state->random_area;\n'
+        '}\n'
     )
     compiler = shlex.split(os.environ.get("C_COMPILER", "cc"))
     mode = "-dynamiclib" if sys.platform == "darwin" else "-shared"
     code = Path(__file__).resolve().parents[2]
+    include_args = [
+        "-I", str(code / "cosmolike_core"),
+        "-I", str(code.parents[1] / ".local/include"),
+    ]
+    conda_prefix = os.environ.get("CONDA_PREFIX")
+    if conda_prefix:
+        include_args.extend(["-I", str(Path(conda_prefix) / "include")])
     run_worker(
-        args=compiler + [
-            mode, "-fPIC",
-            "-I", str(code / "cosmolike_core"),
-            "-I", str(code.parents[1] / ".local/include"),
-            "-I", str(Path(os.environ["CONDA_PREFIX"]) / "include"),
-            str(source), "-o", str(library),
-        ],
+        args=compiler + [mode, "-fPIC"] + include_args + [
+            str(source), "-o", str(library)],
         check=True,
     )
     probe = ctypes.CDLL(str(library))
@@ -1098,6 +1332,24 @@ def _check_disabled_alignment(ci, directory):
     finally:
         probe.change_ia(address, previous)
     np.testing.assert_array_equal(actual, baseline)
+
+
+def _check_area_reset(
+    ci,         # compiled cluster interface
+    directory,  # folder containing the existing C probe
+):
+    """Read the native area nonce before and after initial_setup."""
+    import ctypes
+
+    probe = ctypes.CDLL(str(directory / "ia_mode.so"))
+    probe.read_random_area.argtypes = [ctypes.c_void_p]
+    probe.read_random_area.restype = ctypes.c_uint64
+    cluster_state = ctypes.c_byte.in_dll(ctypes.CDLL(ci.__file__), "cluster")
+    cluster_address = ctypes.addressof(cluster_state)
+    area_key = probe.read_random_area(cluster_address)
+    ci.initial_setup()
+    reset_key = probe.read_random_area(cluster_address)
+    assert 0 != area_key and 0 != reset_key and reset_key != area_key
 
 
 # Check each real-space projection's quadrature control and native setter.
