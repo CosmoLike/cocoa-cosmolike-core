@@ -10,9 +10,6 @@
 
 // Abort on invalid input like the data-vector layer: print through
 // the shared logger, then end the process. No C++ exceptions.
-using spdlog::critical;
-using std::exit;
-
 namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Copy one NumPy argument into an owning Armadillo container.

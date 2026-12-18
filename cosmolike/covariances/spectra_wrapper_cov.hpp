@@ -10,18 +10,12 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Armadillo notebook wrappers of the covariance components and matrices.
 //
-// The notebook bindings, python_components_cov.cpp and
-// generic_interface_cov.cpp, copy each NumPy argument with
-// notebook_input_cov: C-order, Fortran-order and sliced arrays are all
-// accepted, and the caller's array is never modified. The wrappers in
-// components_wrapper_cov.cpp and covariance_wrapper_cov.cpp check shapes
-// and physical domains, copy into row-major C workspaces and call the
-// shared covariance C routines, which own every integral, SIMD loop and
-// OpenMP team. Results return as owning Armadillo objects that CARMA
-// exports to NumPy; a dict or tuple groups several named results.
-// The production interface (production_interface_cov.cpp,
-// components_interface_cov.cpp, matrix_interface_cov.cpp) calls the same
-// C routines on borrowed contiguous NumPy arrays instead.
+// The notebook bindings in each *_wrapper_cov.cpp file copy NumPy
+// inputs with notebook_input_cov into owning Armadillo containers. These
+// wrappers check shapes and domains, copy into C workspaces, and call the
+// shared covariance routines. CARMA exports the results to owned NumPy
+// arrays. Production interfaces call the same C routines on borrowed,
+// contiguous NumPy inputs.
 //
 // Axes are listed [first,second,...] in Armadillo index order, which is
 // also the NumPy shape. Core units: distances and f_K in c/H0, wavenumbers

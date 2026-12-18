@@ -10,6 +10,7 @@ void bind_production_gaussian_cov(pybind11::module_& module);
 void bind_production_gaussian_matrices_cov(pybind11::module_& module);
 void bind_covariance_gaussian_notebook(pybind11::module_& module);
 using cov_array = pybind11::array_t<double, pybind11::array::c_style>;
+using cov_int_array = pybind11::array_t<int, pybind11::array::c_style>;
 void finite_cov(const cov_array&, const char*);
 void vector_cov(const cov_array&, const char*);
 void matrix_cov(const cov_array&, const char*);

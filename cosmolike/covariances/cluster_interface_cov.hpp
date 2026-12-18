@@ -5,7 +5,8 @@
 
 // The Python docstring of covariance_cluster_nonlimber, shared by the
 // notebook and the production bindings.
-#define CLUSTER_NONLIMBER_DOC R"doc(Non-Limber correction of every joint cluster-forecast spectrum.
+#define CLUSTER_NONLIMBER_DOC \
+  R"doc(Non-Limber correction of every joint cluster-forecast spectrum.
 
 Arguments:
     a_edges: float64 [npanel+1], the scale-factor panels of the Limber
@@ -38,5 +39,6 @@ namespace cosmolike_interface {
 // Call bind_covariance(module) first; it creates that submodule.
 void bind_covariance_cluster(pybind11::module_& module);
 void bind_production_cluster_cov(pybind11::module_& module);
+void bind_covariance_cluster_notebook(pybind11::module_& module);
 }
 #endif

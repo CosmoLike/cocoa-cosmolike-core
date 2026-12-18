@@ -119,8 +119,5 @@ arma::Mat<double> covariance_project_connected_cpp(
     const arma::Col<double>& measure     // (node), dchi/(area*f_K^6)
   );
 
-// Register the Gaussian and connected matrix bindings above on a notebook
-// module; the definition is in python_components_cov.cpp.
-void bind_covariance_wrappers(pybind11::module_& module);
 }
 #endif

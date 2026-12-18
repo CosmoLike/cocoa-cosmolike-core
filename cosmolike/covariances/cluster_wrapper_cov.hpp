@@ -9,14 +9,14 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 // Armadillo notebook wrappers of the cluster covariance components.
 //
-// generic_interface_cluster_cov.cpp copies each NumPy argument with
+// The notebook binding copies each NumPy argument with
 // notebook_input_cov: C-order, Fortran-order and sliced arrays are all
 // accepted, and the caller's array is never modified. The wrappers in
 // cluster_wrapper_cov.cpp check shapes and domains, copy into C row
-// workspaces and call the shared *_cluster_cov.c routines, which perform
+// workspaces and call the shared cluster_cov.c routines, which perform
 // every integral and OpenMP loop. Each result is an Armadillo matrix or
-// cube exported by CARMA into a Python dict; every NumPy array owns its
-// memory, independent of later calls. The production interface
+// cube exported by CARMA into a Python dict. A capsule keeps the storage
+// alive independently of later calls. The production interface
 // (cluster_interface_cov.cpp) calls the same C routines directly on
 // borrowed contiguous NumPy arrays.
 //
@@ -61,8 +61,8 @@ pybind11::dict covariance_cluster_spectra_cpp(
 // clusters (redshift bin major) and sources at l = 2..nonlimber_lmax,
 // with the Kaiser term on every density field when include_rsd is true;
 // zero for source-source pairs. Dict: ell arma::Col [nell] and correction
-// arma::Cube [nell,nfield,nfield], dimensionless, exactly symmetric. The
-// production binding (cluster_interface_cov.cpp) calls this function too.
+// arma::Cube [nell,nfield,nfield], dimensionless, exactly symmetric.
+// Production reads the same C kernel directly into NumPy arrays.
 pybind11::dict covariance_cluster_nonlimber_cpp(
     const arma::Col<double>& a_edges, // [npanel+1], increasing inside (0,1)
     const int nquad,                  // Gauss-Legendre nodes per panel

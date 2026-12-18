@@ -1,272 +1,35 @@
-#include <carma.h>
-#include "spectra_interface_cov.hpp"
-#include "cluster_interface_cov.hpp"
-#include "cluster_wrapper_cov.hpp"
-#include "notebook_bindings_cov.hpp"
-
-namespace py = pybind11;
-namespace cosmolike_interface {
-
-// ---------------------------------------------------------------------------
-// Register the cluster covariance layers on a cluster project's module.
-//
-// bind_production_cluster_cov adds the production bindings, which borrow
-// C-contiguous NumPy inputs, to the submodule module.covariance created
-// earlier by bind_covariance. These include production versions of the
-// catalog readers phi_cluster, ncl_richness, bcl_richness and
-// pcm_1h_richness; the project interface binds its own data-vector
-// versions of those readers on module itself.
-//
-// The five notebook bindings below share the production names; their
-// docstrings drop only the contiguity requirement (the non-Limber
-// correction takes one short vector, so both layers share one docstring
-// verbatim). Each lambda checks the
-// rank of every array argument and copies it with notebook_input_cov into
-// an owning Armadillo container (float64, or int32 for richness),
-// whatever the dtype and memory layout of the NumPy input. It forwards
-// the scalars unchanged and calls the *_cpp wrapper of
-// cluster_wrapper_cov.cpp. That wrapper repeats the production
-// validation, calls the same C routine, and exports owned NumPy arrays
-// through CARMA, so the axes and units in each docstring hold for both
-// layers. Threading is that of the shared C routine:
-// halo_samples_cluster_cov warms its core readers on the calling thread,
-// and every C routine runs its own OpenMP loops.
-// ---------------------------------------------------------------------------
-void bind_covariance_cluster(py::module_& module)
-{
-  bind_production_cluster_cov(module);
-
-  module.def("covariance_cluster_halo_samples",
-      [](
-          const py::object& a,
-          const py::object& k,
-          const py::object& lnm,
-          const py::object& dlnm) {
-        const arma::Col<double> a_input =
-            notebook_input_cov<arma::Col<double>>(a, 1);
-        const arma::Mat<double> k_input =
-            notebook_input_cov<arma::Mat<double>>(k, 2);
-        const arma::Col<double> lnm_input =
-            notebook_input_cov<arma::Col<double>>(lnm, 1);
-        const arma::Col<double> dlnm_input =
-            notebook_input_cov<arma::Col<double>>(dlnm, 1);
-        return covariance_cluster_halo_samples_cpp(
-            a_input,
-            k_input, lnm_input, dlnm_input);
-      },
-      R"doc(Sample the initialized halo/richness model on covariance nodes.
-
-Arguments (float64):
-    a: [state], limits.a_min <= a < 1.
-    k: [state,k], nonnegative wavenumbers in inverse c/H0.
-    lnm: [mass], ln(M/[Msun/h]) inside the core sigma mass range.
-    dlnm: [mass], positive quadrature weights for dlnM.
-Returns:
-    Owned weight[state,richness,mass], selected dn in (c/H0)^-3;
-    bias[state,mass], dimensionless linear halo bias;
-    profile[state,k,mass], (M/rho_m)*u_NFW in (c/H0)^3.
-    Pass these arrays to covariance_cluster_moments for mass integration.
-Scope:
-    Requires initialized massless cosmology, NFW, lognormal richness
-    selection and selection_model=0. The HMF amplitude follows the
-    initialized cluster hmf_alpha_mode. No redshift-bin selection, low-mass
-    completion, catalog normalization or environmental response is added.
-    Core reader tables are warmed serially; model settings are not changed.
-)doc",
-      py::arg("a"), py::arg("k"),
-      py::arg("lnm"), py::arg("dlnm"));
-
-  module.def("covariance_cluster_moments", [](
-          const py::object& weight,
-          const py::object& bias,
-          const py::object& profile) {
-        const arma::Cube<double> weight_input =
-            notebook_input_cov<arma::Cube<double>>(weight, 3);
-        const arma::Mat<double> bias_input =
-            notebook_input_cov<arma::Mat<double>>(bias, 2);
-        const arma::Cube<double> profile_input =
-            notebook_input_cov<arma::Cube<double>>(profile, 3);
-        return covariance_cluster_moments_cpp(
-            weight_input,
-            bias_input, profile_input);
-      },
-      R"doc(Integrate selected halo moments with supplied mass quadrature.
-
-Arguments (float64; one consistent length unit L):
-    weight: [state,selection,mass], dlnM*(dn/dlnM)*S_i, in L^-3.
-        S_i is the membership probability, included once, even for a
-        same-halo correlation with multiple cluster legs. Weight >= 0.
-    bias: [state,mass], finite linear halo bias, dimensionless.
-    profile: [state,k,mass], finite (M/rho)*u(k|M), in L^3.
-Returns:
-    density[state,selection]: n_i; biased_density[state,selection]:
-        integral dn S_i b. Both have units L^-3.
-    J01[state,selection,k] and J11[state,selection,k], dimensionless.
-    J02[state,selection,kpair], J03_KKQ[state,selection,kpair] and
-        J03_KQQ[state,selection,kpair], with units L^3,L^6,L^6.
-        Each named array owns its values. Pair order is the k-grid's
-        upper triangle: (0,0),(0,1),...,(1,1),... .
-    J_beta_mu = integral dn S_i b_beta product(profile), b_0=1, b_1=b.
-Scope:
-    These are unnormalized ingredients, not a covariance. No mass function,
-    low-mass completion, survey mask, shot noise or catalog normalization is
-    chosen. The fixed-selection interpretation requires S_i not to respond
-    to the background overdensity; an environmental derivative is separate.
-    Distinct exclusive observed categories share no same-halo term, even
-    when their true-mass distributions overlap. Their different-halo and
-    super-sample correlations must still be computed.
-)doc",
-      py::arg("weight"), py::arg("bias"),
-      py::arg("profile"));
-
-  module.def("covariance_cluster_spectra", [](
-          const py::object& ell,
-          const py::object& distance,
-          const py::object& dchi,
-          const py::object& base,
-          const py::object& window,
-          const py::object& bias,
-          const py::object& power,
-          const py::object& profile,
-          const py::object& richness,
-          const int nlens) {
-        const arma::Col<double> ell_input =
-            notebook_input_cov<arma::Col<double>>(ell, 1);
-        const arma::Col<double> distance_input =
-            notebook_input_cov<arma::Col<double>>(distance, 1);
-        const arma::Col<double> dchi_input =
-            notebook_input_cov<arma::Col<double>>(dchi, 1);
-        const arma::Mat<double> base_input =
-            notebook_input_cov<arma::Mat<double>>(base, 2);
-        const arma::Mat<double> window_input =
-            notebook_input_cov<arma::Mat<double>>(window, 2);
-        const arma::Mat<double> bias_input =
-            notebook_input_cov<arma::Mat<double>>(bias, 2);
-        const arma::Mat<double> power_input =
-            notebook_input_cov<arma::Mat<double>>(power, 2);
-        const arma::Cube<double> profile_input =
-            notebook_input_cov<arma::Cube<double>>(profile, 3);
-        const arma::Col<int> richness_input =
-            notebook_input_cov<arma::Col<int>>(richness, 1);
-        return covariance_cluster_spectra_cpp(
-            ell_input,
-            distance_input, dchi_input, base_input, window_input, bias_input,
-            power_input, profile_input, richness_input, nlens);
-      },
-      R"doc(Project every cluster-galaxy, cluster-source and cluster pair.
-
-Arguments (float64, except richness as int32):
-    ell: [nell], multipoles >= 2.
-    distance, dchi: [nnode], positive transverse distances/radial weights.
-    base: [nbase,nnode], biased galaxy windows followed by lensing windows.
-    window, bias: [ncluster,nnode], normalized q_c and selected bias b_c.
-    power: [nell,nnode], nonlinear matter P at k=(ell+1/2)/f_K.
-    profile: [nrichness,nell,nnode], selected P_cm^1h on the same grid.
-    richness: [ncluster], index of each category's selected profile.
-    nlens: number of leading galaxy fields in base, from 0 to nbase.
-Units:
-    One length unit L for distance/dchi; windows L^-1; power/profile L^3.
-    Bias and the returned angular spectra are dimensionless.
-Returns:
-    Owned arrays cluster_base[nell,ncluster,nbase] and
-    cluster_cluster[nell,ncluster,ncluster], the latter exactly symmetric.
-Model:
-    cc and cg use biased nonlinear matter power. Only cluster lensing
-    adds the selected halo's own mass profile. Source spectra include the
-    core harmonic spin factor. No noise, IA, magnification, RSD, non-Limber
-    correction or estimator transform is included. No global state changes.
-    Validate field positivity with catalog noise before Gaussian assembly.
-)doc",
-      py::arg("ell"), py::arg("distance"),
-      py::arg("dchi"), py::arg("base"),
-      py::arg("window"), py::arg("bias"),
-      py::arg("power"), py::arg("profile"),
-      py::arg("richness"), py::arg("nlens"));
-
-  module.def("covariance_cluster_nonlimber", [](
-          const py::object& a_edges,
-          const int nquad,
-          const int nwindow,
-          const bool include_rsd,
-          const int nonlimber_lmax,
-          const int nonlimber_nchi,
-          const double nonlimber_chi_min) {
-        const arma::Col<double> edges_input =
-            notebook_input_cov<arma::Col<double>>(a_edges, 1);
-        return covariance_cluster_nonlimber_cpp(
-            edges_input, nquad, nwindow, include_rsd, nonlimber_lmax,
-            nonlimber_nchi, nonlimber_chi_min);
-      },
-      CLUSTER_NONLIMBER_DOC,
-      py::arg("a_edges"), py::arg("nquad"), py::arg("nwindow"),
-      py::arg("include_rsd"), py::arg("nonlimber_lmax"),
-      py::arg("nonlimber_nchi") = 4097,
-      py::arg("nonlimber_chi_min") = 1.0e-6);
-
-  module.def("covariance_counts_shell", [](
-          const py::object& distance,
-          const py::object& density,
-          const py::object& derivative,
-          const double area_sr) {
-        const arma::Col<double> distance_input =
-            notebook_input_cov<arma::Col<double>>(distance, 1);
-        const arma::Mat<double> density_input =
-            notebook_input_cov<arma::Mat<double>>(density, 2);
-        const arma::Mat<double> derivative_input =
-            notebook_input_cov<arma::Mat<double>>(derivative, 2);
-        return covariance_counts_shell_cpp(
-            distance_input,
-            density_input, derivative_input, area_sr);
-      },
-      R"doc(Convert selected abundances into count densities and responses.
-
-Arguments (float64 arrays):
-    distance: float64 [nnode], positive f_K in one chosen length unit L.
-    density: float64 [ncount,nnode], selected abundance in L^-3,
-        including richness probability, completeness and redshift selection.
-    derivative: same shape, d(density)/d(delta_b), in L^-3. For a fixed
-        selection this is the selected, bias-weighted halo abundance.
-    area_sr: angular area, in steradians, inside (0,4*pi].
-Returns:
-    Dict with owned shell_density and shell_response arrays, both
-    [ncount,nnode] in L^-1. Neither contains radial quadrature weights.
-    Integrating shell_density over dchi gives the expected counts.
-    Use shell_response with the same background kernel and two-point
-    responses to assemble count-count and count-two-point SSC.
-Scope:
-    No mass-selection model, Poisson noise, non-SSC cross term or radial
-    integration is added. No global interface state is changed.
-)doc",
-      py::arg("distance"),
-      py::arg("density"),
-      py::arg("derivative"),
-      py::arg("area_sr"));
-}
-
-} // namespace cosmolike_interface
 #include <climits>
 #include <cmath>
-#include <vector>
-#include <memory>
 #include <cstdlib>
+#include <memory>
+#include <pybind11/numpy.h>
 #include <spdlog/spdlog.h>
+#include <vector>
+#include "cluster_interface_cov.hpp"
+#include "cluster_cov.h"
+#include "cosmolike/halo.h"
+#include "cosmolike/halo_cluster.h"
+#include "cosmolike/redshift_spline_cluster.h"
+#include "cosmolike/structs.h"
+#include "cosmolike/structs_cluster.h"
+#include "spectra_cov.h"
+#include "spectra_interface_cov.hpp"
 
 // Abort on invalid input like the data-vector layer: print through
 // the shared logger, then end the process. No C++ exceptions.
 using spdlog::critical;
 using std::exit;
-
-#include <pybind11/numpy.h>
-#include "spectra_cov.h"
-#include "cluster_cov.h"
-#include "cosmolike/halo_cluster.h"
-#include "cosmolike/redshift_spline_cluster.h"
-#include "cosmolike/halo.h"
-#include "cosmolike/structs.h"
-#include "cosmolike/structs_cluster.h"
-
-
+namespace py = pybind11;
 namespace cosmolike_interface {
+
+// Register cluster functions only in builds with cluster support.
+// The galaxy and shear registration has already created module.covariance.
+void bind_covariance_cluster(py::module_& module)
+{
+  bind_production_cluster_cov(module);
+  bind_covariance_cluster_notebook(module);
+}
+
 
 // ---------------------------------------------------------------------------
 // Production bindings for the cluster parts of the joint covariance.
@@ -325,7 +88,8 @@ static py::dict covariance_counts_shell(
       || derivative.shape(0) != density.shape(0)
       || derivative.shape(1) != density.shape(1)) {
     critical("{}: distance must be nonempty [nnode]; "
-      "density and derivative must both have shape [ncount,nnode], with ncount > 0", "covariance_counts_shell");
+      "density and derivative must both have shape "
+      "[ncount,nnode], with ncount > 0", "covariance_counts_shell");
     exit(1);
   }
   if (!std::isfinite(area_sr)
@@ -352,7 +116,8 @@ static py::dict covariance_counts_shell(
         || density.data()[entry] < 0.0
         || !std::isfinite(derivative.data()[entry])) {
       critical("{}: density must be finite and nonnegative; "
-        "derivative must be finite and may have either sign", "covariance_counts_shell");
+        "derivative must be finite and may have either "
+        "sign", "covariance_counts_shell");
       exit(1);
     }
   }
@@ -442,7 +207,8 @@ static py::dict covariance_cluster_spectra(
       || profile.ndim() != 3
       || richness.ndim() != 1) {
     critical("{}: ell/distance/dchi/richness must be "
-      "vectors; base/window/bias/power matrices; profile a 3D array; ell/distance nonempty", "covariance_cluster_spectra");
+      "vectors; base/window/bias/power matrices; profile a 3D "
+      "array; ell/distance nonempty", "covariance_cluster_spectra");
     exit(1);
   }
   const py::ssize_t nell = ell.size();
@@ -465,7 +231,10 @@ static py::dict covariance_cluster_spectra(
       || profile.shape(2) != nnode
       || richness.size() != ncluster) {
     critical("{}: need base[nbase,nnode], "
-      "window/bias[ncluster,nnode], power[nell,nnode], profile[nrichness,nell,nnode], richness[ncluster], positive field counts and 0<=nlens<=nbase", "covariance_cluster_spectra");
+      "window/bias[ncluster,nnode], power[nell,nnode], "
+      "profile[nrichness,nell,nnode], richness[ncluster], "
+      "positive field counts and 0<=nlens<=nbase",
+      "covariance_cluster_spectra");
     exit(1);
   }
 
@@ -509,6 +278,8 @@ static py::dict covariance_cluster_spectra(
   // copying their values. They remain alive until C finishes reading them.
   // The profile cube needs two levels: profile_planes[bin] points at the
   // nell row addresses of that richness bin, stored in profile_rows.
+  // The two const qualifiers prevent C from changing either values or
+  // row addresses; the NumPy input remains alive for the synchronous call.
   std::vector<const double*> base_rows(nbase);
   std::vector<const double*> window_rows(ncluster);
   std::vector<const double*> bias_rows(ncluster);
@@ -615,7 +386,8 @@ static py::dict covariance_cluster_moments(
       || bias.ndim() != 2
       || profile.ndim() != 3) {
     critical("{}: need weight[state,selection,mass], "
-      "bias[state,mass] and profile[state,k,mass]", "covariance_cluster_moments");
+      "bias[state,mass] and "
+      "profile[state,k,mass]", "covariance_cluster_moments");
     exit(1);
   }
   const py::ssize_t na = weight.shape(0); // independent radial states
@@ -632,7 +404,8 @@ static py::dict covariance_cluster_moments(
       || profile.shape(0) != na
       || profile.shape(2) != nmass) {
     critical("{}: all counts must be positive; weight, "
-      "bias and profile must share their state and mass dimensions", "covariance_cluster_moments");
+      "bias and profile must share their state and mass "
+      "dimensions", "covariance_cluster_moments");
     exit(1);
   }
   for (const auto* input : {&weight, &bias, &profile}) {
@@ -656,6 +429,9 @@ static py::dict covariance_cluster_moments(
   // inputs. Their vectors own the maps until the synchronous C call ends.
   // One iteration of the state loop builds that state's plane views:
   // weight_planes[state][bin] and profile_planes[state][mode] are mass rows.
+  // In const double* const*, the first const protects the samples and
+  // the second protects each row pointer. Allocate all rows first.
+  // Growing weight_rows later could move it and invalidate every plane.
   const py::ssize_t nrow = na*nselection; // flattened populations
   const py::ssize_t npair = nk*(nk+1)/2; // triangular k-pair count
   std::vector<const double*> weight_rows(nrow);
@@ -788,7 +564,8 @@ static py::dict covariance_cluster_halo_samples(
       || cluster.mor_pivot_mass <= 0.0
       || cluster.mor_pivot_1pz <= 0.0) {
     critical("{}: initialize massless cosmology, NFW "
-      "halos, richness bins and a lognormal MOR with positive scatter and selection_model=0", "covariance_cluster_halo_samples");
+      "halos, richness bins and a lognormal MOR with positive "
+      "scatter and selection_model=0", "covariance_cluster_halo_samples");
     exit(1);
   }
   if (cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED

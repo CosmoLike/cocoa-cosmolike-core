@@ -12,23 +12,19 @@ namespace cosmolike_interface {
 // COSMOLIKE_NO_COVARIANCE.
 void bind_covariance(pybind11::module_& module);
 
-// Notebook bindings of the individual components (python_components_cov.cpp).
-// Each copies its Python inputs into owning Armadillo containers.
-
 // Production bindings for command-line covariance runs, registered in the
 // submodule `covariance` of a project's Python module.
 //
 // Array contract shared by every binding:
 // - Inputs are borrowed. Each array argument must already be C-contiguous
-//   float64 (int32 for integer maps); noconvert() makes pybind11 reject
-//   any other dtype or layout instead of silently copying it. The C code
+//   float64 (int32 for integer maps). noconvert() enforces this rule.
+//   The optional B spectrum has the same check unless it is None. C
 //   reads the caller's memory and never writes to it.
 // - Outputs are new NumPy arrays that own their memory. A later call or a
 //   cosmology change cannot modify an earlier result.
-// - Each binding checks the shapes, values and initialized state listed
-//   in its comment before any C call, so those mistakes stop the process
-//   at the binding (critical + exit, like every check in these files)
-//   with a message naming the input, before any partial C computation.
+// - A type or layout mismatch raises TypeError. The bindings check
+//   shapes, values and initialized state before calling a kernel.
+//   A failed physical check reports the input and stops the process.
 //   The C routines keep their own fatal checks (for example flat
 //   geometry, or a computed pair area <= 0).
 //
@@ -41,16 +37,6 @@ void bind_covariance(pybind11::module_& module);
 // assemblers and covariance_limber_spectra (alias covariance_spectra).
 void bind_covariance_production(pybind11::module_& parent);
 
-// Component bindings of components_interface_cov.cpp: quadrature rule,
-// Wick and projection sums, angular and band operators, pair noise, mask
-// and SSC terms, halo moments, power, tree averages, halo trispectrum
-// and halo response.
-
-// Whole Gaussian and connected matrices, matrix_interface_cov.cpp.
-
-// Cluster bindings of cluster_interface_cov.cpp, added to the existing
-// parent.covariance: call bind_covariance_production(parent) first.
-void bind_production_cluster_cov(pybind11::module_& parent);
-
+void bind_covariance_spectra_notebook(pybind11::module_& module);
 }
 #endif
