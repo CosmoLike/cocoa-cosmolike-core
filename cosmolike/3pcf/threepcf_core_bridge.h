@@ -82,6 +82,7 @@ extern "C" {
 // the z = 0 amplitude sigma8, and the dark-energy equation of state
 // w(a) = w0 + wa (1 - a). The model refuses to build before this
 // setter has run at least once: these numbers have no safe default.
+// Call it before requesting a model from the bridge.
 void threepcf_bridge_set_scalars(
   double ns,     // primordial spectral index
   double sigma8, // linear fluctuation amplitude at z = 0

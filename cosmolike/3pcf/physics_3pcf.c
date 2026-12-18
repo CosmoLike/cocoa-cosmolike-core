@@ -1299,6 +1299,10 @@ double physics_window_value_3pcf(
   const double ell // real multipole to read
 )
 {
+  if (!(count >= 0 && isfinite(ell) && (count == 0 || window != NULL))) {
+    log_fatal("physics_3pcf: window query needs finite ell and valid samples");
+    exit(1);
+  }
   if (count == 0) {
     return 1.0;
   }

@@ -98,7 +98,7 @@ double threepcf_core_variance_snapshot(
           || NULL == halo_sigma2
           || NULL == halo_dlnsigma_dlnm)) { log_fatal(
     "threepcf variance snapshot needs masses and both halo outputs"); exit(1); }
-  if ((size_t)nz*(size_t)nmass > INT_MAX) { log_fatal(
+  if (nmass > 0 && nz > INT_MAX/nmass) { log_fatal(
     "threepcf variance snapshot exceeds the allocator count"); exit(1); }
   if (!isfinite(reference_rho)
       || 0.0 > reference_rho
@@ -241,8 +241,8 @@ void threepcf_core_set_variance_sampling(
 // supplied setters compare exact values on purpose: a rounded tolerance
 // (the fdiff of basics.h) could leave the nonce unchanged after a
 // genuine sub-tolerance parameter step, and the cached model would
-// silently keep the previous physics. NaN never reaches this loop:
-// every setter scans its input first and aborts on NaN. Signed zeros
+// silently keep the previous physics. Nonfinite values never reach this loop:
+// every setter scans its input first. Signed zeros
 // compare equal here; this is value comparison, not byte comparison.
 static int bridge_differs(
   const double* stored, // [n] values the bridge holds
@@ -258,7 +258,7 @@ static int bridge_differs(
   return 0;
 }
 
-// Abort on any NaN before a comparison or copy touches the values.
+// Abort on nonfinite values before a comparison or copy touches them.
 static void bridge_require_finite(
   const double* values, // [n] caller values
   const int n, // entry count
@@ -266,8 +266,8 @@ static void bridge_require_finite(
 )
 {
   for (int i=0; i<n; i++) {
-    if (isnan(values[i])) {
-      log_fatal("threepcf bridge: %s contains NaN at entry %d", name, i);
+    if (!isfinite(values[i])) {
+      log_fatal("threepcf bridge: %s contains nonfinite entry %d", name, i);
       exit(1);
     }
   }
@@ -402,15 +402,13 @@ static void supplied_clear(void)
 
 // ---------------------------------------------------------------------------
 // Supplied-tier setters. Shared discipline (threepcf_core_bridge.h):
-// NaN scan first, exact comparison against the stored copy, owned
+// Finite-value scan first, exact comparison against the stored copy, owned
 // replacement and one nonce redraw only when a model input changed.
 // Query-only selectors and amplitudes are read afresh by the IA adapter.
 // ---------------------------------------------------------------------------
 
-// The four background scalars. sigma8 must be positive, and a NaN in
-// any of the four stops the program (bridge_require_finite rejects
-// NaN only, so an infinity passes these checks - including the
-// sigma8 > 0 test). A change also flags the supplied matter bispectrum
+// The four background scalars must be finite, and sigma8 must be positive.
+// A change also flags the supplied matter bispectrum
 // as out of date (the refresh then demands a resupply): that table
 // is computed outside the bridge for one specific background, so new
 // scalars silently kept with the old table would mix two cosmologies.
@@ -641,8 +639,8 @@ void threepcf_bridge_set_feedback(
               nz, nk, nu, nv);
     exit(1);
   }
-  if (isnan(amplitude)) {
-    log_fatal("threepcf bridge: feedback amplitude is NaN");
+  if (!isfinite(amplitude)) {
+    log_fatal("threepcf bridge: feedback amplitude must be finite");
     exit(1);
   }
   bridge_require_finite(z, nz, "feedback z");
@@ -736,7 +734,7 @@ void threepcf_bridge_set_baseline_bispectrum(
       "threepcf bridge: Omega_m(z) must be positive"); exit(1); }
   }
   const baseline_input_3pcf* old = &supplied.baseline.input;
-  const int size = baseline->nz*baseline->nk*baseline->nu*baseline->nv;
+  const size_t size = (size_t)baseline->nz*baseline->nk*baseline->nu*baseline->nv;
   // memcmp compares bytes, so even a sign change of zero in a
   // logarithmic array counts as a new table: a changed representation
   // invalidates the supplied table even when every physical query
@@ -1283,20 +1281,15 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
     scratch.input.source_z = supplied.source_z;
   }
   else {
-    // the same row-count requirement as the source selection above:
-    // only a table installed for shear_nbin bins has shear_nbin rows
-    if (redshift.shear_zdist_table_nbin != redshift.shear_nbin) {
-      log_fatal("threepcf bridge: the source table was installed for %d "
-                "bins but %d are declared; install the matching source "
-                "sample first", redshift.shear_zdist_table_nbin,
-                redshift.shear_nbin);
-      exit(1);
-    }
     // Repack the padded malloc2d rows of the struct table into the
     // flat row-major block the model reads; nsource = 0 reuses the
     // background grid and keeps the model's exact preparation
     // arithmetic for sources on that grid (physics_3pcf.h).
     const int nbin = redshift.shear_nbin;
+    if (!(nbin > 0 && nz <= INT_MAX/nbin)) {
+      log_fatal("threepcf bridge: source table dimensions overflow");
+      exit(1);
+    }
     scratch.sources = (double*) malloc1d(nbin*nz);
     for (int k=0; k<nbin; k++) {
       for (int j=0; j<nz; j++) {
@@ -1563,6 +1556,14 @@ static void bridge_install_power(
               "z and lnP with at least two nodes per axis");
     exit(1);
   }
+  if (nk >= INT_MAX || nz >= INT_MAX
+      || (size_t)nk > (size_t)INT_MAX/(size_t)nz) {
+    log_fatal("threepcf bridge: power table dimensions overflow");
+    exit(1);
+  }
+  bridge_require_finite(log10k, nk, "power log10k");
+  bridge_require_finite(z, nz, "power z");
+  bridge_require_finite(lnP, nk*nz, "power ln P");
   double** stored = is_linear ? cosmology.lnPL : cosmology.lnP;
   const int stored_nk = is_linear ? cosmology.lnPL_nk : cosmology.lnP_nk;
   const int stored_nz = is_linear ? cosmology.lnPL_nz : cosmology.lnP_nz;
@@ -1639,25 +1640,13 @@ static void bridge_install_power(
   free(stored);
   double** table = (double**) malloc2d(nk + 1, nz + 1);
   for (int i=0; i<nk; i++) {
-    if (isnan(log10k[i])) {
-      log_fatal("threepcf bridge: NaN in the log10 k axis");
-      exit(1);
-    }
     table[i][nz] = log10k[i];
   }
   for (int j=0; j<nz; j++) {
-    if (isnan(z[j])) {
-      log_fatal("threepcf bridge: NaN in the power-spectrum z axis");
-      exit(1);
-    }
     table[nk][j] = z[j];
   }
   for (int i=0; i<nk; i++) {
     for (int j=0; j<nz; j++) {
-      if (isnan(lnP[(size_t) i*nz + j])) {
-        log_fatal("threepcf bridge: NaN in the ln P table");
-        exit(1);
-      }
       table[i][j] = lnP[(size_t) i*nz + j];
     }
   }
@@ -1742,6 +1731,11 @@ void threepcf_core_set_source_sample(
     exit(1);
   }
   const int ncol = Ntomo + 1; // z column plus one n(z) column per bin
+  if (nzbins > INT_MAX/ncol) {
+    log_fatal("threepcf bridge: n(z) table dimensions overflow");
+    exit(1);
+  }
+  bridge_require_finite(table, nzbins*ncol, "source n(z) table");
 
   int cache_update = 0;
   if (redshift.shear_nzbins != nzbins ||
@@ -1769,7 +1763,6 @@ void threepcf_core_set_source_sample(
     return;
   }
 
-  bridge_require_finite(table, nzbins*ncol, "source n(z) table");
   redshift.shear_nzbins = nzbins;
   redshift.shear_zdist_table_nbin = Ntomo;
   free(redshift.shear_zdist_table);

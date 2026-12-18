@@ -625,6 +625,17 @@ void covariance_xi_from_power_3pcf(
   // bins. Find one representative row for each distinct (bins, sign)
   // combination, so the Bessel average is prepared only once and every
   // spectrum then reads its kernel at contiguous ell nodes.
+  if (!(nrow > 0 && nell > 0 && ntheta > 0
+        && ell && dell && theta && theta_weight
+        && spectra_e && spectra_b && sign && out)) {
+    log_fatal("3pcf xi: positive dimensions and all input/output arrays required");
+    exit(1);
+  }
+  if ((size_t)nrow > (size_t)INT_MAX/(size_t)ntheta
+      || (size_t)nrow > (size_t)INT_MAX/(size_t)nell) {
+    log_fatal("3pcf xi: row dimensions overflow the core allocator count");
+    exit(1);
+  }
   int* representative = malloc1d_int(nrow);
   memset(representative, 0, sizeof(int)*(size_t)nrow);
   int* row_kernel = malloc1d_int(nrow);

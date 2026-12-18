@@ -474,6 +474,11 @@ void covariance_halos_3pcf(
   // expressed in (Msun/h)/(Mpc/h)^3 - in these h-scaled units its value
   // carries no leftover factor of h. Multiplied by Omega_m it is today's
   // comoving mean matter density, the rho_m of the M200m halo definition.
+  if (!(model && input && z && sigma2 && dndm && bias
+        && concentration && (nk_profile == 0 || (k_profile && profile)))) {
+    log_fatal("physical 3pcf covariance: missing halo-table input or output");
+    exit(1);
+  }
   const double rho = 2.77536627e11*physics_omega_m_3pcf(model);
   const int nm = input->nmass;
 
@@ -661,8 +666,6 @@ typedef struct {
   double* abundance;                  // [nz,nmass] mass function dn/dM
   double* bias;                       // [nz,nmass] linear halo bias b_1
   double* concentration;              // [nz,nmass] NFW concentration
-  double* responses;                  // never allocated here; stays NULL
-  double* response_zero;              // never allocated here; stays NULL
   double* response_bias;              // [nz,nrow] R_I = int dM dn/dM b_1 H_I
 } covariance_work_3pcf;
 
@@ -2300,8 +2303,10 @@ static void covariance_halo_terms_3pcf(
           response_real[(size_t)s*nr + r] = value;
         }
         double zero = 0.0;
-        for (int r=0; r<nr; r++) {
-          zero += work->radial_volume[r]*response_real[(size_t)s*nr + r];
+        if (1 == kind) {
+          for (int r=0; r<nr; r++) {
+            zero += work->radial_volume[r]*response_real[(size_t)s*nr + r];
+          }
         }
         // A quadratic shape's zero mode has the direct Fourier
         // expression sum_l (ell dell/2pi) Q(l,l,pi) u^2(l) - u(l) the
@@ -2997,6 +3002,10 @@ void covariance_physical_3pcf(
   double* terms // output [6,nrow,nrow]
 )
 {
+  if (!(model && input && mean && terms)) {
+    log_fatal("physical 3pcf covariance: missing model, input or output");
+    exit(1);
+  }
   int pixel_count;
   physics_window_samples_3pcf(model, &pixel_count);
   if (!(0 == pixel_count)) {
@@ -3054,6 +3063,16 @@ void covariance_physical_3pcf(
     exit(1);
   }
 
+  if (!(input->ell && input->dell && input->window_ell
+        && input->window_dell && input->phi && input->dphi
+        && input->radius && input->dr && input->profile_radius
+        && input->k && input->dk && input->mass && input->dmass
+        && input->field_source && input->field_radius && input->row_kind
+        && input->row_fields && input->theta && input->theta_weight
+        && input->noise)) {
+    log_fatal("physical 3pcf covariance: missing required input array");
+    exit(1);
+  }
   const int no = input->nrow; // covariance rows
   const int nl = input->nell; // Fourier nodes
   const size_t matrix = covariance_product_3pcf(no, no);
