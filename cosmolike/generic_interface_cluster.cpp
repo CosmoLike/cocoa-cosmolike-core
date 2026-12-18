@@ -930,6 +930,56 @@ void set_nuisance_cluster_selection(vector SEL)
 
 
 // ---------------------------------------------------------------------------
+// Cluster point-mass amplitudes B_{ni,nl} [10^13 Msun/h], one per (cluster
+// z bin ni, richness bin nl), flattened as ni*richness_nbin + nl. They add
+// to the cluster gamma_t of every source bin ns (compute_cs_block_masked)
+//
+//   gamma_PM = 4 pi (G/c^2) B_{ni,nl} 1e13 g_tomo(a_c, ns)/(theta^2 chi_c a_c^3)
+//
+// with a_c = 1/(1 + zmid_cluster(ni)): the galaxy PointMass::get_pm with
+// the cluster bin midpoint in place of the lens-bin mean. Never set (empty)
+// means no point mass. No caches depend on it (it enters the data vector
+// only).
+// ---------------------------------------------------------------------------
+static vector cluster_point_mass;
+
+void set_nuisance_cluster_point_mass(vector PM)
+{
+  static constexpr std::string_view fname = "set_nuisance_cluster_point_mass"sv;
+  debug("{}: {}", fname, errbegins);
+
+  const int npm = cluster.zdist_nbin*cluster.richness_nbin;
+  if (npm != static_cast<int>(PM.n_elem)) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, PM.n_elem, npm);
+    exit(1);
+  }
+  for (int i=0; i<npm; i++) {
+    if (std::isnan(PM(i))) [[unlikely]] {
+      critical(errnance2, fname, i, errnance);
+      exit(1);
+    }
+  }
+  cluster_point_mass = PM;
+  debug("{}: {}", fname, errends);
+}
+
+static double cluster_pm(const int ni, const int nl, const int ns, const double theta)
+{
+  if (cluster_point_mass.is_empty()) {
+    return 0.0;
+  }
+  constexpr double Goverc2 = 1.6e-23;  // as PointMass::get_pm
+  const double B = cluster_point_mass(ni*cluster.richness_nbin + nl);
+  if (0.0 == B) {
+    return 0.0;
+  }
+  const double a_c = 1.0/(1.0 + zmid_cluster(ni));
+  return 4*M_PI*Goverc2*B*1.e+13*g_tomo(a_c, ns)/(theta*theta)/
+    (chi(a_c)*a_c*a_c*a_c);
+}
+
+
+// ---------------------------------------------------------------------------
 // Measurement side of the joint vector: mask, then data, then covariance
 // (IPCluster). The block sizes come from the current setters, so every
 // init/set function above (and init_ntomo_powerspectra, init_binning)
@@ -1356,6 +1406,7 @@ static void compute_cs_block_masked(
   const int ntheta = Ntable.Ntheta;
   const int nrichness = cluster.richness_nbin;
   const bool ytransform = (1 == cluster.ytransform);
+  const vector theta = compute_binning_real_space();  // radians
 
   vector gammat(ntheta, arma::fill::zeros);
   vector sigma(ntheta, arma::fill::zeros);
@@ -1377,10 +1428,13 @@ static void compute_cs_block_masked(
       }
 
       // --- 1. GAMMA_T (EVERY BIN WITH THE Y TRANSFORM) ---
+      // plus the point mass (set_nuisance_cluster_point_mass), before T:
+      // the Y transform nulls it up to the finite-difference error
       gammat.zeros();
       for (int i=0; i<ntheta; i++) {
         if (ytransform || ipc.get_mask(row_start + i)) {
-          gammat(i) = w_gammat_cluster_tomo(i, nl, ni, ns);
+          gammat(i) = w_gammat_cluster_tomo(i, nl, ni, ns) +
+            cluster_pm(ni, nl, ns, theta(i));
         }
       }
 

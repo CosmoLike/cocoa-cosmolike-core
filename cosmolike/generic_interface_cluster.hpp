@@ -293,6 +293,10 @@ void set_nuisance_cluster_mor(arma::Col<double> MOR);
 
 void set_nuisance_cluster_selection(arma::Col<double> SEL);
 
+// point-mass amplitudes of cluster lensing [10^13 Msun/h], one per (cluster
+// z bin, richness bin), index ni*richness_nbin + nl
+void set_nuisance_cluster_point_mass(arma::Col<double> PM);
+
 // sizes -> IPCluster::set_mask -> set_data -> set_inv_cov
 void init_data_cluster(
     std::string cov,
