@@ -140,7 +140,7 @@ void limber_cluster_cov(
 // Rows of two sources are zero: shear-shear stays Limber, as in
 // apply_nonlimber_cov. The caller adds the rows to its nonlinear Limber
 // spectra of the same fields and windows
-// (cosmolike_notebook_utils.covariance.survey_cluster.all_pairs_spectra).
+// (cosmolike_notebook_utils.covariance.forecast_cluster.all_pairs_spectra).
 //
 // radial is the galaxy/source quadrature snapshot of radial_inputs_cov
 // without IA (intrinsic alignment), built from a_edges with

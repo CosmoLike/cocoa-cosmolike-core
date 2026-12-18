@@ -61,8 +61,8 @@ static int parse_long(const char* text, long* value)
 // Print the probe line for one request: the request, the direct
 // next_fft_size result and the next_even_fft_size_radix7 result -
 // the selector J_abl (cfastpt/cfastpt.c) and the FFTLog spectra of
-// cosmolike/cosmo2D.c and cosmolike/cosmo2D_cluster.c call for their
-// even transform lengths - separated by single spaces. Nothing is
+// cosmolike/cosmo2D.c and cosmolike/cluster_data_vector/cosmo2D_cluster.c
+// call for their even transform lengths - separated by single spaces. Nothing is
 // replicated here: both numbers come from the live basics.c.
 //
 // Parameters:

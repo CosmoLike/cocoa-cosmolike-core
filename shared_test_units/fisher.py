@@ -356,7 +356,7 @@ def compute_matter_emulator_fisher(
                             FoM screen that reads this file uses it (default: None).
 
       mpi_comm            = optional communicator passed to the existing shared
-                            mpi_batching.run_owned_jobs. A complete h/h2 derivative column is
+                            caches.run_owned_jobs. A complete h/h2 derivative column is
                             one job; each rank owns a model, and rank zero assembles the
                             result.
 

@@ -17,6 +17,22 @@ The last two functions check a covariance in a notebook without changing
 it: covariance_modes reports the eigenvalues of the matrix and of its
 correlation matrix, and compare_covariances measures the variance change
 in every direction relative to a reference matrix.
+
+How to read this module
+-----------------------
+
+Read the expansion first, then the two notebook checks.
+
+  1. Precision expansion
+       whiten_covariance             L^-1 C L^-T with two triangular solves
+       precision_expansion           first- or second-order joint precision
+       split_precision_expansion     the same from independent sample groups
+       component_precision_expansion Eq. 12 applied to a simulated covariance
+       _restore_precision            back to the measurement units
+  2. Notebook checks of a covariance
+       covariance_modes              covariance and correlation eigenvalues
+       compare_covariances           variance change in every direction
+       _symmetric_matrix             validate and symmetrize the input
 """
 
 import numpy as np
