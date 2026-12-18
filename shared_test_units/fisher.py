@@ -378,7 +378,7 @@ def compute_matter_emulator_fisher(
     from pathlib import Path
     import numpy as np
     from cosmolike_notebook_utils import fisher as cf
-    from cosmolike_notebook_utils.mpi_batching import run_owned_jobs
+    from cosmolike_notebook_utils.caches import run_owned_jobs
 
     # ---------------------------------------------------------------
     # Stage 1: inputs. Every check below runs before the first model
@@ -1668,7 +1668,7 @@ def _fisher_column_jobs(
     from itertools import combinations
 
     import numpy as np
-    from cosmolike_notebook_utils.mpi_batching import (
+    from cosmolike_notebook_utils.caches import (
         bins_of_color,
         pair_coloring,
     )

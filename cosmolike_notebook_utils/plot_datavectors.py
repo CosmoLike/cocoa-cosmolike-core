@@ -109,7 +109,36 @@ def _line_styles(
     return marker, linestyles, linewidths
 
 
-def _styles_valid(marker, linestyle, linewidth):
+def _plot_curve(
+    axis,  # one Matplotlib panel
+    coordinate,  # multipoles or angles
+    values,  # one prediction or residual
+    color,  # color of the current curve
+    index,  # position within the parameter sweep
+    styles,  # marker, line style and width cycles
+    markersize,  # marker diameter in points
+):
+    """Draw the selected line or unfilled marker using its spot in the style cycle."""
+    markers, linestyles, linewidths = styles
+    if markers is None:
+        axis.plot(
+            coordinate, values, color=color,
+            linewidth=linewidths[index % len(linewidths)],
+            linestyle=linestyles[index % len(linestyles)],
+        )
+    else:
+        axis.plot(
+            coordinate, values, color=color, markerfacecolor='None',
+            marker=markers[index % len(markers)], markeredgecolor=color,
+            linestyle='None', markersize=markersize,
+        )
+
+
+def _styles_valid(
+    marker,  # marker cycle
+    linestyle,  # line patterns
+    linewidth,  # line widths in points
+):
     """Check the cycles before creating a grid of axes."""
     for name, values in (
         ('marker', marker),
@@ -124,27 +153,54 @@ def _styles_valid(marker, linestyle, linewidth):
 
 def _positive_minimum(values):
     """A zero has no position on a logarithmic axis."""
-    positive = values[values > 0]
+    positive = values[0 < values]
     if 0 == positive.size:
         return np.nan
     return np.min(positive)
 
 
-def _padded_limits(minima, maxima, padding, log_axis=True):
+def _padded_limits(
+    minima,  # smallest displayed values
+    maxima,  # largest displayed values
+    padding,  # lower and upper scale factors
+    log_axis=True,  # restrict bounds to positive values
+):
     """Pad signed linear curves outwards and use positive bounds for log axes."""
     maximum = max(maxima)
     if log_axis:
         positive = [value for value in minima if np.isfinite(value) and 0 < value]
-        if not positive or maximum <= 0:
+        if not positive or not np.isfinite(maximum) or 0 >= maximum:
             return None
         minimum = min(positive)
     else:
         minimum = min(minima)
     lower = padding[1]*minimum if minimum < 0 else padding[0]*minimum
     upper = padding[0]*maximum if maximum < 0 else padding[1]*maximum
-    if log_axis and (lower <= 0 or upper <= lower):
+    if log_axis and (0 >= lower or upper <= lower):
         return None
     return [lower, upper]
+
+
+def _scaled_panel(
+    curves,  # values of every curve in this panel
+    linear=False,  # allow negative values on a linear scale
+):
+    """Find the power of ten and the range of plotted values in one panel."""
+    values = np.concatenate(curves)
+    if not np.all(np.isfinite(values)):
+        raise ValueError("a panel contains nonfinite values")
+    maximum = np.max(np.abs(values))
+    if 0 == maximum:
+        return 0., None, None
+    exponent = -np.floor(np.log10(maximum))
+    if linear:
+        low, high = np.min(values), np.max(values)
+    else:
+        low, high = _positive_minimum(values), np.max(values)
+        if not np.isfinite(low):
+            return 0., None, None
+    factor = 10.0**exponent
+    return exponent, low*factor, high*factor
 
 
 def _entry_colors(
@@ -161,6 +217,32 @@ def _entry_colors(
         return [bar.mappable.to_rgba(value) for value in param]
     norm = matplotlib.colors.Normalize(np.min(param), np.max(param))
     return [cm(norm(value)) for value in param]
+
+
+def _sweep_colors(
+    count,  # number of curves
+    figure,  # parent Matplotlib figure
+    axes,  # panels sharing the scale
+    param,  # parameter values in curve order
+    cmap,  # colormap name
+    colorbar,  # None suppresses the bar
+    label,  # text beside the bar
+    shrink,  # fraction of the axes height
+    aspect,  # bar length divided by width
+    pad,  # gap to the axes
+    size,  # label size in points
+):
+    """Use one normalization for the bar and all curves, including uneven sweeps."""
+    bar = None
+    if param is not None and colorbar is not None:
+        normalization = matplotlib.colors.Normalize(np.min(param), np.max(param))
+        bar = figure.colorbar(
+            matplotlib.cm.ScalarMappable(norm=normalization, cmap=cmap),
+            ax=axes, orientation='vertical', aspect=aspect, pad=pad, shrink=shrink,
+        )
+        if label is not None:
+            bar.set_label(label=label, size=size, weight='bold', labelpad=2)
+    return _entry_colors(count, param, cmap, bar)
 
 
 def _hide_glued_edge_ticklabels(
@@ -445,27 +527,35 @@ def plot_C_ss_tomo_limber(
         for i in range(ntomo):
             for j in range(i, ntomo):
                 D = [ell*(ell + 1)*Cl[:,i,j]/(2*math.pi) for Cl in C_ss]
-                pmax = max(np.max(np.abs(d)) for d in D)
-                if 0 == pmax:
-                    continue
-                alpha[i,j] = -np.floor(np.log10(pmax))
-                # the glued floor only counts positive minima: a curve
-                # touching zero cannot set a log-axis lower limit
-                lo = min(np.min(np.abs(d)) for d in D)*10.0**alpha[i,j]
-                if 0 < lo:
-                    panlo.append(lo)
-                panhi.append(pmax*10.0**alpha[i,j])
+                try:
+                    alpha[i,j], low, high = _scaled_panel(
+                        curves=D, linear=False,
+                    )
+                except ValueError as error:
+                    print(f"Bad Input (rescale: {error})")
+                    return 0
+                if low is not None:
+                    panlo.append(low)
+                    panhi.append(high)
         if not panhi:
             print("Bad Input (rescale: every panel is zero; supply a nonzero curve)")
             return 0
-        yglued = [ylim[0]*np.min(panlo if panlo else panhi), ylim[1]*np.max(panhi)]
+        yglued = _padded_limits(
+            minima=panlo,
+            maxima=panhi,
+            padding=ylim,
+            log_axis=True,
+        )
+        if yglued is None:
+            print("Bad Input (rescale: invalid log limits)")
+            return 0
         if not (ydecades is None):
             yglued[0] = max(yglued[0], yglued[1]/10.0**ydecades)
 
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if C_ss_ref is None and rescale is None:
@@ -489,40 +579,21 @@ def plot_C_ss_tomo_limber(
             gridspec_kw = {'wspace': 0, 'hspace': 0},
         )
     
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(C_ss), param, cmap)
-    
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = -0.16,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 18,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(C_ss), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(C_ss),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=-0.16,
+        size=18,
+    )
 
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
     
     # axes is the 2D array of panels plt.subplots returned; [j, i]
     # is row j, column i, and the upper triangle is switched off
@@ -547,7 +618,11 @@ def plot_C_ss_tomo_limber(
                         axes[j,i].set_ylim(yglued)
                         axes[j,i].set_yscale('log')
                     else:
-                        limits = _padded_limits(clmin, clmax, ylim)
+                        limits = _padded_limits(
+                            minima=clmin,
+                            maxima=clmax,
+                            padding=ylim,
+                        )
                         if limits is None:
                             print("Bad Input (panel values: require a positive value for log scale)")
                             plt.close(fig)
@@ -613,25 +688,15 @@ def plot_C_ss_tomo_limber(
                         )
                     else:
                         tmp = Cl[:,i,j] / C_ss_ref[:,i,j] - 1
-                    if marker is None:
-                        axes[j,i].plot(
-                            ell,
-                            tmp,
-                            color=curvecolor[x],
-                            linewidth=linewidths[x % len(linewidths)],
-                            linestyle=linestyles[x % len(linestyles)],
-                        )
-                    else:
-                        axes[j,i].plot(
-                            ell,
-                            tmp,
-                            color=curvecolor[x],
-                            markerfacecolor='None',
-                            marker=markers[x % len(markers)],
-                            markeredgecolor=curvecolor[x],
-                            linestyle='None',
-                            markersize=markersize,
-                        )
+                    _plot_curve(
+                        axis=axes[j, i],
+                        coordinate=ell,
+                        values=tmp,
+                        color=curvecolor[x],
+                        index=x,
+                        styles=styles,
+                        markersize=markersize,
+                    )
     
     if not (rescale is None):
         # the minus sign otherwise staggers the stacked y numbers
@@ -695,7 +760,10 @@ def plot_C_ss_tomo_limber(
     else:
         return (fig, axes)
 
-def _place_shear_labels(figure):
+def _place_shear_labels(
+    figure,  # shear triangle with final axis limits
+    allow_headroom,  # only for independently scaled absolute panels
+):
     """Keep the bin pair away from the peak of θξ and from the scale label.
 
     Arguments: figure = completed shear triangle with its final axis limits.
@@ -710,32 +778,48 @@ def _place_shear_labels(figure):
         if not label.get_text().startswith("$("):
             continue
 
-        # Test curves in display coordinates, after the logarithmic x transform.
-        paths = []
-        for line in axis.lines:
-            path = line.get_path().transformed(line.get_transform())
-            paths.append(path)
         candidates = [label.get_position()]
-        for y in (.85, .15, .65, .35, .5):
-            for x in (.78, .22, .5):
+        # A fixed fractional margin can either waste a free corner or cut
+        # off a label in a small panel. Measure the actual typeset bin pair.
+        bounds = label.get_window_extent().padded(5)
+        dx = 0.5*bounds.width/axis.bbox.width
+        dy = 0.5*bounds.height/axis.bbox.height
+        for y in (1.-dy, dy, .85, .15, .65, .35, .5):
+            for x in (1.-dx, dx, .78, .22, .5):
                 candidates.append((x, y))
-        for position in candidates:
-            label.set_position(position)
-            box = label.get_window_extent().padded(3)
-            if not axis.bbox.contains(box.x0, box.y0):
+        def place_label():
+            # The logarithmic x transformation and the current y limits
+            # both enter the display coordinates of each curve.
+            paths = []
+            for line in axis.lines:
+                paths.append(line.get_path().transformed(line.get_transform()))
+            for position in candidates:
+                label.set_position(position)
+                box = label.get_window_extent().padded(3)
+                if not axis.bbox.contains(box.x0, box.y0):
+                    continue
+                if not axis.bbox.contains(box.x1, box.y1):
+                    continue
+                if any(box.overlaps(t.get_window_extent()) for t in axis.texts[1:]):
+                    continue
+                if not any(path.intersects_bbox(box, filled=False) for path in paths):
+                    return True
+            return False
+
+        if place_label():
+            continue
+        # A dense sweep can cover every corner. Leave a band one label
+        # high above the data without altering shared or residual scales.
+        if allow_headroom and 0.5 > 2*dy:
+            low, high = axis.get_ylim()
+            axis.set_ylim(low, low + (high-low)/(1.-2*dy))
+            if place_label():
                 continue
-            if not axis.bbox.contains(box.x1, box.y1):
-                continue
-            if any(box.overlaps(text.get_window_extent()) for text in axis.texts[1:]):
-                continue
-            if not any(path.intersects_bbox(box, filled=False) for path in paths):
-                break
-        else:
-            plt.close(figure)
-            raise ValueError(
-                f"No clear position for shear bin {label.get_text()}. "
-                "Increase figsize or reduce bintextsize."
-            )
+        plt.close(figure)
+        raise ValueError(
+            f"No clear position for shear bin {label.get_text()}. "
+            "Increase figsize or reduce bintextsize."
+        )
 
 
 def plot_xi(
@@ -946,7 +1030,7 @@ def plot_xi(
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if xi_ref is None and rescale is None:
@@ -970,40 +1054,21 @@ def plot_xi(
             gridspec_kw = {'wspace': 0.0, 'hspace': 0.0},
         )
 
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(xi), param, cmap)
+    curvecolor = _sweep_colors(
+        count=len(xi),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=-0.16,
+        size=20,
+    )
 
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = -0.16,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 20,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(xi), param, cmap, cb)
-
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
         
     # axes is the 2D array of panels plt.subplots returned; [j, i]
     # is row j, column i, and the upper triangle is switched off
@@ -1035,7 +1100,12 @@ def plot_xi(
                         axes[j,i].set_ylim(yglued)
                     else:
                         axes[j,i].set_ylim(
-                            _padded_limits(ximin, ximax, ylim, log_axis=False),
+                            _padded_limits(
+                                minima=ximin,
+                                maxima=ximax,
+                                padding=ylim,
+                                log_axis=False,
+                            ),
                         )
                 else:
                     # with a reference every curve is value/reference - 1, so ylim
@@ -1126,45 +1196,25 @@ def plot_xi(
                         xim,
                     ) in enumerate(xi):
                         if 0 < pm:
-                            if marker is None:
-                                axes[j,i].plot(
-                                    theta,
-                                    theta*xip[:,i,j]*10**4*fac,
-                                    color=curvecolor[x],
-                                    linewidth=linewidths[x % len(linewidths)],
-                                    linestyle=linestyles[x % len(linestyles)],
-                                )
-                            else:
-                                axes[j,i].plot(
-                                    theta,
-                                    theta*xip[:,i,j]*10**4*fac,
-                                    color=curvecolor[x],
-                                    markerfacecolor='None',
-                                    marker=markers[x % len(markers)],
-                                    markeredgecolor=curvecolor[x],
-                                    linestyle='None',
-                                    markersize=markersize,
-                                )
+                            _plot_curve(
+                                axis=axes[j, i],
+                                coordinate=theta,
+                                values=theta * xip[:, i, j] * 10 ** 4 * fac,
+                                color=curvecolor[x],
+                                index=x,
+                                styles=styles,
+                                markersize=markersize,
+                            )
                         else:
-                            if marker is None:   
-                                axes[j,i].plot(
-                                    theta,
-                                    theta*xim[:,i,j]*10**4*fac,
-                                    color=curvecolor[x],
-                                    linewidth=linewidths[x % len(linewidths)],
-                                    linestyle=linestyles[x % len(linestyles)],
-                                )
-                            else:
-                                axes[j,i].plot(
-                                    theta,
-                                    theta*xim[:,i,j]*10**4*fac,
-                                    color=curvecolor[x],
-                                    markerfacecolor='None',
-                                    marker=markers[x % len(markers)],
-                                    markeredgecolor=curvecolor[x],
-                                    linestyle='None',
-                                    markersize=markersize,
-                                )
+                            _plot_curve(
+                                axis=axes[j, i],
+                                coordinate=theta,
+                                values=theta * xim[:, i, j] * 10 ** 4 * fac,
+                                color=curvecolor[x],
+                                index=x,
+                                styles=styles,
+                                markersize=markersize,
+                            )
                 else:
                     (
                         theta_ref,
@@ -1177,45 +1227,25 @@ def plot_xi(
                         xim,
                     ) in enumerate(xi):
                         if 0 < pm:
-                            if marker is None:
-                                axes[j,i].plot(
-                                    theta,
-                                    xip[:,i,j]/xip_ref[:,i,j]-1.0,
-                                    color=curvecolor[x],
-                                    linewidth=linewidths[x % len(linewidths)],
-                                    linestyle=linestyles[x % len(linestyles)],
-                                )
-                            else:
-                                axes[j,i].plot(
-                                    theta,
-                                    xip[:,i,j]/xip_ref[:,i,j]-1.0,
-                                    color=curvecolor[x],
-                                    markerfacecolor='None',
-                                    marker=markers[x % len(markers)],
-                                    markeredgecolor=curvecolor[x],
-                                    linestyle='None',
-                                    markersize=markersize,
-                                )
+                            _plot_curve(
+                                axis=axes[j, i],
+                                coordinate=theta,
+                                values=xip[:, i, j] / xip_ref[:, i, j] - 1.0,
+                                color=curvecolor[x],
+                                index=x,
+                                styles=styles,
+                                markersize=markersize,
+                            )
                         else:
-                            if marker is None:   
-                                lines = axes[j,i].plot(
-                                    theta,
-                                    xim[:,i,j]/xim_ref[:,i,j]-1.0,
-                                    color=curvecolor[x],
-                                    linewidth=linewidths[x % len(linewidths)],
-                                    linestyle=linestyles[x % len(linestyles)],
-                                )
-                            else:
-                                axes[j,i].plot(
-                                    theta,
-                                    xim[:,i,j]/xim_ref[:,i,j]-1.0,
-                                    color=curvecolor[x],
-                                    markerfacecolor='None',
-                                    marker=markers[x % len(markers)],
-                                    markeredgecolor=curvecolor[x],
-                                    linestyle='None',
-                                    markersize=markersize,
-                                )
+                            _plot_curve(
+                                axis=axes[j, i],
+                                coordinate=theta,
+                                values=xim[:, i, j] / xim_ref[:, i, j] - 1.0,
+                                color=curvecolor[x],
+                                index=x,
+                                styles=styles,
+                                markersize=markersize,
+                            )
     if not (rescale is None):
         _hide_glued_edge_ticklabels(
             [
@@ -1285,7 +1315,7 @@ def plot_xi(
             scatteryoffsets=[0],
             frameon=False,
         )
-    _place_shear_labels(fig)
+    _place_shear_labels(figure=fig, allow_headroom=xi_ref is None and rescale is None)
     if show is None:
         return (fig, axes)
     fig.show(warn=False)
@@ -1453,27 +1483,35 @@ def plot_C_gs_tomo_limber(
         panlo, panhi = [], []
         for i in range(nlens):
             for j in range(nsource):
-                pmax = max(np.max(np.abs(Cl[:,i,j])) for Cl in C_gs)
-                if 0 == pmax:
-                    continue
-                alpha[i,j] = -np.floor(np.log10(pmax))
-                # the glued floor only counts positive minima: a curve
-                # touching zero cannot set a log-axis lower limit
-                lo = min(np.min(np.abs(Cl[:,i,j])) for Cl in C_gs)*10.0**alpha[i,j]
-                if 0 < lo:
-                    panlo.append(lo)
-                panhi.append(pmax*10.0**alpha[i,j])
+                try:
+                    alpha[i,j], low, high = _scaled_panel(
+                        curves=[np.abs(Cl[:,i,j]) for Cl in C_gs], linear=False,
+                    )
+                except ValueError as error:
+                    print(f"Bad Input (rescale: {error})")
+                    return 0
+                if low is not None:
+                    panlo.append(low)
+                    panhi.append(high)
         if not panhi:
             print("Bad Input (rescale: every panel is zero; supply a nonzero curve)")
             return 0
-        yglued = [ylim[0]*np.min(panlo if panlo else panhi), ylim[1]*np.max(panhi)]
+        yglued = _padded_limits(
+            minima=panlo,
+            maxima=panhi,
+            padding=ylim,
+            log_axis=True,
+        )
+        if yglued is None:
+            print("Bad Input (rescale: invalid log limits)")
+            return 0
         if not (ydecades is None):
             yglued[0] = max(yglued[0], yglued[1]/10.0**ydecades)
 
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if C_gs_ref is None and rescale is None:
@@ -1497,40 +1535,21 @@ def plot_C_gs_tomo_limber(
             gridspec_kw = {'wspace': 0, 'hspace': 0},
         )
 
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(C_gs), param, cmap)
-    
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = 0.03,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 20,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(C_gs), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(C_gs),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=0.03,
+        size=20,
+    )
 
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
     
     # axes[j,i] is the panel at row j (source bin) and column i
     # (lens bin): every (lens, source) pair gets one panel
@@ -1563,7 +1582,11 @@ def plot_C_gs_tomo_limber(
                 elif excluded:
                     axes[j,i].set_yticks([])
                 else:
-                    limits = _padded_limits(clmin, clmax, ylim)
+                    limits = _padded_limits(
+                        minima=clmin,
+                        maxima=clmax,
+                        padding=ylim,
+                    )
                     if limits is None:
                         print("Bad Input (panel values: require a positive value for log scale)")
                         plt.close(fig)
@@ -1642,25 +1665,15 @@ def plot_C_gs_tomo_limber(
                     tmp = np.abs(Cl[:,i,j]) * 10.0**alpha[i,j]
                 else:
                     tmp = Cl[:,i,j] / C_gs_ref[:,i,j] - 1
-                if marker is None:
-                    axes[j,i].plot(
-                        ell,
-                        tmp,
-                        color=curvecolor[x],
-                        linewidth=linewidths[x % len(linewidths)],
-                        linestyle=linestyles[x % len(linestyles)],
-                    )
-                else:
-                    axes[j,i].plot(
-                        ell,
-                        tmp,
-                        color=curvecolor[x],
-                        markerfacecolor='None',
-                        marker=markers[x % len(markers)],
-                        markeredgecolor=curvecolor[x],
-                        linestyle='None',
-                        markersize=markersize,
-                    )
+                _plot_curve(
+                    axis=axes[j, i],
+                    coordinate=ell,
+                    values=tmp,
+                    color=curvecolor[x],
+                    index=x,
+                    styles=styles,
+                    markersize=markersize,
+                )
 
     if not (rescale is None):
         # the minus sign otherwise staggers the stacked y numbers
@@ -1898,27 +1911,35 @@ def plot_C_gg_tomo(
     if not (rescale is None):
         panlo, panhi = [], []
         for i in range(nlens1):
-            pmax = max(np.max(np.abs(Cl[:,i,i])) for Cl in C_gg)
-            if 0 == pmax:
-                continue
-            alpha[i] = -np.floor(np.log10(pmax))
-            # the glued floor only counts positive minima: a curve
-            # touching zero cannot set a log-axis lower limit
-            lo = min(np.min(np.abs(Cl[:,i,i])) for Cl in C_gg)*10.0**alpha[i]
-            if 0 < lo:
-                panlo.append(lo)
-            panhi.append(pmax*10.0**alpha[i])
+            try:
+                alpha[i], low, high = _scaled_panel(
+                    curves=[Cl[:,i,i] for Cl in C_gg], linear=forcelinearyscale,
+                )
+            except ValueError as error:
+                print(f"Bad Input (rescale: {error})")
+                return 0
+            if low is not None:
+                panlo.append(low)
+                panhi.append(high)
         if not panhi:
             print("Bad Input (rescale: every panel is zero; supply a nonzero curve)")
             return 0
-        yglued = [ylim[0]*np.min(panlo if panlo else panhi), ylim[1]*np.max(panhi)]
+        yglued = _padded_limits(
+            minima=panlo,
+            maxima=panhi,
+            padding=ylim,
+            log_axis=not forcelinearyscale,
+        )
+        if yglued is None:
+            print("Bad Input (rescale: invalid log limits)")
+            return 0
         if not (ydecades is None) and True != forcelinearyscale:
             yglued[0] = max(yglued[0], yglued[1]/10.0**ydecades)
 
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if C_gg_ref is None and rescale is None:
@@ -1943,40 +1964,21 @@ def plot_C_gg_tomo(
         )
     axes = axes[0,:]
     
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(C_gg), param, cmap)
-    
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = 0.03,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 20,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(C_gg), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(C_gg),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=0.03,
+        size=20,
+    )
 
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
     
     # one panel per lens bin in a single row: axes[i] is column i,
     # and the [:,i,i] slices below read the (i, i) diagonal, the
@@ -1999,12 +2001,11 @@ def plot_C_gg_tomo(
         if C_gg_ref is None:
             if not (rescale is None):
                 axes[i].set_ylim(yglued)
-                axes[i].set_yscale('log')
             else:
                 limits = _padded_limits(
-                    clmin if forcelinearyscale else positive_minima,
-                    clmax,
-                    ylim,
+                    minima=clmin if forcelinearyscale else positive_minima,
+                    maxima=clmax,
+                    padding=ylim,
                     log_axis=not forcelinearyscale,
                 )
                 if limits is None:
@@ -2012,9 +2013,7 @@ def plot_C_gg_tomo(
                     plt.close(fig)
                     return 0
                 axes[i].set_ylim(limits)
-                axes[i].set_yscale('log')
-            if True == forcelinearyscale:
-                axes[i].set_yscale('linear')
+            axes[i].set_yscale('linear' if forcelinearyscale else 'log')
         else:
             # with a reference every curve is value/reference - 1, so ylim
             # (multipliers around 1) is drawn as the band ylim - 1 around 0
@@ -2076,25 +2075,15 @@ def plot_C_gg_tomo(
             else:
                 tmp = Cl[:,i,i] / C_gg_ref[:,i,i] - 1
             
-            if marker is None:
-                axes[i].plot(
-                    ell,
-                    tmp,
-                    color=curvecolor[x],
-                    linewidth=linewidths[x % len(linewidths)],
-                    linestyle=linestyles[x % len(linestyles)],
-                )
-            else:
-                axes[i].plot(
-                    ell,
-                    tmp,
-                    color=curvecolor[x],
-                    markerfacecolor='None',
-                    marker=markers[x % len(markers)],
-                    markeredgecolor=curvecolor[x],
-                    linestyle='None',
-                    markersize=markersize,
-                )
+            _plot_curve(
+                axis=axes[i],
+                coordinate=ell,
+                values=tmp,
+                color=curvecolor[x],
+                index=x,
+                styles=styles,
+                markersize=markersize,
+            )
     
     if not (rescale is None):
         if True != forcelinearyscale:
@@ -2354,30 +2343,35 @@ def plot_gammat_tomo_limber(
         panlo, panhi = [], []
         for i in range(nlens):
             for j in range(nsource):
-                pmax = max(np.max(np.abs(g[:,i,j])) for (t, g) in theta_gammat)
-                if 0 == pmax:
-                    continue
-                alpha[i,j] = -np.floor(np.log10(pmax))
-                # the glued floor only counts positive minima: a curve
-                # touching zero cannot set a log-axis lower limit
-                lo = (
-                    min(np.min(np.abs(g[:,i,j])) for (t, g) in theta_gammat)
-                        *10.0**alpha[i,j]
-                )
-                if 0 < lo:
-                    panlo.append(lo)
-                panhi.append(pmax*10.0**alpha[i,j])
+                try:
+                    alpha[i,j], low, high = _scaled_panel(
+                        curves=[np.abs(g[:,i,j]) for _, g in theta_gammat], linear=False,
+                    )
+                except ValueError as error:
+                    print(f"Bad Input (rescale: {error})")
+                    return 0
+                if low is not None:
+                    panlo.append(low)
+                    panhi.append(high)
         if not panhi:
             print("Bad Input (rescale: every panel is zero; supply a nonzero curve)")
             return 0
-        yglued = [ylim[0]*np.min(panlo if panlo else panhi), ylim[1]*np.max(panhi)]
+        yglued = _padded_limits(
+            minima=panlo,
+            maxima=panhi,
+            padding=ylim,
+            log_axis=True,
+        )
+        if yglued is None:
+            print("Bad Input (rescale: invalid log limits)")
+            return 0
         if not (ydecades is None):
             yglued[0] = max(yglued[0], yglued[1]/10.0**ydecades)
 
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if gammat_ref is None and rescale is None:
@@ -2401,40 +2395,21 @@ def plot_gammat_tomo_limber(
             gridspec_kw = {'wspace': 0, 'hspace': 0},
         )
     
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(theta_gammat), param, cmap)
-    
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = 0.03,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 20,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(theta_gammat), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(theta_gammat),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=0.03,
+        size=20,
+    )
 
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
 
     # axes[j,i] is the panel at row j (source bin) and column i
     # (lens bin): every (lens, source) pair gets one panel
@@ -2466,7 +2441,11 @@ def plot_gammat_tomo_limber(
                 elif excluded:
                     axes[j,i].set_yticks([])
                 else:
-                    limits = _padded_limits(ximin, ximax, ylim)
+                    limits = _padded_limits(
+                        minima=ximin,
+                        maxima=ximax,
+                        padding=ylim,
+                    )
                     if limits is None:
                         print("Bad Input (panel values: require a positive value for log scale)")
                         plt.close(fig)
@@ -2544,25 +2523,15 @@ def plot_gammat_tomo_limber(
                     (theta1, gammat2) = gammat_ref
                     tmp = gammat[:,i,j]/gammat2[:,i,j] - 1
                 
-                if marker is None:
-                    axes[j,i].plot(
-                        theta,
-                        tmp,
-                        color=curvecolor[x],
-                        linewidth=linewidths[x % len(linewidths)],
-                        linestyle=linestyles[x % len(linestyles)],
-                    )
-                else:
-                    axes[j,i].plot(
-                        theta,
-                        tmp,
-                        color=curvecolor[x],
-                        markerfacecolor='None',
-                        marker=markers[x % len(markers)],
-                        markeredgecolor=curvecolor[x],
-                        linestyle='None',
-                        markersize=markersize,
-                    )
+                _plot_curve(
+                    axis=axes[j, i],
+                    coordinate=theta,
+                    values=tmp,
+                    color=curvecolor[x],
+                    index=x,
+                    styles=styles,
+                    markersize=markersize,
+                )
     
     if not (rescale is None):
         # the minus sign otherwise staggers the stacked y numbers
@@ -2817,27 +2786,35 @@ def plot_wtheta_tomo(
     if not (rescale is None):
         panlo, panhi = [], []
         for i in range(nlens1):
-            pmax = max(np.max(np.abs(w[:,i,i])) for (t, w) in theta_wtheta)
-            if 0 == pmax:
-                continue
-            alpha[i] = -np.floor(np.log10(pmax))
-            # the glued floor only counts positive minima: a curve
-            # touching zero cannot set a log-axis lower limit
-            lo = min(np.min(np.abs(w[:,i,i])) for (t, w) in theta_wtheta)*10.0**alpha[i]
-            if 0 < lo:
-                panlo.append(lo)
-            panhi.append(pmax*10.0**alpha[i])
+            try:
+                alpha[i], low, high = _scaled_panel(
+                    curves=[np.abs(w[:,i,i]) for _, w in theta_wtheta], linear=False,
+                )
+            except ValueError as error:
+                print(f"Bad Input (rescale: {error})")
+                return 0
+            if low is not None:
+                panlo.append(low)
+                panhi.append(high)
         if not panhi:
             print("Bad Input (rescale: every panel is zero; supply a nonzero curve)")
             return 0
-        yglued = [ylim[0]*np.min(panlo if panlo else panhi), ylim[1]*np.max(panhi)]
+        yglued = _padded_limits(
+            minima=panlo,
+            maxima=panhi,
+            padding=ylim,
+            log_axis=True,
+        )
+        if yglued is None:
+            print("Bad Input (rescale: invalid log limits)")
+            return 0
         if not (ydecades is None):
             yglued[0] = max(yglued[0], yglued[1]/10.0**ydecades)
 
     # sharex/sharey tie the panels' axis limits together; the glued
     # branch also zeroes wspace and hspace, the gaps between panels,
     # so neighbors touch edge to edge (see the module docstring)
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     if theta_wtheta_ref is None and rescale is None:
@@ -2862,40 +2839,21 @@ def plot_wtheta_tomo(
         )
     axes = axes[0,:]
     
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(theta_wtheta), param, cmap)
-    
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = axes.ravel().tolist(),
-            orientation = 'vertical',
-            aspect = 50,
-            pad = 0.03,
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 20,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(theta_wtheta), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(theta_wtheta),
+        figure=fig,
+        axes=axes.ravel().tolist(),
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=50,
+        pad=0.03,
+        size=20,
+    )
 
-    markers, linestyles, linewidths = _line_styles(marker, linestyle, linewidth)
+    styles = _line_styles(marker, linestyle, linewidth)
 
     # one panel per lens bin in a single row: axes[i] is column i,
     # and the [:,i,i] slices below read the (i, i) diagonal, the
@@ -2916,7 +2874,11 @@ def plot_wtheta_tomo(
                 axes[i].set_ylim(yglued)
                 axes[i].set_yscale('log')
             else:
-                limits = _padded_limits(ximin, ximax, ylim)
+                limits = _padded_limits(
+                    minima=ximin,
+                    maxima=ximax,
+                    padding=ylim,
+                )
                 if limits is None:
                     print("Bad Input (panel values: require a positive value for log scale)")
                     plt.close(fig)
@@ -2978,25 +2940,15 @@ def plot_wtheta_tomo(
                 (theta1, wtheta2) = theta_wtheta_ref
                 tmp = wtheta[:,i,i]/wtheta2[:,i,i] - 1
             
-            if marker is None:
-                axes[i].plot(
-                    theta,
-                    tmp,
-                    color=curvecolor[x],
-                    linewidth=linewidths[x % len(linewidths)],
-                    linestyle=linestyles[x % len(linestyles)],
-                )
-            else:
-                axes[i].plot(
-                    theta,
-                    tmp,
-                    color=curvecolor[x],
-                    markerfacecolor='None',
-                    marker=markers[x % len(markers)],
-                    markeredgecolor=curvecolor[x],
-                    linestyle='None',
-                    markersize=markersize,
-                )
+            _plot_curve(
+                axis=axes[i],
+                coordinate=theta,
+                values=tmp,
+                color=curvecolor[x],
+                index=x,
+                styles=styles,
+                markersize=markersize,
+            )
     
     if not (rescale is None):
         # the minus sign otherwise staggers the stacked y numbers
@@ -3170,42 +3122,23 @@ def plot_baryon_suppression(
 
     # plt.subplots builds one figure and one drawing area (the axes)
     # in a single call and returns them as a pair
-    if not _styles_valid(None, None, linewidth):
+    if not _styles_valid(marker=None, linestyle=None, linewidth=linewidth):
         return 0
 
     fig, ax = plt.subplots(figsize = figsize)
-    # Parameter values determine curve colors even when no bar is drawn.
-    curvecolor = _entry_colors(len(sup), param, cmap)
-
-    if param is not None and colorbar is not None:
-        # the colorbar is not read off the plotted lines: it is drawn
-        # from a ScalarMappable, a bare description of "this colormap
-        # spans these values", with Normalize mapping the parameter
-        # range onto the colormap's 0..1 axis; the curves use the same
-        # colormap, so bar and line colors agree
-        cb = fig.colorbar(
-            matplotlib.cm.ScalarMappable(
-                norm = matplotlib.colors.Normalize(np.min(param), np.max(param)),
-                cmap = cmap,
-            ),
-            ax = ax,
-            orientation = 'vertical',
-            aspect = 30,   # bar length over bar width: larger = thinner
-            pad = 0.02,    # gap to the panel, as a fraction of the axes
-            shrink = colorbarshrink,
-        )
-        if not (colorbarlabel is None):
-            cb.set_label(
-                label = colorbarlabel,
-                size = 18,
-                weight = 'bold',
-                labelpad = 2,
-            )
-        # with a colorbar each curve takes the color the bar shows at
-        # its own param value (to_rgba applies the bar's normalization
-        # and colormap), so curve and bar agree for a sweep of any
-        # length and for unevenly spaced values
-        curvecolor = _entry_colors(len(sup), param, cmap, cb)
+    curvecolor = _sweep_colors(
+        count=len(sup),
+        figure=fig,
+        axes=ax,
+        param=param,
+        cmap=cmap,
+        colorbar=colorbar,
+        label=colorbarlabel,
+        shrink=colorbarshrink,
+        aspect=30,
+        pad=0.02,
+        size=18,
+    )
 
     _, _, linewidths = _line_styles(None, None, linewidth, default_width=1.5)
 

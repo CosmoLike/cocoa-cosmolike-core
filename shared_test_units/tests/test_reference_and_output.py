@@ -4820,3 +4820,105 @@ def test_redshift_plot_rejects_swapped_or_missing_bars(tmp_path):
                 report_file=report, arrays_file=tmp_path / "unused.npz",
                 output_file=tmp_path / "unused.png",
             )
+
+
+def test_notebook_cache_types_and_exclusive_publication(tmp_path):
+    """An empty mapping, a Boolean and a measured one have different meanings."""
+    from cosmolike_notebook_utils import caches
+
+    assert {} == caches.cache_record(name="test", settings={})["settings"]
+    request = dict(name="test", folder=tmp_path)
+    path = caches.write_fisher_cache(
+        settings={"flags": [True], "model": {}}, result={"signal": np.array([1.])}, **request,
+    )
+    with pytest.raises(ValueError, match="flags"):
+        caches.read_fisher_cache(settings={"flags": [1], "model": {}}, **request)
+    # The hard-link fallback must preserve a file that another job published.
+    partial = tmp_path / "second.partial"
+    partial.write_bytes(b"second")
+    before = Path(path).read_bytes()
+    with pytest.raises(FileExistsError):
+        caches._publish_with_claim(partial=partial, path=path)
+    assert before == Path(path).read_bytes()
+    other = tmp_path / "other.npz"
+    caches._publish_with_claim(partial=partial, path=other)
+    assert b"second" == other.read_bytes()
+
+
+def test_notebook_cross_pairs_and_coloring():
+    """A negative index must not wrap to the last tomographic bin."""
+    from cosmolike_notebook_utils.caches import pair_coloring
+
+    for pair in ((-1, 2), (0, 4), (True, 2), (0, 0)):
+        with pytest.raises(ValueError):
+            pair_coloring(nbins=4, pairs=[pair])
+    assert [0, 1, 2, 0] == pair_coloring(nbins=4, pairs=[(0, 1), (1, 2), (0, 2), (2, 3)])
+
+
+@pytest.mark.parametrize("rescale", [None, 1])
+def test_curve_limits_preserve_sign_and_ignore_log_zeros(rescale):
+    """Include the smallest positive value and both ends of negative curves."""
+    import matplotlib.pyplot as plt
+    from cosmolike_notebook_utils import plot_C_gg_tomo
+
+    for values, linear in (([-1., -2., -3.], True), ([0., 1., 10.], False)):
+        figure, axes = plot_C_gg_tomo(
+            ell=np.array([35., 100., 200.]), C_gg=[np.array(values)[:, None, None]],
+            forcelinearyscale=linear, rescale=rescale, show=None,
+        )
+        try:
+            plotted = axes[0].lines[0].get_ydata()
+            low, high = axes[0].get_ylim()
+            assert low < min(plotted[plotted != 0]) and high > max(plotted)
+            if not linear:
+                assert 0 < low
+        finally:
+            plt.close(figure)
+
+
+def test_invalid_curve_styles_leave_no_figures():
+    """Empty style cycles and invalid slice counts must stop before drawing."""
+    import matplotlib.pyplot as plt
+    import cosmolike_notebook_utils as plots
+    from cosmolike_notebook_utils import plot_datavectors_cluster as cluster
+
+    figures = plt.get_fignums()
+    x = np.array([1., 2., 3.])
+    y = np.ones((3, 1, 1))
+    assert 0 == plots.plot_C_gg_tomo(ell=x, C_gg=[y], linestyle=[], show=None)
+    assert 0 == cluster.plot_N_cluster(N=[np.ones((2, 1))], marker=[], show=None)
+    assert 0 == plots.plot_response_function(
+        k=x, resp=y, labels=["one"], ylabel="test", ntomo=2.5, show=False,
+    )
+    plots.plot_response_function(k=x, resp=y, labels=["one"], ylabel="test", show=False)
+    assert figures == plt.get_fignums()
+
+
+def test_dense_shear_sweep_leaves_room_for_its_label():
+    """The absolute shear panels can be filled by a sweep of cosmologies."""
+    import matplotlib.pyplot as plt
+    from cosmolike_notebook_utils import plot_xi
+
+    theta = np.geomspace(3., 200., 20)
+    curves = []
+    for amplitude in np.linspace(0.1, 1., 16):
+        # Constant theta * xi fills the width of a shear panel at every height.
+        xi = (amplitude/theta)[:, None, None]
+        curves.append((theta, xi, xi))
+    figure, axes = plot_xi(
+        pm=1,
+        xi=curves,
+        figsize=(3., 2.5),
+        thetashow=[3., 200.],
+        show=None,
+    )
+    try:
+        figure.canvas.draw()
+        axis = axes[0, 0]
+        box = axis.texts[0].get_window_extent().padded(2.)
+        assert len(curves) == len(axis.lines)
+        for line in axis.lines:
+            path = line.get_path().transformed(line.get_transform())
+            assert not path.intersects_bbox(box, filled=False)
+    finally:
+        plt.close(figure)

@@ -329,7 +329,7 @@ def run_matter_emulator_prior_check(
                              directory raises; use a fresh process for each code
                              checkout.
       run_jobs             = (mpi_comm, jobs, evaluate) job owner
-                             (default: cosmolike_notebook_utils.mpi_batching.run_owned_jobs).
+                             (default: cosmolike_notebook_utils.caches.run_owned_jobs).
       emulator_code_dir    = candidate code path, else EMULATOR_CODE_DIR.
       emulator_data_dir    = candidate data path, else EMULATOR_DATA_DIR. Absent
                              variables use the installed
@@ -578,7 +578,7 @@ def _prior_check_configuration(
         from .common import make_model as get_model
     run_jobs = settings.run_jobs
     if run_jobs is None:
-        from cosmolike_notebook_utils.mpi_batching import run_owned_jobs as run_jobs
+        from cosmolike_notebook_utils.caches import run_owned_jobs as run_jobs
 
     mpi_comm = settings.mpi_comm
     rank = 0 if mpi_comm is None else mpi_comm.Get_rank()

@@ -37,14 +37,17 @@ tiers; here the label is only part of the cache name and, on a read, can be
 required to match.
 
 Every function takes the cache folder as its folder argument; a project
-wraps them with its own chains/ as the default.
-"""
+wraps them with its own chains/ as the default."""
+
 import datetime
+import errno
 import json
 import os
-import re
-import tempfile
 from pathlib import Path
+import re
+import sys
+import tempfile
+import time
 
 import numpy as np
 
@@ -226,6 +229,8 @@ def _flatten(
       prefix = the path of value so far ("" at the top).
       out    = the dict being filled.
     """
+    if isinstance(value, dict) and not value and not prefix:
+        return out
     if isinstance(value, dict) and value:
         for key in value:
             if prefix:
@@ -384,6 +389,30 @@ def _file_differences(
     return out
 
 
+def _same_setting(
+    old,  # saved JSON value
+    new,  # current JSON value
+):
+    """Compare JSON settings while keeping Boolean flags distinct from numbers."""
+    if isinstance(old, bool) or isinstance(new, bool):
+        return type(old) is type(new) and old == new
+    if isinstance(old, list) and isinstance(new, list):
+        if len(old) != len(new):
+            return False
+        for left, right in zip(old, new):
+            if not _same_setting(left, right):
+                return False
+        return True
+    if isinstance(old, dict) and isinstance(new, dict):
+        if old.keys() != new.keys():
+            return False
+        for key in old:
+            if not _same_setting(old[key], new[key]):
+                return False
+        return True
+    return old == new
+
+
 def _differences(
     stored,  # the "settings" of the stored record, {flat key: value}
     current,  # the "settings" of the current record, same form
@@ -412,7 +441,7 @@ def _differences(
 
         old = stored.get(key, "(absent)")
         new = current.get(key, "(absent)")
-        if old != new:
+        if key not in stored or key not in current or not _same_setting(old, new):
             out.append(f"{key}: cache {old}, now {new}")
 
     return out
@@ -443,6 +472,45 @@ def _check_result_keys(result):
             )
 
 
+def _publish_with_claim(
+    partial,  # completed temporary archive
+    path,  # requested cache path
+):
+    """Publish a completed archive atomically on a filesystem without hard links."""
+    claim = Path(str(path) + ".claim")
+    descriptor = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(descriptor)
+    try:
+        if os.path.lexists(path):
+            raise FileExistsError(
+                f"{path} exists; nothing was written. Pass "
+                "overwrite=True to replace it"
+            )
+        os.replace(partial, path)
+    finally:
+        claim.unlink()
+
+
+def _publish_without_overwrite(
+    partial,  # completed temporary archive
+    path,  # requested cache path
+):
+    """Claim a cache name before exposing the complete temporary archive."""
+    try:
+        os.link(partial, path)
+    except OSError as error:
+        unsupported = (
+            errno.ENOSYS,
+            errno.EOPNOTSUPP,
+            errno.ENOTSUP,
+            errno.EPERM,
+            errno.EXDEV,
+        )
+        if error.errno not in unsupported:
+            raise
+        _publish_with_claim(partial=partial, path=path)
+
+
 def write_fisher_cache(
     result,  # nested dicts of numpy arrays, numbers, text and lists
     name,  # the cache name, e.g. 'model_derivatives_dz0p05_final'
@@ -469,7 +537,7 @@ def write_fisher_cache(
     """
     path = _cache_path(folder, name)
 
-    if os.path.exists(path) and not overwrite:
+    if os.path.lexists(path) and not overwrite:
         raise FileExistsError(
             f"{path} exists; nothing was written. Pass "
             "overwrite=True to replace it",
@@ -520,7 +588,7 @@ def write_fisher_cache(
             if overwrite:
                 os.replace(partial, path)
             else:
-                os.link(partial, path)
+                _publish_without_overwrite(partial=partial, path=path)
         finally:
             partial.unlink(missing_ok=True)
 
@@ -610,8 +678,12 @@ def read_fisher_cache(
             kept = cache_record(name, comparable(settings))
             ignored = set(current["settings"]) - set(kept["settings"])
 
+        # Older empty settings were written as a single unnamed dictionary.
+        stored = record["settings"]
+        if stored == {"": {}}:
+            stored = {}
         lines = _differences(
-            record["settings"],
+            stored,
             current["settings"],
             ignored,
         )
@@ -716,3 +788,286 @@ def read_or_build(
         tier=tier,
         folder=folder,
     )
+
+
+# Spread independent jobs over MPI ranks, and group bins into batches.
+#
+# Two pieces of the MPI derivative drivers that do not depend on a project:
+#   - pair_coloring and bins_of_color: a greedy coloring of the tomographic
+#     bins, so that two bins that share a cross spectrum never sit in the same
+#     batch (one batch of bins is stepped together in one evaluation);
+#   - task_owners, run_owned_jobs and peak_rss_mb: a fixed assignment of jobs
+#     to ranks, the loop that runs a rank's jobs, and the peak memory report.
+#
+# Words used here:
+#   - MPI runs several copies of one Python program at once (mpirun -n 4
+#     python script.py). Each copy is a rank, numbered 0, 1, ..., N - 1; the
+#     communicator (mpi4py's MPI.COMM_WORLD) is the object that tells a copy
+#     its rank and the number N of ranks, and that moves data between them.
+#   - A job is one independent piece of work, e.g. one data-vector
+#     evaluation at one stencil point; its result does not depend on the
+#     other jobs, so the jobs can run on any rank in any order.
+#   - Why batches of bins. A derivative with respect to a per-bin parameter
+#     (the linear bias b_i of lens bin i, for example) steps that parameter
+#     and evaluates the data vector again. Stepping the parameters of several
+#     bins in one evaluation saves evaluations, but only if every spectrum
+#     depends on at most one stepped bin: then the change of each spectrum
+#     belongs to one bin alone. A cross spectrum of bins i and j depends on
+#     both, so i and j must go to different batches. Giving every bin a
+#     "color" such that the two bins of a pair differ is graph coloring; the
+#     bins of one color form one batch.
+#
+# The communicator is passed in, so importing this module does not need mpi4py.
+
+
+def pair_coloring(
+    nbins,  # the number of bins to color (the lens bins, for example)
+    pairs,  # the cross pairs, 0-based (i, j)
+):
+    """Return a color per bin: the smallest one its lower-numbered partners lack.
+
+    The partners of a bin are the bins it forms a cross pair with. The bins
+    are colored in bin order (greedy coloring): bin i takes the smallest
+    color (0, 1, 2, ...) that none of its already colored partners j < i
+    has. Two bins of one pair therefore never share a color. The order is
+    fixed, so the coloring is reproducible. A greedy coloring need not use
+    the fewest colors possible; it is used because each bin's color follows
+    from the rule above and can be checked by hand.
+
+    Example: nbins = 4 and pairs = [(0, 1), (1, 2), (0, 2), (2, 3)].
+      bin 0: no colored partner        -> color 0
+      bin 1: partner 0 has 0           -> color 1
+      bin 2: partners 0, 1 have 0, 1   -> color 2
+      bin 3: partner 2 has 2           -> color 0
+    The result is [0, 1, 2, 0]: three batches, {0, 3}, {1} and {2}.
+
+    Arguments:
+      nbins = the number of bins to color (the lens bins, for example).
+      pairs = the cross pairs, 0-based (i, j).
+
+    Returns:
+      list of int: the color of every bin, length nbins.
+    """
+    # partners[i] = the set of bins paired with bin i (both directions).
+    # "for a, b in pairs" unpacks each (i, j) tuple into a = i and b = j.
+    if (isinstance(nbins, bool) or not isinstance(nbins, (int, np.integer))
+            or 0 > nbins):
+        raise ValueError(
+            f"Invalid bin count {nbins!r}. Supply a nonnegative integer."
+        )
+    partners = []
+    for _ in range(nbins):
+        partners.append(set())
+    try:
+        entries = iter(pairs)
+    except TypeError as error:
+        raise ValueError("Supply pairs as an iterable of two bin indices.") from error
+    for pair in entries:
+        try:
+            a, b = pair
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"Invalid pair {pair!r}. Supply exactly two bin indices."
+            ) from error
+        for index in (a, b):
+            if (isinstance(index, bool)
+                    or not isinstance(index, (int, np.integer))
+                    or not 0 <= index < nbins):
+                raise ValueError(
+                    f"Invalid pair {pair!r} for {nbins} bins. "
+                    "Use integer indices from 0 through nbins - 1."
+                )
+        if a == b:
+            raise ValueError(
+                f"Invalid pair {pair!r}. A bin cannot be paired with itself."
+            )
+        partners[a].add(b)
+        partners[b].add(a)
+
+    color = []
+    for i in range(nbins):
+        # the colors taken by the partners that are already colored
+        used = set()
+        for j in partners[i]:
+            if j < i:
+                used.add(color[j])
+
+        # the smallest free color
+        c = 0
+        while c in used:
+            c += 1
+        color.append(c)
+
+    return color
+
+
+def bins_of_color(
+    color,  # the color of every bin (pair_coloring)
+    c,  # the color
+):
+    """Return the 0-based bins of color c, as an int array.
+
+    Arguments:
+      color = the color of every bin (pair_coloring).
+      c     = the color.
+
+    Returns:
+      int array of the bins with color c, in bin order.
+    """
+    members = []
+    for i in range(len(color)):
+        if color[i] == c:
+            members.append(i)
+    return np.array(members, dtype=int)
+
+
+def task_owners(
+    n_tasks,  # the number of jobs, at least 1
+    n_ranks,  # the number of MPI ranks
+):
+    """Return the rank of each task: k mod n_ranks, the last one on the last rank.
+
+    Round robin (job k on rank k mod n_ranks) spreads the jobs evenly. The
+    drivers put an evaluation at the fiducial point first and a second one
+    last; comparing the two shows whether a parameter step left a changed
+    value behind in the process. The last job is therefore moved to the
+    last rank: with several ranks it then runs in another process than the
+    first fiducial evaluation (rank 0), after that process has applied its
+    own steps.
+
+    Example: n_tasks = 7, n_ranks = 3 gives [0, 1, 2, 0, 1, 2, 2]: job 6
+    would be on rank 0 by round robin and goes to rank 2.
+
+    Arguments:
+      n_tasks = the number of jobs, at least 1.
+      n_ranks = the number of MPI ranks.
+
+    Returns:
+      list of int: the rank of every job.
+    Raises:
+      ValueError for a nonpositive or noninteger job or rank count.
+    """
+    for label, count in (("jobs", n_tasks), ("ranks", n_ranks)):
+        if (isinstance(count, bool) or not isinstance(count, (int, np.integer))
+                or 1 > count):
+            raise ValueError(
+                f"Invalid number of {label}: {count!r}. Supply a positive integer."
+            )
+    owners = []
+    for k in range(n_tasks):
+        owners.append(k % n_ranks)
+    owners[n_tasks - 1] = n_ranks - 1
+    return owners
+
+
+def peak_rss_mb():
+    """Return this process's peak memory in MB (the run reports print it).
+
+    Returns:
+      float: the peak resident set size (the largest physical memory the
+      process has used) in MB.
+    """
+    # resource is a standard module of Unix systems (Linux, macOS);
+    # getrusage(RUSAGE_SELF).ru_maxrss is the peak resident set size of this
+    # process.
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+    # macOS reports bytes, Linux kilobytes; MB here is 10^6 bytes
+    if "darwin" == sys.platform:
+        return peak/1.0e6
+    return peak*1024.0/1.0e6
+
+
+def run_owned_jobs(
+    comm,  # the MPI communicator (MPI.COMM_WORLD)
+    jobs,  # the job list
+    evaluate,  # a function job -> result, run on the owning rank
+):
+    """Evaluate this rank's share of a job list and gather every result on rank 0.
+
+    Job k runs on the rank task_owners gives it: k mod N (N = the number of
+    ranks), the last job on the last rank. Every rank computes the same
+    owner list from the same job list, so no message is needed to agree on
+    who runs what. Each rank evaluates its jobs in list order; only rank 0
+    prints the time of each of its own jobs (the progress lines), so the
+    output does not grow with the rank count. comm.gather then sends every
+    rank's {job: result} dict to rank 0, which merges them. With one rank
+    (plain python or mpirun -n 1) this is the serial run in list order.
+
+    Arguments:
+      comm     = the MPI communicator (MPI.COMM_WORLD).
+      jobs     = the job list; every rank must hold the same list. Jobs are
+                 hashable (tuples), because they key the result dict.
+      evaluate = a function job -> result, run on the owning rank.
+
+    Returns:
+      (results, timings) on rank 0: results = {job: result}; timings = one
+      dict per rank, in rank order, {"jobs", "seconds", "peak_rss_mb"}.
+      (None, None) on every other rank.
+
+    Raises:
+      ValueError for repeated jobs, RuntimeError for missing results.
+    """
+    rank = comm.Get_rank()
+    owners = task_owners(n_tasks=len(jobs), n_ranks=comm.Get_size())
+    # Results are keyed by the complete job. Check all ranks' assignments
+    # before the first evaluation so a repeated key cannot erase a result.
+    if len(set(jobs)) != len(jobs):
+        raise ValueError(
+            "Duplicate MPI jobs would overwrite results. "
+            "Give each repeated evaluation a distinct job key."
+        )
+    evaluation_start = time.perf_counter()
+
+    # mine maps each job of this rank to its result
+    mine = {}
+    failure = None
+    for k in range(len(jobs)):
+        if owners[k] == rank:
+            job_start = time.perf_counter()
+            try:
+                mine[jobs[k]] = evaluate(jobs[k])
+            except Exception as error:
+                failure = (
+                    f"rank {rank}, job {k + 1}/{len(jobs)} {jobs[k]!r}: "
+                    f"{type(error).__name__}: {error}"
+                )
+                break
+            if 0 == rank:
+                print(
+                    f"{k + 1}/{len(jobs)} {jobs[k]}: "
+                    f"{time.perf_counter() - job_start:.1f} s",
+                    flush=True,
+                )
+
+    timing = {
+        "jobs": len(mine),
+        "seconds": time.perf_counter() - evaluation_start,
+        "peak_rss_mb": peak_rss_mb(),
+    }
+
+    # Every rank reaches this collective even if one evaluator failed.
+    failures = comm.allgather(failure)
+    problems = [message for message in failures if message is not None]
+    if problems:
+        raise RuntimeError("MPI evaluation failed: " + "; ".join(problems))
+
+    # gather returns a list of every rank's value on rank 0, None elsewhere
+    gathered = comm.gather(mine, root=0)
+    timings = comm.gather(timing, root=0)
+    if 0 != rank:
+        return None, None
+
+    results = {}
+    for part in gathered:
+        results.update(part)
+
+    missing = []
+    for job in jobs:
+        if job not in results:
+            missing.append(job)
+    if missing:
+        raise RuntimeError(f"no rank returned the jobs {missing}")
+    return results, timings

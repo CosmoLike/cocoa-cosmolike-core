@@ -60,13 +60,13 @@ covariance notebooks import them as submodules:
   plot_nz_reconstruction
                      compare a redshift histogram with the saved curves
                      reconstructed by the compiled distribution reader.
-  plot_thread_scaling
+  plot_diagnostics
                      compare wall time and speedup across thread counts.
 
-caches and mpi_batching are also imported as submodules, usually by a
+caches is also imported as a submodule, usually by a
 project's notebook wrappers, which re-export their functions:
 
-    from cosmolike_notebook_utils import caches, mpi_batching
+    from cosmolike_notebook_utils import caches
 
   caches             caches of notebook results in a project's chains/
                      folder: read_or_build reads a cache when the file
@@ -74,7 +74,7 @@ project's notebook wrappers, which re-export their functions:
                      cache made with other settings stops the read with
                      a message naming every difference, and no file is
                      replaced without overwrite=True.
-  mpi_batching       independent jobs on MPI ranks: a greedy coloring
+                     Independent jobs on MPI ranks: a greedy coloring
                      that groups tomographic bins into batches so no
                      batch holds both bins of a cross pair, and the
                      fixed job-to-rank assignment and loop, with the
@@ -96,5 +96,4 @@ from .fisher import (add_gaussian_priors, get_Fisher, get_Fisher2,
                      get_fom_noise_weights, get_stencil_noise,
                      plot_Fisher, plot_Fisher_amplitude_cut,
                      plot_Fisher_prior_walls, predict_fom_noise)
-from .plot_response import plot_response_function
-from .plot_scale_cuts import plot_scale_cuts
+from .plot_diagnostics import plot_response_function, plot_scale_cuts

@@ -376,7 +376,7 @@ def _plot_cluster_panels(
             print("inconsistent theta / ell bins (data)")
             return 0
 
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     # rescale=1: alpha[i,j] holds the log10 of the per-panel factor;
@@ -928,7 +928,7 @@ def plot_N_cluster(
         print("Bad Input (N: no positive counts; supply a positive count for log scale)")
         return 0
 
-    if not _styles_valid(marker, linestyle, linewidth):
+    if not _styles_valid(marker=marker, linestyle=linestyle, linewidth=linewidth):
         return 0
 
     # the step edges and the points' x positions: the richness edges
