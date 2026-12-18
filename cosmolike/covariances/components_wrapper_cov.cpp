@@ -421,7 +421,7 @@ static void vector_cov(const arma::Col<double>& values, const char* name)
   if (values.is_empty()
       || !values.is_finite()) {
     critical("{}: {} must be a nonempty finite vector",
-      "covariance_limber_spectra_cpp", name);
+      "vector_cov", name);
     exit(1);
   }
 }
@@ -431,7 +431,7 @@ static void matrix_cov(const arma::Mat<double>& values, const char* name)
   if (values.is_empty()
       || !values.is_finite()) {
     critical("{}: {} must be a nonempty finite matrix",
-      "covariance_limber_spectra_cpp", name);
+      "matrix_cov", name);
     exit(1);
   }
 }
@@ -450,7 +450,7 @@ static void quadrature_cov(const int nquad)
       && nquad != 4096
       && nquad != 8192) {
     critical("{}: unsupported quadrature rule",
-      "covariance_limber_spectra_cpp");
+      "quadrature_cov");
     exit(1);
   }
 }
@@ -464,13 +464,13 @@ static void angles_cov(const arma::Col<double>& edges)
       || edges(0) < 0.0
       || edges(edges.n_elem-1) > M_PI) {
     critical("{}: need at least two angle edges inside [0,pi]",
-      "covariance_limber_spectra_cpp");
+      "angles_cov");
     exit(1);
   }
   for (arma::uword edge=1; edge<edges.n_elem; edge++) {
     if (edges(edge) <= edges(edge-1)) {
       critical("{}: angle edges must increase strictly",
-        "covariance_limber_spectra_cpp");
+        "angles_cov");
       exit(1);
     }
   }
@@ -782,19 +782,19 @@ static void raw_mask_cov(const arma::Col<double>& mask, const double area)
   if (!std::isfinite(area)
       || area <= 0.0
       || area > 4.0*M_PI) {
-    critical("{}: area_sr must lie in (0,4*pi]", "covariance_noise_pair_cpp");
+    critical("{}: area_sr must lie in (0,4*pi]", "raw_mask_cov");
     exit(1);
   }
   for (arma::uword ell=0; ell<mask.n_elem; ell++) {
     if (mask(ell) < 0.0) {
-      critical("{}: mask_cl must be nonnegative", "covariance_noise_pair_cpp");
+      critical("{}: mask_cl must be nonnegative", "raw_mask_cov");
       exit(1);
     }
   }
   const double monopole = area*area/(4.0*M_PI);
   if (std::fabs(mask(0)/monopole-1.0) > 1.e-8) {
     critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
-      "covariance_noise_pair_cpp");
+      "raw_mask_cov");
     exit(1);
   }
 }

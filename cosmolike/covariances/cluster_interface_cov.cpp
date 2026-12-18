@@ -659,7 +659,7 @@ static void bind_production_catalog_cov(py::module_& module)
         || z.size() < 1
         || cluster.zdist_nbin < 1) {
       critical("{}: initialize cluster bins and supply z[node]",
-        "covariance_cluster_halo_samples");
+        "phi_cluster");
       exit(1);
     }
     cluster_cov_array result({z.size(), py::ssize_t(cluster.zdist_nbin)});
@@ -667,7 +667,7 @@ static void bind_production_catalog_cov(py::module_& module)
       if (!std::isfinite(z.data()[node])
           || z.data()[node] < 0.0) {
         critical("{}: cluster redshifts must be finite and >=0",
-          "covariance_cluster_halo_samples");
+          "phi_cluster");
         exit(1);
       }
     }
@@ -688,12 +688,12 @@ static void bind_production_catalog_cov(py::module_& module)
   // b_lambda(a), both [node,richness] for a[node] inside (0,1).
   for (const bool bias : {false, true}) {
     const char* name = bias ? "bcl_richness" : "ncl_richness";
-    module.def(name, [bias](const cluster_cov_array& a) {
+    module.def(name, [bias, name](const cluster_cov_array& a) {
       if (a.ndim() != 1
           || a.size() < 1
           || cluster.richness_nbin < 1) {
         critical("{}: initialize richness bins and supply a[node]",
-          "covariance_cluster_halo_samples");
+          name);
         exit(1);
       }
       for (py::ssize_t node=0; node<a.size(); node++) {
@@ -701,7 +701,7 @@ static void bind_production_catalog_cov(py::module_& module)
             || a.data()[node] <= 0.0
             || a.data()[node] >= 1.0) {
           critical("{}: cluster scale factors must lie in (0,1)",
-            "covariance_cluster_halo_samples");
+            name);
           exit(1);
         }
       }
@@ -731,14 +731,14 @@ static void bind_production_catalog_cov(py::module_& module)
         || a.size() < 1
         || cluster.richness_nbin < 1) {
       critical("{}: initialize richness bins and supply k,a vectors",
-        "covariance_cluster_halo_samples");
+        "pcm_1h_richness");
       exit(1);
     }
     for (py::ssize_t mode=0; mode<k.size(); mode++) {
       if (!std::isfinite(k.data()[mode])
           || k.data()[mode] <= 0.0) {
         critical("{}: cluster profile wavenumbers must be >0",
-          "covariance_cluster_halo_samples");
+          "pcm_1h_richness");
         exit(1);
       }
     }
@@ -747,7 +747,7 @@ static void bind_production_catalog_cov(py::module_& module)
           || a.data()[node] <= 0.0
           || a.data()[node] >= 1.0) {
         critical("{}: cluster scale factors must lie in (0,1)",
-          "covariance_cluster_halo_samples");
+          "pcm_1h_richness");
         exit(1);
       }
     }

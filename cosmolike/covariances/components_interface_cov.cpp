@@ -421,19 +421,19 @@ static void raw_mask_cov(const cov_array& mask, const double area)
   if (!std::isfinite(area)
       || area <= 0.0
       || area > 4.0*M_PI) {
-    critical("{}: area_sr must lie in (0,4*pi]", "covariance_noise_pair");
+    critical("{}: area_sr must lie in (0,4*pi]", "raw_mask_cov");
     exit(1);
   }
   for (py::ssize_t ell=0; ell<mask.size(); ell++) {
     if (mask.data()[ell] < 0.0) {
-      critical("{}: mask_cl must be nonnegative", "covariance_noise_pair");
+      critical("{}: mask_cl must be nonnegative", "raw_mask_cov");
       exit(1);
     }
   }
   const double monopole = area*area/(4.0*M_PI);
   if (std::fabs(mask.data()[0]/monopole-1.0) > 1.e-8) {
     critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
-      "covariance_noise_pair");
+      "raw_mask_cov");
     exit(1);
   }
 }
