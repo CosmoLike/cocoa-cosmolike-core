@@ -93,11 +93,13 @@ Several distinctions are essential when documenting the kernels:
 
 - The SSC `signal` contract is the zero-IA mean model.
 - Source window[0] supplies the TATT radial weight; it is not audit-only.
-- `get_FPT_IA` runs in `ia_cov.c` independently of `nuisance.IA_code`.
+- `get_FPT_IA` runs in `tatt_spectra_cov` (`spectra_cov.c`) independently
+  of `nuisance.IA_code`.
 - I11 accumulates low-mass panels downward after the upper masses.
 - CosmoCov's `tri_2h_13_cov` contains half of the published T_13 convention.
 - FFTLog comments must distinguish guard widths from the FFTW 1/N factor.
-- Production component bindings live in `components_interface_cov.cpp`.
+- Production component bindings live in `gaussian_interface_cov.cpp` and
+  `nongaussian_interface_cov.cpp`.
 
 The reported extra real-space spin factor relative to CCL remains a code
 finding, not a correction established by comment editing. Its evidence is

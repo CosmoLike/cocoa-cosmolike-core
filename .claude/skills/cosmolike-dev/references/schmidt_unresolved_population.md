@@ -59,7 +59,7 @@ to the current code, with its extra assumptions stated explicitly.
 from the full bias-weighted integral. `hb1nu` retains the fitted bias.
 The ordinary multiplicity integral is not independently normalized.
 
-`cosmolike/covariances/halo_cov.c::halo_moments_cov` builds cb abundance
+`cosmolike/covariances/nongaussian_cov.c::halo_moments_cov` builds cb abundance
 and volume weights. For ordinary finite panels it returns
 
 $$
@@ -72,7 +72,7 @@ eleven-panel tail it first extrapolates I11 and B with Wynn, then adds
 only the residual zero-k completion. The five higher-moment outputs are
 direct integrals over the supplied mass interval.
 
-`non_gaussian_cov.c::halo_response_cov` forms
+`nongaussian_cov.c::halo_response_cov` forms
 `P_halo = I11^2 P_lin + I02`, combines growth, dilation and I12, then
 optionally transfers that fractional response to the supplied nonlinear
 power. `halo_trispectrum_cov` assembles 1h, 2h(1+3), 2h(2+2), 3h and 4h
@@ -291,10 +291,10 @@ alone is not that benefit.
 
 ## Smallest later production patch, only if justified
 
-For the bounded U prescription, `halo_cov.c` already has abundance,
-bias and profile weights. One additional ordinary mass sum can supply F;
-the existing biased sum supplies B. Explicitly selecting a finite cutoff
-would bypass Wynn and replace the existing completion with the single
+For the bounded U prescription, `nongaussian_cov.c::halo_moments_cov` already
+has abundance, bias and profile weights. One additional ordinary mass sum can
+supply F; the existing biased sum supplies B. Explicitly selecting a finite
+cutoff would bypass Wynn and replace the existing completion with the single
 population's weights. Add each higher-moment weight once in the same
 deterministic SIMD sums; preserve output shapes and shared C kernels.
 Avoid dividing by `1-F` in the hot path: the moment weights need F and B,

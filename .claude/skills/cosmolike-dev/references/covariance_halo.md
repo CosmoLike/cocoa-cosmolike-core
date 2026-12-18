@@ -1,11 +1,11 @@
-DESIGN RECORD — read before changing halo_cov.c mass moments.
+DESIGN RECORD — read before changing halo_moments_cov (nongaussian_cov.c).
 
 # Covariance-owned halo mass moments
 
-`halo_cov.c/.h` builds I11 and the five pair moments I02(K,Q), I12(K,Q),
-I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q). It calls the public halo readers
-allowed by study Section 5.0, with covariance-owned mass panels and GL
-node counts. It does not modify existing core C or Ntable settings.
+`halo_moments_cov` (`nongaussian_cov.c/.h`) builds I11 and the five pair moments
+I02(K,Q), I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q). It calls the public
+halo readers allowed by study Section 5.0, with covariance-owned mass panels and
+GL node counts. It does not modify existing core C or Ntable settings.
 
 The abundance, peak height, bias, concentration growth and moment density
 use cb. These are **cb-field moments**, normalized by M/rho_cb. The

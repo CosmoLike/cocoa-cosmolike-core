@@ -1,13 +1,14 @@
-DESIGN RECORD — read before changing operators_cov.c or the angular/Fourier
-band operators.
+DESIGN RECORD — read before changing realspace_operator_cov or
+bandpower_operator_cov (gaussian_cov.c), or the angular/Fourier band operators.
 
 # Covariance angular-bin and Fourier-band operators
 
-`operators_cov.c/.h` adds geometry-only operators for the existing supplied-
-matrix contractions. The real-space output rows are xi+, xi-, gamma_t and w,
-with angular bin as the second index and integer ell as the final index.
-The Fourier output averages inclusive integer bands with exact mode counts.
-These functions do not select a cosmology, mask, spectrum or survey default.
+`realspace_operator_cov` and `bandpower_operator_cov` (`gaussian_cov.c/.h`) add
+geometry-only operators for the existing supplied-matrix contractions. The
+real-space output rows are xi+, xi-, gamma_t and w, with angular bin as the
+second index and integer ell as the final index. The Fourier output averages
+inclusive integer bands with exact mode counts. These functions do not select a
+cosmology, mask, spectrum or survey default.
 
 ## Spin convention and bin measure
 

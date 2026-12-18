@@ -628,13 +628,12 @@ fraction/fit overrides were retired with the internal C matter fit.
 
 ## Source-comparison spline separation
 
-The internal `physics_reference_3pcf.c/.h` pair contains the not-a-knot
-coefficient calculation and binary interval search. Only explicitly selected
-source-comparison tables call them. `physics_3pcf.c` retains model-owned storage
-and the small preparation adapter; production uses shared uniform natural
-coefficients, declared piecewise-uniform metadata and arithmetic cell lookup.
-The project's Makefile must link `physics_reference_3pcf.o`. Do not remove that
-object while the upstream-comparison constructor remains public.
+Two static helpers in `physics_3pcf.c` (`reference_spline_coeffs_3pcf`,
+`reference_interval_3pcf`) contain the not-a-knot coefficient calculation and
+binary interval search. Only explicitly selected source-comparison tables call
+them. `physics_3pcf.c` retains model-owned storage and the small preparation
+adapter; production uses shared uniform natural coefficients, declared
+piecewise-uniform metadata and arithmetic cell lookup.
 
 
 ## Radial reuse boundary

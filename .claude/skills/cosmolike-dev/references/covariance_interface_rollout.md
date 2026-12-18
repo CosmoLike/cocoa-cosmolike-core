@@ -5,11 +5,12 @@ wrappers or the survey assembly boundaries.
 
 ## Numerical ownership
 
-`assembly_cov.c` owns whole Gaussian matrices and connected catalog
-projections. The production `ci.covariance` submodule borrows contiguous
-NumPy inputs and returns owned C-order arrays. Notebook wrappers validate,
-allocate and copy Armadillo arrays around the same C kernels. Neither C++
-interface is a second numerical implementation.
+`gaussian_matrix_cov` and `connected_matrix_cov` (`gaussian_cov.c`) own whole
+Gaussian matrices and connected catalog projections. The production
+`ci.covariance` submodule borrows contiguous NumPy inputs and returns owned
+C-order arrays. Notebook wrappers validate, allocate and copy Armadillo arrays
+around the same C kernels. Neither C++ interface is a second
+numerical implementation.
 
 Covariance C files belong in `cosmolike/covariances/` and end in `_cov.c`;
 cluster extensions end in `_cluster_cov.c`. C does not call MPI. Shared
@@ -24,8 +25,9 @@ guide; it does not duplicate that guide's commands or timing tables.
 
 ## Armadillo notebook boundary
 
-`components_wrapper_cov.cpp` supplies components and radial spectra;
-`covariance_wrapper_cov.cpp` supplies complete Gaussian matrices and
+`spectra_wrapper_cov.cpp` supplies radial spectra; `gaussian_wrapper_cov.cpp`
+supplies Gaussian components and complete Gaussian matrices;
+`nongaussian_wrapper_cov.cpp` supplies non-Gaussian components and
 connected projection; `cluster_wrapper_cov.cpp` supplies cluster
 quantities. Their typed interfaces use Armadillo columns, matrices and
 cubes. Short C workspaces are copied explicitly, preserving physical axis

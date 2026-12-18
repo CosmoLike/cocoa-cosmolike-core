@@ -1,10 +1,11 @@
-DESIGN RECORD — read before changing non_gaussian_cov.c.
+DESIGN RECORD — read before changing halo_response_cov or halo_trispectrum_cov.
 
 # Halo response and trispectrum assembly
 
-`non_gaussian_cov.c/.h` assembles a dimensional halo power response and
-the five separated halo trispectrum terms from supplied moments and tree
-averages. It adds no survey factors, shot-noise trispectrum or geometry.
+`halo_response_cov` and `halo_trispectrum_cov` (`nongaussian_cov.c/.h`) assemble
+a dimensional halo power response and the five separated halo trispectrum terms
+from supplied moments and tree averages. They add no survey factors, shot-noise
+trispectrum or geometry.
 
 The response takes its growth coefficient, dilation coefficient, slope
 and absolute/fractional normalization explicitly. The published isotropic

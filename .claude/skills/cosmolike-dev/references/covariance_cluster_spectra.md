@@ -4,10 +4,10 @@ DESIGN RECORD — read before changing the cluster all-pairs Limber projection.
 
 ## Scope and model
 
-`spectra_cluster_cov.c/h` projects supplied radial windows, selected
-cluster biases, nonlinear matter power and one-halo cluster mass profiles.
-It reads no global state and does not choose a selection or mass function.
-The existing cluster covariance C++ file exposes
+`limber_cluster_cov` (`cluster_cov.c/h`) projects supplied radial windows,
+selected cluster biases, nonlinear matter power and one-halo cluster mass
+profiles. It reads no global state and does not choose a selection or mass
+function. The existing cluster covariance C++ file exposes
 `covariance_cluster_spectra`, linked only by DES cluster.
 
 Output is every cluster-base and cluster-cluster spectrum, including

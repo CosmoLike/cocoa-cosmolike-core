@@ -50,10 +50,10 @@ legs and source labels.
 |---|---|---|
 | Physical model | [physics_3pcf.c](../../../../cosmolike/3pcf/physics_3pcf.c) | Owned input tables, required supplied B, 19 active intrinsic-shape components, source kernels, fixed radial projection, NLA angular power and direct full-filter aperture integration |
 | Prepared angular tables | [physics_grid_3pcf.c](../../../../cosmolike/3pcf/physics_grid_3pcf.c) | Baseline and signed-residual triangle charts, shared source-triplet preparation, Legendre coefficients and dense production readers |
-| Angular transform | [coupling_3pcf.c](../../../../cosmolike/3pcf/coupling_3pcf.c), [fftlog_3pcf.c](../../../../cosmolike/3pcf/fftlog_3pcf.c), [transform_3pcf.c](../../../../cosmolike/3pcf/transform_3pcf.c) | Legendre coupling, two-dimensional FFTLog, signed angular modes, radial averaging and the four complex natural shear components |
-| Finite aperture estimator | [aperture_3pcf.c](../../../../cosmolike/3pcf/aperture_3pcf.c) | Reusable weights for measured side-angle-side bins and contraction with the declared natural-component convention |
-| Physical joint covariance | [covariance_physics_3pcf.c](../../../../cosmolike/3pcf/covariance_physics_3pcf.c) | Gravitational projections, halo abundances/profiles, binned xi spin kernels, six separate covariance families and their two-/three-point cross blocks |
-| Supplied-array contractions | [covariance_3pcf.c](../../../../cosmolike/3pcf/covariance_3pcf.c) | Filtered pairs, fifteen Gaussian cubic-field pairings and a weighted response Gram matrix; these lower-level functions do not construct a halo model |
+| Angular transform | [transform_3pcf.c](../../../../cosmolike/3pcf/transform_3pcf.c) | Legendre coupling, two-dimensional FFTLog, signed angular modes, radial averaging and the four complex natural shear components |
+| Finite aperture estimator | [threepcf.c](../../../../cosmolike/3pcf/threepcf.c) (`aperture_weights_3pcf`, `aperture_apply_3pcf`) | Reusable weights for measured side-angle-side bins and contraction with the declared natural-component convention |
+| Physical joint covariance | [covariance_3pcf.c](../../../../cosmolike/3pcf/covariance_3pcf.c) | Gravitational projections, halo abundances/profiles, binned xi spin kernels, six separate covariance families and their two-/three-point cross blocks |
+| Supplied-array contractions | [covariance_3pcf.c](../../../../cosmolike/3pcf/covariance_3pcf.c) (`filtered_pair_3pcf`, `gaussian_aperture_covariance_3pcf`, `connected_gram_3pcf`) | Filtered pairs, fifteen Gaussian cubic-field pairings and a weighted response Gram matrix; these lower-level functions do not construct a halo model |
 
 The [numerical strategy](#numerical-strategy-required-for-changes) and
 [scientific conventions](#scientific-conventions-that-must-survive-optimization)
@@ -184,10 +184,11 @@ not establish shared physics.
 
 ## Supplied absolute matter bispectrum
 
-`baseline_3pcf.h` defines a required absolute B table, distinct from the
-paired hydro/DMO ratios in `feedback_3pcf.h`. Both owners share the existing
-uniform natural-cubic preparation and multilinear logarithmic reader in
-`feedback_3pcf.c`. Keep that shared interpolation machinery; do not create a
+`physics_3pcf.h` declares the required absolute B table (`baseline_input_3pcf`),
+distinct from the paired hydro/DMO ratios (`feedback_input_3pcf`). Their owners
+in `physics_grid_3pcf.c/.h` (`baseline_3pcf`, `feedback_3pcf`) share the
+existing uniform natural-cubic preparation and multilinear logarithmic reader.
+Keep that shared interpolation machinery; do not create a
 dummy power response or an amplitude parameter to represent absolute B.
 For sorted sides a<=b<=c, its axes are z, ln(b/[h/Mpc]), ln(a/b), (c-b)/a;
 flatten ln B in `[nz,nk,nu,nv]` order. B uses `(Mpc/h)^6`, with no coverH0
@@ -521,11 +522,11 @@ retain this qualification until the equations and source convention agree.
 
 ## Paired feedback response ownership
 
-`feedback_3pcf.c/.h` owns uniform log R_P and log R_B tables. Both are
-required and independently supplied for total matter. The shared
-`feedback_amplitude` uses exp(A log R), with fixed ratios across cosmology.
-`physics_3pcf` applies it only to the nonlinear-alignment baseline; raw
-building blocks and quadratic IA residuals remain DMO. Projection-grid
+`feedback_3pcf` (`physics_grid_3pcf.c/.h`) owns uniform log R_P and log R_B
+tables. Both are required and independently supplied for total matter. The
+shared `feedback_amplitude` uses exp(A log R), with fixed ratios across
+cosmology. `physics_3pcf` applies it only to the nonlinear-alignment baseline;
+raw building blocks and quadratic IA residuals remain DMO. Projection-grid
 normalization also remains DMO so a changed amplitude cannot alter the
 interpolated residual. Batch keys include the amplitude. Both C++ adapters
 copy borrowed constructor arrays into the native owner.

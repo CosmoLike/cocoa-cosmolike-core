@@ -1,11 +1,11 @@
-DESIGN RECORD — read before changing perturbation_cov.c.
+DESIGN RECORD — read before changing tree_averages_cov (nongaussian_cov.c).
 
 # cNG perturbation-theory angular averages
 
-`perturbation_cov.c/.h` implements the three planar tree-level averages
-needed by the halo trispectrum. It consumes supplied linear-power samples
-and a shared angular quadrature; it does not yet construct halo moments,
-assemble the halo trispectrum, or project a full survey covariance.
+`tree_averages_cov` (`nongaussian_cov.c/.h`) implements the three planar
+tree-level averages needed by the halo trispectrum. It consumes supplied
+linear-power samples and a shared angular quadrature; it does not construct halo
+moments, assemble the halo trispectrum, or project a full survey covariance.
 
 ## Physics and independent reference
 

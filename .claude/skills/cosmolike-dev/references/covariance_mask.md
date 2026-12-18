@@ -1,12 +1,12 @@
-DESIGN RECORD — read before changing mask_cov.c, the raw-mask pair geometry
-or the optional mask forecast inputs.
+DESIGN RECORD — read before changing mask_pair_area_cov (gaussian_cov.c), the
+raw-mask pair geometry or the optional mask forecast inputs.
 
 # Raw-mask pair geometry for pure-noise covariance
 
-`mask_cov.c/.h` computes ordered-pair angular areas from the same raw mask
-power spectrum used by SSC. The scalar-bin operator retains every mask mode,
-including its monopole and dipole. These are footprint modes, irrespective
-of low-mode removal in a cosmological estimator.
+`mask_pair_area_cov` (`gaussian_cov.c/.h`) computes ordered-pair angular areas
+from the same raw mask power spectrum used by SSC. The scalar-bin operator
+retains every mask mode, including its monopole and dipole. These are footprint
+modes, irrespective of low-mode removal in a cosmological estimator.
 
 For the scalar operator K_L averaged in a bin with cosine width Delta_x,
 

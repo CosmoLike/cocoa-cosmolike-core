@@ -5,7 +5,8 @@ the FFTW workspace lifetime.
 
 Read this when changing `TwoBesselPlan`, the standalone `two_bessel`
 adapters, or the FFTW workspace lifetime. The mathematical transform stays
-in `cosmolike/3pcf/fftlog_3pcf.c`; the owner and Python registration are in
+in `cosmolike/3pcf/transform_3pcf.c` (`fftlog_forward_3pcf`,
+`fftlog_inverse_3pcf`); the owner and Python registration are in
 `transform_interface.cpp`, and the copied notebook stages are in
 `transform_wrapper.cpp`. The existing finite-triangle `TransformPlan`
 already retains the same C workspace across input bispectrum arrays.

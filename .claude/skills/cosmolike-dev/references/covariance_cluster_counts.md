@@ -8,10 +8,11 @@ component.
 The supplied-abundance component supplies count responses and their
 contractions. It is one part of the joint 6x2pt+N generator:
 
-- `counts_cluster_cov.c/h`: count-shell volume conversion, unconditional
-  SIMDe, independent (bin,node-pair) OpenMP work with collapse(2).
-- `generic_interface_cluster_cov.cpp/hpp`: checked NumPy access, linked
-  only by des_cluster; no cluster data-vector globals are read or mutated.
+- `counts_shell_cluster_cov` (`cluster_cov.c/h`): count-shell volume conversion,
+  unconditional SIMDe, independent (bin,node-pair) OpenMP work with collapse(2).
+- `covariance_counts_shell` (`cluster_interface_cov.cpp`): checked NumPy
+  access, linked only by des_cluster; no cluster data-vector globals
+  are read or mutated.
 - `covariance/counts_cluster.py::count_statistics`: mean counts, exclusive
   count-bin Poisson noise, count SSC and optional count-two-point SSC,
   using the existing C weighted contraction.
@@ -19,9 +20,9 @@ contractions. It is one part of the joint 6x2pt+N generator:
   volume/SSC integrals, unit changes, observable transforms, positivity,
   thread repeatability, array tails/ownership and invalid-input boundaries.
 
-All new C is inside covariances/ and ends `_cluster_cov.c`. Existing
-data-vector C is unchanged. The notebook's galaxy/shear forecast still
-does not include cluster fields or counts.
+All new C is in `covariances/cluster_cov.c`. Existing data-vector C is
+unchanged. The notebook's galaxy/shear forecast still does not include
+cluster fields or counts.
 
 ## Independently checked physics
 

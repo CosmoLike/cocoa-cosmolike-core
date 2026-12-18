@@ -1356,8 +1356,9 @@ receiving").
 
 The quadrature, xi-bin weights, shear/NLA power-row and xi_from_power bindings
 belong to threepcf_interface.cpp, not covariance_interface.cpp. The xi mean
-kernel belongs to aperture_3pcf.c and its Armadillo adapter to
-threepcf_wrapper.cpp. Keep these available under COSMOLIKE_NO_COVARIANCE.
-The shared typed array preparation is in threepcf_interface.hpp. Verify a
-real project likelihood initialization and an actual joint prediction with
-covariance disabled; an import plus aperture-only test misses this boundary.
+kernel belongs to threepcf.c (covariance_xi_from_power_3pcf) and its Armadillo
+adapter to threepcf_wrapper.cpp. Keep these available under
+COSMOLIKE_NO_COVARIANCE. The shared typed array preparation is in
+threepcf_interface.hpp. Verify a real project likelihood initialization and an
+actual joint prediction with covariance disabled; an import plus aperture-only
+test misses this boundary.

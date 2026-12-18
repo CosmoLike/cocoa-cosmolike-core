@@ -5,9 +5,9 @@ covariance; the exclusive-category rule lives here.
 
 ## Contract and physics
 
-`moments_cluster_cov.c/h` integrates caller-supplied selected mass weights
-and mass-weighted Fourier profiles. The cluster-only C++ binding exposes
-`covariance_cluster_moments`. It chooses no mass function, selection,
+`moments_cluster_cov` (`cluster_cov.c/h`) integrates caller-supplied selected
+mass weights and mass-weighted Fourier profiles. The cluster-only C++ binding
+exposes `covariance_cluster_moments`. It chooses no mass function, selection,
 neutrino prescription, low-mass completion or background normalization.
 The weight contains dn*S once; the profile is (M/rho)*u, in L^3.
 
@@ -111,15 +111,16 @@ references rather than machine-local test paths.
 
 ## Batched physical sample reader (2026-10-04)
 
-`halo_cluster_cov.c/h` and `covariance_cluster_halo_samples` prepare selected
-mass weights, linear halo biases and (M/rho_m)*u profiles on supplied mass
-and wavenumber nodes. The massless/NFW/lognormal/selection_model=0 contract
-is checked before C. Public sigma_cb, slope, fnu, bias, concentration and
-profile readers are warmed serially and then read by independent OpenMP
-iterations. No data-vector setting or C file is changed. The exact k=0
-profile is handled as u=1: the scalar public NFW expression itself yields
-NaN at zero, which the first integration check exposed. The tests now
-explicitly require finite output before comparing reference arrays.
+`halo_samples_cluster_cov` (`cluster_cov.c/h`) and
+`covariance_cluster_halo_samples` prepare selected mass weights, linear halo
+biases and (M/rho_m)*u profiles on supplied mass and wavenumber nodes. The
+massless/NFW/lognormal/selection_model=0 contract is checked before C. Public
+sigma_cb, slope, fnu, bias, concentration and profile readers are warmed
+serially and then read by independent OpenMP iterations. No data-vector setting
+or C file is changed. The exact k=0 profile is handled as u=1: the scalar public
+NFW expression itself yields NaN at zero, which the first integration check
+exposed. The tests now explicitly require finite output before
+comparing reference arrays.
 
 The initialized cluster HMF mode selects fixed alpha=0.368 or normalized
 fnu. Fixed mode rescales public fnu by the fixed/public ratio at nu=1,
@@ -147,7 +148,7 @@ locally first and then applying the projected subtraction would double
 count the normalization response. This test covers the fixed-profile,
 fixed-selection one-halo piece, not the unimplemented full cluster SSC.
 
-An isolated O0/UBSan/float-divide-by-zero build of this production C file
+An isolated O0/UBSan/float-divide-by-zero build of this reader's production C
 shares the initialized core readers with the optimized project. All 32
 combinations of HMF mode, mass count and 1/2/4/8 threads pass; debug and
 optimized arrays agree within 3e-15 relative, and debug thread results are

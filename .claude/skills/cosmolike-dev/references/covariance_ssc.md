@@ -1,8 +1,10 @@
-DESIGN RECORD — read before changing ssc_cov.c.
+DESIGN RECORD — read before changing ssc_mask_variance_cov or
+ssc_shell_response_cov (nongaussian_cov.c).
 
 # SSC mask and shell-response foundation
 
-`cosmolike/covariances/ssc_cov.c/.h` supplies two convention-explicit
+`ssc_mask_variance_cov` and `ssc_shell_response_cov`
+(`cosmolike/covariances/nongaussian_cov.c/.h`) supply two convention-explicit
 building blocks. They operate on supplied power/response tables; the halo
 response model and survey generator are not implemented by these functions.
 No existing core C file was modified. The independent reference remains

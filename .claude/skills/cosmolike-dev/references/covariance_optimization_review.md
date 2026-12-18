@@ -434,8 +434,9 @@ The local raw records are `results/halo_thread_scaling_chunked.json`
 `review_optimization.py timing`, under the external covariance reference.
 All samples are retained, including the slower repetitions.
 
-The selected layout changes are confined to `halo_cov.c`; they preserve
-the SIMD moment sums and low-mass completion order.
+The selected layout changes are confined to `nongaussian_cov.c`
+(`halo_moments_cov`); they preserve the SIMD moment sums and
+low-mass completion order.
 
 After installing the measured code, the standard LSST interface rebuild
 and 61 project checks passed: all 53 covariance tests plus eight frozen
