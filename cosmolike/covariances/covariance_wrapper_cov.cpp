@@ -160,6 +160,11 @@ static arma::Mat<double> gaussian_matrix_cpp(
   arma::Mat<double> output(ndata, ndata);
   const int nfield = noise.n_elem; // catalogs in each spectrum axis
   const int nprobe = realspace ? 4 : 1; // operator roles
+  // C reads the observables as one flat int array [nobs][3]. Armadillo
+  // stores a 3 x nobs matrix column by column, so each observable's
+  // (probe,A,B) triple is contiguous and layout.memptr() is that array.
+  arma::Mat<int> layout(3, nobs); // column-major triples, flat (probe,A,B)
+
   double** power = (double**) malloc2d(nfield*nfield, nell);
   double** b_power = nullptr;
   if (!b_spectra.is_empty()) {
@@ -167,11 +172,6 @@ static arma::Mat<double> gaussian_matrix_cpp(
   }
   double** kernels = (double**) malloc2d(nprobe*nbin, nell);
   double** result = (double**) malloc2d(ndata, ndata);
-
-  // C reads the observables as one flat int array [nobs][3]. Armadillo
-  // stores a 3 x nobs matrix column by column, so each observable's
-  // (probe,A,B) triple is contiguous and layout.memptr() is that array.
-  arma::Mat<int> layout(3, nobs); // column-major triples, flat (probe,A,B)
 
   // Row A*nfield+B of power holds C_AB at every multipole; the optional
   // BB rows use the same field-pair index.

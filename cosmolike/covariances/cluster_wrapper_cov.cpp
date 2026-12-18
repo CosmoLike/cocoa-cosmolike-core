@@ -430,14 +430,14 @@ py::dict covariance_cluster_nonlimber_cpp(
   const int nfield = radial->nlens+ncount+radial->nsource;
   const int npair = nfield*(nfield+1)/2;
   const int nell = nonlimber_lmax-1;
+  arma::Col<double> ell(nell);
+  arma::Cube<double> correction(nell, nfield, nfield);
   double** triangular = (double**) malloc2d(npair, nell);
   cluster_nonlimber_cov(radial.get(), a_edges(0), nwindow,
       include_rsd ? 1 : 0, nonlimber_lmax, nonlimber_nchi,
       nonlimber_chi_min, triangular);
 
   // Expand the i-major triangle; both mirror entries get the same value.
-  arma::Col<double> ell(nell);
-  arma::Cube<double> correction(nell, nfield, nfield);
   for (int index=0; index<nell; index++) {
     ell(index) = index+2.0;
   }

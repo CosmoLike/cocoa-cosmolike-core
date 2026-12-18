@@ -288,6 +288,13 @@ py::dict covariance_limber_spectra_cpp(
   // Keep this temporary C workspace separate from the public Armadillo
   // cube, whose axes are (multipole, first field, second field).
   arma::Cube<double> spectra(nell, nfield, nfield);
+  // A default-constructed b_spectra is empty; without TATT it stays empty
+  // and is returned as None below.
+  arma::Cube<double> b_spectra;
+  const bool has_b = include_ia && nuisance.IA_MODEL == IA_MODEL_TATT;
+  if (has_b) {
+    b_spectra.set_size(nell, nfield, nfield);
+  }
   double** triangular = (double**) malloc2d(npair, nell);
 
   // --- 2. BUILD THE RADIAL SNAPSHOT AND INTEGRATE ALL SPECTRA ---
@@ -317,8 +324,7 @@ py::dict covariance_limber_spectra_cpp(
   // the B modes from zero. Parity gives B only to source-source pairs;
   // other rows stay zero. NLA has no B mode, so b_triangular stays null.
   double** b_triangular = nullptr;
-  if (include_ia
-      && nuisance.IA_MODEL == IA_MODEL_TATT) {
+  if (has_b) {
     b_triangular = (double**) malloc2d(npair, nell);
     tatt_spectra_cov(radial.get(), nell, ell.memptr(), triangular,
                      b_triangular);
@@ -343,12 +349,6 @@ py::dict covariance_limber_spectra_cpp(
 
   // Store both triangles from the same computed number. This makes the
   // returned field matrix exactly symmetric, independent of thread count.
-  // A default-constructed b_spectra is empty; without TATT it stays empty
-  // and is returned as None below.
-  arma::Cube<double> b_spectra;
-  if (b_triangular != nullptr) {
-    b_spectra.set_size(nell, nfield, nfield);
-  }
   int pair = 0;
 
   // Visit the field pairs in the same i-major order that C used, so
@@ -1295,6 +1295,7 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
   // exploration overhead; the production binding borrows instead.
   const arma::uword npair = k.n_cols;
   const arma::uword nangle = corner.n_elem;
+  arma::Mat<double> output(3, npair);
   double** pair_inputs = (double**) malloc2d(4, npair);
   double** logs = (double**) malloc2d(npair, nangle);
   double** averages = (double**) malloc2d(3, npair);
@@ -1313,7 +1314,6 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
       corner.memptr(), weight.memptr(), a,
       (const double* const*) logs, shift, averages);
 
-  arma::Mat<double> output(3, npair);
   for (int role=0; role<3; role++) {
     for (arma::uword pair=0; pair<npair; pair++) {
       output(role, pair) = averages[role][pair];

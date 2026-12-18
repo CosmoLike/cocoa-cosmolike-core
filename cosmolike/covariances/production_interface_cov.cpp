@@ -274,6 +274,14 @@ static py::dict covariance_limber_spectra(
     rows[pair] = triangular.mutable_data(pair, 0);
   }
 
+  // A default-constructed b_spectra has size zero; it stays empty without
+  // TATT and is returned as None below.
+  py::array_t<double> spectra({nell, nfield, nfield});
+  py::array_t<double> b_spectra;
+  const bool has_b = include_ia && nuisance.IA_MODEL == IA_MODEL_TATT;
+  if (has_b) {
+    b_spectra = py::array_t<double>({nell, nfield, nfield});
+  }
   // --- 2. BUILD THE RADIAL SNAPSHOT AND INTEGRATE ALL SPECTRA ---
 
   // radial_inputs_cov samples a, chi, f_K, the dchi weight and every field
@@ -303,8 +311,7 @@ static py::dict covariance_limber_spectra(
   // rows stay zero. b_triangular is one house malloc2d block [npair][nell]
   // (row pointers and values together), so a single free releases it.
   double** b_triangular = nullptr;
-  if (include_ia
-      && nuisance.IA_MODEL == IA_MODEL_TATT) {
+  if (has_b) {
     b_triangular = (double**) malloc2d(npair, nell);
     tatt_spectra_cov(radial.get(), nell, ell.data(), rows.data(), b_triangular);
   }
@@ -328,13 +335,6 @@ static py::dict covariance_limber_spectra(
 
   // Store both triangles from the same computed number. This makes the
   // returned field matrix exactly symmetric, independent of thread count.
-  // A default-constructed b_spectra has size zero; it stays empty without
-  // TATT and is returned as None below.
-  py::array_t<double> spectra({nell, nfield, nfield});
-  py::array_t<double> b_spectra;
-  if (b_triangular != nullptr) {
-    b_spectra = py::array_t<double>({nell, nfield, nfield});
-  }
   int pair = 0;
 
   // Visit the field pairs in the same i-major order that C used for its
