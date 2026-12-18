@@ -3119,120 +3119,6 @@ typedef struct
 } real_space_cluster;
 
 
-// ---------------------------------------------------------------------------
-// Legendre sums w[row][i] = sum_{l=1}^{lmax-1} Pl[i][l] Cl[row][l].
-//
-// The only sum is over l: every (row, theta bin) has its own.
-//
-// Why a scalar one-output loop is slow: at LMAX = 75000
-// a C_l row and a kernel row are 600 kB each, far more than the L1 cache
-// holds. The reference loop makes one full pass over l per (row, theta
-// bin), so it reads the whole of Cl[row] again for every theta bin and
-// the whole of Pl[i] again for every row: two values fetched from memory
-// per multiply-add, and the loop waits on memory, not on arithmetic (the
-// des_cluster blocks hold 90 rows x 20 theta bins).
-//
-// The default loop takes 4 rows and 4 theta bins in one pass over l: 8
-// values fetched per 16 multiply-adds, each C_l row read Ntheta/4 times
-// and each kernel row nrows/4 times. Each of the 16 sums adds the same
-// products in the same order as the reference loop does for that (row,
-// theta bin), so the results are bitwise those of the reference. Measured
-// on the 6x2pt + N data vector: 22% less cosmolike time at 4 and at 8
-// threads (cluster lensing alone 27-35%).
-//
-// Why 4 x 4: the 16 sums and the 8 fetched values must stay in the CPU's
-// vector registers (32 on arm64); a larger group spills them to memory.
-//
-// Thread safety: call outside parallel regions.
-// ---------------------------------------------------------------------------
-static void legendre_sums_cluster(
-    const int nrows,        // C_l rows
-    const int ntheta,       // theta bins
-    const int lmax,         // sums run over l = 1 .. lmax - 1
-    double** Pl,            // [ntheta][lmax] bin-averaged kernel
-    double** Cl,            // [nrows][lmax] C_l at every integer l
-    double* w_vec           // output: [nrows][ntheta]
-  )
-{
-  // Group the Legendre sums into 4 rows x 4 theta bins per
-  // pass over l: `row` and `i` are the first row and the first theta bin
-  // of the group, which covers rows row .. row+3 and bins i .. i+3.
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int row = 0; row < nrows; row += 4) {
-    for (int i = 0; i < ntheta; i += 4) {
-      // Past the end of the block (nrows or ntheta not a multiple of 4)
-      // the extra slots point at the last valid row / theta bin: the loop
-      // below always reads valid memory, and those repeats are computed
-      // but never stored
-      const int row1 = (row + 1 < nrows) ? row + 1 : nrows - 1;
-      const int row2 = (row + 2 < nrows) ? row + 2 : nrows - 1;
-      const int row3 = (row + 3 < nrows) ? row + 3 : nrows - 1;
-      const int i1   = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
-      const int i2   = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
-      const int i3   = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
-
-      // restrict: as in the reference loop, the compiler cannot otherwise
-      // prove the eight arrays do not alias and reloads them every step
-      const double* restrict cl0 = Cl[row];   // C_l of rows row .. row+3
-      const double* restrict cl1 = Cl[row1];
-      const double* restrict cl2 = Cl[row2];
-      const double* restrict cl3 = Cl[row3];
-      const double* restrict pl0 = Pl[i];     // kernel of bins i .. i+3
-      const double* restrict pl1 = Pl[i1];
-      const double* restrict pl2 = Pl[i2];
-      const double* restrict pl3 = Pl[i3];
-
-      // sum<a><b>: the sum of row + a and theta bin i + b. Sixteen
-      // separate sums over l; nothing is added across rows or bins, they
-      // only share the reads of cl and pl
-      double sum00 = 0.0, sum01 = 0.0, sum02 = 0.0, sum03 = 0.0;
-      double sum10 = 0.0, sum11 = 0.0, sum12 = 0.0, sum13 = 0.0;
-      double sum20 = 0.0, sum21 = 0.0, sum22 = 0.0, sum23 = 0.0;
-      double sum30 = 0.0, sum31 = 0.0, sum32 = 0.0, sum33 = 0.0;
-
-      #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
-                                   sum10,sum11,sum12,sum13,\
-                                   sum20,sum21,sum22,sum23,\
-                                   sum30,sum31,sum32,sum33)
-      for (int l = 1; l < lmax; l++) {
-        sum00 += pl0[l]*cl0[l];
-        sum01 += pl1[l]*cl0[l];
-        sum02 += pl2[l]*cl0[l];
-        sum03 += pl3[l]*cl0[l];
-
-        sum10 += pl0[l]*cl1[l];
-        sum11 += pl1[l]*cl1[l];
-        sum12 += pl2[l]*cl1[l];
-        sum13 += pl3[l]*cl1[l];
-
-        sum20 += pl0[l]*cl2[l];
-        sum21 += pl1[l]*cl2[l];
-        sum22 += pl2[l]*cl2[l];
-        sum23 += pl3[l]*cl2[l];
-
-        sum30 += pl0[l]*cl3[l];
-        sum31 += pl1[l]*cl3[l];
-        sum32 += pl2[l]*cl3[l];
-        sum33 += pl3[l]*cl3[l];
-      }
-
-      // store the sums of the rows and bins that exist
-      const double sum[4][4] = {{sum00, sum01, sum02, sum03},
-                                {sum10, sum11, sum12, sum13},
-                                {sum20, sum21, sum22, sum23},
-                                {sum30, sum31, sum32, sum33}};
-      for (int a = 0; a < 4; a++) {
-        for (int b = 0; b < 4; b++) {
-          if (row + a < nrows && i + b < ntheta) {
-            w_vec[(row + a)*ntheta + (i + b)] = sum[a][b];
-          }
-        }
-      }
-    }
-  }
-}
-
-
 // Non-Limber hook of real_space_cluster_update: replaces the low multipoles
 // of every row (cc_nonlimber_rows, cg_nonlimber_rows)
 typedef void (*nonlimber_rows)(double** Cl, const int nrows);
@@ -3354,7 +3240,7 @@ static void real_space_cluster_update(
       nonlimber(R->Cl, nrows);
     }
 
-    legendre_sums_cluster(nrows, Ntable.Ntheta, lmax, Pl, R->Cl, R->w_vec);
+    legendre_sums(nrows, Ntable.Ntheta, 1, lmax, Pl, R->Cl, R->w_vec);
 
     keys_stamp(R->cache, keys, nkeys);
   }
