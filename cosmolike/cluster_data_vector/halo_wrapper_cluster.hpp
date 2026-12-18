@@ -111,21 +111,31 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
 // ---------------------------------------------------------------------------
 
 // comoving number density of the clusters of richness bin nl
-double ncl_richness_cpp(const double a, const int nl);
+double ncl_richness_cpp(
+    const double a,
+    const int nl
+  );
 
 arma::Mat<double> ncl_richness_cpp(const arma::Col<double> a);
 
 // -----------------------------------------------------------------------------
 
 // richness-weighted linear bias of richness bin nl
-double bcl_richness_cpp(const double a, const int nl);
+double bcl_richness_cpp(
+    const double a,
+    const int nl
+  );
 
 arma::Mat<double> bcl_richness_cpp(const arma::Col<double> a);
 
 // -----------------------------------------------------------------------------
 
 // one-halo cluster-matter power spectrum of richness bin nl
-double pcm_1h_richness_cpp(const double k, const double a, const int nl);
+double pcm_1h_richness_cpp(
+    const double k,
+    const double a,
+    const int nl
+  );
 
 arma::Cube<double> pcm_1h_richness_cpp(
     const arma::Col<double> k,
@@ -141,7 +151,10 @@ arma::Cube<double> pcm_1h_richness_cpp(
 // ---------------------------------------------------------------------------
 
 // selection kernel <phi_ni|z> at true redshift z
-double phi_cluster_cpp(const double z, const int ni);
+double phi_cluster_cpp(
+    const double z,
+    const int ni
+  );
 
 arma::Mat<double> phi_cluster_cpp(const arma::Col<double> z);
 
@@ -149,21 +162,33 @@ arma::Mat<double> phi_cluster_cpp(const arma::Col<double> z);
 
 // normalized true-redshift distribution of the clusters of bin ni
 // (richness bin nl for the abundance-weighted kernel)
-double nz_cluster_cpp(const double z, const int ni, const int nl);
+double nz_cluster_cpp(
+    const double z,
+    const int ni,
+    const int nl
+  );
 
 arma::Cube<double> nz_cluster_cpp(const arma::Col<double> z);
 
 // -----------------------------------------------------------------------------
 
 // lensing efficiency of the cluster distribution (cluster magnification)
-double g_cluster_cpp(const double a, const int ni, const int nl);
+double g_cluster_cpp(
+    const double a,
+    const int ni,
+    const int nl
+  );
 
 arma::Cube<double> g_cluster_cpp(const arma::Col<double> a);
 
 // -----------------------------------------------------------------------------
 
 // cluster density kernel W_cluster = nz_cluster H/H0
-double W_cluster_cpp(const double a, const int ni, const int nl);
+double W_cluster_cpp(
+    const double a,
+    const int ni,
+    const int nl
+  );
 
 arma::Cube<double> W_cluster_cpp(const arma::Col<double> a);
 
@@ -171,7 +196,11 @@ arma::Cube<double> W_cluster_cpp(const arma::Col<double> a);
 
 // cluster magnification kernel 1.5 Omega_m f_K/a g_cluster (without the
 // coefficient cluster.magnification)
-double W_mag_cluster_cpp(const double a, const int ni, const int nl);
+double W_mag_cluster_cpp(
+    const double a,
+    const int ni,
+    const int nl
+  );
 
 arma::Cube<double> W_mag_cluster_cpp(const arma::Col<double> a);
 

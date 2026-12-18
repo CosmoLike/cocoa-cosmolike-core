@@ -106,7 +106,10 @@ static void check_cluster_redshift_bins(const char* fname)
 // Returns:
 //   nothing; a non-finite value aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_finite(const char* fname, const double value)
+static void check_finite(
+    const char* fname,
+    const double value
+  )
 {
   if (!std::isfinite(value)) {
     spdlog::critical("{}: expected a finite input", fname);
@@ -149,7 +152,10 @@ static void check_samples(
 // Returns:
 //   nothing; k <= 0 (or NaN) aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_wavenumber(const char* fname, const double k)
+static void check_wavenumber(
+    const char* fname,
+    const double k
+  )
 {
   if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive", fname, k);
@@ -174,7 +180,10 @@ static void check_wavenumber(const char* fname, const double k)
 // Returns:
 //   nothing; a outside (0, 1) (or NaN) aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_scale_factor(const char* fname, const double a)
+static void check_scale_factor(
+    const char* fname,
+    const double a
+  )
 {
   if (!(a > 0 && a < 1)) {
     spdlog::critical("{}: a = {} outside (0, 1)", fname, a);

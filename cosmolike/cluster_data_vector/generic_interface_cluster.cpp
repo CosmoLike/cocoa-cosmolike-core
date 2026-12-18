@@ -448,7 +448,10 @@ void init_cluster_adopt_limber(
 // Validation: equal sizes within MAX_SIZE_ARRAYS, no NaN edge, and
 // 0 < lambda_min < lambda_max (the MOR works in ln lambda).
 // ---------------------------------------------------------------------------
-void init_cluster_richness_bins(vector lambda_min, vector lambda_max)
+void init_cluster_richness_bins(
+    vector lambda_min,
+    vector lambda_max
+  )
 {
   static constexpr std::string_view fname = "init_cluster_richness_bins"sv;
   debug("{}: {}", fname, errbegins);
@@ -997,7 +1000,11 @@ void set_nuisance_cluster_selection(vector SEL)
 // init/set function above (and init_ntomo_powerspectra, init_binning)
 // must have run first.
 // ---------------------------------------------------------------------------
-void init_data_cluster(std::string cov, std::string mask, std::string data)
+void init_data_cluster(
+    std::string cov,
+    std::string mask,
+    std::string data
+  )
 {
   static constexpr std::string_view fname = "init_data_cluster"sv;
   debug("{}: {}", fname, errbegins);
@@ -1056,8 +1063,8 @@ arma::Col<int>::fixed<cluster_block::count> compute_data_vector_cluster_starts()
   const arma::Col<int>::fixed<cluster_block::count> sizes =
     compute_data_vector_cluster_sizes();
   arma::Col<int>::fixed<cluster_block::count> start(arma::fill::zeros);
-  for (int b=1; b<cluster_block::count; b++) {
-    start(b) = start(b-1) + sizes(b-1);
+  for (int block=1; block<cluster_block::count; block++) {
+    start(block) = start(block-1) + sizes(block-1);
   }
   return start;
 }
@@ -1259,7 +1266,10 @@ matrix compute_cluster_selection_factor()
 // ---------------------------------------------------------------------------
 // ss: xi+ half-block then xi- half-block, times (1+m_z1)(1+m_z2).
 // ---------------------------------------------------------------------------
-static void compute_ss_block_masked(vector& dv, const int start)
+static void compute_ss_block_masked(
+    vector& dv,
+    const int start
+  )
 {
   IPCluster& ipc = IPCluster::get_instance();
   const int ntheta = Ntable.Ntheta;
@@ -1288,7 +1298,10 @@ static void compute_ss_block_masked(vector& dv, const int start)
 // gs: gamma_t plus the point-mass term, times (1+m_zs) (the core real-space
 // recipe, add_calib_and_set_mask_X_N<0,1,1>).
 // ---------------------------------------------------------------------------
-static void compute_gs_block_masked(vector& dv, const int start)
+static void compute_gs_block_masked(
+    vector& dv,
+    const int start
+  )
 {
   IPCluster& ipc = IPCluster::get_instance();
   const int ntheta = Ntable.Ntheta;
@@ -1315,7 +1328,10 @@ static void compute_gs_block_masked(vector& dv, const int start)
 // ---------------------------------------------------------------------------
 // gg: w_gg auto spectra of the lens bins.
 // ---------------------------------------------------------------------------
-static void compute_gg_block_masked(vector& dv, const int start)
+static void compute_gg_block_masked(
+    vector& dv,
+    const int start
+  )
 {
   IPCluster& ipc = IPCluster::get_instance();
   const int ntheta = Ntable.Ntheta;
@@ -1366,7 +1382,10 @@ static void compute_cg_block_masked(
 // N: expected counts, layout [cluster z bin][lambda]. No selection bias
 // and no calibration: eq (16) as it is.
 // ---------------------------------------------------------------------------
-static void compute_N_block_masked(vector& dv, const int start)
+static void compute_N_block_masked(
+    vector& dv,
+    const int start
+  )
 {
   IPCluster& ipc = IPCluster::get_instance();
   const int nrichness = cluster.richness_nbin;
@@ -1724,9 +1743,9 @@ void IPCluster::set_mask(std::string mask_filename)
   // the theta bins the mask rows refer to, compared by check_binning
   this->ntheta_ = Ntable.Ntheta;
   this->theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
-  for (int b=0; b<cluster_block::count; b++) {
-    if (0 == enabled(b)) {
-      for (int i=start(b); i<start(b) + sizes(b); i++) {
+  for (int block=0; block<cluster_block::count; block++) {
+    if (0 == enabled(block)) {
+      for (int i=start(block); i<start(block) + sizes(block); i++) {
         this->mask_(i) = 0;
       }
     }
@@ -1893,16 +1912,16 @@ static matrix read_npy_packed_upper_cov(
     hlen = static_cast<size_t>(lead[8]) | (static_cast<size_t>(lead[9]) << 8);
   }
   else if (2 == major || 3 == major) {
-    unsigned char b[4] = {0};
-    input_file.read(reinterpret_cast<char*>(b), 4);
+    unsigned char length[4] = {0};
+    input_file.read(reinterpret_cast<char*>(length), 4);
     if (!input_file) [[unlikely]] {
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
-    hlen = static_cast<size_t>(b[0])
-         | (static_cast<size_t>(b[1]) << 8)
-         | (static_cast<size_t>(b[2]) << 16)
-         | (static_cast<size_t>(b[3]) << 24);
+    hlen = static_cast<size_t>(length[0])
+         | (static_cast<size_t>(length[1]) << 8)
+         | (static_cast<size_t>(length[2]) << 16)
+         | (static_cast<size_t>(length[3]) << 24);
   }
   else {
     critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
@@ -2077,9 +2096,9 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     }
     for (int j=0; j<this->ndata_; j++) {
       if (1 == this->mask_(j)) {
-        const int a = this->index_sqzd_(i);
-        const int b = this->index_sqzd_(j);
-        cov_masked_sqzd(a,b) = this->cov_masked_(i,j);
+        const int row = this->index_sqzd_(i);
+        const int col = this->index_sqzd_(j);
+        cov_masked_sqzd(row,col) = this->cov_masked_(i,j);
       }
     }
   }
@@ -2096,10 +2115,10 @@ void IPCluster::set_inv_cov(std::string cov_filename)
   set_blas_single_threaded();
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
 
-  for (int a=0; a<this->ndata_sqzd_; a++) {
-    if (!(cov_masked_sqzd(a,a) > 0.0)) [[unlikely]] {
+  for (int row=0; row<this->ndata_sqzd_; row++) {
+    if (!(cov_masked_sqzd(row,row) > 0.0)) [[unlikely]] {
       critical("{}: non-positive variance {} at unmasked squeezed entry {}",
-        fname, cov_masked_sqzd(a,a), a);
+        fname, cov_masked_sqzd(row,row), row);
       exit(1);
     }
   }
@@ -2143,9 +2162,10 @@ void IPCluster::set_inv_cov(std::string cov_filename)
   this->inv_cov_masked_sqzd_ = inv_corr % (inv_sigma*inv_sigma.t());
   // A column-wise solve can leave the triangles a few bits apart.
   // Use the lower triangle for both halves, matching the optical inverse.
-  for (int a=0; a<this->ndata_sqzd_; a++) {
-    for (int b=0; b<a; b++) {
-      this->inv_cov_masked_sqzd_(b,a) = this->inv_cov_masked_sqzd_(a,b);
+  for (int row=0; row<this->ndata_sqzd_; row++) {
+    for (int col=0; col<row; col++) {
+      this->inv_cov_masked_sqzd_(col,row) =
+        this->inv_cov_masked_sqzd_(row,col);
     }
   }
 
@@ -2158,9 +2178,9 @@ void IPCluster::set_inv_cov(std::string cov_filename)
     }
     for (int j=0; j<this->ndata_; j++) {
       if (1 == this->mask_(j)) {
-        const int a = this->index_sqzd_(i);
-        const int b = this->index_sqzd_(j);
-        this->inv_cov_masked_(i,j) = this->inv_cov_masked_sqzd_(a,b);
+        const int row = this->index_sqzd_(i);
+        const int col = this->index_sqzd_(j);
+        this->inv_cov_masked_(i,j) = this->inv_cov_masked_sqzd_(row,col);
       }
     }
   }

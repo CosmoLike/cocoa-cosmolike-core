@@ -802,6 +802,7 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
     // every lane; 3.0*h is the reference's product, computed once)
     const v4d vh     = simde_mm256_set1_pd(h);
     const v4d vinv_h = simde_mm256_set1_pd(inv_h);
+    // Broadcast the constants in the cubic spline coefficients.
     const v4d vtwo   = simde_mm256_set1_pd(2.0);
     const v4d vthree = simde_mm256_set1_pd(3.0);
     const v4d v3h    = simde_mm256_set1_pd(3.0*h);
@@ -1938,7 +1939,11 @@ static const limber_table_cluster* C_cc_tomo_limber_table(void)
 // Row of (cluster bin ni, richness pair nl1, nl2) in the cc block; the
 // spectrum is symmetric in the richness pair, so the order is free.
 // ---------------------------------------------------------------------------
-static int cc_row(const int nl1, const int nl2, const int ni)
+static int cc_row(
+    const int nl1,
+    const int nl2,
+    const int ni
+  )
 {
   int nl_low  = nl1;
   int nl_high = nl2;
@@ -3057,12 +3062,18 @@ static void cluster_nonlimber_overwrite(
   free(Cnl);
 }
 
-static void cc_nonlimber_rows(double** Cl, const int nrows)
+static void cc_nonlimber_rows(
+    double** Cl,
+    const int nrows
+  )
 {
   cluster_nonlimber_overwrite(CLUSTER_CC, Cl, nrows);
 }
 
-static void cg_nonlimber_rows(double** Cl, const int nrows)
+static void cg_nonlimber_rows(
+    double** Cl,
+    const int nrows
+  )
 {
   cluster_nonlimber_overwrite(CLUSTER_CG, Cl, nrows);
 }
@@ -3089,11 +3100,11 @@ typedef struct
   double** Cl;       // [nrows][LMAX]: C_l at every integer l
   double* w_vec;     // [nrows][Ntheta]: the real-space block
   double* lnell;     // [LMAX + 1]: ln l, read by limber_fill_interp
-  int nrows;
-  int ntheta;
-  int lmax;
+  int nrows;         // spectra before applying the mask
+  int ntheta;        // angular bins per spectrum
+  int lmax;          // exclusive multipole limit
   int lmin_tab;      // first multipole interpolated from the Limber table
-  int dense_nodes;
+  int dense_nodes;   // input grid sizes for Limber interpolation
   int coarse_nodes;
   uint64_t cache_ntable;              // Ntable.random of the allocation
   uint64_t cache[CLUSTER_NKEYS_MAX];  // keys of the values

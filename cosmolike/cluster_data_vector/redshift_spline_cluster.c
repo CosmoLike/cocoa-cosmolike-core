@@ -226,7 +226,10 @@ static struct {
 // Redshift of fine node k of bin ni. The last node is the support edge
 // itself (not zmin + (n - 1) dz, which can differ from it by round-off).
 // ---------------------------------------------------------------------------
-static inline double fine_z_node(const int ni, const int k)
+static inline double fine_z_node(
+    const int ni,
+    const int k
+  )
 {
   if (k == phi_.n[ni] - 1) {
     return phi_.zmax[ni];
@@ -244,8 +247,11 @@ static inline double fine_z_node(const int ni, const int k)
 //                       support edge z = zmax reads the last cell)
 //   f(z) = f_k + (r - k) (f_{k+1} - f_k)
 // ---------------------------------------------------------------------------
-static inline double fine_z_read(const double* table, const int ni,
-  const double z)
+static inline double fine_z_read(
+    const double* table,
+    const int ni,
+    const double z
+  )
 {
   const double r = (z - phi_.zmin[ni])*phi_.inv_dz[ni];
 
@@ -471,7 +477,10 @@ static void selection_kernel_table(void)
 // Returns:
 //   <phi_ni|z>, dimensionless probability
 // ---------------------------------------------------------------------------
-double phi_cluster(const double z, const int ni)
+double phi_cluster(
+    const double z,
+    const int ni
+  )
 {
   if (!isfinite(z)) {
     log_fatal("invalid redshift z = %g in phi_cluster", z);
@@ -925,7 +934,11 @@ static void cluster_kernel_tables(void)
 // Returns:
 //   n(z) per unit z; 0 outside the support [zdist_zmin[ni], zdist_zmax[ni]]
 // ---------------------------------------------------------------------------
-double nz_cluster(const double z, const int ni, const int nl)
+double nz_cluster(
+    const double z,
+    const int ni,
+    const int nl
+  )
 {
   if (!isfinite(z)) {
     log_fatal("invalid redshift z = %g in nz_cluster", z);
@@ -966,7 +979,11 @@ double nz_cluster(const double z, const int ni, const int nl)
 // Returns:
 //   g(a), dimensionless; 0 for a <= a(zmax)
 // ---------------------------------------------------------------------------
-double g_cluster(const double a, const int ni, const int nl)
+double g_cluster(
+    const double a,
+    const int ni,
+    const int nl
+  )
 {
   cluster_kernel_tables();
 
@@ -1156,7 +1173,10 @@ static void cluster_pair_maps(void)
 // Returns:
 //   pair index (0 .. cluster.cs_npowerspectra - 1)
 // ---------------------------------------------------------------------------
-int N_cs(const int ni, const int ns)
+int N_cs(
+    const int ni,
+    const int ns
+  )
 {
   cluster_pair_maps();
 
@@ -1224,7 +1244,10 @@ int ZS_cs(const int n)
 //   pair index (0 .. cluster.cg_npowerspectra - 1), or -1 when ng is not
 //   the lens bin cluster.cg_lens_bin[ni]
 // ---------------------------------------------------------------------------
-int N_cg(const int ni, const int ng)
+int N_cg(
+    const int ni,
+    const int ng
+  )
 {
   cluster_pair_maps();
 
@@ -1292,7 +1315,10 @@ int ZG_cg(const int n)
 // Returns:
 //   pair index (0 .. R(R+1)/2 - 1, R = cluster.richness_nbin)
 // ---------------------------------------------------------------------------
-int N_cc_richness(const int nl1, const int nl2)
+int N_cc_richness(
+    const int nl1,
+    const int nl2
+  )
 {
   cluster_pair_maps();
 

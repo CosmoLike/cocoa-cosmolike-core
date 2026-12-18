@@ -40,27 +40,48 @@ extern "C" {
 //   cc: out[cluster bin ni][richness pair n][ell]  (NL1_cc(n), NL2_cc(n))
 //   cg: out[cg pair n][nl][ell]        (ZC_cg(n), ZG_cg(n))
 // ---------------------------------------------------------------------------
-void C_cs_tomo_limber_nointerp_ells(const double* ells, const int nell,
-  double*** out);
+void C_cs_tomo_limber_nointerp_ells(
+    const double* ells,
+    const int nell,
+    double*** out
+  );
 
-void C_cc_tomo_limber_nointerp_ells(const double* ells, const int nell,
-  double*** out);
+void C_cc_tomo_limber_nointerp_ells(
+    const double* ells,
+    const int nell,
+    double*** out
+  );
 
-void C_cg_tomo_limber_nointerp_ells(const double* ells, const int nell,
-  double*** out);
+void C_cg_tomo_limber_nointerp_ells(
+    const double* ells,
+    const int nell,
+    double*** out
+  );
 
 // ---------------------------------------------------------------------------
 // Cached Limber tables (log-spaced l, refilled on the cache keys), read
 // at one multipole: wrappers and diagnostics.
 // ---------------------------------------------------------------------------
-double C_cs_tomo_limber(const double l, const int nl, const int ni,
-  const int ns);
+double C_cs_tomo_limber(
+    const double l,
+    const int nl,
+    const int ni,
+    const int ns
+  );
 
-double C_cc_tomo_limber(const double l, const int nl1, const int nl2,
-  const int ni);
+double C_cc_tomo_limber(
+    const double l,
+    const int nl1,
+    const int nl2,
+    const int ni
+  );
 
-double C_cg_tomo_limber(const double l, const int nl, const int ni,
-  const int ng);
+double C_cg_tomo_limber(
+    const double l,
+    const int nl,
+    const int ni,
+    const int ng
+  );
 
 // ---------------------------------------------------------------------------
 // Real-space statistics at theta bin nt (cached per block).
@@ -71,21 +92,38 @@ double C_cg_tomo_limber(const double l, const int nl, const int ni,
 // distortions below LMAX_NOLIMBER (FKEM split, the C_cl_tomo design);
 // limber = 1 is Limber at every multipole.
 // ---------------------------------------------------------------------------
-double w_gammat_cluster_tomo(const int nt, const int nl, const int ni,
-  const int ns);
+double w_gammat_cluster_tomo(
+    const int nt,
+    const int nl,
+    const int ni,
+    const int ns
+  );
 
-double w_cc_tomo(const int nt, const int nl1, const int nl2, const int ni,
-  const int limber);
+double w_cc_tomo(
+    const int nt,
+    const int nl1,
+    const int nl2,
+    const int ni,
+    const int limber
+  );
 
-double w_cg_tomo(const int nt, const int nl, const int ni, const int ng,
-  const int limber);
+double w_cg_tomo(
+    const int nt,
+    const int nl,
+    const int ni,
+    const int ng,
+    const int limber
+  );
 
 // ---------------------------------------------------------------------------
 // Expected number of clusters in redshift bin ni and richness bin nl
 // (eq 16):  N = Omega_s int dz dV/dz dOmega <phi_ni|z> n_nl(z),
 // Omega_s = survey.area in steradians.
 // ---------------------------------------------------------------------------
-double N_cluster_tomo(const int nl, const int ni);
+double N_cluster_tomo(
+    const int nl,
+    const int ni
+  );
 
 #ifdef __cplusplus
 }

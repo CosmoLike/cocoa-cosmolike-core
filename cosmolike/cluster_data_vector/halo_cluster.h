@@ -36,14 +36,20 @@ extern "C" {
 // (evaluated with erfc of the tails: accurate where P is tiny)
 // Closed form: no table.
 // ---------------------------------------------------------------------------
-double prob_richness_bin_given_m(const double lnM, const double z,
-  const int nl);
+double prob_richness_bin_given_m(
+    const double lnM,
+    const double z,
+    const int nl
+  );
 
 // ---------------------------------------------------------------------------
 // Comoving number density of clusters in richness bin nl (eq 16 inner
 // integrals):  n_nl(a) = int dlnM (dn/dlnM)(M, a) P(nl|M, z(a))
 // ---------------------------------------------------------------------------
-double ncl_richness(const double a, const int nl);
+double ncl_richness(
+    const double a,
+    const int nl
+  );
 
 // ---------------------------------------------------------------------------
 // Richness-weighted linear bias (eq 21):
@@ -53,7 +59,10 @@ double ncl_richness(const double a, const int nl);
 // cluster.mor_pivot_1pz) when
 // cluster.selection_model == CLUSTER_SELECTION_Y1.
 // ---------------------------------------------------------------------------
-double bcl_richness(const double a, const int nl);
+double bcl_richness(
+    const double a,
+    const int nl
+  );
 
 // ---------------------------------------------------------------------------
 // One-halo cluster-matter power spectrum of richness bin nl (eq 22):
@@ -63,7 +72,11 @@ double bcl_richness(const double a, const int nl);
 // selects a narrow mass window, so P1h keeps NFW wiggles in k), house
 // spline in ln k, linear in a.
 // ---------------------------------------------------------------------------
-double pcm_1h_richness(const double k, const double a, const int nl);
+double pcm_1h_richness(
+    const double k,
+    const double a,
+    const int nl
+  );
 
 // ---------------------------------------------------------------------------
 // The same spectrum at n points and every richness bin in one call:
@@ -77,8 +90,12 @@ double pcm_1h_richness(const double k, const double a, const int nl);
 // call at that point. After cluster_warmup, calls from threaded loops
 // only read the cached table, as in pcm_1h_richness.
 // ---------------------------------------------------------------------------
-void pcm_1h_richness_fill(const double* k, const double* a, const int n,
-  double** out);
+void pcm_1h_richness_fill(
+    const double* k,
+    const double* a,
+    const int n,
+    double** out
+  );
 
 // ---------------------------------------------------------------------------
 // Builds the lazily filled cluster tables serially: the mass tables of

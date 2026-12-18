@@ -1727,6 +1727,7 @@ static inline __attribute__((always_inline)) v4d cluster_spline_horner4(
   // h, 2, 3 and 3 h in all four lanes (set1 copies one scalar into every
   // lane; 3.0*h is the scalar path's product, computed once)
   const v4d vh     = simde_mm256_set1_pd(h);
+  // Broadcast the constants in the cubic spline coefficients.
   const v4d vtwo   = simde_mm256_set1_pd(2.0);
   const v4d vthree = simde_mm256_set1_pd(3.0);
   const v4d v3h    = simde_mm256_set1_pd(3.0*h);
@@ -1951,6 +1952,7 @@ void pcm_1h_richness_fill(
     // to memory), then to int lane by lane
     double node_a[4];
     double node_k[4];
+    // Store scale-factor and wavenumber indices in lane order.
     simde_mm256_storeu_pd(node_a, vnode_a);
     simde_mm256_storeu_pd(node_k, vnode_k);
 

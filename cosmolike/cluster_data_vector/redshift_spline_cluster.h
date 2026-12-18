@@ -24,7 +24,10 @@ double amax_cluster(const int ni);
 // Selection kernel <phi_ni|z> at true redshift z (0 outside the support),
 // read from a uniform fine-z table (the nz_lens_photoz design).
 // ---------------------------------------------------------------------------
-double phi_cluster(const double z, const int ni);
+double phi_cluster(
+    const double z,
+    const int ni
+  );
 
 // ---------------------------------------------------------------------------
 // Normalized true-redshift distribution of clusters in bin ni and richness
@@ -35,7 +38,11 @@ double phi_cluster(const double z, const int ni);
 // dV/dz = chi^2/(H/H0) per steradian. Cosmology dependent (through dV/dz),
 // so its cache keys include cosmology.random.
 // ---------------------------------------------------------------------------
-double nz_cluster(const double z, const int ni, const int nl);
+double nz_cluster(
+    const double z,
+    const int ni,
+    const int nl
+  );
 
 // nominal midpoint of the z_lambda bin, (zbin_min + zbin_max)/2: the zbar
 // of the selection bias (eq 23) and of the physical scale cuts
@@ -47,7 +54,11 @@ double zmid_cluster(const int ni);
 //   f_K(chi(a) - chi(a')) / f_K(chi(a')), the g_lens convention.
 // Nonzero at every a in front of the bin's far edge.
 // ---------------------------------------------------------------------------
-double g_cluster(const double a, const int ni, const int nl);
+double g_cluster(
+    const double a,
+    const int ni,
+    const int nl
+  );
 
 // ============================================================================
 // [SECTION] TOMOGRAPHIC PAIR MAPS
@@ -63,11 +74,17 @@ int ZC_cs(const int n);               // cluster bin of pair n
 int ZS_cs(const int n);               // source bin of pair n
 // cluster-galaxy clustering: cluster bin ni with lens bin
 //   cluster.cg_lens_bin[ni]
-int N_cg(const int ni, const int ng);
+int N_cg(
+    const int ni,
+    const int ng
+  );
 int ZC_cg(const int n);
 int ZG_cg(const int n);
 // cluster-cluster clustering: auto z bin, all richness pairs nl1 <= nl2
-int N_cc_richness(const int nl1, const int nl2);
+int N_cc_richness(
+    const int nl1,
+    const int nl2
+  );
 int NL1_cc(const int n);
 int NL2_cc(const int n);
 

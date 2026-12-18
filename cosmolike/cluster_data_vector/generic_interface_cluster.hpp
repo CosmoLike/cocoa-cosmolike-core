@@ -190,13 +190,13 @@ class IPCluster
     int ytransform_ = 0;
     int ntheta_ = 0; // theta bins at set_mask (Ntable.Ntheta)
     std::array<double, 2> theta_range_ = {}; // Ntable.vt at set_mask, rad
-    arma::Col<int> mask_;
-    arma::Col<int> index_sqzd_;
-    arma::Col<double> data_masked_;
-    arma::Mat<double> cov_masked_;
-    arma::Mat<double> inv_cov_masked_;
-    arma::Col<double> data_masked_sqzd_;
-    arma::Mat<double> inv_cov_masked_sqzd_;
+    arma::Col<int> mask_; // one keeps a measured row
+    arma::Col<int> index_sqzd_; // retained row or -1 if masked
+    arma::Col<double> data_masked_; // full length, zero outside mask
+    arma::Mat<double> cov_masked_; // full layout with cuts applied
+    arma::Mat<double> inv_cov_masked_; // zero outside retained block
+    arma::Col<double> data_masked_sqzd_; // retained entries only
+    arma::Mat<double> inv_cov_masked_sqzd_; // retained precision
     IPCluster() = default;
     IPCluster(IPCluster const&) = delete;
 };

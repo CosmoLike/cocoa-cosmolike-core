@@ -166,7 +166,10 @@ static void check_binning_real_space(const char* fname)
 // Returns:
 //   nothing; any other value aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_limber_flag(const char* fname, const int limber)
+static void check_limber_flag(
+    const char* fname,
+    const int limber
+  )
 {
   if (!(0 == limber || 1 == limber)) {
     spdlog::critical("{}: limber = {} not supported (0 or 1)", fname, limber);
@@ -187,7 +190,10 @@ static void check_limber_flag(const char* fname, const int limber)
 // Returns:
 //   nothing; an empty array aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_multipoles(const char* fname, const arma::Col<double>& l)
+static void check_multipoles(
+    const char* fname,
+    const arma::Col<double>& l
+  )
 {
   if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
     spdlog::critical("{}: multipoles must be positive and finite", fname);

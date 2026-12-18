@@ -48,8 +48,12 @@
 // Returns:
 //   cluster density per unit comoving distance
 // ---------------------------------------------------------------------------
-double W_cluster(const double a, const int ni, const int nl,
-  const double hoverh0)
+double W_cluster(
+    const double a,
+    const int ni,
+    const int nl,
+    const double hoverh0
+  )
 {
   if (!(a > 0) || !(a < 1)) {
     log_fatal("a>0 and a<1 not true (a = %e)", a);
@@ -87,8 +91,12 @@ double W_cluster(const double a, const int ni, const int nl,
 // Returns:
 //   magnification kernel at a
 // ---------------------------------------------------------------------------
-double W_mag_cluster(const double a, const double fK, const int ni,
-  const int nl)
+double W_mag_cluster(
+    const double a,
+    const double fK,
+    const int ni,
+    const int nl
+  )
 {
   if (!(a > 0) || !(a < 1)) {
     log_fatal("a>0 and a<1 not true (a = %e)", a);
