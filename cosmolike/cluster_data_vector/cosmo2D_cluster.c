@@ -77,6 +77,7 @@
 #include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmolike/IA.h"
 #include "cosmolike/halo_model/halo_profile.h"
 #include "cosmolike/radial_weights.h"

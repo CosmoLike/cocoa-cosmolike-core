@@ -1,3 +1,4 @@
+#include <complex.h>
 #include <assert.h>
 #include <gsl/gsl_spline.h>
 #include <gsl/gsl_math.h>
@@ -9,13 +10,13 @@
 
 #include <gsl/gsl_sum.h>
 #include <gsl/gsl_integration.h>
-#include <fftw3.h>
 
 #include "bias.h"
 #include "basics.h"
 #include "cfastpt/cfastpt.h"
 #include "cosmo3D.h"
 #include "cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmo2D_scuts.h"
 #include "cosmolike/halo_model/halo.h"
 #include "IA.h"
