@@ -45,4 +45,3 @@ from .accuracy import covariance_accuracy, load_covariance_accuracy
 from .power import refine_power_tables
 
 from .survey import realspace_covariance, fourier_covariance, observable_rows
-from .counts_cluster import count_statistics, count_matter_cross

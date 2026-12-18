@@ -34,7 +34,7 @@ import numpy as np
 
 from .accuracy import non_gaussian_multipoles
 from .counts_cluster import count_statistics
-from .forecast import _json_array
+from .forecast import _json_array, _theta_edges
 from .gaussian import observed_spectra, limber_spectra
 from .geometry import (
     cap_mask, correlation_pair_area, footprint_area, footprint_mask, noise_powers,
@@ -44,6 +44,7 @@ from .survey import (
     project_connected,
     _matter_covariance_tables,
     has_oneloop_bias,
+    _survey_gaussian,
 )
 from .survey_cluster import observable_layout, selected_windows, all_pairs_spectra
 from .transform_cluster import localize_covariance
@@ -470,10 +471,8 @@ def compute_forecast(
     """
     # --- 0. Resolved settings, model limits and input checks ---
 
-    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
-        if key in settings and ("limber_nquad" not in settings or "radial_nquad" not in settings):
-            raise ValueError(f"Resolve {key} with covariance_accuracy before initializing the survey")
-    if settings.get("gaussian", {}).get("nonlimber_lowrank_rank", 0) != 0:
+    model = _survey_gaussian(settings, mass_order="radial_nquad")
+    if 0 != model.get("nonlimber_lowrank_rank", 0):
         raise ValueError("Joint cluster covariance requires FKEM for galaxy clustering")
     gaussian_order = settings.get("limber_nquad", settings["radial_nquad"])
     separate_rules = gaussian_order != settings["radial_nquad"]
@@ -488,32 +487,15 @@ def compute_forecast(
         mask_cl=settings.get('mask_cl'),
     )
     # pi radians = 180 degrees = 10800 arcminutes.
-    resolved['edges_rad'] = np.asarray(settings['theta_edges_arcmin'])*np.pi/10800.0
+    edges = _theta_edges(settings['theta_edges_arcmin'])
+    resolved['edges_rad'] = edges*np.pi/10800.0
     resolved['space'] = 'real'
 
     # The Gaussian spectra model: Limber, or the non-Limber hybrid below
     # nonlimber_lmax, with or without the Kaiser term (forecast.gaussian_model).
     # Settings without a gaussian entry use Limber spectra without IA.
-    model = settings.get('gaussian', {
-        'nonlimber': False,
-        'rsd': False,
-        'ia': 'none',
-    })
-    for key in ('nonlimber', 'ia', 'rsd'):
-        if key not in model:
-            raise ValueError(
-                f"gaussian is missing {key}. Supply nonlimber, rsd and ia "
-                "explicitly or omit gaussian for Limber zero IA.",
-            )
     if 'none' != model['ia']:
         raise ValueError("cluster forecast Gaussian spectra support ia=none only")
-    for key in ('nonlimber', 'rsd'):
-        value = model[key]
-        if not isinstance(value, (bool, np.bool_)):
-            raise ValueError(
-                f"gaussian.{key} is {value!r}; expected True or False: "
-                "correct the Gaussian model",
-            )
     nonlimber = model['nonlimber']
     rsd = model['rsd']
     if has_oneloop_bias(settings):
@@ -581,7 +563,9 @@ def compute_forecast(
         raise ValueError("cluster_ytransform must be True or False")
     operator = None
     if settings['cluster_ytransform']:
-        operator = np.ascontiguousarray(interface.get_cluster_ytransform_matrix())
+        operator = np.ascontiguousarray(
+            interface.get_cluster_ytransform_matrix(), dtype=float,
+        )
         nbin = len(resolved['edges_rad'])-1
         if operator.shape != (nbin, nbin):
             raise ValueError(
@@ -1049,7 +1033,6 @@ def compute_forecast(
     # geometry and resolved settings. coordinate is each bin's geometric
     # center sqrt(lower*upper) in arcmin, from the lower edges edges[:-1]
     # and the upper edges edges[1:].
-    edges = settings['theta_edges_arcmin']
     components.update(layout)
     components.update(
         {

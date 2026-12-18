@@ -24,7 +24,7 @@ from .geometry import correlation_pair_area, footprint_area, noise_powers
 from .power import refine_power_tables
 from .survey import (
     observable_rows, realspace_covariance, fourier_covariance,
-    has_oneloop_bias,
+    has_oneloop_bias, _survey_gaussian, _fourier_bands,
 )
 
 
@@ -75,8 +75,7 @@ def gaussian_model(
     supplied entry must state nonlimber, rsd and ia explicitly. In a
     forecast, supply a complete gaussian mapping or omit the entry.
     At assembly, a supplied mapping missing any of rsd, nonlimber or ia
-    raises a KeyError whose message names the missing entry and the
-    accepted values.
+    raises a ValueError naming the missing entries.
     """
     # --- 1. THE SUPPLIED MAPPING: ONLY THE KNOWN KEYS ---
 
@@ -107,9 +106,9 @@ def gaussian_model(
     nonlimber = choices.get("nonlimber", True)
     rsd = choices.get("rsd", False)
     model = choices.get("ia", "none")
-    if not isinstance(nonlimber, bool):
+    if not isinstance(nonlimber, (bool, np.bool_)):
         raise ValueError("gaussian.nonlimber must be true or false")
-    if not isinstance(rsd, bool):
+    if not isinstance(rsd, (bool, np.bool_)):
         raise ValueError("gaussian.rsd must be true or false")
     if model not in (
         "none",
@@ -120,7 +119,7 @@ def gaussian_model(
 
     if "nonlimber_lowrank_rank" in choices:
         rank = choices["nonlimber_lowrank_rank"]
-        if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank <= 16:
+        if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)) or not 0 <= rank <= 16:
             raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
         if 0 < rank and not nonlimber:
             raise ValueError("gaussian.nonlimber_lowrank_rank requires gaussian.nonlimber=true")
@@ -132,12 +131,12 @@ def gaussian_model(
     # The loop adds A1, A2 and B_TA as plain lists of nsource floats, zeros
     # included, so set_gaussian_model always passes three explicit lists.
     result = {
-        "nonlimber": nonlimber,
-        "rsd": rsd,
+        "nonlimber": bool(nonlimber),
+        "rsd": bool(rsd),
         "ia": model,
     }
     if "nonlimber_lowrank_rank" in choices:
-        result["nonlimber_lowrank_rank"] = rank
+        result["nonlimber_lowrank_rank"] = int(rank)
     for name in (
         "A1",
         "A2",
@@ -184,18 +183,23 @@ def set_gaussian_model(
     # without RSD; the survey assembler applies the same absent-entry
     # convention. This differs from gaussian_model(None), whose defaults
     # describe a supplied but partial mapping (nonlimber on).
-    requested = settings.get("gaussian", {"nonlimber": False, "ia": "none"})
+    requested = _survey_gaussian(settings)
     model = gaussian_model(gaussian=requested, nsource=nsource)
     interface.init_IA(
         ia_model=1 if "TATT" == model["ia"] else 0,
         ia_redshift_evolution=2,
         ia_code=0,
     )
-    interface.set_nuisance_ia(
-        A1=model["A1"],
-        A2=model["A2"],
-        B_TA=model["B_TA"],
-    )
+    interface.set_nuisance_ia(**_ia_arrays(model))
+
+
+def _ia_arrays(model):
+    """Use native float arrays even for lists longer than CARMA's small buffer."""
+    return {
+        "A1": np.ascontiguousarray(model["A1"], dtype=float),
+        "A2": np.ascontiguousarray(model["A2"], dtype=float),
+        "B_TA": np.ascontiguousarray(model["B_TA"], dtype=float),
+    }
 
 
 def _check_forecast_gaussian(
@@ -208,30 +212,7 @@ def _check_forecast_gaussian(
     Returns: None for a consistent model.
     Raises: ValueError for a partial model or unresolved integration rule.
     """
-    if "gaussian" in settings:
-        if not isinstance(settings["gaussian"], dict):
-            raise ValueError(
-                f"Invalid gaussian={settings['gaussian']!r}. "
-                "Supply a mapping with nonlimber, rsd and ia or omit gaussian."
-            )
-        required = {"nonlimber", "rsd", "ia"}
-        missing = required-set(settings["gaussian"])
-        if missing:
-            raise ValueError(
-                f"gaussian is missing {sorted(missing)}; supply nonlimber, "
-                "rsd and ia explicitly, or omit gaussian for Limber zero IA",
-            )
-    gaussian_model(
-        gaussian=settings.get("gaussian", {"nonlimber": False, "ia": "none"}),
-        nsource=nsource,
-    )
-    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
-        if key in settings and ("limber_nquad" not in settings
-                                or "halo_mass_nquad" not in settings):
-            raise ValueError(
-                f"{key} is unresolved. Run covariance_accuracy to provide "
-                "the quadrature controls before computing."
-            )
+    gaussian_model(gaussian=_survey_gaussian(settings), nsource=nsource)
 
 
 def initialize_forecast(
@@ -481,6 +462,28 @@ def initialize_forecast(
     return tables
 
 
+def _theta_edges(values):
+    """Return increasing angular bin edges in arcminutes before any native call."""
+    edges = np.asarray(values, dtype=float)
+    if (1 != edges.ndim or 2 > len(edges)
+            or not np.all(np.isfinite(edges))
+            or np.any(0.0 >= edges)
+            or np.any(0.0 >= np.diff(edges))
+            or edges[-1] > 180.0*60.0):
+        raise ValueError(
+            f"theta_edges_arcmin has shape {edges.shape}; expected finite, "
+            "positive, increasing angular edges: correct the bin edges",
+        )
+    return edges
+
+
+def _band_centers(settings):
+    """Validate the Fourier bands before assembly and return geometric centers."""
+    first, last = _fourier_bands(settings)
+    # Multipoles above 46340 can overflow a 32-bit integer product.
+    return np.sqrt(first.astype(float)*last.astype(float))
+
+
 def compute_forecast(
     interface,  # already initialized project interface
     settings,  # resolved project mapping with covariance_accuracy values
@@ -572,16 +575,7 @@ def compute_forecast(
         area_deg2=settings["area_deg2"],
         mask_cl=settings.get("mask_cl"),
     )
-    edges = np.asarray(settings["theta_edges_arcmin"], dtype=float)
-    if (1 != edges.ndim or 2 > len(edges)
-            or not np.all(np.isfinite(edges))
-            or np.any(0.0 >= edges)
-            or np.any(0.0 >= np.diff(edges))
-            or edges[-1] > 180.0*60.0):
-        raise ValueError(
-            f"theta_edges_arcmin has shape {edges.shape}; expected finite, "
-            "positive, increasing angular edges: correct the bin edges",
-        )
+    edges = _theta_edges(settings["theta_edges_arcmin"])
     if settings.get("mask_pair_correlation") is not None:
         correlation_pair_area(
             area_sr=area_sr,
@@ -589,18 +583,7 @@ def compute_forecast(
             correlation=settings["mask_pair_correlation"],
         )
     if "fourier" == space:
-        first_band = np.asarray(settings["band_first"])
-        last_band = np.asarray(settings["band_last"])
-        if (1 != first_band.ndim or 0 == len(first_band)
-                or last_band.shape != first_band.shape
-                or first_band.dtype.kind not in "iu"
-                or last_band.dtype.kind not in "iu"
-                or np.any(2 > first_band)
-                or np.any(last_band < first_band)):
-            raise ValueError(
-                "band_first/band_last must be matching integer arrays with "
-                "2 <= first <= last; correct the Fourier bands",
-            )
+        centers = _band_centers(settings)
 
     # Reapply the core accuracy boost (the resolution of the C table
     # readers) and the Gaussian IA model on every calculation. The caller
@@ -652,9 +635,7 @@ def compute_forecast(
             noise=noise,
             progress=progress,
         )
-        first = settings["band_first"]
-        last = settings["band_last"]
-        result["coordinate"] = np.sqrt(first*last)
+        result["coordinate"] = centers
         result["coordinate_label"] = r"$\ell$"
     result["settings"] = resolved
     return result

@@ -21,12 +21,70 @@ Numerical refinement and Fisher convergence remain separate checks.
 """
 
 import time
+from collections.abc import Mapping
 
 import numpy as np
 
 from .gaussian import observed_spectra, limber_spectra
 from .geometry import angular_rule, correlation_pair_area, footprint_mask
 from .accuracy import log_multipole_grid, non_gaussian_multipoles
+
+
+def _survey_gaussian(settings, mass_order="halo_mass_nquad"):
+    """Check resolved integration orders and the complete survey model."""
+    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
+        if key in settings and ("limber_nquad" not in settings
+                                or mass_order not in settings):
+            raise ValueError(
+                f"{key} is unresolved; run covariance_accuracy before "
+                "assembling the survey",
+            )
+
+    model = settings.get("gaussian", {
+        "nonlimber": False,
+        "ia": "none",
+        "rsd": False,
+    })
+    if not isinstance(model, Mapping):
+        raise ValueError("gaussian must be a mapping with nonlimber, rsd and ia")
+    missing = {"rsd", "nonlimber", "ia"} - model.keys()
+    if missing:
+        raise ValueError(f"gaussian is missing {sorted(missing)}. "
+                         "Supply nonlimber, rsd and ia or omit gaussian.")
+    for key in ("rsd", "nonlimber"):
+        if not isinstance(model[key], (bool, np.bool_)):
+            raise ValueError(
+                f"gaussian.{key} is {model[key]!r}; expected True or False: "
+                "correct the Gaussian model",
+            )
+    if model["ia"] not in ("none", "NLA", "TATT"):
+        raise ValueError(
+            f"gaussian.ia is {model['ia']!r}; expected none, NLA or TATT: "
+            "correct the Gaussian model",
+        )
+
+    rank = model.get("nonlimber_lowrank_rank", 0)
+    if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)) or not 0 <= rank <= 16:
+        raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
+    return model
+
+
+def _fourier_bands(settings):
+    """Check integer bounds before passing bands to the 32-bit interface."""
+    first_band = np.asarray(settings["band_first"])
+    last_band = np.asarray(settings["band_last"])
+    if (1 != first_band.ndim or 0 == len(first_band)
+            or last_band.shape != first_band.shape
+            or first_band.dtype.kind not in "iu"
+            or last_band.dtype.kind not in "iu"
+            or np.any(2 > first_band)
+            or np.any(last_band > np.iinfo(np.int32).max)
+            or np.any(last_band < first_band)):
+        raise ValueError(
+            "band_first/band_last must be matching integer arrays with "
+            "2 <= first <= last; correct the Fourier bands",
+        )
+    return first_band, last_band
 
 
 def has_oneloop_bias(settings):
@@ -235,9 +293,9 @@ def project_connected(
         raise ValueError("row probe IDs must lie in 0..3")
     return interface.covariance_project_connected(
         probes=np.ascontiguousarray(probes, dtype=np.int32),
-        pair_window=np.ascontiguousarray(pair_window),
-        projected=np.ascontiguousarray(projected),
-        measure=np.ascontiguousarray(measure),
+        pair_window=np.ascontiguousarray(pair_window, dtype=float),
+        projected=np.ascontiguousarray(projected, dtype=float),
+        measure=np.ascontiguousarray(measure, dtype=float),
     )
 
 
@@ -343,6 +401,7 @@ def _matter_covariance_tables(
     # independent (a,k) rows to occupy eight workers. Only eight shells
     # are held at once, rather than the entire refined radial grid.
     # This grouping changes scheduling only, never the integration nodes.
+    lnm_edges = np.ascontiguousarray(settings["lnm_edges"], dtype=float)
     batch_size = 8
     for begin in range(
         0,
@@ -357,7 +416,7 @@ def _matter_covariance_tables(
         single, moments = interface.covariance_halo_moments(
             a=scale_factor,
             k=wave,
-            lnm_edges=settings["lnm_edges"],
+            lnm_edges=lnm_edges,
             nquad=settings["halo_mass_nquad"],
         )
 
@@ -372,7 +431,7 @@ def _matter_covariance_tables(
         shifted_single, unused = interface.covariance_halo_moments(
             a=scale_factor,
             k=shifted_k.reshape(end-begin, -1),
-            lnm_edges=settings["lnm_edges"],
+            lnm_edges=lnm_edges,
             nquad=settings["halo_mass_nquad"],
             pair_moments=False,
         )
@@ -475,7 +534,7 @@ def _matter_covariance_tables(
             )[1]
             response[:, node] = interface.covariance_project(
                 left=transform,
-                right=dimensional[None, :],
+                right=np.ascontiguousarray(dimensional[None, :], dtype=float),
                 weight=unit_weight,
             )[:, 0]
 
@@ -637,9 +696,8 @@ def _survey_covariance(
         positive, malformed rows or bands, xi- rows in Fourier space,
         nonzero lens magnification, or noise or field IDs that do not
         match the initialized fields.
-        KeyError when a supplied settings['gaussian'] mapping omits its
-        rsd, nonlimber or ia entry; each message names the missing entry
-        and the accepted values.
+        ValueError when a supplied settings['gaussian'] mapping omits its
+        rsd, nonlimber or ia entry; the message lists the missing keys.
     """
     # The halo matter model is defined only for mnu=0, and the centered
     # response derivative needs a positive step.
@@ -647,41 +705,7 @@ def _survey_covariance(
         raise ValueError("the full halo matter model currently requires mnu=0")
     if not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]:
         raise ValueError("response_step must be finite and positive")
-    for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
-        if key in settings and ("limber_nquad" not in settings
-                                or "halo_mass_nquad" not in settings):
-            raise ValueError(
-                f"{key} is unresolved; run covariance_accuracy before "
-                "assembling the survey",
-            )
-
-    model = settings.get("gaussian", {
-        "nonlimber": False,
-        "ia": "none",
-        "rsd": False,
-    })
-    for key, accepted in (
-        ("rsd", "True or False"),
-        ("nonlimber", "True or False"),
-        ("ia", "'none', 'NLA' or 'TATT'"),
-    ):
-        if key not in model:
-            raise KeyError(
-                f"settings['gaussian'] has no '{key}' entry; add {key}: "
-                f"{accepted} before assembling the survey",
-            )
-    for key in ("rsd", "nonlimber"):
-        if not isinstance(model[key], (bool, np.bool_)):
-            raise ValueError(
-                f"gaussian.{key} is {model[key]!r}; expected True or False: "
-                "correct the Gaussian model",
-            )
-    if model["ia"] not in ("none", "NLA", "TATT"):
-        raise ValueError(
-            f"gaussian.ia is {model['ia']!r}; expected none, NLA or TATT: "
-            "correct the Gaussian model",
-        )
-
+    model = _survey_gaussian(settings)
     # Rows are integer (probe,A,B) triplets. Fourier space has no xi- row:
     # one E-mode spectrum already supplies both real-space shear correlations.
     if 2 != rows.ndim or 3 != rows.shape[1] or rows.dtype.kind not in "iu":
@@ -691,11 +715,8 @@ def _survey_covariance(
     if np.any(0 > rows) or np.any(3 < rows[:, 0]):
         raise ValueError("field IDs must be nonnegative and probe IDs in 0..3")
 
-    rank = settings.get("gaussian", {}).get("nonlimber_lowrank_rank", 0)
-    if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank <= 16:
-        raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
+    rank = model.get("nonlimber_lowrank_rank", 0)
     if 0 < rank:
-        model = settings["gaussian"]
         if not model.get("nonlimber", False):
             raise ValueError("gaussian.nonlimber_lowrank_rank requires gaussian.nonlimber=true")
         if model.get("rsd", False) or has_oneloop_bias(settings):
@@ -727,15 +748,7 @@ def _survey_covariance(
     if "fourier" == space:
         # Unlike a real-space transform, a measured band ends at a fixed
         # multipole. Refinement must not change which modes it measures.
-        first_band = np.asarray(settings["band_first"])
-        last_band = np.asarray(settings["band_last"])
-        if (1 != first_band.ndim or 0 == len(first_band)
-                or last_band.shape != first_band.shape
-                or first_band.dtype.kind not in "iu"
-                or last_band.dtype.kind not in "iu"
-                or np.any(2 > first_band)
-                or np.any(last_band < first_band)):
-            raise ValueError("need matching integer bands with 2<=first<=last")
+        first_band, last_band = _fourier_bands(settings)
         ell_max = int(np.max(last_band))
 
     # Two multipole grids: the coarse non-Gaussian nodes through the first
@@ -819,7 +832,7 @@ def _survey_covariance(
             options["nonlimber_lowrank_rank"] = rank
         low = interface.covariance_spectra(
             ell=ell[selected],
-            a_edges=np.ascontiguousarray(settings["a_edges"]),
+            a_edges=np.ascontiguousarray(settings["a_edges"], dtype=float),
             nquad=gaussian_nquad,
             nwindow=settings["nwindow"],
             include_ia="none" != model["ia"],
@@ -887,8 +900,9 @@ def _survey_covariance(
     if "real" == space:
         # Bin-averaged spin kernels [4,nbin,ell_max+1] for xi+, xi-, gamma_t
         # and w, with columns ell = 0..ell_max.
+        edges_rad = np.ascontiguousarray(settings["edges_rad"], dtype=float)
         operators = interface.covariance_realspace_operator(
-            edges_rad=settings["edges_rad"],
+            edges_rad=edges_rad,
             ell_max=ell_max,
             nquad=settings["angle_nquad"],
         )
@@ -902,12 +916,12 @@ def _survey_covariance(
             # cutoff mask_ell_max; the scalar w kernel, slot 3, weights the
             # raw mask power in the pair-area integral.
             mask_operator = interface.covariance_realspace_operator(
-                edges_rad=settings["edges_rad"],
+                edges_rad=edges_rad,
                 ell_max=settings["mask_ell_max"],
                 nquad=settings["angle_nquad"],
             )
             pair_area = interface.covariance_mask_pair_area(
-                edges_rad=settings["edges_rad"],
+                edges_rad=edges_rad,
                 mask_cl=mask,
                 area_sr=settings["area_sr"],
                 scalar_kernel=np.ascontiguousarray(mask_operator[3]),
@@ -920,7 +934,7 @@ def _survey_covariance(
             # so the pair areas are not reconstructed from it here.
             pair_area = correlation_pair_area(
                 area_sr=settings["area_sr"],
-                edges_rad=settings["edges_rad"],
+                edges_rad=edges_rad,
                 correlation=settings["mask_pair_correlation"],
             )
 
@@ -959,7 +973,7 @@ def _survey_covariance(
     if "real" == space:
         gaussian = interface.covariance_gaussian_real(
             spectra=signal,
-            noise=np.ascontiguousarray(noise),
+            noise=np.ascontiguousarray(noise, dtype=float),
             rows=np.ascontiguousarray(rows, dtype=np.int32),
             operators=kernels,
             ell_min=2,
@@ -974,7 +988,7 @@ def _survey_covariance(
         # contributes only its field pair (A,B).
         gaussian = interface.covariance_gaussian_fourier(
             spectra=signal,
-            noise=np.ascontiguousarray(noise),
+            noise=np.ascontiguousarray(noise, dtype=float),
             pairs=np.ascontiguousarray(rows[:, 1:], dtype=np.int32),
             operators=bands,
             ell_min=2,

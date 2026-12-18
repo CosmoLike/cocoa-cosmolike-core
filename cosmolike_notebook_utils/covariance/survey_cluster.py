@@ -343,7 +343,7 @@ def all_pairs_spectra(
         len(ell),
         1024,
     ):
-        modes = np.ascontiguousarray(ell[start:start+1024])
+        modes = np.ascontiguousarray(ell[start:start+1024], dtype=float)
         # The C projection reads the nonlinear matter power as
         # [nmode,nnode] and the selected profiles as [nrichness,nmode,nnode].
         power = np.empty((len(modes), len(a)))

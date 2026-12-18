@@ -2379,3 +2379,70 @@ def test_whitening_rejects_bad_covariance_and_factor():
     with pytest.raises(ValueError, match="Cholesky"):
         whiten_covariance(np.eye(2), np.array([[1., 1.], [0., 1.]]))
     np.testing.assert_allclose(whiten_covariance(np.eye(2), np.eye(2)), np.eye(2))
+
+
+def test_forecast_coordinates_and_ia_arrays():
+    """Large Fourier bands and many source bins must survive conversion."""
+    from cosmolike_notebook_utils.covariance.forecast import (
+        _band_centers, _ia_arrays, gaussian_model,
+    )
+
+    for dtype in (list, np.int32):
+        settings = {"band_first": dtype([46341, 81000]), "band_last": dtype([46341, 100000])}
+        np.testing.assert_array_equal(_band_centers(settings), [46341., 90000.])
+
+    # Seventeen bins exceed the short-vector storage in the C++ converter.
+    amplitudes = np.linspace(-1., 1., 17)
+    model = gaussian_model(
+        gaussian={"ia": "TATT", "A1": amplitudes, "A2": 2., "B_TA": amplitudes[::-1]},
+        nsource=17,
+    )
+    arrays = _ia_arrays(model)
+    for key in ("A1", "A2", "B_TA"):
+        assert arrays[key].flags.c_contiguous and float == arrays[key].dtype
+        np.testing.assert_array_equal(arrays[key], model[key])
+
+
+def test_invalid_forecast_settings_stop_before_interface():
+    """Malformed surveys must fail before any compiled setup changes state."""
+    from cosmolike_notebook_utils.covariance import forecast, forecast_cluster
+
+    settings = {"lens_density_arcmin2": [1.], "source_density_arcmin2": [1.]}
+    for model in (None, {"nonlimber": False, "ia": "none"}):
+        for module in (forecast, forecast_cluster):
+            with pytest.raises(ValueError, match="gaussian"):
+                module.compute_forecast(interface=None, settings=dict(settings, gaussian=model))
+
+    settings.update(radial_nquad=96, cosmology={"mnu": 0.}, area_deg2=4000.)
+    for edges in ([], [1., 1.], [2., 1.], [1., np.nan], [1., 10801.]):
+        with pytest.raises(ValueError, match="theta_edges_arcmin"):
+            forecast_cluster.compute_forecast(
+                interface=None, settings=dict(settings, theta_edges_arcmin=edges),
+            )
+
+
+def test_covariance_plots_preserve_extreme_scales():
+    """Normalizing two variances must not form their overflowing product."""
+    import matplotlib.pyplot as plt
+    from cosmolike_notebook_utils import plot_covariances as plots
+
+    figures = plt.get_fignums()
+    expected = np.array([[1., -0.5], [-0.5, 1.]])
+    tiny, huge = 1.e-200*expected, 1.e200*expected
+    figure, axis = plots.plot_correlation(covariance=tiny, covariance_ref=huge, show=None)
+    try:
+        np.testing.assert_allclose(axis.images[0].get_array(), expected)
+    finally:
+        plt.close(figure)
+    for matrix in (tiny, huge):
+        figure, axes = plots.plot_covariance_components(
+            total=matrix, components={"G": matrix}, normalization="diagonal",
+            percent=False, show=None,
+        )
+        try:
+            np.testing.assert_allclose(axes["maps"][0].images[0].get_array(), expected)
+        finally:
+            plt.close(figure)
+    with pytest.raises(ValueError, match="finite"):
+        plots.plot_covariance_components(total=tiny, components={"G": huge}, show=None)
+    assert figures == plt.get_fignums()

@@ -191,9 +191,9 @@ def plot_trispectrum_terms(
         raise ValueError("k_hmpc must be nonempty, finite and 1D")
     if np.any(0 >= wave) or np.any(0 >= np.diff(wave)):
         raise ValueError("k_hmpc must be positive and increasing")
-    if not np.isfinite(redshift) or 0 > redshift:
+    if isinstance(redshift, (bool, np.bool_)) or not np.isfinite(redshift) or 0 > redshift:
         raise ValueError("redshift must be finite and nonnegative")
-    if not np.isfinite(linthresh) or 0 >= linthresh:
+    if isinstance(linthresh, (bool, np.bool_)) or not np.isfinite(linthresh) or 0 >= linthresh:
         raise ValueError("linthresh must be finite and positive")
     if not components:
         raise ValueError("components must contain at least one named halo term")
@@ -258,6 +258,15 @@ def plot_trispectrum_terms(
     )
 
 
+def _normalize_matrix(matrix, std):
+    """Avoid multiplying two variances that may overflow or underflow."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        scaled = matrix/std[:, None]/std[None, :]
+    if not np.all(np.isfinite(scaled)):
+        raise ValueError("covariance normalization gives nonfinite entries")
+    return scaled
+
+
 def plot_correlation(
     covariance,  # covariance matrix to display
     covariance_ref=None,  # reference covariance on the same data-vector rows
@@ -305,43 +314,45 @@ def plot_correlation(
     diagonal = np.diag(v=values)
     if np.any(0 >= diagonal):
         raise ValueError("correlation normalization needs positive diagonal variances")
-    result = values/np.sqrt(diagonal[:, None]*diagonal[None, :])
+    result = _normalize_matrix(matrix=values, std=np.sqrt(diagonal))
     if covariance_ref is not None:
         reference = _matrix(values=covariance_ref, name="covariance_ref")
         if reference.shape != values.shape or np.any(0 >= np.diag(reference)):
             raise ValueError("reference needs matching shape and positive diagonal")
         ref_diagonal = np.diag(v=reference)
-        ref_correlation = reference/np.sqrt(
-            ref_diagonal[:, None]*ref_diagonal[None, :]
-        )
+        ref_correlation = _normalize_matrix(matrix=reference, std=np.sqrt(ref_diagonal))
         upper = np.triu_indices(n=len(values), k=1)
         result[upper] = ref_correlation[upper]
 
     limit = max(1.0, float(np.max(np.abs(result))))
     figure, axis = plt.subplots(figsize=figsize, constrained_layout=True)
-    artist = axis.imshow(
-        X=result,
-        origin="lower",
-        cmap=cmap,
-        vmin=-limit,
-        vmax=limit,
-        interpolation="nearest",
-    )
-    _decorate(axis=axis, blocks=blocks)
-    title = labels[0]
-    if covariance_ref is not None:
-        title = f"Upper left: {labels[0]}   |   Lower right: {labels[1]}"
-    axis.set_title(label=title)
-    figure.colorbar(
-        mappable=artist,
-        ax=axis,
-        label=r"$C_{ij}/\sqrt{C_{ii}C_{jj}}$",
-    )
-    return _finish(
-        figure=figure,
-        axes=axis,
-        show=show,
-    )
+    try:
+        artist = axis.imshow(
+            X=result,
+            origin="lower",
+            cmap=cmap,
+            vmin=-limit,
+            vmax=limit,
+            interpolation="nearest",
+        )
+        _decorate(axis=axis, blocks=blocks)
+        title = labels[0]
+        if covariance_ref is not None:
+            title = f"Upper left: {labels[0]}   |   Lower right: {labels[1]}"
+        axis.set_title(label=title)
+        figure.colorbar(
+            mappable=artist,
+            ax=axis,
+            label=r"$C_{ij}/\sqrt{C_{ii}C_{jj}}$",
+        )
+        return _finish(
+            figure=figure,
+            axes=axis,
+            show=show,
+        )
+    except Exception:
+        plt.close(figure)
+        raise
 
 
 def plot_covariance_components(
@@ -396,11 +407,11 @@ def plot_covariance_components(
         raise ValueError("total needs positive diagonal variances")
     if normalization not in ("diagonal", "element"):
         raise ValueError("normalization must be 'diagonal' or 'element'")
-    if not np.isfinite(denominator_floor) or 0 > denominator_floor:
+    if isinstance(denominator_floor, (bool, np.bool_)) or not np.isfinite(denominator_floor) or 0 > denominator_floor:
         raise ValueError("denominator_floor must be finite and nonnegative")
     if not components:
         raise ValueError("components must contain at least one named matrix")
-    if not isinstance(bins, (int, np.integer)) or 1 > bins:
+    if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or 1 > bins:
         raise ValueError("bins must be a positive integer")
     blocks = _blocks(
         size=len(values),
@@ -408,12 +419,10 @@ def plot_covariance_components(
         block_labels=block_labels,
     )
     diagonal = np.diag(v=values)
-    scale = np.sqrt(diagonal[:, None]*diagonal[None, :])
-    denominator = scale
+    std = np.sqrt(diagonal)
     valid = np.ones(shape=values.shape, dtype=bool)
     if "element" == normalization:
-        denominator = values
-        valid = np.abs(values) > denominator_floor*scale
+        valid = np.abs(_normalize_matrix(matrix=values, std=std)) > denominator_floor
     if not np.any(valid):
         raise ValueError("no ratios survive denominator_floor; inspect total")
     ratios = {}
@@ -422,18 +431,19 @@ def plot_covariance_components(
         matrix = _matrix(values=component, name=name)
         if matrix.shape != values.shape:
             raise ValueError(f"{name} does not match the total covariance shape")
-        ratio = np.full(shape=values.shape, fill_value=np.nan)
-        # Divide only where the ratio is defined; the other entries keep
-        # their NaN fill, which masked_invalid hides in the maps and
-        # compressed() drops from the histogram. The matrices are unchanged.
-        np.divide(
-            matrix,
-            denominator,
-            out=ratio,
-            where=valid,
-        )
+        if "diagonal" == normalization:
+            ratio = _normalize_matrix(matrix=matrix, std=std)
+        else:
+            # Mask only the deliberately excluded elements. An overflow in
+            # a retained entry should be reported, not hidden from the plot.
+            ratio = np.full(values.shape, np.nan)
+            with np.errstate(over="ignore"):
+                np.divide(matrix, values, out=ratio, where=valid)
         if percent:
-            ratio *= 100.0
+            with np.errstate(over="ignore"):
+                ratio *= 100.0
+        if not np.all(np.isfinite(ratio[valid])):
+            raise ValueError(f"{name} ratios are not finite at the requested scale")
         ratios[name] = np.ma.masked_invalid(a=ratio)
         limit = max(limit, float(np.max(np.abs(ratio[valid]))))
     # When every defined ratio is zero, a unit range keeps the color scale
@@ -443,69 +453,69 @@ def plot_covariance_components(
     if figsize is None:
         figsize = (5*len(components), 8)
 
+    edges = np.linspace(-1., 1., num=bins+1)*limit
     figure = plt.figure(figsize=figsize, constrained_layout=True)
-    grid = figure.add_gridspec(
-        nrows=2,
-        ncols=len(components),
-        height_ratios=[1.0, 0.55],
-    )
-    histogram = figure.add_subplot(grid[1, :])
-    panels = []
-    # set_bad acts on a private copy, never on the registered RdBu_r that
-    # other figures use; masked (undefined) ratios draw light grey.
-    colormap = plt.get_cmap(name="RdBu_r").copy()
-    colormap.set_bad(color="0.8")
-    edges = np.linspace(
-        start=-limit,
-        stop=limit,
-        num=bins+1,
-    )
-    masked_count = int(np.count_nonzero(~valid))
-    for index, (name, ratio) in enumerate(ratios.items()):
-        axis = figure.add_subplot(grid[0, index])
-        artist = axis.imshow(
-            X=ratio,
-            origin="lower",
-            cmap=colormap,
-            vmin=-limit,
-            vmax=limit,
-            interpolation="nearest",
+    try:
+        grid = figure.add_gridspec(
+            nrows=2,
+            ncols=len(components),
+            height_ratios=[1.0, 0.55],
         )
-        _decorate(axis=axis, blocks=blocks)
-        axis.set_title(label=f"{name} ({masked_count} masked)")
-        panels.append(axis)
-        histogram.hist(
-            x=ratio.compressed(),
-            bins=edges,
-            histtype="step",
-            linewidth=1.5,
-            color=_CURVE_COLORS[index % len(_CURVE_COLORS)],
-            label=name,
+        histogram = figure.add_subplot(grid[1, :])
+        panels = []
+        # set_bad acts on a private copy, never on the registered RdBu_r that
+        # other figures use; masked (undefined) ratios draw light grey.
+        colormap = plt.get_cmap(name="RdBu_r").copy()
+        colormap.set_bad(color="0.8")
+        masked_count = int(np.count_nonzero(~valid))
+        for index, (name, ratio) in enumerate(ratios.items()):
+            axis = figure.add_subplot(grid[0, index])
+            artist = axis.imshow(
+                X=ratio,
+                origin="lower",
+                cmap=colormap,
+                vmin=-limit,
+                vmax=limit,
+                interpolation="nearest",
+            )
+            _decorate(axis=axis, blocks=blocks)
+            axis.set_title(label=f"{name} ({masked_count} masked)")
+            panels.append(axis)
+            histogram.hist(
+                x=ratio.compressed(),
+                bins=edges,
+                histtype="step",
+                linewidth=1.5,
+                color=_CURVE_COLORS[index % len(_CURVE_COLORS)],
+                label=name,
+            )
+        label = r"$C^{\rm component}_{ij}/\sqrt{C^{\rm total}_{ii}C^{\rm total}_{jj}}$"
+        if "element" == normalization:
+            label = r"$C^{\rm component}_{ij}/C^{\rm total}_{ij}$"
+        if percent:
+            label = "100 × "+label+" [%]"
+        figure.colorbar(
+            mappable=artist,
+            ax=panels,
+            label=label,
+            shrink=0.8,
         )
-    label = r"$C^{\rm component}_{ij}/\sqrt{C^{\rm total}_{ii}C^{\rm total}_{jj}}$"
-    if "element" == normalization:
-        label = r"$C^{\rm component}_{ij}/C^{\rm total}_{ij}$"
-    if percent:
-        label = "100 × "+label+" [%]"
-    figure.colorbar(
-        mappable=artist,
-        ax=panels,
-        label=label,
-        shrink=0.8,
-    )
-    histogram.set_xlabel(xlabel=label)
-    histogram.set_ylabel(ylabel="Matrix entries")
-    histogram.legend(
-        loc="lower center",
-        bbox_to_anchor=(0.5, 1.02),
-        ncol=len(components),
-        frameon=False,
-    )
-    return _finish(
-        figure=figure,
-        axes={"maps": panels, "histogram": histogram},
-        show=show,
-    )
+        histogram.set_xlabel(xlabel=label)
+        histogram.set_ylabel(ylabel="Matrix entries")
+        histogram.legend(
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.02),
+            ncol=len(components),
+            frameon=False,
+        )
+        return _finish(
+            figure=figure,
+            axes={"maps": panels, "histogram": histogram},
+            show=show,
+        )
+    except Exception:
+        plt.close(figure)
+        raise
 
 
 def plot_covariance_diagonal(

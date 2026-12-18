@@ -4801,3 +4801,22 @@ def test_project_values_refuse_other_caps():
             scan_caps=(600, 800),
             example_boost="1",
         )
+
+
+def test_redshift_plot_rejects_swapped_or_missing_bars(tmp_path):
+    """A duplicate in one bin cannot fill an absent reader in another."""
+    from cosmolike_notebook_utils.plot_nz_reconstruction import plot_nz_four_reconstructions
+
+    report = tmp_path / "probability.json"
+    rows = []
+    for number in (1, 2):
+        for arm in ("original", "three", "five", "seven"):
+            rows.append(dict(sample="lens", tomographic_bin=number, arm=arm,
+                             bin_redistribution_pct=1.))
+    for broken in (rows[:-1], rows[:-1] + [rows[3]]):
+        report.write_text(json.dumps({"probability_audit": {"rows": broken}}))
+        with pytest.raises(ValueError, match="Missing|Duplicate"):
+            plot_nz_four_reconstructions(
+                report_file=report, arrays_file=tmp_path / "unused.npz",
+                output_file=tmp_path / "unused.png",
+            )

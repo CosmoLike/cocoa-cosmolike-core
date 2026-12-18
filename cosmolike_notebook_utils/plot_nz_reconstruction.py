@@ -96,6 +96,20 @@ def plot_nz_four_reconstructions(
         "five",
         "seven",
     )
+    # A duplicate for one bin can otherwise hide a missing bar in another.
+    scores = {}
+    for row in rows:
+        key = row["sample"], row["tomographic_bin"], row["arm"]
+        if key in scores:
+            raise ValueError(f"Duplicate reconstruction for {key}")
+        scores[key] = row["bin_redistribution_pct"]
+    expected = {
+        (row["sample"], row["tomographic_bin"], arm)
+        for row in originals for arm in arms
+    }
+    if scores.keys() != expected:
+        raise ValueError(f"Missing or unexpected reconstructions: {scores.keys() ^ expected}")
+
     labels = (
         "Original cubic",
         "3 points + Akima",
@@ -216,11 +230,8 @@ def plot_nz_four_reconstructions(
             bin_number = str(original["tomographic_bin"])
             bin_labels.append(sample_initial + bin_number)
             for arm in arms:
-                for row in rows:
-                    if (row["sample"] == original["sample"]
-                            and row["tomographic_bin"] == original["tomographic_bin"]
-                            and row["arm"] == arm):
-                        values_by_arm[arm].append(row["bin_redistribution_pct"])
+                key = original["sample"], original["tomographic_bin"], arm
+                values_by_arm[arm].append(scores[key])
         positions = np.arange(len(bin_labels))
         # Four adjacent bars of width 0.18 form a group centred on each label.
         # Offsets affect display only; heights remain the saved measurements.
@@ -281,7 +292,9 @@ def plot_nz_four_reconstructions(
 def _project_folder(directory):
     """Find the project enclosing a directory, including the project root."""
     for folder in (directory, *directory.parents):
-        if "projects" == folder.parent.name:
+        if ("projects" == folder.parent.name
+                and ((folder / "chains").exists()
+                     or (folder.parent.parent / "start_cocoa.sh").is_file())):
             return folder
     return None
 
@@ -320,7 +333,9 @@ def _redraw_path(
     """
     if output is None:
         return default_redraw_output(directory)
-    path = Path(output).resolve()
+    directory = Path(directory)
+    output = Path(output)
+    path = output.resolve()
     if ".png" != path.suffix.lower() or path.is_dir() or not path.parent.is_dir():
         raise ValueError(
             f"Invalid --output {output}. Choose a PNG file in an existing folder."
