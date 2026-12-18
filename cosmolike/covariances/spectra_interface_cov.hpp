@@ -14,7 +14,6 @@ void bind_covariance(pybind11::module_& module);
 
 // Notebook bindings of the individual components (python_components_cov.cpp).
 // Each copies its Python inputs into owning Armadillo containers.
-void bind_covariance_components(pybind11::module_& module);
 
 // Production bindings for command-line covariance runs, registered in the
 // submodule `covariance` of a project's Python module.
@@ -46,10 +45,8 @@ void bind_covariance_production(pybind11::module_& parent);
 // Wick and projection sums, angular and band operators, pair noise, mask
 // and SSC terms, halo moments, power, tree averages, halo trispectrum
 // and halo response.
-void bind_production_components_cov(pybind11::module_& module);
 
 // Whole Gaussian and connected matrices, matrix_interface_cov.cpp.
-void bind_production_matrices_cov(pybind11::module_& module);
 
 // Cluster bindings of cluster_interface_cov.cpp, added to the existing
 // parent.covariance: call bind_covariance_production(parent) first.

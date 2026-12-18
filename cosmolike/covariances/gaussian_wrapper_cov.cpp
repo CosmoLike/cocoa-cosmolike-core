@@ -14,10 +14,7 @@ using std::exit;
 #include <armadillo>
 #include "gaussian_wrapper_cov.hpp"
 #include "gaussian_cov.h"
-#include "halo_cov.h"
-#include "non_gaussian_cov.h"
-#include "perturbation_cov.h"
-#include "ssc_cov.h"
+#include "nongaussian_cov.h"
 #include "spectra_cov.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/IA.h"

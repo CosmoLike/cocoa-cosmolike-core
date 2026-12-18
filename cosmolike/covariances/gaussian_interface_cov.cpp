@@ -12,10 +12,7 @@ using std::exit;
 #include <pybind11/numpy.h>
 #include "gaussian_interface_cov.hpp"
 #include "gaussian_cov.h"
-#include "halo_cov.h"
-#include "non_gaussian_cov.h"
-#include "perturbation_cov.h"
-#include "ssc_cov.h"
+#include "nongaussian_cov.h"
 #include "spectra_cov.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
@@ -849,7 +846,7 @@ not include SSC, cNG or exact cut-sky mode coupling.
 }
 #include <carma.h>
 #include "gaussian_wrapper_cov.hpp"
-#include "covariance_wrapper_cov.hpp"
+#include "nongaussian_wrapper_cov.hpp"
 #include "notebook_bindings_cov.hpp"
 
 namespace cosmolike_interface {

@@ -3,7 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "spectra_cov.h"
-#include "perturbation_cov.h"
+#include "nongaussian_cov.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"
