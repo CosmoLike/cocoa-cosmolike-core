@@ -749,7 +749,6 @@ Table 6 lists the shared numerical sources.
 | --- | --- |
 | [basics.c](basics.c), [header](basics.h) | Numerical integration, interpolation, splines, padded array allocation and other shared helpers. |
 | [structs.c](structs.c), [header](structs.h) | Cosmology, survey, nuisance and numerical state, including defaults, resets and table settings. |
-| [tinker_emulator.c](tinker_emulator.c), [header](tinker_emulator.h) | Legacy halo mass-function and bias emulator implementation. The current project builds exclude this file. |
 
 Use the interface setters to change cosmology and nuisance parameters.
 Those setters update the state used to decide which cached calculations

@@ -243,7 +243,6 @@ files under `tests/frozen/`.
 | [halo_profile.c](cosmolike/halo_profile.c), [halo_profile.h](cosmolike/halo_profile.h) | The table of the Fourier-space truncated NFW halo profile read by the halo model and the three-point covariance. |
 | [baryons.c](cosmolike/baryons.c) | Baryonic modifications of the matter power spectrum. |
 | [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV (large-scale/small-scale) split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
-| [tinker_emulator.c](cosmolike/tinker_emulator.c) | Legacy mass-function and halo-bias emulator code; excluded from the current project builds. |
 | [basics.c](cosmolike/basics.c) | Integration, interpolation, allocation and numerical utilities. |
 | [structs.c](cosmolike/structs.c), [structs.h](cosmolike/structs.h) | Shared cosmological, survey, nuisance and numerical state. |
 
