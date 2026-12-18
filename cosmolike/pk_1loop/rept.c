@@ -320,6 +320,17 @@ double sigma8_rept(int n, const double* power)
 // implementation of Chen, Vlah and White. See LICENSE.velocileptors.
 
 
+// Starting rows of the moment families in each packed [31][nk] anchor table.
+enum {
+  DENSITY = 0,
+  VELOCITY = 7,
+  DISP0 = 14,
+  DISP2 = 19,
+  THIRD1 = 24,
+  THIRD3 = 26,
+  FOURTH = 28
+};
+
 enum rept_correlation {
   XI00,
   XI20,
@@ -459,12 +470,13 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   const int padded = 2 * half;
   // Each complex slice holds the Hermitian half-spectrum. Preserve FFTW's
   // alignment when a different OpenMP worker executes the shared plan.
-  const size_t stride = ((size_t)half + 1 + 3) / 4 * 4;
+  const size_t stride = pk_scratch_stride(half + 1, sizeof(fftw_complex));
   // One cache line holds eight doubles. Rounding the physical row stride
   // separates adjacent workers even when the logical grid has 7999 points.
-  const size_t row_stride = ((size_t)n + 7) / 8 * 8;
+  const size_t row_stride = pk_scratch_stride(n, sizeof(double));
+  const size_t moment_rows = 2 * REPT_LOOP_MOMENTS;
   if ((size_t)workers > SIZE_MAX / sizeof(fftw_complex) / stride
-      || row_stride > SIZE_MAX / sizeof(double) / 62
+      || row_stride > SIZE_MAX / sizeof(double) / moment_rows
       || stride > SIZE_MAX / sizeof(fftw_complex) / 5) {
     log_fatal("pt_rept: workspace size overflow for %d samples, %d workers", n,
               workers);
@@ -483,7 +495,7 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   rept.kernel = fftw_alloc_complex(5 * stride);
   rept.k = malloc1d(n);
   rept.q = malloc1d(n);
-  rept.moments = malloc1d_generic(62 * row_stride, sizeof(double));
+  rept.moments = malloc1d_generic(moment_rows * row_stride, sizeof(double));
   rept.weights = malloc1d_generic(12 * row_stride, sizeof(double));
   rept.preg = malloc1d_generic(2 * row_stride, sizeof(double));
   rept.fields = malloc1d_generic(2 * REPT_NXI * row_stride, sizeof(double));
@@ -750,7 +762,8 @@ static void rept_assemble_moments(int shape)
     const double bsbs = rows[BSBS][i];
     // One, two and three time derivatives of the disconnected terms reuse
     // the same Hankel products: Xdot=Xddot=X, Ydot=Yddot=Y and Udot=U.
-    double* out = rept.moments + (size_t)shape * 31 * row_stride + i;
+    double* out = rept.moments + (size_t)shape * REPT_LOOP_MOMENTS * row_stride
+                + i;
     const double q1 = rows[Q1][i];
     const double q2 = rows[Q2][i];
     const double q5 = rows[Q5][i];
@@ -772,13 +785,13 @@ static void rept_assemble_moments(int shape)
     const double v4 = -rows[P1_B1B2][i];
     const double vs = -4.0 / 7 * rows[QS2][i] / k + k * shear;
     const double vbs = -rows[P1_B1BS][i];
-    out[7 * row_stride] = v0 - v2 + 8.0 / 21 * v4 - 2.0 / 7 * vbs;
-    out[8 * row_stride] = v2 - 8.0 / 21 * v4 + 2.0 / 7 * vbs;
-    out[9 * row_stride] = v3 - v4;
-    out[10 * row_stride] = v4;
-    out[11 * row_stride] = vs - vbs;
-    out[12 * row_stride] = vbs;
-    out[13 * row_stride] =
+    out[VELOCITY * row_stride] = v0 - v2 + 8.0 / 21 * v4 - 2.0 / 7 * vbs;
+    out[(VELOCITY + 1) * row_stride] = v2 - 8.0 / 21 * v4 + 2.0 / 7 * vbs;
+    out[(VELOCITY + 2) * row_stride] = v3 - v4;
+    out[(VELOCITY + 3) * row_stride] = v4;
+    out[(VELOCITY + 4) * row_stride] = vs - vbs;
+    out[(VELOCITY + 5) * row_stride] = vbs;
+    out[(VELOCITY + 6) * row_stride] =
         v1 - v0 - v2 - 8.0 / 21 * (v3 - v4) + 2.0 / 7 * (vs - vbs);
 
     // Project the trace and line-of-sight contractions of the velocity
@@ -802,7 +815,8 @@ static void rept_assemble_moments(int shape)
         const double monopole = trace[b] / 3;
         raw[b] = multipole == 0 ? monopole : longitudinal[b] - monopole;
       }
-      double* dispersion = out + (size_t)(14 + 5 * multipole) * row_stride;
+      const int start = multipole == 0 ? DISP0 : DISP2;
+      double* dispersion = out + (size_t)start * row_stride;
       dispersion[0] =
           raw[0] - raw[1] + raw[2] + 8.0 / 21 * raw[3] - 2.0 / 7 * raw[4];
       dispersion[row_stride] =
@@ -819,14 +833,14 @@ static void rept_assemble_moments(int shape)
     const double gamma1_bias = 6 * p3;
     const double g1_bias = 1.5 * (trace_u - gamma1_bias);
     const double g3_bias = 2.5 * gamma1_bias - 1.5 * trace_u;
-    out[24 * row_stride] = 1.5 * (gamma2 - gamma1) - g1_bias;
-    out[25 * row_stride] = g1_bias;
-    out[26 * row_stride] = 2.5 * gamma1 - 1.5 * gamma2 - g3_bias;
-    out[27 * row_stride] = g3_bias;
+    out[THIRD1 * row_stride] = 1.5 * (gamma2 - gamma1) - g1_bias;
+    out[(THIRD1 + 1) * row_stride] = g1_bias;
+    out[THIRD3 * row_stride] = 2.5 * gamma1 - 1.5 * gamma2 - g3_bias;
+    out[(THIRD3 + 1) * row_stride] = g3_bias;
     const double kap_a = rows[KAPPA_A0][i];
-    out[28 * row_stride] = (3.0 / 8.0) * (kap_a - 2 * kap_b + kap_c);
-    out[29 * row_stride] = (3.0 / 4.0) * (-kap_a + 6 * kap_b - 5 * kap_c);
-    out[30 * row_stride] = (3 * kap_a - 30 * kap_b + 35 * kap_c) / 8;
+    out[FOURTH * row_stride] = (3.0 / 8.0) * (kap_a - 2 * kap_b + kap_c);
+    out[(FOURTH + 1) * row_stride] = (3.0 / 4.0) * (-kap_a + 6 * kap_b - 5 * kap_c);
+    out[(FOURTH + 2) * row_stride] = (3 * kap_a - 30 * kap_b + 35 * kap_c) / 8;
     // Eulerian density coefficients in order b1², b1*b2, b1*bs, b2²,
     // b2*bs, bs² and b1*b3. The first includes its exterior tree here.
     out[0] = matter;
@@ -967,20 +981,21 @@ void pt_rept_moments(int n,
         j++;
       }
       const double w = (kout[i] - rept.k[j]) / (rept.k[j + 1] - rept.k[j]);
-      for (int row = 0; row < 31; row++) {
+      for (int row = 0; row < REPT_LOOP_MOMENTS; row++) {
         const double* data =
-            rept.moments + ((size_t)shape * 31 + row) * row_stride;
+            rept.moments + ((size_t)shape * REPT_LOOP_MOMENTS + row)
+                         * row_stride;
         double value = data[j] + w * (data[j + 1] - data[j]);
-        if (row == 0) {
+        if (row == DENSITY) {
           value -= plin[i];
         }
-        if (row == 7) {
+        if (row == VELOCITY) {
           value += 2 * plin[i] / kout[i];
         }
-        if (row == 14) {
+        if (row == DISP0) {
           value += (2.0 / 3.0) * plin[i] / (kout[i] * kout[i]);
         }
-        if (row == 19) {
+        if (row == DISP2) {
           value += (4.0 / 3.0) * plin[i] / (kout[i] * kout[i]);
         }
         if (!isfinite(value)) {
@@ -997,17 +1012,6 @@ void pt_rept_moments(int n,
 // Redshift-space moment expansion of Chen, Vlah and White, in the released
 // DESI REPT basis. The upstream license accompanies these kernels.
 
-
-// Starting rows of the moment families in each packed [31][nk] anchor table.
-enum {
-  DENSITY = 0,
-  VELOCITY = 7,
-  DISP0 = 14,
-  DISP2 = 19,
-  THIRD1 = 24,
-  THIRD3 = 26,
-  FOURTH = 28
-};
 
 // Columns select the density, first, second and third velocity moments.
 // A positive index is one-based within its family. Zero omits the term.
