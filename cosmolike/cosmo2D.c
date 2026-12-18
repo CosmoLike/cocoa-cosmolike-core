@@ -23,6 +23,7 @@
 #include "cosmo3D.h"
 #include "cosmo2D.h"
 #include "cosmolike/halo_model/halo.h"
+#include "cosmolike/halo_model/halo_ia.h"
 #include "IA.h"
 #include "pt_cfastpt.h"
 #include "radial_weights.h"
