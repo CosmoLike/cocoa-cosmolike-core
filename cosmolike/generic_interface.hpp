@@ -320,10 +320,6 @@ void init_photoz_conventions(
     const int zmid_convention    // 0 = Z_LOW left edges, 1 = Z_MID points
   );
 
-void init_fpt_internal_boost(
-    const double internal_boost
-  );
-
 void init_nonlimber_accuracy_boost(
     const double nonlimber_boost
   );
@@ -334,17 +330,8 @@ void init_lensing_efficiency_refinement(
     const int refinement
   );
 
-// Integer multiplier of the C FAST-PT output k grid intervals; 1 to 16,
-// reset default 1.
-void init_fastpt_refinement(
-    const int refinement
-  );
-
-// The grid sizes the two refinements set: Ntable.N_a, and the C FAST-PT
-// output grid size of the next table build. For tests; no side effects.
+// Lensing-efficiency grid size, for tests. No side effects.
 int get_lensing_efficiency_nodes();
-
-int get_fastpt_nodes();
 
 // Upper redshift of the galaxy and cluster non-Limber FFTLog grids.
 // Finite and >= 4; reset default 4. Changing it invalidates radial tables.
@@ -484,23 +471,6 @@ void init_gg_cross_pairs(
     arma::Col<int> pairs_flat
   );
 
-void set_IA_PS(
-    arma::Col<double> PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const int N
-  );
-
-void set_bias_PS(
-    arma::Col<double> PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const double sigma4,
-    const int N
-  );
-
 void set_nuisance_bias_fastpt(
 	arma::Col<double> B1, 
 	arma::Col<double> B2, 
@@ -599,4 +569,5 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 } // namespace cosmolike_interface
 #include "cosmolike/cosmo3D_interface.hpp"
 #include "cosmolike/cosmo2D_interface.hpp"
+#include "cosmolike/pt_cfastpt_interface.hpp"
 #endif
