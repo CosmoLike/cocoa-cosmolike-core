@@ -310,7 +310,6 @@ void init_ntable_ell_internal(const int nell_internal);
 
 void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal);
 
-double compute_sigma2(const double M, const double a, const int field);
 
 void init_ntable_halo_ia_lmax(const int halo_ia_lmax);
 

@@ -403,42 +403,6 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
 }
 
 // ---------------------------------------------------------------------------
-// Diagnostic read of the smoothed linear variance sigma_field^2(M,a).
-// The FFTLog tables in cosmo3D.c integrate each field's spectrum at
-// each scale factor. The field also chooses the mean density in the
-// Lagrangian relation M = (4 pi/3) rho_field R^3.
-//
-// Cache invalidation:
-// none here; the cached table rebuilds on cosmology.random /
-// Ntable.random as usual.
-//
-// Parameters:
-//   M - halo mass in M_sun/h
-//   a - scale factor in [limits.a_min, 1]
-//   field - 0 for total matter; 1 for cold dark matter plus baryons
-//
-// Returns:
-//   sigma_field^2(M,a), dimensionless. This diagnostic selection does
-//   not change halo statistics, which always use the cb field.
-// ---------------------------------------------------------------------------
-double compute_sigma2(
-    const double M,   // mass in M_sun/h
-    const double a,   // scale factor
-    const int field  // total matter (0) or cold dark matter + baryons (1)
-  )
-{
-  return sigma2_field(M, a, field);
-}
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Re-feed the loaded source and lens histograms through their sample
 // setters. An n(z) selection that changes how the stored histograms are
 // read (the reconstruction mode and factor, or the file conventions)
