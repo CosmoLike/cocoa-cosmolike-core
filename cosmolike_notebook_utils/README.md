@@ -246,12 +246,14 @@ These conventions describe the `plot_datavectors` families. The other
 modules state their own contracts in their docstrings:
 
 - `plot_scale_cuts` follows the `show` and `Bad Input` conventions above.
-- `plot_response_function` opens a pyplot figure and returns `None` in
-  every case.
+- `plot_response_function` returns `(fig, ax)` when `show` is `None`;
+  a true `show` displays the figure and returns `None`. Invalid input
+  prints `Bad Input` and returns `0`.
 - The covariance plotters of [plot_covariances.py](plot_covariances.py)
   raise `ValueError` on invalid input instead of printing `Bad Input`.
-- `plot_thread_scaling` returns `(fig, axes)`, raises `ValueError` on
-  invalid records, and neither displays nor saves the figure.
+- `plot_thread_scaling` returns `(fig, axes)` when `show` is `None`;
+  otherwise it displays the figure and returns `None`. It raises
+  `ValueError` on invalid records and never saves the figure.
 - [plot_nz_reconstruction.py](plot_nz_reconstruction.py) saves a PNG to
   the path it is given. Run as a script, it redraws the figure of the
   [n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction_running)

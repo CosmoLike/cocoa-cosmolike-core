@@ -57,11 +57,12 @@ assembly and the same numerical C code. CLI runs select
 calls default to the Armadillo wrappers, which expose intermediate steps
 for exploration.
 
-The compiled interface needs covariance generation enabled. Each
-project's installation key `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE=1` omits
-it by default; the project's covariance guide (its `covariance/README.md`)
-shows how to unset the key and recompile. The imported module's
-`has_covariance` attribute reports its build mode.
+The compiled interface needs covariance generation, which the default
+build includes: each project's `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE`
+export ships commented out in `Cocoa/set_installation_options.sh`.
+Exporting the key builds the interface without covariance; the project's
+covariance guide (its `covariance/README.md`) shows how to rebuild. The
+imported module's `has_covariance` attribute reports its build mode.
 
 > [!NOTE]
 > Restart the notebook kernel after recompiling. Changing the environment
@@ -694,9 +695,10 @@ low-level `covariance_spectra` exposes the same model for diagnostics.
 The joint selected-cluster forecast requires FKEM for non-Limber gg. It
 accepts the same mapping with `ia: none` only. Its `rsd: true` requires
 `nonlimber: true`, because its Kaiser term enters only through the exact
-projection; other requests raise a ValueError. Unlike the galaxy/shear
-assembly, it reads a missing `rsd` entry as false. Its SSC and cNG stay
-Limber as well.
+projection; other requests raise a ValueError. Without a `gaussian`
+mapping it uses Limber spectra with no IA or RSD; a `gaussian` mapping must
+list `nonlimber`, `rsd` and `ia`, or a ValueError follows. Its SSC and cNG
+stay Limber as well.
 
 ## Nonlinear galaxy clustering with SVD <a name="svd_clustering"></a>
 
