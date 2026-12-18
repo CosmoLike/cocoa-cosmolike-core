@@ -1,38 +1,64 @@
 """One CAMB run packaged into the tuple set_cosmology consumes.
 
+How to read this module
+-----------------------
+The module computes, from one CAMB run, every cosmology table a notebook
+hands to the compiled cosmolike interface through ci.set_cosmology: the
+matter power spectra, the growth factor and the comoving distances. Read
+it in this order:
+  - get_camb_cosmology: the one public function. Its body runs in steps:
+    check the inputs, split the accuracy boost between CAMB and
+    cosmolike, build the redshift and k grids, run CAMB, fill the power
+    tables (with the optional EuclidEmulator2 boost), then fill the
+    growth table and the distances.
+  - _camb_accuracy_values and _validate_explicit_camb_accuracy: read the
+    applied settings back from CAMB, refuse a mismatch when
+    explicit_accuracy=True, and fill accuracy_record.
+
 Every EXAMPLE_EVALUATE notebook needs the same thing before it can
 call the compiled cosmolike interface: linear and nonlinear matter
 power spectra on a (z, k) grid, the growth factor, and comoving
-distances, all in the h units cosmolike expects. This module holds
-the one function that produces them, together with the two
-massive-neutrino inputs of the halo model: omega_nu h^2 and the linear
-power spectrum of cold dark matter + baryons (P_cb, CAMB's delta_nonu),
-which cosmolike reads when the halo field is cb. It talks only to
-CAMB (and, optionally, to the EuclidEmulator2 boost); it never
-imports a project's compiled cosmolike interface, so every project
-shares it.
+distances, all in the h units cosmolike expects.
+
+This module holds the one function that produces them, together with
+the two massive-neutrino inputs of the halo model: omega_nu h^2 and the
+linear power spectrum of cold dark matter + baryons (P_cb, CAMB's
+delta_nonu), which cosmolike reads when the halo field is cb.
+
+It talks only to CAMB (and, optionally, to the EuclidEmulator2 boost);
+it never imports a project's compiled cosmolike interface, so every
+project shares it.
 
 The interpolation grids follow the likelihoods
-(likelihood/_cosmolike_prototype_base.py of each project). The 2D z
-grid is the nested dyadic grid: raising the accuracy boost refines
-it by an integer factor with the same block endpoints, so a boost
-increase is a true refinement of the previous grid instead of a
-re-phasing of the linear-interpolation error. The 1D distance grid
-uses the likelihoods' redshift intervals. The scalar notebook mode
-sets its node count from the CAMB boost. With explicit_accuracy=True
-the CosmoLike boost sets that count, as in the likelihood.
+(likelihood/_cosmolike_prototype_base.py of each project).
 
-The tables live on three redshift grids. The power spectra use the
-2D grid z_interp_2D (210 nodes at unit boost and refinement, with
-dz = 1/35 below z = 5). CAMB supplies the same 210 redshifts at every
-refinement of the internal power grid.
-The distances use the dense 1D grid z_interp_1D (dz about 0.003 below
-z = 5 at boost 1, rounded up to 1667 intervals). The growth table uses
-the same grid up to the last 2D node (z_growth). CosmoLike reads it
-linearly in z, and on the 2D grid that linear read would miss D(z)
-by up to 9e-5. As in the likelihoods, the growth table is divided
-by its value at the last 2D node, z_interp_2D[-1], and goes to
-set_cosmology as G together with its z grid as z_G.
+The 2D z grid is the nested dyadic grid: raising the accuracy boost
+multiplies its interval count by a power of 2, the factor m, with the
+same block endpoints. A boost increase then keeps every old node and
+adds new ones between them, a true refinement of the previous grid; a
+grid with shifted nodes would only move the linear-interpolation error
+around (re-phase it).
+
+The 1D distance grid uses the likelihoods' redshift intervals. In the
+scalar mode (the default, explicit_accuracy=False, where the one number
+AccuracyBoost scales every setting) the CAMB boost sets its node count.
+With explicit_accuracy=True the CosmoLike boost sets that count, as in
+the likelihood.
+
+The tables live on three redshift grids:
+  - The power spectra use the 2D grid z_interp_2D (210 nodes at unit
+    boost and refinement, with dz = 1/35 below z = 5). CAMB supplies the
+    same 210 redshifts at every refinement of the internal power grid.
+  - The distances use the dense 1D grid z_interp_1D (dz about 0.003
+    below z = 5 at boost 1, rounded up to 1667 intervals).
+  - The growth table uses the same 1D grid up to the last 2D node
+    (z_growth).
+
+CosmoLike reads the growth table linearly in z, and on the 2D grid that
+linear read would miss the growth factor D(z) by up to 9e-5. As in the
+likelihoods, the growth table is divided by its value at the last 2D
+node, z_interp_2D[-1], and goes to set_cosmology as G together with its
+z grid as z_G.
 
 Units handed back (cosmolike conventions):
   k          in h/Mpc (log10 grid)
@@ -86,7 +112,7 @@ def get_camb_cosmology(
     w,  # dark-energy equation of state today
     w0pwa,  # w0 + wa; wa is reconstructed as w0pwa - w
     mnu=0.06,  # sum of neutrino masses in eV (one massive state)
-    AccuracyBoost=1.0,  # overall accuracy knob (see above)
+    AccuracyBoost=1.0,  # overall accuracy control (see the docstring)
     kmax=10.0,  # CAMB maximum k in 1/Mpc before the boost scaling
     k_per_logint=10,  # CAMB k samples per log interval before boost
     CAMBAccuracyBoost=1.0,  # CAMB-only boost multiplier
@@ -104,10 +130,12 @@ def get_camb_cosmology(
 
     The notebooks call this through thin wrappers that add their
     project's nuisance parameters; the cosmology itself is generic.
-    AccuracyBoost is the overall knob: a third of its excess over 1
-    goes to the CAMB side (CAMB boost = CAMBAccuracyBoost*(1 +
-    (AccuracyBoost - 1)/3)), and it multiplies CLAccuracyBoost for
-    the cosmolike grids, so one number raises the whole pipeline.
+
+    AccuracyBoost is the overall accuracy control, so one number raises
+    the whole pipeline:
+      - a third of its excess over 1 goes to the CAMB side,
+        CAMB boost = CAMBAccuracyBoost*(1 + (AccuracyBoost - 1)/3);
+      - it multiplies CLAccuracyBoost for the cosmolike grids.
     CAMBAccuracyBoost and CLAccuracyBoost move only their own side.
 
     Arguments:
@@ -126,7 +154,7 @@ def get_camb_cosmology(
                           keeps CAMB's halofit everywhere.
       halofit_version   = CAMB halofit flavor for the nonlinear P(k).
 
-      AccuracyBoost     = overall accuracy knob (see above).
+      AccuracyBoost     = overall accuracy control (see above).
       kmax              = CAMB maximum k in 1/Mpc before the boost scaling.
       k_per_logint      = CAMB k samples per log interval before boost.
       CAMBAccuracyBoost = CAMB-only boost multiplier.
@@ -616,21 +644,25 @@ def get_camb_cosmology(
 
     # growth factor G(z) = D_*(z) (1 + z), with
     # D_*(z) = sqrt(P(k_*, z)/P(k_*, 0)) read off the total-matter
-    # linear P at the one fixed sub-horizon scale k_* = 0.05/Mpc
-    # (at 5e-4/Mpc, about 2 H0/c, CAMB's dark-energy perturbations
-    # change the growth at w != -1, see the likelihoods' comment),
-    # where P grows as D^2. One scalar growth table applied at every
-    # scale is an approximation wherever growth depends on k (massive
-    # neutrinos suppress it below their free-streaming scale); the
-    # halo statistics of the cb field read the separate P_cb table
-    # instead of rescaling this one. The table is sampled
-    # on the dense 1D grid, cut where the 2D grid (the z range of PKL)
-    # ends: cosmolike reads G linearly in z, and on the 2D grid
-    # (dz ~ 0.03) that read misses D by up to 9e-5 and the growth rate
-    # (the slope of the table) by 1%. PKL is a spline in z through
-    # CAMB's transfer redshifts, so the extra nodes ask CAMB for no
-    # extra redshifts. Same expression as the likelihoods
+    # linear P at the one fixed sub-horizon scale k_* = 0.05/Mpc, where
+    # P grows as D^2. Same expression as the likelihoods
     # (likelihood/_cosmolike_prototype_base.py).
+    #
+    # k_* lies well inside the horizon on purpose: at 5e-4/Mpc, about
+    # 2 H0/c, CAMB's dark-energy perturbations change the growth at
+    # w != -1 (see the likelihoods' comment).
+    #
+    # One scalar growth table applied at every scale is an approximation
+    # wherever growth depends on k (massive neutrinos suppress it below
+    # their free-streaming scale). The halo statistics of the cb field
+    # read the separate P_cb table instead of rescaling this one.
+    #
+    # The table is sampled on the dense 1D grid, cut where the 2D grid
+    # (the z range of PKL) ends. Cosmolike reads G linearly in z; on the
+    # 2D grid (dz ~ 0.03) that read would miss D by up to 9e-5 and the
+    # growth rate (the slope of the table) by 1%. PKL is a spline in z
+    # through CAMB's transfer redshifts, so the extra nodes ask CAMB for
+    # no extra redshifts.
     z_growth = z_interp_1D[z_interp_1D <= z_interp_2D[-1]]
     power_ratio = PKL.P(z_growth, 0.05)/PKL.P(0, 0.05)
     G_growth = np.sqrt(power_ratio)*(1 + z_growth)

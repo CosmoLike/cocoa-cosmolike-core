@@ -11,7 +11,13 @@ This module uses the entire joint sample covariance. Subtracting a
 two-point block and treating the remainder as Wishart is not valid: a
 matrix with zero variance and nonzero cross-covariance is not a covariance.
 Correlated sky patches are not independent samples. The caller must
-establish the independent realization count before using this estimator."""
+establish the independent realization count before using this estimator.
+
+The last two functions check a covariance in a notebook without changing
+it: covariance_modes reports the eigenvalues of the matrix and of its
+correlation matrix, and compare_covariances measures the variance change
+in every direction relative to a reference matrix.
+"""
 
 import numpy as np
 from scipy.linalg import eigh, solve_triangular
@@ -28,8 +34,10 @@ def whiten_covariance(
     Arguments:
       covariance = finite symmetric [ndata,ndata] covariance.
       factor     = lower Cholesky factor of the analytic covariance.
+
     Returns:
       dimensionless symmetric covariance in analytic-whitened coordinates.
+
     Raises:
       ValueError for different shapes, an asymmetric covariance, or an
       invalid lower-triangular factor.
@@ -67,6 +75,7 @@ def _restore_precision(
     Arguments:
       whitened = symmetric precision in the coordinates L^-1 d.
       factor   = lower Cholesky factor of analytic covariance M=L L^T.
+
     Returns:
       L^-T whitened L^-1; no eigenvalue repair is performed.
     """
@@ -104,9 +113,11 @@ def precision_expansion(
                           realizations.
       independent_count = number of independent Gaussian summary vectors >2.
       order             = 1 or 2, the expansion truncation order.
+
     Returns:
       precision, diagnostics containing residual spectral radius and
       the minimum eigenvalue of the whitened precision polynomial.
+
     Raises:
       ValueError for invalid matrices, count, order or a negative sample mode.
     """
@@ -165,8 +176,10 @@ def split_precision_expansion(
                       groups.
       sample_first  = unbiased covariance of the first independent group.
       sample_second = unbiased covariance of the second independent group.
+
     Returns:
       second-order precision estimate, which can be indefinite.
+
     Raises:
       ValueError for invalid shapes, symmetry, analytic positivity or a
       materially negative sample-covariance mode. Rank deficiency is allowed.
@@ -203,10 +216,10 @@ def component_precision_expansion(
     analytic,  # positive definite model M[ndata,ndata]
     component_model,  # positive semidefinite Bm with A=M-Bm also positive semidefinite
     component_sample,  # unbiased Bhat from independent Gaussian B-only summary vectors
-    independent_count,  # integer number of B-only realizations greater2
+    independent_count,  # integer number of B-only realizations, greater than 2
     order=2,  # 1 or 2, the Taylor truncation order
 ):
-    """Apply Friedrich--Eifler Eq12 to a separately simulated covariance B.
+    """Apply Friedrich and Eifler (2018), Eq. 12, to a simulated covariance B.
 
     The physical decomposition is C=A+B, with known covariance A and model
     M=A+Bm. A and Bm must be positive semidefinite covariance components;
@@ -229,12 +242,15 @@ def component_precision_expansion(
       component_sample  = unbiased Bhat from independent Gaussian B-only
                           summary vectors. A singular sample covariance is
                           permitted.
-      independent_count = integer number of B-only realizations greater2.
+      independent_count = integer number of B-only realizations, greater
+                          than 2.
       order             = 1 or 2, the Taylor truncation order.
+
     Returns:
       Precision and diagnostics. No noisy matrix is inverted and no negative
       precision eigenvalue is repaired. The expectation equals the truncated
       expansion, which is generally different from the exact true precision.
+
     Raises:
       ValueError for invalid components, shapes, sample count or order.
     """
@@ -332,20 +348,25 @@ def covariance_modes(matrix):
         dict with minimum_diagonal (float), positive_diagonal (bool),
         eigenvalues (ascending [ndata], in the units of matrix),
         correlation_eigenvalues (ascending [ndata], dimensionless) and
-        positive_definite (bool). Correlation eigenvalues are available
-        only when every diagonal is positive; otherwise that field is None
-        and positive_definite is False, because a nonpositive variance
-        already excludes positive definiteness. A negative individual cNG
-        contribution need not be a failure, but a total covariance must
-        give nonnegative variance to every linear combination. An
-        invertible total must be positive definite. Raw largest eigenvalues
-        do not rank cosmological information.
+        positive_definite (bool).
+
+        Correlation eigenvalues are available only when every diagonal is
+        positive; otherwise that field is None and positive_definite is
+        False, because a nonpositive variance already excludes positive
+        definiteness.
+
+        A negative individual cNG contribution need not be a failure, but
+        a total covariance must give nonnegative variance to every linear
+        combination. An invertible total must be positive definite. Raw
+        largest eigenvalues do not rank cosmological information.
 
         positive_definite uses the correlation matrix when all variances
         are positive. Dividing each observable by its standard deviation
         is an invertible change of units: it preserves the number of
         positive and negative modes. It also prevents a large-variance
-        block from setting the numerical error scale of tiny raw eigenvalues.
+        block from setting the numerical error scale of tiny raw
+        eigenvalues.
+
         Raw eigenvalues are still returned, unchanged, as diagnostics.
         No negative mode is clipped and no regularization is performed.
     """

@@ -1,4 +1,35 @@
-"""Caches of notebook results: read when present, built when missing, never replaced.
+"""Notebook result caches and the MPI job helpers of the derivative drivers.
+
+How to read this module
+-----------------------
+The module has two parts. The first keeps a notebook's expensive results
+in .npz files: a cache is read when present, built when missing, and
+never replaced. The second serves the MPI derivative drivers. MPI
+(Message Passing Interface) runs one script as several cooperating
+processes; these helpers spread independent jobs over the processes and
+group tomographic bins into batches.
+
+Read the cache part first, in this order:
+  - cache_name: the name of a cache, from what it holds, the bin layout,
+    a variant and the accuracy tier;
+  - read_or_build: the one call a notebook makes per cache;
+  - write_fisher_cache, read_fisher_cache_header and read_fisher_cache:
+    write a result with its record, read the record alone, and read the
+    result after comparing its record with the current settings;
+  - cache_record, _differences and _file_differences: how a record is
+    built and how two records are compared;
+  - checked_chains_path: checks that a default output path stays below
+    the project's chains/.
+The other private helpers (_cache_path, _plain, _flatten, _same_setting,
+_check_result_keys and the two _publish functions) do one step each.
+
+Read the MPI part when tracing a driver; the comment above pair_coloring
+defines its terms:
+  - pair_coloring and bins_of_color: bins that share a cross spectrum go
+    to different batches;
+  - task_owners and run_owned_jobs: which process (rank) runs which job,
+    the loop that runs the jobs, and the results gathered on rank 0;
+  - peak_rss_mb: the peak memory the run reports print.
 
 A project's notebooks keep their expensive results (data vectors,
 derivatives, Fisher matrices) in <folder>/<name>.npz, where <folder> is the
@@ -24,8 +55,9 @@ The file layout. A cache is one .npz file (numpy's zip archive of arrays):
 (e.g. {"camb": {"lmax": 2000}} becomes {"camb/lmax": 2000}). The keys that
 end in data_files/<file> are data-file checksums: the SHA-256 digest of the
 file, a 64-character text that changes when any byte of the file changes.
-They go to "data_files", keyed by the file name when that name is unique
-and by the full settings path when two inputs share a name (e.g. two
+
+The checksums go to "data_files", keyed by the file name when that name is
+unique and by the full settings path when two inputs share a name (e.g. two
 datasets' mask.txt), so neither checksum can replace the other. A read with
 settings compares both entry by entry. The file holds no pickles (Python's
 serialized objects), so reading a cache runs no code.
@@ -36,8 +68,8 @@ for example "final" (the settings of the published numbers) or
 tiers; here the label is only part of the cache name and, on a read, can be
 required to match.
 
-Every function takes the cache folder as its folder argument; a project
-wraps them with its own chains/ as the default."""
+Every cache function takes the cache folder as its folder argument; a
+project wraps them with its own chains/ as the default."""
 
 import datetime
 import errno
@@ -65,8 +97,10 @@ def checked_chains_path(
     Arguments:
       project = survey project root.
       output  = requested file or folder below chains/.
+
     Returns:
       Absolute Path after following links, including a link to scratch storage.
+
     Raises:
       ValueError for a missing name, a file in place of chains/ or an escape.
     """
@@ -108,7 +142,7 @@ CACHE_NAME_PATTERN = r"[a-z0-9_]+"
 
 
 def cache_name(
-    quantity,  # what the cache holds, e.g
+    quantity,  # what the cache holds, e.g. 'model_derivatives'
     layout=None,  # the project's tag of a tomographic-bin layout
     variant=None,  # a project tag of a variant of the layout
     tier="final",  # the accuracy tier of the result
@@ -323,16 +357,18 @@ def _file_differences(
     A record keys a checksum by the file name, or by its full settings path
     when two inputs share a name (cache_record). When one current input has
     a name, both records use the bare name and the two checksums are
-    compared directly. Cache files exist whose records keep one checksum
-    per bare name even where several inputs shared it; the current record
-    then holds that name under two or more full paths. The stored record
-    has only one checksum for all of them, so it cannot show what the
-    others were when the cache was written. This counts as a difference and
-    the cache must be recomputed, even if every current entry happens to
-    carry the stored checksum.
+    compared directly.
 
-    A stored key with no current entry, and a current key with no stored
-    entry, also count as differences.
+    Cache files exist whose records keep one checksum per bare name even
+    where several inputs shared it; the current record then holds that
+    name under two or more full paths. The stored record has only one
+    checksum for all of them, so it cannot show what the others were when
+    the cache was written.
+
+    This counts as a difference and the cache must be recomputed, even if
+    every current entry happens to carry the stored checksum. A stored key
+    with no current entry, and a current key with no stored entry, also
+    count as differences.
 
     Arguments:
       stored  = the "data_files" of the stored record.
@@ -450,9 +486,14 @@ def _differences(
 def _check_result_keys(result):
     """Check that joining nested result keys with '/' is reversible.
 
-    Arguments: result = nested dictionaries of arrays and JSON values.
-    Returns: None.
-    Raises: ValueError for ambiguous names or arrays that require pickle.
+    Arguments:
+      result = nested dictionaries of arrays and JSON values.
+
+    Returns:
+      None.
+
+    Raises:
+      ValueError for ambiguous names or arrays that require pickle.
     """
     if not isinstance(result, dict):
         raise ValueError("A cache result must be a dictionary of named entries.")
@@ -747,6 +788,7 @@ def read_or_build(
 
     This is the one call a notebook makes per cache, so that it runs on a
     fresh clone and reuses its caches afterwards.
+
       - An existing file is read with read_fisher_cache, which raises when its
         settings differ from settings: a cache is never recomputed or replaced
         behind the user's back.
@@ -800,22 +842,24 @@ def read_or_build(
 #     to ranks, the loop that runs a rank's jobs, and the peak memory report.
 #
 # Words used here:
-#   - MPI runs several copies of one Python program at once (mpirun -n 4
-#     python script.py). Each copy is a rank, numbered 0, 1, ..., N - 1; the
-#     communicator (mpi4py's MPI.COMM_WORLD) is the object that tells a copy
-#     its rank and the number N of ranks, and that moves data between them.
+#   - MPI (Message Passing Interface) runs several copies of one Python
+#     program at once (mpirun -n 4 python script.py). Each copy is a rank,
+#     numbered 0, 1, ..., N - 1; the communicator (mpi4py's MPI.COMM_WORLD)
+#     is the object that tells a copy its rank and the number N of ranks,
+#     and that moves data between them.
 #   - A job is one independent piece of work, e.g. one data-vector
 #     evaluation at one stencil point; its result does not depend on the
 #     other jobs, so the jobs can run on any rank in any order.
 #   - Why batches of bins. A derivative with respect to a per-bin parameter
 #     (the linear bias b_i of lens bin i, for example) steps that parameter
 #     and evaluates the data vector again. Stepping the parameters of several
-#     bins in one evaluation saves evaluations, but only if every spectrum
-#     depends on at most one stepped bin: then the change of each spectrum
-#     belongs to one bin alone. A cross spectrum of bins i and j depends on
-#     both, so i and j must go to different batches. Giving every bin a
-#     "color" such that the two bins of a pair differ is graph coloring; the
-#     bins of one color form one batch.
+#     bins in one evaluation saves evaluations.
+#   - The batch rule. Stepping several bins at once works only if every
+#     spectrum depends on at most one stepped bin: then the change of each
+#     spectrum belongs to one bin alone. A cross spectrum of bins i and j
+#     depends on both, so i and j must go to different batches.
+#   - Graph coloring. Giving every bin a "color" such that the two bins of
+#     a pair differ is graph coloring; the bins of one color form one batch.
 #
 # The communicator is passed in, so importing this module does not need mpi4py.
 
@@ -829,10 +873,11 @@ def pair_coloring(
     The partners of a bin are the bins it forms a cross pair with. The bins
     are colored in bin order (greedy coloring): bin i takes the smallest
     color (0, 1, 2, ...) that none of its already colored partners j < i
-    has. Two bins of one pair therefore never share a color. The order is
-    fixed, so the coloring is reproducible. A greedy coloring need not use
-    the fewest colors possible; it is used because each bin's color follows
-    from the rule above and can be checked by hand.
+    has. Two bins of one pair therefore never share a color.
+
+    The order is fixed, so the coloring is reproducible. A greedy coloring
+    need not use the fewest colors possible; it is used because each bin's
+    color follows from the rule above and can be checked by hand.
 
     Example: nbins = 4 and pairs = [(0, 1), (1, 2), (0, 2), (2, 3)].
       bin 0: no colored partner        -> color 0
@@ -930,10 +975,11 @@ def task_owners(
     Round robin (job k on rank k mod n_ranks) spreads the jobs evenly. The
     drivers put an evaluation at the fiducial point first and a second one
     last; comparing the two shows whether a parameter step left a changed
-    value behind in the process. The last job is therefore moved to the
-    last rank: with several ranks it then runs in another process than the
-    first fiducial evaluation (rank 0), after that process has applied its
-    own steps.
+    value behind in the process.
+
+    The last job is therefore moved to the last rank: with several ranks it
+    then runs in another process than the first fiducial evaluation (rank
+    0), after that process has applied its own steps.
 
     Example: n_tasks = 7, n_ranks = 3 gives [0, 1, 2, 0, 1, 2, 2]: job 6
     would be on rank 0 by round robin and goes to rank 2.
@@ -944,6 +990,7 @@ def task_owners(
 
     Returns:
       list of int: the rank of every job.
+
     Raises:
       ValueError for a nonpositive or noninteger job or rank count.
     """
@@ -990,11 +1037,13 @@ def run_owned_jobs(
     Job k runs on the rank task_owners gives it: k mod N (N = the number of
     ranks), the last job on the last rank. Every rank computes the same
     owner list from the same job list, so no message is needed to agree on
-    who runs what. Each rank evaluates its jobs in list order; only rank 0
-    prints the time of each of its own jobs (the progress lines), so the
-    output does not grow with the rank count. comm.gather then sends every
-    rank's {job: result} dict to rank 0, which merges them. With one rank
-    (plain python or mpirun -n 1) this is the serial run in list order.
+    who runs what.
+
+    Each rank evaluates its jobs in list order; only rank 0 prints the time
+    of each of its own jobs (the progress lines), so the output does not
+    grow with the rank count. comm.gather then sends every rank's
+    {job: result} dict to rank 0, which merges them. With one rank (plain
+    python or mpirun -n 1) this is the serial run in list order.
 
     Arguments:
       comm     = the MPI communicator (MPI.COMM_WORLD).
@@ -1008,7 +1057,8 @@ def run_owned_jobs(
       (None, None) on every other rank.
 
     Raises:
-      ValueError for repeated jobs, RuntimeError for missing results.
+      ValueError for repeated jobs; RuntimeError when an evaluation fails
+      on any rank or a result is missing.
     """
     rank = comm.Get_rank()
     owners = task_owners(n_tasks=len(jobs), n_ranks=comm.Get_size())

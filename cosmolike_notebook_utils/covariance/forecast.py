@@ -1,15 +1,44 @@
 """Notebook preparation for galaxy and shear covariance forecasts.
 
+How to read this module
+-----------------------
+
+The module installs a galaxy and shear forecast in a project interface
+and computes its covariance. Start at initialize_forecast, then read
+compute_forecast and save_forecast. The helpers after them resolve,
+check and install the choices of the Gaussian spectra.
+
+  initialize_forecast       check the inputs, build the CAMB tables and
+                            install cosmology, n(z) and nuisance state
+  compute_forecast          check the rows and geometry, then compute G,
+                            SSC and cNG with survey.py in real or Fourier
+                            space
+  save_forecast             write the components and resolved settings
+                            to a NumPy archive
+  gaussian_model            resolve the Gaussian-only choices: non-Limber,
+                            lens RSD, IA model and amplitudes
+  set_gaussian_model        install the resolved IA model
+  _check_forecast_gaussian  check a complete Gaussian model before the
+                            native state changes
+  _ia_arrays                IA amplitudes as contiguous float arrays
+  _theta_edges              check the angular bin edges
+  _band_centers             geometric centers of the Fourier bands
+  _json_array               JSON encoder for numpy settings
+
 A project supplies its redshift files, cosmology, catalog densities and
 measurement bins. This module installs that forecast through the ordinary
 project setters and binds those inputs to the shared Gaussian (G),
-super-sample (SSC) and connected non-Gaussian (cNG) calculation.
-It imports no project interface and reads no supplied likelihood covariance.
-The forecast uses massless neutrinos and linear bias b1, with zero
-magnification, photo-z shifts and shear calibration. Optional per-bin
-quadratic and tidal biases (bias2, bias_s2) add the one-loop galaxy-bias
-terms to the Gaussian spectra. Gaussian IA and non-Limber choices are
-explicit; SSC/cNG always use the linear-bias, zero-IA Limber model.
+super-sample (SSC) and connected non-Gaussian (cNG) calculation. It
+imports no project interface and reads no supplied likelihood covariance.
+
+The forecast model:
+  - massless neutrinos and linear bias b1, with zero magnification,
+    photo-z shifts and shear calibration;
+  - optional per-bin quadratic and tidal biases (bias2, bias_s2) add the
+    one-loop galaxy-bias terms to the Gaussian spectra;
+  - Gaussian IA and non-Limber choices are explicit; SSC and cNG always
+    use the linear-bias, zero-IA Limber model.
+
 CMB and cluster fields need separate models; increasing the galaxy-bin
 count is insufficient.
 """
@@ -28,7 +57,7 @@ from .survey import (
 
 
 def gaussian_model(
-    gaussian,  # optional mapping with nonlimber
+    gaussian,  # optional mapping of the Gaussian-spectra choices
     nsource,  # number of source bins
 ):
     """Resolve Gaussian-only spectra choices before changing core state.
@@ -54,27 +83,32 @@ def gaussian_model(
                    rsd=false, zero one-loop bias and zero magnification.
                    SSC/cNG retain zero IA and Limber.
         nsource  = number of source bins.
+
     Returns:
         A new mapping with nonlimber, rsd, ia and explicit per-bin
         amplitude lists A1, A2 and B_TA. It includes
         nonlimber_lowrank_rank only when supplied. The supplied mapping
         is not modified.
+
     Raises:
         ValueError for an unknown key, a non-boolean nonlimber or rsd,
         another IA model, nonfinite amplitudes or a wrong amplitude
-        count, nonzero amplitudes with ia=none, or nonzero A2/B_TA with
-        NLA.
+        count, nonzero amplitudes with ia=none, nonzero A2/B_TA with
+        NLA, or a nonlimber_lowrank_rank outside 0..16 or combined with
+        nonlimber=false or rsd=true.
 
     The defaults above describe this resolver only: gaussian=None, or a
-    key absent from a supplied mapping, selects the default shown. An
-    absent gaussian entry in the forecast settings means something else:
-    set_gaussian_model and the survey assembly then use Limber, zero-IA
-    spectra without redshift-space distortions. The survey assembly reads
-    the settings' gaussian entry directly, without this resolver, and a
-    supplied entry must state nonlimber, rsd and ia explicitly. In a
-    forecast, supply a complete gaussian mapping or omit the entry.
-    At assembly, a supplied mapping missing any of rsd, nonlimber or ia
-    raises a ValueError naming the missing entries.
+    key absent from a supplied mapping, selects the default shown.
+
+    An absent gaussian entry in the forecast settings means something
+    else: set_gaussian_model and the survey assembly then use Limber,
+    zero-IA spectra without redshift-space distortions.
+
+    The survey assembly reads the settings' gaussian entry directly,
+    without this resolver, and a supplied entry must state nonlimber, rsd
+    and ia explicitly. In a forecast, supply a complete gaussian mapping
+    or omit the entry. At assembly, a supplied mapping missing any of rsd,
+    nonlimber or ia raises a ValueError naming the missing entries.
     """
     # --- 1. THE SUPPLIED MAPPING: ONLY THE KNOWN KEYS ---
 
@@ -172,6 +206,7 @@ def set_gaussian_model(
         interface = compiled project interface.
         settings  = mapping with source_density_arcmin2 (one entry per source
                     bin) and an optional gaussian mapping (see gaussian_model).
+
     Side effects:
         Replaces the interface's IA model and amplitudes: TATT when
         requested, otherwise NLA, with constant per-bin amplitudes
@@ -208,7 +243,9 @@ def _check_forecast_gaussian(
     """Check a complete Gaussian model before setting native state.
 
     Arguments: settings = survey dictionary, nsource = number of source bins.
+
     Returns: None for a consistent model.
+
     Raises: ValueError for a partial model or unresolved integration rule.
     """
     gaussian_model(gaussian=_survey_gaussian(settings), nsource=nsource)
@@ -241,22 +278,27 @@ def initialize_forecast(
                     present, supplies the per-bin width factors required by the
                     DESxPlanck and DES cluster setters.
         project   = project directory, a Path or string.
+
     Returns:
         Installed power and background arrays in the set_cosmology format.
         Power tables include the resolved power_refinement. Reinitialize
         after changing that refinement, including a global accuracy boost.
+
     Side effects:
         Replaces the interface's cosmology and galaxy/source nuisance state.
         No likelihood data, mask or covariance is read or overwritten.
+
     Raises:
-        RuntimeError when the build lacks covariance support;
-        FileNotFoundError for a missing redshift file; ValueError for
-        missing bins, a bias count that differs from the lens count,
-        nonfinite bias2/bias_s2 entries, a nonzero bias_s2 with bias2 zero
-        in every bin, nonzero mnu, or invalid densities or dispersions;
-        RuntimeError when one-loop bias is requested from an interface
-        without set_nuisance_bias_tidal. These checks run before the
-        interface state changes.
+        These checks all run before the interface state changes:
+          - RuntimeError when the build lacks covariance support, or when
+            one-loop bias is requested from an interface without
+            set_nuisance_bias_tidal;
+          - FileNotFoundError for a missing redshift file;
+          - ValueError for missing bins, a bias count that differs from
+            the lens count, nonfinite bias2/bias_s2 entries, a nonzero
+            bias_s2 with bias2 zero in every bin, nonzero mnu, invalid
+            densities or dispersions, an invalid lens_photoz_stretch or an
+            invalid Gaussian model.
     """
     # --- 1. PREFLIGHT CHECKS: THE INTERFACE IS NOT TOUCHED UNTIL THESE PASS ---
 
@@ -418,11 +460,11 @@ def initialize_forecast(
 
     # Nuisance state of the forecast: linear bias B1 per lens bin, and zero
     # for every other bias term, photo-z shift and shear calibration.
+    #
     # Every per-bin vector crosses the pybind/carma boundary as a numpy
     # array, never a Python list: a list longer than about 16 entries
-    # arrives zero-filled on the C++ side, which silently erased the 76
-    # thin-bin biases of a spectroscopic survey (a 5-bin list slips
-    # through, so wide-bin projects never saw it).
+    # arrives zero-filled on the C++ side. A 5-bin list passes intact, so
+    # only thin-bin surveys (76 spectroscopic bins, for example) expose it.
     lens_zero = np.zeros(nlens)
     source_zero = np.zeros(nsource)
     if oneloop:
@@ -502,12 +544,12 @@ def compute_forecast(
                     nonlimber, rsd and ia (see gaussian_model); an absent entry
                     selects Limber, zero-IA spectra without redshift-space
                     distortions. Optional mask_cl is the raw binary-mask power
-                    spectrum from geometry.load_mask_cl. It supplies SSC and the
+                    spectrum from kernels.load_mask_cl. It supplies SSC and the
                     noise pair areas; its area sqrt(4*pi*C_0) must agree with
                     area_deg2 to 0.1% and becomes the common area. Optional
                     mask_pair_correlation supplies one measured w_W per angular
                     bin (the fraction of galaxy pairs at that separation that the
-                    footprint keeps, geometry.correlation_pair_area) and replaces
+                    footprint keeps, kernels.correlation_pair_area) and replaces
                     only the real-space noise pair areas. SSC still uses mask_cl,
                     or a cap when no mask spectrum is supplied. These inputs do
                     not add the coupling of signal multipoles by the mask (the
@@ -521,12 +563,14 @@ def compute_forecast(
                     only reduces measured rows; all internal crossed spectra
                     remain.
         progress  = optional callable taking (stage, elapsed_seconds).
+
     Returns:
         Dict with G/SSC/cNG/total, mean signals and diagnostic arrays from
         the survey assembler, plus coordinate (geometric bin or band
         centers, in arcminutes or multipoles), coordinate_label and the
         fully resolved integration settings. No files are written and no
         eigenvalues are repaired.
+
     Side effects:
         Reapplies the core accuracy boost and the Gaussian IA model to
         interface before the calculation.
@@ -611,7 +655,7 @@ def compute_forecast(
     resolved["area_sr"] = area_sr
     resolved["edges_rad"] = edges*np.pi/(180.0*60.0)
 
-    # --- 4. G, SSC AND cNG IN THE REQUESTED SPACE ---
+    # --- 3. G, SSC AND cNG IN THE REQUESTED SPACE ---
 
     if "real" == space:
         result = realspace_covariance(
@@ -647,8 +691,10 @@ def _json_array(value):
 
     Arguments:
         value = the value json.dumps could not encode.
+
     Returns:
         A list for a numpy array, or the Python scalar of a numpy scalar.
+
     Raises:
         TypeError for any other type, so no setting is written in a
         silently changed form.
@@ -670,19 +716,26 @@ def save_forecast(
         result   = dict returned by compute_forecast.
         filename = output .npz path, outside the likelihood's data directory;
                    numpy.savez appends .npz when the name lacks it.
+
     Returns:
         Nothing. Replaces the named output if it already exists.
         Arrays load with numpy.load(..., allow_pickle=False). settings_json
         and stages_json are text scalars read with json.loads(str(...)).
         Archive CAMB input tables separately when exact input reuse is needed.
+
+    Raises:
+        ValueError when the result lacks ssc_normalization_signal and its
+        Gaussian model differs from the zero-IA Limber SSC mean.
     """
     settings = json.dumps(
         result["settings"],
         default=_json_array,
         allow_nan=False,
     )
-    # Older zero-IA Limber results used the Gaussian signal for the SSC
-    # mean. That equality fails once either model or radial rule differs.
+    # A result without ssc_normalization_signal falls back to its Gaussian
+    # signal for the SSC mean. The two are equal only for zero-IA,
+    # linear-bias Limber spectra without RSD on one radial rule; any other
+    # model raises instead.
     if "ssc_normalization_signal" in result:
         ssc_signal = result["ssc_normalization_signal"]
     else:

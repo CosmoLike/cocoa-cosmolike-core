@@ -5,12 +5,12 @@ What is being checked. FFTLog and FAST-PT hand their transform lengths to
 next_fft_size (cosmolike/basics.c), which returns the smallest length at or
 above the request whose prime factors are all in {2, 3, 5, 7} - the radices
 FFTW transforms fastest. Such a length is called admissible below. Several
-callers additionally need an EVEN length, because they split the transform
+callers additionally need an even length, because they split the transform
 at N/2 (the Nyquist index, the highest frequency a length-N grid resolves):
 J_abl in cfastpt/cfastpt.c and the FFTLog spectra of cosmolike/cosmo2D.c and
-cosmolike/cosmo2D_cluster.c. Those callers take their lengths from
-next_even_fft_size_radix7 (cosmolike/basics.c), which scans even candidates
-only.
+cosmolike/cluster_data_vector/cosmo2D_cluster.c. Those callers take their
+lengths from next_even_fft_size_radix7 (cosmolike/basics.c), which scans
+even candidates only.
 
 The failure mode this guards. Consecutive admissible lengths can share
 parity: the even request 242 meets 243 = 3^5 and then 245 = 5 * 7^2, both

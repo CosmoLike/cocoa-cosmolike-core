@@ -1,23 +1,47 @@
 """Real-space and Fourier 3x2pt covariances under an explicit Limber halo model.
 
+How to read this module
+-----------------------
+
+The module assembles the G, SSC and cNG matrices of one galaxy and shear
+survey. Start at realspace_covariance and fourier_covariance, the two
+entry points. Both call _survey_covariance, which works in five numbered
+steps; read each helper when that function reaches it.
+
+  observable_rows            the (probe,A,B) rows of the 3x2pt vector
+  realspace_covariance       covariance of angular bins
+  fourier_covariance         covariance of E-mode bandpowers
+  _survey_covariance         the assembly: spectra, operators, G and mean
+                             signals, shared matter tables, SSC and cNG
+  compress_operators         angular operators on the coarse ell grid
+  _matter_covariance_tables  trispectrum and response at each radial shell
+  project_connected          radial cNG sum over every pair of rows
+  has_oneloop_bias           whether bias2 or bias_s2 is nonzero
+  _survey_gaussian           check the Gaussian model and quadrature keys
+  _fourier_bands             check the integer band edges
+
 The Gaussian (G), super-sample (SSC) and connected non-Gaussian (cNG)
 terms follow the decomposition in Krause & Eifler (2017), Appendix A,
 arXiv:1601.05779. SSC uses the isotropic halo response of Takada & Hu
 (2013), corrected Eq. 44 and Appendix A, arXiv:1302.6994; it is not a
-calibrated nonlinear tidal response. The mask (the map that is 1 inside
-the survey footprint and 0 outside) enters through its angular power
-spectrum: a spherical cap of the survey area, or the survey's own mask
-spectrum (settings mask_cl, read by geometry.load_mask_cl). Long and short
-modes in SSC/cNG use Limber. The Gaussian galaxy-galaxy and galaxy-shear
-spectra can include non-Limber radial mode coupling.
+calibrated nonlinear tidal response.
+
+The mask (the map that is 1 inside the survey footprint and 0 outside)
+enters through its angular power spectrum: a spherical cap of the survey
+area, or the survey's own mask spectrum (settings mask_cl, read by
+kernels.load_mask_cl). Long and short modes in SSC/cNG use Limber. The
+Gaussian galaxy-galaxy and galaxy-shear spectra can include non-Limber
+radial mode coupling.
 
 All cross-bin blocks are retained. The survey assembly requires massless
 neutrinos and zero magnification. Gaussian IA, lens RSD and the one-loop
-galaxy bias (settings bias2 and bias_s2) are selectable; SSC/cNG always
+galaxy bias (settings bias2 and bias_s2) are selectable. SSC/cNG always
 use linear bias, zero IA and Limber spectra, including the mean signal of
 the SSC survey-mean subtraction.
-It returns a forecast, not a replacement for a project's supplied matrix.
-Numerical refinement and Fisher convergence remain separate checks.
+
+The result is a forecast, not a replacement for a project's supplied
+matrix. Numerical refinement and Fisher convergence remain separate
+checks.
 """
 
 import time
@@ -98,9 +122,10 @@ def has_oneloop_bias(settings):
     Arguments:
         settings = resolved mapping; its optional bias2 and bias_s2 hold one
                    quadratic and one tidal bias per lens bin.
+
     Returns:
         True when any entry of bias2 or bias_s2 is nonzero. Absent keys
-        mean zero, the linear-bias model of earlier settings.
+        mean zero: the linear-bias model.
     """
     for name in ("bias2", "bias_s2"):
         values = np.asarray(settings.get(name, 0.0), dtype=float)
@@ -125,6 +150,7 @@ def observable_rows(
         excluded_gammat = zero-based (lens,source) pairs absent from the
                           measured vector. These do not exclude internal field
                           spectra.
+
     Returns:
         int32 [nobservable,3] array, columns (probe,A,B). Probe IDs are
         0 xi+, 1 xi-, 2 gamma_t and 3 w(theta).
@@ -183,10 +209,11 @@ def compress_operators(
     If T(l,l') is interpolated linearly in x=ln(l+1/2) from its samples
     T_ij on coarse_ell, T(l,l') = sum_ij h_i(x) T_ij h_j(x'). Then
     K T K^T equals B T B^T, where B_i=sum_l K_l h_i(x_l). The two nonzero
-    h values are the ordinary lower/upper linear weights. This works
-    because interpolation and projection are both linear sums: their order
-    can be exchanged. No oscillatory theta kernel is sampled sparsely:
-    every integer multipole contributes to B.
+    h values are the ordinary lower/upper linear weights.
+
+    This works because interpolation and projection are both linear sums:
+    their order can be exchanged. No oscillatory theta kernel is sampled
+    sparsely: every integer multipole contributes to B.
 
     operators is [4,ntheta,nell] and contains the observed spin kernels.
     By default each source leg receives (l-1)(l+2)/(l+1/2)^2: the core
@@ -204,6 +231,7 @@ def compress_operators(
                         callers supply
                         sqrt[(ell-1)ell(ell+1)(ell+2)]/(ell+1/2)^2, matching the
                         C spectra directly without an angular-kernel conversion.
+
     Returns:
         float [4,ntheta,ncoarse] compressed operators. Multipoles, kernels
         and these operators are dimensionless.
@@ -272,11 +300,13 @@ def project_connected(
 
     projected is [4*ntheta,4*ntheta,nradial], the angularly transformed
     matter trispectrum. Each covariance block weights it by W_A W_B W_C
-    W_D dchi/(area*f_K^6). The C contraction integrates all bin-pair
-    combinations for one pair of angular bins together, including crossed
-    lens families. The wrapper distributes complete angular blocks over
-    one thread team, retaining each radial sum's order. Symmetric entries
-    are copied from one computation.
+    W_D dchi/(area*f_K^6).
+
+    The C contraction integrates all bin-pair combinations for one pair of
+    angular bins together, including crossed lens families. The wrapper
+    distributes complete angular blocks over one thread team, retaining
+    each radial sum's order. Symmetric entries are copied from one
+    computation.
 
     Arguments:
         interface   = compiled project exposing covariance_project_connected.
@@ -285,6 +315,7 @@ def project_connected(
                       this already includes the linear lens biases.
         projected   = float [4*ntheta,4*ntheta,nradial], in (c/H0)^9.
         measure     = float [nradial], dchi/(area*f_K^6), in (c/H0)^-5.
+
     Returns:
         Dimensionless symmetric [nobservable*ntheta,nobservable*ntheta]
         cNG covariance, retaining the supplied signed contributions.
@@ -317,7 +348,7 @@ def project_connected(
 
 def _matter_covariance_tables(
     interface,  # initialized project exposing covariance halo components
-    settings,  # resolved halo_mass_nquad
+    settings,  # resolved halo integration controls and mnu
     geometry,  # float [4,nstate], rows a, chi, f_K, dchi; lengths in c/H0
     coarse_ell,  # positive float [nk] samples of the angular modes
     transform,  # float [ntransform,nk] compressed measurement operators
@@ -343,6 +374,7 @@ def _matter_covariance_tables(
                      including the intended source-leg transfer factors.
         mask_nell  = number of integer mask multipoles, starting at zero.
         progress   = optional callable receiving completed and total shells.
+
     Returns:
         Dict with projected [ntransform,ntransform,nstate] trispectra in
         (c/H0)^9; response [ntransform,nstate] in (c/H0)^3; and
@@ -391,9 +423,11 @@ def _matter_covariance_tables(
     # shared table plus the per-shell scalar -log10(f_K). Taking the
     # logarithms once here lets the shell loop call the shifted-log
     # reader, which skips one log10 per (pair, angle) sample - the head
-    # of each sample's table lookup. The sum log10(magnitude)-log10(f_K)
-    # differs from log10(magnitude/f_K) in the last bits; the reader's
-    # documentation (spectra_cov.h) records this rounding change.
+    # of each sample's table lookup.
+    #
+    # The sum log10(magnitude)-log10(f_K) differs from log10(magnitude/f_K)
+    # in the last bits; the reader's documentation (spectra_cov.h) records
+    # this rounding difference.
     log_magnitude = np.log10(magnitude)
     # covariance_project(left, right, weight) returns left*diag(weight)*right^T;
     # unit weights reduce it to the plain contraction left*right^T.
@@ -523,6 +557,7 @@ def _matter_covariance_tables(
             # The halo model predicts the fractional response to background
             # density. Transfer that fraction to the chosen nonlinear power;
             # this defines the stated SSC approximation, not a tidal response.
+            #
             # Input rows: P_lin, P_target, I11, I02(k,k) and I12(k,k) (moment
             # roles 0 and 1 on the K=Q diagonal), then the slope of the
             # two-halo power P_2h=I11^2 P_lin. Takada & Hu corrected Eq. 44
@@ -587,6 +622,7 @@ def realspace_covariance(
         rows      = int32 [nobservable,3], (probe,A,B) from observable_rows.
         noise     = float64 [nfield], independent observed white-noise powers.
         progress  = optional callable taking (stage, elapsed_seconds).
+
     Returns:
         Owned component/total matrices with angular bins inside each row,
         mean signals, geometry and stage times; see _survey_covariance.
@@ -631,6 +667,7 @@ def fourier_covariance(
                     E-mode spectrum supplies both real-space shear correlations.
         noise     = float64 [nfield], independent observed white-noise powers.
         progress  = optional callable taking (stage, elapsed_seconds).
+
     Returns:
         The same dict as realspace_covariance, with bands innermost.
         pair_area_sr2 is an empty array because it has no Fourier role.
@@ -691,16 +728,19 @@ def _survey_covariance(
         space     = "real" for spin angular bins, "fourier" for integer bands.
 
     Returns:
-        dict with gaussian, ssc, cng and total [ndata,ndata] dimensionless
-        matrices; signal [nobservable,nbin]; rows; coarse_ell; radial
-        geometry [4,nradial] (a,chi,f_K,dchi); pair_area_sr2 [nbin]; and
-        stages_s elapsed times. Here ndata=nobservable*nbin; distances
-        have units c/H0. The function writes no files and repairs no modes.
-        signal is the measured mean from the Gaussian spectra, including
-        IA, one-loop bias, non-Limber and (real space) TATT B-mode terms
-        when selected.
-        ssc_normalization_signal [nobservable,nbin] is the zero-IA Limber
-        mean that the SSC survey-mean subtraction uses.
+        dict with these entries, where ndata=nobservable*nbin and
+        distances have units c/H0:
+          - gaussian, ssc, cng and total: [ndata,ndata] dimensionless
+            matrices;
+          - signal [nobservable,nbin]: the measured mean from the Gaussian
+            spectra, including IA, one-loop bias, non-Limber and (real
+            space) TATT B-mode terms when selected;
+          - ssc_normalization_signal [nobservable,nbin]: the zero-IA
+            Limber mean that the SSC survey-mean subtraction uses;
+          - rows; coarse_ell; the radial geometry [4,nradial]
+            (a,chi,f_K,dchi); pair_area_sr2 [nbin]; and stages_s, the
+            elapsed times.
+        The function writes no files and repairs no modes.
 
     Returned arrays order observables first, then angular bins or bands.
     Times include Python preparation, core workspaces and cold table builds;
@@ -708,12 +748,14 @@ def _survey_covariance(
     this function. No shared table is recomputed inside a tomographic block.
 
     Raises:
-        ValueError for nonzero mnu, a response_step that is not finite and
-        positive, malformed rows or bands, xi- rows in Fourier space,
-        nonzero lens magnification, or noise or field IDs that do not
-        match the initialized fields.
-        ValueError when a supplied settings['gaussian'] mapping omits its
-        rsd, nonlimber or ia entry; the message lists the missing keys.
+        ValueError for any of these inputs:
+          - nonzero mnu, or a response_step that is not finite and
+            positive;
+          - malformed rows or bands, or xi- rows in Fourier space;
+          - nonzero lens magnification, or noise or field IDs that do not
+            match the initialized fields;
+          - a supplied settings['gaussian'] mapping that omits its rsd,
+            nonlimber or ia entry; the message lists the missing keys.
     """
     # The halo matter model is defined only for mnu=0, and the centered
     # response derivative needs a positive step.
@@ -1133,8 +1175,9 @@ def _survey_covariance(
     shell -= pair_mean[:, None, :]*observable_signal[:, :, None]
     shell = shell.reshape(ndata, nnode)
 
-    # sigma_b^2 at each node: the cap's long-mode background variance from
-    # linear power. Its unit is length, because it multiplies a radial delta.
+    # sigma_b^2 at each node: the footprint's long-mode background variance
+    # from linear power. Its unit is length, because it multiplies a radial
+    # delta.
     variance = interface.covariance_ssc_mask_variance(
         mask_cl=mask,
         area_sr=settings["area_sr"],

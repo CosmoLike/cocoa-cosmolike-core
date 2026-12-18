@@ -215,11 +215,12 @@ def plot_nz_four_reconstructions(
         # The right panel uses every source/lens distribution, not just the
         # close-up's selected one. Each saved score is
         # 100 * (1/2) * sum(abs(q/sum(q) - p)): p is normalized input cell mass
-        # and q is integrated reader area in that same cell. The 100 converts a
-        # mass fraction to percent; the 1/2 counts each moved mass once, not
-        # once as a loss and again as a gain. Dividing by sum(q) isolates
-        # redistribution between cells; total-area loss is a separate
-        # measurement in the README.
+        # and q is integrated reader area in that same cell.
+        #
+        # The 100 converts a mass fraction to percent; the 1/2 counts each
+        # moved mass once, not once as a loss and again as a gain. Dividing
+        # by sum(q) isolates redistribution between cells; total-area loss
+        # is a separate measurement in the README.
         bin_labels = []
         values_by_arm = {}
         for arm in arms:
@@ -303,7 +304,9 @@ def default_redraw_output(directory):
     """Choose a PNG path without overwriting published project figures.
 
     Arguments: directory = folder of probability.json and probability.npz.
+
     Returns: resolved Path below chains/ or beside standalone records.
+
     Raises: ValueError if a link redirects the output outside its folder.
     """
     source = Path(directory).absolute()
@@ -328,7 +331,9 @@ def _redraw_path(
     """Validate the destination before creating a folder or reading the arrays.
 
     Arguments: directory = input folder, output = requested file or None.
+
     Returns: absolute Path for the PNG.
+
     Raises: ValueError for a missing parent, project escape or wrong suffix.
     """
     if output is None:

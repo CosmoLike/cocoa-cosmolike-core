@@ -1,16 +1,25 @@
 """Render each plotting family from declared arrays without running C physics.
 
-Public simulated Y3 inputs, saved original fastnc kernels, and an analytic
-Gaussian shear reference answer different questions. The manifest identifies
-each source; none of these figures claims a new survey likelihood result.
+Three declared sources answer different questions: the public simulated
+DES Y3 (Dark Energy Survey year 3) inputs, saved kernels of the original
+fastnc code and an analytic Gaussian shear reference. None of these
+figures claims a new survey likelihood result.
 
-Run main with --project-dir pointing to projects/des_3pcf and optionally
---output-dir. It checks public input bytes with checked_file, passes the
-three declared sources to the shared plotters, and saves PNGs through save.
-The manifest records each image digest and the plotting module digest.
+Run main with --project-dir pointing to projects/des_3pcf. The 30 PNG
+figures and a manifest.json go by default to
+projects/des_3pcf/chains/3pcf_plot_examples/; --output-dir selects another
+folder. Cosmolike Core keeps no committed example plots: the figures stay
+in the project's chains folder.
+
+checked_file compares each public input with its pinned Git blob SHA-1
+digest before use. The nested save function writes one PNG and records
+its title, source and SHA-256 digest. manifest.json lists those records
+and the digest of plots.py.
 """
 
 import os
+# One thread for BLAS, OpenMP and numexpr. These keys must be set before
+# numpy and matplotlib load: the libraries read them once, at start-up.
 for name in (
     "OPENBLAS_NUM_THREADS",
     "MKL_NUM_THREADS",
@@ -33,6 +42,7 @@ from pathlib import Path
 import sys
 
 import matplotlib
+# Agg renders off screen; no display is needed.
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
@@ -73,10 +83,15 @@ def checked_file(
 def main():
     """Write visual checks and provenance to the selected folder.
 
+    The default folder is chains/3pcf_plot_examples/ of the project given by
+    --project-dir. Nothing is written into Cosmolike Core.
+
     Arguments:
       None; command-line arguments select a project and optional output folder.
+
     Returns:
       Nothing after saving each PNG and a JSON manifest.
+
     Raises:
       ValueError for public input identity or layout mismatches.
     """
@@ -94,6 +109,8 @@ def main():
     arguments = parser.parse_args()
     project = arguments.project_dir.resolve()
     output = arguments.output_dir
+    # checked_chains_path refuses a default path that leaves the project's
+    # chains folder, which may be a link to scratch storage.
     if output is None:
         output = checked_chains_path(
             project=project,
@@ -101,6 +118,8 @@ def main():
         )
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    # House style of the example figures. savefig.format applies only to a
+    # file name without an extension; save() always writes .png files.
     plt.rcParams.update(
         {
             "mathtext.fontset": "stix",
@@ -127,6 +146,7 @@ def main():
             "savefig.dpi": 180,
         },
     )
+    # One manifest entry per saved figure.
     records = []
 
     def save(
@@ -142,16 +162,21 @@ def main():
           result = figure and axes returned by the plotter.
           title  = short description kept in the manifest.
           source = numerical source and its scientific limits.
+
         Returns:
           Nothing after saving and closing the PNG.
+
         Raises:
           ValueError if the plotter refused its input.
         """
+        # A plotter returns 0 after printing a Bad Input message.
         if not isinstance(result, tuple):
             raise ValueError(f"Plot failed before saving {name}")
         figure, _ = result
-        # The manifest carries provenance; extra titles would crowd the
-        # panel grid without adding a plotted quantity or unit.
+        # The manifest carries provenance, so no figure title is added: it
+        # would crowd the panel grid without adding a plotted quantity or
+        # unit. The covariance-diagonal figures label the four supplied
+        # aperture radii exactly, as the Map3 figures do.
         if name.startswith("covariance_diagonal"):
             for axis in figure.axes:
                 axis.xaxis.set_major_locator(FixedLocator(radius))
@@ -169,6 +194,8 @@ def main():
             "source": source,
         })
 
+    # Text larger than the plotter defaults, for figures viewed at reduced
+    # size. bintextpos=None puts each bin label above its panel.
     style = {
         "xaxislabelsize": 21,
         "yaxislabelsize": 21,
@@ -187,6 +214,10 @@ def main():
     with fits.open(moment_path) as table:
         rows = table["map3"].data.copy()
         covariance = table["COVMAT"].data.copy()
+    # The public Map3 rows must be panel-major: all radii of the first
+    # source triplet, then all radii of the next one. Every radius.size-th
+    # row starts a triplet; subtracting 1 gives zero-based bin labels. The
+    # checks below refuse any other order before the reshape.
     radius = np.unique(rows["THETA1"])
     bin_columns = np.column_stack((
         rows["BIN1"],
@@ -208,6 +239,8 @@ def main():
     ):
         if not np.array_equal(rows[column], np.tile(radius, len(triples))):
             raise ValueError("Public Map3 filters are not equal-radius panel grids")
+    # moment and errors are [ntriplet, nradius]; errors are the diagonal
+    # errors sqrt(C_ii) of the supplied covariance.
     moment = rows["VALUE"].reshape(len(triples), radius.size)
     errors = np.sqrt(np.diag(covariance)).reshape(moment.shape)
     public_source = "Pinned public simulated Y3 Map3 input; no C prediction."
@@ -260,6 +293,10 @@ def main():
     record = json.loads(reference_path.read_text())
     if "7b2336ce37a909bed51f07f32a2a4f096e71b6ce" != record["source_commit"]:
         raise ValueError("Saved IA reference has an unexpected source commit")
+    # alignment["0"] (linear power) and ["1"] (nonlinear power) are
+    # [6 triangles, n_terms]. Transposing and keeping the first six rows
+    # gives the field placements named below: [6 terms, 6 triangles]. In a
+    # name, d is the density field and E the intrinsic E-mode shape field.
     linear = np.asarray(record["alignment"]["0"]).T[:6]
     nonlinear = np.asarray(record["alignment"]["1"]).T[:6]
     samples = np.arange(1, linear.shape[1] + 1)
@@ -348,6 +385,8 @@ def main():
         ia_source,
     )
 
+    # The analytic Gaussian reference lives in the project's transform
+    # tests; it is loaded from that file, not imported as a package.
     analytic_path = project / "tests/data_vector/test_transform.py"
     specification = importlib.util.spec_from_file_location(
         "threepcf_plot_analytic_reference",
@@ -375,6 +414,9 @@ def main():
         phi=angle,
         scale=0.7,
     )
+    # The analytic components are [4, ntheta, ntheta, nphi]. The maps take
+    # the single angle phi = 60 degrees, and [None] adds the triplet axis:
+    # [1, 4, ntheta1, ntheta2], as plot_Gamma expects.
     map_first = (
         theta,
         theta,
@@ -477,6 +519,8 @@ def main():
         phi=phi,
         scale=0.7,
     )
+    # Fix theta1 = 1 and theta2 = 1.7 arcmin: a slice is [4, nphi], one row
+    # per natural component.
     first_slice = first[:, 0, 1].copy()
     second_slice = second[:, 0, 1].copy()
     # Imaginary Gamma0 vanishes for this analytic field. Floating roundoff
@@ -491,8 +535,9 @@ def main():
         np.abs(np.vstack((first_slice.real, first_slice.imag))),
         axis=1,
     )
-    # The exactly zero imaginary component is measured against the largest
-    # nonzero signal scale, not its own zero baseline.
+    # slice_scale has 8 entries, real rows 0..3 then imaginary rows 0..3.
+    # The exactly zero imaginary component (entry 4, Im Gamma_0) is measured
+    # against the largest nonzero signal scale, not its own zero baseline.
     slice_scale[4] = np.max(slice_scale)
     slice_options = {
         "coordinate_label": r"$\phi$ [rad]",
@@ -557,6 +602,7 @@ def main():
             400,
         ]:
             raise ValueError("Public joint covariance ordering changed")
+    # The joint covariance rows are 200 xi_+, then 200 xi_-, then 80 Map3.
     block_options = {
         "block_sizes": [
             200,
@@ -594,6 +640,9 @@ def main():
         "Matrix-triangle comparison: identity check",
         cov_source,
     )
+    # Split the matrix into its estimator blocks: C22 (xi with xi), C33
+    # (Map3 with Map3) and the cross blocks C23. The three add up to the
+    # total matrix.
     c22 = np.zeros_like(joint)
     c22[:400, :400] = joint[:400, :400]
     c33 = np.zeros_like(joint)
@@ -617,6 +666,7 @@ def main():
             "Estimator blocks of the supplied matrix; not a physical-term split",
             cov_source,
         )
+    # The first 12 Map3 rows: the first three triplets at the four radii.
     selected_covariance = covariance[:12, :12]
     for baseline in (None, selected_covariance):
         suffix = "absolute" if baseline is None else "identity"
@@ -664,6 +714,8 @@ def main():
             "Plot convention only: illustrative errors, not a forecast",
             "Explicit illustrative dimensionless errors [0.5,0.8,1.2].",
         )
+    # manifest.json stays beside the figures in the output folder. The
+    # digest of plots.py tells which version of the plotters drew them.
     manifest = {
         "figures": records,
         "plot_module_sha256": hashlib.sha256(

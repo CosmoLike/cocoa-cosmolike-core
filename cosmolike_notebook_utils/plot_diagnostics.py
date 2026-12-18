@@ -1,4 +1,36 @@
-"""Diagnostic plots for scale cuts, physical responses and OpenMP timings."""
+"""Diagnostic plots for scale cuts, physical responses and OpenMP timings.
+
+How to read this module
+-----------------------
+The three public functions are independent; each one follows the comment
+block that defines its quantities. Start with plot_scale_cuts, then read
+plot_response_function, then plot_thread_scaling with _timing_arrays,
+which checks the records first. Skip the legend-placement helpers
+(_line_points, _legend_clear, _grown_limits) and the line-width helpers
+(_luminance, _style_factor) on a first reading.
+
+Three terms recur. A scale cut removes the small scales of a data vector
+that the model cannot be trusted to predict. A response tells how much
+the matter power at each wavenumber k contributes to one data-vector
+entry. A speedup is the one-thread time divided by the time at n threads.
+
+The figures:
+
+- plot_scale_cuts: a per-bin scale cut (l_max of the Fourier band
+  powers, theta_min in real space) against k_max at z = 0, one curve
+  per bin, from the cuts the compiled interface computed;
+- plot_response_function: a data vector's response to the matter power
+  spectrum against k, local or cumulative, from arrays the notebook
+  computed;
+- plot_thread_scaling: elapsed times and speedups from supplied OpenMP
+  timing records.
+
+Nothing here takes a derivative, an integral or a timing, and nothing
+touches CAMB or a compiled interface, so every project shares the module
+unchanged. No function changes rcParams: fonts and styles belong to the
+caller. The package imports plot_scale_cuts and plot_response_function
+(cnu.plot_scale_cuts); import plot_thread_scaling from this module.
+"""
 
 import itertools
 from numbers import Integral, Real
@@ -12,16 +44,19 @@ import matplotlib.ticker as mticker
 #
 # A scale cut removes the small scales a model cannot be trusted to
 # predict. The UV-fraction cut of arXiv:2603.13031 turns one wavenumber
-# k_max into a cut for every tomographic bin: each spectrum is split
-# into the part sourced by modes k <= k_max/D(z) (the IR part) and the
-# rest (the UV part), with D(z) the linear growth factor, D(0) = 1, and
-# a data point is kept while its UV fraction stays below a threshold
+# k_max into a cut for every tomographic bin. Each spectrum is split
+# into the part sourced by modes k <= k_max/D(z) (the infrared, or IR,
+# part) and the rest (the ultraviolet, or UV, part), with D(z) the
+# linear growth factor, D(0) = 1.
+#
+# A data point is kept while its UV fraction stays below a threshold
 # alpha. k_max is therefore the z = 0 value of a cut that moves to
-# larger k at higher redshift, and the axes of this module say so.
+# larger k at higher redshift, and the x-axis label of plot_scale_cuts
+# says so.
 #
 # The compiled interfaces compute the cuts (gg_scale_cuts_tomo for the
 # Fourier C_gg band powers returns l_max per lens bin and per k_max).
-# This module only draws them: one curve per bin of the per-bin cut
+# plot_scale_cuts only draws them: one curve per bin of the per-bin cut
 # (l_max in Fourier space, theta_min in real space) against k_max.
 #
 # Conventions shared with the plot_datavectors family:
@@ -37,13 +72,11 @@ import matplotlib.ticker as mticker
 # Figure style: every bin is encoded by three cues at once, so the eye
 # separates the curves even in grayscale: a color of the Okabe-Ito
 # palette (colorblind safe, with no red next to green), a line width
-# and a marker. The legend has no frame and is kept off the data by a
-# check in display coordinates: every drawn line is sampled densely,
-# and a legend position is accepted only when no sample falls inside
-# the legend box.
+# and a marker.
 #
-# Pure matplotlib and numpy: nothing here touches CAMB or a compiled
-# interface, so every project shares the module unchanged.
+# The legend has no frame and is kept off the data by a check in display
+# coordinates: every drawn line is sampled densely, and a legend position
+# is accepted only when no sample falls inside the legend box.
 
 
 # Okabe-Ito colors in the order of use. Yellow (#F0E442) is left out:
@@ -212,13 +245,13 @@ def _grown_limits(
 
 def plot_scale_cuts(
     kmax,  # maximum wavenumber defining the plotted scale cut
-    cut,  # 2D array
+    cut,  # 2D array (n_bins, n_k) of the per-bin cuts
     ylabel,  # the y-axis label (LaTeX string), e.g. r"$\ell_{\rm max}$"
     binlabels = None,  # one legend label per bin, or None for "bin 1", "bin 2"
     yscale = "log",  # vertical-axis scale
     xscale = "linear",  # horizontal-axis scale
     ylim = None,  # (low, high) of the y axis before any legend headroom
-    yref = None,  # reference observable values
+    yref = None,  # y values of dashed reference lines, or None
     linewidth = None,  # line widths for the curves
     marker = None,  # marker symbols for the plotted curves
     markersize = 5,  # marker size in points
@@ -238,19 +271,26 @@ def plot_scale_cuts(
     The y quantity is whatever per-bin cut the caller computed at each
     k_max: l_max of the Fourier band powers (gg_scale_cuts_tomo returns
     it as 'lmax', the center of the last band kept) or theta_min of a
-    real-space correlation function. The x axis is k_max in h/Mpc at
-    z = 0: each bin is cut at k_max/D(z), D the linear growth factor
-    with D(0) = 1, so the drawn k_max is the z = 0 value of a cut that
-    moves to larger k at higher redshift.
+    real-space correlation function.
 
-    Each bin gets a color, a line width and a marker of its own
-    (module docstring). The legend is placed by a check in display
-    coordinates: with legendloc = None the four corners are tried
-    first, then the y range grows above (or below) the data by the
-    least step, at most 20% of the span, that frees an upper (or
-    lower) corner, and as the last resort the legend moves above the
-    axes, in up to five columns, where it cannot touch a curve. A
-    requested corner that touches a curve is refused with an error
+    The x axis is k_max in h/Mpc at z = 0: each bin is cut at
+    k_max/D(z), D the linear growth factor with D(0) = 1, so the drawn
+    k_max is the z = 0 value of a cut that moves to larger k at higher
+    redshift.
+
+    Each bin gets a color, a line width and a marker of its own (the
+    comment block above this function). The legend is placed by a check
+    in display coordinates. With legendloc = None the placements are
+    tried in this order:
+
+    - the four corners on the data range;
+    - the same corners after the y range grows above (or below) the
+      data by the least step, at most 20% of the span, that frees an
+      upper (or lower) corner;
+    - a legend above the axes, in up to five columns, where it cannot
+      touch a curve.
+
+    A requested corner that touches a curve is refused with an error
     instead of being drawn over the data.
 
     Arguments:
@@ -558,31 +598,29 @@ def plot_scale_cuts(
 # function of wavenumber k. For one data-vector entry X (one multipole
 # ell or one angular bin theta of one bin pair), the Limber integral
 # can be rewritten as X = int I_X(k) dln k, so each logarithmic
-# wavenumber interval contributes I_X(k) dln k. Two kinds of curve
-# share this figure:
+# wavenumber interval contributes I_X(k) dln k.
+#
+# Two kinds of curve share this figure:
 #
 # - the local response r(k) = I_X(k)/X, written d ln DV / d ln k on
 #   the notebooks' axis labels: the fractional contribution of the
 #   matter power at wavenumber k to that entry, per unit ln k. X is
-#   the full, uncut observable, computed once - the denominator does
-#   not move with any cut - and r is a contribution density of the
-#   data vector, not the spectral slope d ln P / d ln k of the power
-#   spectrum.
+#   the full, uncut observable, computed once, so the denominator does
+#   not move with any cut. r is a contribution density of the data
+#   vector, not the spectral slope d ln P / d ln k of the power spectrum.
 # - the cumulative response RF(k_max) = S(k_max)/S(k_hi), with
 #   S(K) = int_{k<K} |I_X| dln k and [k_lo, k_hi] the finite range
 #   the responses are tabulated on (arXiv:2011.06469, eq. 17; the
 #   common factor X cancels in the ratio). RF is the fraction of the
 #   entry's total absolute logarithmic response contributed by
 #   k < k_max: it rises monotonically from 0 at k_lo to 1 at k_hi.
-#   A row whose response is identically zero has no such fraction;
-#   the harmonic workers return 0 for it instead of dividing zero by
-#   zero.
+#
+# A row whose response is identically zero has no cumulative fraction:
+# the harmonic workers return 0 for it instead of dividing zero by zero.
 #
 # The notebooks compute both arrays with their own interface-bound
-# functions and hand the finished arrays here: this module takes no
-# derivative and no integral. Pure matplotlib and numpy: nothing here
-# touches CAMB or the compiled cosmolike interface, so every project
-# shares this function unchanged.
+# functions and hand the finished arrays to plot_response_function,
+# which takes no derivative and no integral.
 
 
 # One dash pattern per tomographic bin. A matplotlib line style is
@@ -691,18 +729,18 @@ def _style_factor(ls):
 
 def plot_response_function(
     k,  # wavenumbers in h/Mpc (the x axis)
-    resp,  # 4D response array
+    resp,  # response array (n_k, n_slice, n_bin, n_bin), or 3D
     labels,  # one LaTeX legend label per plotted slice
     ylabel,  # y-axis label (LaTeX string)
     idx = None,  # position of each label's slice on the array's second axis
-    normalize = True,  # normalization applied to the plotted response
+    normalize = True,  # True divides each curve by its peak magnitude
     ncolors = None,  # how many colors the colormap is split into
-    ntomo = 8,  # number of tomographic bins
+    ntomo = 8,  # most tomographic bins drawn
     xtickformat = "2g",  # "2g" for two-significant-digit x tick labels
     cmap = 'berlin',  # matplotlib colormap name
     figsize = (20, 4),  # figure size in inches (width, height)
     fontsize = 16,  # one size for every text element
-    show = 1,  # a true value calls plt.show() at the end
+    show = 1,  # true shows, 0 closes, None returns (fig, ax)
     yaxislabelsize = None,  # vertical-axis label size
     xaxislabelsize = None,  # horizontal-axis label size
     yaxisticklabelsize = None,  # vertical-axis tick label size
@@ -714,12 +752,13 @@ def plot_response_function(
     One curve per (label, tomographic bin) pair, all in one panel.
     The label picks a slice of the response array (a multipole ell,
     or an angular bin theta) and sets the color; the diagonal
-    tomographic bin (i, i) sets the dash pattern. The same figure
-    serves the local response r(k) (axis label d ln DV / d ln k;
-    normalize=True divides each nonzero curve by its largest magnitude) and the
-    cumulative response RF(k_max) (normalize=False plots the array
-    as given); the module docstring defines both quantities, which
-    the caller computes.
+    tomographic bin (i, i) sets the dash pattern.
+
+    The same figure serves the local response r(k) (axis label
+    d ln DV / d ln k; normalize=True divides each nonzero curve by its
+    largest magnitude) and the cumulative response RF(k_max)
+    (normalize=False plots the array as given). The comment block above
+    this function defines both quantities, which the caller computes.
 
     Arguments:
       k           = wavenumbers in h/Mpc (the x axis).
@@ -756,17 +795,19 @@ def plot_response_function(
                     ncolors evenly spaced samples of it.
 
       figsize     = figure size in inches (width, height).
-      fontsize    = one size for every text element; the family knobs below
-                    override it one by one.
-      show        = a true value calls plt.show() at the end; None
-                    returns the figure and axis.
+      fontsize    = one size for every text element; the size settings
+                    below override it one by one.
+      show        = a true value calls plt.show() at the end; 0 closes
+                    the figure without showing it; None returns the
+                    figure and axis.
       yaxislabelsize, xaxislabelsize, yaxisticklabelsize,
       xaxisticklabelsize, legendfontsize = the same size names every plotter
           of plot_datavectors takes; None falls back to fontsize
           (default: None).
 
     Returns:
-      (fig, ax) when show is None; otherwise None after drawing.
+      0 on malformed input (a printed message names the problem),
+      (fig, ax) when show is None, otherwise None.
     """
     k = np.asarray(k, dtype=float)
     resp = np.asarray(resp, dtype=float)
@@ -793,9 +834,9 @@ def plot_response_function(
                                 or ncolors < len(labels)):
         print(f"Bad Input (ncolors: {ncolors}; need at least {len(labels)})")
         return 0
-    # the family size knobs override the shared fontsize one by
-    # one; a None keeps the shared value, so fontsize alone still
-    # sizes everything at once
+    # the size settings of the plot_datavectors family override the
+    # shared fontsize one by one; a None keeps the shared value, so
+    # fontsize alone still sizes everything at once
     if yaxislabelsize is None:
         yaxislabelsize = fontsize
     if xaxislabelsize is None:
@@ -878,14 +919,13 @@ def plot_response_function(
 # eight OpenMP threads, following a separate warmup. The record field
 # ``repetition`` identifies the parameter point; it does not mean repeated
 # evaluation of an identical fiducial model.
+#
 # The baseline is that workload's median one-thread time. Dividing it by each
 # elapsed time gives the displayed speedup points; dividing it by a median
-# elapsed time gives the speedup summary. The vertical ranges show the
-# observed parameter bank. They include parameter dependence and machine
-# variation, so they measure neither repeatability nor confidence intervals.
+# elapsed time gives the speedup summary. Each whisker spans the smallest
+# and the largest of the ten values at its thread count.
 #
-# This module imports no scientific prediction or compiled interface. Its
-# caller sets the Cocoa STIX plotting style and saves the returned figure.
+# The caller sets the Cocoa STIX plotting style and saves the returned figure.
 
 
 def _timing_arrays(records):
@@ -895,12 +935,16 @@ def _timing_arrays(records):
         records = thirty dictionaries per workload containing workload, threads,
                   repetition (parameter-point index) and seconds; extra metadata
                   is retained by the caller.
+
     Returns:
         names = one, two or four workload labels in first appearance order.
         seconds = owned [workload, thread choice, parameter point] float64 array.
 
-    A duplicate is an error even if its value equals the existing record.
-    Neither a missing parameter point nor a failed measurement is imputed.
+    Raises:
+        ValueError for a malformed, missing or duplicated record. A
+        duplicate is an error even if its value equals the existing
+        record. Neither a missing parameter point nor a failed
+        measurement is imputed.
     """
     if not isinstance(records, (list, tuple)) or len(records) not in (
         30,
@@ -989,6 +1033,10 @@ def plot_thread_scaling(
 ):
     """Plot complete OpenMP timing series for the named workloads.
 
+    The left panel shows elapsed time and the right panel speedup, both
+    against the OpenMP thread count n (1, 4 and 8). The figure shows
+    supplied measurements only; it times nothing.
+
     Arguments:
         records = thirty dictionaries per workload, for one, two or four named
                   workloads. Each has workload (string), threads (integer 1,4,8),
@@ -1000,28 +1048,39 @@ def plot_thread_scaling(
         title   = optional label for the supplied measurements.
         figsize = width and height in inches; STIX style is set by the caller.
         show    = None returns (figure, axes); 1 displays the figure.
+
     Returns:
         With show=None, the figure and axes for elapsed time and speedup.
         With show=1, None after displaying the figure.
+
     Raises:
         ValueError for incomplete, duplicated or invalid records, before drawing.
+
     Side effects:
         Creates one figure. Measurements and saving belong to the caller.
 
-    For each workload, T1 is median(seconds at one thread). Raw speedup
-    points are T1/seconds[n,repetition]; their summary is T1/median(Tn),
-    which need not equal the median of the ratios. The extrema transform
-    in reverse order: a longer elapsed time means a smaller speedup. Each
-    workload uses its own baseline, with no normalization between models.
+    For each workload, T1 is the median of the ten one-thread times and
+    Tn denotes the ten elapsed times at n threads; each workload uses its
+    own T1, with no normalization between workloads. At each thread
+    count n the figure draws:
 
-    Ten parameter points are retained at every thread count. Small deterministic
-    horizontal offsets separate coincident observations; they do not
-    represent fractional thread counts or change a measured ordinate.
-    Min/max bars include both parameter dependence and machine variation.
-    They do not estimate repeatability at fixed parameters or a confidence
-    interval. The plot cannot infer the parameter coordinates from the times;
-    the timing controller must preserve the matched bank and exclude warmup.
-    The ideal line S=n describes perfect linear scaling, not a fitted model.
+    - ten dots, one per parameter point: the elapsed time on the left,
+      the speedup T1/seconds[n, repetition] on the right;
+    - a marker at the summary: median(Tn) on the left, T1/median(Tn)
+      on the right, which need not equal the median of the ratios;
+    - a whisker from the smallest to the largest of the ten values. On
+      the speedup panel the extrema swap: the longest elapsed time gives
+      the smallest speedup.
+
+    The speedup panel also draws the line S = n of perfect linear
+    scaling, a reference and not a fitted model. Small fixed horizontal
+    offsets separate the workloads and the ten dots; they do not
+    represent fractional thread counts or change a measured value.
+
+    The plot cannot infer the parameter coordinates from the times: the
+    timing driver must keep the matched bank of points and leave out the
+    warmup. The interpretation of the spread of the ten points belongs to
+    the timing guide that accompanies the records.
     """
     names, seconds = _timing_arrays(records=records)
     if title is not None and not isinstance(title, str):

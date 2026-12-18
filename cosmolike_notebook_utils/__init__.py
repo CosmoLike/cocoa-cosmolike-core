@@ -3,9 +3,11 @@
 Each Cosmolike project ships Jupyter notebooks that drive the compiled
 interface directly (their own CAMB run, set_cosmology, the nuisance
 setters, compute_data_vector_masked). The functions that do not
-depend on a project live here, once: private copies in each notebook
-would drift apart, and every interface upgrade would have to be
-repeated in each one. Each notebook imports them once:
+depend on a project live here, once.
+
+Private copies in each notebook would drift apart, and every interface
+upgrade would have to be repeated in each one. Each notebook imports
+the package once:
 
     sys.path.insert(0, os.environ['ROOTDIR']
                     + '/external_modules/code/cosmolike_core')
@@ -15,7 +17,10 @@ Design rule for this package: it never imports a project's compiled
 interface (cosmolike_<project>_interface). Each project compiles its
 own interface module, so a function that needs cosmolike receives the
 notebook's interface-bound callable as an argument instead (the `dv`
-and `ddv` parameters of the Fisher helpers). Shared groups:
+and `ddv` parameters of the Fisher helpers).
+
+The import above binds the functions named at the end of this file
+(cnu.plot_xi, cnu.get_Fisher, ...). They come from four modules:
 
   camb_cosmology     get_camb_cosmology: one CAMB run packaged into
                      the tuple set_cosmology consumes, on the nested
@@ -27,13 +32,13 @@ and `ddv` parameters of the Fisher helpers). Shared groups:
                      (plot_C_gg_tomo, plot_wtheta_tomo), and the
                      baryonic-feedback (bfmt) parameter sweeps
                      (plot_baryon_suppression).
-  plot_response      plot_response_function: curves of a data
-                     vector's response to the matter power spectrum,
-                     both d ln DV / d ln k and cumulative R(k_max).
-  plot_scale_cuts    plot_scale_cuts: a per-bin scale cut (l_max of the
+  plot_diagnostics   plot_scale_cuts: a per-bin scale cut (l_max of the
                      Fourier band powers, theta_min in real space)
-                     against k_max at z = 0, one curve per bin, from
-                     the cuts the compiled interface computed.
+                     against k_max at z = 0, one curve per bin.
+                     plot_response_function: a data vector's response
+                     to the matter power spectrum, both
+                     d ln DV / d ln k and the cumulative R(k_max).
+                     plot_thread_scaling is not bound as cnu.*.
   fisher             get_ddv and get_ddv_dkit differentiate the mean.
                      get_Fisher and get_Fisher2 assemble information,
                      add_gaussian_priors adds prior precision, and
@@ -44,29 +49,17 @@ and `ddv` parameters of the Fisher helpers). Shared groups:
                      show contours. Import the fisher module for helpers
                      such as five_point and stable_inverse.
 
-The two covariance modules are not imported by this file, so
-`import cosmolike_notebook_utils as cnu` does not bind them; the
-covariance notebooks import them as submodules:
-
-    from cosmolike_notebook_utils import covariance as cov
-    from cosmolike_notebook_utils import plot_covariances as pcov
-
-  covariance         component preparation, Gaussian blocks, real-space
-                     and Fourier survey matrices, dense-linear lookup
-                     tables and covariance eigenvalue diagnostics.
-  plot_covariances   correlation triangles, component maps/histograms,
-                     standard deviations per angular or multipole bin,
-                     and halo trispectrum terms, from supplied arrays.
-  plot_nz_reconstruction
-                     compare a redshift histogram with the saved curves
-                     reconstructed by the compiled distribution reader.
-  plot_diagnostics
-                     compare wall time and speedup across thread counts.
-
-caches is also imported as a submodule, usually by a
-project's notebook wrappers, which re-export their functions:
+The other modules and the two subpackages are not imported by this
+file, so `import cosmolike_notebook_utils as cnu` does not bind them.
+Notebooks, project wrappers and tests import them explicitly:
 
     from cosmolike_notebook_utils import caches
+    from cosmolike_notebook_utils import covariance as cov
+    from cosmolike_notebook_utils import plot_covariances as pcov
+    from cosmolike_notebook_utils import plot_datavectors_cluster as pdc
+    from cosmolike_notebook_utils.plot_diagnostics import (
+        plot_thread_scaling)
+    threepcf = importlib.import_module("cosmolike_notebook_utils.3pcf")
 
   caches             caches of notebook results in a project's chains/
                      folder: read_or_build reads a cache when the file
@@ -79,6 +72,28 @@ project's notebook wrappers, which re-export their functions:
                      batch holds both bins of a cross pair, and the
                      fixed job-to-rank assignment and loop, with the
                      MPI communicator passed in.
+  covariance         subpackage: component preparation, Gaussian
+                     blocks, real-space and Fourier survey matrices,
+                     dense-linear lookup tables and covariance
+                     eigenvalue diagnostics; its forecast_cluster
+                     module is imported explicitly for cluster counts.
+  plot_covariances   correlation triangles, component maps/histograms,
+                     standard deviations per angular or multipole bin,
+                     and halo trispectrum terms, from supplied arrays.
+  plot_datavectors_cluster
+                     the cluster blocks of the data vector (counts,
+                     cluster lensing, cluster clustering, cluster x
+                     galaxy), with the conventions of plot_datavectors.
+  plot_diagnostics   plot_thread_scaling: elapsed times and speedups
+                     from supplied OpenMP timing records.
+  plot_nz_reconstruction
+                     compare a redshift histogram with the saved curves
+                     reconstructed by the compiled distribution reader;
+                     the file also runs as a command-line redraw.
+  3pcf               subpackage: three-point shear and aperture
+                     statistic figures and the comparison of parameter
+                     responses. A Python name cannot begin with a
+                     digit, so importlib imports it.
 
 The notebooks keep everything project-specific: fiducial parameter
 values, tomographic-bin layouts, the interface init sequence, and

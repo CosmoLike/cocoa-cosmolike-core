@@ -1,25 +1,28 @@
 """Data-vector plots shared by the EXAMPLE_EVALUATE notebooks.
 
 One function per probe, each drawing one panel per tomographic bin
-(or bin pair): cosmic shear as a lower triangle
-(plot_C_ss_tomo_limber in harmonic space, plot_xi for xi_plus/minus
-in real space), galaxy-galaxy lensing as a full lens x source grid
-(plot_C_gs_tomo_limber, plot_gammat_tomo_limber), galaxy clustering
-as one row of lens-bin auto-correlations (plot_C_gg_tomo,
-plot_wtheta_tomo), and one flat panel of baryonic feedback
-suppression curves for bfmt parameter sweeps
-(plot_baryon_suppression).
+(or bin pair):
+
+- cosmic shear as a lower triangle: plot_C_ss_tomo_limber in harmonic
+  space, plot_xi for xi_plus/minus in real space;
+- galaxy-galaxy lensing as a full lens x source grid:
+  plot_C_gs_tomo_limber, plot_gammat_tomo_limber;
+- galaxy clustering as one row of lens-bin auto-correlations:
+  plot_C_gg_tomo, plot_wtheta_tomo;
+- baryonic feedback suppression curves for bfmt parameter sweeps, in
+  one flat panel: plot_baryon_suppression.
 
 The observables, in brief: cosmic shear correlates the weak-lensing
 shape distortions (the shear) of the galaxies of two source bins;
 galaxy-galaxy lensing correlates the galaxy positions of a lens bin
 with the tangential shear gamma_t of a source bin behind it; galaxy
 clustering correlates the galaxy positions (the overdensity) of one
-lens bin with themselves. C_ell is the harmonic-space angular power
-spectrum at multipole ell; xi_pm(theta), gamma_t(theta) and
-w(theta) are the real-space correlations at angular separation
-theta in arcmin. These functions draw the arrays they are given and
-compute no physics.
+lens bin with themselves.
+
+C_ell is the harmonic-space angular power spectrum at multipole ell;
+xi_pm(theta), gamma_t(theta) and w(theta) are the real-space
+correlations at angular separation theta in arcmin. These functions
+draw the arrays they are given and compute no physics.
 
 Conventions every panel plotter shares:
 
@@ -32,13 +35,14 @@ Conventions every panel plotter shares:
   ratio divides by it directly: a zero of the reference makes the
   drawn point nonfinite (infinity for a nonzero numerator, NaN for
   0/0), which is not a finite residual and may simply be omitted by
-  the display (the cluster helper instead replaces zero references
-  by NaN before dividing). No covariance enters: a large excursion
+  the display.
+- The cluster plotters instead replace zero references by NaN before
+  dividing.
+- No covariance enters a fractional difference: a large excursion
   near a zero of the reference need not be statistically
   significant, and the visual separation of curves does not measure
-  a parameter constraint - that weighing happens in the Fisher and
-  likelihood machinery, which folds in the correlations between
-  entries.
+  a parameter constraint. That weighing happens in the Fisher and
+  likelihood code, which folds in the correlations between entries.
 - rescale = 1 glues the absolute panels too: each panel is
   multiplied by its own power of ten, chosen so its maximum lands in
   [1, 10), one y-range serves the whole grid, the factor is
@@ -327,12 +331,13 @@ def _align_log_ticklabels(axs):
 
     matplotlib right-aligns y tick labels, so "10^-1" (whose box is
     wider by the minus sign) pushes its "10" base left of its
-    neighbors' and stacked labels zig-zag. Every label is anchored
-    instead by its left edge on one common column: the tick pad
-    grows to the widest label's width (plus a small gap), and the
-    labels' text then runs from that column toward the axis. The
-    bases align exactly, and the leftover width shows up as ragged
-    space next to the axis, where it reads naturally.
+    neighbors' and stacked labels zig-zag.
+
+    Every label is anchored instead by its left edge on one common
+    column: the tick pad grows to the widest label's width (plus a
+    small gap), and the labels' text then runs from that column toward
+    the axis. The bases align exactly, and the leftover width shows up
+    as ragged space next to the axis, where it reads naturally.
 
     Arguments:
       axs = the panels whose y tick labels are aligned (the leftmost column of
@@ -764,11 +769,18 @@ def _place_shear_labels(
     figure,  # shear triangle with final axis limits
     allow_headroom,  # only for independently scaled absolute panels
 ):
-    """Keep the bin pair away from the peak of θξ and from the scale label.
+    """Keep the bin pair off the peak of theta xi and off the scale label.
 
-    Arguments: figure = completed shear triangle with its final axis limits.
+    Arguments:
+      figure         = completed shear triangle with its final axis limits.
+      allow_headroom = True for absolute, independently scaled panels: a
+                       panel with no clear place then gains one label
+                       height above its data.
+
     Returns: None. A clear requested position stays unchanged.
-    Raises: ValueError if the panel is too small for an unobscured bin label.
+
+    Raises: ValueError if the panel is too small for an unobscured bin
+    label; the figure is closed first.
     """
     figure.draw_without_rendering()
     for axis in figure.axes:
@@ -838,15 +850,15 @@ def plot_xi(
     legendloc = None,  # position of the legend
     yaxislabelsize = 16,  # vertical-axis label size
     yaxisticklabelsize = 10,  # vertical-axis tick label size
-    xaxisticklabelsize = 20,  # axis-label and tick-number font sizes in points
-    bintextpos = None,  # two axes-fraction
+    xaxisticklabelsize = 20,  # horizontal-axis tick label size
+    bintextpos = None,  # bin-label positions for xi_plus and xi_minus
     bintextsize = 15,  # text size of the bin annotations
     figsize = (18, 18),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
     thetashow=None,  # x-axis range in arcmin
     colorbar=1,  # None suppresses the colorbar even with param set
     wspace=0.25,  # horizontal space between neighboring panels
-    hspace=0.05,  # matplotlib layout knobs
+    hspace=0.05,  # vertical space between neighboring panels
     markersize = 3,  # marker size in points, used with marker
     rescale = None,  # 1 multiplies each panel by its own power of ten
     alphatextpos = None,  # alpha rescale label position in panel coordinates
@@ -1357,14 +1369,16 @@ def plot_C_gs_tomo_limber(
 
     One panel per (lens, source) bin pair: rows are source bins,
     columns are lens bins, and the panel label reads (lens, source).
+
     Without C_gs_ref each curve is the magnitude |C_ell| (no
     ell(ell+1)/2 pi factor) on a log scale, the convention of
     plot_gammat_tomo_limber and the cluster plotters and what the
-    default axis labels read: where magnification drives C_gs
+    default axis labels read. Where magnification drives C_gs
     negative the curve stays visible, with a dip at each sign
-    crossing (the sign itself is not shown). With C_gs_ref each
-    curve is the fractional difference C / C_ref - 1 of the signed
-    spectra.
+    crossing (the sign itself is not shown).
+
+    With C_gs_ref each curve is the fractional difference
+    C / C_ref - 1 of the signed spectra.
 
     Arguments:
       ell                = 1D array of multipoles, shared by every C_gs entry.
@@ -2167,7 +2181,7 @@ def plot_C_gg_tomo(
 
 
 def plot_gammat_tomo_limber(
-    theta_gammat,  # angular separations of the tangential shear samples
+    theta_gammat,  # list of (theta, gammat) pairs, one per curve
     gammat_ref = None,  # None, or one (theta, gammat) pair used as the ratio reference
     param = None,  # parameter values indexing the plotted curves
     colorbarlabel = None,  # text labeling the parameter colorbar
@@ -2622,7 +2636,7 @@ def plot_gammat_tomo_limber(
 
 
 def plot_wtheta_tomo(
-    theta_wtheta,  # angular separations of the clustering samples
+    theta_wtheta,  # list of (theta, wtheta) pairs, one per curve
     theta_wtheta_ref = None,  # optional reference (theta, wtheta) pair
     param = None,  # parameter values indexing the plotted curves
     colorbarlabel = None,  # text labeling the parameter colorbar
@@ -3044,7 +3058,7 @@ def plot_baryon_suppression(
     xaxisticklabelsize = 14,  # horizontal-axis tick label size
     xaxislabelsize = 16,  # horizontal-axis label size
     legendfontsize = None,  # legend text size
-    figsize = (10, 6),  # layout knobs as in plot_C_ss_tomo_limber
+    figsize = (10, 6),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, ax)
     colorbar = 1,  # None suppresses the colorbar even with param set
     colorbarshrink = 1.0,  # scale factor for the colorbar length
@@ -3192,11 +3206,12 @@ def plot_baryon_suppression(
     if not (zlabels is None):
         # the legend must key the linestyles, not the plotted lines:
         # every curve of one redshift shares a style but has its own
-        # color. Line2D([], []) is a line with no data points: it
-        # never draws inside the panel and exists only as a black
-        # legend key for one style (a "proxy handle" in matplotlib
-        # terms). The comprehension builds one such key per redshift
-        # slice, in slice order.
+        # color.
+        #
+        # Line2D([], []) is a line with no data points: it never draws
+        # inside the panel and exists only as a black legend key for one
+        # style (a "proxy handle" in matplotlib terms). The comprehension
+        # builds one such key per redshift slice, in slice order.
         handles = [
             matplotlib.lines.Line2D(
                 [],

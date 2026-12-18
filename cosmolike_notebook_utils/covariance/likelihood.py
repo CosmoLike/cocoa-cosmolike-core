@@ -23,9 +23,11 @@ def read_likelihood_covariance(
         size    = optional leading submatrix length. For DESxPlanck, 1500
                   selects galaxy/shear entries without inventing CMB
                   predictions.
+
     Returns:
         Dict with total [size,size], mask [size] (True retains an entry),
         original file_size, and dataset/covariance/mask paths as strings.
+
         Text columns follow the C reader: (i,j,C), (i,j,G,NG), or the
         ten-column CosmoCov layout whose last two columns sum to C.
         A .npy file contains the packed upper triangle, including diagonal.
@@ -215,9 +217,11 @@ def select_likelihood_entries(
         supplied = read_likelihood_covariance result for that same layout.
         block_sizes, block_labels = contiguous physical probe groups before
             cuts. Groups with no retained entry are omitted from plot labels.
+
     Returns:
         Dict with cut components, supplied total, original indices and cut
         block sizes/labels. The original matrices are left unchanged.
+
     Raises:
         ValueError if the shapes disagree, the blocks do not partition the
         uncut vector, the mask retains nothing, or a cluster mask retains a

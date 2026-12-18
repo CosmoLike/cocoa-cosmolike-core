@@ -1,11 +1,22 @@
 """Check that a displayed comparison preserves its physical array meaning.
 
 Small algebraic arrays test plotting operations only. They are not survey
-predictions. The separate render_examples.py uses pinned public Y3 arrays,
-the saved original IA reference and an analytic shear reference for visual QA.
+predictions. A test draws a figure, reads the plotted arrays or the layout
+back and closes it, or checks that a refused input leaves no figure open.
+No file is written.
+
+The separate render_examples.py draws every figure family from pinned
+public Y3 arrays, the saved original IA reference and an analytic shear
+reference, for a visual check. It writes its figures into the des_3pcf
+project, not into Cosmolike Core.
+
+Run these tests from the cosmolike_core folder with
+python -m pytest --import-mode=importlib and the path of this file.
 """
 
 import os
+# One thread for BLAS, OpenMP and numexpr. These keys must be set before
+# numpy and matplotlib load: the libraries read them once, at start-up.
 for name in (
     "OPENBLAS_NUM_THREADS",
     "MKL_NUM_THREADS",
@@ -15,6 +26,8 @@ for name in (
     "OMP_NUM_THREADS",
 ):
     os.environ[name] = "1"
+# A cap of four stops a library that ignores the keys above from starting
+# a larger thread pool.
 os.environ["OMP_THREAD_LIMIT"] = "4"
 
 import importlib
@@ -22,6 +35,7 @@ from pathlib import Path
 import sys
 
 import matplotlib
+# Agg renders off screen; no display is needed.
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
 import numpy as np
@@ -63,6 +77,8 @@ def test_map3_percent_zero_and_ownership(capsys):
         ]]),
         show=None,
     )
+    # Percent residuals 100 (f/r - 1): 50 at f/r = 3/2, undefined at r = 0,
+    # -50 at f/r = -2/-4. The triplet (0,2,3) prints as "(1,3,4)".
     plotted = axes[0, 0].lines[0].get_ydata()
     np.testing.assert_allclose(plotted[[0, 2]], [50.0, -50.0])
     assert np.isnan(plotted[1])
@@ -87,6 +103,7 @@ def test_sigma_residual_uses_given_errors():
         residual="sigma",
         show=None,
     )
+    # (3 - 1) / 2 = 1 and (-1 - 0) / 0.5 = -2.
     np.testing.assert_allclose(axes[0, 0].lines[0].get_ydata(), [[1.0, -2.0]][0])
     plt.close(figure)
 
@@ -125,6 +142,9 @@ def test_gamma_map_axis_order_and_mask():
         2,
         3,
     ), dtype=complex)
+    # values[triplet, component, theta1, theta2] on 2 x 3 sides: a swapped
+    # axis changes the shape, not only the order. Re Gamma_0 holds -2..3,
+    # with one exact zero.
     values[0, 0] = np.arange(6).reshape(2, 3) - 2
     original = values.copy()
     figure, axes = plots.plot_Gamma(
@@ -142,6 +162,7 @@ def test_gamma_map_axis_order_and_mask():
         projection="centroid TATT",
         show=None,
     )
+    # pcolormesh stores [theta2, theta1], the transpose of the public array.
     np.testing.assert_array_equal(
         axes[0, 0].collections[0].get_array(),
         values[0, 0].real.T,
@@ -169,6 +190,8 @@ def test_gamma_map_axis_order_and_mask():
         residual="percent",
         show=None,
     )
+    # The reference equals the values, so its one zero entry gives the
+    # only masked percent ratio.
     displayed = axes[0, 0].collections[0].get_array()
     assert 1 == np.ma.count_masked(displayed)
     plt.close(figure)
@@ -177,6 +200,8 @@ def test_gamma_map_axis_order_and_mask():
 def test_natural_real_imaginary_order():
     """The first row contains ReGamma0..3 and the second ImGamma0..3."""
     phi = np.array([0.5, 1.0])
+    # values[4, 2]: real parts 0..7 and imaginary parts 10..17, so a swap of
+    # rows or of real and imaginary parts shows.
     values = np.arange(8).reshape(4, 2) + 1j * (10 + np.arange(8).reshape(4, 2))
     figure, axes = plots.plot_natural_components(
         gamma=[(phi, values)],
@@ -214,6 +239,8 @@ def test_invalid_comparison_does_not_create_figure(change):
         "quantity_label": "value",
         "show": None,
     }
+    # Each case breaks one input: a shifted reference grid, a zero scale or
+    # an unknown line style.
     if "grid" == change:
         arguments["components_ref"] = (coordinate + 0.1, np.ones((1, 2)))
     elif "scale" == change:
@@ -235,6 +262,8 @@ def test_parameter_error_ratios_and_reference_line():
         legend=["joint"],
         show=None,
     )
+    # Both ratios are 0.3 (0.3/1 and 0.6/2); the y range must still reach
+    # the reference ratio 1.
     np.testing.assert_allclose(axis.lines[0].get_ydata(), [0.3, 0.3])
     assert axis.get_ylim()[0] <= 1 <= axis.get_ylim()[1]
     plt.close(figure)
@@ -270,6 +299,7 @@ def test_invalid_ia_operator_placement_stops_before_drawing(capsys):
 def test_ia_operator_overflow_stops_before_drawing(capsys):
     """Finite moments can produce infinite ratios when gravity is tiny."""
     moments = np.zeros((5, 8, 2))
+    # 1e300 / 1e-300 overflows to infinity, although both moments are finite.
     moments[0, 0] = 1.e-300
     moments[1, 1] = 1.e300
     before = plt.get_fignums()
@@ -283,6 +313,7 @@ def test_ia_operator_overflow_stops_before_drawing(capsys):
     assert plt.get_fignums() == before
 
 
+# With the Agg backend plt.show() only warns; the filter silences that.
 @pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_ia_operator_placement_display_default():
     """The display default follows the other shared three-point plotters."""
@@ -324,6 +355,9 @@ def test_rescaled_error_bars_and_shared_tick_labels():
         markersize=6,
         show=None,
     )
+    # After the 10^8 rescaling the moments are at most 2, but the error bars
+    # reach 2 + 10: the shared band must include them. The x range is the
+    # radius grid with a 3 percent log margin, so it starts just below 7.
     assert 11 < axes[0, 0].get_ylim()[1]
     assert 6 < axes[0, 0].get_xlim()[0] < 7
     assert axes[0, 0].get_shared_y_axes().joined(axes[0, 0], axes[0, 1])
@@ -340,6 +374,7 @@ def test_residual_overflow_refused_before_drawing(
     """Finite inputs can overflow a ratio; do not draw an infinite ordinate."""
     coordinate = np.array([1.0, 2.0])
     before = plt.get_fignums()
+    # A difference of 1e300 divided by 1e-200 overflows in both modes.
     result = plots.plot_ia_components(
         components=[(coordinate, np.full((1, 2), 1.e300))],
         components_ref=(coordinate, np.ones((1, 2))),
@@ -371,6 +406,7 @@ def test_panel_titles_do_not_cover_comparison_curves():
     )
     assert "ReGamma0" == axes[0, 0].get_title()
     assert not axes[0, 0].texts
+    # Scaled residual 100 (f - r) / max|r|: 0 and 100.
     np.testing.assert_array_equal(axes[0, 0].lines[0].get_ydata(), [0.0, 100.0])
     plt.close(figure)
 
@@ -399,6 +435,8 @@ def test_excluded_panel_does_not_set_shared_residual_range():
     """A masked extreme cannot squash the visible shared residual band."""
     radius = np.array([1.0, 2.0, 3.0])
     values = np.array([[2.0, 2.0, 2.0], [1.e9, 1.e9, 1.e9]])
+    # The excluded panel has a zero reference and huge values: it must need
+    # no scale and must not widen the band. The visible panel shows 100.
     baseline = np.array([[1.0, 1.0, 1.0], [0.0, 0.0, 0.0]])
     figure, axes = plots.plot_Map3(
         map3=[(radius, values)],
@@ -456,6 +494,8 @@ def test_label_check_sees_error_bars_and_filled_patches():
         figure, axis = plt.subplots()
         axis.set_xlim(0, 1)
         axis.set_ylim(0, 1)
+        # Each label sits on the mark: the bar spans y = 0.3 +- 0.4 and the
+        # band spans y = 0.4 to 0.6.
         if "error bar" == kind:
             axis.errorbar([0.5], [0.3], yerr=[0.4], fmt="none")
             axis.text(0.5, 0.6, "label")
@@ -483,6 +523,8 @@ def test_requested_bin_label_position_is_preserved():
 def test_derivative_template_legend_distinguishes_four_quantities():
     """Templates and fitted residuals need four independently encoded entries."""
     module = importlib.import_module("cosmolike_notebook_utils.3pcf.derivative_templates")
+    # With an identity covariance every row error is 1, so the templates
+    # equal the supplied responses.
     covariance = np.eye(4)
     comparison = module.compare_templates(
         target=np.array([1.0, 2.0, 0.5, 1.0]),
@@ -519,12 +561,14 @@ def test_merged_fisher_accuracy_plot_helpers():
         selected=np.array([True, False]),
         show=None,
     )
+    # Shares of the sum 3 + 1: 75 and 25 percent.
     heights = [patch.get_height() for patch in axes[0].patches]
     np.testing.assert_allclose(heights, [75.0, 25.0])
     plt.close(figure)
     ratios = np.array([[1.0, 1.1], [1.0, 0.9]])
     for function in (module.plot_accuracy_screen, module.plot_full_checks):
         figure, axes = function(ratios=ratios, labels=["base", "trial"], show=None)
+        # The first ratio row as 100 (R - 1): 0 and 10 percent.
         np.testing.assert_allclose(axes[0].lines[0].get_ydata(), [0.0, 10.0])
         plt.close(figure)
     figure, axes = module.plot_xi_preflight(
@@ -532,6 +576,7 @@ def test_merged_fisher_accuracy_plot_helpers():
         labels=["exact", "trial"],
         show=None,
     )
+    # The exact-zero distance is left off the log axis: one point remains.
     np.testing.assert_allclose(axes[0].lines[0].get_ydata(), [1.0])
     plt.close(figure)
 
@@ -542,6 +587,8 @@ def test_label_check_ignores_clipped_collection_and_patch():
         figure, axis = plt.subplots()
         axis.set_xlim(0.0, 1.0)
         axis.set_ylim(0.0, 1.0)
+        # The mark and the text both sit above the axes (y > 1), where the
+        # mark is clipped away.
         if "error bar" == kind:
             axis.errorbar([0.5], [1.5], yerr=[0.1], fmt="none")
         else:
@@ -561,6 +608,8 @@ def test_bin_label_clears_alpha_annotation():
         rescale=1,
         show=None,
     )
+    # The requested lower-left corner holds the alpha factor, so the bin
+    # label must move or become the panel title.
     axis = axes[0, 0]
     scale = [text for text in axis.texts if "alpha" in text.get_text()]
     assert 1 == len(scale)
@@ -571,6 +620,8 @@ def test_bin_label_clears_alpha_annotation():
 
 def test_bin_label_moves_clear_of_error_bars():
     """A clear model curve can still have an observed error bar over its label."""
+    # The data, 0.3 +- 0.7, cover the requested label position; the model
+    # curve at 0.1 does not.
     k = np.array([1., 2., 4.])
     y = np.full((1, 3), 0.1)
     figure, axes = plots.plot_Map3(

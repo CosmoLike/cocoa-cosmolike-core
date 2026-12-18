@@ -1,8 +1,45 @@
 """Survey quadrature, geometry, angular spectra and matter covariance kernels.
 
-Resolve the accuracy controls first. The geometry sets the sky coverage and
-noise powers. Gaussian and halo terms share these inputs. The final helpers
-refine power tables and interpolate densely sampled responses."""
+How to read this module
+-----------------------
+
+The module prepares the inputs that survey.py and the two forecast
+modules share: the accuracy settings, the survey footprint and noise, the
+angular spectra of every field pair and their Gaussian blocks, and the
+halo-model terms of SSC and cNG. Read its six sections in file order;
+a comment at the start of each section defines its terms.
+
+  1. Accuracy settings
+       covariance_accuracy        resolve the base controls and one boost
+       load_covariance_accuracy   the same, from a project YAML file
+       log_multipole_grid         check a grid uniform in ln(ell+1/2)
+       non_gaussian_multipoles    keep the table nodes that bracket ell_max
+  2. Survey geometry and noise
+       noise_powers               shot and shape noise of every field
+       cap_mask                   mask spectrum of a circular footprint
+       load_mask_cl               read a mask spectrum from a text file
+       mask_area                  area of a binary mask from its C_0
+       footprint_area             the one area every covariance term uses
+       footprint_mask             mask spectrum of SSC and the pair areas
+       correlation_pair_area      pair areas from a measured correlation
+       angular_rule               angle quadrature of the tree-level terms
+  3. Gaussian blocks
+       limber_spectra             every field cross spectrum, in batches
+       observed_spectra           source legs in the shear convention
+       gaussian_block             one AB-by-CD Gaussian block
+       realspace_block            add the exact pair noise in real space
+       shear_gaussian             xi+/xi- example for one source bin
+  4. Halo-model inputs of SSC and cNG
+       halo_mass_edges            default ln(M) integration panels
+       _mass_grid                 check the mass panels
+       _two_halo_slope            log-k slope of the two-halo power
+       halo_trispectrum           five trispectrum terms for all k pairs
+       halo_power_response        response of the power to a long mode
+  5. Dense power tables
+       refine_power_tables        insert log-k samples in the CAMB tables
+  6. Dense lookup tables
+       DenseLogTable              tabulate a spline once, read it linearly
+"""
 
 from pathlib import Path
 
@@ -85,6 +122,7 @@ def covariance_accuracy(
     Internal table boosts are positive integers multiplying the public boost.
     integration_accuracy=0 must already resolve the integrals. Angular
     kernels split wide bins into panels to resolve their fastest oscillations.
+
     Low-level tests may also use the precomputed 64-node rule. The internal
     Wynn mass tail alone uses 32/64/128/256/512/1024/2048/4096 nodes;
     sizes outside these fixed ladders are unsupported. Refinement never
@@ -93,26 +131,32 @@ def covariance_accuracy(
     Returns:
         dict of resolved settings. accuracy_boost holds the boost as an int
         and accuracy_parameters the unboosted inputs, for reproducibility.
-        Boosted entries: ell_max, mask_ell_max and nonlimber_lmax (multipole
-        cutoffs); ng_ell (float array of table multipoles, from 2 through
-        complete base cells covering ell_max*boost); nwindow and
-        nonlimber_nchi (sample counts); response_step (half-width in ln k);
-        core_accuracyboost and power_refinement (table factors). The halo
-        projection uses radial_nquad. With either override, limber_nquad
-        holds the Gaussian order. Otherwise both use radial_nquad.
+        The boosted entries:
+          - ell_max, mask_ell_max and nonlimber_lmax: multipole cutoffs;
+          - ng_ell: float array of table multipoles, from 2 through
+            complete base cells covering ell_max*boost;
+          - nwindow and nonlimber_nchi: sample counts;
+          - response_step: half-width in ln k;
+          - core_accuracyboost and power_refinement: table factors.
+        The halo projection uses radial_nquad. With either override,
+        limber_nquad holds the Gaussian order. Otherwise both use
+        radial_nquad.
+
     Raises:
         ValueError for accuracy_boost or nonlimber_accuracyboost outside
         1, 2, 4, 8, another factor or count that is not a positive integer,
         nonlimber_lmax < 2, an integration level outside 0..7, ell_max < 3
         or a nonpositive response_step.
 
-    Interpolation refinement divides intervals, retaining every old sample.
-    The boosted cutoff ell_max*boost appends cells to the boost-1
-    logarithmic grid without moving its anchors at ell=2 and ell=ell_max;
-    a different base ell_max defines a different grid. Gaussian quadrature
-    nodes and weights refine together; they are not interpolation nodes and
-    need not retain their old positions. High resolution alone is not proof
-    of covariance/Fisher convergence.
+    Interpolation refinement divides intervals, keeping every sample of
+    the coarser grid. The boosted cutoff ell_max*boost appends cells to
+    the boost-1 logarithmic grid without moving its anchors at ell=2 and
+    ell=ell_max; a different base ell_max defines a different grid.
+
+    Gaussian quadrature nodes and weights refine together; they are not
+    interpolation nodes and need not keep the positions of the coarser
+    rule. High resolution alone is not proof of covariance/Fisher
+    convergence.
     """
     # --- 1. THE PUBLIC BOOST: ONE OF THE FOUR SUPPORTED LEVELS ---
 
@@ -321,6 +365,7 @@ def load_covariance_accuracy(
                          covariance_accuracy keyword arguments.
         accuracy_boost = optional overall boost; None uses the YAML value.
         overrides      = optional internal controls overriding that file.
+
     Returns:
         The resolved covariance_accuracy mapping. Unknown keys raise
         TypeError at the covariance_accuracy call, so misspelled accuracy
@@ -344,7 +389,9 @@ def log_multipole_grid(samples):
     log(ell + 1/2). Reject a distorted grid before computing any weights.
 
     Arguments: samples = one-dimensional table of multipoles.
+
     Returns: the log coordinates and the mean interval between nodes.
+
     Raises: ValueError for an invalid or nonuniform integration grid.
     """
     ell = np.asarray(samples, dtype=float)
@@ -378,11 +425,13 @@ def non_gaussian_multipoles(
         samples = finite 1D array, uniform in ln(ell+1/2), starting at two and
                   covering ell_max. covariance_accuracy supplies nested nodes.
         ell_max = last measured/integrated signal multipole, at least two.
+
     Returns:
         Owned float array containing the original nodes through the first
         node at or above ell_max. The endpoint is never moved to ell_max.
         Fourier bands can end below the real-space cutoff, so unused upper
         samples are removed before the expensive halo calculations.
+
     Raises:
         ValueError unless samples are finite, increasing, uniform in
         ln(ell+1/2), start at ell=2 and reach ell_max, with ell_max >= 2.
@@ -510,9 +559,10 @@ def cap_mask(
     the cap radius, the integral of P_L from x_c to 1 is
     (P_{L-1}(x_c)-P_{L+1}(x_c))/(2L+1) for L >= 1, and C_L is pi times
     its square. Rotating the cap changes its coefficients but not C_L.
+
     This is a chosen idealized footprint, not a reconstruction of a real
-    survey mask. It follows the raw-mask convention used by nongaussian_cov.c and
-    gaussian_cov.c.
+    survey mask. It follows the raw-mask convention used by
+    nongaussian_cov.c and gaussian_cov.c.
     """
     if not np.isfinite(area_sr) or not 0 < area_sr <= 4*np.pi:
         raise ValueError("area_sr must be finite and inside (0,4*pi]")
@@ -577,11 +627,12 @@ def mask_area(mask_cl):
     with Y_00 = 1/sqrt(4 pi). A binary mask is 1 on the footprint, so
     W_00 = area/sqrt(4 pi), C_0 = |W_00|^2 = area^2/(4 pi) and
     area = sqrt(4 pi C_0). Example: the full sky (area 4 pi sr) has
-    C_0 = 4 pi, the largest value accepted. For a weighted mask (values
-    between 0 and 1) this instead measures the integral of the weights,
-    which is not the geometric area this covariance model requires. The
-    caller must know that the mask is binary; an angular power spectrum
-    alone cannot show it.
+    C_0 = 4 pi, the largest value accepted.
+
+    For a weighted mask (values between 0 and 1) this instead measures the
+    integral of the weights, which is not the geometric area this
+    covariance model requires. The caller must know that the mask is
+    binary; an angular power spectrum alone cannot show it.
 
     Arguments:
         mask_cl: 1D raw mask power C_L in sr^2, index L (load_mask_cl).
@@ -711,16 +762,19 @@ def correlation_pair_area(
     between the bin edges around one galaxy. w_W is the bin-averaged
     angular correlation of the survey mask: the fraction of those ring
     pairs that stay inside the footprint (1 for a footprint without edges;
-    below 1 near the survey borders and holes). A mask power spectrum gives
-    w_W through the compiled covariance_mask_pair_area; this function
-    instead takes w_W measured in configuration space (for example from
-    source pair counts against an unmasked expectation, as in the DES Y6
-    w_mask of CosmoCov), which also captures masked regions smaller than
-    the pixels of a mask map. A mask-only input does not include the
-    source-clustering factor (1 + w_g, w_g the angular correlation of the
-    source galaxies) of the same pair count. If measured galaxy pairs
-    include it, the input is the full pair-availability factor; the code
-    does not multiply by source clustering again.
+    below 1 near the survey borders and holes).
+
+    A mask power spectrum gives w_W through the compiled
+    covariance_mask_pair_area. This function instead takes w_W measured in
+    configuration space (for example from source pair counts against an
+    unmasked expectation, as in the DES Y6 w_mask of CosmoCov), which also
+    captures masked regions smaller than the pixels of a mask map.
+
+    A mask-only input does not include the source-clustering factor
+    (1 + w_g, w_g the angular correlation of the source galaxies) of the
+    same pair count. If measured galaxy pairs include it, the input is the
+    full pair-availability factor; the code does not multiply by source
+    clustering again.
 
     Example: area_sr = 0.1, one bin from 10 to 20 arcmin
     (2.909e-3 to 5.818e-3 rad) and w_W = 0.95 give a ring of
@@ -765,7 +819,7 @@ def correlation_pair_area(
 
 
 def angular_rule(
-    nquad,  # supported GSL Gauss-Legendre size: 64
+    nquad,  # supported GSL Gauss-Legendre size, from 64 to 8192 nodes
     npanel,  # number of panels, between 1 and 40
     interface,  # project binding exposing covariance_integration_rule
 ):
@@ -790,11 +844,12 @@ def angular_rule(
     When K approximately equals Q, the internal wavenumber |K+Q| changes
     rapidly near theta=pi. Panel edges are pi-pi/2^j for j=0..npanel-1,
     then pi: widths halve toward that endpoint, and the last two panels
-    share the finest width pi/2^(npanel-1). At the cap of 40 panels this
-    width, about 6e-12 rad, still spans about 1e4 rounding steps of pi.
-    The last panel reaches pi, but Gaussian nodes never touch the singular
-    endpoint. Callers refine both counts rather than treating them as a
-    universal production setting.
+    share the finest width pi/2^(npanel-1).
+
+    At the cap of 40 panels this width, about 6e-12 rad, still spans about
+    1e4 rounding steps of pi. The last panel reaches pi, but Gaussian nodes
+    never touch the singular endpoint. Callers refine both counts rather
+    than treating them as a universal production setting.
     """
     if not isinstance(nquad, (int, np.integer)) or nquad not in (
         64,
@@ -902,10 +957,12 @@ def limber_spectra(
                           False keeps linear bias.
 
         batch_size      = positive multipole count per C call; storage only.
+
     Returns:
         The C snapshot layout: spectra [nell,nfield,nfield], geometry
         [4,nradial], windows [3,nfield,nradial], nlens and nsource. Arrays
         are owned. Geometry and base windows come from the first batch.
+
         Spectra are dimensionless; geometry rows are a, chi, f_K and dchi,
         with distances in c/H0. Base windows have inverse-distance units;
         their rows are density, lensing (magnification for lenses) and
@@ -998,6 +1055,7 @@ def observed_spectra(
         spectra = float [nell,nfield,nfield] core spectra; lenses first.
         ell     = float [nell] multipoles >= 2.
         nlens   = count of leading scalar galaxy fields.
+
     Returns:
         owned float64 array of the same shape, with one spin-conversion
         factor per source leg. Input spectra are not modified.
@@ -1061,6 +1119,7 @@ def gaussian_block(
         include_noise_noise = keep pure noise products for bandpowers;
                               real-space callers instead add the analytic pair
                               term below.
+
     Returns:
         owned [nleft,nright] covariance block. The C projection can compute
         arbitrary rectangular blocks without MPI calls or global work queues.
@@ -1166,6 +1225,7 @@ def realspace_block(
         probe_left, probe_right = 0 xi+, 1 xi-, 2 gamma_t, or 3 w(theta).
         pair_area_sr2 = positive [nbin] ordered-pair areas from the mask.
         return_signal_mixed = also return the block before adding pure pair noise.
+
     Returns:
         [nbin,nbin] block for one common set of disjoint angular bins.
         With return_signal_mixed=True, a pair of blocks in the order
@@ -1259,6 +1319,7 @@ def shear_gaussian(
         a_edges, radial_nquad, nwindow = covariance-owned radial controls.
         angle_nquad  = Gaussian nodes per angular bin.
         mask_ell_max = separate cap-mask multipole cutoff.
+
     Returns:
         dict with gaussian, signal_mixed, pure_noise [2*ntheta,2*ntheta],
         theta_rad centers, pair_area_sr2 and spectrum snapshot. Rows are
@@ -1402,14 +1463,15 @@ def shear_gaussian(
 def halo_mass_edges():
     """Return the default matter-halo integration panels in natural log mass.
 
-    The range is 10^-40 to 10^17 Msun/h. Below 10^4, eleven four-decade
-    panels supply partial integrals for Wynn epsilon extrapolation of I11.
+    The range is 10^-40 to 10^17 Msun/h. Above 10^4, two one-decade
+    panels reach 10^6 and eight equal panels in ln(M) reach 10^17. Below
+    10^4, eleven four-decade panels supply partial integrals for Wynn
+    epsilon extrapolation of I11.
+
     The C code extrapolates only when the first twelve edges match this
     tail, and never extrapolates the higher moments. The tail is a
     numerical continuation of the halo fits, not a calibrated model of
     halos at such small masses. A residual completion fixes I11(0) = 1.
-    Above 10^4, two one-decade panels reach 10^6 and eight equal panels in
-    ln(M) reach 10^17.
 
     Returns:
         Owned float array [22] of ln(M/[Msun/h]) edges for 21 panels.
@@ -1484,18 +1546,21 @@ def halo_trispectrum(
                                must be zero.
         integration_accuracy = 0..7, selecting the stored/generated GSL mass and
                                angle rules and the 20+level angle panels.
+
     Returns:
         dict with first/second k indices and terms [5,nk*(nk+1)/2].
         Term order is 1h, 2h(13), 2h(22), 3h, 4h; units are (c/H0)^9.
         Each pair appears once, including the diagonal.
+
     Raises:
         ValueError for nonzero mnu, a k that is not a nonempty positive 1D
         array, or an invalid accuracy control.
     """
     # --- 1. INPUT CHECKS ---
 
-    # The halo moments are cb quantities; the module docstring explains why
-    # combining them with total-matter formulas is valid only for mnu = 0.
+    # The halo moments are cb quantities; the comment that opens the halo
+    # section explains why combining them with total-matter formulas is
+    # valid only for mnu = 0.
     if 0.0 != mnu:
         raise ValueError("combined halo matter trispectrum requires mnu=0")
     if not np.isscalar(a) or not np.isfinite(a) or not 1./41. <= a < 1.:
@@ -1618,9 +1683,11 @@ def halo_power_response(
         mnu                  = initialized neutrino mass in eV; this
                                prescription needs zero.
         integration_accuracy = 0..7, selecting the stored/generated mass rule.
+
     Returns:
         [na,nk] dimensional dP/d(delta_b), in (c/H0)^3. P is Pdelta, the
         configured nonlinear matter power; delta_b is the long density mode.
+
     Raises:
         ValueError for nonzero mnu, a not 1D, k not [na,nk], k <= 0, or an
         invalid accuracy control.
@@ -1633,10 +1700,11 @@ def halo_power_response(
     The constant 47/21 (growth_coefficient) collects growth (26/21), the
     reference-density term (2) and the -1 from dilating k^3. The dilation
     coefficient 1/3 multiplies the slope of P_2h, without the k^3 factor.
-    The result is D_halo/P_halo times the target nonlinear power. This is a
-    specified halo approximation, not a calibrated nonlinear/tidal
-    response. Refine both the mass rule and the finite-difference step
-    before survey inference.
+    The result is D_halo/P_halo times the target nonlinear power.
+
+    This is a specified halo approximation, not a calibrated
+    nonlinear/tidal response. Refine both the mass rule and the
+    finite-difference step before survey inference.
     """
     # --- 1. INPUT CHECKS AND THE FINITE-DIFFERENCE STEP ---
 
@@ -1770,12 +1838,14 @@ def refine_power_tables(
                      varying fastest, followed by wavenumber: lnP[iz + nz*ik].
         refinement = positive integer number of intervals replacing each
                      original interval. Eight turns 1,500 k nodes into 11,993.
+
     Returns:
         A new dictionary with the dense log10k_2D grid and dense linear,
         nonlinear and cb lnP arrays, flattened in the same order. Other
         inputs are shared unchanged. A factor of one returns a shallow copy
         without inspecting the tables. The supplied dictionary and arrays
         are never modified.
+
     Raises:
         ValueError for a refinement that is not a positive integer, a
         log10k_2D that is not finite, increasing and uniform, or an lnP
@@ -1785,6 +1855,7 @@ def refine_power_tables(
     trispectrum subtracts large terms. At each fixed redshift, a natural
     cubic spline of ln(P) against log10(k) provides the inserted samples.
     Natural means that the spline's second derivative vanishes at each end.
+
     This preparation adds no new CAMB information or extrapolation range.
     It also leaves the table units above unchanged: the conversion from
     h/Mpc and (Mpc/h)^3 to the core length unit c/H0 happens in the core
@@ -1905,6 +1976,7 @@ class DenseLogTable:
         ndense      = integer number of uniform log-k nodes, at least ncoarse.
         logarithmic = interpolate ln(values), requiring positive samples; use
                       False for signed responses (default: False).
+
     Returns:
         A table object; calling it with k returns [...,*k.shape] samples.
         Units are unchanged. Queries outside the specified interval raise
@@ -1980,6 +2052,7 @@ class DenseLogTable:
         Arguments:
             k = finite query wavenumbers of any shape, inside [self.minimum_k,
                 self.maximum_k].
+
         Returns:
             float array [...,*k.shape]; a query outside raises ValueError.
         """

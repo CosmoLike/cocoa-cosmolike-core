@@ -47,8 +47,10 @@ def _archive_path(
       survey    = project adapter.
       override  = optional archive path in an existing directory.
       overwrite = whether replacing the archive is permitted.
+
     Returns:
       Resolved absolute Path for the archive and its run record.
+
     Raises:
       _OutputError for an unusable path, before any numerical work.
     """
@@ -102,20 +104,27 @@ def load_run_configuration(
         output_override = optional command-line path. Otherwise the YAML
                           output must be inside the survey project's chains/.
         overwrite       = CLI replacement policy, or None to inspect settings only.
+
     Returns:
         (settings, run): resolved survey/cosmology settings, with the parsed
         YAML in settings["run_yaml"], and run options containing space,
         threads from OMP_NUM_THREADS, output, timing and optional CAMB path.
+
     Raises:
-        ValueError for unsupported blocks or keys, missing or unphysical
-        cosmology values, nonzero mnu, sampling requests, a missing CAMB
-        directory, a covariance.threads key, an unset or nonpositive
-        OMP_NUM_THREADS (the OpenMP thread count) or a missing output name;
-        also for covariance.cluster_area_table outside the joint cluster
-        forecast, and covariance.mask_pair_correlation in Fourier space.
+        ValueError for any of these YAML problems:
+          - an unsupported block or key, or a sampling request;
+          - a missing or unphysical cosmology value, or a nonzero mnu;
+          - a missing CAMB directory;
+          - a covariance.threads key, or an unset or nonpositive
+            OMP_NUM_THREADS (the OpenMP thread count);
+          - a missing output name;
+          - covariance.cluster_area_table outside the joint cluster
+            forecast, or covariance.mask_pair_correlation in Fourier space.
+
         Fixed params and Cobaya input expressions are accepted. A param with
         a prior needs an explicit evaluate.override; the covariance
         generator never chooses a random reference cosmology.
+
     Side effects:
         Configures Cobaya's logging from the optional debug key.
     """
@@ -250,13 +259,16 @@ def load_run_configuration(
     # --- 6. COVARIANCE CONTROLS AND MEASUREMENT SPACE ---
 
     # dict(...) copies the YAML block, so the pops below leave the run
-    # record in settings["run_yaml"] intact. Three keys of the block are
-    # survey geometry, not accuracy controls: mask_cl (the raw mask power
-    # spectrum), mask_pair_correlation (the measured mask correlation per
-    # angular bin) and cluster_area_table (the cluster-count area per
-    # redshift). They are physical inputs, so they are popped into geometry
-    # before survey.configuration resolves the accuracy controls, and are
-    # added to the settings unchanged afterwards (step 8).
+    # record in settings["run_yaml"] intact.
+    #
+    # Three keys of the block are survey geometry, not accuracy controls:
+    #   - mask_cl, the raw mask power spectrum;
+    #   - mask_pair_correlation, the measured mask correlation per angular
+    #     bin;
+    #   - cluster_area_table, the cluster-count area per redshift.
+    # They are physical inputs, so they are popped into geometry before
+    # survey.configuration resolves the accuracy controls, and are added to
+    # the settings unchanged afterwards (step 8).
     controls = dict(info.get("covariance") or {})
     if "threads" in controls:
         raise ValueError(
@@ -337,16 +349,21 @@ def run_covariance(
         joint         = True for the angular cluster 6x2pt+N adapter.
         argv          = explicit command arguments; None reads the command
                         line.
+
     Returns:
         Path of the written .npz archive. --help prints usage and exits.
+
     Side effects:
         Resolves the YAML, initializes CAMB and the project, applies
         OMP_NUM_THREADS and saves G/SSC/cNG/total. Prepends theory.camb.path
-        to sys.path when given and prints the saved size, plus timings
-        unless the YAML sets timing to false. No plots or eigenproblems run.
-        A disabled build, an unset or non-positive OMP_NUM_THREADS, or
-        invalid output options exit through argparse (status 2), and a
-        rejected YAML setting raises ValueError, all before numerical setup.
+        to sys.path when given. Prints the saved size, plus timings unless
+        the YAML sets timing to false. No plots or eigenproblems run.
+
+        These refusals all happen before numerical setup:
+          - a disabled build, an unset or non-positive OMP_NUM_THREADS, or
+            invalid output options exit through argparse (status 2);
+          - a rejected YAML setting raises ValueError.
+
         A YAML output destination is created when absent; an explicit
         --output override still requires an existing directory.
     """
@@ -375,12 +392,17 @@ def run_covariance(
 
     # getattr returns False when the compiled module lacks the
     # has_covariance flag. parser.error prints the usage and message, then
-    # exits with status 2 without a Python traceback: first the build
-    # check, then OMP_NUM_THREADS (the command takes its OpenMP team only
-    # from the environment, so an unset or non-positive value is refused
-    # before the YAML is read; load_run_configuration keeps its own
-    # ValueError for direct callers). A rejected YAML setting raises
-    # ValueError inside load_run_configuration instead.
+    # exits with status 2 without a Python traceback.
+    #
+    # The checks run in this order:
+    #   - the build check;
+    #   - OMP_NUM_THREADS: the command takes its OpenMP team only from the
+    #     environment, so an unset or non-positive value is refused before
+    #     the YAML is read (load_run_configuration keeps its own ValueError
+    #     for direct callers);
+    #   - the output destination.
+    # A rejected YAML setting raises ValueError inside
+    # load_run_configuration instead.
     if not getattr(
         interface,
         "has_covariance",

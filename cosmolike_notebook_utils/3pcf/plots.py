@@ -1,9 +1,14 @@
 """Plot supplied three-point arrays without changing their scientific model.
 
-Map3 is an aperture third moment. Gamma contains the four complex natural
-shear correlations. Neither a signed IA component nor an imaginary Gamma
-that vanishes is an excluded measurement. Exclusion is an explicit flag.
-No input is changed, interpolated, reordered or saved by these functions.
+Map3 is the aperture third moment <M_ap^3>. An aperture mass M_ap(R) is a
+weighted average of the projected density over a circle of radius R, with
+a filter whose integral is zero. Gamma contains the four complex natural
+shear correlations Gamma_0..Gamma_3 of a galaxy triangle. IA means
+intrinsic alignment: galaxy shapes aligned by the local tidal field.
+
+Neither a signed IA component nor an imaginary Gamma that vanishes is an
+excluded measurement. Exclusion is an explicit flag. No input is changed,
+interpolated, reordered or saved by these functions.
 
 Reference comparisons have four named meanings: pointwise percent,
 difference divided by a supplied standard deviation, percent of one fixed
@@ -11,13 +16,26 @@ reference scale per panel, or an absolute difference in the original units.
 Pointwise percent is undefined at a zero reference. Such points stay masked
 and are counted in a diagnostic; absolute and sigma modes retain them.
 
-Reading order: plot_Map3, plot_ia_components, plot_natural_components, and
-plot_code_comparison pass panel arrays to _line_panels. That helper validates
-grids with _frames, transforms comparisons with _residual, and draws one
-observable per panel. plot_Gamma instead validates a two-side complex grid
-with _gamma_map and draws a color map. plot_parameter_errors draws parameter
-summaries rather than data-vector samples. The private _triplets, _range, and
-_styles helpers supply panel names, signed limits, and consistent line styles.
+How to read this module
+-----------------------
+Start with plot_Map3. It and plot_ia_components, plot_natural_components
+and plot_code_comparison pass panel arrays to _line_panels. That helper
+validates grids with _frames, transforms comparisons with _residual and
+draws one observable per panel. plot_Gamma instead validates a two-side
+complex grid with _gamma_map and draws a color map. The private _triplets,
+_range and _styles helpers supply panel names, signed limits and styles.
+
+Three functions stand apart. plot_parameter_errors draws parameter errors
+rather than data-vector samples. plot_ia_operator_placement splits one IA
+aperture moment by physical operator and by galaxy placement.
+check_figure_labels refuses a label or legend that touches a plotted line,
+error bar or filled patch; _touches_box, _error_bars and _touches_error_bar
+test that geometry in display pixels.
+
+A panel is one axes of the figure grid. A curve bank is the array
+values[curve, panel, coordinate] that _frames builds from the supplied
+(coordinate, values) pairs. Skip the label-placement loop at the end of
+_line_panels on a first reading.
 """
 
 import numpy as np
@@ -68,6 +86,8 @@ def _frames(
         if arrays and values.shape != arrays[0].shape:
             raise ValueError("all curve arrays must have the same shape")
         arrays.append(values)
+    # grid[coordinate] is the shared horizontal axis. Stacking the curves
+    # gives the curve bank values[curve, panel, coordinate].
     return grid, np.asarray(arrays)
 
 
@@ -80,6 +100,8 @@ def _triplets(
     if (triples.shape != (count, 3) or triples.dtype.kind not in "iu"
             or np.any(0 > triples)):
         raise ValueError("triplets must contain nonnegative integers [panel,3]")
+    # Print one-based labels, so (0,2,3) reads "(1,3,4)". The supplied order
+    # is kept: with IA, exchanging two sources can change a prediction.
     labels = []
     for (
         first,
@@ -98,6 +120,10 @@ def _residual(
     reference_scale,  # scale used for residuals relative to the reference
 ):
     """Transform a curve bank [curve,panel,x] while retaining signed values."""
+    # reference[panel, x] gains a leading axis ([None, :, :]), so one
+    # reference serves every curve. Each branch returns (residual bank, axis
+    # notation, units tag); the tag "original" means the residual keeps the
+    # units of the plotted quantity.
     difference = values - reference[None, :, :]
     if not np.all(np.isfinite(difference)):
         raise ValueError("subtraction overflowed; use consistent physical units")
@@ -122,6 +148,8 @@ def _residual(
             "sigma",
         )
     if "scaled" == mode:
+        # scale[panel] is s_ref: the peak |reference| of each panel by
+        # default, or the supplied value (a scalar serves every panel).
         if reference_scale is None:
             scale = np.max(np.abs(reference), axis=1)
         else:
@@ -197,6 +225,8 @@ def _styles(
     if legend is not None and len(legend) != count:
         raise ValueError("legend needs one label per curve")
     if param is None:
+        # Colorblind-safe palette, cycled when no sweep parameter sets the
+        # colors.
         category_colors = (
             "#0072B2",
             "#E69F00",
@@ -215,9 +245,14 @@ def _styles(
             raise ValueError("param needs one finite value per curve")
         low = float(np.min(parameters))
         high = float(np.max(parameters))
+        # Equal sweep values get a unit-wide color range, so the
+        # normalization never divides by zero.
         if low == high:
             low -= 0.5
             high += 0.5
+        # Keep only the 0.12 to 0.8 part of the colormap: its extreme ends
+        # can be too pale or too dark to tell apart. The colorbar uses the
+        # same restricted map, so it matches the curves.
         source = plt.get_cmap(cmap)
         sampled = source(np.linspace(
             0.12,
@@ -227,6 +262,9 @@ def _styles(
         readable = colors.LinearSegmentedColormap.from_list("threepcf", sampled)
         mapping = ScalarMappable(norm=colors.Normalize(low, high), cmap=readable)
         palette = mapping.to_rgba(parameters)
+    # Redundant encoding: color, line width, marker and line style all
+    # change from one curve to the next, so curves stay distinct without
+    # color.
     settings = []
     for index in range(count):
         line = {
@@ -251,6 +289,8 @@ def _styles(
             ][index % 4],
             "label": None if legend is None else legend[index],
         }
+        # A user sequence replaces the default of that property and is
+        # cycled when it is shorter than the number of curves.
         for name, sequence in (
             ("marker", marker),
             ("linestyle", linestyle),
@@ -354,13 +394,18 @@ def _line_panels(
       markersize        = plotted marker size in points.
       colorbar          = whether to draw a parameter-sweep colorbar.
       colorbarshrink    = fraction of the available colorbar length.
+
     Returns:
       (figure, axes[nrow,ncol]) when show is None; otherwise None.
+
     Raises:
       ValueError or TypeError for inconsistent arrays or invalid layout options.
+
     Side effects:
       Creates a Matplotlib figure and displays it when show is not None.
     """
+    # values[curve, panel, coordinate]: count curves drawn in each of the
+    # panels.
     coordinate, values = _frames(curves=curves, name="curves")
     (
         count,
@@ -375,6 +420,7 @@ def _line_panels(
         raise ValueError("a logarithmic coordinate must be strictly positive")
     if isinstance(ncols, (bool, np.bool_)) or int(ncols) != ncols or 1 > ncols:
         raise ValueError("ncols must be a positive integer")
+    # Never more columns than panels; nrows rounds panels / ncols up.
     ncols = min(int(ncols), panels)
     nrows = (panels + ncols - 1) // ncols
     if excluded is None:
@@ -397,6 +443,8 @@ def _line_panels(
         linestyle=linestyle,
         linewidth=linewidth,
     )
+    # Optional observed points: observed and uncertainty are
+    # [panel, coordinate] arrays, drawn as error bars on an absolute plot.
     observed = None
     uncertainty = None
     if data is not None:
@@ -411,6 +459,8 @@ def _line_panels(
             raise ValueError("data need finite nonnegative sigma [panel,coordinate]")
         if reference is not None:
             raise ValueError("data error bars belong to an absolute-value plot")
+    # ordinate is the vertical-axis label. scaled[panel] is the display
+    # factor alpha of each panel; 1 means unscaled.
     ordinate = quantity_label
     scaled = np.ones(panels)
     if reference is not None:
@@ -438,6 +488,8 @@ def _line_panels(
     elif rescale is not None:
         if 1 != rescale:
             raise ValueError("rescale is None or 1 for an annotated power-of-ten scale")
+        # alpha = 10^-floor(log10(peak)) puts each panel's peak |value| in
+        # [1, 10). An all-zero panel keeps alpha = 1.
         peaks = np.max(np.abs(values), axis=(0, 2))
         nonzero = 0 < peaks
         scaled[nonzero] = 10.0 ** (-np.floor(np.log10(peaks[nonzero])))
@@ -449,13 +501,18 @@ def _line_panels(
     bounds = None
     if ylim is not None:
         bounds = np.asarray(ylim, dtype=float)
+        # One pair serves every row: bounds becomes [nrows, 2].
         if bounds.shape == (2,):
             bounds = np.tile(bounds, (nrows, 1))
         if (bounds.shape != (nrows, 2) or not np.all(np.isfinite(bounds))
                 or np.any(bounds[:, 1] <= bounds[:, 0])):
             raise ValueError("ylim is one increasing pair or one pair per panel row")
+    # Default size: 4.2 x 3.2 inches per panel, plus 0.6 inch for the
+    # shared labels.
     if figsize is None:
         figsize = (4.2 * ncols, 3.2 * nrows + 0.6)
+    # axes[row, column]; squeeze=False keeps the 2D array even for one
+    # panel. A row shares its y axis only for residuals or rescaled values.
     figure, axes = plt.subplots(
         nrows=nrows,
         ncols=ncols,
@@ -465,10 +522,13 @@ def _line_panels(
         sharey="row" if reference is not None or 1 == rescale else False,
         constrained_layout=True,
     )
+    # Any failure after this point closes the figure, so a notebook keeps no
+    # half-drawn plot.
     try:
         active = []
         annotations = []
         for panel, axis in enumerate(axes.flat):
+            # Grid cells after the last panel stay hidden.
             if panel >= panels:
                 axis.set_visible(False)
                 continue
@@ -488,6 +548,7 @@ def _line_panels(
                     transform=axis.transAxes,
                     fontsize=bintextsize,
                 )
+                # Kept for the placement check after layout.
                 annotations.append((panel, axis, annotation, labels[panel]))
             # A small aperture bank is clearer at its actual radii than with
             # several crowded logarithmic minor labels such as 2x10^1,3x10^1.
@@ -497,6 +558,8 @@ def _line_panels(
                 axis.xaxis.set_minor_formatter(NullFormatter())
             axis.tick_params(axis="x", labelsize=xaxisticklabelsize)
             axis.tick_params(axis="y", labelsize=yaxisticklabelsize)
+            # An excluded panel keeps its label and an "excluded" note but
+            # draws no curve.
             if excluded[panel]:
                 axis.text(
                     0.5,
@@ -530,6 +593,8 @@ def _line_panels(
                     label="Data",
                     zorder=5,
                 )
+            # Name the factor alpha that multiplied this panel: beside the
+            # title, or in the lower-left corner of the panel.
             if reference is None and 1 == rescale and 1 != scaled[panel]:
                 exponent = int(np.rint(np.log10(scaled[panel])))
                 factor = rf"$\alpha=10^{{{exponent}}}$"
@@ -547,6 +612,7 @@ def _line_panels(
                         transform=axis.transAxes,
                         fontsize=max(10, bintextsize-3),
                     )
+            # Every point of this panel is a masked zero-reference ratio.
             if not np.any(np.isfinite(values[:, panel])):
                 axis.text(
                     0.5,
@@ -559,6 +625,7 @@ def _line_panels(
         # Some Matplotlib versions merge logarithmic error-bar collection
         # coordinates into the automatic data limits. All curves and data use
         # this one declared coordinate grid, so set its bounds explicitly.
+        # On a log axis the 3 percent margin is measured in ln(coordinate).
         if 1 < coordinate.size:
             limits = np.array([coordinate[0], coordinate[-1]])
             if "log" == xscale:
@@ -569,7 +636,8 @@ def _line_panels(
                 limits = np.exp(limits)
             axes[0, 0].set_xlim(limits)
         # Residuals and rescaled panels share one band per row. Absolute
-        # unscaled panels retain their own physical amplitude range.
+        # unscaled panels retain their own physical amplitude range. A row
+        # range covers every visible curve value and error-bar end.
         shared = reference is not None or 1 == rescale
         for row in range(nrows):
             selection = slice(row * ncols, min((row + 1) * ncols, panels))
@@ -607,6 +675,9 @@ def _line_panels(
                         )
                     limits = _range(values=displayed)
                 axes[row, column].set_ylim(limits)
+        # One shared figure legend (above the grid by default), from the
+        # first panel with labeled artists. A bad legendloc closes the
+        # figure, then raises.
         if legend is not None or data is not None:
             for axis in active:
                 handles, names = axis.get_legend_handles_labels()
@@ -625,6 +696,7 @@ def _line_panels(
                         plt.close(figure)
                         raise
                     break
+        # colorbar = None, 0 or False suppresses the sweep colorbar.
         if mapping is not None and colorbar not in (
             None,
             0,
@@ -640,9 +712,14 @@ def _line_panels(
                 bar.set_label(colorbarlabel, fontsize=15)
         figure.supxlabel(coordinate_label, fontsize=xaxislabelsize)
         figure.supylabel(ordinate, fontsize=yaxislabelsize)
+        # Panels of a shared band are glued together with a near-zero gap.
         if shared and 1 < coordinate.size:
             figure.get_layout_engine().set(wspace=0.02, hspace=0.02)
-        # Layout once before testing text boxes in display coordinates.
+        # Place each in-panel bin label clear of the data. Draw once so the
+        # text boxes have their final pixel positions, then try the requested
+        # position and three corners in turn. The lower-left corner comes
+        # last, and only when the alpha factor is not there. When every
+        # position collides, the label moves above the panel as its title.
         figure.canvas.draw()
         renderer = figure.canvas.get_renderer()
         for panel, axis, annotation, panel_label in annotations:
@@ -657,6 +734,9 @@ def _line_panels(
             if not (reference is None and 1 == rescale
                     and 1 != scaled[panel]):
                 candidates.append((0.06, 0.06))
+            # dict.fromkeys keeps the candidates in order and drops a repeat
+            # (the requested position can equal a corner). The else branch
+            # of this for loop runs only when no position was clear.
             for position in dict.fromkeys(candidates):
                 annotation.set_position(position)
                 box = annotation.get_window_extent(renderer=renderer)
@@ -666,6 +746,8 @@ def _line_panels(
                     marker = line.get_marker()
                     if marker not in (None, "None", "", " "):
                         width = max(width, line.get_markersize())
+                    # Clearance in pixels: 2 plus half the line width or
+                    # marker size, from points to pixels (points * dpi / 72).
                     padding = 2.0 + width * figure.dpi / 144.0
                     if _touches_box(line=line, box=box, radius=padding):
                         collision = True
@@ -685,6 +767,9 @@ def _line_panels(
             else:
                 annotation.remove()
                 axis.set_title(panel_label, fontsize=bintextsize, pad=5)
+        # In a glued row only the first column keeps y tick labels. Each
+        # visible entry is (axes, is first column, is last panel of the row);
+        # the helper hides x tick labels that would collide at a shared edge.
         if shared and 1 < coordinate.size:
             for row in range(nrows):
                 visible = []
@@ -726,7 +811,7 @@ def plot_Map3(
     sigma=None,  # matching standard deviations, for residual="sigma" or data bars
     data=None,  # optional (R, observed values), requiring sigma, in absolute mode
     residual="percent",  # percent, sigma, scaled or absolute; used only with a reference
-    reference_scale=None,  # scalar or[ntriplet] positive scale for scaled residuals
+    reference_scale=None,  # scalar or [ntriplet] positive scale for scaled residuals
     legend=None,  # one label per curve
     marker=None,  # marker symbols for the plotted curves
     linestyle=None,  # line styles for the curves
@@ -767,7 +852,7 @@ def plot_Map3(
 
       residual        = percent, sigma, scaled or absolute; used only with a
                         reference.
-      reference_scale = scalar or[ntriplet] positive scale for scaled residuals; None
+      reference_scale = scalar or [ntriplet] positive scale for scaled residuals; None
                         uses max(abs(reference)) in each panel, refusing a zero panel.
 
       marker, linestyle, linewidth = cycled sequences.
@@ -794,6 +879,7 @@ def plot_Map3(
       bintextpos      = panel-label position in axes fractions; None places the labels
                         above the axes instead.
       bintextsize     = text size of the bin annotations.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes[nrows,ncols]) when show=None. Inputs are never modified.
@@ -803,6 +889,8 @@ def plot_Map3(
     Diagonal error bars do not show cross correlations or a Fisher constraint.
     """
     try:
+        # Validate here only to count the panels for the triplet labels;
+        # _line_panels validates the same curves again before drawing.
         _, values = _frames(curves=map3, name="map3")
         labels = _triplets(values=triplets, count=values.shape[1])
         return _line_panels(
@@ -929,6 +1017,7 @@ def plot_ia_components(
       bintextpos         = panel-label position in axes fractions; None places the
                            labels above the axes instead.
       bintextsize        = text size of the bin annotations.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. Inputs are never modified.
@@ -1060,6 +1149,7 @@ def plot_natural_components(
       bintextpos         = panel-label position in axes fractions; None places the
                            labels above the axes instead.
       bintextsize        = text size of the bin annotations.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes[2,4]) when show=None. Inputs are never modified.
@@ -1077,6 +1167,8 @@ def plot_natural_components(
         )
         if 4 != values.shape[1] or not slice_label or not projection:
             raise ValueError("four components, slice_label and projection are required")
+        # Stack real parts over imaginary parts: complex[4, nx] becomes
+        # real[8, nx], drawn as two rows of four panels (Re Gamma_0..3 on top).
         curves = []
         for curve in values:
             curves.append((coordinate, np.concatenate((curve.real, curve.imag), axis=0)))
@@ -1098,6 +1190,7 @@ def plot_natural_components(
         for part in (r"\operatorname{Re}", r"\operatorname{Im}"):
             for component in range(4):
                 labels.append(rf"${part}\Gamma_{component}$")
+        # show=None returns the figure, so the slice label can be added below.
         result = _line_panels(
             curves=curves,
             reference=reference,
@@ -1163,7 +1256,7 @@ def plot_Gamma(
     component=0,  # index of the natural shear component
     part="real",  # real or imaginary part to plot
     residual="percent",  # percent, sigma, scaled or absolute as in plot_Map3
-    reference_scale=None,  # optional positive scalar or[ntriplet] for scaled residual
+    reference_scale=None,  # optional positive scalar or [ntriplet] for scaled residual
     sigma=None,  # optional positive[ntriplet,ntheta1,ntheta2] for sigma residual
     limits=None,  # optional increasing color bounds; must include every finite value
     ncols=4,  # number of columns of panels
@@ -1198,7 +1291,7 @@ def plot_Gamma(
       part               = the real or imaginary part to plot: "real" or "imag".
 
       residual           = percent, sigma, scaled or absolute as in plot_Map3.
-      reference_scale    = optional positive scalar or[ntriplet] for scaled residual.
+      reference_scale    = optional positive scalar or [ntriplet] for scaled residual.
       sigma              = optional positive[ntriplet,ntheta1,ntheta2] for sigma
                            residual.
 
@@ -1220,14 +1313,18 @@ def plot_Gamma(
       bintextpos         = panel-label position in axes fractions; None places the
                            labels above the axes instead.
       bintextsize        = text size of the bin annotations.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. Inputs are never modified.
 
-    This is the two-side diagnostic used for ReGamma0 in the TATT paper's
-    Figures 1–2. It draws supplied calculations; it does not reproduce that
-    paper's physical inputs. Gray cells mark an undefined percent ratio,
-    and the colorbar states their count. No percentile clipping is applied.
+    This is the two-side diagnostic used for ReGamma0 in Figures 1 and 2 of
+    the TATT three-point study (arXiv:2601.09133); TATT is the tidal
+    alignment and tidal torquing model. It draws supplied calculations; it
+    does not reproduce that paper's physical inputs.
+
+    Gray cells mark an undefined percent ratio, and the colorbar states
+    their count. No percentile clipping is applied.
     """
     try:
         if param is not None or part not in ("real", "imag"):
@@ -1249,6 +1346,8 @@ def plot_Gamma(
             values,
         ) = _gamma_map(gamma=gamma)
         labels = _triplets(values=triplets, count=values.shape[0])
+        # selected[ntriplet, ntheta1, ntheta2]: the chosen part of one
+        # natural component, one map per source triplet.
         selected = values[:, int(component)].real
         symbol = rf"$\operatorname{{Re}}\Gamma_{component}$"
         if "imag" == part:
@@ -1273,6 +1372,8 @@ def plot_Gamma(
                 if errors.shape != selected.shape:
                     raise ValueError("sigma needs exactly [ntriplet,ntheta1,ntheta2]")
                 errors = errors.reshape(selected.shape[0], -1)
+            # _residual works on [curve, panel, x] banks: the two side axes
+            # are flattened into x, then the map shape is restored.
             (
                 transformed,
                 notation,
@@ -1294,6 +1395,9 @@ def plot_Gamma(
             raise ValueError("ncols must be a positive integer")
         ncols = min(int(ncols), len(labels))
         nrows = (len(labels) + ncols - 1) // ncols
+        # Default color limits are symmetric, +-max|value|, so zero sits at
+        # the center of the diverging colormap. Supplied limits must contain
+        # every finite value: no cell is clipped.
         finite = selected[np.isfinite(selected)]
         if limits is None:
             maximum = 1.0 if 0 == finite.size else float(np.max(np.abs(finite)))
@@ -1309,6 +1413,8 @@ def plot_Gamma(
                 raise ValueError("limits would clip values; include the complete range")
         if figsize is None:
             figsize = (4 * ncols + 0.7, 3.6 * nrows)
+        # A copy of the colormap draws undefined (NaN) cells gray without
+        # changing the registered colormap.
         palette = plt.get_cmap(cmap).copy()
         palette.set_bad("0.55")
         figure, axes = plt.subplots(
@@ -1387,6 +1493,7 @@ def plot_Gamma(
             return None
         return figure, axes
     except (ValueError, TypeError) as error:
+        # figure exists only when the error came after plt.subplots.
         if "figure" in locals():
             plt.close(figure)
         print(f"Bad Input (Gamma map): {error}")
@@ -1394,7 +1501,12 @@ def plot_Gamma(
 
 
 def _gamma_map(gamma):
-    """Validate a rectangular two-side Gamma grid without changing its order."""
+    """Validate a rectangular two-side Gamma grid without changing its order.
+
+    Returns:
+      (theta1[ntheta1], theta2[ntheta2], values[ntriplet,4,ntheta1,ntheta2]),
+      with the side grids in arcmin and values complex.
+    """
     if not isinstance(gamma, (list, tuple)) or 3 != len(gamma):
         raise ValueError("gamma needs (theta1,theta2,values)")
     first = np.asarray(gamma[0], dtype=float)
@@ -1467,6 +1579,7 @@ def plot_code_comparison(
       show             = display the finished figure.
       plot_options     = additional named display controls accepted by
                          plot_ia_components.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axes) when show=None. No array is changed or saved.
@@ -1475,6 +1588,8 @@ def plot_code_comparison(
     pointwise percent difference or statistical significance. For exactly
     zero reference rows choose absolute mode or supply a physical scale.
     """
+    # Without labels the rows are named Series 1, Series 2, ...; the
+    # reference sets their count. plot_options pass through unchanged.
     if labels is None:
         shape = np.shape(reference)
         if 2 != len(shape):
@@ -1519,9 +1634,11 @@ def plot_parameter_errors(
       legend        = one calculation label per error array, or numbered curves.
       labels        = optional mathematical display labels matching names.
       figsize, show = inches and display/return control.
+
     Returns:
       0 with a named diagnostic for invalid input, None after display, or
       (figure, axis) when show=None. No Fisher inversion is performed.
+
     Raises:
       ValueError when the finished legend overlaps the axes or leaves the figure.
 
@@ -1529,6 +1646,7 @@ def plot_parameter_errors(
     when the supplied errors have an agreed common unit or normalization.
     Ratios compare the same parameter and prior definition. Conditional
     errors 1/sqrt(F_aa) must not be labeled marginalized errors here.
+
     Lines join categorical positions only to identify a calculation; they
     do not interpolate between different physical parameters. Colors, marker
     shapes and widths distinguish calculations. An outside legend is checked
@@ -1566,6 +1684,8 @@ def plot_parameter_errors(
         if figsize is None:
             figsize = (max(7.0, 0.7 * len(names)), 4.8)
         figure, axis = plt.subplots(figsize=figsize, constrained_layout=True)
+        # One categorical position per parameter. The calculations sit side
+        # by side within a 0.7-wide slot around it, so markers do not overlap.
         locations = np.arange(len(names))
         width = 0.7 / len(values)
         colors = (
@@ -1620,6 +1740,8 @@ def plot_parameter_errors(
         if errors_ref is not None:
             displayed = np.concatenate((displayed, np.array([1.0])))
         axis.set_ylim(_range(values=displayed))
+        # Add the legend, then draw once so the legend and the axes have
+        # their final pixel boxes.
         key = figure.legend(
             loc="outside upper center",
             ncol=min(len(values), 2),
@@ -1636,6 +1758,8 @@ def plot_parameter_errors(
         print(f"Bad Input (parameter errors): {error}")
         return 0
 
+    # These layout checks sit outside the try block: they raise ValueError
+    # to the caller instead of printing a Bad Input message.
     if key_box.overlaps(axes_box):
         plt.close(fig=figure)
         raise ValueError("Outside legend overlaps the parameter axes.")
@@ -1665,11 +1789,15 @@ def _touches_box(
       line   = visible Matplotlib Line2D artist.
       box    = text bounding box in display pixels.
       radius = extra clearance in pixels, including marker/line thickness.
+
     Returns:
       True when a drawn path or marker intersects the expanded visible box.
+
     Raises:
       ValueError for custom clipping or marker subsampling not checked here.
     """
+    # Keep only the part of the padded box inside the line's clip rectangle:
+    # a line segment outside the axes is not drawn.
     target = box.padded(radius)
     if line.get_clip_on():
         if line.get_clip_path() is not None:
@@ -1679,6 +1807,8 @@ def _touches_box(
             target = Bbox.intersection(target, clip)
             if target is None:
                 return False
+    # The line's vertices in display pixels. A visible line style tests the
+    # connecting segments; a visible marker tests each vertex.
     path = line.get_path().transformed(line.get_transform())
     if line.get_linestyle() not in (
         None,
@@ -1703,7 +1833,16 @@ def _touches_box(
 
 
 def _error_bars(axis):
-    """Collect visible error-bar segments in display pixels after layout."""
+    """Collect visible error-bar segments in display pixels after layout.
+
+    Returns:
+      list of (path, clip box or None) pairs, one per error-bar segment.
+
+    Raises:
+      ValueError for a visible collection that is not a LineCollection.
+    """
+    # Matplotlib draws error bars as a LineCollection. Any other visible
+    # collection is refused rather than left unchecked.
     paths = []
     for collection in axis.collections:
         if not collection.get_visible() or 0.0 == collection.get_alpha():
@@ -1722,7 +1861,11 @@ def _touches_error_bar(
     paths,  # error bars in display coordinates
     box,  # label bounds in pixels
 ):
-    """An error bar hidden outside the panel cannot obscure its label."""
+    """Return True when a visible error-bar segment touches a label box.
+
+    The box is padded by 2 pixels and cut to each bar's clip rectangle: an
+    error bar hidden outside the panel cannot obscure its label.
+    """
     for path, clip in paths:
         target = box.padded(2.0)
         if clip is not None:
@@ -1735,14 +1878,19 @@ def _touches_error_bar(
 def check_figure_labels(figure):
     """Refuse annotation or legend placement that touches a plotted line.
 
+    The figure is drawn once, then every visible text and legend box is
+    tested in display pixels. The check covers connected or marker-only
+    lines, error-bar line collections, filled patches, rectangular line
+    clipping and markers at every point. Other collection types fail
+    rather than go unchecked. Hidden artists are ignored. Tick labels are
+    not checked, and no artist is moved.
+
     Arguments:
       figure = Matplotlib figure with line plots and optional annotations.
+
     Returns:
-      nothing after drawing and checking the final layout. Hidden artists
-      are ignored. Axis tick labels are not annotations and are not moved.
-      Supports ordinary connected or marker-only lines, error-bar line
-      collections, filled patches, rectangular line clipping, and markers
-      at every point. Other collection types fail rather than go unchecked.
+      None after drawing and checking the final layout.
+
     Raises:
       ValueError naming a label that intersects a line, error bar, or filled
       patch, or a legend that extends beyond the figure. The caller can move
@@ -1750,6 +1898,9 @@ def check_figure_labels(figure):
     """
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
+    # labels: the boxes to check (figure texts and legends, then each visible
+    # axes' texts, title, axis labels and legend). lines, filled_paths and
+    # segment_paths: the marks those boxes must clear.
     labels = list(figure.texts) + list(figure.legends)
     lines = []
     filled_paths = []
@@ -1779,6 +1930,7 @@ def check_figure_labels(figure):
     for label in labels:
         if not label.get_visible():
             continue
+        # An empty title or axis label occupies no space.
         if hasattr(label, "get_text") and not label.get_text():
             continue
         box = label.get_window_extent(renderer=renderer)
@@ -1786,6 +1938,7 @@ def check_figure_labels(figure):
             # The geometric path contains line segments, while markers have
             # a finite size in points. Expand the text box by that radius
             # and a two-pixel gap before checking the full transformed path.
+            # The radius is in points; points * dpi / 72 are pixels.
             radius = line.get_linewidth() / 2.0
             if line.get_marker() not in (
                 None,
@@ -1812,6 +1965,7 @@ def check_figure_labels(figure):
             if target is not None and path.intersects_bbox(target, filled=True):
                 name = label.get_text() if hasattr(label, "get_text") else "legend"
                 raise ValueError(f"Move {name}: its label touches a filled patch.")
+    # A figure legend placed outside the axes must still fit in the figure.
     for legend in figure.legends:
         box = legend.get_window_extent(renderer=renderer)
         if (box.x0 < figure.bbox.x0 or box.x1 > figure.bbox.x1
@@ -1834,11 +1988,14 @@ def plot_ia_operator_placement(
                Placement order is GGG, GGI, GIG, IGG, GII, IIG, IGI, III.
       title  = optional source-triple/assumption label above both panels.
       show   = display by default; None returns figure/axes without displaying.
+
     Returns:
       (figure, axes[2]) when show is None, None after display, or 0 after
       printing one input error.
+
     Raises:
       ValueError if the selected figure size cannot fit a legend below the axes.
+
     Side effects:
       Creates a Matplotlib figure; no rcParams or physical state is changed.
     """
@@ -1865,10 +2022,14 @@ def plot_ia_operator_placement(
     gravity = components[0, 0]
     # sum over the eight galaxy placements for each operator, in units
     # of the gravity-only GGG moment
+    # numpy warnings are silenced here because every result is tested for
+    # finite values right below. operator_curves is [5, nrow].
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         operator_curves = np.sum(components, axis=1) / gravity[None, :]
-        # Keep the density-weighting and tidal-torque terms per placement.
+        # Keep the density-weighting and tidal-torque terms (operators 2
+        # and 3) per placement: residual is [8, nrow].
         residual = np.sum(components[2:4], axis=0) / gravity[None, :]
+        # The four IA operators summed; gravity (operator 0) is left out.
         operator_total = np.sum(operator_curves[1:], axis=0)
         placement_curves = (
             np.sum(residual[1:4], axis=0),
@@ -1982,6 +2143,8 @@ def plot_ia_operator_placement(
     )
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
+    # Each legend must fit in the figure and clear both panels and their
+    # x-axis labels.
     for axis in axes:
         bounds = axis.get_legend().get_window_extent(renderer=renderer)
         if (bounds.x0 < figure.bbox.x0 or bounds.x1 > figure.bbox.x1

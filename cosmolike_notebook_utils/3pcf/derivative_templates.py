@@ -1,8 +1,31 @@
-"""Compare local parameter responses in the measurement's error units.
+"""Compare parameter responses and plot Fisher accuracy checks.
+
+Two groups of functions share this module. Both work on supplied arrays
+only: they calculate no physical prediction, add no priors and write no
+files. Here xi means the two-point shear correlations xi_+ and xi_-, and
+Map3 the aperture third moment <M_ap^3>.
+
+- Derivative templates. A template is the response Delta_p * dmu/dp of
+  every data-vector row to a step Delta_p of one parameter p, where mu is
+  the mean prediction. compare_templates fits one template with another
+  using the full covariance; plot_derivative_templates draws the result.
+- Fisher accuracy checks. A Fisher forecast uses finite-difference
+  derivatives, and its figure of merit (FoM) summarizes the constraint on
+  two parameters. plot_noise_contributions, plot_accuracy_screen,
+  plot_full_checks and plot_xi_preflight show saved checks of the
+  numerical settings behind those derivatives.
 
 Diagonal errors keep each plotted point attached to its observable and angle.
 Fits use the full covariance, including correlations between observables.
-These array operations calculate no physical prediction and add no priors.
+
+How to read this module
+-----------------------
+Start with compare_templates. It divides every row by its error sqrt(C_ii),
+factors the correlation matrix and fits the target with the mimic twice:
+on the xi rows and on all rows. plot_derivative_templates draws those
+arrays. The four accuracy plotters are independent of the fit;
+plot_accuracy_screen and plot_full_checks share _ratio_panel. Every plotter
+ends in _finish, which places one legend outside the axes and checks it.
 """
 
 import numpy as np
@@ -24,20 +47,31 @@ def compare_templates(
                       finite-difference step nor a prior width is inferred.
       covariance    = symmetric positive definite [nrow,nrow] covariance.
       two_point     = boolean [nrow], True for xi and False for Map3.
+
     Returns:
-      Dictionary containing templates[2,nrow] divided by sqrt(C_ii), and
-      two_point/joint dictionaries with the fitted coefficient, signed
-      template cosine, reproduced information fraction and residual[nrow]
-      in the same plotted units. The xi fit is extended to all Map3 rows
-      without refitting. Residual norms use the full covariance; their
-      two-point plus conditional-three-point decomposition is retained.
+      Dictionary with three entries:
+        templates = [2,nrow] target and mimic divided by sqrt(C_ii).
+        two_point = fit on the xi rows only; its residual extends the xi
+                    coefficient to the Map3 rows without refitting.
+        joint     = fit on all rows.
+
+      Each fit dictionary holds the coefficient, the signed template cosine,
+      its square reproduced_fraction, target_norm2 and residual[nrow] in the
+      plotted units. The residual norms use the full covariance:
+      residual_joint_norm2 equals residual_two_point_norm2 (the xi rows)
+      plus residual_conditional_norm2 (the Map3 rows conditional on xi).
+
     Raises:
       ValueError for inconsistent inputs or a zero response in either fitted
       selection; LinAlgError for nonpositive covariance. Inputs remain unchanged.
+
     Interpretation:
       Other parameters are fixed. The cosine is a derivative overlap,
       not a correlation after marginalizing other parameters and priors.
     """
+    # responses[2, nrow]: row 0 is the target, row 1 the mimic. second[nrow]
+    # is True on the xi rows (second order, two-point) and False on the
+    # Map3 rows (third order).
     responses = np.asarray([target, mimic], dtype=float)
     matrix = np.asarray(covariance, dtype=float)
     second = np.asarray(two_point)
@@ -63,9 +97,12 @@ def compare_templates(
         atol=1.e-14,
     ):
         raise ValueError("Covariance is not symmetric in row-error units.")
+    # templates[2, nrow]: the responses in units of each row's error.
     templates = responses / error[None, :]
     # Cholesky writes correlation = L L^T with L lower triangular; L is
     # used below to measure norms in whitened (unit-variance) units.
+    # Whitening a vector t means solving L w = t. Then w.w equals
+    # t^T correlation^-1 t, so plain dot products become weighted ones.
     factor = np.linalg.cholesky(correlation)
     # second is a boolean row mask; np.ix_ turns two masks into a
     # row/column mesh, so block22 is the xi-xi correlation block and
@@ -81,6 +118,8 @@ def compare_templates(
     conditional = correlation[np.ix_(~second, ~second)]
     conditional = conditional - whitened23.T @ whitened23
     factor_conditional = np.linalg.cholesky(conditional)
+    # Two fits: the xi rows with the xi factor, then every row with the
+    # full factor.
     result = {"templates": templates.copy()}
     for (
         name,
@@ -98,14 +137,21 @@ def compare_templates(
             factor,
         ),
     ):
+        # whitened[nselected, 2]: column 0 the target, column 1 the mimic.
         whitened = np.linalg.solve(selected_factor, templates[:, selected].T)
         target_norm2 = float(whitened[:, 0] @ whitened[:, 0])
         mimic_norm2 = float(whitened[:, 1] @ whitened[:, 1])
         if 0.0 >= target_norm2 or 0.0 >= mimic_norm2:
             raise ValueError(f"The {name} selection has a zero parameter response.")
+        # c = <t,m> / <m,m> in the whitened metric minimizes
+        # (t - c m)^T C^-1 (t - c m). The squared cosine is the fraction of
+        # the target norm that c m reproduces.
         overlap = float(whitened[:, 0] @ whitened[:, 1])
         coefficient = overlap / mimic_norm2
         cosine = overlap / np.sqrt(target_norm2) / np.sqrt(mimic_norm2)
+        # The residual covers every row, also for the xi fit: its Map3 rows
+        # show what the xi coefficient fails to reproduce. residual2 is the
+        # whitened xi part; norm2 = norm2_second + norm2_third below.
         residual = templates[0] - coefficient * templates[1]
         residual2 = np.linalg.solve(factor22, residual[second])
         # Subtract the Map3 fluctuation predicted by the correlated xi
@@ -139,6 +185,9 @@ def plot_derivative_templates(
 ):
     """Draw scaled derivatives above the residuals of xi and joint fits.
 
+    No curve is renormalized to its peak. Each row shares a linear y range.
+    Titles and legends stay outside data rectangles.
+
     Arguments:
       panels           = sequence of dictionaries with coordinate[n],
                          templates[2,n], residuals[2,n], title and
@@ -149,10 +198,17 @@ def plot_derivative_templates(
       figsize          = width/height in inches.
       legendfontsize   = outside legend size.
       show             = None returns (fig, axes); otherwise show the figure.
-    No curve is renormalized to its peak. Each row shares a linear y range.
-    Titles and legends stay outside data rectangles. No files are written,
-    no rcParams are changed, and no cosmology is calculated.
-    Returns: 0 for bad input, None after showing, or (fig, axes).
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes).
+
+    Raises:
+      ValueError when the outside legend leaves the figure or overlaps an
+      axes or a title.
+
+    Side effects:
+      Creates a Matplotlib figure. No files are written, no rcParams are
+      changed, and no cosmology is calculated.
     """
     try:
         if not panels or 2 != len(parameter_labels):
@@ -176,6 +232,8 @@ def plot_derivative_templates(
                 templates,
                 residuals,
             ))
+            # Read the two text entries so a missing key fails here, before
+            # a figure exists.
             str(panel["title"])
             str(panel["coordinate_label"])
     except (
@@ -186,6 +244,8 @@ def plot_derivative_templates(
         print(f"Bad Input (derivative templates): {error}")
         return 0
 
+    # Row 0: the two scaled templates. Row 1: the residuals of the xi fit
+    # and of the joint fit. One column per panel dictionary.
     fig, axes = plt.subplots(
         nrows=2,
         ncols=len(panels),
@@ -201,6 +261,9 @@ def plot_derivative_templates(
         hspace=0.12,
         wspace=0.08,
     )
+    # (color, line width, marker, line style) of the two curves of each
+    # row: four distinct encodings in all. The legend takes its four
+    # entries from the first column only.
     handles = []
     row_styles = (
         (("#0072B2", 2.4, "o", "solid"),
@@ -248,8 +311,13 @@ def plot_derivative_templates(
             axis.tick_params(axis="both", labelsize=11)
             axis.grid(False)
         axes[0, column].set_title(panel["title"], fontsize=12)
+        # Only the bottom row carries x tick labels and the coordinate label.
         axes[0, column].tick_params(which="both", labelbottom=False)
         axes[1, column].set_xlabel(panel["coordinate_label"], fontsize=13)
+    # Each item of checked is (coordinate, templates, residuals), so
+    # item[row + 1] holds the curves of that row. One range covers every
+    # panel of the row; sharey="row" applies it to the whole row. None
+    # (an all-zero row) keeps the Matplotlib default range.
     for row in (0, 1):
         values = np.concatenate([item[row + 1].ravel() for item in checked])
         limits = _range(values=values)
@@ -290,12 +358,16 @@ def _finish(
       labels         = text labels paired with those artists.
       legendfontsize = legend text size in points.
       show           = display toggle; None returns the figure and axes.
+
     Returns:
       (fig, axes) when show is None; otherwise None after display.
+
     Raises:
       ValueError after closing a figure whose legend overlaps data, a title,
       or the figure boundary.
     """
+    # A figure without legend handles (plot_xi_preflight) skips the legend
+    # and its checks.
     if handles:
         legend = fig.legend(
             handles=handles,
@@ -306,6 +378,8 @@ def _finish(
             frameon=False,
             fontsize=legendfontsize,
         )
+        # Draw once so the legend and every axes have their final pixel
+        # boxes.
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         bounds = legend.get_window_extent(renderer=renderer)
@@ -313,6 +387,7 @@ def _finish(
                 or bounds.y0 < fig.bbox.y0 or bounds.y1 > fig.bbox.y1):
             plt.close(fig)
             raise ValueError("The outside legend leaves the figure; enlarge figsize.")
+        # .flat walks a 1D or 2D array of axes in row order.
         for axis in np.asarray(axes, dtype=object).flat:
             if bounds.overlaps(axis.get_tightbbox(renderer=renderer)):
                 plt.close(fig)
@@ -326,7 +401,12 @@ def _finish(
 
 
 def _range(values):
-    """Keep zero and pad the observed linear range without an invented floor."""
+    """Keep zero and pad the observed linear range without an invented floor.
+
+    Returns:
+      (lower, upper), padded by 8 percent of the span below and 10 percent
+      above, or None when every finite value is zero.
+    """
     finite = values[np.isfinite(values)]
     lower = min(0.0, float(np.min(finite)))
     upper = max(0.0, float(np.max(finite)))
@@ -352,6 +432,11 @@ def plot_noise_contributions(
 ):
     """Show each parameter's measured share of the baseline noise estimate.
 
+    Each contribution is a dimensionless product R_k^2 a_k sigma_k^2 for
+    parameter column k, as in the terms array of fisher.predict_fom_noise.
+    The sum must be positive to define a percentage. An omitted column's small
+    baseline share is not a bound on its unknown noise in another run.
+
     Arguments:
       contributions  = nonnegative R_squared * variance * noise arrays [npar].
       names          = display labels [npar], in the same order; no sorting is
@@ -363,9 +448,13 @@ def plot_noise_contributions(
       legendfontsize = shared outside legend size.
       xaxisticklabelsize, yaxisticklabelsize = tick font sizes.
       yaxislabelsize = font size of the percentage-share axis label.
-    The sum must be positive to define a percentage. An omitted column's
-    small baseline share is not a bound on its unknown noise in another run.
-    Returns: 0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Raises:
+      ValueError when the outside legend leaves the figure or overlaps the
+      axes.
     """
     try:
         values = np.asarray(contributions, dtype=float)
@@ -388,6 +477,8 @@ def plot_noise_contributions(
         bottom=0.28,
         top=0.80,
     )
+    # Selected columns are solid blue bars, baseline-only columns hatched
+    # orange ones: the hatch tells the two groups apart without color.
     positions = np.arange(values.size)
     handles = []
     labels = []
@@ -450,7 +541,20 @@ def _ratio_panel(
     show,  # display the finished figure
     legendfontsize,  # legend text size
 ):
-    """Draw two differently interpreted ratios on the same percent scale."""
+    """Draw two differently interpreted ratios on the same percent scale.
+
+    Arguments:
+      ratios         = [2,ncase] positive ratios; NaN marks an unavailable
+                       entry and leaves a gap.
+      labels         = case labels [ncase].
+      legend         = two legend entries, one per ratio row.
+      figsize        = figure size in inches.
+      show           = None returns the figure.
+      legendfontsize = font size of the shared outside legend.
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes) for show=None.
+    """
     try:
         values = np.asarray(ratios, dtype=float)
         if (2 != values.ndim or 2 != values.shape[0] or 0 == values.shape[1]
@@ -461,6 +565,8 @@ def _ratio_panel(
             raise ValueError(
                 "two positive ratio rows, matching labels; NaN means unavailable",
             )
+        # Display 100 (R - 1), the percent change from the baseline; zero
+        # means agreement. NaN entries stay NaN and leave gaps.
         with np.errstate(over="ignore", invalid="ignore"):
             differences = 100.0 * (values - 1.0)
         if np.any(np.isinf(differences)):
@@ -553,9 +659,16 @@ def plot_accuracy_screen(
       figsize        = figure size in inches.
       show           = None returns the figure.
       legendfontsize = font size of the shared outside legend.
+
     NaN marks unavailable or rank-unresolved entries and creates a gap. Neither
     row is a full candidate Fisher recalculation. Ratios display as 100*(r-1).
-    Returns: 0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Raises:
+      ValueError when the outside legend leaves the figure or overlaps the
+      axes.
     """
     return _ratio_panel(
         ratios=ratios,
@@ -584,9 +697,16 @@ def plot_full_checks(
       figsize        = figure size in inches.
       show           = None returns the figure.
       legendfontsize = shared outside legend font size.
+
     The caller supplies only completed calculations. NaN denotes an unresolved
     Fisher matrix; missing files are reported by the loader, not drawn as zero.
-    Returns: 0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Raises:
+      ValueError when the outside legend leaves the figure or overlaps the
+      axes.
     """
     return _ratio_panel(
         ratios=ratios,
@@ -612,10 +732,13 @@ def plot_xi_preflight(
       labels    = [ncase] labels naming N_ell, N_theta and ell_max.
       figsize   = figure size in inches.
       show      = None returns the figure.
+
     Exact zero distances are omitted from the logarithmic axis and reported;
     no display floor is substituted. The finest vector is a numerical
     reference, not an observed data vector or an exact physical solution.
-    Returns: 0 for bad input, None after showing, or (fig, axes) for show=None.
+
+    Returns:
+      0 for bad input, None after showing, or (fig, axes) for show=None.
     """
     try:
         values = np.asarray(distances, dtype=float)
@@ -633,6 +756,9 @@ def plot_xi_preflight(
     zeros = int(np.count_nonzero(~positive))
     if zeros:
         print(f"The log plot omits {zeros} exact-zero reference/identical cases.")
+    # Keep the positions and labels of the positive distances only. The
+    # positions keep the original case index, so an omitted case has no
+    # tick and no marker.
     positions = np.arange(values.size)[positive]
     kept_labels = []
     for index in positions:

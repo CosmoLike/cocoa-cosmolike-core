@@ -8,11 +8,12 @@ The functions plot the supplied calculation, not those papers' data.
 Only NumPy and Matplotlib are used. Labels, ordering and survey choices
 belong to the caller. No covariance is rescaled, repaired, clipped or
 saved here, and nothing is altered to make a figure look positive: the
-only masking (undefined element ratios) is display-only. Fonts and
-global Matplotlib settings stay in the notebook. show=1 draws the figure
-(any value other than None does); show=None returns (figure, axes) for
-further annotation/saving. Invalid input raises ValueError before a
-figure is created, where the plot_datavectors functions print
+only masking (undefined element ratios) is display-only.
+
+Fonts and global Matplotlib settings stay in the notebook. show=1 draws
+the figure (any value other than None does); show=None returns (figure,
+axes) for further annotation/saving. Invalid input raises ValueError
+before a figure is created, where the plot_datavectors functions print
 "Bad Input" and return 0.
 """
 
@@ -34,10 +35,14 @@ def _matrix(
     Arguments:
         values = square array-like matrix; signed entries are kept.
         name   = label used in the error messages.
+
     Returns:
         the matrix as a float ndarray, never modified (the input object
-        itself when it already is one). Raises ValueError when it is
-        empty, not square, not finite, or not symmetric.
+        itself when it already is one).
+
+    Raises:
+        ValueError when it is empty, not square, not finite, or not
+        symmetric.
     """
     matrix = np.asarray(a=values, dtype=float)
     if 2 != matrix.ndim or matrix.shape[0] != matrix.shape[1] or 0 == len(matrix):
@@ -64,9 +69,13 @@ def _blocks(
         block_sizes  = None, or positive integer counts in matrix order that
                        sum to size.
         block_labels = one label per count; None when block_sizes is None.
+
     Returns:
         (edges, centers, labels) in image coordinates, or (None, None,
-        None) without groups. Raises ValueError on inconsistent groups.
+        None) without groups.
+
+    Raises:
+        ValueError on inconsistent groups.
     """
     if block_sizes is None:
         if block_labels is not None:
@@ -175,6 +184,7 @@ def plot_trispectrum_terms(
                      between -linthresh and +linthresh, logarithmic outside.
         figsize    = figure size in inches.
         show       = 1 to display; None to return the figure and axis.
+
     Returns:
         None after drawing, or (figure, axis) when show is None. Invalid
         inputs raise ValueError before creating a figure. Inputs are
@@ -286,7 +296,7 @@ def plot_correlation(
     block_sizes=None,  # number of data entries in each observable block
     block_labels=None,  # observable names in data-vector block order
     labels=("Calculation", "Reference"),  # two display names, calculation then reference
-    cmap="RdBu_r",  # colormap for the parameter sweep
+    cmap="RdBu_r",  # diverging colormap of the correlation image
     figsize=(7, 6),  # figure dimensions in inches
     show=1,  # display the finished figure
 ):
@@ -301,6 +311,7 @@ def plot_correlation(
             None for index axes. Their order is never sorted.
         labels              = two display names, calculation then reference.
         cmap, figsize, show = Matplotlib colormap, inches, display control.
+
     Returns:
         None after drawing, or (figure, axis) when show is None. Invalid
         input raises ValueError before a figure is created.
@@ -309,9 +320,10 @@ def plot_correlation(
     The image puts index 0 at the bottom left (origin="lower"), so the
     calculation's row>column triangle appears visually above-left of
     the diagonal and the reference's below-right.
+
     Negative correlations are physical and remain visible. Values outside
     [-1,1] expand the scale instead of being clipped; such values violate
-    the covariance Cauchy--Schwarz bound. Neither matrix is altered to
+    the covariance Cauchy-Schwarz bound. Neither matrix is altered to
     make the figure look positive definite, and a well-behaved picture
     alone does not establish positive definiteness: inspect the
     eigenvalues too.
@@ -374,7 +386,7 @@ def plot_covariance_components(
     block_sizes=None,  # number of data entries in each observable block
     block_labels=None,  # observable names in data-vector block order
     normalization="diagonal",  # 'diagonal' gives component_ij/sqrt(total_ii total_jj)
-    denominator_floor=1.e-12,  # for element ratios
+    denominator_floor=1.e-12,  # relative floor that masks element ratios
     bins=50,  # histogram bin count
     percent=False,  # express the component as a percentage
     figsize=None,  # inches or None to size by component count
@@ -402,6 +414,7 @@ def plot_covariance_components(
         figsize           = inches or None to size by component count.
         show              = 1 to display, None to return figure and
                             map/histogram axes.
+
     Returns:
         None after drawing, or (figure, axes dict) when show is None, with
         keys maps (list of map axes) and histogram. Invalid input raises
@@ -410,6 +423,7 @@ def plot_covariance_components(
     A component may be signed. Maps share a diverging scale and the
     histogram retains those signs. Undefined element ratios are grey and
     excluded from the histogram, with their counts stated in each title.
+
     That masking is display-only: no matrix is altered to make a ratio
     or the figure look positive. Element ratios can be large when total
     entries nearly cancel; they do not measure the effect on
@@ -559,6 +573,7 @@ def plot_covariance_diagonal(
                            plot 100*(sqrt(diag(C)/diag(C_ref))-1), in percent,
                            rather than standard deviation.
         figsize, show    = inches (None for automatic size), display control.
+
     Returns:
         None after drawing, or (figure, axes [npanel]) when show is None.
         Invalid input raises ValueError before a figure is created. A
@@ -569,12 +584,14 @@ def plot_covariance_diagonal(
     Diagonal standard deviations ignore the correlations between
     data-vector entries. As with the element ratios of
     plot_covariance_components, smaller plotted diagonals alone do not
-    establish a smaller marginalized parameter error or a larger FoM:
-    those weigh the full inverse covariance against the data-vector
-    derivatives (the Fisher product), and the effect of the ignored
-    correlations depends on the response direction: at fixed
-    diagonals, positive correlation weakens what a common-mode
-    response measures and sharpens what a difference-mode response
+    establish a smaller marginalized parameter error or a larger figure
+    of merit (FoM): those weigh the full inverse covariance against the
+    data-vector derivatives (the Fisher product).
+
+    The effect of the ignored correlations depends on the response
+    direction. At fixed diagonals, positive correlation weakens what a
+    common-mode response (all entries move together) measures and
+    sharpens what a difference-mode response (entries move apart)
     measures.
     """
     theta = np.asarray(a=theta_arcmin, dtype=float)

@@ -1,15 +1,17 @@
 """Cluster data-vector plots shared by the EXAMPLE_EVALUATE notebooks.
 
 The cluster counterpart of plot_datavectors: one function per block
-of the cluster data vectors (4x2pt + N, 6x2pt + N). Cluster counts
-as one panel per cluster redshift bin (plot_N_cluster), cluster
-lensing as a cluster z x source grid (plot_gammat_cluster_tomo for
-gamma_t, plot_sigma_cluster_tomo for Sigma = Y gamma_t, the
-localized form of cluster lensing defined in that function's
-docstring, plot_C_cs_tomo_limber in harmonic space), cluster
-clustering as one row of cluster z bins (plot_wcc_tomo,
-plot_C_cc_tomo_limber), and cluster x galaxy clustering as one row
-of (cluster z, lens) pairs (plot_wcg_tomo, plot_C_cg_tomo_limber).
+of the cluster data vectors (4x2pt + N, 6x2pt + N).
+
+- Cluster counts, one panel per cluster redshift bin: plot_N_cluster.
+- Cluster lensing, a cluster z x source grid: plot_gammat_cluster_tomo
+  for gamma_t, plot_sigma_cluster_tomo for Sigma = Y gamma_t (the
+  localized form of cluster lensing defined in that function's
+  docstring), plot_C_cs_tomo_limber in harmonic space.
+- Cluster clustering, one row of cluster z bins: plot_wcc_tomo,
+  plot_C_cc_tomo_limber.
+- Cluster x galaxy clustering, one row of (cluster z, lens) pairs:
+  plot_wcg_tomo, plot_C_cg_tomo_limber.
 
 The module is not part of the package namespace (cnu.*): import it
 explicitly,
@@ -20,32 +22,32 @@ The conventions of plot_datavectors hold here unchanged (value, or
 value/reference - 1 with a *_ref argument, on glued panels; rescale
 = 1 glues the absolute panels with a per-panel power of ten alpha;
 tick labels near an interior panel boundary are hidden; an
-identically zero panel is drawn "excluded"), and the glued-panel
-helpers are imported from there, so cluster and galaxy figures look
-alike. What the cluster blocks add is one more bin index, the
-richness bin. Richness (lambda) is the observed galaxy count of a
-cluster: the mass proxy the survey uses to select the cluster
-sample and to bin it, since halo mass itself is not observable.
-In the figures:
+identically zero panel is drawn "excluded"). The glued-panel helpers
+are imported from there, so cluster and galaxy figures look alike.
+
+What the cluster blocks add is one more bin index, the richness bin.
+Richness (lambda) is the observed galaxy count of a cluster: the mass
+proxy the survey uses to select the cluster sample and to bin it,
+since halo mass itself is not observable. In the figures:
 
 - A panel is a tomographic bin (or bin pair), as in the galaxy
   plots: (cluster z bin, source bin) for cluster lensing, the
   cluster z bin for cluster clustering and the counts, the
-  (cluster z bin, lens bin) pair for cluster x galaxy. The richness
-  bins (richness pairs for cluster clustering) are curves inside
-  the panel. One panel per richness bin as well would need 48
-  panels for 4 richness x 3 cluster z x 4 source bins; as curves,
-  the same grid stays at 12 panels and the dependence on richness
-  is read inside each one. The counts are the exception: richness
-  is their x axis.
+  (cluster z bin, lens bin) pair for cluster x galaxy.
+- The richness bins (richness pairs for cluster clustering) are
+  curves inside the panel. One panel per richness bin as well would
+  need 48 panels for 4 richness x 3 cluster z x 4 source bins; as
+  curves, the same grid stays at 12 panels and the dependence on
+  richness is read inside each one. The counts are the exception:
+  richness is their x axis.
 - Two things vary inside a panel, the list entry (the sweep) and
   the richness bin, and two line properties tell them apart. The
   color follows the list entry (the param value, as in the galaxy
-  plots) and the line style follows the richness bin. With a single
-  list entry there is no sweep to color, so the color follows the
-  richness bin too; with a single richness bin drawn, the line
-  styles (linestyle, linewidth, marker) follow the list entries,
-  exactly as in the galaxy plots.
+  plots) and the line style follows the richness bin.
+- With a single list entry there is no sweep to color, so the color
+  follows the richness bin too; with a single richness bin drawn,
+  the line styles (linestyle, linewidth, marker) follow the list
+  entries, exactly as in the galaxy plots.
 - richness selects which richness bins a figure draws, e.g.
   richness = 0 for the lowest bin only: a sweep then shows one
   curve per param value in each panel. pairs selects the richness
@@ -259,8 +261,8 @@ def _plot_cluster_panels(
     X,  # list of 1D arrays, one per list entry: the x axis of that entry
     Y,  # list of 4D arrays
     X_ref,  # sample coordinates of the reference prediction
-    Y_ref,  # reference observable values
-    data,  # measured data points and their uncertainties
+    Y_ref,  # None, or one such array used as the ratio reference
+    data,  # None, or (x, values, errors) in the layout of one Y entry
     bintext,  # n_col x n_row nested list of the panel labels
     curvelabel,  # one legend label per richness curve
     xlabel,  # horizontal-axis label
@@ -291,7 +293,7 @@ def _plot_cluster_panels(
     markersize,  # marker size for the plotted samples
     rescale,  # enable the per-panel power-of-ten scaling
     alphatextpos,  # alpha rescale label position in panel coordinates
-    ydecades,  # number of decades shown on the vertical axis
+    ydecades,  # with rescale, cap on the shared y-range in decades
     legendfontsize,  # legend text size
 ):
     """The panel grid every theta / ell cluster plotter draws.
@@ -628,13 +630,14 @@ def _plot_cluster_panels(
                     # error divided by |ref| (the reference is taken as
                     # exact, so no reference uncertainty enters). The
                     # errors are per-point standard deviations;
-                    # correlations between points are not drawn. In
-                    # magnitude mode the symmetric bar about |d| is a
+                    # correlations between points are not drawn.
+                    #
+                    # In magnitude mode the symmetric bar about |d| is a
                     # display convention: near d = 0 it is not a
                     # confidence interval for the magnitude of a noisy
                     # signed value (that distribution is folded and
-                    # asymmetric) - interpret agreement with the signed
-                    # data and the covariance.
+                    # asymmetric). Judge agreement with the signed data
+                    # and the covariance.
                     if Y_ref is None:
                         d = np.abs(d)*fac
                         err = None if err is None else err*fac
@@ -781,11 +784,11 @@ def _plot_cluster_panels(
 
 
 def plot_N_cluster(
-    N,  # list of 2D arrays
+    N,  # list of 2D arrays (n_richness, n_cluster_z), one per curve
     N_ref = None,  # None, or one 2D array used as the ratio reference
     param = None,  # list of parameter values
     colorbarlabel = None,  # colorbar label (LaTeX string), or None
-    richness_edges = None,  # the n_richness + 1 edges of the richness
+    richness_edges = None,  # the n_richness + 1 richness-bin edges, or None
     data = None,  # measured data points and their uncertainties
     marker = None,  # list of matplotlib markers cycled across curves
     linestyle = None,  # line styles for the curves
@@ -800,13 +803,13 @@ def plot_N_cluster(
     xaxisticklabelsize = 14,  # horizontal-axis tick label size
     bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
-    figsize = (16, 5),  # matplotlib layout knobs
+    figsize = (16, 5),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
     colorbar = 1,  # None suppresses the colorbar even with param set
     colorbarshrink = 1.0,  # scale factor for the colorbar length
     markersize = 4,  # marker size for the plotted samples
     ylabel = r"$N$",  # y-axis label without N_ref
-    legendfontsize = None,  # entry font size in points; None
+    legendfontsize = None,  # legend text size in points, or None
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
     """One panel per cluster redshift bin of the cluster counts.
@@ -814,9 +817,11 @@ def plot_N_cluster(
     The x axis is the richness: each curve is a staircase with one
     step per richness bin. Without N_ref each curve is the count N
     on a log scale; with N_ref each curve is the fractional
-    difference N / N_ref - 1. The counts of the redshift bins are
-    of the same order, so the row is glued in both cases and shares
-    one y-range (no per-panel rescale).
+    difference N / N_ref - 1.
+
+    The counts of the redshift bins are of the same order, so the row
+    is glued in both cases and shares one y-range (no per-panel
+    rescale).
 
     Arguments:
       N                    = list of 2D arrays (n_richness, n_cluster_z),
@@ -1088,10 +1093,11 @@ def plot_N_cluster(
         # counts read best as plain numbers: ticks at 1, 2 and 5
         # times each power of ten, written out in full (a log axis
         # would otherwise label only the powers of ten, often a
-        # single one over the range of the counts). The panels share
-        # their y axis, so setting the first one sets them all. Over
-        # more than three decades the 1-2-5 ticks would crowd the
-        # axis, so the default powers-of-ten labels stay.
+        # single one over the range of the counts).
+        #
+        # The panels share their y axis, so setting the first one sets
+        # them all. Over more than three decades the 1-2-5 ticks would
+        # crowd the axis, so the default powers-of-ten labels stay.
         axes[0].yaxis.set_major_locator(
             matplotlib.ticker.LogLocator(
                 base = 10.0,
@@ -1191,7 +1197,7 @@ def plot_N_cluster(
 
 
 def _lensing_panels(
-    theta_y,  # angular separations of the cluster lensing samples
+    theta_y,  # list of (theta, y) pairs, one per list entry
     y_ref,  # None, or one such pair used as the ratio reference
     data,  # None, or (theta, values, errors) in the same layout
     richness,  # cluster richness bins selected for the plot
@@ -1311,7 +1317,7 @@ def plot_gammat_cluster_tomo(
     xaxisticklabelsize = 20,  # horizontal-axis tick label size
     bintextpos = None,  # position of the bin annotation in panel coordinates
     bintextsize = 15,  # text size of the bin annotations
-    figsize = (16, 13),  # matplotlib layout knobs
+    figsize = (16, 13),  # figure dimensions in inches
     show = 1,  # 1 draws the figure; None returns (fig, axes)
     colorbar = 1,  # None suppresses the colorbar even with param set
     colorbarshrink = 0.5,  # scale factor for the colorbar length
@@ -1331,9 +1337,11 @@ def plot_gammat_cluster_tomo(
     inside each panel reads (cluster z bin, source bin), counted
     from 1. The richness bins are curves inside each panel, told
     apart by their line style (see the module docstring for why
-    they are curves and not panels). Without gammat_ref each curve
-    is |gamma_t| on a log scale; with gammat_ref each curve is the
-    fractional difference gamma_t / ref - 1.
+    they are curves and not panels).
+
+    Without gammat_ref each curve is |gamma_t| on a log scale; with
+    gammat_ref each curve is the fractional difference
+    gamma_t / ref - 1.
 
     Arguments:
       theta_gammat         = list of (theta, gammat) pairs, one per list
@@ -1503,8 +1511,8 @@ def plot_sigma_cluster_tomo(
     thetashow = None,  # angular coordinates included in the figure
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|\Sigma(\theta)|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|\Sigma(\theta)|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
@@ -1512,31 +1520,33 @@ def plot_sigma_cluster_tomo(
 
     Sigma = Y gamma_t is cluster lensing as the data vector holds
     it: the Y transform of the cluster tangential shear gamma_t,
-    times the selection bias and the shear calibration. Y is the
-    localization transform of Park, Rozo & Krause (2021, arXiv
-    2004.07504; eq. 15 of arXiv 2503.13631): one fixed matrix T
-    acting across the angular bins, Sigma_i = sum_k T_ik
-    gamma_t(theta_k), built so that Sigma at theta_i depends only
-    on the mass profile between theta_i and the last angular bin -
-    it removes the dependence on the mass enclosed inside theta_i
-    that gamma_t itself carries. Sigma is dimensionless, like
-    gamma_t: despite the symbol, it is not the surface mass density
-    Sigma(R) in mass per area. The transform runs in the compiled
-    interface; this plotter receives the finished values and
-    applies no transform or unit conversion.
+    times the selection bias and the shear calibration.
+
+    Y is the localization transform of Park, Rozo & Krause (2021,
+    arXiv 2004.07504, P21 below; eq. 15 of arXiv 2503.13631): one
+    fixed matrix T acting across the angular bins, Sigma_i =
+    sum_k T_ik gamma_t(theta_k). Sigma at theta_i then depends only
+    on the mass profile between theta_i and the last angular bin, not
+    on the mass enclosed inside theta_i that gamma_t itself carries.
+
+    Sigma is dimensionless, like gamma_t: despite the symbol, it is
+    not the surface mass density Sigma(R) in mass per area. The
+    transform runs in the compiled interface; this plotter receives
+    the finished values and applies no transform or unit conversion.
 
     The layout is the one of plot_gammat_cluster_tomo: one panel
     per (cluster z bin, source bin) pair (columns are cluster
     redshift bins, rows are source bins), the richness bins as
     curves told apart by their line style. Without sigma_ref each
     curve is |Sigma| on a log scale; with sigma_ref each curve is
-    the fractional difference Sigma / ref - 1. With the Y transform
-    on, the last angular bin of Sigma is identically zero by
-    construction: the underlying Y statistic subtracts the profile
-    term at the outermost bin from itself, Y(R_max) = 0 identically
-    (P21 eq. 9), so the last row of T is zero and that entry
-    carries no signal - it is not a measured zero. It is left out
-    of every curve and of the ratio.
+    the fractional difference Sigma / ref - 1.
+
+    With the Y transform on, the last angular bin of Sigma is
+    identically zero by construction. The underlying Y statistic
+    subtracts the profile term at the outermost bin from itself,
+    Y(R_max) = 0 identically (P21 eq. 9), so the last row of T is
+    zero and that entry carries no signal: it is not a measured
+    zero. It is left out of every curve and of the ratio.
 
     Arguments:
       theta_sigma        = list of (theta, sigma) pairs, one per list entry,
@@ -1662,7 +1672,7 @@ def plot_sigma_cluster_tomo(
 
 def _richness_pairs(
     nrichness,  # number of richness bins
-    pairs,  # tomographic bin pairs to display
+    pairs,  # richness-bin pairs to draw, or None for the auto pairs
 ):
     """The richness pairs a cluster-clustering figure draws.
 
@@ -1690,9 +1700,9 @@ def _cc_panels(
     X,  # list of 1D arrays, the x axis (theta or ell) of each list entry
     y,  # list of 4D arrays
     X_ref,  # sample coordinates of the reference prediction
-    y_ref,  # reference observable values
+    y_ref,  # None, or one such array used as the ratio reference
     data,  # None, or (x, values, errors) in the same layout
-    pairs,  # tomographic bin pairs to display
+    pairs,  # richness-bin pairs to draw, as in plot_wcc_tomo
     richnesslabel,  # labels for the cluster richness bins
     **options,  # every other keyword argument
 ):
@@ -1802,8 +1812,8 @@ def plot_wcc_tomo(
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|w_{cc}(\theta)|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|w_{cc}(\theta)|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
@@ -1998,7 +2008,7 @@ def _cg_panels(
     X,  # list of 1D arrays, the x axis (theta or ell) of each list entry
     y,  # list of 4D arrays
     X_ref,  # sample coordinates of the reference prediction
-    y_ref,  # reference observable values
+    y_ref,  # None, or one such array used as the ratio reference
     data,  # None, or (x, values, errors) in the same layout
     richness,  # cluster richness bins selected for the plot
     pairs,  # tomographic bin pairs to display
@@ -2112,8 +2122,8 @@ def plot_wcg_tomo(
     thetashow = None,  # x-axis range in arcmin
     rescale = None,  # 1 multiplies each panel by its own power of ten
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|w_{cg}(\theta)|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|w_{cg}(\theta)|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
@@ -2302,8 +2312,8 @@ def plot_C_cs_tomo_limber(
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # 1 glues the absolute panels with a per-panel power of ten alpha
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|C_{\ell}^{cs}|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|C_{\ell}^{cs}|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
@@ -2496,8 +2506,8 @@ def plot_C_cc_tomo_limber(
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|C_{\ell}^{cc}|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|C_{\ell}^{cc}|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):
@@ -2667,8 +2677,8 @@ def plot_C_cg_tomo_limber(
     markersize = 3,  # marker size for the plotted samples
     rescale = None,  # enable the per-panel power-of-ten scaling
     alphatextpos = None,  # alpha rescale label position in panel coordinates
-    ydecades = 4,  # number of decades shown on the vertical axis
-    ylabel = r"$\alpha\,|C_{\ell}^{cg}|$",  # vertical-axis label
+    ydecades = 4,  # with rescale, cap on the shared y-range in decades
+    ylabel = r"$\alpha\,|C_{\ell}^{cg}|$",  # with rescale, the single global y-axis label
     legendfontsize = None,  # legend text size
     xaxislabelsize = 16,  # horizontal-axis label size
 ):

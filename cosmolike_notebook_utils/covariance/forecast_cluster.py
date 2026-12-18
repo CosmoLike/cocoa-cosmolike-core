@@ -1,19 +1,58 @@
 """Assemble a real-space cluster 6x2pt+N forecast under a limited halo model.
 
+How to read this module
+-----------------------
+
+The module computes the joint covariance of six two-point families and
+the cluster counts N. Start at compute_forecast: its numbered steps build
+the spectra of every field pair, the Gaussian blocks, the shared matter
+tables, the SSC and cNG of all rows and counts, and the Y localization.
+Read the helpers in the order the steps call them.
+
+  compute_forecast        the joint forecast, in steps 0 to 5
+  _joint_limber           step 1: geometry, windows, catalogs, spectra
+  selected_windows        cluster densities and normalized windows
+  all_pairs_spectra       every cluster cross spectrum
+  observable_layout       measured rows and the positions of the counts
+  _own_profile_response   step 3: SSC response of the selected halo's
+                          own lensing profile
+  _count_quadrature       steps 3 and 4: the count integrals on the
+                          radial shells
+  _count_area             count footprint Omega(z) from the area table
+  count_statistics        mean counts, Poisson noise and count SSC
+  _count_variance         step 4: long-mode variance of the count
+                          footprint
+  localize_covariance     step 5: apply the Y operator to every
+                          cluster-lensing row
+  save_forecast           write arrays, positions and model limits
+  count_matter_cross      non-SSC count-matter cross covariance, a
+                          separate tool; compute_forecast does not call it
+
+In the file, the public helpers sit in three sections (counts,
+localization and catalog geometry), each opened by a comment that defines
+its terms. The private helpers, compute_forecast and save_forecast follow.
+
 All measured families and every Gaussian/SSC cross block are retained.
 The connected non-Gaussian (cNG) term treats galaxies and clusters as
 linearly biased tracers of the matter trispectrum. The count-two-point
-cross covariance contains SSC only. Thus the output is a complete matrix
-under this approximation, not a complete discrete-halo covariance:
-selected-cluster one-halo cNG and non-SSC count-spectrum terms are
-omitted. These limits are returned with the result and must accompany
-any exported forecast.
+cross covariance contains SSC only.
+
+The output is therefore a complete matrix under this approximation, not
+a complete discrete-halo covariance: selected-cluster one-halo cNG and
+non-SSC count-spectrum terms are omitted. These limits are returned with
+the result and must accompany any exported forecast.
 
 The Gaussian spectra are Limber, or, with the gaussian model's nonlimber
 (and rsd) switch, the hybrid of Fang et al. (arXiv:1911.11947) below
 nonlimber_lmax for every pair with a galaxy or cluster leg: nonlinear
 Limber plus exact minus Limber separable linear spectra, with the Kaiser
 redshift-space term of each density field. SSC and cNG stay Limber.
+
+The model assumes linear galaxy bias and massless neutrinos, with no
+intrinsic alignment (IA) and no galaxy magnification. compute_forecast
+raises for one-loop bias, nonzero mnu, a Gaussian ia other than none, or
+nonzero magnification windows. Lens redshift-space distortions (RSD)
+enter only through the non-Limber spectra, so rsd requires nonlimber.
 
 SSC additionally includes the abundance response of the selected halo's
 own lensing profile, at fixed selection and profile. Catalog normalization
@@ -52,7 +91,9 @@ from .survey import (
 # The caller supplies the selected abundance and its response, including any
 # environment-dependent selection. This module does not choose that physical
 # model. Count-two-point SSC uses the same shell responses as the two-point
-# covariance. The separate non-SSC count-two-point term is computed by
+# covariance.
+#
+# The separate non-SSC count-two-point term is computed by
 # count_matter_cross, for projected matter and linearly biased galaxy
 # partners only; an SSC cross block alone is not a complete joint cluster
 # covariance.
@@ -75,9 +116,11 @@ def count_matter_cross(
     The first term places both matter points in the counted halo. The
     second correlates that halo with a different halo; either
     power-spectrum leg may belong to the counted halo, giving the factor
-    two. The survey area in the absolute count cancels the inverse area
-    of this local covariance. The SSC term, computed separately, does
-    depend on the survey footprint.
+    two.
+
+    The survey area in the absolute count cancels the inverse area of
+    this local covariance. The SSC term, computed separately, does depend
+    on the survey footprint.
 
     Arguments:
         interface         = compiled project with covariance_project.
@@ -101,12 +144,14 @@ def count_matter_cross(
                             catalog's radial selection exactly once. J11
                             [state,count,k] is dimensionless; J02
                             [state,count,k*(k+1)/2] has units L^3.
+
     Returns:
         Dict of owned, dimensionless one_halo, two_halo and total arrays,
         each [count,observable,multipole]. total is only the non-SSC
         count-spectrum cross block. It is neither a full joint covariance
         nor a count-count covariance. Angular or bandpower operators can
         be applied to its final axis afterwards.
+
     Raises:
         ValueError for incompatible shapes, nonpositive distance or dchi,
         negative linear power or nonfinite inputs.
@@ -237,7 +282,7 @@ def count_statistics(
     dchi,  # positive float [nnode] quadrature weights, in the same L
     density,  # nonnegative float [ncount,nnode] selected abundance, L^-3
     derivative,  # finite float of the same shape, dn_i/d(delta_b), L^-3
-    area_sr,  # survey solid angle in steradians, inside
+    area_sr,  # survey solid angle in steradians, inside (0,4*pi]
     background_variance,  # nonnegative float [nnode] sigma_b^2, in L
     two_point_response=None,  # optional finite float [ndata,nnode]
 ):
@@ -267,6 +312,7 @@ def count_statistics(
                               the intended angular/bandpower transform and
                               catalog-mean subtraction. None requests no
                               count-two-point SSC block.
+
     Returns:
         Dict with mean [ncount] expected counts; poisson, ssc, total
         [ncount,ncount] in squared counts; cross_ssc [ncount,ndata] (zero
@@ -274,6 +320,7 @@ def count_statistics(
         [ncount,nnode], in L^-1. total covers only the count-count
         Poisson+SSC model. No array is repaired to enforce positive
         eigenvalues. No files are written.
+
     Raises:
         ValueError for incompatible shapes or nonphysical integration inputs.
         Shared-object or weighted count catalogs require a different Poisson
@@ -384,16 +431,19 @@ def count_statistics(
 # Tangential shear depends on mass inside the measured radius. The Y
 # statistic of Park, Rozo & Krause (2021), arXiv:2004.07504, is
 # Y(R)=Sigma(R)-Sigma(R_max): a linear combination of angular bins that
-# removes that interior contribution. If y=T*x, its covariance is
-# T*C*T^t. A joint analysis must also transform the cross covariances
-# with counts, galaxy clustering and other lensing bins. Transforming
-# only the shear diagonal blocks would describe inconsistent observables.
+# removes that interior contribution.
+#
+# If y=T*x, its covariance is T*C*T^t. A joint analysis must also
+# transform the cross covariances with counts, galaxy clustering and
+# other lensing bins. Transforming only the shear diagonal blocks would
+# describe inconsistent observables.
 #
 # The Y identity is written for the physical surface density Sigma, in
 # mass per area, but this module never sees Sigma itself: x is the
 # project's vector of dimensionless angular tangential-shear bin means,
 # and y=T*x is its angular Y representation. T only combines the
 # supplied angular bins, so y keeps the representation and units of x.
+#
 # No critical-surface-density factor and no conversion from angle to
 # physical radius is applied here; where needed, those conversions
 # belong to the project's mean prediction.
@@ -407,7 +457,7 @@ def localize_covariance(
     interface,  # compiled project exposing covariance_project
     covariance,  # finite square float [ndata,ndata] matrix
     indices,  # integer [nrow,ntheta] positions in the joint vector
-    operator,  # finite float [ntheta,ntheta] angular matrix, e.g
+    operator,  # finite float [ntheta,ntheta] angular matrix (the Y operator)
 ):
     """Apply one angular localization to every supplied cluster-lensing row.
 
@@ -430,11 +480,13 @@ def localize_covariance(
         operator   = finite float [ntheta,ntheta] angular matrix, e.g. the
                      project's get_cluster_ytransform_matrix() for the same
                      angular bins.
+
     Returns:
         Owned [ndata,ndata] transformed covariance. Other-other entries
         are unchanged; selected-other and selected-selected blocks receive
         the transformation on one and two sides respectively. The input
         arrays and interface state are unchanged.
+
     Raises:
         ValueError for incompatible shapes, repeated/out-of-range indices,
         noninteger indices or nonfinite numerical inputs.
@@ -483,6 +535,7 @@ def localize_covariance(
     # the angular axis last: one C batch then sums it for every
     # (cluster row, other observable) pair. Every C worker owns complete
     # output sums; the result does not depend on the number of workers.
+    #
     # matrix[positions] picks whole rows, [nrow,ntheta,ndata]; the transpose
     # and reshape give [nrow*ndata,ntheta]. Unit weights leave the plain
     # sum over the angular index j.
@@ -582,14 +635,17 @@ def observable_layout(
         excluded_gammat = measured galaxy-source exclusions, as in
                           survey.observable_rows; these do not cut internal
                           spectra.
+
     Returns:
         Dict with rows int32 [nrow,3] (probe,field_A,field_B),
         two_point_positions int [nrow*nbin], count_positions int [ncount],
         and cluster_lensing_positions int [ncluster_z*nsource*nrichness,nbin],
         whose rows run over cluster redshift, then source, then richness.
+
         Positions refer to the full vector, including the
         ncount=ncluster_z*nrichness counts. Probe codes are 0 xi+, 1 xi-,
         2 tangential shear and 3 clustering.
+
     Raises:
         ValueError for invalid dimensions or galaxy-bin assignments.
     """
@@ -702,8 +758,9 @@ def selected_windows(
     At each distance chi, n_i=phi_i(z)*n_richness(a) is the number per
     comoving volume assigned to observed category i. Its integral over
     f_K^2 dchi is nbar_i per steradian; f_K is the transverse comoving
-    distance, equal to chi only without spatial curvature. The
-    density-contrast window is q_i=f_K^2 n_i/nbar_i, so integral
+    distance, equal to chi only without spatial curvature.
+
+    The density-contrast window is q_i=f_K^2 n_i/nbar_i, so integral
     q_i dchi=1. The fixed-selection abundance response is B_i=n_i*b_i.
     Counts retain B_i itself; the observed-mean response of a density
     contrast uses f_K^2 B_i/nbar_i.
@@ -712,12 +769,14 @@ def selected_windows(
         interface = initialized cluster project exposing phi_cluster,
                     ncl_richness, bcl_richness and covariance_project.
         geometry  = float [4,nstate] (a,chi,f_K,dchi), lengths in c/H0.
+
     Returns:
         Dict with density, derivative [ncount,nstate] in (c/H0)^-3;
         window [ncount,nstate] in (c/H0)^-1; dimensionless bias of the same
         shape; number_per_sr [ncount] in sr^-1; and ncluster_z, nrichness
         integers. Category order is redshift then richness. No model
         setting changes; the C readers may build their cached tables.
+
     Raises:
         ValueError for nonfinite/invalid geometry, a nonfinite or negative
         selected abundance, a nonfinite response or an empty selected bin.
@@ -814,6 +873,7 @@ def all_pairs_spectra(
         snapshot  = covariance_limber_spectra output on these exact
                     multipoles.
         catalogs  = selected_windows output on the snapshot's radial geometry.
+
     Returns:
         Owned float [nell,nfield,nfield] dimensionless angular spectra,
         with nfield=nlens+ncount+nsource. Field order is galaxy, cluster
@@ -957,10 +1017,12 @@ def _own_profile_response(
         coarse_ell = [nk] angular modes.
         transform  = [nbin,nk] compressed tangential-shear operators, with their
                      source-leg factor.
+
     Returns:
         [nrichness,nbin,nstate] angularly transformed J11/n in (c/H0)^3.
         It contains no cluster radial window or observed-mean subtraction.
         Shells without selected clusters keep zero response.
+
     Raises:
         ValueError if the mass rule gives a nonpositive selected abundance
         for a richness bin on a shell where some catalog density is positive.
@@ -1062,7 +1124,7 @@ def _own_profile_response(
 
 
 def _count_area(
-    table,  # [n,2] float
+    table,  # [n,2] float cluster_area_table, columns z and deg^2
     geometry,  # radial integration geometry of the forecast
     density,  # [ncount,nstate] selected abundance of every count bin
     area_sr,  # two-point footprint area in steradians
@@ -1072,10 +1134,11 @@ def _count_area(
     A radial state is one node of the forecast's line-of-sight grid (one
     redshift shell). A volume-limited cluster sample loses the parts of
     the footprint too shallow to detect clusters at z, so the counts see an
-    area Omega(z) smaller than the two-point footprint. The likelihood takes
-    this Omega(z) from set_cluster_area (cosmo2D_cluster.c,
-    cluster_counts_fill); this is the same linear interpolation of the same
-    (z, deg^2) table.
+    area Omega(z) smaller than the two-point footprint.
+
+    The likelihood takes this Omega(z) from set_cluster_area
+    (cosmo2D_cluster.c, cluster_counts_fill); this is the same linear
+    interpolation of the same (z, deg^2) table.
 
     Example: the table [[0.2, 5000], [0.6, 4000]] gives Omega = 4500 deg^2
     (1.371 sr) at z = 0.4.
@@ -1088,9 +1151,11 @@ def _count_area(
                    the shell width, the last three in c/H0.
         density  = [ncount,nstate] selected abundance of every count bin.
         area_sr  = two-point footprint area in steradians.
+
     Returns:
         [nstate] Omega(z) in steradians. States where no count bin has
         clusters keep area_sr: their count shells vanish anyway.
+
     Raises:
         ValueError for a malformed table, or one that does not cover the
         redshift of every state where some count bin has clusters (the
@@ -1140,11 +1205,12 @@ def _count_variance(
 
     sigma_b^2 is the variance of the mean matter density contrast inside
     the footprint, from modes larger than the survey; the super-sample
-    covariance (SSC) is proportional to it. The count-count SSC of a shell
-    correlates two counts over the same footprint Omega(z), so its
-    sigma_b^2 is that of a cap of area Omega(z), not of the two-point
-    footprint. Shells that keep area_sr reuse the two-point variance;
-    equal areas share one C call.
+    covariance (SSC) is proportional to it.
+
+    The count-count SSC of a shell correlates two counts over the same
+    footprint Omega(z), so its sigma_b^2 is that of a cap of area
+    Omega(z), not of the two-point footprint. Shells that keep area_sr
+    reuse the two-point variance; equal areas share one C call.
 
     The Cauchy bound is the condition that two random variables X and Y
     satisfy Cov(X, Y)^2 <= Var(X) Var(Y). The model takes the
@@ -1160,9 +1226,11 @@ def _count_variance(
         long_power   = [nstate,mask_ell_max+1] linear power of the long modes.
         mask_ell_max = last multipole of the footprint spectrum.
         redshift     = optional [nstate] shell redshifts, for diagnostics.
+
     Returns:
         [nstate] sigma_b^2 of the count footprint, in c/H0; zero where the
         count footprint is empty.
+
     Raises:
         ValueError if the assumed cross variance (the two-point variance)
         exceeds the Cauchy bound of the two auto variances. Different
@@ -1291,9 +1359,11 @@ def compute_forecast(
 
     Arguments:
         interface = caller's initialized galaxy/source/cluster interface. Use massless
-                    neutrinos, linear galaxy bias, zero IA, RSD and magnification,
+                    neutrinos, linear galaxy bias, zero galaxy magnification,
                     lognormal richness selection, selection_model=0 and
-                    abundance-weighted cluster windows (kernel_mode=1).
+                    abundance-weighted cluster windows (kernel_mode=1). The
+                    forecast has no IA (gaussian ia must be none); lens RSD
+                    enters only through the non-Limber spectra (see settings).
         settings  = resolved galaxy forecast configuration plus cg_lens_bin
                     [ncluster_z], cluster_lnm_bounds [2] in ln(M/[Msun/h]), and
                     cluster_ytransform bool. The latter applies the mean model's exact
@@ -1302,10 +1372,11 @@ def compute_forecast(
                     the Gaussian spectra: nonlimber adds, below nonlimber_lmax, the
                     exact-minus-Limber separable linear correction to every pair with
                     a galaxy or cluster leg (covariance_cluster_nonlimber), and rsd
-                    its Kaiser term; ia must be none. Without the mapping the spectra
-                    are Limber. SSC and cNG always use the Limber model. Numerical
-                    controls include optional independent Gaussian and halo
-                    quadratures. Gaussian spectra, the low-multipole correction
+                    its Kaiser term (rsd requires nonlimber); ia must be none.
+                    Without the mapping the spectra are Limber. SSC and cNG
+                    always use the Limber model. Numerical controls include
+                    optional independent Gaussian and halo quadratures.
+                    Gaussian spectra, the low-multipole correction
                     and Poisson counts share limber_nquad. SSC and cNG use
                     radial_nquad, including the SSC normalization. The
                     optional cluster_area_table [n,2] (z, deg^2) is the survey area of
@@ -1325,25 +1396,37 @@ def compute_forecast(
         progress  = optional callable receiving stage and elapsed seconds.
         backend   = None uses notebook wrappers; interface.covariance selects the
                     direct production bindings to the same C calculations.
+
     Returns:
-        Dict with owned, dimensionless gaussian, ssc, cng and total
-        [ndata,ndata]; signal [nrow,nbin] two-point means; mean_counts
-        [ncount]; joint_signal [ndata], the means in data-vector order;
-        the observable_layout entries (rows and positions); valid_indices;
-        geometry [4,nstate]; coarse_ell; pair_area_sr2 [nbin]; coordinate
-        [nbin], geometric-mean bin centers in arcmin, and coordinate_label;
-        settings, the resolved configuration; and stages_s in seconds.
-        ndata=nrow*nbin+ncount. With cluster_ytransform, the matrices,
-        signal and joint_signal are localized. G includes count Poisson
-        noise. cNG has zero count rows under the stated approximation.
-        valid_indices excludes only the known zero last Y bin of each
-        cluster-lensing row, not the project's physical scale cuts.
+        Dict with these owned entries, where ndata=nrow*nbin+ncount:
+          - gaussian, ssc, cng and total: dimensionless [ndata,ndata];
+          - signal [nrow,nbin], the two-point means; mean_counts [ncount];
+            joint_signal [ndata], the means in data-vector order;
+          - the observable_layout entries (rows and positions) and
+            valid_indices;
+          - geometry [4,nstate], coarse_ell and pair_area_sr2 [nbin];
+          - coordinate [nbin], geometric-mean bin centers in arcmin, and
+            coordinate_label;
+          - settings, the resolved configuration, and stages_s in seconds.
+
+        With cluster_ytransform, the matrices, signal and joint_signal are
+        localized. G includes count Poisson noise. cNG has zero count rows
+        under the stated approximation. valid_indices excludes only the
+        known zero last Y bin of each cluster-lensing row, not the
+        project's physical scale cuts.
+
     Raises:
-        ValueError for nonzero mnu, invalid cluster_lnm_bounds, a
-        non-boolean cluster_ytransform, a Y operator that does not match
-        the angular bins, nonzero galaxy magnification windows, or a
-        Gaussian model with intrinsic alignment. The helpers raise for an
-        invalid layout, geometry or empty selected bin.
+        ValueError for any of these inputs:
+          - nonzero mnu or invalid cluster_lnm_bounds;
+          - a non-boolean cluster_ytransform, or a Y operator that does
+            not match the angular bins;
+          - nonzero galaxy magnification windows, or nonzero bias2 or
+            bias_s2;
+          - a Gaussian model with intrinsic alignment, with rsd but not
+            nonlimber, or with a nonzero nonlimber_lowrank_rank.
+
+        The helpers raise for an invalid layout, geometry or empty
+        selected bin.
 
     The call resets the interface's core table resolution and quadrature
     level through init_accuracy_boost(core_accuracyboost,
@@ -1526,10 +1609,12 @@ def compute_forecast(
     # leg receives exact minus Limber separable linear spectra (FFTLog),
     # with the Kaiser term of each density field when rsd is set: the
     # hybrid of Fang et al. (arXiv:1911.11947) that the likelihood uses for
-    # w_gg, w_cc and w_cg. C builds the same windows on the same radial
-    # rule as the Limber snapshot above. ell runs over 2..ell_max, so the
-    # correction's cutoff-1 rows (ell = 2..cutoff) are its first rows.
-    # Shear-shear stays Limber.
+    # w_gg, w_cc and w_cg.
+    #
+    # C builds the same windows on the same radial rule as the Limber
+    # snapshot above. ell runs over 2..ell_max, so the correction's
+    # cutoff-1 rows (ell = 2..cutoff) are its first rows. Shear-shear stays
+    # Limber.
     correction = None
     if nonlimber:
         tick = time.perf_counter()
@@ -1606,6 +1691,7 @@ def compute_forecast(
 
         Arguments:
             observed = [nell,nfield,nfield] spectra in the observed convention.
+
         Returns:
             [nrow,nbin] means, rows in layout order (0 xi+, 1 xi-, 2 gamma_t,
             3 w kernels).
@@ -1641,7 +1727,7 @@ def compute_forecast(
         means = ssc_means
 
     # Gaussian blocks of all two-point rows in one C call; the pair areas
-    # supply the pure-noise term on each bin, as in gaussian.realspace_block.
+    # supply the pure-noise term on each bin, as in kernels.realspace_block.
     gaussian = interface.covariance_gaussian_real(
         spectra=signal,
         noise=noise,
@@ -1943,11 +2029,13 @@ def save_forecast(
     Arguments:
         result   = compute_forecast output, including its resolved settings.
         filename = destination .npz path outside the likelihood data folder.
+
     Returns:
         Nothing. Replaces the named file if present. Numerical arrays,
         including count positions and Y null-mode selection, load without
         pickle. settings_json and stages_json are JSON text scalars.
         Archive the initialization's CAMB tables separately for exact reuse.
+
     Raises:
         ValueError if a result array holds Python objects, which would need
         pickle to load.

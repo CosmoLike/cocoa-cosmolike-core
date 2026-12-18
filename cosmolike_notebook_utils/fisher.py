@@ -1,60 +1,38 @@
 """Fisher forecasting helpers shared by the EXAMPLE_EVALUATE notebooks.
 
-A Fisher matrix forecasts parameter uncertainties from the
-derivatives of the theory data vector. Near the fiducial parameter
-vector p0, expand the predicted data vector mu to first order,
-mu(p0 + dp) ~ mu0 + D dp, with D the (n_data, n_params) matrix
-whose column p is the derivative of mu with respect to parameter p.
-For a Gaussian data likelihood with a covariance C that is held
-fixed (no parameter dependence of C), the quadratic part of the
-change of -2 ln L about the fiducial is then dp^T F dp with
+How to read this module
+-----------------------
+The module computes Fisher forecasts: five-point derivatives of a theory
+data vector, the Fisher matrix built from them, the figure of merit
+(FoM) of a parameter pair, the numerical noise of the derivatives, and
+plots of the forecast contours.
 
-    F = D^T C^-1 D,
+Start with the five-point stencil, get_ddv, get_Fisher and get_FoM.
+Read the noise functions when judging the accuracy of a derivative, and
+the dictionary-based section when a project gives its parameters by
+name. The map below follows the file order.
 
-the Fisher matrix: it measures how strongly parameter changes move
-the predictions relative to their correlated measurement
-uncertainty. Entry F_ij carries the reciprocal units of parameter i
-times parameter j. The forecast is local (first order about the
-fiducial), differentiates no covariance, and knows nothing of flat
-prior walls; within it, the inverse F^-1 is the forecast parameter
-covariance. Two different errors follow for one parameter p:
-1/sqrt(F_pp) is the error with every other parameter held fixed,
-while sqrt((F^-1)_pp), from the diagonal of the inverse, is the
-marginalized error after every other parameter (nuisances included)
-is free to move; the second is what an analysis quotes. The matrix
-and plotting calculations use numpy/getdist. Data-vector evaluation
-needs a project's compiled cosmolike interface, and
-nonlimber_derivative_mode temporarily changes that interface's galaxy
-projection tolerances, restoring the production bases on exit.
-These dependencies arrive as explicit arguments, never by replacing a
-function at run time (a monkey patch): get_ddv, get_ddv_dkit and
-get_Fisher2 take the notebook's data-vector function as their first
-argument (`dv`, called as dv(param=<1D parameter array>,
-AccuracyBoost=<float>) and returning the theory vector), and
-get_Fisher takes a derivative function built from it (`ddv`).
-This module therefore never imports a cosmolike interface, and every
-project shares it; each project binds its own dv, fiducial values,
-priors, and covariance in thin wrappers
-(interface/cosmolike_<project>_notebook_wrappers.py).
-
-Contents:
+Derivatives of the data vector:
+  FIVE_POINT_OFFSETS, FIVE_POINT_WEIGHTS
+                      the five-point stencil every derivative uses
   nonlimber_derivative_mode
                       set galaxy early-exit tolerances to zero during
                       derivative evaluation, then restore the supplied
                       production bases even if evaluation raises
   get_ddv             five-point finite-difference derivative of dv
   get_ddv_dkit        the same derivative via the derivkit package
-  get_Fisher          F = D^T C^-1 D from a derivative function
-  get_Fisher2         the same, with derivkit derivatives
-  fisher_from_derivatives
-                      the same contraction from an already computed
-                      derivative matrix D
+
+Fisher matrix and figure of merit:
   add_gaussian_priors add 1/sigma^2 to the diagonal for Gaussian
                       priors
+  fisher_from_derivatives
+                      F = D^T C^-1 D from an already computed
+                      derivative matrix D
+  get_Fisher          the same contraction from a derivative function
+  get_Fisher2         the same, with derivkit derivatives
   get_FoM             figure of merit of one parameter pair
-  stable_inverse      pseudo-inverse of a Fisher matrix that may be
-                      singular: scaled to unit diagonal, directions
-                      below rtol of the largest eigenvalue dropped
+
+Numerical noise of the derivatives:
   get_stencil_noise   numerical noise of one evaluation along one
                       parameter, measured from the five stencil points
                       (fourth difference), the spurious Fisher prior a
@@ -66,6 +44,8 @@ Contents:
                       FoM of one pair
   predict_fom_noise   change of the FoM of one pair from diagonal
                       additions a_j to F, to first order and exactly
+
+Plots:
   plot_Fisher         getdist triangle plot of Fisher contours,
                       optionally against MCMC chains
   plot_Fisher_amplitude_cut
@@ -77,10 +57,28 @@ Contents:
                       a flat prior (boxes and linear walls such as
                       w0 + wa), the excluded region shaded
 
-The dictionary-based forecast functions (symmetric_matrix through
-marginalized_errors) take parameters by name; their section comment
-introduces them. The last section holds the stencil and the Fisher
-algebra the project drivers share:
+Dictionary-based forecasts (parameters by name; their section comment
+introduces them):
+  symmetric_matrix    check and symmetrize a covariance-like matrix
+  ExactMeanCache      reuse a prediction only for identical parameters
+  shear_calibration_derivatives
+                      exact derivatives with respect to the shear
+                      calibrations m_i, with no new prediction
+  differentiate       five-point derivatives at the steps h and h/2
+  hartlap_factor      debias the inverse of a simulated covariance
+  fisher_matrix       F from derivatives and a covariance or precision
+  resolved_fisher     check that F constrains every parameter direction
+  parameter_covariance
+                      F^-1 once every direction is constrained
+  figure_of_merit     get_FoM of a pair given by name
+  retained_stencil_noise
+                      get_stencil_noise on saved stencil vectors
+  make_offset_predictor
+                      adapt a dictionary prediction to get_stencil_noise
+  compare_information a base probe group against its joint extension
+  marginalized_errors errors and rank statuses of compare_information
+
+The stencil and the Fisher algebra the project drivers share:
   five_point          the five-point derivative from four evaluated
                       vectors (FIVE_POINT_OFFSETS, FIVE_POINT_WEIGHTS)
   fisher_bias         linear parameter shifts from fitting one model to
@@ -88,7 +86,56 @@ algebra the project drivers share:
   combine             sum of the Fisher matrices of independent datasets
                       on their shared parameter names
   marginalized_sigma  marginalized 1-sigma errors sqrt((F^-1)_pp)
-  stable_inverse      (listed above)
+  stable_inverse      pseudo-inverse of a Fisher matrix that may be
+                      singular: scaled to unit diagonal, directions
+                      below rtol of the largest eigenvalue dropped
+
+The private helpers (names that start with _) sit just before their
+first caller: _scaled_fisher_solve and _fisher_covariance before get_FoM,
+and the contour and panel helpers before plot_Fisher_amplitude_cut.
+
+A Fisher matrix forecasts parameter uncertainties from the derivatives
+of the theory data vector. Near the fiducial parameter vector p0, expand
+the predicted data vector mu to first order, mu(p0 + dp) ~ mu0 + D dp,
+with D the (n_data, n_params) matrix whose column p is the derivative of
+mu with respect to parameter p.
+
+For a Gaussian data likelihood L with a covariance C that is held fixed
+(no parameter dependence of C), the quadratic part of the change of
+-2 ln L about the fiducial is then dp^T F dp with
+
+    F = D^T C^-1 D,
+
+the Fisher matrix. It measures how strongly parameter changes move the
+predictions relative to their correlated measurement uncertainty. Entry
+F_ij carries the reciprocal units of parameter i times parameter j.
+
+The forecast is local (first order about the fiducial), differentiates
+no covariance, and knows nothing of flat prior walls; within it, the
+inverse F^-1 is the forecast parameter covariance. Two different errors
+follow for one parameter p:
+  - 1/sqrt(F_pp) is the error with every other parameter held fixed;
+  - sqrt((F^-1)_pp), from the diagonal of the inverse, is the
+    marginalized error after every other parameter (nuisances included)
+    is free to move. The second is what an analysis quotes.
+
+The matrix and plotting calculations use numpy/getdist. Data-vector
+evaluation needs a project's compiled cosmolike interface, and
+nonlimber_derivative_mode temporarily changes that interface's galaxy
+projection tolerances, restoring the production bases on exit.
+
+These dependencies arrive as explicit arguments, never by replacing a
+function at run time (a monkey patch):
+  - get_ddv, get_ddv_dkit and get_Fisher2 take the notebook's
+    data-vector function as their first argument (`dv`, called as
+    dv(param=<1D parameter array>, AccuracyBoost=<float>) and returning
+    the theory vector);
+  - get_Fisher takes a derivative function built from it (`ddv`).
+
+This module therefore never imports a cosmolike interface, and every
+project shares it. Each project binds its own dv, fiducial values,
+priors, and covariance in thin wrappers
+(interface/cosmolike_<project>_notebook_wrappers.py).
 """
 
 from contextlib import contextmanager
@@ -138,12 +185,14 @@ def nonlimber_derivative_mode(
     The real-space galaxy projections can stop their non-Limber calculation
     when it agrees with Limber within a tolerance. The stopping multipole is
     an integer that can change between nearby parameter values. Its jump can
-    enter a finite difference as false information. Zero tolerances keep the
-    non-Limber calculation through the configured multipole cap at every
-    stencil point, including when the global accuracy boost changes.
-    The cluster-clustering and cluster-galaxy projections read the same
-    base gg tolerance directly (0.002 with the default settings), so the
-    zero tolerance fixes their multipole range across the stencil too.
+    enter a finite difference as false information.
+
+    Zero tolerances keep the non-Limber calculation through the configured
+    multipole cap at every stencil point, including when the global accuracy
+    boost changes. The cluster-clustering and cluster-galaxy projections
+    read the same base gg tolerance directly (0.002 with the default
+    settings), so the zero tolerance fixes their multipole range across the
+    stencil too.
 
     Arguments:
       interface = the caller's compiled interface, providing
@@ -190,20 +239,22 @@ def get_ddv(
     dv,  # the data-vector function
     index=0,  # position of the varied parameter in the CV layout
     h=0.02,  # relative derivative step (absolute when the fiducial is 0)
-    CV=None,  # fiducial parameter vector; None = FISHER_PARAM_FID
-    AccuracyBoost=1.0,  # forwarded to get_dv
+    CV=None,  # fiducial parameter vector (required; None raises)
+    AccuracyBoost=1.0,  # forwarded to every dv evaluation
 ):
     """Differentiate the data vector along one parameter (5-point rule).
 
-    Four evaluations at +-h and +-2h around the fiducial, combined
-    with the standard five-point-stencil weights (the center point
-    has weight zero, so it is never evaluated). The step is relative
-    (p0 * (1 + s)) so one h suits parameters of any magnitude; a
-    parameter whose fiducial is zero at the 1e-12 absolute tolerance
-    (|p0| <= 1e-12) takes absolute steps instead. One test,
-    np.isclose(p0, 0.0, atol=1e-12), selects both the steps and the
-    final divisor (h for absolute steps, h * p0 for relative ones),
-    so every fiducial gets a consistent five-point derivative: a
+    Four evaluations at +-h and +-2h around the fiducial are combined
+    with the standard five-point-stencil weights (the center point has
+    weight zero, so it is never evaluated).
+
+    The step is relative (p0 * (1 + s)) so one h suits parameters of
+    any magnitude; a parameter whose fiducial is zero at the 1e-12
+    absolute tolerance (|p0| <= 1e-12) takes absolute steps instead.
+
+    One test, np.isclose(p0, 0.0, atol=1e-12), selects both the steps
+    and the final divisor (h for absolute steps, h * p0 for relative
+    ones), so every fiducial gets a consistent five-point derivative: a
     tiny nonzero fiducial below the tolerance is differentiated with
     absolute steps, exactly as a fiducial at 0.0 is.
 
@@ -265,24 +316,24 @@ def get_ddv(
 def get_ddv_dkit(
     dv,  # the data-vector function (see get_ddv)
     index=0,  # position of the varied parameter in the CV layout
-    CV=None,  # fiducial parameter vector; None = FISHER_PARAM_FID
-    AccuracyBoost=1.0,  # forwarded to get_dv
+    CV=None,  # fiducial parameter vector (required; None raises)
+    AccuracyBoost=1.0,  # forwarded to every dv evaluation
     min_samples=7,  # derivkit: minimum number of fitted points
     fallback_mode="poly_at_floor",  # derivkit: strategy when the fit is rejected
 ):
     """Differentiate the data vector along one parameter with derivkit.
 
-    derivkit fits a polynomial of degree equal to the derivative
-    order (a straight line for a first derivative) through
-    adaptively chosen sample points and differentiates the fit:
-    numerical noise in the data vector averages out over the fitted
-    points instead of entering the derivative at full strength, as
-    it does through the fixed step of a finite-difference stencil.
-    Its inverse-distance weights pin the line to the center sample,
-    so the slope is the mean of the symmetric central differences;
-    points are pruned only when a relative residual exceeds the 5%
-    fit tolerance, far above the residuals smooth data vectors
-    produce.
+    derivkit fits a polynomial of degree equal to the derivative order
+    (a straight line for a first derivative) through adaptively chosen
+    sample points and differentiates the fit. Numerical noise in the
+    data vector averages out over the fitted points instead of entering
+    the derivative at full strength, as it does through the fixed step
+    of a finite-difference stencil.
+
+    Its inverse-distance weights pin the line to the center sample, so
+    the slope is the mean of the symmetric central differences. Points
+    are pruned only when a relative residual exceeds the 5% fit
+    tolerance, far above the residuals smooth data vectors produce.
 
     Arguments:
       dv            = the data-vector function (see get_ddv).
@@ -397,12 +448,12 @@ def fisher_from_derivatives(
 
 
 def get_Fisher(
-    ddv,  # derivative function; None = get_ddv
-    CV=None,  # fiducial parameter vector; None = FISHER_PARAM_FID
+    ddv,  # derivative function, called once per parameter (see get_ddv)
+    CV=None,  # fiducial parameter vector (required; None raises)
     h=0.02,  # relative derivative step (absolute when the fiducial is 0)
     AccuracyBoost=3.1,  # forwarded to every data-vector evaluation
-    priors=None,  # {index: (mean, sigma)} Gaussian priors; None = defaults
-    invcov=None,  # inverse covariance (n_data, n_data); None = loaded one
+    priors=None,  # {index: (mean, sigma)} Gaussian priors; None adds none
+    invcov=None,  # inverse covariance, shape (n_data, n_data); required
 ):
     """Assemble F = D^T C^-1 D from a derivative function.
 
@@ -453,16 +504,17 @@ def get_Fisher(
     ).astype(np.float64)
     # fisher_from_derivatives contracts F = D^T (C^-1 D). The inverse
     # covariance weights coherent changes of the predictions: two
-    # parameters with nearly parallel derivative columns move the
-    # data the same way, so the data constrain their combination
-    # rather than each one (the degeneracy shows up as nearly
-    # dependent columns of D, as a small eigenvalue of F, and as
-    # large entries of F^-1). How correlations between data entries
-    # change the information depends on the direction of the
-    # response: at fixed per-entry variances, positive correlation
-    # weakens what a common-mode response measures and sharpens
-    # what a difference-mode response measures. Visual curve
-    # separation in the data-vector plots measures none of this.
+    # parameters with nearly parallel derivative columns move the data
+    # the same way, so the data constrain their combination rather than
+    # each one. The degeneracy shows up as nearly dependent columns of
+    # D, as a small eigenvalue of F, and as large entries of F^-1.
+    #
+    # How correlations between data entries change the information
+    # depends on the direction of the response. At fixed per-entry
+    # variances, positive correlation weakens what a common-mode response
+    # (all entries moving together) measures and sharpens what a
+    # difference-mode response (entries moving apart) measures. Visual
+    # curve separation in the data-vector plots measures none of this.
     F = fisher_from_derivatives(D, invcov)
     if priors is not None:
         F = add_gaussian_priors(F=F, priors=priors)
@@ -471,10 +523,10 @@ def get_Fisher(
 
 def get_Fisher2(
     dv,  # the data-vector function (see get_ddv)
-    CV=None,  # fiducial parameter vector; None = FISHER_PARAM_FID
+    CV=None,  # fiducial parameter vector (required; None raises)
     AccuracyBoost=3.0,  # forwarded to every data-vector evaluation
-    priors=None,  # {index: (mean, sigma)} Gaussian priors; None = defaults
-    invcov=None,  # inverse covariance (n_data, n_data); None = loaded one
+    priors=None,  # {index: (mean, sigma)} Gaussian priors; None adds none
+    invcov=None,  # inverse covariance, shape (n_data, n_data); required
     min_samples=7,  # derivkit: minimum fitted points (get_ddv_dkit)
     fallback_mode="poly_at_floor",  # derivkit: rejected-fit strategy (get_ddv_dkit)
 ):
@@ -531,8 +583,10 @@ def _scaled_fisher_solve(
     Arguments:
       fisher = square positive-definite information matrix.
       right  = vector or matrix of right-hand sides with matching rows.
+
     Returns:
       solution with the same shape as right.
+
     Raises:
       ValueError when the matrix or right-hand side is invalid.
     """
@@ -568,19 +622,21 @@ def get_FoM(
     """Compute the figure of merit of the parameter pair (i, j).
 
     FoM = 1/sqrt(det C_ij), with C_ij the 2x2 block of the parameter
-    covariance (the inverse of the full Fisher matrix) for
-    parameters i and j: a larger FoM means a smaller error ellipse.
-    Inverting the full matrix first marginalizes every other
-    parameter of F (cosmology and nuisances alike), so the block is
-    the marginalized pair covariance, not the inverse of the pair's
-    2x2 Fisher block. The FoM is proportional to the inverse area of
-    the pair's error ellipse, with the probability-contour constant
-    (the delta chi2 of a chosen confidence level) left out, and it
-    carries the reciprocal units of parameter i times parameter j:
-    values compare only between forecasts of the same two parameters
-    in the same normalization with a stated nuisance set. The
-    forecast requires a nonsingular, positive-definite Fisher
-    matrix.
+    covariance (the inverse of the full Fisher matrix) for parameters i
+    and j: a larger FoM means a smaller error ellipse.
+
+    Inverting the full matrix first marginalizes every other parameter
+    of F (cosmology and nuisances alike), so the block is the
+    marginalized pair covariance, not the inverse of the pair's 2x2
+    Fisher block. The forecast requires a nonsingular, positive-definite
+    Fisher matrix.
+
+    The FoM is proportional to the inverse area of the pair's error
+    ellipse, with the probability-contour constant (the delta chi2 of a
+    chosen confidence level) left out. It carries the reciprocal units
+    of parameter i times parameter j: values compare only between
+    forecasts of the same two parameters in the same normalization with
+    a stated nuisance set.
 
     Arguments:
       i, j = the two parameter indices.
@@ -595,13 +651,13 @@ def get_FoM(
       ValueError when the full Fisher matrix is not positive definite
       (any eigenvalue <= 0): its inverse is then no covariance, even when
       the selected 2x2 block of that inverse happens to look valid.
+
       ValueError when the marginalized 2x2 block is not positive
       definite (any eigenvalue <= 0): such a block bounds no error
-      ellipse, so no figure of merit exists for it. The test is on
-      the eigenvalues, not on the determinant, because a block with
-      two negative eigenvalues also has det C_ij > 0: a positive
-      determinant alone does not establish a positive-definite
-      block.
+      ellipse, so no figure of merit exists for it. The test is on the
+      eigenvalues, not on the determinant: a block with two negative
+      eigenvalues also has det C_ij > 0, so a positive determinant
+      alone does not establish a positive-definite block.
     """
     # 0.5 * (F + F^T) symmetrizes away numerical asymmetry before
     # inverting; np.ix_([i, j], [i, j]) selects the 2x2 block with
@@ -651,19 +707,20 @@ def get_stencil_noise(
     h=0.02,  # relative step
     CV=None,  # 1D array of fiducial parameter values
     AccuracyBoost=1.0,  # forwarded to every dv evaluation
-    invcov=None,  # inverse covariance of the data vector, a 2D
+    invcov=None,  # inverse covariance (n_data, n_data) of the data vector
 ):
     """Measure the numerical noise of one derivative column from its stencil.
 
     A computed data vector is the smooth model plus a small numerical
     error (integration grids, distance grids, CAMB tolerances) that
     changes irregularly from one parameter value to the next. A finite
-    difference divides that error by the step, and the Fisher matrix
-    F = D^T C^-1 D built from noisy columns exceeds the true one on its
-    diagonal, on average, if these errors have zero mean: noise looks
-    like information. This function estimates the irregular error along
-    the parameter
-    p = CV[index] from the five equally spaced points
+    difference divides that error by the step.
+
+    The Fisher matrix F = D^T C^-1 D built from noisy columns exceeds the
+    true one on its diagonal, on average, if these errors have zero mean:
+    noise looks like information. This function estimates the irregular
+    error along the parameter p = CV[index] from the five equally spaced
+    points
 
         p0 + k eps,   k = -2, -1, 0, 1, 2,
 
@@ -674,42 +731,51 @@ def get_stencil_noise(
 
     The estimate (the Fisher note of the lssty1xdesi project,
     projects/lssty1xdesi/notes/fisher_machinery, section "Derivative
-    accuracy") takes three steps:
-      - the fourth difference
-            Delta4 m = m(-2) - 4 m(-1) + 6 m(0) - 4 m(1) + m(2)
-        removes the terms through cubic order: expanding each point in a
-        Taylor series, every derivative below the fourth cancels, so a
-        smooth vector leaves eps^4 m''''(p0) + O(eps^6). Its size depends
-        on the model's fourth derivative; a few-percent step alone does
-        not make it negligible. A step-size comparison is needed before
-        interpreting the fourth difference as numerical jitter.
-        Noise that is independent from point to point, with a common
-        size, passes with 1 + 16 + 36 + 16 + 1 = 70 times the variance
-        of one point;
-      - whitening (transforming a vector so its errors become unit and
-        uncorrelated; its squared length is then a chi^2) gives the
-        noise of one evaluation in the data's own error bars,
-            sigma = sqrt(Delta4 m^T C^-1 Delta4 m / 70),
-        in sqrt(chi^2) units;
-      - the noise the stencil leaves in the derivative column,
-            e = (n(-2) - 8 n(-1) + 8 n(1) - n(2))/(12 eps),
-        adds on average e^T C^-1 e to F[index, index]; its four
-        independent errors add through the squared weights
-        1 + 64 + 64 + 1 = 130, so
-            a = <e^T C^-1 e> = (130/144) (sigma/eps)^2.
-        If errors in different derivative columns are also uncorrelated,
-        the average addition is diagonal. In that approximation each
-        addition has the same Fisher information as a Gaussian prior of
-        width a^-1/2 on p, although the data carry no such prior.
-        predict_fom_noise propagates these additions to a figure of merit.
+    accuracy") takes three steps. Below, m(k) is short for the data
+    vector m(p0 + k eps), n(k) for its numerical error, and <...> for
+    the average over that error.
 
-    What the estimate does not see: an error that varies smoothly
-    across the five points, or that is odd about p0, cancels in
-    Delta4 m but can still bias the derivative. Correlations between
-    neighbouring errors change the factors 70 and 130 above; correlations
-    between columns can give off-diagonal Fisher additions. Small sigma
-    means little estimated jitter under these assumptions, not a bound
-    on every numerical error.
+      1. The fourth difference
+             Delta4 m = m(-2) - 4 m(-1) + 6 m(0) - 4 m(1) + m(2)
+         removes the terms through cubic order: expanding each point in
+         a Taylor series, every derivative below the fourth cancels, so a
+         smooth vector leaves eps^4 m''''(p0) + O(eps^6).
+
+         Its size depends on the model's fourth derivative; a
+         few-percent step alone does not make it negligible. A step-size
+         comparison is needed before interpreting the fourth difference
+         as numerical jitter. Noise that is independent from point to
+         point, with a common size, passes with 1 + 16 + 36 + 16 + 1 = 70
+         times the variance of one point.
+
+      2. Whitening (transforming a vector so its errors become unit and
+         uncorrelated; its squared length is then a chi^2) gives the
+         noise of one evaluation in the data's own error bars,
+             sigma = sqrt(Delta4 m^T C^-1 Delta4 m / 70),
+         in sqrt(chi^2) units.
+
+      3. The noise the stencil leaves in the derivative column,
+             e = (n(-2) - 8 n(-1) + 8 n(1) - n(2))/(12 eps),
+         adds on average e^T C^-1 e to F[index, index]. Its four
+         independent errors add through the squared weights
+         1 + 64 + 64 + 1 = 130, so
+             a = <e^T C^-1 e> = (130/144) (sigma/eps)^2.
+
+         If errors in different derivative columns are also
+         uncorrelated, the average addition is diagonal. In that
+         approximation each addition has the same Fisher information as
+         a Gaussian prior of width a^-1/2 on p, although the data carry
+         no such prior. predict_fom_noise propagates these additions to a
+         figure of merit.
+
+    What the estimate does not see: an error that varies smoothly across
+    the five points, or that is odd about p0, cancels in Delta4 m but can
+    still bias the derivative.
+
+    Correlations between neighbouring errors change the factors 70 and
+    130 above; correlations between columns can give off-diagonal Fisher
+    additions. Small sigma means little estimated jitter under these
+    assumptions, not a bound on every numerical error.
 
     Arguments:
       dv            = the data-vector function, called as dv(param=<1D array>,
@@ -915,9 +981,9 @@ def get_stencil_noise(
 
 def get_fom_noise_weights(
     F,  # Fisher matrix, a 2D (n, n) array, priors included
-    i,  # = j, or when eps has the wrong shape or an entry that is not
+    i,  # index of the first forecast parameter
     j,  # index of the second forecast parameter
-    eps=None,  # None, or a 1D array
+    eps=None,  # None, or the (n,) column steps ("eps" of get_stencil_noise)
 ):
     """Weigh every column of F by how strongly its noise reaches FoM(i, j).
 
@@ -932,26 +998,29 @@ def get_fom_noise_weights(
     pair's rows. R_k^2 is the squared multiple correlation of p_k with
     the pair: the share of p_k's forecast variance that a linear fit to
     (p_i, p_j) explains. It is 1 for p_i and p_j themselves, 0 for a
-    parameter uncorrelated with the pair, and between 0 and 1
-    otherwise. To first order, an addition a_k to F_kk changes
-    ln FoM(i, j) by R_k^2 a_k sigma_k^2 / 2 (predict_fom_noise): a
-    column's noise reaches the figure of merit only through the
-    column's correlation with the pair. With
-    a_k = (130/144) (sigma_hat_k/eps_k)^2 from get_stencil_noise
+    parameter uncorrelated with the pair, and between 0 and 1 otherwise.
+
+    To first order, an addition a_k to F_kk changes ln FoM(i, j) by
+    R_k^2 a_k sigma_k^2 / 2 (predict_fom_noise): a column's noise
+    reaches the figure of merit only through the column's correlation
+    with the pair.
+
+    With a_k = (130/144) (sigma_hat_k/eps_k)^2 from get_stencil_noise
     (sigma_hat_k the measured noise of one evaluation, not to be
-    confused with the forecast error sigma_k), the change from
-    column k is (130/288) sigma_hat_k^2 W_k, with the dimensionless
-    lever
+    confused with the forecast error sigma_k), the change from column k
+    is (130/288) sigma_hat_k^2 W_k, with the dimensionless lever
 
         W_k = R_k^2 sigma_k^2 / eps_k^2 = R_k^2 (sigma_k/eps_k)^2.
 
     The lever needs F and the steps only, so it ranks sensitivity before
     any noise is measured. Start with the largest levers, but the actual
-    contribution also contains sigma_hat_k^2. A column with one hundredth
+    contribution also contains sigma_hat_k^2: a column with one hundredth
     of another's lever and twenty times its jitter contributes four times
-    as much. Keeping 99 percent of the summed levers therefore does not
-    bound the omitted noise. Check omitted columns or establish a bound
-    on their jitter before treating a partial sum as a convergence test.
+    as much.
+
+    Keeping 99 percent of the summed levers therefore does not bound the
+    omitted noise. Check omitted columns or establish a bound on their
+    jitter before treating a partial sum as a convergence test.
 
     F is symmetrized as get_FoM symmetrizes it, 0.5 (F + F^T), and
     must be positive definite, so that the forecast covariance F^-1
@@ -1050,43 +1119,51 @@ def predict_fom_noise(
     F,  # Fisher matrix, a 2D (n, n) array, priors included
     i,  # index of the first forecast parameter
     j,  # index of the second forecast parameter
-    a,  # 1D array
+    a,  # 1D (n,) array of diagonal additions to F
 ):
     """Predict the change of FoM(i, j) from diagonal additions a to F.
 
     The noise of derivative column k adds, on average, a_k to F_kk and
     nothing elsewhere (get_stencil_noise), so the average noisy Fisher
-    matrix is F + diag(a). Two predictions of what that does to the
-    figure of merit of get_FoM, FoM = det(C_w)^-1/2 with
-    C_w = (F^-1)_ww the pair's marginalized covariance:
-      - first order,
+    matrix is F + diag(a). Two predictions follow of what that does to
+    the figure of merit of get_FoM, FoM = det(C_w)^-1/2 with
+    C_w = (F^-1)_ww the pair's marginalized covariance.
+
+      - First order:
             dlnFoM = 1/2 sum_k R_k^2 a_k sigma_k^2,
         with R_k^2 and sigma_k^2 from get_fom_noise_weights. It follows
         from delta(F^-1) = -F^-1 diag(a) F^-1 and
-        delta ln det C_w = tr(C_w^-1 delta C_w). Each term
-        a_k sigma_k^2 is the squared ratio of the marginalized error
-        sigma_k to the spurious prior width a_k^-1/2 -- how informative
-        the fake prior is against what the data leave after
-        marginalization -- and R_k^2 passes it to the pair;
-      - exact,
-            ratio = FoM(F + diag(a)) / FoM(F),
-        the same diagonal addition without the expansion. Once the
-        terms are of order one the first order overshoots and only the
-        ratio holds. To compare an accuracy setting with a reference
-        setting, divide the setting's ratio by the reference's own
-        ratio: the reference is not noise free.
+        delta ln det C_w = tr(C_w^-1 delta C_w).
 
-    Both keep only the average addition: the zero-mean parts of the
-    noise (the cross terms 2 d_k^T C^-1 e_k, the off-diagonal gains
-    e_k^T C^-1 e_l) move one computed forecast by a random amount that
-    is not predicted here. The estimate is a convergence diagnostic,
-    not a correction. Within the diagonal-addition approximation,
-    sum_k R_k^2 a_k sigma_k^2 (= 2 dlnFoM) below 1e-2 predicts a
-    logarithmic FoM shift below 0.005. This is not a half-percent bound
-    on one computed forecast. Unmeasured columns, correlated errors and
-    errors that vary smoothly with the parameters remain outside that
-    statement. FoM evaluated at the average Fisher matrix also need not
-    equal the average FoM of noisy matrices.
+        Each term a_k sigma_k^2 is the squared ratio of the marginalized
+        error sigma_k to the spurious prior width a_k^-1/2 (how
+        informative the fake prior is against what the data leave after
+        marginalization), and R_k^2 passes it to the pair.
+
+      - Exact:
+            ratio = FoM(F + diag(a)) / FoM(F),
+        the same diagonal addition without the expansion. Once the terms
+        are of order one the first order overshoots and only the ratio
+        holds.
+
+        To compare an accuracy setting with a reference setting, divide
+        the setting's ratio by the reference's own ratio: the reference
+        is not noise free.
+
+    Both keep only the average addition. The zero-mean parts of the noise
+    (with d_k the noise-free column k and e_k its noise: the cross terms
+    2 d_k^T C^-1 e_k and the off-diagonal gains e_k^T C^-1 e_l) move one
+    computed forecast by a random amount that is not predicted here. The
+    estimate is a convergence diagnostic, not a correction.
+
+    Within the diagonal-addition approximation, sum_k R_k^2 a_k sigma_k^2
+    (= 2 dlnFoM) below 1e-2 predicts a logarithmic FoM shift below 0.005.
+    This is not a half-percent bound on one computed forecast.
+
+    Unmeasured columns, correlated errors and errors that vary smoothly
+    with the parameters remain outside that statement. FoM evaluated at
+    the average Fisher matrix also need not equal the average FoM of
+    noisy matrices.
 
     Arguments:
       F    = Fisher matrix, a 2D (n, n) array, priors included. One matrix at normal
@@ -1168,10 +1245,10 @@ def plot_Fisher(
     F2=None,  # second Fisher matrix (or list), drawn after F; or None
     root=None,  # getdist chain root to overlay, or None
     select=None,  # parameter indices to show; None = all
-    labels=None,  # LaTeX labels; None = FISHER_PARAM_LABELS
-    names=None,  # getdist names; None = FISHER_PARAM_NAMES
+    labels=None,  # LaTeX labels; None uses the names
+    names=None,  # getdist names; None uses p0, p1, ...
     filled=True,  # True fills the 2D contours
-    flat_priors=None,  # {position in select: (min, max)}; None = defaults
+    flat_priors=None,  # {position in select: (min, max)}; None = no truncation
     chain_names=None,  # legend labels, one per drawn set, or None
     rng=None,  # numpy random Generator for the sample clouds
 ):
@@ -1183,15 +1260,16 @@ def plot_Fisher(
     triangle of 1D and 2D marginals. An MCMC chain loaded from root
     joins the same figure, so forecast and chain overlay directly.
 
-    The truncation clips the drawn samples in the selected
-    coordinates only, after the covariance sub-block has already
-    marginalized the dropped parameters: a flat prior on a parameter
-    that was marginalized out cannot be imposed afterwards by
-    cutting the shown coordinates, and the clipped cloud illustrates
-    a truncated Gaussian, not a recomputed posterior. The wall
-    plotters below (plot_Fisher_amplitude_cut,
-    plot_Fisher_prior_walls) make the complementary choice:
-    untruncated Gaussian contours next to shaded walls.
+    The truncation clips the drawn samples in the selected coordinates
+    only, after the covariance sub-block has already marginalized the
+    dropped parameters. A flat prior on a parameter that was
+    marginalized out cannot be imposed afterwards by cutting the shown
+    coordinates, and the clipped cloud illustrates a truncated Gaussian,
+    not a recomputed posterior.
+
+    The wall plotters below (plot_Fisher_amplitude_cut,
+    plot_Fisher_prior_walls) make the complementary choice: untruncated
+    Gaussian contours next to shaded walls.
 
     Arguments:
       F           = one full-size Fisher matrix or a list of them (one contour set
@@ -1203,8 +1281,10 @@ def plot_Fisher(
       root        = getdist chain root to load and overlay, or None.
 
       select      = list of parameter indices to show, or None for all.
-      labels      = full-length list of LaTeX parameter labels.
-      names       = full-length list of parameter names (getdist ids).
+      labels      = full-length list of LaTeX parameter labels; None uses
+                    the names.
+      names       = full-length list of parameter names (getdist ids);
+                    None uses p0, p1, ...
       flat_priors = {position in select: (min, max)} truncation boxes, or None for
                     no truncation. The keys count the selected parameters (the
                     columns of the sample array), not the full parameter list: they
@@ -1419,7 +1499,7 @@ def plot_Fisher(
 
 def _gaussian_contour(
     center,  # 1D array of the two means
-    cov2,  # L L^T
+    cov2,  # 2x2 covariance matrix (= L L^T, Cholesky factor L)
     delta_chi2,  # the contour level (2.30 for 68.3%, 6.18 for 95.4%)
     n_points=240,  # points along the contour
 ):
@@ -1534,26 +1614,32 @@ def plot_Fisher_amplitude_cut(
 ):
     """Draw the amplitude-bias prior box, an amplitude cut and Fisher contours.
 
-    The linear galaxy power of lens bin i scales as A_s b_i^2 (the
-    full prediction adds nonlinear, RSD and magnification terms that
-    do not follow this scaling; the ratio below uses the linear
-    scaling as a proxy). A prior box that lets A_s and b_i range
-    freely reaches amplitude ratios
-    A_i = (A_s/A_s,fid)(b_i/b_i,fid)^2 far above 1, where a fixed
-    relative numerical error of the data vector costs a large delta
-    chi2 against the fiducial covariance. A cut A_i <= cut removes that
-    corner of the box. This triangle is an overlap diagnostic for such
-    a cut: it shades the excluded region gray and draws each Fisher
-    forecast's 1 and 2 sigma contours about the fiducial (68.3% and
-    95.4% of a two-dimensional Gaussian, delta chi2 = 2.30 and 6.18).
+    The linear galaxy power of lens bin i scales as A_s b_i^2, with A_s
+    the primordial amplitude and b_i the linear bias of the bin. The full
+    prediction adds nonlinear, RSD (redshift-space distortion) and
+    magnification terms that do not follow this scaling; the ratio below
+    uses the linear scaling as a proxy.
+
+    A prior box that lets A_s and b_i range freely reaches amplitude
+    ratios A_i = (A_s/A_s,fid)(b_i/b_i,fid)^2 far above 1, where a fixed
+    relative numerical error of the data vector costs a large delta chi2
+    against the fiducial covariance. A cut A_i <= cut removes that corner
+    of the box.
+
+    This triangle is an overlap diagnostic for such a cut: it shades the
+    excluded region gray and draws each Fisher forecast's 1 and 2 sigma
+    contours about the fiducial (68.3% and 95.4% of a two-dimensional
+    Gaussian, delta chi2 = 2.30 and 6.18).
+
     The contours come from the local Gaussian approximation the Fisher
-    matrix defines (module docstring): a cut far outside the 2 sigma
-    contours overlaps little of each forecast Gaussian, which within
-    that approximation marks the removed corner as prior volume the
-    data already disfavor. The Gaussian keeps nonzero probability
-    beyond any contour, and the figure says nothing about the true
-    likelihood far from the fiducial, where the local approximation
-    itself degrades.
+    matrix defines (module docstring). A cut far outside the 2 sigma
+    contours overlaps little of each forecast Gaussian, which within that
+    approximation marks the removed corner as prior volume the data
+    already disfavor.
+
+    The Gaussian keeps nonzero probability beyond any contour, and the
+    figure says nothing about the true likelihood far from the fiducial,
+    where the local approximation itself degrades.
 
     The panels form a lower triangle over [amplitude] + biases:
       - an amplitude - b_i panel shades bin i's own cut;
@@ -1562,6 +1648,7 @@ def plot_Fisher_amplitude_cut(
       - a diagonal panel shades the part of the box excluded with the
         other parameters at the fiducial, and draws each forecast's
         marginal Gaussian (peak 1).
+
     Each Fisher matrix is inverted once; the contours of a pair use the
     2x2 block of that covariance, which marginalizes every other
     parameter of the matrix (cosmology and nuisances alike). The Fisher
@@ -1856,18 +1943,20 @@ def plot_Fisher_prior_walls(
 
     A flat prior is a set of walls: the box of each parameter and, for
     combinations, linear walls such as lo <= w0 + wa <= hi. A wall can
-    only move an inference if the data allow points near it. This
-    triangle is an overlap diagnostic: it shades the region the walls
-    exclude and draws each Fisher forecast's 1 and 2 sigma contours
+    only move an inference if the data allow points near it.
+
+    This triangle is an overlap diagnostic: it shades the region the
+    walls exclude and draws each Fisher forecast's 1 and 2 sigma contours
     about the fiducial (68.3% and 95.4% of a two-dimensional Gaussian,
     delta chi2 = 2.30 and 6.18), every other parameter of the matrix
-    marginalized. The contours come from the local Gaussian
-    approximation the Fisher matrix defines (module docstring): a wall
-    far outside the 2 sigma contours overlaps little of each forecast
-    Gaussian, and within that approximation it removes only prior
-    volume the data disfavor. The Gaussian keeps nonzero probability
-    beyond any contour, and the figure says nothing about the true
-    likelihood far from the fiducial.
+    marginalized.
+
+    The contours come from the local Gaussian approximation the Fisher
+    matrix defines (module docstring): a wall far outside the 2 sigma
+    contours overlaps little of each forecast Gaussian, and within that
+    approximation it removes only prior volume the data disfavor. The
+    Gaussian keeps nonzero probability beyond any contour, and the figure
+    says nothing about the true likelihood far from the fiducial.
 
     The panels form a lower triangle over params: a two-parameter panel
     shades the points outside either parameter's box or outside a wall
@@ -2156,6 +2245,7 @@ def symmetric_matrix(
     its own rows and columns. A single tolerance from the largest entry
     would let a block of much smaller entries (another observable's units,
     a parameter with other units) differ by a large fraction of itself.
+
     Rows whose diagonal is zero (null directions) are compared against the
     largest entry instead. Averaging the two triangles then removes
     accepted floating-point asymmetry only.
@@ -2164,8 +2254,10 @@ def symmetric_matrix(
       values   = finite square numerical array.
       name     = quantity named in failure messages.
       positive = require a Cholesky factorization when True.
+
     Returns:
       owned symmetric float64 matrix, with the input's units.
+
     Raises:
       ValueError when shape, finiteness, symmetry or positivity fails.
     """
@@ -2215,6 +2307,7 @@ class ExactMeanCache:
 
     Arguments:
       predict = callable taking one dictionary and returning a 1D vector.
+
     Side effects:
       Stores owned, read-only predictions until this object is released.
     """
@@ -2224,6 +2317,7 @@ class ExactMeanCache:
 
         Arguments:
           predict = deterministic callable for one fixed model and row order.
+
         Returns:
           nothing; initializes this instance without evaluating the model.
         """
@@ -2250,8 +2344,10 @@ class ExactMeanCache:
 
         Arguments:
           parameters = dictionary of finite scalar parameter values.
+
         Returns:
           read-only 1D float64 prediction with the callable's units.
+
         Raises:
           ValueError for nonfinite parameters or a malformed prediction.
         """
@@ -2395,9 +2491,11 @@ def differentiate(
       parameters = all reference parameter values.
       steps      = ordered dictionary of positive absolute parameter steps.
       bounds     = optional dictionary mapping names to [minimum, maximum].
+
     Returns:
       names, reference mean, derivatives at h, derivatives at h/2;
       derivative arrays have shape [ndata, nparameter].
+
     Raises:
       ValueError for invalid steps, bounds, names or changing vector size.
     """
@@ -2493,8 +2591,10 @@ def hartlap_factor(
     Arguments:
       simulations = number N_s of simulations behind the covariance.
       size        = number n_d of data rows of the inverted (sub)matrix.
+
     Returns:
       alpha, a float in (0, 1].
+
     Raises:
       ValueError if N_s <= n_d + 2, where no unbiased inverse exists.
     """
@@ -2518,13 +2618,16 @@ def fisher_matrix(
 ):
     """Calculate fixed-covariance Fisher information and Gaussian priors.
 
-    If C=L L^T, the whitened derivatives Z=L^-1 J give F=Z^T Z.
-    This avoids explicitly inverting a covariance. A supplied precision
-    is contracted directly, which also permits precision-matrix expansion.
-    Exactly one of covariance and precision is required. When the
-    covariance is a sample covariance of `simulations` realizations, the
-    data part is multiplied by hartlap_factor before the priors are added;
-    priors carry no covariance noise and are never scaled.
+    With J the derivative matrix and C = L L^T (Cholesky), the whitened
+    derivatives Z = L^-1 J give F = Z^T Z. This avoids explicitly
+    inverting a covariance. A supplied precision is contracted directly,
+    which also permits precision-matrix expansion. Exactly one of
+    covariance and precision is required.
+
+    When the covariance is a sample covariance of `simulations`
+    realizations, the data part is multiplied by hartlap_factor before
+    the priors are added; priors carry no covariance noise and are never
+    scaled.
 
     Arguments:
       derivatives = finite [ndata,nparameter] array in names order.
@@ -2534,8 +2637,10 @@ def fisher_matrix(
       priors      = optional dictionary of Gaussian standard deviations.
       simulations = optional number of simulations behind the covariance; None
                     leaves the Fisher matrix unscaled (default: None).
+
     Returns:
       [nparameter,nparameter] Fisher matrix; it may be singular.
+
     Raises:
       ValueError for inconsistent arrays, priors or matrix choices, and for
       simulations given with a precision (its estimator has its own bias).
@@ -2605,10 +2710,12 @@ def resolved_fisher(
     Arguments:
       fisher = square information matrix in names order.
       names  = parameter labels for a useful failure message.
+
     Returns:
       (matrix, normalized, scales): the symmetrized Fisher matrix, the
       same matrix scaled to unit diagonal, normalized_ij =
       F_ij/sqrt(F_ii F_jj), and the scales sqrt(F_ii).
+
     Raises:
       ValueError if the matrix fails symmetric_matrix, has a diagonal
       entry <= 0 (a parameter with no information), or has a numerically
@@ -2653,8 +2760,10 @@ def parameter_covariance(
     Arguments:
       fisher = square information matrix in names order.
       names  = parameter labels for a useful failure message.
+
     Returns:
       marginalized parameter covariance, with squared parameter units.
+
     Raises:
       ValueError if the matrix has a numerically unresolved eigenmode.
     """
@@ -2685,8 +2794,10 @@ def figure_of_merit(
       fisher = information matrix in names order.
       names  = unique parameter labels.
       pair   = two distinct names, for example ['w0','wa'].
+
     Returns:
       positive scalar in inverse product-parameter units.
+
     Raises:
       ValueError for an unknown/repeated pair or unresolved Fisher matrix.
     """
@@ -2728,14 +2839,17 @@ def retained_stencil_noise(
       steps          = positive absolute parameter steps, shape [nparameter].
       invcov         = precision matrix for these same data rows, shape
                        [ndata,ndata].
+
     Returns:
-      dictionary with shared sigma, eps and a arrays [nparameter], and
-      shared ddv columns [ndata,nparameter]. These derivatives use the
-      shared helper's accumulation order, which can differ in roundoff
-      from forecast.differentiate. Keep the saved baseline Fisher matrix.
+      dictionary with the sigma, eps and a arrays [nparameter] and the
+      ddv columns [ndata,nparameter] of get_stencil_noise. These
+      derivatives use get_stencil_noise's accumulation order, which can
+      differ in round-off from differentiate, so keep the saved baseline
+      Fisher matrix rather than one rebuilt from these columns.
+
     Raises:
       ValueError for malformed arrays, inconsistent centers or collapsed
-      offset coordinates. The shared helper validates the precision input.
+      offset coordinates. get_stencil_noise validates the precision input.
     """
     values = np.asarray(stencil_values, dtype=np.float64)
     if (3 != values.ndim or 0 == values.shape[0] or 5 != values.shape[1]
@@ -2829,9 +2943,9 @@ def make_offset_predictor(
 ):
     """Adapt absolute offsets to a configured dictionary-based prediction.
 
-    Call shared get_stencil_noise with CV=zeros(len(names)) and h equal to
-    the absolute YAML step. Then a negative or zero physical fiducial uses
-    exactly reference[name]+offset, as forecast.differentiate does. Other
+    Call get_stencil_noise with CV=zeros(len(names)) and h equal to the
+    absolute YAML step. Then a negative or zero physical fiducial uses
+    exactly reference[name]+offset, as differentiate does. Other
     parameters retain their reference values, including a signed-zero center.
 
     Arguments:
@@ -2840,9 +2954,11 @@ def make_offset_predictor(
                   vectors. Accuracy settings belong to this callable.
       reference = finite scalar physical parameter dictionary, copied here.
       names     = distinct differentiated parameter names in Fisher-column order.
+
     Returns:
-      dv(param, AccuracyBoost=1.0), compatible with the shared estimator.
+      dv(param, AccuracyBoost=1.0), compatible with get_stencil_noise.
       Construction evaluates no mean. Each call invokes predict once.
+
     Raises:
       ValueError for malformed names/offsets or AccuracyBoost other than one.
       Construct another configured predictor to examine another accuracy.
@@ -2904,22 +3020,30 @@ def compare_information(
 ):
     """Compare a base probe group and its joint extension.
 
-    Let D2 and D3 contain derivatives of xi and Map3. With C23 retained,
-    the new three-point covariance is S=C33-C32 C22^-1 C23 and its new
-    derivatives are E=D3-C32 C22^-1 D2. Then the likelihood information is
-    F_joint=F_2+E.T S^-1 E. This equality holds before adding priors.
+    Let D2 and D3 contain derivatives of xi (the shear two-point
+    functions xi+ and xi-) and Map3 (the third moment of the aperture
+    mass), and C22, C23, C32, C33 the blocks of their joint covariance.
+
+    With C23 retained, the new three-point covariance is
+    S=C33-C32 C22^-1 C23 and its new derivatives are E=D3-C32 C22^-1 D2.
+    Then the likelihood information is F_joint=F_2+E.T S^-1 E, with F_2
+    the Fisher matrix of xi alone. This equality holds before adding
+    priors.
 
     With `simulations`, each vector's information is debiased by its own
     Hartlap factor: alpha(n) for the joint rows and alpha(n_2) for the
     two-point rows. The joint vector has more rows, so its factor is
-    smaller; without it the joint-to-two-point gain is biased high. The
-    new three-point information is then the difference of the two
+    smaller; without it the joint-to-two-point gain is biased high.
+
+    The new three-point information is then the difference of the two
     debiased matrices, so F_joint=F_2+F_conditional still holds exactly.
     That difference estimates the true new information without bias, but
     unlike E.T S^-1 E it is not positive semidefinite: in a direction where
     Map3 adds little it can come out slightly negative, within the noise of
-    the sample covariance. The returned conditional derivatives and
-    covariance stay unscaled and give the raw E.T S^-1 E.
+    the sample covariance.
+
+    The returned conditional derivatives and covariance stay unscaled and
+    give the raw E.T S^-1 E.
 
     Arguments:
       derivatives = finite [nrow,nparameter] mean derivatives.
@@ -2933,10 +3057,12 @@ def compare_information(
                     leaves every matrix unscaled (default: None).
       two_point_labels, three_point_labels = kind labels for the base and added
                     groups. Defaults preserve the xi+/xi-/Map3 comparison.
+
     Returns:
       dictionary of likelihood, prior and posterior Fisher matrices, plus
       conditional derivatives/covariance (never scaled), original row
       indices and the two Hartlap factors (1.0 without simulations).
+
     Raises:
       ValueError for inconsistent rows, invalid priors or nonpositive
       matrices, and for simulations given with a precision.
@@ -2977,7 +3103,8 @@ def compare_information(
             positive=True,
         )
     else:
-        # PME supplies a precision, not a corrected covariance estimate.
+        # PME (precision-matrix expansion) supplies a precision, not a
+        # corrected covariance estimate.
         # Inverting it here defines only the Gaussian model used for this
         # decomposition; it makes no claim of unbiased covariance estimation.
         inverse = symmetric_matrix(
@@ -3063,6 +3190,7 @@ def marginalized_errors(
     Arguments:
       comparison = dictionary returned by compare_information.
       names      = the same parameter-column labels.
+
     Returns:
       arrays dictionary containing only resolved parameter covariances and
       sigmas, and a separate dictionary of human-readable rank statuses.
@@ -3138,7 +3266,9 @@ def fisher_bias(
 
     Fitting the reference model to data drawn from an alternative model (a
     different non-Limber engine, Limber instead of non-Limber) moves the best
-    fit. Write m_ref for the data vector of the fitted (reference) model at
+    fit.
+
+    Write m_ref for the data vector of the fitted (reference) model at
     the fiducial point, m_alt for the alternative model's vector there, D for
     the derivative matrix of m_ref (column p = dm_ref/dp) and C for the data
     covariance. To linear order in the vector difference
@@ -3149,12 +3279,14 @@ def fisher_bias(
     (Huterer et al. 2006, astro-ph/0506030; Amara & Refregier 2008,
     arXiv:0710.5171), with F = D^T C^-1 D the Fisher matrix of the fitted
     model. B, the bias vector, projects delta onto each parameter's
-    derivative, weighted by the inverse covariance. The nuisance parameters
-    are part of F, so they can move to fit part of delta, and the shift of
-    each cosmological parameter is the marginalized one. Gaussian priors
-    centered on the fiducial enter F but not B. The linear order holds while
-    delta_p stays well inside the 1-sigma errors. A larger shift signals that
-    the alternative is excluded, with a size that is only indicative.
+    derivative, weighted by the inverse covariance.
+
+    The nuisance parameters are part of F, so they can move to fit part of
+    delta, and the shift of each cosmological parameter is the marginalized
+    one. Gaussian priors centered on the fiducial enter F but not B. The
+    linear order holds while delta_p stays well inside the 1-sigma errors.
+    A larger shift signals that the alternative is excluded, with a size
+    that is only indicative.
 
     Arguments:
       F       = Fisher matrix over names (one block, or the sum from combine).
@@ -3248,9 +3380,9 @@ def marginalized_sigma(
     """Return the 1-sigma errors of the parameters keep, marginalized over the rest.
 
     The error of parameter p is sqrt((F^-1)_pp), the square root of the
-    diagonal entry of the inverse. F must be invertible: np.linalg.inv
-    raises for an exactly singular matrix, and a nearly singular one gives
-    errors dominated by round-off (stable_inverse handles that case).
+    diagonal entry of the inverse. F must be positive definite: the solve
+    raises ValueError otherwise, and a nearly singular F gives errors
+    dominated by round-off (stable_inverse handles that case).
 
     Arguments:
       F     = Fisher matrix over names.
@@ -3281,12 +3413,13 @@ def stable_inverse(
     parameters whose data were all cut). Such a direction has eigenvalue
     zero, which round-off turns into a tiny number of order 1e-16 times the
     largest eigenvalue; np.linalg.inv divides by it and so amplifies
-    round-off along that direction by about 1e16. Here F is scaled to unit
-    diagonal (so the parameter units do not matter), diagonalized, and the
-    directions whose eigenvalue is below rtol times the largest are dropped.
-    The inverse on the remaining directions is the pseudo-inverse: it
-    inverts F where F carries information and returns zero along the
-    dropped directions.
+    round-off along that direction by about 1e16.
+
+    Here F is scaled to unit diagonal (so the parameter units do not
+    matter), diagonalized, and the directions whose eigenvalue is below
+    rtol times the largest are dropped. The inverse on the remaining
+    directions is the pseudo-inverse: it inverts F where F carries
+    information and returns zero along the dropped directions.
 
     A parameter with no information at all (a zero row and column, F_ii =
     0) cannot be scaled to unit diagonal; it keeps unit scale, so its zero
