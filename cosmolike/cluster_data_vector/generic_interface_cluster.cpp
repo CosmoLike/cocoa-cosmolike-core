@@ -20,7 +20,7 @@ static constexpr std::string_view errends = "Ends Execution"sv;
 static constexpr std::string_view errleii = "logical error, internal inconsistent"sv;
 static constexpr std::string_view erriiwz = "incompatible input vector with size = "sv;
 static constexpr std::string_view errnance = "common error if `params_values.get(p, None)` return None"sv;
-static constexpr std::string_view errnance2 = "{}: NaN found on index {} ({})."sv;
+static constexpr std::string_view errnance2 = "{}: Nonfinite value at index {} ({})."sv;
 static constexpr std::string_view errorns = "{}: {}={} not supported (max={})"sv;
 static constexpr std::string_view errorns2 = "{}: {} = {} not supported"sv;
 static constexpr std::string_view debugsel = "{}: {} = {} selected."sv;
@@ -86,8 +86,6 @@ static constexpr double cluster_zdist_zmin_floor = 1.0e-5;
 // (1 + z_piv) of the redshift factor of the Y6 selection bias,
 // ((1 + zbar)/1.45)^s3 (lighthouse SELECTIONB; the paper fixes s3 = 0).
 static constexpr double cluster_selection_pivot_1pz = 1.45;
-
-// Guard of the float-to-int conversion of the mask column (the IP recipe).
 
 // Stencils of the Y transform need five theta bins (the one-sided rows).
 static constexpr int ytransform_min_ntheta = 5;
@@ -176,13 +174,9 @@ static void check_cluster_state(std::string_view fname)
 // ---------------------------------------------------------------------------
 // Reset the cluster state to the defaults of structs_cluster.c.
 //
-// reset_cluster_struct() leaves every cache key at 0; fresh draws of
-// random_model, random_zdist, random_mor, random_selection and
-// random_pairs follow, so no table keyed on them and built by a previous
-// model in the same process can match. cluster.random_area stays at 0
-// until the survey-area setter draws it. The IPCluster measurement state
-// and the interface Limber switches are reset too. Call after
-// initial_setup().
+// Draw fresh keys even for the default survey area. The shared
+// initial_setup calls this hook in builds with cluster support.
+// Reset the measurement and Limber switches along with the model.
 // ---------------------------------------------------------------------------
 void reset_cluster()
 {
@@ -197,6 +191,7 @@ void reset_cluster()
   cluster.random_mor       = random.get();
   cluster.random_selection = random.get();
   cluster.random_pairs     = random.get();
+  cluster.random_area      = random.get();
 
   IPCluster::get_instance().reset();
 
@@ -452,7 +447,8 @@ void init_cluster_richness_bins(vector lambda_min, vector lambda_max)
     exit(1);
   }
   for (int nl=0; nl<nbin; nl++) {
-    if (std::isnan(lambda_min(nl)) || std::isnan(lambda_max(nl))) [[unlikely]] {
+    if (!std::isfinite(lambda_min(nl)) ||
+        !std::isfinite(lambda_max(nl))) [[unlikely]] {
       critical(errnance2, fname, nl, errnance);
       exit(1);
     }
@@ -616,6 +612,18 @@ void set_cluster_zdist(
                  0.5*(input_table(nz-1,0) - input_table(nz-2,0));
   }
 
+  // Reject an empty kernel before changing pair maps or replacing the table.
+  for (int k=0; k<nbin; k++) {
+    bool has_positive_entry = false;
+    for (int i=0; i<nz; i++) {
+      has_positive_entry |= input_table(i,k+1) > 0.0;
+    }
+    if (!has_positive_entry) [[unlikely]] {
+      critical("{}: <phi|z> of cluster bin {} has no positive entry", fname, k);
+      exit(1);
+    }
+  }
+
   // --- 3. DID ANYTHING CHANGE? ---
 
   bool changed = (cluster.zdist_nbin != nbin) ||
@@ -677,14 +685,6 @@ void set_cluster_zdist(
   // --- 6. SUPPORT OF EACH KERNEL ---
 
   for (int k=0; k<nbin; k++) {
-    double phi_max = tab[k][0];
-    for (int i=1; i<nz; i++) {
-      phi_max = fmax(phi_max, tab[k][i]);
-    }
-    if (!(phi_max > 0.0)) [[unlikely]] {
-      critical("{}: <phi|z> of cluster bin {} has no positive entry", fname, k);
-      exit(1);
-    }
     int first = -1;
     int last  = -1;
     for (int i=0; i<nz; i++) {
@@ -905,10 +905,16 @@ void set_nuisance_cluster_mor(vector MOR)
   }
   int cache_update = 0;
   for (int i=0; i<nmor; i++) {
-    if (std::isnan(MOR(i))) [[unlikely]] {
+    if (!std::isfinite(MOR(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
+  }
+  if (!(MOR(2) > 0.0)) [[unlikely]] {
+    critical("{}: sigma_int = {} must be positive", fname, MOR(2));
+    exit(1);
+  }
+  for (int i=0; i<nmor; i++) {
     if (fdiff(cluster.mor[i], MOR(i))) {
       cache_update = 1;
       cluster.mor[i] = MOR(i);
@@ -942,7 +948,7 @@ void set_nuisance_cluster_selection(vector SEL)
     exit(1);
   }
   for (int i=0; i<cluster_nselection; i++) {
-    if (std::isnan(SEL(i))) [[unlikely]] {
+    if (!std::isfinite(SEL(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }

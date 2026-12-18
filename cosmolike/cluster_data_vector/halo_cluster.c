@@ -484,7 +484,13 @@ static struct {
 // threaded loop, so it must be called outside any parallel region.
 static void cluster_nfw_table(void)
 {
-  if (NULL == cluster_nfw_.tab || fdiff2(cluster_nfw_.cache, Ntable.random)) {
+  if (Ntable.halo_nfw_n < 2) {
+    log_fatal("Ntable.halo_nfw_n = %d: NFW table needs >= 2 nodes",
+              Ntable.halo_nfw_n);
+    exit(1);
+  }
+  if (NULL == cluster_nfw_.tab || fdiff2(cluster_nfw_.cache, Ntable.random) ||
+      cluster_nfw_.n_nodes != Ntable.halo_nfw_n) {
     if (cluster_nfw_.tab != NULL) {
       free(cluster_nfw_.tab);
     }
@@ -1425,10 +1431,21 @@ static void cluster_mass_tables(void)
 {
   int rebuilt = 0;
 
+  if (Ntable.halo_spline_pad < 0) {
+    log_fatal("Ntable.halo_spline_pad = %d: expected >= 0",
+              Ntable.halo_spline_pad);
+    exit(1);
+  }
+  const int n_mass = cluster_mass_node_count();
+
   // --- 1. REBUILD: SIZES, ALLOCATIONS, GAUSS-LEGENDRE RULE ---
   if (NULL == cl_.ln_n ||
       fdiff2(cl_.cache[1], Ntable.random) ||
-      fdiff2(cl_.cache[2], cluster.random_model))
+      fdiff2(cl_.cache[2], cluster.random_model) ||
+      cl_.nl_bins != cluster.richness_nbin ||
+      cl_.n_mass != n_mass ||
+      cl_.n_a != Ntable.halo_na_lens ||
+      cl_.pad != Ntable.halo_spline_pad)
   {
     if (cl_.ln_n != NULL) {
       free(cl_.gl);
@@ -1454,7 +1471,7 @@ static void cluster_mass_tables(void)
     }
 
     cl_.nl_bins = cluster.richness_nbin;
-    cl_.n_mass  = cluster_mass_node_count();
+    cl_.n_mass  = n_mass;
     cl_.n_a     = Ntable.halo_na_lens;
     cl_.pad     = Ntable.halo_spline_pad;
 
@@ -1956,12 +1973,29 @@ static void cluster_p1h_table(void)
   // the 1-halo weights (and the a grid) this table is built from
   cluster_mass_tables();
 
+  if (Ntable.N_k_nlin < 2) {
+    log_fatal("Ntable.N_k_nlin = %d: ln k grid needs >= 2 nodes",
+              Ntable.N_k_nlin);
+    exit(1);
+  }
+
+  const int k_pad = Ntable.halo_spline_pad;
+  const double dlnk = cluster_p1h_lnk_spacing();
+  const double lnk_min = log(limits.k_cH0[RANGE_MIN]);
+  const int n_inside = (int) ceil((log(limits.k_cH0[RANGE_MAX]) - lnk_min)/dlnk) + 1;
+  const int n_k = n_inside + 2*k_pad;
+
   int rebuilt = 0;
 
   // --- 1. REBUILD: SIZES, ALLOCATIONS, THE ln k GRID, THE NFW TABLE ---
   if (NULL == p1h_.ln_p ||
       fdiff2(p1h_.cache[1], Ntable.random) ||
-      fdiff2(p1h_.cache[2], cluster.random_model))
+      fdiff2(p1h_.cache[2], cluster.random_model) ||
+      p1h_.nl_bins != cl_.nl_bins ||
+      p1h_.n_mass != cl_.n_mass ||
+      p1h_.n_a != cl_.n_a ||
+      p1h_.n_k != n_k ||
+      p1h_.k_last != k_pad + n_inside - 1)
   {
     if (p1h_.ln_p != NULL) {
       free(p1h_.ln_p);
@@ -1971,7 +2005,7 @@ static void cluster_p1h_table(void)
       free(p1h_.n_active);
     }
 
-    const int K_PAD = Ntable.halo_spline_pad;
+    const int K_PAD = k_pad;
 
     p1h_.nl_bins = cl_.nl_bins;
     p1h_.n_mass  = cl_.n_mass;
@@ -1980,8 +2014,8 @@ static void cluster_p1h_table(void)
 
     // uniform ln k nodes from ln k_min (node K_PAD) past ln k_max (node
     // k_last), K_PAD pads beyond each end
-    p1h_.dlnk    = cluster_p1h_lnk_spacing();
-    p1h_.lnk_min = log(limits.k_cH0[RANGE_MIN]);
+    p1h_.dlnk    = dlnk;
+    p1h_.lnk_min = lnk_min;
 
     const double lnk_span = log(limits.k_cH0[RANGE_MAX]) - p1h_.lnk_min;
     const int n_inside = (int) ceil(lnk_span/p1h_.dlnk) + 1;

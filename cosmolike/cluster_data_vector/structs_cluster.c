@@ -33,7 +33,7 @@ void reset_cluster_struct(void)
   cluster.selection_model = CLUSTER_SELECTION_Y6;
   cluster.hmf_alpha_mode = CLUSTER_HMF_ALPHA_FIXED;
   cluster.ytransform = 1;
-  cluster.include_ia = 1;
+  cluster.include_ia = CLUSTER_IA_MATCH;
   cluster.magnification = -2.0;
   cluster.mor_pivot_mass = 5.0e14;
   cluster.mor_pivot_1pz = 1.45;

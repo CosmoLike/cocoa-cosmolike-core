@@ -293,7 +293,8 @@ static void selection_kernel_table(void)
 {
   if (NULL == phi_.phi ||
       fdiff2(phi_.cache[0], Ntable.random) ||
-      fdiff2(phi_.cache[1], cluster.random_zdist))
+      fdiff2(phi_.cache[1], cluster.random_zdist) ||
+      phi_.nbin != cluster.zdist_nbin)
   {
     // --- 1. INPUT CHECKS ---
     // Resampling needs ordered z coordinates and nonempty support inside
@@ -642,7 +643,9 @@ static void cluster_kernel_tables(void)
   if (NULL == kernel_.nz ||
       fdiff2(kernel_.cache[0], Ntable.random) ||
       fdiff2(kernel_.cache[2], cluster.random_zdist) ||
-      fdiff2(kernel_.cache[3], cluster.random_model))
+      fdiff2(kernel_.cache[3], cluster.random_model) ||
+      kernel_.nbin != cluster.zdist_nbin ||
+      kernel_.nrows != kernel_nrows())
   {
     selection_kernel_table(); // the fine z grids the tables live on
 

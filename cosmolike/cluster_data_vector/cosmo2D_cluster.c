@@ -65,6 +65,7 @@
 #include <complex.h>
 #include <limits.h>
 #include <math.h>
+#include <omp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1176,10 +1177,11 @@ static void nonlinear_power_at_nodes(
   // once per node instead of once per multipole), so the threads split
   // the (bin, node) pairs and each walks the multipoles of its node;
   // kn and pn are the thread's scratch for the node's wavenumbers and P.
+  double** KPN = (double**) malloc2d(2*omp_get_max_threads(), nell);
   #pragma omp parallel
   {
-    double* kn = (double*) malloc1d(nell);
-    double* pn = (double*) malloc1d(nell);
+    double* kn = KPN[2*omp_get_thread_num()];
+    double* pn = KPN[2*omp_get_thread_num() + 1];
     #pragma omp for collapse(2) schedule(static)
     for (int ni = 0; ni < nbin_cluster; ni++) {
       for (int p = 0; p < npts_max; p++) {
@@ -1198,9 +1200,8 @@ static void nonlinear_power_at_nodes(
         }
       }
     }
-    free(kn);
-    free(pn);
   }
+  free(KPN);
 }
 
 
@@ -1499,6 +1500,7 @@ static void C_cs_tomo_limber_work(
   // on the P1h table does not depend on the richness bin). Each value is
   // bitwise the scalar pcm_1h_richness call at that node, and no value
   // depends on how the threads share the rows.
+  double** K_NODE = (double**) malloc2d(omp_get_max_threads(), npts_max);
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int i = 0; i < nell; i++) {
@@ -1514,9 +1516,8 @@ static void C_cs_tomo_limber_work(
       const double* restrict a_node  = cn->data[CN_A];
       const double* restrict fK_node = cn->data[CN_FK];
 
-      // Limber wavenumbers of the row, k = (l + 1/2)/f_K (thread-private:
-      // declared inside the task)
-      double k_node[nsupport];
+      // Limber wavenumbers of the row, k = (l + 1/2)/f_K
+      double* k_node = K_NODE[omp_get_thread_num()];
       for (int p = 0; p < nsupport; p++) {
         k_node[p] = (lx[i] + 0.5)/fK_node[p];
       }
@@ -1530,6 +1531,7 @@ static void C_cs_tomo_limber_work(
       pcm_1h_richness_fill(k_node, a_node, nsupport, p1h_rows);
     }
   }
+  free(K_NODE);
 
   // --- 6. LIMBER SUM: one row (pair, richness) and one l per task ---
   #pragma omp parallel for collapse(2) schedule(static)
@@ -2557,8 +2559,8 @@ static void cluster_pivot_a(
 {
   const int npts = 512;
   for (int ni = 0; ni < cluster.zdist_nbin; ni++) {
-    const double z0 = 1.0/amax_cluster(ni) - 1.0;
-    const double z1 = 1.0/amin_cluster(ni) - 1.0;
+    const double z0 = cluster.zdist_z[RANGE_MIN][ni];
+    const double z1 = cluster.zdist_z[RANGE_MAX][ni];
     const double dz = (z1 - z0)/(npts - 1);
     double num = 0.0;
     double den = 0.0;
@@ -2654,6 +2656,8 @@ static void C_cluster_nonlimber_core(
 {
   static uint64_t cache_ntable = 0;
   static int nrad_built = 0;
+  static int nchi_built = 0;
+  static int LNL_built = 0;
   static double* x = NULL;
   static double*** fx = NULL;
   static double*** y = NULL;
@@ -2671,6 +2675,11 @@ static void C_cluster_nonlimber_core(
   const int LNL           = limits.LMAX_NOLIMBER;
   const int BLOCK         = 16;
   const double C_c        = cluster.magnification;
+  if (nchi < 2 || LNL < 1) {
+    log_fatal("invalid cluster non-Limber grid: NL_Nchi=%d, LMAX_NOLIMBER=%d",
+      nchi, LNL);
+    exit(1);
+  }
 
   const int npairs_cc = cc_richness_npairs();
   const int nrows = (CLUSTER_CC == stat) ?
@@ -2680,7 +2689,9 @@ static void C_cluster_nonlimber_core(
   // --- 1. GEOMETRY: chi grid, work arrays, FFTLog configuration ---
   if (NULL == x ||
       fdiff2(cache_ntable, Ntable.random) ||
-      nrad != nrad_built)
+      nrad != nrad_built ||
+      nchi != nchi_built ||
+      LNL != LNL_built)
   {
     if (x != NULL) free(x);
     x = (double*) malloc1d(nchi);
@@ -2707,6 +2718,8 @@ static void C_cluster_nonlimber_core(
     cfg[2].N_pad = (long) ceil(500.0*nchi/512.0);
     cache_ntable = Ntable.random;
     nrad_built = nrad;
+    nchi_built = nchi;
+    LNL_built = LNL;
   }
 
   // Chi in Mpc (real_coverH0 = c/H0 in Mpc): the z = 0.002..NL_zmax
@@ -3048,6 +3061,10 @@ static void cluster_nonlimber_overwrite(
 {
   const double tolerance = Ntable.NL_tol_gg;
   const int LNL = limits.LMAX_NOLIMBER;
+  if (LNL < 1) {
+    log_fatal("LMAX_NOLIMBER = %d must be positive", LNL);
+    exit(1);
+  }
   double** Cnl = (double**) malloc2d(nrows, LNL);
   int LMAX[nrows];
 
@@ -3563,6 +3580,11 @@ static double cluster_area_deg2(
   )
 {
   const int n = cluster.area_nz;
+  if (n < 2 || NULL == cluster.area_table ||
+      NULL == cluster.area_table[0] || NULL == cluster.area_table[1]) {
+    log_fatal("invalid cluster area table: %d points", n);
+    exit(1);
+  }
   const double* zt = cluster.area_table[0];
   const double* at = cluster.area_table[1];
   if (z < zt[0] || z > zt[n-1]) {
@@ -3609,8 +3631,8 @@ static void cluster_counts_fill(
 
   for (int ni = 0; ni < nbin_cluster; ni++) {
     // support of <phi_ni|z> in redshift (the far edge in a is amin_cluster)
-    double z_min       = 1.0/amax_cluster(ni) - 1.0;
-    const double z_max = 1.0/amin_cluster(ni) - 1.0;
+    double z_min       = cluster.zdist_z[RANGE_MIN][ni];
+    const double z_max = cluster.zdist_z[RANGE_MAX][ni];
     if (z_min < 0.0) {
       z_min = 0.0; // a rounding of a = 1 must not reach negative z
     }
@@ -3683,7 +3705,7 @@ double N_cluster_tomo(
     log_fatal("error in selecting bin number (nl, ni) = (%d, %d)", nl, ni);
     exit(1);
   }
-  if (!(survey.area > 0.0)) {
+  if (0 == cluster.area_nz && !(survey.area > 0.0)) {
     log_fatal("survey.area = %e deg^2 not set", survey.area);
     exit(1);
   }

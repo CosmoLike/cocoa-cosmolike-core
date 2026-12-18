@@ -434,13 +434,16 @@ static void reset_boost_baselines(void);
 // carry the bridge; in every other build the symbol stays unresolved,
 // the pointer compares equal to NULL and initial_setup skips the
 // call, leaving those builds bitwise unchanged.
-// The one-loop module is linked only by DESI.
+// Only DESI links the one-loop module. The cluster reset is a C++
+// function in this namespace, linked by the two cluster projects.
 #if defined(__APPLE__)
 extern "C" void reset_pk_1loop(void) __attribute__((weak_import));
+void reset_cluster() __attribute__((weak_import));
 extern "C" void reset_threepcf_core_bridge(void)
     __attribute__((weak_import));
 #else
 extern "C" void reset_pk_1loop(void) __attribute__((weak));
+void reset_cluster() __attribute__((weak));
 extern "C" void reset_threepcf_core_bridge(void) __attribute__((weak));
 #endif
 
@@ -462,8 +465,7 @@ extern "C" void reset_threepcf_core_bridge(void) __attribute__((weak));
 // loaded measurement (IP::reset: mask, data vector, covariance and the
 // binning they were loaded with), the baryon principal components
 // (BaryonScenario::reset) and the CMB-lensing options (IPCMB::reset).
-// The cluster probe flags (cluster.probe[]) are reset by reset_cluster
-// (generic_interface_cluster.cpp), not here.
+// When linked, reset_cluster clears the cluster probes and measurement.
 //
 // Runs once, before any other init_/set_ call, so later writes land on a
 // defined state.
@@ -545,6 +547,9 @@ void initial_setup()
   }
   if (reset_pk_1loop != NULL) {
     reset_pk_1loop();
+  }
+  if (reset_cluster != nullptr) {
+    reset_cluster();
   }
 
   like.adopt_limber[LIMBER_GG] = 0;
