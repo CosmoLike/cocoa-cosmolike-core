@@ -1,0 +1,261 @@
+#include "cosmolike/basics_interface.hpp"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber_interface.hpp"
+
+#include "cosmolike/basics.h"
+#include "cosmolike/structs.h"
+#include "cosmolike/cosmo2D.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber_svd.h"
+
+#include <cmath>
+#include <tuple>
+
+using namespace std::literals;
+using spdlog::debug;
+using spdlog::critical;
+
+namespace cosmolike_interface
+{
+// ---------------------------------------------------------------------------
+// Set the upper redshift of the non-Limber FFTLog distance grids.
+// The lower endpoint stays at z = 0.002. Galaxy clustering, galaxy-galaxy
+// lensing and cluster clustering read this same upper endpoint; the YAML
+// key nonlimber_zmax selects it for each project. The reset default is 4.
+//
+// Extending the interval at fixed NL_Nchi changes the node spacing too.
+// Test endpoint convergence and sampling convergence separately: this
+// setting changes the interval, while init_nonlimber_accuracy_boost
+// changes the node count. The global accuracy boost does not move either
+// endpoint. A minimum of 4 prevents a smaller interval from silently
+// cutting off the high-redshift kernels of the supplied source samples.
+// A larger value is still a numerical choice that needs convergence tests.
+//
+// Cache invalidation:
+// a changed endpoint redraws Ntable.random, rebuilding the radial grids,
+// transforms and cached projected vectors, including the cluster paths.
+// Call outside parallel regions, like the other numerical setters.
+//
+// Parameters:
+//   zmax - dimensionless upper redshift, finite and >= 4
+//
+// Returns:
+//   void; an invalid value stops initialization before changing state
+// ---------------------------------------------------------------------------
+void init_nonlimber_zmax(
+    const double zmax // upper redshift of the non-Limber distance grid
+  )
+{
+  static constexpr std::string_view fname = "init_nonlimber_zmax"sv;
+  debug("{}: {}", fname, errbegins);
+  if (!std::isfinite(zmax) ||
+      zmax < 4.0) {
+    critical("{}: zmax = {} must be finite and >= 4.0", fname, zmax);
+    exit(1);
+  }
+  if (Ntable.NL_zmax != zmax) {
+    Ntable.NL_zmax = zmax;
+    Ntable.random = RandomNumber::get_instance().get();
+  }
+  debug("{}: {}", fname, errends);
+}
+
+// Return the configured endpoint, including the default after a reset.
+double get_nonlimber_zmax()
+{
+  return Ntable.NL_zmax;
+}
+
+// ---------------------------------------------------------------------------
+// Set limits.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber
+// paths: below it C_gg is the FKEM split (autos, and the cross pairs of
+// a survey that installs them) and C_gs too; above it both are Limber.
+// The yaml key lmax_nonlimber of a likelihood that binds it; structs.c
+// sets the default, 150. The low-rank gg engine has its own cap and
+// ignores this one.
+//
+// Why settable: radial kernels much narrower than a photometric bin
+// stay non-Limber far past the default, and comparing FKEM fairly with
+// an engine of a higher cap needs both at the same cap.
+//
+// Memory: the FKEM twin with cross pairs stores one block of 16
+// multipoles at a time, so its footprint does not grow with the cap.
+// The standard gg and gs cores hold every multipole below the cap
+// (rows x cap x NL_Nchi doubles): raise it with care elsewhere.
+//
+// Cache invalidation:
+// bumps Ntable.random (the non-Limber arrays are sized by the cap).
+//
+// Validation: 32 <= lmax <= Ntable.LMAX, else critical() + exit(1).
+//
+// Parameters:
+//   lmax - the new limits.LMAX_NOLIMBER
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_lmax_nonlimber(const int lmax)
+{
+  static constexpr std::string_view fname = "init_lmax_nonlimber"sv;
+  debug("{}: {}", fname, errbegins);
+  if (lmax < 32 || lmax > Ntable.LMAX) {
+    critical("{}: invalid lmax = {} (range 32 .. Ntable.LMAX = {})",
+             fname, lmax, Ntable.LMAX);
+    exit(1);
+  }
+  limits.LMAX_NOLIMBER = lmax;
+  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+// Set the early-exit tolerances of the non-Limber real-space C_l:
+// Ntable.NL_tol_gg for w(theta) (w_gg_tomo: C_cl_tomo and
+// C_cl_tomo_lowrank) and Ntable.NL_tol_gs for gamma_t (w_gammat_tomo:
+// C_gs_tomo). After each block of 16 multipoles, a lens bin (gg) or a
+// lens-source pair (gs) whose C_l at the block's last multipole agrees
+// with the Limber C_l within the tolerance takes the Limber values from
+// the next multipole up to the non-Limber cap. structs.c sets the
+// defaults, 0.002 (gg) and 0.01 (gs); the likelihood yaml keys are
+// nonlimber_tolerance_gg and nonlimber_tolerance_gs.
+// The non-Limber cluster-cluster (w_cc_tomo) and cluster-galaxy
+// (w_cg_tomo) projections of cosmo2D_cluster.c read the gg setting as
+// given, without the accuracy-boost division described below.
+//
+// The global accuracy boost AB of init_accuracy_boost refines these
+// settings too: above AB = 1 the C_l use tolerance/(1 + 2 (AB - 1)), a
+// third at AB = 2 and a fifth at AB = 3 (cosmo2D.c nonlimber_tolerance_gg
+// and _gs; get_nonlimber_tolerance returns the values in use). A setting
+// of 0 stays 0 at every boost, and AB = 1 uses the settings unchanged.
+//
+// Why settable: the switch multipole is an integer that moves with the
+// parameters, so a finite-difference derivative whose stencil points
+// straddle a switch sees a step in the model, which a Fisher matrix
+// reads as information. A tolerance of 0 removes the switch: every
+// multipole below the cap is non-Limber. The Fourier-space entries
+// (C_gg_tomo_ells, C_gs_tomo_ells) never take the early exit, so these
+// values do not reach them.
+//
+// Cache invalidation:
+// No table nonce changes here. w_gg_tomo and w_gammat_tomo key their
+// caches on the scaled tolerances, and non-Limber w_cc_tomo and
+// w_cg_tomo key theirs on the base gg tolerance. Returning a tolerance
+// to its previous value restores the original vector bit for bit.
+//
+// Validation: both tolerances finite and >= 0, else critical() + exit(1).
+//
+// Parameters:
+//   gg_tol - early-exit tolerance of the non-Limber w(theta) C_l (>= 0);
+//            also used, unscaled, by the cluster w_cc and w_cg
+//   gs_tol - early-exit tolerance of the non-Limber gamma_t C_l (>= 0)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_nonlimber_tolerance(const double gg_tol, const double gs_tol)
+{
+  static constexpr std::string_view fname = "init_nonlimber_tolerance"sv;
+  debug("{}: {}", fname, errbegins);
+  if (!std::isfinite(gg_tol) || gg_tol < 0.0) {
+    critical("{}: invalid gg_tol = {} (finite and >= 0; 0 = no early "
+             "exit)", fname, gg_tol);
+    exit(1);
+  }
+  if (!std::isfinite(gs_tol) || gs_tol < 0.0) {
+    critical("{}: invalid gs_tol = {} (finite and >= 0; 0 = no early "
+             "exit)", fname, gs_tol);
+    exit(1);
+  }
+  Ntable.NL_tol_gg = gg_tol;
+  Ntable.NL_tol_gs = gs_tol;
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+// Return the early-exit tolerances the real-space galaxy C_l use now:
+// the settings of init_nonlimber_tolerance after the accuracy-boost
+// division (cosmo2D.c nonlimber_tolerance_gg and _gs, the same functions
+// w_gg_tomo and w_gammat_tomo call).
+//
+// Returns:
+//   (gg, gs): the effective tolerances of w(theta) and gamma_t
+// ---------------------------------------------------------------------------
+std::tuple<double, double> get_nonlimber_tolerance()
+{
+  return std::make_tuple(nonlimber_tolerance_gg(), nonlimber_tolerance_gs());
+}
+
+// ---------------------------------------------------------------------------
+// Switch the non-Limber w(theta) galaxy clustering to the
+// low-rank density-density method, writing cosmo2D.c's use_lowrank_DD_GG
+// and its two knobs through set_lowrank_DD_GG: flag 0 = the FKEM split
+// (the default, bit-identical to the code without the feature), 1 = the
+// density-density term carries the full one-loop P_g through a per-bin
+// SVD factorization of sqrt(P_g) (C_cl_tomo_lowrank), with nrank kept
+// ranks and the path's own non-Limber cap lmax. The w_gg_tomo
+// non-Limber path and the Fourier-space C_gg_tomo_ells both dispatch on
+// the flag; every other probe is untouched. Likelihood yaml keys:
+// nonlimber_lowrank_gg,
+// nonlimber_lowrank_rank, nonlimber_lowrank_lmax. No nuisance random is
+// redrawn here: w_gg_tomo keys its cache on the three values directly,
+// so a flip invalidates exactly the one consumer and a round trip
+// restores the FKEM data vector bitwise.
+//
+// Validation: flag in {0, 1}; 1 <= nrank <= 16; 32 <= lmax <=
+// Ntable.LMAX; flag = 1 refuses include_HOD_GX = 1 (all enforced in
+// set_lowrank_DD_GG, which prints the offending value and exits).
+//
+// Parameters:
+//   flag  - 0 = FKEM non-Limber gg, 1 = low-rank DD non-Limber gg
+//   nrank - SVD ranks kept per lens bin
+//   lmax  - the low-rank path's non-Limber cap
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_lowrank_nonlimber_gg(const int flag, const int nrank,
+                               const int lmax)
+{
+  static constexpr std::string_view fname = "init_lowrank_nonlimber_gg"sv;
+  debug("{}: {}", fname, errbegins);
+  if (get_use_lowrank_DD_GG() == flag &&
+      get_lowrank_DD_GG_nrank() == nrank &&
+      get_lowrank_DD_GG_lmax() == lmax) {
+    debug("{}: {}", fname, errends);
+    return;
+  }
+  set_lowrank_DD_GG(flag, nrank, lmax);
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+// Switch the non-Limber galaxy clustering to the nonlinear Kaiser terms,
+// writing cosmo2D.c's use_nonlinear_kaiser_GG through
+// set_nonlinear_kaiser_GG: flag 0 = the linear Kaiser RSD rows (the
+// default, bit-identical to the code without the feature), 1 = the RSD
+// rows also carry the one-loop velocity spectra P_delta_Theta and
+// P_Theta_Theta (every gg engine: FKEM, low-rank, the cross pairs).
+// Likelihood yaml key: nonlinear_kaiser. No nuisance random is redrawn:
+// w_gg_tomo keys its cache on the flag and the Fourier path recomputes.
+//
+// Validation: flag in {0, 1}; flag = 1 refuses include_HOD_GX = 1 (both
+// in set_nonlinear_kaiser_GG, which prints the value and exits).
+//
+// Parameters:
+//   flag - 0 = linear Kaiser, 1 = nonlinear Kaiser
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_nonlinear_kaiser_gg(const int flag)
+{
+  static constexpr std::string_view fname = "init_nonlinear_kaiser_gg"sv;
+  debug("{}: {}", fname, errbegins);
+  set_nonlinear_kaiser_GG(flag);
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+} // namespace cosmolike_interface
