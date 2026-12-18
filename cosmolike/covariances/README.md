@@ -56,22 +56,29 @@ of an uncertainty before adding the terms.
 
 **Current scope:** these files provide numerical components. The shared
 Python [`cosmolike_notebook_utils/covariance/survey.py`](../../cosmolike_notebook_utils/covariance/survey.py)
-assembles full real/Fourier G+SSC+cNG forecasts
-for massless neutrinos, linear galaxy bias, zero magnification and a
-spherical-cap footprint. Gaussian spectra can include lens RSD, non-Limber
-gg/gs, NLA/TATT and the one-loop galaxy bias (quadratic and tidal); the
-cluster forecast
+assembles full real/Fourier G+SSC+cNG forecasts for massless neutrinos
+and zero magnification. The survey footprint is a spherical cap of the
+survey area unless the settings supply the mask's own angular power
+spectrum; measured mask pair counts can replace the real-space noise
+pair areas (Table 6 lists these settings).
+
+The Gaussian spectra can include lens redshift-space distortions (RSD),
+the non-Limber correction of galaxy clustering (gg) and galaxy–shear (gs),
+intrinsic alignment (NLA or TATT, defined below) and the one-loop galaxy
+bias (quadratic and tidal). The cluster forecast
 ([`forecast_cluster.py`](../../cosmolike_notebook_utils/covariance/forecast_cluster.py)
-in the same shared folder) also corrects the cluster pairs
-and can add the linear redshift-space (Kaiser) term.
+in the same shared folder) also corrects the cluster pairs and can add
+the linear redshift-space (Kaiser) term.
+
 SSC/cNG retain their linear-bias, zero-IA Limber model. Survey cutoff,
 interpolation and Fisher convergence require separate assessment.
 Covariance integration choices stay separate from the data-vector calculation.
 
-## File guide <a name="files"></a>
+# File guide <a name="files"></a>
 
 Each C file has a matching header containing its public interfaces.
-Function comments explain equations, units and array contents.
+Function comments explain equations, units and array contents. Table 1
+lists the C files and the physical role of each.
 
 **Table 1.** The C implementation files and the physical role of each.
 
@@ -95,7 +102,7 @@ Function comments explain equations, units and array contents.
 | [operators_cov.c](operators_cov.c), [header](operators_cov.h) | Full-sky transformations into angular bins and weights for multipole bands. |
 | [mask_cov.c](mask_cov.c), [header](mask_cov.h) | Available galaxy-pair area within the survey footprint. |
 
-### Production interface and notebook wrappers
+## Production interface and notebook wrappers
 
 The notebook API builds on **Armadillo**: spectra, halo quantities and
 covariance components appear as arrays with named physical axes.
@@ -111,7 +118,7 @@ assembly are implemented once, in C.
 
 The **production interface** serves command-line scripts. It borrows
 contiguous NumPy inputs and writes owned NumPy outputs, avoiding Armadillo
-notebook conversions.
+notebook conversions. Table 2 lists its four sources.
 
 **Table 2.** The production interface sources and what each binds.
 
@@ -127,7 +134,7 @@ All four share the borrowed-input/owned-output array contract written in
 
 The **notebook wrappers** expose intermediate steps with Armadillo
 vectors, matrices and cubes. Their axes have physical meanings rather
-than flattened storage indices.
+than flattened storage indices. Table 3 lists their sources.
 
 **Table 3.** The notebook wrapper sources and the quantities they expose.
 
@@ -146,6 +153,7 @@ and [python_components_cov.cpp](python_components_cov.cpp) register the
 Python calls; the registration entry points are declared in
 [generic_interface_cov.hpp](generic_interface_cov.hpp) and
 [generic_interface_cluster_cov.hpp](generic_interface_cluster_cov.hpp).
+
 The [notebook conversion helper](notebook_bindings_cov.hpp)
 keeps the caller's arrays unchanged, including sliced views.
 
@@ -154,9 +162,10 @@ interface. `EXAMPLE_EVALUATE_COVARIANCE.ipynb` uses the notebook wrappers
 for inspecting and plotting the calculation. Both share the same Python
 survey assembly and the same C kernels.
 
-## Reading paths through the module <a name="reading_paths"></a>
+# Reading paths through the module <a name="reading_paths"></a>
 
-The covariance separates into layers. Each layer owns a few files.
+The covariance separates into layers. Each layer owns a few files;
+Table 4 lists them.
 
 **Table 4.** The layers of the module and the files that own each.
 
@@ -253,7 +262,7 @@ A first complete pass for a student: the overview above, then the
 Gaussian path, then projection, then the halo trispectrum, then SSC.
 The cluster blocks and the non-Limber correction extend that base.
 
-## From three-dimensional matter to angular spectra <a name="spectra"></a>
+# From three-dimensional matter to angular spectra <a name="spectra"></a>
 
 The subsections run from the baseline to its corrections: radial
 windows and the Limber spectrum first, then the one-loop galaxy bias,
@@ -262,7 +271,7 @@ the Gaussian covariance needs spectra that are absent from the
 measured data vector. A first reading can stop after the radial
 windows and return for the corrections when a calculation needs them.
 
-### Radial windows: `spectra_cov.c`
+## Radial windows: `spectra_cov.c`
 
 A galaxy catalog occupies a range of distances. A **radial window**
 $`W_A(\chi)`$ describes how much matter at distance $`\chi`$ contributes to
@@ -315,7 +324,15 @@ velocities cause redshift-space distortions by changing observed
 redshifts. Intrinsic alignment describes coherent galaxy shapes caused
 by their environment, in addition to the distortion caused by lensing.
 
-### Why Gaussian spectra share one radial quadrature <a name="shared_quadrature"></a>
+The redshift-space term is the linear Kaiser term alone: infall toward
+overdensities shifts the observed redshifts. The covariance has no
+counterpart of the data vector's redshift-space counterterm
+$`\alpha_2`$, one coefficient per lens bin of a $`k^2`$ correction. With
+RSD on, `limber_spectra_cov` and `nonlimber_spectra_cov` stop the process
+if any lens bin has a nonzero $`\alpha_2`$ ([the numerics
+section](#numerics) describes these fatal stops).
+
+## Why Gaussian spectra share one radial quadrature <a name="shared_quadrature"></a>
 
 At fixed multipole $`\ell`$, consider the difference between the galaxy
 density fields in two overlapping redshift bins $`A`$ and $`B`$. Its variance is
@@ -362,7 +379,7 @@ Additional terms, including the non-Limber correction, need their own
 checks. The [total covariance](#numerics) must be positive definite on
 the subspace used for inversion.
 
-### One-loop galaxy bias in the Gaussian spectra: `spectra_cov.c`
+## One-loop galaxy bias in the Gaussian spectra: `spectra_cov.c`
 
 Beyond linear order a galaxy overdensity also responds to the square of
 the matter density and to the tidal field. The expansion used by the data
@@ -398,14 +415,21 @@ which enters the galaxy–shear spectra.
 every galaxy–galaxy and galaxy–shear spectrum, including pairs absent from
 the data vector. The templates are the core C-FAST-PT tables
 (`get_FPT_bias` in `pt_cfastpt.c`;
-[McEwen et al.](https://arxiv.org/abs/1603.04826)), read with the data
-vector's linear interpolation in $`\ln k`$, its subtraction of the
-constant low-$`k`$ limits of the quadratic correlators and its $`D^4`$
-growth. The covariance and the data vector therefore share one galaxy
-model. The terms multiply the density windows only, never magnification
-or RSD, and shear–shear spectra are unchanged. The third-order bias and
-the $`k^2`$ counterterm are not modeled; the process stops if either is
-nonzero ([the numerics section](#numerics) describes these fatal stops).
+[McEwen et al.](https://arxiv.org/abs/1603.04826)).
+
+The covariance reads these tables as the data vector does: linear
+interpolation in $`\ln k`$, subtraction of the constant low-$`k`$ limits
+of the quadratic correlators, and $`D^4`$ growth. The covariance and the
+data vector therefore share one galaxy model.
+
+On the galaxy leg, the terms multiply the density windows only, never
+magnification or RSD. On the shear leg of a galaxy–shear pair, they
+multiply the complete source window: lensing plus the linear (NLA)
+alignment term when `include_ia=True`. Shear–shear spectra are unchanged.
+
+The third-order bias $`b_3`$ and the $`k^2`$ bias counterterm $`b_K`$ are
+not modeled; the process stops if either is nonzero in any lens bin
+([the numerics section](#numerics) describes these fatal stops).
 
 These terms are Limber only: the non-Limber correction of
 `nonlimber_cov.c` remains linear, so the one-loop part carries the Limber
@@ -414,7 +438,7 @@ linear-bias halo-model galaxies. The shared Python adds the terms when the
 settings contain nonzero per-bin `bias2` and `bias_s2`; the spectrum
 bindings take `include_oneloop=True`.
 
-### Spherical-Bessel transforms: `fftlog_cov.c`
+## Spherical-Bessel transforms: `fftlog_cov.c`
 
 A non-Limber projection retains the radial oscillations of a matter mode.
 For density the radial kernel is $`j_\ell(k\chi)`$, where $`j_\ell`$ is a
@@ -430,12 +454,13 @@ integrals at the requested wavenumbers. The implementation follows
 in [Leonard et al.](https://arxiv.org/abs/2212.04291).
 
 The caller prepares a workspace once and reuses its Fourier coefficients
-for successive multipole blocks. FFTW plans are created serially; workers
-execute the same plan with separate buffers. This component supplies
+for successive multipole blocks. FFTW, the fast Fourier transform library
+the core uses, prepares each transform as a plan. Plans are created
+serially; workers execute the same plan with separate buffers. This component supplies
 transforms to `nonlimber_cov.c`; it does not choose the survey cutoff or
 alter SSC/cNG.
 
-### Non-Limber galaxy spectra: `nonlimber_cov.c`
+## Non-Limber galaxy spectra: `nonlimber_cov.c`
 
 The Gaussian contractions can use non-Limber clustering and galaxy–shear
 spectra, including crossed pairs absent from the measured data vector.
@@ -449,61 +474,102 @@ projects this separable field exactly, then adds the nonlinear Limber
 spectrum minus the Limber projection of that **same** linear field.
 The exact term and the subtraction therefore share one growth convention,
 power-spectrum anchor and set of catalog windows. This is the hybrid
-prescription of [Fang et al.](https://arxiv.org/abs/1911.11947).
+prescription of [Fang, Krause, Eifler & MacCrann](https://arxiv.org/abs/1911.11947).
+The code and this guide call it FKEM, from the authors' initials.
 
 Density, magnification and the signed linear-alignment source contribution
 are retained. With `include_rsd=True`, each lens field also receives the
 exact redshift-space-distortion transfer: the plane-parallel velocity
 term projects through the second derivative of the spherical Bessel
-function, $`j_\ell''`$, instead of $`j_\ell`$, and the matched Limber
+function, $`j_\ell''`$, instead of $`j_\ell`$. The matched Limber
 subtraction carries the same distortion window, so the hybrid split
-stays consistent. This entry requires flat geometry and massless
-neutrinos. The log-distance resolution, near boundary and multipole cutoff
-need survey-specific refinement tests; the example cutoff above is not a
+stays consistent.
+
+This entry requires flat geometry and massless neutrinos. The
+log-distance resolution, near boundary and multipole cutoff need
+survey-specific refinement tests; the example cutoff above is not a
 convergence certificate. SSC and cNG retain their separate approximations.
 
 <a name="svd_gg"></a>
-**Optional SVD projection for galaxy clustering.** The Gaussian covariance
-uses every galaxy auto and cross spectrum in its Wick contractions.
+**Optional SVD projection for galaxy clustering.** A singular value
+decomposition (SVD) writes a table of numbers as a sum of modes, each a
+product of one function of each variable, ordered by size. The Gaussian
+covariance uses every galaxy auto and cross spectrum in its Wick
+contractions.
 `apply_svd_gg_cov` in [nonlimber_cov.c](nonlimber_cov.c) replaces these
 spectra through the inclusive covariance cutoff. Each lens bin keeps its
 own signed, linearly biased density window. For bin $`i`$ the transfer is
 
-$$
+```math
 T_i(\ell,k)=\int d\chi\,W_i(\chi)\sqrt{P_\mathrm{nl}(k,z(\chi))}\,j_\ell(k\chi),
 \qquad
 C_\ell^{ij}=\frac{2}{\pi}\int d\ln k\,k^3 T_i(\ell,k)T_j(\ell,k).
-$$
+```
 
 This assumes perfect correlation of the matter modes at unequal times.
 The fit divides the square root of the nonlinear power by its value
-at the peak of the bin's redshift distribution. It weights 128 redshift
-samples by the square root of the normalized distribution with a small
-positive floor. The 1,024 log-spaced wavenumbers cover the FFTLog grid,
-including its guards. The fit removes the weights, projects the radial
-modes, and restores the reference amplitude. It sums the modes **before**
-forming each pair, so cross terms between different modes remain.
+at the peak of the bin's redshift distribution $`n_i(z)`$. It samples 128
+redshifts across the bin and weights each sample by
 
-`nonlimber_lowrank_rank` selects 1 through 16 modes. Zero keeps FKEM.
+```math
+w(z)=\sqrt{\frac{\max[n_i(z),0]}{n_i^{\rm peak}}+10^{-10}} ,
+```
+
+where $`n_i^{\rm peak}`$ is the largest value of $`n_i`$ and the
+$`10^{-10}`$ floor keeps every weight positive.
+
+The 1,024 log-spaced wavenumbers cover the FFTLog grid, including its
+guards. The fit removes the weights, projects the radial modes, and
+restores the reference amplitude. It sums the modes **before** forming
+each pair, so cross terms between different modes remain.
+
+The covariance setting `nonlimber_lowrank_rank` (in the `gaussian`
+settings) selects the method: zero, the default, keeps FKEM, and 1
+through 16 keep that many SVD modes per lens bin. The likelihood's data
+vector uses its own keys instead: `nonlimber_lowrank_gg: 1` selects SVD,
+and its `nonlimber_lowrank_rank` must lie between 1 and 16 even when
+`nonlimber_lowrank_gg: 0`. A rank of zero in a likelihood yaml stops the
+process.
+
 The SVD requires a flat, massless forecast with linear galaxy bias, zero
 magnification and no RSD. The joint cluster forecast retains FKEM.
-Galaxy–shear uses FKEM even with SVD for gg. The resulting gg block is
-a Gram matrix, but this alone cannot guarantee positivity of the mixed
-field matrix. The Fourier test checks field eigenvalues with survey noise
-and the total covariance after cuts. A rank comparison measures truncation
-at fixed grids. It cannot validate the unequal-time assumption.
+Galaxy–shear uses FKEM even with SVD for gg.
 
-The joint cluster forecast calls `covariance_cluster_nonlimber`
-(`nonlimber_cluster_cov.c`) instead. It inserts the selected cluster
-catalogs after the lenses as density fields with window $`q_c b_c`$ (the
-windows of `survey_cluster.selected_windows`) and returns the correction
-for every pair with a galaxy or cluster leg; shear–shear rows are zero.
+The resulting gg block is a Gram matrix: an integral of products
+$`T_iT_j`$, so it has no negative eigenvalue. This alone cannot guarantee
+positivity of the mixed field matrix. The shared Fourier covariance scan
+([fourier_scans.py](../../shared_test_units/fourier_scans.py)) requires
+a positive definite noise-inclusive field matrix for FKEM and SVD. A rank
+comparison measures truncation at fixed grids. It cannot validate the
+unequal-time assumption.
+
+The joint cluster forecast calls the Python binding
+`covariance_cluster_nonlimber` instead; its C function,
+`cluster_nonlimber_cov`, lives in
+[nonlimber_cluster_cov.c](nonlimber_cluster_cov.c).
+
+That function inserts the selected cluster catalogs after the lenses as
+density fields with window $`q_c b_c`$, the normalized distance
+distribution times the bias of the cluster sample ([the cluster spectra
+section](#cluster_spectra); the windows of
+`survey_cluster.selected_windows`). It returns the correction for every
+pair with a galaxy or cluster leg; shear–shear rows are zero.
+
 With `include_rsd` each galaxy and cluster transfer gains the linear
-redshift-space term $`-\int W f D j_\ell''(k\chi) d\chi`$, whose
-FFTLog kernel is the lensing kernel times $`(s-1)(s-2)`$ (two integrations
-by parts of the Mellin integral). The matched Limber term has no RSD, so
-the hybrid contains the exact Kaiser contribution below the cutoff and
-none above it, as the likelihood's non-Limber clustering spectra do.
+redshift-space term $`-\int W f D j_\ell''(k\chi) d\chi`$. Here $`W`$ is
+the field's unbiased distance distribution, $`f`$ the linear growth rate
+and $`D`$ the linear growth factor. The FFTLog kernel of this term is the
+lensing kernel times $`(s-1)(s-2)`$.
+
+FFTLog writes the radial input as a sum of powers $`\chi^s`$, with
+complex $`s=1+i\eta`$ and real frequency $`\eta`$. Each power needs the
+Mellin integral $`M_\ell(s)=\int_0^\infty dt\,t^{s-1}j_\ell(t)`$, and two
+integrations by parts turn the $`j_\ell''`$ integral into that factor
+times the lensing integral ([fftlog_cov.c](fftlog_cov.c)).
+
+The matched Limber term has no RSD, so the hybrid contains the exact
+Kaiser contribution below the cutoff and none above it, as the
+likelihood's non-Limber clustering spectra do.
 
 The FFTLog distance grid is separate from the [shared Limber
 quadrature](#shared_quadrature). At fixed `accuracy_boost`, increase
@@ -511,45 +577,47 @@ quadrature](#shared_quadrature). At fixed `accuracy_boost`, increase
 `nonlimber_lmax` to correct more multipoles. Increasing `accuracy_boost`
 refines the grid and raises the cutoff together.
 
-The project defaults use a correction cutoff of 1,000, or 4,000 for the
-narrow Roman KL lens bins. The Roman real, Roman Fourier, Roman KL and
-`lssty1xdesi` examples sample distance at 8,193 points
-(`nonlimber_accuracyboost: 2` in their
-`covariance/default.yaml`); the LSST Y1, DES and DESxPlanck examples
-use 4,097 (`nonlimber_accuracyboost: 1`).
+The correction reaches multipole `nonlimber_lmax` × `accuracy_boost`;
+above it the spectra stay Limber. The FFTLog grid has
+4,096 × `nonlimber_accuracyboost` × `accuracy_boost` + 1 log-spaced
+distances, with `nonlimber_accuracyboost` one of 1, 2, 4 or 8. Each
+project's covariance guide gives its values. A refinement check doubles
+both controls with the other settings fixed; it does not establish
+integration or Fisher convergence.
 
-Each project covariance guide reports a refinement check that doubles the
-cutoff and the distance intervals, with the other numerical settings fixed
-and zero IA. Across the seven guides that report it, every generalized
-variance mode of the complete Gaussian matrices changed by at most 0.019%
-(the Roman Fourier example), in both real and Fourier space. All base and
-refined matrices were positive definite with their catalog noise. These
-checks do not establish integration or Fisher convergence.
-
-The mixed approximation still needs care when changing survey inputs.
 Keeping shear–shear Limber while correcting gg/gs does not guarantee a
-positive *noiseless* field matrix. Some low-multipole Roman signal matrices
-fail that check; their catalog noise and complete Gaussian matrices pass.
-Check positivity again for a lower-noise survey, rather than clipping
-negative modes. A consistent non-Limber shear–shear extension is separate
-work.
+positive *noiseless* field matrix: the correction is a difference of two
+projections, outside the sum of squares of the [shared
+quadrature](#shared_quadrature). Check the noise-inclusive field matrix
+and the total covariance for every new survey, a lower-noise one in
+particular, rather than clipping negative modes. The module has no
+non-Limber shear–shear spectrum.
 
-### Intrinsic shapes in Gaussian covariance: `ia_cov.c` <a name="ia_gaussian"></a>
+## Intrinsic shapes in Gaussian covariance: `ia_cov.c` <a name="ia_gaussian"></a>
 
-Observed shapes contain gravitational shear and intrinsic alignment (IA).
-NLA uses a signed local alignment window. Its products with lensing give
-GI and IG; two alignment windows give II. Galaxy–shear spectra also need
-gI. `include_ia=True` reads the configured core amplitudes for these terms.
+Observed shapes contain gravitational shear, labeled G in spectrum
+names, and intrinsic alignment (IA), labeled I. The nonlinear alignment
+model (NLA) uses a signed local alignment window. Its products with
+lensing give GI and IG, one leg of each kind; two alignment windows give
+II. Galaxy–shear spectra also need gI, galaxy density (g) times
+alignment. `include_ia=True` reads the configured core amplitudes for
+these terms.
 
-TATT adds density-weighted tidal alignment, quadratic tidal torquing and
+The tidal alignment and tidal torquing model (TATT) adds density-weighted
+tidal alignment, quadratic tidal torquing and
 their cross correlations. These are the one-loop spectra described by
 [Blazek et al.](https://arxiv.org/abs/1708.09247). The implementation reads
 the core's dense FAST-PT tables with linear interpolation, retaining its
 normalization and growth convention. It computes every source pair and
 galaxy–source pair, independently of the measured-row selection.
 
-The returned `spectra` contains E modes; `b_spectra` contains TATT B modes.
-For NLA or disabled IA, `b_spectra` is `None`. B modes contribute to
+A shear pattern splits into E modes, gradient-like patterns that weak
+lensing produces, and B modes, curl-like patterns that lensing does not
+produce at leading order. The returned `spectra` contains E modes;
+`b_spectra` contains TATT B modes. For NLA or disabled IA, `b_spectra` is
+`None`.
+
+B modes contribute to
 $`\xi_+`$ with a plus sign and $`\xi_-`$ with a minus sign. Pass them to
 `covariance_gaussian_real(..., b_spectra=...)` together with E spectra.
 The assembler applies the signs and keeps the analytic pure shape noise
@@ -560,7 +628,7 @@ terms remain Limber. Gaussian TATT requires zero RSD. These
 Gaussian IA terms do not supply an IA response or connected four-point
 model for SSC/cNG.
 
-### Why covariance needs additional cross spectra: `gaussian_cov.c` <a name="gaussian_pairings"></a>
+## Why covariance needs additional cross spectra: `gaussian_cov.c` <a name="gaussian_pairings"></a>
 
 Suppose we measure spectra $`AB`$ and $`CD`$. Their covariance involves four
 fields, even though each measurement involves only two. For Gaussian
@@ -600,9 +668,9 @@ not remove it from this equation.
 This is why `spectra_cov.c` computes
 every lens/source pair, including pairs absent from the data vector.
 
-## Galaxy counts, shape noise and the footprint <a name="noise"></a>
+# Galaxy counts, shape noise and the footprint <a name="noise"></a>
 
-### Analytic noise: `gaussian_cov.c`
+## Analytic noise: `gaussian_cov.c`
 
 For independent catalogs with angular number density $`\bar n`$ per
 steradian, the white-noise powers are
@@ -627,7 +695,7 @@ over nearby separations instead of representing it exactly.
 while the projected harmonic part retains the other terms. For harmonic
 band powers, `gaussian_wick_cov` can retain the full noise–noise term.
 
-### Pair area: `mask_cov.c`
+## Pair area: `mask_cov.c`
 
 Let $`W(\hat n)`$ be one inside the observed footprint and zero outside.
 For an angular bin $`b`$, the ordered-pair area is
@@ -663,9 +731,9 @@ Mask multipoles describe the footprint, so their monopole and dipole
 are retained even when an estimator removes those modes from the
 cosmological signal.
 
-## Nonlinear structure: the connected four-point function <a name="connected"></a>
+# Nonlinear structure: the connected four-point function <a name="connected"></a>
 
-### Halo mass integrals: `halo_cov.c`
+## Halo mass integrals: `halo_cov.c`
 
 In the halo model, matter is grouped into collapsed objects with
 normalized Fourier profiles $`u(k|M,a)`$, where $`u(0|M,a)=1`$.
@@ -732,9 +800,11 @@ original completion, which also provides a useful convergence comparison.
 This very small lower limit is a **numerical continuation of the fitted
 model**, not a claim that such halos are physically calibrated. The shared
 variance table covers the tail while retaining its original mass spacing.
-The data-vector HOD integration range remains 10⁴–10¹⁷ solar masses/h.
+The data-vector integrals of the halo occupation distribution (HOD), the
+model that places galaxies in halos, keep the range 10⁴–10¹⁷ solar
+masses/h.
 
-### Why only I11 uses Wynn extrapolation
+## Why only I11 uses Wynn extrapolation
 
 **All five higher moments are also integrated down to 10⁻⁴⁰.** They do
 not need the same extrapolation because small halos carry much less weight
@@ -752,38 +822,22 @@ of interest. What distinguishes the tails is the explicit mass factor:
 
 - **I11:** no extra power of mass suppresses its slowly converging tail.
 - **I02 and I12:** one extra power of mass suppresses small halos.
-- **I13:** two extra powers of mass give still stronger suppression.
+- **I13:** two extra powers of mass give still stronger suppression; the
+  code evaluates it at the wavenumber sets (K,Q,Q) and (K,K,Q).
 - **I04:** three extra powers of mass make its tail negligible much sooner.
 
-A controlled scan using the same variance table and retained upper mass
-panels measured the changes in Table 6. These are **fractional changes in
-halo moments**, not changes in the complete covariance matrix.
+Each extra factor $`M/\bar\rho_{cb}`$, the volume a halo's mass fills at
+the mean density, is far smaller for a small halo than for the large
+halos that dominate the integral. The low-mass tail of a higher moment
+therefore shrinks much faster than the tail of $`I_1^1`$. These
+statements concern the halo moments, not the complete covariance matrix.
 
-**Table 6.** Largest fractional change in each halo moment when the lower
-mass cutoff moves from 10⁴ to 10⁻²⁰ solar masses/h.
+Wynn's algorithm estimates a remainder from differences between
+successive partial sums. For the higher moments those differences fall
+quickly with the lower mass limit, so the code integrates them directly
+to 10⁻⁴⁰ and extrapolates only $`I_1^1`$.
 
-| Moment | Largest fractional change |
-| --- | ---: |
-| `I02` | $`2.3\times10^{-7}`$ |
-| `I12` | $`1.2\times10^{-7}`$ |
-| `I13(K,Q,Q)` | About $`2\times10^{-14}`$ |
-| `I13(K,K,Q)` | About $`2\times10^{-14}`$ |
-| `I04` | Zero at saved precision |
-
-The scan covers redshifts 0.1, 0.5 and 1, with all unordered pairs of
-41 wavenumbers between 0.001 and 100 h/Mpc. Extending the lower cutoff
-from 10⁻²⁰ to 10⁻⁵⁰ left all five higher moments bitwise unchanged in
-the saved results. This does not mean the exact mathematical remainder
-vanishes; it was too small to change these computed values.
-
-Wynn estimates a remainder from differences between successive partial
-sums. Once those differences vanish at floating-point precision, it has
-no useful tail information to extract. Applying it to every higher moment
-would add five extrapolations per wavenumber pair without a demonstrated
-accuracy benefit. Their direct integrals are retained; the runtime cost
-of such an additional extrapolation has not been benchmarked.
-
-### Mass conservation and bias consistency
+## Mass conservation and bias consistency
 
 The multiplicity function $`f(\nu)d\nu`$ gives the fraction of matter
 assigned to a peak-height interval, with $`\nu=\delta_c/\sigma(M)`$.
@@ -817,7 +871,7 @@ wavenumbers to measure a logarithmic slope, while its other moments are
 evaluated at the central wavenumber. All requested integrals retain the
 same mass quadrature and low-mass completion.
 
-### Gravitational mode coupling: `perturbation_cov.c`
+## Gravitational mode coupling: `perturbation_cov.c`
 
 Gravitational evolution couples initially independent density modes.
 At leading order, perturbation theory predicts their bispectrum
@@ -845,14 +899,13 @@ therefore prepares **11,993 wavenumber samples for all components** from
 the inserted nodes; these remain ordinary linear-lookup tables in C.
 Linear, nonlinear and cb power use the same grid.
 
-`power_accuracyboost: 8` sets this baseline in each project's
-`covariance/default.yaml`; `des_3pcf`, which has no `default.yaml`,
-reuses its likelihood accuracy preset. The global accuracy boost multiplies its interval
-subdivisions, preserving existing nodes. Redshift samples and the physical
+`power_accuracyboost: 8`, the shared default, sets this baseline. The
+global accuracy boost multiplies its interval subdivisions, preserving
+existing nodes. Redshift samples and the physical
 k range stay fixed. This preparation reduces numerical interpolation error;
 it does not change the halo model or add information to the CAMB input.
 
-### Combining halo contributions: `non_gaussian_cov.c`
+## Combining halo contributions: `non_gaussian_cov.c`
 
 Four density factors can belong to one, two, three or four halos.
 Two halos allow two distinct allocations: one factor in one halo and
@@ -913,7 +966,7 @@ their weighted sums while preserving the radial addition order. This
 organization changes neither the supplied matter model nor the Limber
 approximation, and it does not add SSC or discrete-catalog noise terms.
 
-## Super-sample covariance: `ssc_cov.c` <a name="ssc"></a>
+# Super-sample covariance: `ssc_cov.c` <a name="ssc"></a>
 
 A survey can lie in a region whose mean density is slightly above or
 below the cosmic mean. That background fluctuation changes the abundance
@@ -923,7 +976,9 @@ background mode is too large to measure within the footprint.
 
 The power response $`D=\partial P/\partial\delta_b`$ quantifies this effect:
 a small background overdensity $`\delta_b`$ changes the power by
-$`D\,\delta_b`$ to first order. The response approach is developed by
+$`D\,\delta_b`$ to first order. In this section $`D`$ is the response,
+named as in `ssc_cov.c`; it is not the growth factor of the earlier
+sections. The response approach is developed by
 [Takada & Hu](https://arxiv.org/abs/1302.6994).
 
 `halo_response_cov` in `non_gaussian_cov.c` supplies a halo-model response.
@@ -934,7 +989,7 @@ are explicit inputs. Transferring the halo model's fractional response
 to another supplied power spectrum is an optional modeling choice,
 not an algebraic identity.
 
-### From a matter response to a measured-spectrum response
+## From a matter response to a measured-spectrum response
 
 `ssc_shell_response_cov` computes the contribution from each radial shell.
 Define $`\Phi_{AB}`$ through
@@ -952,6 +1007,7 @@ accounts for how the measurement defines galaxy density: dividing counts
 by their **survey mean** removes part of the background fluctuation.
 Here $`U_A`$ is defined by
 $`\delta\bar n_A/\bar n_A=\int d\chi\,U_A(\chi)\delta_b(\chi)`$.
+
 Because this normalization acts on the whole projected field, its
 correction multiplies the whole spectrum $`C_\ell^{AB}`$.
 A field with no such mean normalization has $`U_A=0`$.
@@ -959,7 +1015,7 @@ A field with no such mean normalization has $`U_A=0`$.
 These mean-response windows must describe the actual estimator.
 They cannot generally be replaced by its short-scale clustering windows.
 
-### How the survey footprint weights the background
+## How the survey footprint weights the background
 
 `ssc_mask_variance_cov` uses the raw mask spectrum and linear matter
 power to calculate the strength of the survey-averaged background at
@@ -986,7 +1042,9 @@ written as $`s_b`$ to emphasize that it has units of length. It is not the
 dimensionless variance of a finite-width shell: the Dirac delta carries
 inverse-length units.
 
-Under this approximation, two observable responses give
+For two measured quantities $`i`$ and $`j`$, each one spectrum at one
+multipole, with responses $`\Phi_i`$ and $`\Phi_j`$, this approximation
+gives
 
 ```math
 \mathcal C^{\rm SSC}_{ij}
@@ -1019,11 +1077,12 @@ full-sky angular transforms do not make it exact. Correlations between
 distinct radial shells and a complete nonlinear tidal response require
 additional treatment. Tides describe direction-dependent stretching,
 beyond the scalar density change used above.
+
 [Barreira, Krause & Schmidt](https://arxiv.org/abs/1711.07467)
 derive density and tidal SSC, including curved-sky predictions beyond
 Limber for the long modes.
 
-## Cluster counts and their common background: `counts_cluster_cov.c` <a name="counts"></a>
+# Cluster counts and their common background: `counts_cluster_cov.c` <a name="counts"></a>
 
 A cluster count is an absolute number of objects, whereas a clustering
 field is a density contrast normalized by a mean. Their radial weights
@@ -1086,7 +1145,7 @@ declared approximations listed in
 [Running the calculation](#notebooks); the physical terms it omits are
 recorded with each result, not shown to vanish.
 
-## Cluster cross spectra: `spectra_cluster_cov.c` <a name="cluster_spectra"></a>
+# Cluster cross spectra: `spectra_cluster_cov.c` <a name="cluster_spectra"></a>
 
 A cluster catalog supplies a normalized distance distribution $`q_c`$
 and a selected halo bias $`b_c`$. For an abundance-weighted selection,
@@ -1125,12 +1184,13 @@ matrix for negative modes as well as the final measured covariance.
 This component supplies neither cluster SSC/cNG nor count–spectrum
 covariance, and does not replace those terms by zeros in a joint result.
 
-## Selected halo mass integrals: `moments_cluster_cov.c` <a name="cluster_moments"></a>
+# Selected halo mass integrals: `moments_cluster_cov.c` <a name="cluster_moments"></a>
 
 The matter surrounding a selected cluster depends on its halo mass.
 Let $`dn=(dn/d\ln M)d\ln M`$ be the comoving halo abundance in a mass
 interval, $`S_i(M,a)`$ the probability of entering observed category
-$`i`$, and $`p(k|M)=(M/\bar\rho)u(k|M)`$ its mass-weighted Fourier
+$`i`$ (a selection probability, not the count density $`S_i(\chi)`$ of
+[the counts section](#counts)), and $`p(k|M)=(M/\bar\rho)u(k|M)`$ its mass-weighted Fourier
 profile. The profile has units of volume. The selected moments are
 
 ```math
@@ -1155,7 +1215,9 @@ between different halos and their shared background remain present.
 `interface.covariance_cluster_moments` receives the selected mass weights,
 halo biases and profiles. It returns abundance and bias-weighted
 abundance, $`J_{01}`$, $`J_{11}`$, $`J_{02}(K,Q)`$, and both repeated-leg
-$`J_{03}`$ moments. A useful application is the non-SSC count–matter-power
+$`J_{03}`$ moments.
+
+A useful application is the non-SSC count–matter-power
 kernel $`J_{02}(K,K)+2P_{\rm lin}(K)I_{11}(K)J_{11}(K)`$ in
 [Schaan, Takada & Spergel, Eq. 35](https://arxiv.org/abs/1406.3330).
 Here $`I_{11}`$ integrates the full halo population; it is distinct from
@@ -1171,7 +1233,7 @@ the complete cluster covariance remain separate calculations.
 halo model and lognormal richness relation. It reads the cold variance,
 halo bias, concentration and NFW profile through public core functions.
 
-The cluster HMF setting selects either the fixed Tinker amplitude 0.368
+The cluster halo mass function (HMF) setting selects either the fixed Tinker amplitude 0.368
 or the amplitude normalized by the mass-weighted bias integral. The
 wavenumber and mass integration grids are supplied separately from the
 data-vector grids. See [Tinker et al.](https://arxiv.org/abs/1001.3162)
@@ -1187,7 +1249,7 @@ are not added. The supported setting has `selection_model=0`; fitted
 lensing-selection factors cannot be identified with a count response
 without a physical model for that relation.
 
-## From spectra to measured bins: `operators_cov.c` <a name="operators"></a>
+# From spectra to measured bins: `operators_cov.c` <a name="operators"></a>
 
 Measurements average over finite angular intervals. For an angular bin
 $`b`$, the code constructs an operator
@@ -1238,19 +1300,24 @@ monopole and dipole; any estimator-specific removal must be consistent.
 
 At high multipoles a wide angular bin contains many oscillations. The
 operator splits that bin into panels whose angular width satisfies
-$`\ell_{\max}\Delta\theta\le128`$. Every panel uses the same GSL rule,
-stored or generated; their contributions share the measured bin's full area
-normalization. Refining the rule tests integration accuracy without
-changing the measured bins. Evaluating a bin at its center does not
-perform this integral.
+$`\ell_{\max}\Delta\theta\le128`$. Every panel uses the same
+Gauss-Legendre rule from the GNU Scientific Library (GSL), stored or
+generated; their contributions share the measured bin's full area
+normalization.
 
-In the notebook workflow `integration_accuracy` selects the
+Refining the rule tests integration accuracy without changing the
+measured bins. Evaluating a bin at its center does not perform this
+integral.
+
+In both the command-line and the notebook workflows,
+`integration_accuracy` selects the
 96/128/256/512/1024/2048/4096/8192-point rule at levels 0/1/2/3/4/5/6/7.
-These choices control
-radial, mass and angular integrals, including the Python-prepared tree
-and selected-cluster integrals. GSL supplies one Gauss-Legendre rule over
-each physical panel, generating its nodes when no stored rule is available.
-The C++ binding supplies the same nodes to Python.
+These choices control radial, mass and angular integrals, including the
+Python-prepared tree and selected-cluster integrals.
+
+GSL supplies one Gauss-Legendre rule over each physical panel, generating
+its nodes when no stored rule is available. The C++ binding supplies the
+same nodes to Python.
 
 Low-level calls also accept the stored 64-node rule. The sole smaller
 internal rule is the smooth low-mass Wynn tail, whose level ladder is
@@ -1261,7 +1328,7 @@ refines interpolation tables and multipole cutoffs, leaving these rule
 orders unchanged. Level zero must be checked against higher levels for
 the project's full covariance.
 
-## Units, numerical structure and remaining scope <a name="numerics"></a>
+# Units, numerical structure and remaining scope <a name="numerics"></a>
 
 Core radial distances use $`c/H_0`$, and wavenumbers use its inverse,
 so power spectra, bispectra and trispectra carry the third,
@@ -1272,11 +1339,14 @@ Angles are in radians, areas in steradians, pair areas in
 steradians squared, and catalog densities per steradian. Halo masses
 use $`M_\odot/h`$. Supplied arrays must follow the same conventions.
 
-A failed input check in these C files and their C++ bindings prints the
-reason and stops the process with `exit(1)`; none of them raises a Python
-exception. Python cannot catch the stop with `try/except`, and a Jupyter
-notebook loses its kernel. Check array shapes, units and settings against
-the function headers before a long run.
+> [!WARNING]
+> A failed input check in these C files and their C++ bindings prints the
+> reason and stops the process with `exit(1)`; none of them raises a
+> Python exception. Python cannot catch the stop with `try/except`, and a
+> Jupyter notebook loses its kernel. The model checks stop the same way:
+> a nonzero $`b_3`$ or $`b_K`$ with the one-loop galaxy bias, and a nonzero
+> $`\alpha_2`$ with RSD. Check array shapes, units and settings against
+> the function headers before a long run.
 
 The implementation shares geometry, profiles and quadrature inputs
 across related outputs. OpenMP assigns independent work to different
@@ -1286,8 +1356,9 @@ what each lane represents. These choices accelerate the stated equations
 without selecting the physical approximation or its integration accuracy.
 
 The shared survey assembly retains all cross-bin SSC/cNG blocks and uses
-common observed-field conventions for every probe. Its mask model is a
-spherical cap.
+common observed-field conventions for every probe. Its footprint is a
+spherical cap of the survey area unless the settings of Table 6 supply
+the survey's own mask.
 
 A calibrated massive-neutrino model remains open. The halo response choices and finite
 integration grids do not constitute a validated survey accuracy setting.
@@ -1307,16 +1378,19 @@ two-parameter confidence region. Small entrywise differences alone do
 not establish that. No universal production integration setting or
 complete survey runtime is asserted by these component interfaces.
 
-## Running the calculation <a name="notebooks"></a>
+# Running the calculation <a name="notebooks"></a>
 
 Covariance generation is optional at compilation. Cocoa's
 `set_installation_options.sh` ships every
 `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE` key commented out, so a default
 build compiles these C files, their C++ wrappers and the covariance Python
-bindings. Exporting a project's key omits them from that project's build;
-reading a supplied covariance for likelihood evaluation remains available.
-After changing a key, rebuild the project and restart the notebook kernel.
-Each project's README explains its key.
+bindings. `<PROJECT>` is the project folder name in capitals, except for
+`desy1xplanck`, whose key is `IGNORE_COSMOLIKE_DESXPLANCK_COVARIANCE`.
+
+Exporting a project's key omits these files from that project's build;
+the likelihood still reads its supplied covariance. After changing a key,
+rebuild the project and restart the notebook kernel. Each project's
+README explains its key.
 
 For an HPC or other command-line run, use the project's
 `covariance/compute_covariance.py` with its
@@ -1347,34 +1421,71 @@ message before any initialization without it.
 
 ```bash
 python projects/<project>/covariance/compute_covariance.py \
-    projects/<project>/EXAMPLE_EVALUATE_COVARIANCE.yaml \
-    --output <existing folder>/covariance_preview.npz
+    projects/<project>/EXAMPLE_EVALUATE_COVARIANCE.yaml
 ```
 
-Two projects depart from this pattern: the `des_y6` driver takes
-`projects/des_y6/covariance/DESY6_6x2ptN_COVARIANCE_FIT.yaml`, and the
-`des_3pcf` driver requires `--xi-only`; each driver's opening docstring
-gives its exact command. The archive lands at the
-YAML's `output` key unless `--output` overrides it, and an existing
-archive is refused unless `--overwrite` is passed. The project-owned
-YAML remains the source of the survey and cosmology choices; this
-entry path demonstrates the mechanics, not a recommended accuracy
+The driver writes the archive named by the yaml's `output` key. Every
+shipped yaml names a file below the project's `chains/` folder
+(`projects/<project>/chains/`, which git ignores), for example
+`chains/covariance/production_covariance.npz`.
+
+- `--output <path>.npz`: write the archive to another path, in a folder
+  that already exists.
+- `--overwrite`: replace an existing archive; without it the driver
+  refuses to write over one.
+
+The des_y6 and des_3pcf drivers depart from this command: the des_y6
+driver reads a yaml in its own `covariance/` folder, and the des_3pcf
+driver requires `--xi-only`. Each project's covariance guide gives its
+exact command. The project's yaml holds the survey and cosmology
+choices; the command shows the mechanics, not a recommended accuracy
 setting.
 
-The saved `.npz` archive is interpretable on its own. `gaussian`,
-`ssc`, `cng` and `total` are
-$`[n_{\rm data}, n_{\rm data}]`$ matrices; `rows` is the
-$`[n_{\rm row}, 3]`$ table of measured (probe, A, B) rows, and
-`coordinate` holds the geometric angular-bin centers in arcminutes, or
-the band centers in multipoles, shared by every
-row, with each row's bins consecutive in the flattened index
-($`i = r\,n_{\rm bin} + b`$ for row $`r`$ and bin $`b`$). `signal` is
-the mean built from the selected Gaussian spectra, while
-`ssc_normalization_signal` is the zero-IA Limber mean used by the SSC
-survey-mean subtraction; the two need not be equal when extended
-Gaussian choices are active. `settings_json` records the resolved
-numerical settings. This archive is a computed forecast, distinct from
-the supplied likelihood covariance that the examples compare against.
+The `covariance` block of the yaml also accepts the footprint settings of
+Table 6 (the des_3pcf driver does not). Without them, the footprint is a
+spherical cap whose area is the survey area `area_deg2` that the
+project's covariance adapter sets.
+
+**Table 6.** Footprint settings of the shared survey assembly.
+
+| Setting | What it holds | What it changes | Accepted in |
+| --- | --- | --- | --- |
+| `mask_cl` | The raw angular power spectrum of the survey mask, $`C_L^W`$ for $`L=0,1,2,\ldots`$ ([the footprint section](#noise) defines it) | Replaces the cap in SSC and in the real-space noise pair areas. Its area $`\sqrt{4\pi C_0^W}`$ must agree with `area_deg2` to 0.1% and becomes the common survey area. | Real and Fourier space |
+| `mask_pair_correlation` | One measured mask correlation $`w_W`$ per angular bin: the fraction of galaxy pairs at that separation that the footprint keeps | Replaces only the real-space noise pair areas; SSC keeps `mask_cl` or the cap. | Real space only |
+| `cluster_area_table` | Rows of redshift and cluster-count area in square degrees | Sets the area $`\Omega(z)`$ that the cluster counts, their Poisson noise and their SSC response see at each redshift; count–count SSC uses a cap of that area, and the two-point blocks keep `area_deg2`. | The joint cluster forecast only |
+
+The saved `.npz` archive can be read on its own with
+`numpy.load(path, allow_pickle=False)`. Table 7 lists its entries for the
+galaxy and shear forecasts. Here $`n_{\rm row}`$ is the number of
+measured rows, each one spectrum (probe, A, B); $`n_{\rm bin}`$ is the
+number of angular bins or Fourier bands per row, and
+$`n_{\rm data}=n_{\rm row}n_{\rm bin}`$.
+
+**Table 7.** Entries of the covariance archive.
+
+| Key | Shape | Units | What it holds |
+| --- | --- | --- | --- |
+| `gaussian` | $`[n_{\rm data}, n_{\rm data}]`$ | Dimensionless | The Gaussian covariance. |
+| `ssc` | $`[n_{\rm data}, n_{\rm data}]`$ | Dimensionless | The super-sample covariance. |
+| `cng` | $`[n_{\rm data}, n_{\rm data}]`$ | Dimensionless | The connected non-Gaussian covariance. |
+| `total` | $`[n_{\rm data}, n_{\rm data}]`$ | Dimensionless | The sum of the three matrices above. |
+| `signal` | $`[n_{\rm row}, n_{\rm bin}]`$ | Dimensionless | The mean built from the selected Gaussian spectra. |
+| `ssc_normalization_signal` | $`[n_{\rm row}, n_{\rm bin}]`$ | Dimensionless | The zero-IA Limber mean of the SSC survey-mean subtraction; it differs from `signal` when the Gaussian spectra include IA, non-Limber, RSD or one-loop terms. |
+| `rows` | $`[n_{\rm row}, 3]`$ | Integer labels | The measured rows (probe, A, B). Probe 0 is shear–shear ($`\xi_+`$ in real space), 1 is $`\xi_-`$ (real space only), 2 is galaxy–shear and 3 is galaxy clustering; A and B are field numbers, lenses first. |
+| `coordinate` | $`[n_{\rm bin}]`$ | Arcminutes or multipoles | The geometric centers of the angular bins, or of the Fourier bands, shared by every row. |
+| `coordinate_label` | Text | None | The axis label of `coordinate`. |
+| `geometry` | $`[4, n_{\rm radial}]`$ | Distances in $`c/H_0`$ | The radial nodes: scale factor $`a`$, comoving distance $`\chi`$, transverse distance $`f_K`$ and quadrature weight $`d\chi`$. |
+| `coarse_ell` | $`[n_{\rm coarse}]`$ | Multipoles | The multipoles, uniform in $`\ln(\ell+1/2)`$, where the SSC and cNG matter tables are computed. |
+| `pair_area_sr2` | $`[n_{\rm bin}]`$ | Steradians squared | The ordered-pair area of each angular bin for the real-space noise; empty in Fourier space. |
+| `settings_json` | Text | None | The resolved settings, as JSON. |
+| `stages_json` | Text | Seconds | The elapsed time of each assembly stage, as JSON. |
+
+Each row's bins are consecutive in the flattened index:
+$`i = r\,n_{\rm bin} + b`$ for row $`r`$ and bin $`b`$. The joint cluster
+forecast saves the same matrices and settings, plus its count entries and
+row positions; the shared Python guide below describes them. This archive
+is a computed forecast, distinct from the supplied likelihood covariance
+that the examples compare against.
 
 The [shared Python tools](../../cosmolike_notebook_utils/covariance/README.md)
 prepare survey-independent inputs, build requested Gaussian blocks and
@@ -1383,12 +1494,13 @@ redshift files, cosmology and number densities.
 
 Each project's executable
 `EXAMPLE_EVALUATE_COVARIANCE.ipynb` uses a thin `covariance/` input adapter
-(`des_3pcf` has no such notebook; its `covariance/README.md` documents its
+(`des_3pcf` has no such notebook; its covariance guide documents its
 shear-only covariance).
+
 The notebooks begin with the project's native measurement space, plot the
 G/SSC/cNG contributions and compare the total with the supplied likelihood
 covariance after applying the same mask. They save the resolved inputs and
-outputs.
+outputs below the project's `chains/covariance/` folder.
 
 Optional cells add the other measurement space or an accuracy-boost
 comparison.
@@ -1400,16 +1512,23 @@ refinement, not a validated inference accuracy.
 The shared `forecast_cluster.py` also assembles every row of the
 angular DES cluster $`6\times2\mathrm{pt}+N`$ layout from these C
 components: a full matrix layout under a declared approximation, not a
-complete physical model. It retains all internal spectra,
-adds count Poisson noise and common count/two-point SSC, and propagates
-the Y localization through every cross block.
+complete physical model. It retains all internal spectra, adds count
+Poisson noise and common count/two-point SSC, and, with
+`cluster_ytransform` set, localizes the cluster lensing rows.
 
-Its cNG uses the biased
-matter-tracer approximation; selected-cluster one-halo cNG corrections
-and non-SSC count–spectrum terms are omitted. The
-[shared Python guide](../../cosmolike_notebook_utils/covariance/README.md)
-explains the forecast boundary and defined Y null modes. Matrix
-positivity does not establish convergence or validate omitted physics.
+The localization replaces the tangential shear $`\gamma_t`$ of each
+cluster-lensing row by $`y_\gamma=A\gamma_t`$, where $`A`$ is the angular
+operator of the mean model. It removes the dependence on the mass inside
+the measured radius, as the surface-density difference
+$`Y(R)=\Sigma(R)-\Sigma(R_{\max})`$ does. The forecast applies $`A`$ to
+every cross block, $`C_y=A\,C\,A^{\mathsf T}`$, and the last angular bin
+of each localized row is exactly zero.
+
+Its cNG uses the biased matter-tracer approximation; selected-cluster
+one-halo cNG corrections and non-SSC count–spectrum terms are omitted.
+The [shared Python guide](../../cosmolike_notebook_utils/covariance/README.md)
+explains the forecast boundary and the localization. Matrix positivity
+does not establish convergence or validate omitted physics.
 
 [Shared Matplotlib functions](../../cosmolike_notebook_utils/plot_covariances.py)
 show split-triangle correlation comparisons, component maps and histograms,
