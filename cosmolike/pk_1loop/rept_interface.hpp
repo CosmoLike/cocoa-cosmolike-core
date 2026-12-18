@@ -31,18 +31,18 @@ int get_pk_mu_order();
 // k is the contiguous axis in each native table. The spectral matrices
 // have one column per tracer, and each moment table has 31 columns.
 struct ReptAnchor {
-  arma::vec k;
-  int first_observed = 0;
-  int n_observed = 0;
-  arma::mat pcb;
-  arma::mat smooth;
-  arma::mat growth_rate;
-  arma::vec growth_squared;
-  arma::vec sigma8;
-  arma::vec fsigma8;
-  arma::mat full_moments;
-  arma::mat smooth_moments;
-  double displacement = 0.0;
+  arma::vec k; // true wavenumbers including AP margins [h/Mpc]
+  int first_observed = 0; // index of the first unpadded node
+  int n_observed = 0; // number of unpadded nodes
+  arma::mat pcb; // linear cold matter and baryon power [(Mpc/h)^3]
+  arma::mat smooth; // power with acoustic oscillations removed [(Mpc/h)^3]
+  arma::mat growth_rate; // velocity-to-density amplitude ratio f(k,z)
+  arma::vec growth_squared; // linear growth squared relative to the anchor
+  arma::vec sigma8; // density rms in spheres of radius 8 Mpc/h
+  arma::vec fsigma8; // velocity divergence rms at the same radius
+  arma::mat full_moments; // 31 loop rows including acoustic oscillations
+  arma::mat smooth_moments; // matching rows for smooth power
+  double displacement = 0.0; // anchor displacement variance [(Mpc/h)^2]
 };
 
 ReptAnchor prepare_rept_interface(const arma::vec& redshifts,

@@ -46,7 +46,6 @@ static inline void pk_scratch_rows(double** rows, int nrows, int cols)
 // cosmoprimo (LICENSE.cosmoprimo). The EPT endpoint continuation follows
 // velocileptors (LICENSE.velocileptors).
 
-
 // DESI fiducial peak finder on its 1024-node k grid (1e-7 to 100 h/Mpc).
 // The two common sets of non-BAO nodes occupy [0,455) and [795,1024).
 // These survey constants describe the fixed fiducial only. The amplitude,
@@ -69,27 +68,42 @@ void peakaverage_rept(int n,
     exit(EXIT_FAILURE);
   }
 
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // Divide out the Eisenstein-Hu shape so the acoustic oscillations
+  // sit on a slowly varying background. Fit the peaks and troughs
+  // separately, average in linear power, then restore the shape.
+  const double temperature_K = 2.7255;
+  // DESI fiducial sound horizon at baryon drag, r_d h in Mpc/h.
+  const double fiducial_drag = 99.08067011054665;
+  const int low_nodes = 455;
+  const int high_start = 795;
+  const int fiducial_nodes = 1024;
+  const int high_nodes = fiducial_nodes - high_start;
+
   // The release's EH continuum uses cold matter plus baryons in omega_m.
   // The fitting formula for the drag scale here controls T_EH(k); the
   // independently supplied sound horizon dilates the fiducial BAO extrema.
   const double omega_cb_h2 = omega_cb * h * h;
   const double omega_b_h2 = omega_b * h * h;
   const double baryon_fraction = omega_b_h2 / omega_cb_h2;
-  const double theta2 = (2.7255 / 2.7) * (2.7255 / 2.7);
+  const double theta2 = (temperature_K / 2.7) * (temperature_K / 2.7);
   const double theta4 = theta2 * theta2;
   const double one_plus_z_eq = 2.5e4 * omega_cb_h2 / theta4;
   const double k_eq = 0.0746 * omega_cb_h2 / theta2;
-  const double b1 = 0.313 * pow(omega_cb_h2, -0.419) * (1 + 0.607 * pow(omega_cb_h2, 0.674));
+  const double b1 =
+      0.313 * pow(omega_cb_h2, -0.419) * (1 + 0.607 * pow(omega_cb_h2, 0.674));
   const double b2 = 0.238 * pow(omega_cb_h2, 0.223);
-  const double z_drag = 1345 * pow(omega_cb_h2, 0.251) / (1 + 0.659 * pow(omega_cb_h2, 0.828))
-                    * (1 + b1 * pow(omega_b_h2, b2));
+  const double z_drag = 1345 * pow(omega_cb_h2, 0.251) /
+                        (1 + 0.659 * pow(omega_cb_h2, 0.828)) *
+                        (1 + b1 * pow(omega_b_h2, b2));
   const double rd = 31500.0 * omega_b_h2 / (theta4 * (1 + z_drag));
   const double req = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
   const double sound = 2.0 / (3 * k_eq) * sqrt(6 / req)
                        * log((sqrt(1 + rd) + sqrt(rd + req)) / (1 + sqrt(req)));
   const double alpha =
-      1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction + 0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
-  const double dilation = rdrag_mpc * h / 99.08067011054665;
+      1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction +
+      0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
+  const double dilation = rdrag_mpc * h / fiducial_drag;
   double* data[5];
   pk_scratch_rows(data, 5, n);
   double* lnk = data[0];
@@ -100,36 +114,42 @@ void peakaverage_rept(int n,
   for (int i = 0; i < n; i++) {
     const double k_mpc = k[i] * h;
     const double shape =
-        omega_cb_h2 * (alpha + (1 - alpha) / (1 + pow(0.43 * k_mpc * sound, 4)));
+        omega_cb_h2 *
+        (alpha + (1 - alpha) / (1 + pow(0.43 * k_mpc * sound, 4)));
     const double q = k_mpc * theta2 / shape;
     const double ln_eh_L0 = log(2 * exp(1.0) + 1.8 * q);
-    const double transfer = ln_eh_L0 / (ln_eh_L0 + (14.2 + 731 / (1 + 62.5 * q)) * q * q);
+    const double transfer =
+        ln_eh_L0 / (ln_eh_L0 + (14.2 + 731 / (1 + 62.5 * q)) * q * q);
     // An overall normalization of P_EH cancels in both envelopes.
     continuum[i] = pow(k[i], ns) * transfer * transfer;
     lnk[i] = log(k[i]);
     lnratio[i] = log(power[i] / continuum[i]);
   }
+
+  // Join the displaced extrema to the unchanged ends of the filter.
+  // The two outer ramps return the dilation to unity at the endpoints.
   for (int side = 0; side < 2; side++) {
     const int* peaks = side ? minima : maxima;
     const int npeak = side ? 9 : 8;
-    const int nodes = 455 + npeak + 229;
+    const int nodes = low_nodes + npeak + high_nodes;
     double* lnk_knots = malloc1d(nodes);
     double* lnratio_knots = malloc1d(nodes);
     for (int i = 0; i < nodes; i++) {
       int index;
       double scale;
-      if (i < 455) {
+      if (i < low_nodes) {
         index = i;
-        scale = 1 + (dilation - 1) * i / 454;
-      } else if (i < 455 + npeak) {
-        index = peaks[i - 455];
+        scale = 1 + (dilation - 1) * i / (low_nodes - 1);
+      } else if (i < low_nodes + npeak) {
+        index = peaks[i - low_nodes];
         scale = dilation;
       } else {
-        const int j = i - 455 - npeak;
-        index = 795 + j;
-        scale = dilation + (1 - dilation) * j / 228;
+        const int j = i - low_nodes - npeak;
+        index = high_start + j;
+        scale = dilation + (1 - dilation) * j / (high_nodes - 1);
       }
-      lnk_knots[i] = log(10.) * (-7. + 9. * index / 1023.) - log(scale);
+      lnk_knots[i] =
+          log(10.) * (-7. + 9. * index / (fiducial_nodes - 1.)) - log(scale);
       if (i && !(lnk_knots[i] > lnk_knots[i - 1])) {
         log_fatal("peakaverage_rept: acoustic dilation %g reverses knots",
                   dilation);
@@ -137,7 +157,8 @@ void peakaverage_rept(int n,
       }
     }
     interpolate_rept_spline(n, lnk, lnratio, nodes, lnk_knots, lnratio_knots);
-    interpolate_rept_spline(nodes, lnk_knots, lnratio_knots, n, lnk, side ? lower : upper);
+    interpolate_rept_spline(nodes, lnk_knots, lnratio_knots, n, lnk,
+                            side ? lower : upper);
     free(lnratio_knots);
     free(lnk_knots);
   }
@@ -178,7 +199,8 @@ void continue_rept_power(int n,
     exit(EXIT_FAILURE);
   }
   const double low_slope = gsl_spline_eval_deriv(spline, lnk[0], lookup) / p[0];
-  const double high_slope = gsl_spline_eval_deriv(spline, lnk[n - 1], lookup) / p[n - 1];
+  const double high_slope =
+      gsl_spline_eval_deriv(spline, lnk[n - 1], lookup) / p[n - 1];
   for (int i = 0; i < nout; i++) {
     if (kout[i] <= k[0]) {
       out[i] = p[0] * pow(kout[i] / k[0], low_slope);
@@ -194,16 +216,16 @@ void continue_rept_power(int n,
 }
 
 static struct {
-  int count;
-  int padded;
-  double* real;
-  double* r;
-  double* pre;
-  double* post;
-  fftw_complex* freq;
-  fftw_complex* kernel;
-  fftw_plan forward;
-  fftw_plan backward;
+  int count; // samples before padding
+  int padded; // real FFT length
+  double* real; // zero-padded integrand and inverse result
+  double* r; // dual radii [Mpc/h]
+  double* pre; // k weights including the Fourier measure
+  double* post; // radius weights and inverse FFT normalization
+  fftw_complex* freq; // nonnegative Fourier modes
+  fftw_complex* kernel; // squared top-hat transform
+  fftw_plan forward; // real input to Fourier modes
+  fftw_plan backward; // Fourier modes to variance
 } norm;
 
 void reset_rept_sigma8(void)
@@ -236,8 +258,9 @@ static double complex tophat_mellin(double w)
     log_fatal("sigma8_rept: failed top-hat Mellin coefficient at %g", w);
     exit(EXIT_FAILURE);
   }
-  return 2.25 * sqrt(M_PI) * (z - 2.) / (z - 6.)
-         * cexp(ln_abs_num.val - ln_abs_den.val + I * (arg_num.val - arg_den.val));
+  return 2.25 * sqrt(M_PI) * (z - 2.) / (z - 6.) *
+         cexp(ln_abs_num.val - ln_abs_den.val +
+              I * (arg_num.val - arg_den.val));
 }
 
 double sigma8_rept(int n, const double* power)
@@ -252,13 +275,22 @@ double sigma8_rept(int n, const double* power)
     log_fatal("sigma8_rept: missing power or invalid grid count %d", n);
     exit(EXIT_FAILURE);
   }
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // Integrate k^3 P(k) times the squared spherical top-hat in d ln k.
+  // FFTLog gives the variance at all radii. Read the spline at 8 Mpc/h
+  // before taking the square root to obtain the rms amplitude.
+  const double radius_mpc_h = 8.;
+  const double k_min = 1.e-7;
+  const double k_max = 100.;
+  const double k_ratio = 1.e9;  // k_max / k_min
+
   if (norm.count != n) {
     reset_rept_sigma8();
     int m = 1;
     while (m < 2 * n) {
       m *= 2;
     }
-    const double dx = log(1e9) / (n - 1);
+    const double dx = log(k_ratio) / (n - 1);
     const double lnxy = dx / M_PI * carg(tophat_mellin(M_PI / dx));
     norm.count = n;
     norm.padded = m;
@@ -284,13 +316,15 @@ double sigma8_rept(int n, const double* power)
       norm.kernel[j] = tophat_mellin(w) * cexp(-I * w * lnxy);
     }
     for (int i = 0; i < n; i++) {
-      const double k = exp(log(1e-7) + dx * i);
-      const double r = exp(lnxy - dx - log(100.) + dx * i);
+      const double k = exp(log(k_min) + dx * i);
+      const double r = exp(lnxy - dx - log(k_max) + dx * i);
       norm.pre[i] = k * sqrt(k) / (2 * M_PI * M_PI);
       norm.r[i] = r;
       norm.post[i] = 1. / (m * r * sqrt(r));
     }
   }
+
+  // Only the weights and plans survive a change of input power.
   const int m = norm.padded;
   const int left = (m - n) / 2;
   memset(norm.real, 0, m * sizeof(double));
@@ -306,9 +340,9 @@ double sigma8_rept(int n, const double* power)
   for (int i = 0; i < n; i++) {
     variance[i] *= norm.post[i];
   }
-  const double r = 8.;
   double value;
-  interpolate_rept_spline(n, norm.r, variance, 1, &r, &value);
+  interpolate_rept_spline(n, norm.r, variance, 1, &radius_mpc_h,
+                          &value);
   if (!(value > 0.) || !isfinite(value)) {
     log_fatal("sigma8_rept: invalid top-hat variance %g", value);
     exit(EXIT_FAILURE);
@@ -318,7 +352,6 @@ double sigma8_rept(int n, const double* power)
 
 // REPT one-loop density and velocity moments, following the Eulerian
 // implementation of Chen, Vlah and White. See LICENSE.velocileptors.
-
 
 // Starting rows of the moment families in each packed [31][nk] anchor table.
 enum {
@@ -378,31 +411,31 @@ enum rept_term {
 };
 
 typedef struct {
-  int n;
-  int padded;
-  int pad_left;
-  int workers;
-  size_t complex_stride;
-  size_t row_stride;
-  double kmin;
-  double kmax;
-  double* k;
-  double* q;
-  double* real;
-  fftw_complex* freq;
-  fftw_complex* kernel;
+  int n; // physical samples per row
+  int padded; // length of each real transform
+  int pad_left; // leading zeros in an input row
+  int workers; // number of private FFT buffers
+  size_t complex_stride; // complex elements per padded frequency row
+  size_t row_stride; // doubles per aligned physical row
+  double kmin; // smallest wavenumber [h/Mpc]
+  double kmax; // largest wavenumber [h/Mpc]
+  double* k; // wavenumbers [h/Mpc]
+  double* q; // separations [Mpc/h]
+  double* real; // real transform buffers by worker
+  fftw_complex* freq; // complex modes by worker
+  fftw_complex* kernel; // one Mellin kernel per Bessel order
   // For each Bessel order, the low-ringing dual grid differs by one
   // constant log shift. These maps interpolate linearly in physical q/k.
-  int offset[5];
-  double fraction[5];
-  double shift[5];
+  int offset[5]; // integer displacement in grid cells
+  double fraction[5]; // interpolation weights in physical coordinates
+  double shift[5]; // multiplicative shift of the dual grid
   double* fields;   // [full/smooth][correlation][n]
   double* products; // [full/smooth][inverse Hankel term][n]
   double* moments;  // [full/smooth][31][n], before exterior interpolation
   double* weights;  // [k/q][three tilts][input/output][n]
   double* preg;     // both regulated spectra on the internal k grid
-  fftw_plan forward;
-  fftw_plan inverse;
+  fftw_plan forward; // shared plan for independent forward transforms
+  fftw_plan inverse; // shared plan for independent inverse transforms
 } rept_workspace;
 
 static rept_workspace rept;
@@ -459,6 +492,9 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
     return;
   }
   reset_pt_rept();
+  // FFT geometry ------------------------------------------------------
+  // Centre the spectrum in zero padding to separate its two ends
+  // when the periodic FFT wraps. The padded length is a power of two.
   int half = 1;
   while (half < n) {
     if (half > INT_MAX / 4) {
@@ -482,6 +518,7 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
               workers);
     exit(EXIT_FAILURE);
   }
+
   rept.n = n;
   rept.padded = padded;
   rept.pad_left = padded - n - (padded - n) / 2;
@@ -541,6 +578,9 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   rept.k[n - 1] = kmax;
   rept.q[0] = 1.0 / kmax;
   rept.q[n - 1] = 1.0 / kmin;
+
+  // Choose the reciprocal grid separately for each Bessel order.
+  // Store its offset and interpolation fraction relative to the common grid.
   for (int ell = 0; ell < 5; ell++) {
     const double tilt = fmax(1.5 - ell, 0.0);
     const double lnxy =
@@ -557,21 +597,31 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
     }
     kernel[half] = creal(kernel[half]);
   }
+
+  // The forward and inverse transforms use different Fourier conventions.
+  // For orders two and higher the same zero tilt applies.
   for (int from_k = 0; from_k < 2; from_k++) {
     const double* axis = from_k ? rept.k : rept.q;
     const double* dual = from_k ? rept.q : rept.k;
     const double normalization =
         (from_k ? 1.0 / (2.0 * M_PI * M_PI) : 4.0 * M_PI) / padded;
     for (int ell = 0; ell < 3; ell++) {
-      double* weight_in = rept.weights + (size_t)(from_k * 3 + ell) * 2 * row_stride;
+      double* weight_in =
+          rept.weights + (size_t)(from_k * 3 + ell) * 2 * row_stride;
       double* weight_out = weight_in + row_stride;
       for (int i = 0; i < n; i++) {
         const double x = axis[i];
         const double y = dual[i] * rept.shift[ell];
-        weight_in[i] =
-            ell == 0 ? x * sqrt(x) : (ell == 1 ? x * x * sqrt(x) : x * x * x);
-        weight_out[i] = ell == 0 ? normalization / (y * sqrt(y))
-                          : (ell == 1 ? normalization / sqrt(y) : normalization);
+        if (ell == 0) {
+          weight_in[i] = x * sqrt(x);
+          weight_out[i] = normalization / (y * sqrt(y));
+        } else if (ell == 1) {
+          weight_in[i] = x * x * sqrt(x);
+          weight_out[i] = normalization / sqrt(y);
+        } else {
+          weight_in[i] = x * x * x;
+          weight_out[i] = normalization;
+        }
       }
     }
   }
@@ -595,6 +645,8 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   fftw_complex* freq = rept.freq + (size_t)worker * rept.complex_stride;
   const fftw_complex* kernel = rept.kernel + (size_t)ell * rept.complex_stride;
   const int tilt_row = ell < 2 ? ell : 2;
+  // The weight rows are disjoint. The writable physical samples lie in
+  // this worker's FFT buffer, separate from both rows and the caller's data.
   const double* restrict in_weight =
       rept.weights + (size_t)(from_k * 3 + tilt_row) * 2 * row_stride;
   const double* restrict out_weight = in_weight + row_stride;
@@ -602,6 +654,7 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   memset(real + rept.pad_left + n, 0,
          (size_t)(padded - rept.pad_left - n) * sizeof(double));
   double* restrict physical = real + rept.pad_left;
+// Each lane scales one physical sample before the FFT.
 #pragma omp simd
   for (int i = 0; i < n; i++) {
     physical[i] = in_weight[i] * input[i];
@@ -614,6 +667,7 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   // Conjugating the Fourier product reflects the centered input buffer.
   // Crop its inverse at the right input padding (one cell less for odd n).
   physical = real + (padded - n - rept.pad_left);
+// Each lane removes the tilt from one inverse sample.
 #pragma omp simd
   for (int i = 0; i < n; i++) {
     physical[i] *= out_weight[i];
@@ -622,8 +676,9 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   const double fraction = rept.fraction[ell];
   for (int i = 0; i < n; i++) {
     const int j = i + offset;
-    output[i] = j < n - 1 ? physical[j] + fraction * (physical[j + 1] - physical[j])
-                          : physical[n - 1];
+    output[i] = j < n - 1
+                    ? physical[j] + fraction * (physical[j + 1] - physical[j])
+                    : physical[n - 1];
   }
 }
 
@@ -707,13 +762,14 @@ static void rept_integrands(int shape)
 
 static void rept_transform_term(int shape, int term)
 {
+  static const int ell[REPT_NTERM] = {0, 0, 0, 0, 0, 0, 0, 2, 4, 1,
+                                      3, 1, 1, 0, 2, 1, 3, 0, 2, 4,
+                                      0, 0, 0, 2, 0, 2, 1, 0, 0, 2};
+
   const int n = rept.n;
   const size_t row_stride = rept.row_stride;
   double* data =
       rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
-  static const int ell[REPT_NTERM] = {0, 0, 0, 0, 0, 0, 0, 2, 4, 1,
-                                      3, 1, 1, 0, 2, 1, 3, 0, 2, 4,
-                                      0, 0, 0, 2, 0, 2, 1, 0, 0, 2};
   // The disconnected correlators approach a constant at large q. Subtract
   // the sampled endpoint before the inverse transform, as in the EPT tables.
   if (term <= BSBS || (term >= P1_B1B2 && term <= P4_4) || term >= U2_0) {
@@ -760,6 +816,7 @@ static void rept_assemble_moments(int shape)
     const double b2b2 = rows[B2B2][i];
     const double b2bs = rows[B2BS][i];
     const double bsbs = rows[BSBS][i];
+
     // One, two and three time derivatives of the disconnected terms reuse
     // the same Hankel products: Xdot=Xddot=X, Ydot=Yddot=Y and Udot=U.
     double* out = rept.moments + (size_t)shape * REPT_LOOP_MOMENTS * row_stride
@@ -825,6 +882,7 @@ static void rept_assemble_moments(int shape)
       dispersion[3 * row_stride] = raw[3];
       dispersion[4 * row_stride] = raw[4];
     }
+
     // Rank-three moments have two angular components and rank four has
     // three. These coefficients reconstruct their line-of-sight powers.
     const double gamma1 = 36.0 / 7 * (q2 + 2 * r2) / k3 + k * kap_c;
@@ -839,8 +897,10 @@ static void rept_assemble_moments(int shape)
     out[(THIRD3 + 1) * row_stride] = g3_bias;
     const double kap_a = rows[KAPPA_A0][i];
     out[FOURTH * row_stride] = (3.0 / 8.0) * (kap_a - 2 * kap_b + kap_c);
-    out[(FOURTH + 1) * row_stride] = (3.0 / 4.0) * (-kap_a + 6 * kap_b - 5 * kap_c);
+    out[(FOURTH + 1) * row_stride] =
+        (3.0 / 4.0) * (-kap_a + 6 * kap_b - 5 * kap_c);
     out[(FOURTH + 2) * row_stride] = (3 * kap_a - 30 * kap_b + 35 * kap_c) / 8;
+
     // Eulerian density coefficients in order b1², b1*b2, b1*bs, b2²,
     // b2*bs, bs² and b1*b3. The first includes its exterior tree here.
     out[0] = matter;
@@ -869,6 +929,8 @@ void pt_rept_moments(int n,
                      double* out_smooth,
                      double* sigma2_bao)
 {
+  static const int ell[REPT_NXI] = {0, 2, 4, 0, 2, 1, 3, 1, 3};
+
 #ifdef _OPENMP
   const int workers = omp_get_max_threads();
   const int inside_parallel = omp_in_parallel();
@@ -895,6 +957,10 @@ void pt_rept_moments(int n,
   }
   rept_prepare(n, kmin, kmax, workers);
   const size_t row_stride = rept.row_stride;
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  // Transform full and smooth spectra into correlations at separation q.
+  // Products in q represent loop convolutions in k. Transform those
+  // products back, then remove the linear terms at the requested k.
   double last_k = kmax;
   for (int ell = 0; ell < 5; ell++) {
     last_k = fmin(
@@ -916,7 +982,8 @@ void pt_rept_moments(int n,
     rept.preg[i] = p_full[i] * damp;
     rept.preg[row_stride + i] = p_smooth[i] * damp;
   }
-  static const int ell[REPT_NXI] = {0, 2, 4, 0, 2, 1, 3, 1, 3};
+
+  // Transform each spectrum and correlation order into a separate row.
 #pragma omp parallel for collapse(2) schedule(static)
   for (int shape = 0; shape < 2; shape++) {
     for (int row = 0; row < REPT_NXI; row++) {
@@ -957,17 +1024,21 @@ void pt_rept_moments(int n,
     exit(EXIT_FAILURE);
   }
 
+  // Full and smooth correlations form two independent sets of products.
 #pragma omp parallel for schedule(static)
   for (int shape = 0; shape < 2; shape++) {
     rept_integrands(shape);
   }
 
+  // Each shape and term fills its own inverse transform row.
 #pragma omp parallel for collapse(2) schedule(static)
   for (int shape = 0; shape < 2; shape++) {
     for (int term = 0; term < REPT_NTERM; term++) {
       rept_transform_term(shape, term);
     }
   }
+
+  // All inverse rows must be ready before either shape is assembled.
 #pragma omp parallel for schedule(static)
   for (int shape = 0; shape < 2; shape++) {
     rept_assemble_moments(shape);
@@ -1011,7 +1082,6 @@ void pt_rept_moments(int n,
 
 // Redshift-space moment expansion of Chen, Vlah and White, in the released
 // DESI REPT basis. The upstream license accompanies these kernels.
-
 
 // Columns select the density, first, second and third velocity moments.
 // A positive index is one-based within its family. Zero omits the term.
@@ -1185,7 +1255,8 @@ void multipoles_rept_grid(
 )
 {
   if (nproject < 4 || nproject > nk || first < 0 || first > nk - nproject
-      || nk < 4 || nout < 1 || nmu < 1 || nmu > 4096 || k == NULL || kout == NULL
+      || nk < 4 || nout < 1 || nmu < 1 || nmu > 4096
+      || k == NULL || kout == NULL
       || loop_full == NULL || loop_smooth == NULL || pcb == NULL || pnw == NULL
       || growth_rate == NULL || poles == NULL
       || !isfinite(growth_squared) || growth_squared <= 0
@@ -1253,7 +1324,7 @@ void multipoles_rept_grid(
                                       project_stride * sizeof(double));
   double* angle_work = malloc1d_generic(
       (size_t)workers * (REPT_POWER_COLUMNS + 5), stride * sizeof(double));
-  int* angle_cell = malloc1d_generic((size_t)workers, cell_stride * sizeof(int));
+  int* angle_cell = malloc1d_generic(workers, cell_stride * sizeof(int));
   double* legendre[REPT_MULTIPOLES];
   pk_scratch_rows(legendre, REPT_MULTIPOLES, nmu);
   const double ratio = qparallel/qperp;
@@ -1271,6 +1342,7 @@ void multipoles_rept_grid(
     legendre[2][angle] = 9.0/8.0*(35.0*muobs2*muobs2-30.0*muobs2+3.0)*weight;
   }
 
+  // Each worker reuses its intrinsic rows and stores a distinct angle.
   #pragma omp parallel for schedule(static)
   for (int angle=0; angle<nmu; angle++) {
     // The quadrature integrates observed angles. AP gives the true angle
@@ -1296,6 +1368,11 @@ void multipoles_rept_grid(
     double** weights = intrinsic+REPT_POWER_COLUMNS;
     double* curve = weights[4];
     spline_map_pk(nk, k, nproject, kproject, stretch/qperp, cell, weights);
+
+    // PHYSICAL DERIVATION & LOGIC FLOW
+    // At this angle, damp the oscillatory part of each moment before
+    // combining velocity powers with the bias columns. The spectrum
+    // is evaluated in true coordinates before remapping to observed k.
     for (int index=0; index<nk; index++) {
       const double rate = growth_rate[index];
       const double kk = k[index]*k[index];
@@ -1354,6 +1431,8 @@ void multipoles_rept_grid(
       intrinsic[18][index] = kk*kk*mu4;
     }
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
+      // Intrinsic and observed spectra use separate allocations. The
+      // remapping writes one angle and cannot overwrite the source row.
       const double* restrict angular = intrinsic[col];
       double* restrict remapped = observed
         + ((size_t)angle*REPT_POWER_COLUMNS+col)*project_stride;
@@ -1378,6 +1457,8 @@ void multipoles_rept_grid(
   // One projected sum and one curvature recurrence per active worker.
   double* work = malloc1d_generic((size_t)workers * 2,
                                   project_stride * sizeof(double));
+
+  // One worker sums all angles in order for each multipole and column.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ell=0; ell<REPT_MULTIPOLES; ell++) {
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
@@ -1389,6 +1470,8 @@ void multipoles_rept_grid(
       double* projected = work + (size_t)worker * 2 * project_stride;
       double* curve = projected + project_stride;
       memset(projected, 0, (size_t)nproject * sizeof(double));
+      // Observed rows are read-only here. The private sums and caller's
+      // output occupy separate memory, one output row per (ell, column).
       for (int angle=0; angle<nmu; angle++) {
         const double* restrict remapped = observed
           + ((size_t)angle*REPT_POWER_COLUMNS+col)*project_stride;
