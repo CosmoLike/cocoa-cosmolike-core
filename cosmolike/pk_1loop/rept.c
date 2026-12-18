@@ -14,6 +14,60 @@
 #include "log.c/src/log.h"
 #include "rept.h"
 
+// ---------------------------------------------------------------------------
+// One-loop galaxy power spectrum in redshift space, in the resummed
+// Eulerian perturbation theory (REPT) of Chen, Vlah & White (2020),
+// JCAP 07, 062, doi:10.1088/1475-7516/2020/07/062.
+//
+// The kernels port a public reference code, called "the release" in this
+// file: velocileptors for the loops and cosmoprimo for the BAO filter and
+// sigma_8, as combined in the DESI DR1 full-shape likelihood. Their
+// licenses are LICENSE.velocileptors and LICENSE.cosmoprimo.
+//
+// The caller (rept_interface.cpp) runs the stages in this order:
+//
+//   peakaverage_rept       split P(k) into a smooth part and BAO wiggles
+//   continue_rept_power    extend P(k) past its grid with power laws
+//   sigma8_rept            rms fluctuation in 8 Mpc/h spheres (FFTLog)
+//   pt_rept_moments        31 one-loop moment rows at the anchor redshift
+//   multipoles_rept_grid   BAO damping, AP remapping and the Legendre
+//                          projection onto 19 basis columns
+//
+// Units, shared by every routine in this file:
+//
+//   k, kout          = wavenumbers in h/Mpc
+//   q, r, R, rbao    = separations in Mpc/h
+//   P(k)             = power in (Mpc/h)^3
+//   rdrag_mpc        = sound horizon at baryon drag r_d, in Mpc (no h)
+//
+// Glossary:
+//
+//   one-loop = first correction to linear theory, second order in the
+//              linear power P_lin (linear terms are called "tree")
+//   BAO      = baryon acoustic oscillations, the wiggles in P(k)
+//   EH       = the no-wiggle transfer function of Eisenstein & Hu (1998),
+//              arXiv:astro-ph/9709112: the smooth reference shape
+//   EPT      = Eulerian perturbation theory: density and velocity are
+//              expanded at fixed positions in space
+//   REPT     = EPT with infrared resummation: large-scale displacements
+//              damp the BAO wiggles by exp(-S), S ~ k^2 Sigma^2 / 2
+//   AP       = Alcock-Paczynski effect: a wrong fiducial cosmology
+//              stretches the observed k along and across the line of sight
+//   FFTLog   = integral transform on a log-spaced grid: an FFT expands
+//              the input in powers k^(tilt + i omega), each power has an
+//              analytic Bessel (Mellin) integral, and an inverse FFT sums
+//   ringing  = spurious oscillations caused by the periodic FFT
+//   tracer   = one galaxy sample at one effective redshift
+//   anchor   = the first (lowest) tracer redshift: the loops are computed
+//              there once and scaled to other redshifts by D^4
+//   full     = computed from the full linear power, wiggles included
+//   smooth   = computed from its no-wiggle part
+//
+// sigma8_rept and pt_rept_moments keep FFT state in file-scope structs
+// (norm, rept). Call them serially; pt_rept_moments and
+// multipoles_rept_grid run their own OpenMP loops.
+// ---------------------------------------------------------------------------
+
 // ===========================================================================
 // [SECTION] ALIGNED SCRATCH ROWS
 // ===========================================================================
@@ -52,17 +106,36 @@ static inline void pk_scratch_rows(double** rows, int nrows, int cols)
 // [SECTION] BAO SMOOTHING AND POWER CONTINUATION
 // ===========================================================================
 
-// DESI peak-average filtering and spherical top-hat normalization follow
-// cosmoprimo (LICENSE.cosmoprimo). The EPT endpoint continuation follows
-// velocileptors (LICENSE.velocileptors).
+// The peak-average filter and the spherical top-hat normalization follow
+// cosmoprimo (LICENSE.cosmoprimo). The endpoint continuation of the EPT
+// input follows velocileptors (LICENSE.velocileptors).
 
-// DESI fiducial peak finder on its 1024-node k grid (1e-7 to 100 h/Mpc).
-// The two common sets of non-BAO nodes occupy [0,455) and [795,1024).
-// These survey constants describe the fixed fiducial only. The amplitude,
-// EH broadband shape and acoustic dilation are calculated at the trial point.
+// Node indices of the BAO maxima and minima of P/P_EH for the release's
+// fiducial cosmology, on its 1024-node grid
+//
+//   k_i = 10^(-7 + 9 i/1023) h/Mpc,   i = 0..1023.
+//
+// The extrema lie between i = 590 (k ~ 0.016 h/Mpc) and i = 761
+// (k ~ 0.5 h/Mpc). Both envelopes also use the broadband nodes [0,455)
+// (k < 1e-3 h/Mpc) and [795,1024) (k > 0.98 h/Mpc), free of wiggles.
+//
+// Only the node indices are fixed. The amplitude, EH broadband shape and
+// acoustic dilation are computed at the trial cosmology.
 static const int maxima[] = {611, 667, 697, 716, 730, 741, 750, 758};
 static const int minima[] = {590, 644, 685, 707, 723, 736, 746, 754, 761};
 
+// peakaverage_rept: the no-wiggle (smooth) power by the peak-average
+// method (Brieden et al. 2022, arXiv:2204.11868, as simplified in
+// cosmoprimo). Parameters and units are listed in rept.h.
+//
+// - Divide P by the EH no-wiggle shape: the ratio P/P_EH varies slowly
+//   apart from the BAO wiggles.
+// - Upper envelope: a cubic through ln(P/P_EH) at the BAO maxima and the
+//   broadband nodes. Lower envelope: the same through the minima.
+// - The smooth ratio is the mean of the two envelopes in linear power;
+//   multiply it back by P_EH.
+//
+// Side effects: none (local scratch only). Thread-safe.
 void peakaverage_rept(int n,
                       const double* k,
                       const double* power,
@@ -79,11 +152,13 @@ void peakaverage_rept(int n,
   }
 
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // Divide out the Eisenstein-Hu shape so the acoustic oscillations
-  // sit on a slowly varying background. Fit the peaks and troughs
-  // separately, average in linear power, then restore the shape.
+  //
+  // Divide out the Eisenstein-Hu shape (Eisenstein & Hu 1998,
+  // arXiv:astro-ph/9709112) so the acoustic oscillations sit on a slowly
+  // varying background. Fit the peaks and troughs separately, average in
+  // linear power, then restore the shape.
   const double temperature_K = 2.7255;
-  // DESI fiducial sound horizon at baryon drag, r_d h in Mpc/h.
+  // Fiducial sound horizon at baryon drag of the release, r_d h in Mpc/h.
   const double fiducial_drag = 99.08067011054665;
   const int low_nodes = 455;
   const int high_start = 795;
@@ -100,9 +175,13 @@ void peakaverage_rept(int n,
   const double baryon_fraction = omega_b_h2 / omega_cb_h2;
   const double theta2 = (temperature_K / 2.7) * (temperature_K / 2.7);
   const double theta4 = theta2 * theta2;
-  // The Eisenstein-Hu fit uses equality and drag redshifts to set the
-  // baryon loading R(z) = 31500 omega_b h^2/[theta^4 (1+z)].
-  // Here R = 3 rho_b/(4 rho_gamma) measures baryon inertia.
+  // The Eisenstein-Hu fit needs the matter-radiation equality and drag
+  // redshifts and the baryon loading R = 3 rho_b/(4 rho_gamma), the
+  // baryon inertia relative to the photons:
+  //
+  //   R(z) = 31500 omega_b h^2 / [theta^4 (1 + z)],  theta = T_CMB / 2.7 K.
+  //
+  // "sound" is the fitted sound horizon s at drag, in Mpc.
   const double one_plus_z_eq = 2.5e4 * omega_cb_h2 / theta4;
   const double k_eq = 0.0746 * omega_cb_h2 / theta2;
   const double eh_b1 =
@@ -115,8 +194,11 @@ void peakaverage_rept(int n,
   const double R_eq = 31500.0 * omega_b_h2 / (theta4 * one_plus_z_eq);
   const double sound = 2.0 / (3 * k_eq) * sqrt(6 / R_eq)
       * log((sqrt(1 + R_drag) + sqrt(R_drag + R_eq)) / (1 + sqrt(R_eq)));
-  // The baryon fraction changes the broadband transfer via alpha.
-  // The fitted sound horizon sets the scale of this transition.
+  // The baryon fraction suppresses the broadband transfer through alpha.
+  // The fitted sound horizon s sets the scale of this transition in the
+  // effective shape parameter ("shape" below):
+  //
+  //   Gamma_eff = omega_cb h^2 [alpha + (1 - alpha)/(1 + (0.43 k s)^4)].
   const double alpha =
       1 - 0.328 * log(431 * omega_cb_h2) * baryon_fraction +
       0.38 * log(22.3 * omega_cb_h2) * baryon_fraction * baryon_fraction;
@@ -130,8 +212,9 @@ void peakaverage_rept(int n,
   double* continuum = data[2];
   double* upper = data[3];
   double* lower = data[4];
-  // Each input k is in h/Mpc. Divide P by a smooth EH98 shape
-  // so interpolation follows BAO peaks rather than broadband tilt.
+  // Each input k is in h/Mpc. Divide P by the smooth EH shape
+  // P_EH = k^ns T_EH(k)^2 so interpolation follows BAO peaks rather
+  // than the broadband tilt.
   for (int i = 0; i < n; i++) {
     const double k_mpc = k[i] * h;
     const double shape =
@@ -147,10 +230,13 @@ void peakaverage_rept(int n,
     lnratio[i] = log(power[i] / continuum[i]);
   }
 
-  // Each side samples one fixed set of BAO extrema, with eight
-  // maxima or nine minima. The non-BAO tails use nodes [0,455)
-  // and [795,1024); their ramps return dilation to one at each end.
-  // Thus a shifted extremum cannot move the filter endpoints.
+  // side = 0 builds the upper envelope (eight maxima), side = 1 the
+  // lower one (nine minima). Each knot list is: broadband nodes
+  // [0,455), then the extrema, then broadband nodes [795,1024).
+  //
+  // The acoustic dilation (r_d h)/(r_d h)_fid moves the fiducial extrema
+  // to the trial cosmology. On the broadband nodes it ramps linearly back
+  // to one, so the filter endpoints 1e-7 and 100 h/Mpc never move.
   for (int side = 0; side < 2; side++) {
     const int* peaks = side ? minima : maxima;
     const int npeak = side ? sizeof(minima) / sizeof(minima[0])
@@ -183,6 +269,10 @@ void peakaverage_rept(int n,
         exit(EXIT_FAILURE);
       }
     }
+    // Two spline passes. First, read ln(P/P_EH) at the knots from the
+    // input grid. Second, draw a cubic through those knot values alone and
+    // evaluate it on the input grid: it skips the other side's extrema,
+    // so it traces the upper (maxima) or the lower (minima) envelope.
     interpolate_rept_spline(n, lnk, lnratio, nodes, lnk_knots, lnratio_knots);
     interpolate_rept_spline(nodes, lnk_knots, lnratio_knots, n, lnk,
                             side ? lower : upper);
@@ -190,7 +280,7 @@ void peakaverage_rept(int n,
     free(lnk_knots);
   }
   // Average the two fitted envelopes in linear power, then
-  // restore the broadband EH98 shape that was divided out.
+  // restore the broadband EH shape divided out above.
   for (int i = 0; i < n; i++) {
     smooth[i] = 0.5 * (exp(upper[i]) + exp(lower[i])) * continuum[i];
     if (!(smooth[i] > 0) || !isfinite(smooth[i])) {
@@ -216,7 +306,10 @@ void continue_rept_power(int n,
   }
 
   // A natural cubic in P(ln k) gives the logarithmic slopes at each
-  // endpoint. These same slopes define the exterior power-law continuation.
+  // endpoint. These same slopes define the exterior power-law
+  // continuation, for example below the first node
+  //
+  //   P(k) = P(k_0) (k/k_0)^low_slope,  low_slope = (dP/d ln k)/P at k_0.
   double* lnk = malloc1d(n);
   for (int i = 0; i < n; i++) {
     lnk[i] = log(k[i]);
@@ -250,6 +343,8 @@ void continue_rept_power(int n,
 // [SECTION] SPHERICAL TOP-HAT NORMALIZATION
 // ===========================================================================
 
+// File-scope FFT state of sigma8_rept, rebuilt when the sample count n
+// changes and freed by reset_rept_sigma8.
 static struct {
   int count; // samples before padding
   int padded; // real FFT length
@@ -280,18 +375,27 @@ void reset_rept_sigma8(void)
   memset(&norm, 0, sizeof(norm));
 }
 
+// tophat_mellin: the FFTLog kernel of the squared top-hat window at the
+// Fourier frequency omega conjugate to ln k. Returns M(3/2 + i omega).
 static double complex tophat_mellin(double omega)
 {
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // W(x) = 3 j1(x)/x is the Fourier top-hat window. Writing
-  // sigma^2(R) in d ln k lets us expand the power in Fourier modes
-  // of ln k. With x=kR the window contributes one integral per mode,
-  // M(z) = integral dx x^(z-1) W(x)^2. At z=3/2+i*omega,
-  // M = (9 sqrt(pi)/4)(z-2)/(z-6)
-  //     * Gamma((z-4)/2)/Gamma((5-z)/2).
-  // Here j1(x) = sqrt(pi/(2x)) J_(3/2)(x). Integrating its square
-  // and using Gamma(a+1) = a Gamma(a) gives the ratio above.
-  // The gamma arguments are -1.25+i omega/2 and 1.75-i omega/2.
+  //
+  // W(x) = 3 j_1(x)/x is the Fourier transform of a spherical top-hat.
+  // Written in d ln k, sigma^2(R) lets us expand the power in Fourier
+  // modes of ln k. With x = kR the window contributes one integral per
+  // mode:
+  //
+  //   M(z) = integral_0^inf dx x^(z-1) W(x)^2.
+  //
+  // At z = 3/2 + i omega it has the closed form
+  //
+  //   M(z) = (9 sqrt(pi)/4) (z - 2)/(z - 6)
+  //          * Gamma((z - 4)/2) / Gamma((5 - z)/2).
+  //
+  // Here j_1(x) = sqrt(pi/(2x)) J_(3/2)(x). Integrating its square and
+  // using Gamma(a+1) = a Gamma(a) gives the ratio above. The Gamma
+  // arguments are -1.25 + i omega/2 and 1.75 - i omega/2.
   const double complex z = 1.5 + I * omega;
   gsl_sf_result ln_abs_num;
   gsl_sf_result arg_num;
@@ -320,9 +424,13 @@ double sigma8_rept(int n, const double* power)
     exit(EXIT_FAILURE);
   }
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // Integrate k^3 P(k) times the squared spherical top-hat in d ln k.
-  // FFTLog gives the variance at all radii. Read the spline at 8 Mpc/h
-  // before taking the square root to obtain the rms amplitude.
+  //
+  // The variance in spheres of radius R is
+  //
+  //   sigma^2(R) = integral d ln k  k^3 P(k)/(2 pi^2)  W(kR)^2.
+  //
+  // FFTLog gives the variance at all radii r_i of the dual grid at once.
+  // Read the spline at 8 Mpc/h, then take the square root.
   const double radius_mpc_h = 8.;
   const double k_min = 1.e-7;
   const double k_max = 100.;
@@ -335,8 +443,9 @@ double sigma8_rept(int n, const double* power)
       padded *= 2;
     }
     const double delta = log(k_ratio) / (n - 1);
-    // At the Nyquist frequency pi/delta, the kernel phase fixes
-    // the reciprocal-grid shift so the periodic FFT rings less.
+    // At the Nyquist frequency pi/delta (the highest frequency the grid
+    // resolves), the kernel phase fixes the reciprocal-grid shift lnxy so
+    // the periodic FFT rings less.
     const double lnxy = delta / M_PI * carg(tophat_mellin(M_PI / delta));
     norm.count = n;
     norm.padded = padded;
@@ -364,6 +473,11 @@ double sigma8_rept(int n, const double* power)
     }
     // Tilt by k^(3/2) before the FFT and remove r^(3/2)
     // afterward; 1/(2 pi^2) is the variance Fourier measure.
+    // The dual radii run against the k grid,
+    //
+    //   r_i k_(n-1-i) = exp(lnxy - delta),
+    //
+    // a constant set by the low-ringing shift lnxy.
     for (int i = 0; i < n; i++) {
       const double k = exp(log(k_min) + delta * i);
       const double r = exp(lnxy - delta - log(k_max) + delta * i);
@@ -381,8 +495,10 @@ double sigma8_rept(int n, const double* power)
     norm.real[left + i] = norm.pre[i] * power[i];
   }
   fftw_execute(norm.forward);
-  // Conjugation reflects the inverse buffer. Its physical
-  // samples begin after the original right padding, padded-n-left.
+  // Conjugating the product reflects the inverse buffer, index
+  // j -> padded - j. This pairs output i with the increasing radius
+  // r_i ~ 1/k_(n-1-i). The input sat in [left, left + n), so the
+  // reflected samples begin after the right padding, at padded-n-left.
   for (int j = 0; j <= padded / 2; j++) {
     norm.freq[j] = conj(norm.freq[j] * norm.kernel[j]);
   }
@@ -408,21 +524,27 @@ double sigma8_rept(int n, const double* power)
 // ===========================================================================
 
 // REPT one-loop density and velocity moments, following the Eulerian
-// implementation of Chen, Vlah and White. See LICENSE.velocileptors.
+// implementation of Chen, Vlah & White (2020),
+// doi:10.1088/1475-7516/2020/07/062. See LICENSE.velocileptors.
 
-// Starting rows of the moment families in each packed [31][nk] anchor table.
+// Starting rows of the seven moment families in each [31][nk] anchor
+// table. rept.h lists the bias coefficient of every row.
 enum {
-  DENSITY = 0,
-  VELOCITY = 7,
-  DISP0 = 14,
-  DISP2 = 19,
-  THIRD1 = 24,
-  THIRD3 = 26,
-  FOURTH = 28
+  DENSITY = 0,  // rows 0-6: density P_delta
+  VELOCITY = 7, // rows 7-13: mean pairwise velocity V
+  DISP0 = 14,   // rows 14-18: velocity dispersion, isotropic part S_0
+  DISP2 = 19,   // rows 19-23: velocity dispersion, quadrupole part S_2
+  THIRD1 = 24,  // rows 24-25: third velocity moment, mu^1 part G_1
+  THIRD3 = 26,  // rows 26-27: third velocity moment, mu^3 part G_3
+  FOURTH = 28   // rows 28-30: fourth velocity moment, mu^0, mu^2, mu^4
 };
 
-// xi_l^m(q) = integral dk k^(2+m) P(k) j_l(kq)/(2 pi^2).
-// Each name records spherical-Bessel order l and power m.
+// The loop integrals use radial correlations of the regulated power,
+//
+//   xi_l^m(q) = integral dk k^(2+m) P(k) j_l(kq)/(2 pi^2),
+//
+// with j_l the spherical Bessel function of order l. Each name records
+// l and m: m = -2 weights large scales (displacements), m = +1 small ones.
 enum rept_correlation {
   XI00,   // l=0, m=0: ordinary density correlation
   XI20,   // l=2, m=0: density quadrupole
@@ -431,19 +553,31 @@ enum rept_correlation {
   XI2M2,  // l=2, m=-2: displacement anisotropy input
   XI1M1,  // l=1, m=-1: density-displacement input
   XI3M1,  // l=3, m=-1: higher angular contraction
-  XI11,   // l=1, m=1: derivative-weighted contraction
-  XI31,   // l=3, m=1: derivative-weighted contraction
+  XI11,   // l=1, m=1: extra factor k; pairs with XI1M1 in Q2, Q5
+  XI31,   // l=3, m=1: extra factor k; pairs with XI3M1 in Q2, Q5
   REPT_NXI
 };
+
 // Each term is formed at separation q, then transformed to k.
-// Subscripts on P2-P4 and U2/SHEAR mark angular components.
+// Subscripts on P2-P4 and U2/SHEAR give the Bessel order l of that
+// inverse transform. The families:
+//
+// - B2B2, B2BS, BSBS: Gaussian pairings of the quadratic bias operators
+//   (density squared and tidal squared).
+// - Q terms: products of two correlations, i.e. convolutions of two
+//   linear spectra (the P_22-type loop).
+// - R terms: one correlation; after the transform they multiply P(k)
+//   (the P_13-type loop).
+// - P_n terms: n factors of the displacement field (X and Y contain
+//   two, U one); they multiply k^n.
+// - U2, SHEAR, GAMMA_TRACE_U1, KAPPA: the velocity-moment contractions.
 enum rept_term {
   B2B2,          // quadratic density x quadratic density
   B2BS,          // quadratic density x tidal bias
   BSBS,          // tidal bias x tidal bias
-  Q1,            // product of even density correlations
-  Q2,            // even and mixed correlation products
-  Q5,            // even and mixed correlation products
+  Q1,            // squares of even correlations; matter loop
+  Q2,            // even squares + l=1,3 cross products; matter loop
+  Q5,            // even squares + l=1,3 cross products; b1 loop
   R10,           // xi_0^0 divided by 4 pi q
   R12,           // xi_2^0 divided by 4 pi q
   R14,           // xi_4^0 divided by 4 pi q
@@ -458,8 +592,8 @@ enum rept_term {
   P4_0,          // four displacement factors, l=0
   P4_2,          // four displacement factors, l=2
   P4_4,          // four displacement factors, l=4
-  Q8,            // xi_0^0 and xi_2^0 squares
-  QS2,           // weighted even-correlation squares
+  Q8,            // xi_0^0 and xi_2^0 squares; b2 velocity term
+  QS2,           // weighted even-correlation squares; bs velocity term
   U2_0,          // displacement-bias square, l=0
   U2_2,          // displacement-bias square, l=2
   SHEAR_0,       // tidal-velocity square, l=0
@@ -471,6 +605,8 @@ enum rept_term {
   REPT_NTERM
 };
 
+// File-scope workspace of pt_rept_moments. rept_prepare rebuilds it when
+// n, kmin, kmax or the thread count change; reset_pt_rept frees it.
 typedef struct {
   int n; // physical samples per row
   int padded; // length of each real transform
@@ -522,13 +658,18 @@ void reset_pt_rept(void)
   rept = (rept_workspace){0};
 }
 
+// rept_mellin: the FFTLog kernel of a spherical Bessel transform of order
+// ell, for the input power k^z with z = tilt + i omega. Returns U_l(z).
+//
 // PHYSICAL DERIVATION & LOGIC FLOW
-// A radial Fourier transform integrates j_l(kq) against a power
-// of k. In ln k, a mode k^z transforms by the Mellin factor
-// U_l(z) = sqrt(pi) 2^(z-2) Gamma[(l+z)/2]
-//          / Gamma[(3+l-z)/2], z = tilt + i omega.
-// Its phase at the highest frequency sets the low-ringing
-// reciprocal grid; the weights in rept_prepare remove the tilt.
+//
+// A radial Fourier transform integrates j_l(kq) against a power of k.
+// In ln k, a mode k^z transforms by the Mellin factor
+//
+//   U_l(z) = sqrt(pi) 2^(z-2) Gamma[(l + z)/2] / Gamma[(3 + l - z)/2].
+//
+// Its phase at the highest frequency sets the low-ringing reciprocal
+// grid; the weights in rept_prepare remove the tilt.
 static double complex rept_mellin(int ell, double tilt, double omega)
 {
   gsl_sf_result ln_abs_num;
@@ -549,9 +690,21 @@ static double complex rept_mellin(int ell, double tilt, double omega)
   return norm * (cos(phase) + I * sin(phase));
 }
 
+// rept_prepare: build the FFTLog geometry of the loop transforms.
+//
+// Parameters:
+//   n          = samples on the log grid, k_i = kmin (kmax/kmin)^(i/(n-1))
+//   kmin, kmax = grid endpoints in h/Mpc, both included
+//   workers    = OpenMP threads; each gets its own FFT buffers
+//
+// Fills the file-scope workspace rept: the k grid and the reciprocal grid
+// q_i = 1/k_(n-1-i) in Mpc/h, one Mellin kernel and grid shift for each
+// Bessel order l = 0..4, the tilt weights, and the shared FFTW plans.
+//
 // Geometry depends only on the two endpoints, logical length and team size.
 // A change rebuilds grids, kernels and aligned scratch. Every spectrum call
 // overwrites the physical rows, including calls with the same geometry.
+// Serial: pt_rept_moments calls it outside any parallel region.
 static void rept_prepare(int n, double kmin, double kmax, int workers)
 {
   if (rept.n == n && rept.kmin == kmin && rept.kmax == kmax
@@ -647,13 +800,19 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   rept.q[n - 1] = 1.0 / kmin;
 
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // Each Bessel order has a different kernel phase, hence a
-  // different low-ringing reciprocal grid. The chosen tilt
-  // max(3/2-l, 0) lies in the Mellin convergence strip
-  // -l < tilt < 2 for l=0..4. Map each result to the common grid.
-  // For a log-cell fraction f, the two distances from the left knot
-  // scale as exp(f*delta)-1 and exp(delta)-1. Their ratio gives the
-  // linear weight in physical q or k.
+  //
+  // Each Bessel order has a different kernel phase, hence a different
+  // low-ringing reciprocal grid. The chosen tilt max(3/2 - l, 0) lies in
+  // the Mellin convergence strip -l < tilt < 2 for l = 0..4.
+  //
+  // Each order's grid is the common grid shifted by a constant log
+  // offset: offset whole cells plus a fraction f of one cell (delta is
+  // the cell width in ln k). Map each result back to the common grid by
+  // linear interpolation in physical q or k, with the weight
+  //
+  //   fraction = (exp(f delta) - 1) / (exp(delta) - 1),
+  //
+  // the ratio of the distances from the left knot in q or k.
   for (int ell = 0; ell < 5; ell++) {
     const double tilt = fmax(1.5 - ell, 0.0);
     const double lnxy =
@@ -673,8 +832,12 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
 
   // After angular integration, d^3k/(2 pi)^3 reduces to
   // dk k^2/(2 pi^2). The inverse carries 4 pi q^2 dq.
-  // Input/output powers of k or q implement the selected tilt.
-  // Orders two and higher share zero tilt.
+  // Input/output powers of k or q implement the selected tilt:
+  //
+  //   weight_in = x^(3 - tilt),   weight_out = normalization / y^tilt,
+  //
+  // with x on the input grid and y on the shifted output grid.
+  // Orders two and higher share zero tilt, so they share one row.
   for (int from_k = 0; from_k < 2; from_k++) {
     const double* axis = from_k ? rept.k : rept.q;
     const double* dual = from_k ? rept.q : rept.k;
@@ -702,6 +865,16 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
   }
 }
 
+// rept_hankel: one spherical Bessel (Hankel) transform of order ell,
+//
+//   from_k = 1:  out(q) = integral dk k^2/(2 pi^2) j_l(kq) in(k),
+//   from_k = 0:  out(k) = integral dq 4 pi q^2 j_l(kq) in(q),
+//
+// by FFTLog. input and output are [n] rows on the workspace grids and
+// may be the same array. Each OpenMP thread uses its own FFT buffers
+// (picked by thread number), so threads may transform different rows at
+// once. rept_prepare must have run.
+//
 // Input is on k or q; output on the reciprocal endpoint-inclusive grid.
 // The reference uses the Hermitian (forward-sign) FFT on the product,
 // equivalent to taking its conjugate before a c2r inverse.
@@ -747,6 +920,10 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   for (int i = 0; i < n; i++) {
     physical[i] *= out_weight[i];
   }
+  // Move from this order's shifted grid to the common grid: output i
+  // interpolates cells offset + i and offset + i + 1 with the weight
+  // fraction. Past the grid end it holds the last sample; pt_rept_moments
+  // keeps kout below those nodes (last_k).
   const int offset = rept.offset[ell];
   const double fraction = rept.fraction[ell];
   for (int i = 0; i < n; i++) {
@@ -757,10 +934,17 @@ rept_hankel(int ell, int from_k, const double* input, double* output)
   }
 }
 
-// xi_l^m(q) = integral dk k^(2+m) P_reg(k) j_l(kq)/(2 pi^2).
+// rept_integrands: form every rept_term row at each separation q.
+//
+//   xi_l^m(q) = integral dk k^(2+m) P_reg(k) j_l(kq)/(2 pi^2).
+//
 // Products of these correlations at one separation q supply the bias,
 // density and velocity loop integrands. Their inverse Hankel transforms
 // produce the k-dependent loop contractions used in all 31 moment rows.
+//
+// shape = 0 uses the full spectrum, 1 the smooth one. Reads the xi rows
+// of rept.fields and writes the REPT_NTERM rows of rept.products for that
+// shape; the two shapes touch disjoint rows and may run in parallel.
 static void rept_integrands(int shape)
 {
   const int n = rept.n;
@@ -772,16 +956,22 @@ static void rept_integrands(int shape)
         rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
   }
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // One separation q supplies all xi_l^m correlations. Products
-  // of their density, displacement and tidal pieces represent
-  // Fourier-space loop convolutions after the inverse Hankel step.
-  // X delta_ij + Y qhat_i qhat_j is the displacement tensor;
-  // U is its cross-correlation with density.
+  //
+  // One separation q supplies all xi_l^m correlations. A product of
+  // correlations in q is a convolution in k, so these products become
+  // the Fourier-space loop integrals after the inverse Hankel step.
+  //
+  // The displacement covariance is the tensor X delta_ij + Y qhat_i
+  // qhat_j, and U is its cross-correlation with density. Each row below
+  // is one contraction of these tensors with the density and tidal
+  // correlations; the rational coefficients come from angular integrals.
   for (int i = 0; i < n; i++) {
     const double xi00 = xi[XI00 * row_stride + i];
     const double xi20 = xi[XI20 * row_stride + i];
     const double xi40 = xi[XI40 * row_stride + i];
-    // Wick contractions of the quadratic density and tidal operators.
+    // Wick contractions of the quadratic density and tidal operators:
+    // for Gaussian fields the mean of a product is the sum over all
+    // pairings, each pairing giving one correlation factor.
     rows[B2B2][i] = 0.5 * xi00 * xi00;
     rows[B2BS][i] = (4.0 / 3.0) * xi20 * xi20;
     rows[BSBS][i] = 2.0
@@ -793,13 +983,19 @@ static void rept_integrands(int shape)
     const double xi31 = xi[XI31 * row_stride + i];
     // The displacement covariance is X(q) delta_ij + Y(q) qhat_i qhat_j.
     // U(q) is the density-displacement cross-correlation.
+    //
+    //   Y = 2 xi_2^-2(q),   X = (2/3) [xi_0^-2(0) - xi_0^-2(q) - Y/2].
+    //
+    // xi_0^-2(0) is the zero-lag value (q -> 0, a point with itself).
+    // As in the release, it is read at the first sample, q = 1/kmax.
     const double Y = 2.0 * xi[XI2M2 * row_stride + i];
     const double X =
         (2.0 / 3.0)
         * (xi[XI0M2 * row_stride] - xi[XI0M2 * row_stride + i] - 0.5 * Y);
     const double U = -xi1m1;
     const double q = rept.q[i];
-    // R integrals exclude the 4 pi in the other inverse transforms.
+    // R rows divide by 4 pi q: the inverse transform multiplies by
+    // 4 pi q^2, so the R integrals carry q dq without the 4 pi.
     rows[Q1][i] = 8.0 / 15 * xi00 * xi00 - 16.0 / 21 * xi20 * xi20
                   + 8.0 / 35 * xi40 * xi40;
     rows[Q2][i] = 4.0 / 5 * xi00 * xi00 - 4.0 / 7 * xi20 * xi20
@@ -844,6 +1040,8 @@ static void rept_integrands(int shape)
   }
 }
 
+// rept_transform_term: inverse-transform one product row of one shape
+// back to k, in place. Different (shape, term) pairs touch disjoint rows.
 static void rept_transform_term(int shape, int term)
 {
   // Each pair gives the Bessel order and whether to subtract the
@@ -871,8 +1069,10 @@ static void rept_transform_term(int shape, int term)
   const size_t row_stride = rept.row_stride;
   double* data =
       rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
-  // The disconnected correlators approach a constant at large q. Subtract
-  // the sampled endpoint before the inverse transform, as in the EPT tables.
+  // The disconnected correlators approach a constant at large q. A
+  // constant transforms to a delta function at k = 0, absent at k > 0,
+  // but rings on a finite grid. Subtract the sampled endpoint before the
+  // inverse transform, as in the EPT tables.
   if (rule[term].subtract) {
     const double endpoint = data[n - 1];
     for (int i = 0; i < n; i++) {
@@ -882,6 +1082,11 @@ static void rept_transform_term(int shape, int term)
   rept_hankel(rule[term].ell, 0, data, data);
 }
 
+// rept_assemble_moments: combine the transformed rows of one shape
+// (0 full, 1 smooth) into the 31 moment rows of rept.moments, on the
+// internal k grid. Rows 0, 7, 14 and 19 still hold their linear (tree)
+// pieces here; pt_rept_moments removes them at the output k. The two
+// shapes write disjoint rows and may run in parallel.
 static void rept_assemble_moments(int shape)
 {
   const int n = rept.n;
@@ -892,12 +1097,19 @@ static void rept_assemble_moments(int shape)
         rept.products + ((size_t)shape * REPT_NTERM + term) * row_stride;
   }
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // At each k, combine transformed Q and R convolutions into
-  // 31 coefficients: seven density, seven velocity, ten second,
-  // four third and three fourth velocity moments. The bias
-  // rotation uses b1^L = b1 - 1, b2^L = b2 - 8 b1^L/21,
-  // and bs^L = bs + 2 b1^L/7. This produces the 8/21 and
-  // 2/7 mixing coefficients in the Eulerian output rows.
+  //
+  // At each k, combine the transformed Q and R convolutions into 31
+  // coefficients: seven density, seven velocity, ten second-, four
+  // third- and three fourth-moment rows.
+  //
+  // The integrands use Lagrangian biases (superscript L: the bias of the
+  // tracers' initial positions); the output uses Eulerian biases. The
+  // rotation between them is
+  //
+  //   b1^L = b1 - 1,   b2^L = b2 - 8 b1^L/21,   bs^L = bs + 2 b1^L/7.
+  //
+  // Substituting it produces the 8/21 and 2/7 mixing coefficients in the
+  // Eulerian output rows.
   for (int i = 0; i < n; i++) {
     const double k = rept.k[i];
     const double k2 = k * k;
@@ -927,6 +1139,8 @@ static void rept_assemble_moments(int shape)
 
     // One, two and three time derivatives of the disconnected terms reuse
     // the same Hankel products: Xdot=Xddot=X, Ydot=Yddot=Y and Udot=U.
+    //
+    // Velocity rows 7-13 below: b1, b1^2, b2, b1 b2, bs, b1 bs, b3.
     double* out = rept.moments + (size_t)shape * REPT_LOOP_MOMENTS * row_stride
                 + i;
     const double q1 = rows[Q1][i];
@@ -963,6 +1177,7 @@ static void rept_assemble_moments(int shape)
     // piece. Its monopole is trace/3; the coefficient of
     // L_2(mu) is longitudinal - trace/3. Project each of the
     // five bias combinations before rotating to Eulerian bias.
+    // Dispersion rows (S_0 at 14-18, S_2 at 19-23): 1, b1, b1^2, b2, bs.
     const double common = -2 * p - 2 * (36.0 / 98 * q1 + 30.0 / 21 * r1);
     const double kap_b = rows[KAPPA_B0][i] + rows[KAPPA_B2][i];
     const double kap_c = 24 * p4;
@@ -997,6 +1212,9 @@ static void rept_assemble_moments(int shape)
     // supplies mu^0, mu^2 and mu^4 inside the fourth-moment
     // prefactor. The trace and longitudinal contractions below
     // solve for those angular coefficients.
+    //
+    // Third-moment rows (G_1 at 24-25, G_3 at 26-27): 1, b1.
+    // Fourth-moment rows 28-30: the mu^0, mu^2 and mu^4 parts.
     const double gamma1 = 36.0 / 7 * (q2 + 2 * r2) / k3 + k * kap_c;
     const double gamma2 =
         -12.0 / 7 * (2 * r1 - 6 * r2 + q1 - 3 * q2) / k3 + k * kap_b;
@@ -1013,8 +1231,9 @@ static void rept_assemble_moments(int shape)
         (3.0 / 4.0) * (-kap_a + 6 * kap_b - 5 * kap_c);
     out[(FOURTH + 2) * row_stride] = (3 * kap_a - 30 * kap_b + 35 * kap_c) / 8;
 
-    // Eulerian density coefficients in order b1², b1*b2, b1*bs, b2²,
-    // b2*bs, bs² and b1*b3. The first includes its exterior tree here.
+    // Density rows 0-6, Eulerian coefficients in the order b1^2, b1 b2,
+    // b1 bs, b2^2, b2 bs, bs^2 and b1 b3. Row 0 (the matter loop) still
+    // contains the linear power p; pt_rept_moments subtracts it at kout.
     out[0] = matter;
     out[row_stride] = lag_b1b2 - 16.0 / 21 * b2b2 + 2.0 / 7 * b2bs;
     out[2 * row_stride] = lag_b1bs + 4.0 / 7 * bsbs - 8.0 / 21 * b2bs;
@@ -1026,6 +1245,17 @@ static void rept_assemble_moments(int shape)
   }
 }
 
+// pt_rept_moments: contract and units in rept.h.
+//
+// Steps (the OpenMP loops run over independent rows; each thread uses
+// its own FFT buffers):
+//
+//   1. regulate both spectra by exp[-(k/cutoff)^2]
+//   2. forward transforms: 2 shapes x 9 correlations xi_l^m on the q grid
+//   3. Sigma_BAO^2 from the smooth xi_0^-2
+//   4. products at each q: 2 shapes x REPT_NTERM rows (rept_integrands)
+//   5. inverse transforms of every product row back to k
+//   6. assemble the 31 rows, subtract the tree pieces, interpolate to kout
 void pt_rept_moments(int n,
                      double kmin,
                      double kmax,
@@ -1070,9 +1300,15 @@ void pt_rept_moments(int n,
   rept_prepare(n, kmin, kmax, workers);
   const size_t row_stride = rept.row_stride;
   // PHYSICAL DERIVATION & LOGIC FLOW
+  //
   // Transform full and smooth spectra into correlations at separation q.
   // Products in q represent loop convolutions in k. Transform those
   // products back, then remove the linear terms at the requested k.
+  //
+  // Largest usable output k: each Bessel order reads offset cells (plus
+  // one when fraction > 0) to the right of the output node, and holds the
+  // last sample past the grid end (rept_hankel). last_k is the largest k
+  // that every order still interpolates; kout must lie in [kmin, last_k].
   double last_k = kmax;
   for (int ell = 0; ell < 5; ell++) {
     last_k = fmin(
@@ -1088,6 +1324,9 @@ void pt_rept_moments(int n,
       exit(EXIT_FAILURE);
     }
   }
+  // Ultraviolet (UV, high-k) regulator: damp the integration input by
+  // exp[-(k/cutoff)^2] so the loop integrals converge on the finite grid.
+  // It acts on the internal loop wavenumbers, not on the output k.
   for (int i = 0; i < n; i++) {
     const double x = rept.k[i] / cutoff;
     const double damp = exp(-x * x);
@@ -1096,6 +1335,16 @@ void pt_rept_moments(int n,
   }
 
   // Transform each spectrum and correlation order into a separate row.
+  // xi_l^m needs k^(2+m) P; rept_hankel supplies the k^2 of its measure,
+  // so each row starts as k^m P (the k^m ladder):
+  //
+  //   XI00, XI20, XI40    m =  0:  P
+  //   XI0M2, XI2M2        m = -2:  P/k^2
+  //   XI1M1, XI3M1        m = -1:  P/k
+  //   XI11, XI31          m = +1:  P k
+  //
+  // ell[row] gives the Bessel order. One iteration = one (shape, row)
+  // pair; the 18 transforms are independent.
 #pragma omp parallel for collapse(2) schedule(static)
   for (int shape = 0; shape < 2; shape++) {
     for (int row = 0; row < REPT_NXI; row++) {
@@ -1117,9 +1366,13 @@ void pt_rept_moments(int n,
       rept_hankel(ell[row], 1, field, field);
     }
   }
-  // The smooth anchor supplies Sigma_BAO^2 = X(rbao) + Y(rbao)/3.
-  // In this combination the xi_2^-2 terms cancel. The release evaluates
-  // the zero-lag xi_0^-2 term at the first sampled separation.
+  // The smooth anchor supplies Sigma_BAO^2 = X(rbao) + Y(rbao)/3. In
+  // this combination the xi_2^-2 terms cancel:
+  //
+  //   X + Y/3 = (2/3) [xi_0^-2(0) - xi_0^-2(rbao)].
+  //
+  // The release evaluates the zero-lag xi_0^-2 term at the first sampled
+  // separation. xi_0^-2(rbao) is linear interpolation in q.
   const double* xi0m2 = rept.fields + (size_t)(REPT_NXI + XI0M2) * row_stride;
   int i_bao = 0;
   while (i_bao + 2 < n && rept.q[i_bao + 1] < rbao) {
@@ -1163,6 +1416,8 @@ void pt_rept_moments(int n,
     // The redshift-space projection adds them back once.
     const double* plin = shape == 0 ? plin_full_out : plin_smooth_out;
     double* output = shape == 0 ? out_full : out_smooth;
+    // Linear interpolation from the internal log grid to kout. Both
+    // increase, so one forward sweep of j finds every cell.
     int j = 0;
     for (int i = 0; i < nk; i++) {
       while (j + 2 < n && rept.k[j + 1] < kout[i]) {
@@ -1205,13 +1460,20 @@ void pt_rept_moments(int n,
   }
 }
 
-// Redshift-space moment expansion of Chen, Vlah and White, in the released
-// DESI REPT basis. The upstream license accompanies these kernels.
+// Redshift-space moment expansion of Chen, Vlah & White (2020), in the
+// REPT basis of the release. The upstream license accompanies these
+// kernels.
 
-// Columns select the density, first, second and third velocity moments.
-// A positive index is one-based within its family. Zero omits the term.
-// Both dispersions use the same index, as do both third moments.
-// Only the bias-independent power contains the fourth moment.
+// Row j of this table is basis column j (its bias coefficient in the
+// trailing comment). Its four entries select one row of the density,
+// velocity, dispersion and third-moment families:
+//
+// - entry s > 0 selects row (family start + s - 1);
+// - entry 0 means column j has no term from that family;
+// - both dispersion parts (S_0, S_2) share one entry, as do both
+//   third-moment parts (G_1, G_3).
+//
+// Only the bias-independent column 0 contains the fourth moment.
 static const int moment_indices[12][4] = {
   {0, 0, 1, 1},  // 1
   {0, 1, 2, 2},  // b1
@@ -1233,19 +1495,32 @@ static const int moment_indices[12][4] = {
 // [SECTION] NOT-A-KNOT CUBIC INTERPOLATION
 // ===========================================================================
 
-// The release splines in linear wavenumber using not-a-knot end conditions.
-// Eliminate the endpoint curvatures and factor the shared tridiagonal system
-// once on the irregular k axis. Each angle, physical column and final survey
-// interpolation then uses that same geometry.
+// The release splines in linear wavenumber using not-a-knot end
+// conditions. The tridiagonal system depends only on the node positions,
+// so factor it once per k axis. Each angle, basis column and the final
+// survey interpolation then reuse that same factorization.
+//
 // PHYSICAL DERIVATION & LOGIC FLOW
-// Let M_i be the cubic second derivative at node i. Interior
-// nodes obey h_L M_(i-1)+2(h_L+h_R)M_i+h_R M_(i+1)
-// = 6[(y_(i+1)-y_i)/h_R-(y_i-y_(i-1))/h_L].
-// Not-a-knot makes the third derivative continuous at the
-// first and last interior knots. Eliminate M_0 and M_(n-1)
-// to leave a tridiagonal system for the interior curvatures.
-// factor[0] stores elimination multipliers, factor[1] inverse
-// pivots, and factor[2] the retained superdiagonal.
+//
+// Let M_i be the second derivative of the cubic at node i, with
+// h_L = k_i - k_(i-1) and h_R = k_(i+1) - k_i. Continuity of the first
+// derivative at each interior node gives
+//
+//   h_L M_(i-1) + 2 (h_L + h_R) M_i + h_R M_(i+1)
+//     = 6 [(y_(i+1) - y_i)/h_R - (y_i - y_(i-1))/h_L].
+//
+// Not-a-knot makes the third derivative continuous at the first and last
+// interior knots: the first two cells share one cubic, as do the last
+// two. Solve that condition for M_0 and M_(n-1) and substitute it into
+// the rows i = 1 and i = n-2 (the index == 1 and index == count-2
+// branches). This leaves a tridiagonal system for the interior M_i.
+//
+// factor_spline_pk eliminates that system once (Gaussian elimination
+// without pivoting, the Thomas algorithm). Its outputs, per row i:
+//
+//   factor[0][i] = elimination multiplier of row i
+//   factor[1][i] = 1 / pivot (the reduced diagonal) of row i
+//   factor[2][i] = superdiagonal of row i, kept for back substitution
 static void factor_spline_pk(
   const int count,
   const double* k,
@@ -1294,8 +1569,9 @@ static void spline_curvature_pk(
     curve[index] = 6.0*(slope-previous_slope) - factor[0][index]*curve[index-1];
     previous_slope = slope;
   }
-  // Zero the sentinel for the absent last superdiagonal. After
-  // back substitution, recover M_(n-1) from not-a-knot.
+  // M_(n-1) is eliminated, so the last interior row has no
+  // superdiagonal term: a zero in curve[count-1] removes it from the
+  // back substitution. Afterwards recover M_(n-1) from not-a-knot.
   curve[count-1] = 0.0;
   for (int index=count-2; index>=1; index--) {
     curve[index] = (curve[index]-factor[2][index]*curve[index+1])
@@ -1322,6 +1598,14 @@ static void spline_map_pk(
 )
 {
   // Four weights per target multiply the two values and curvatures.
+  // In the cell [k_i, k_(i+1)] of width h the cubic is
+  //
+  //   S(x) = A y_i + B y_(i+1) + C M_i + D M_(i+1),
+  //   A = (k_(i+1) - x)/h,   B = 1 - A,
+  //   C = A (A^2 - 1) h^2/6,   D = B (B^2 - 1) h^2/6.
+  //
+  // weights[0..3] hold A, B, C, D. scale multiplies each target first
+  // (the AP map from observed to true k; 1 elsewhere).
   int lower = 0;
   for (int out=0; out<nout; out++) {
     const double target = kout[out]*scale;
@@ -1391,6 +1675,21 @@ void interpolate_rept_spline(int n, const double* x, const double* y,
 // [SECTION] REDSHIFT-SPACE MULTIPOLE PROJECTION
 // ===========================================================================
 
+// multipoles_rept_grid: contract and column table in rept.h.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+//
+// 1. Angles: a 2*nmu-point Gauss-Legendre rule in the observed direction
+//    cosine mu_o; even multipoles need one hemisphere (nmu nodes).
+// 2. Per angle (OpenMP over angles): map observed to true (k, mu) by AP,
+//    damp the BAO wiggles, build the 19 basis columns P_j(k, mu) on the
+//    true-k table, and spline each column to the AP-mapped k of the
+//    observed core.
+// 3. Per (l, column) (OpenMP): sum the angles with Legendre weights, then
+//    spline the multipole from the core grid to the output kout.
+//
+// Side effects: none at file scope (local scratch only). Exits on a
+// nonfinite output, reporting the first one in output order.
 void multipoles_rept_grid(
   const int nk,
   const double* k,
@@ -1492,6 +1791,8 @@ void multipoles_rept_grid(
   int* angle_cell = malloc1d_generic(workers, cell_stride * sizeof(int));
   double* legendre[REPT_MULTIPOLES];
   pk_scratch_rows(legendre, REPT_MULTIPOLES, nmu);
+  // ratio = q_par/q_perp sets the AP shape distortion; the volume
+  // q_par q_perp^2 rescales the power (both defined in the angle loop).
   const double ratio = qparallel/qperp;
   const double volume = qparallel*qperp*qperp;
   const double growth_fourth = growth_squared*growth_squared;
@@ -1499,8 +1800,14 @@ void multipoles_rept_grid(
   for (int angle=0; angle<nmu; angle++) {
     const double muobs = directions[0][angle];
     const double muobs2 = muobs*muobs;
-    // Each even multipole receives both hemispheres. The factor 2
-    // cancels the 1/2 in (2 ell+1)/2. AP divides the power by volume.
+    // The observed multipoles are
+    //
+    //   P_l(k_o) = (2l + 1)/(2 q_par q_perp^2)
+    //              * integral_(-1)^(1) d mu_o L_l(mu_o) P(k, mu),
+    //
+    // with L_l the Legendre polynomials. Each even multipole receives both
+    // hemispheres. The factor 2 cancels the 1/2 in (2 ell+1)/2. AP divides
+    // the power by volume. legendre[i][angle] holds the weight of l = 2i.
     const double weight = directions[1][angle]/volume;
     legendre[0][angle] = weight;
     legendre[1][angle] = 2.5*(3.0*muobs2-1.0)*weight;
@@ -1511,8 +1818,13 @@ void multipoles_rept_grid(
   #pragma omp parallel for schedule(static)
   for (int angle=0; angle<nmu; angle++) {
     // Alcock-Paczynski dilation divides k_parallel by qparallel and
-    // k_perp by qperp. Their norm gives k_true = k_obs*stretch/qperp.
-    // Dividing the true parallel component by that norm gives mu.
+    // k_perp by qperp. For an observed mode (k_o, mu_o):
+    //
+    //   k_par = k_o mu_o / q_par,   k_perp = k_o sqrt(1 - mu_o^2) / q_perp,
+    //   k     = sqrt(k_par^2 + k_perp^2) = k_o stretch / q_perp,
+    //   mu    = k_par / k = mu_o / (ratio stretch),
+    //
+    // with stretch = sqrt(1 + mu_o^2 (1/ratio^2 - 1)).
     const double muobs = directions[0][angle];
     const double muobs2 = muobs*muobs;
     const double stretch = sqrt(1.0+muobs2*(1.0/(ratio*ratio)-1.0));
@@ -1536,16 +1848,30 @@ void multipoles_rept_grid(
     spline_map_pk(nk, k, nproject, kproject, stretch/qperp, cell, weights);
 
     // PHYSICAL DERIVATION & LOGIC FLOW
+    //
     // At this angle, damp the oscillatory part of each moment before
     // combining velocity powers with the bias columns. The spectrum
     // is evaluated in true coordinates before remapping to observed k.
+    //
+    // With u = f(k) k and the moments of the selected rows, the loop part
+    // of column j is (the moment expansion)
+    //
+    //   D^4 [ P_delta - u mu^2 V - (u^2 mu^2/2) (S_0 + L_2(mu) S_2)
+    //         + (u^3 mu^4/6) (G_1 + mu^2 G_3) ],
+    //
+    // L_2(mu) = (3 mu^2 - 1)/2. Column 0 adds the fourth moment
+    // D^4 (u^4 mu^4/24) (K_0 + mu^2 K_2 + mu^4 K_4).
     for (int index=0; index<nk; index++) {
       const double rate = growth_rate[index];
       const double k2 = k[index]*k[index];
       const double fk = rate*k[index];
       const double fk2 = fk*fk;
       const double fk3 = fk2*fk;
-      // The BAO exponent includes the line-of-sight velocity displacement.
+      // The BAO exponent includes the line-of-sight velocity displacement:
+      //
+      //   S = k^2 D^2 Sigma^2 [1 + f (2 + f) mu^2] / 2,
+      //
+      // and the resummed moment is L_smooth + exp(-S) (L_full - L_smooth).
       const double argument = 0.5*k2*growth_squared*sigma2_bao
                             * (1.0+rate*(2.0+rate)*mu2);
       const double damp = exp(-argument);
@@ -1583,10 +1909,19 @@ void multipoles_rept_grid(
       }
       intrinsic[0][index] += growth_fourth*fk2*fk2*mu4/24.0
         *(moment[FOURTH]+mu2*moment[FOURTH+1]+mu4*moment[FOURTH+2]);
-      // (b1 + f mu^2)^2 distributes the tree across these three columns.
+      // The tree is (b1 + f mu^2)^2 P_tree with
+      // P_tree = P_nw + (1 + S) exp(-S) P_w and wiggles P_w = pcb - pnw.
+      // Expanding the square distributes it across columns 0 (1), 1 (b1)
+      // and 2 (b1^2).
       intrinsic[0][index] += rate*rate*mu4*tree;
       intrinsic[1][index] += 2.0*rate*mu2*tree;
       intrinsic[2][index] += tree;
+      // Columns 12-18 hold no loop terms and no D^4 factor.
+      // - 12-15: counterterms of the effective field theory (EFT)
+      //   alpha_0..alpha_6, k^2 P_ct times mu^0, mu^2, mu^4, mu^6. P_ct is
+      //   damped_linear, the BAO-damped linear power.
+      // - 16-18: stochastic terms sn_0, sn_2, sn_4, which multiply 1,
+      //   k^2 mu^2 and k^4 mu^4.
       const double counter = k2*damped_linear;
       intrinsic[12][index] = counter;
       intrinsic[13][index] = counter*mu2;
@@ -1680,7 +2015,9 @@ void multipoles_rept_grid(
   free(factor[0]);
 }
 
-// The raw-table API replays the original release on caller-supplied nodes.
+// multipoles_rept: project on the whole caller-supplied grid, as the
+// release does: the core is the full table (first = 0, nproject = nk),
+// with no AP margins.
 void multipoles_rept(
   int nk,
   const double* k,

@@ -2,6 +2,24 @@
 
 namespace cosmolike_interface {
 
+// Notebook view of prepare_rept_interface (physics in rept.c). The
+// dilation bounds stay at 1, so the true-k table has no AP margins: k is
+// the log table of get_pk_table_size() nodes between the first and last
+// requested k. A vector becomes a one-column matrix; nk below is the
+// length of k.
+//
+//   key              shape     contents
+//   k                [nk]      table wavenumbers [h/Mpc]
+//   pcb              [nk, nz]  linear cold matter power [(Mpc/h)^3]
+//   smooth           [nk, nz]  its no-wiggle part [(Mpc/h)^3]
+//   growth_rate      [nk, nz]  f(k, z) = sqrt(P_theta / P_cb)
+//   growth_squared   [nz]      D^2 relative to the anchor redshift
+//   sigma8           [nz]      cold matter rms in 8 Mpc/h spheres
+//   fsigma8          [nz]      velocity-divergence rms, same radius
+//   full_moments     [nk, 31]  loop moments, full power; column r is
+//                              moment row r of the rept.h table
+//   smooth_moments   [nk, 31]  the same from the no-wiggle power
+//   displacement     [1, 1]    BAO damping variance [(Mpc/h)^2]
 std::map<std::string, arma::mat>
 rept_spectra_wrapper(const arma::vec& redshifts,
                      const arma::vec& k_velocity_h,

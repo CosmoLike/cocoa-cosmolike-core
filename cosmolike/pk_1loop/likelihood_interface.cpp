@@ -38,7 +38,12 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   }
 
   // P0 and P2 have power-spectrum units, and the BAO dilation parameters
-  // are dimensionless. Factor their correlation matrix on a common scale.
+  // are dimensionless. Factor their correlation matrix on a common scale:
+  //
+  //   corr_ij = C_ij / (sigma_i sigma_j),   sigma_i = sqrt(C_ii).
+  //
+  // In Armadillo, % is the elementwise (Hadamard) product, and the outer
+  // product inv_sigma * inv_sigma^T holds 1/(sigma_i sigma_j).
   set_blas_single_threaded();
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
   IPk next;
@@ -51,6 +56,7 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
     throw std::invalid_argument(
       "IPk: covariance must give a finite, symmetric correlation matrix");
   }
+  // Cholesky factor corr = L L^T with L lower triangular.
   if (!arma::chol(next.chol_corr_, corr, "lower")) {
     throw std::invalid_argument("IPk: covariance is not positive definite");
   }
@@ -103,6 +109,7 @@ arma::vec IPk::compute_data_vector(
   }
   // Armadillo stores each column contiguously, matching the released window
   // order [P0(k), P2(k), P4(k), BAO]. The observed spectrum has only P0, P2.
+  // arma::vectorise stacks the columns of poles end to end.
   arma::vec theory(window_.n_cols);
   if (!poles.is_empty()) {
     theory.head(poles.n_elem) = arma::vectorise(poles);
@@ -172,12 +179,24 @@ double IPk::get_chi2(const arma::vec& model) const
     throw std::invalid_argument(
       "IPk: expected one finite model value per measurement");
   }
-  // Write C = D L L^T D. Dividing by the standard deviations D puts
-  // all residuals in the same units. Solve L w = D^-1 (model - data)
-  // to remove their correlations. Then w dot w is chi-squared without
-  // forming the inverse of C.
+  // Write C = D L L^T D, with D = diag(sigma). Dividing by D puts all
+  // residuals in the same units; solving L w = D^-1 (model - data)
+  // removes their correlations. Then
+  //
+  //   chi^2 = (model - data)^T C^-1 (model - data) = w . w,
+  //
+  // without forming the inverse of C.
+  //
   // This conditional likelihood uses the sampled nuisance amplitudes in
-  // the input model. The joint solve includes the FS-BAO cross covariance.
+  // the input model. The covariance couples the full-shape (FS) power
+  // multipoles and the BAO ratios; the joint solve keeps that FS-BAO
+  // cross covariance.
+  //
+  // In the solve, arma::trimatl marks the factor as lower triangular, so
+  // Armadillo uses forward substitution. solve_opts::fast skips the
+  // condition-number estimate; solve_opts::no_approx forbids an
+  // approximate (least-squares) answer, so a singular factor makes solve
+  // return false.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
   const arma::vec residual = (model - data_) % inv_sigma_;
   arma::vec white;

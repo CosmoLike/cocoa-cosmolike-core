@@ -10,16 +10,17 @@
 namespace cosmolike_interface {
 namespace {
 
-// Baseline node counts for the released DESI model.
-constexpr int input_nodes = 500;
-constexpr int filter_nodes = 1024;
-constexpr int norm_nodes = 1024;
-constexpr int observed_nodes = 200;
-constexpr int loop_nodes = 4000;
-constexpr int min_grid = 64;
-constexpr int max_grid = 16777216;
-constexpr int base_order = 8;
-constexpr int max_order = 8192;
+// Baseline node counts of the release (the reference code ported in
+// rept.c), used when every accuracy factor is 1.
+constexpr int input_nodes = 500;      // intermediate input power grid
+constexpr int filter_nodes = 1024;    // BAO filter grid
+constexpr int norm_nodes = 1024;      // sigma8 FFT grid
+constexpr int observed_nodes = 200;   // projection table in observed k
+constexpr int loop_nodes = 4000;      // FFTLog loop grid
+constexpr int min_grid = 64;          // smallest accepted grid
+constexpr int max_grid = 16777216;    // largest accepted grid (2^24)
+constexpr int base_order = 8;         // Gauss-Legendre nodes on [-1, 1]
+constexpr int max_order = 8192;       // largest angular rule
 
 // Wavenumbers in h/Mpc. The BAO filter and sigma8 share endpoints.
 // Loop convolutions need a wider high-k tail than the observed modes.
@@ -28,12 +29,12 @@ constexpr double filter_kmax = 100.;
 constexpr double loop_kmin = 1.e-4;
 constexpr double loop_kmax = 1.e3;
 constexpr double input_kmin = 5.e-4;
-constexpr double growth_pivot = 1.;
+constexpr double growth_pivot = 1.;   // k_* where D^2 is read [h/Mpc]
 
 // Only the full-shape component owns these controls. Global sampling and
 // integration controls remain in the existing Ntable and are read when a
 // size is resolved. Setter order therefore cannot compound the boosts.
-// Calls are serialized by the project interface, just like other setters.
+// The project interface serializes the calls, as for the other setters.
 struct PkAccuracy {
   double pk_input_accuracyboost = 1.0; // input power grid factor
   double pk_smooth_accuracyboost = 1.0; // acoustic filter grid factor
@@ -47,17 +48,21 @@ PkAccuracy pk_accuracy;
 
 } // namespace
 
-// Clear only the DESI sampling multipliers, leaving global settings alone.
+// Reset the full-shape sampling multipliers to 1; global settings stay.
 void reset_pk_accuracy()
 {
   pk_accuracy = PkAccuracy{};
 }
 
-// The DESI loop grid includes both endpoints. Above unit boost, doubling
-// intervals retains every coarse node: N = 1 + (4000-1)*2^ceil(log2(A*b)).
+// The loop grid includes both endpoints. For a combined factor A b > 1
+// (global boost A, local boost b), doubling the intervals keeps every
+// coarse node:
+//
+//   N = 1 + (4000 - 1) 2^ceil(log2(A b)).
+//
 // Counts are resolved from the current global and local values, so their
-// setters can be called in either order. The resource bounds apply only
-// when the PK component is used; they do not constrain other projects.
+// setters can be called in either order. The node bounds apply only when
+// the full-shape (PK) component is used.
 static int resolve_pk_loop_size(double global_boost, double local_boost)
 {
   const double factor = global_boost * local_boost;
@@ -74,12 +79,15 @@ static int resolve_pk_loop_size(double global_boost, double local_boost)
   return static_cast<int>(nodes);
 }
 
-// Eight full-range angular nodes reproduce the released REPT rule.
-// Each unit of the global integration level doubles the order, with the
-// level capped at 10 (base = 8 * 2^min(|level|, 10) <= 8192); the local
-// multiplier then scales it, rounded up to an even count. An order
-// outside [8, 8192] is rejected (std::invalid_argument), not capped.
-// Even order permits hemisphere symmetry.
+// Eight full-range Gauss-Legendre nodes reproduce the release's angular
+// rule. Each unit of the global integration level doubles the order:
+//
+//   base  = 8 * 2^min(|level|, 10) <= 8192,
+//   order = 2 ceil(base * local_factor / 2).
+//
+// The order is even, so the rule is symmetric and the projection needs
+// one hemisphere. An order outside [8, 8192] is rejected
+// (std::invalid_argument), not capped.
 static int resolve_pk_mu_order(int level, double local_factor)
 {
   if (level < -126 || level > 126 ||
@@ -97,12 +105,13 @@ static int resolve_pk_mu_order(int level, double local_factor)
 
 // Preparation grids have separate local multipliers: a study can refine
 // the smooth envelope without also rebuilding larger loop transforms.
-// Global accuracy multiplies each local factor. A combined factor above
-// 1 is rounded up to a power of two: endpoint-inclusive grids multiply
-// their baseline - 1 intervals by it, while the periodic normalization
-// FFT rounds its whole sample count ceil(baseline * factor) up to a
-// power of two at any factor. A factor at or below 1 keeps
-// ceil(baseline * factor) nodes on endpoint-inclusive grids.
+// The combined factor is the global accuracy boost times the local one:
+//
+// - endpoint-inclusive grid, factor <= 1: ceil(baseline * factor) nodes;
+// - endpoint-inclusive grid, factor > 1: the factor is rounded up to a
+//   power of two and multiplies the baseline - 1 intervals;
+// - periodic normalization FFT (any factor): ceil(baseline * factor)
+//   samples, rounded up to a power of two.
 static int resolve_pk_grid_size(int baseline, double local_boost,
                                 bool periodic)
 {
@@ -190,7 +199,11 @@ int get_pk_mu_order()
 
 } // namespace cosmolike_interface
 
-// The shared initial_setup can also be called outside the Python binding.
+// Reset the full-shape state: accuracy multipliers back to 1, and the
+// FFT plans and buffers of pt_rept_moments and sigma8_rept freed.
+// initial_setup (generic_interface.cpp) calls it through a weak
+// reference, from Python or from C++; builds without this module skip
+// it. extern "C" keeps the unmangled name that reference looks up.
 extern "C" void reset_pk_1loop(void)
 {
   cosmolike_interface::reset_pk_accuracy();
@@ -200,6 +213,7 @@ extern "C" void reset_pk_1loop(void)
 
 namespace cosmolike_interface {
 
+// n log-spaced nodes from lo to hi, with both endpoints set exactly.
 static arma::vec log_grid(double lo, double hi, int n)
 {
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
@@ -210,8 +224,11 @@ static arma::vec log_grid(double lo, double hi, int n)
   return k;
 }
 
-// The public provider interpolator uses a cubic in ln P versus ln k. Its
-// two extra nodes on each side follow the secant through the endpoint pair.
+// Interpolate P from (k, p) to kout with the not-a-knot cubic of
+// interpolate_rept_spline in ln P versus ln k; the public provider
+// interpolator also uses a cubic in ln P versus ln k. With pad, add
+// two nodes on each side, reaching at least the filter range [1e-7, 100]
+// h/Mpc; they follow the secant through the endpoint pair (a power law).
 // Smooth spectra cloned on the filter grid use the same padding rule.
 static arma::vec log_power(const arma::vec& k,
                            const arma::vec& p,
@@ -257,6 +274,25 @@ static arma::vec log_power(const arma::vec& k,
   return arma::exp(value);
 }
 
+// prepare_rept_interface: everything the projection needs at one
+// cosmology. Contract in rept_interface.hpp; this note maps the grids.
+//
+// Six k grids, all in h/Mpc:
+//
+//   k_density = axis of the installed linear spectra (cosmology.lnPL)
+//   kfilter   = BAO filter grid, filter_count log nodes in [1e-7, 100]
+//   knorm     = sigma8 FFT grid, norm_count log nodes in [1e-7, 100]
+//   kin       = intermediate input grid, input_count log nodes from
+//               min(5e-4, k_low/2, data.k[0]) to max(1, 2 k_high, last
+//               data.k)
+//   kloop     = FFTLog loop grid, loop_count log nodes in [1e-4, 1e3]
+//   data.k    = true-k table: nobs log nodes between the first and last
+//               requested k, plus AP margin cells on each side
+//
+// Per tracer redshift: P_cb on k_density -> BAO filter on kfilter ->
+// full and smooth power on kin -> pcb, smooth and f(k) on data.k ->
+// sigma8 and fsigma8 on knorm. At the first (anchor) redshift only:
+// continue both spectra to kloop and data.k, then run pt_rept_moments.
 ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                                   const arma::vec& k_velocity_h,
                                   const arma::mat& p_velocity,
@@ -300,7 +336,9 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   }
   // Both installed matter spectra share the log10(k) and z axes. Read
   // P_cb through the same core function used by the other Cocoa projects.
+  //
   // PHYSICAL DERIVATION & LOGIC FLOW
+  //
   // Reconstruct cold density power on the provider axis. The filter
   // separates acoustic oscillations, the velocity ratio sets growth,
   // and only the first tracer supplies the one-loop anchor.
@@ -322,9 +360,9 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   const int input_count = get_pk_input_size();
   const int loop_count = get_pk_loop_size();
   const int nobs = get_pk_table_size();
-  // Use the fixed DESI fiducial k limits for the filter and top-hat.
-  // The intermediate power grid covers the release band and a margin for
-  // remapping the observed modes under an AP distortion.
+  // Use the fixed fiducial k limits of the release for the filter and
+  // top-hat. The intermediate power grid covers the release band and a
+  // margin for remapping the observed modes under an AP distortion.
   const arma::vec kfilter = log_grid(filter_kmin, filter_kmax, filter_count);
   const arma::vec knorm = log_grid(filter_kmin, filter_kmax, norm_count);
   const double low = k_observed_h[0];
@@ -339,6 +377,11 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   // A cubic extrapolated over many fine cells amplifies tiny changes in
   // the tabulated loop moments. Extend true k one cell beyond every AP
   // query and retain the original observed grid for projection.
+  //
+  // The AP map k = k_o stretch/q_perp puts the true k between
+  // k_o/max_dilation and k_o/min_dilation. So the table needs
+  // ln(max_dilation)/step cells below the observed grid and
+  // -ln(min_dilation)/step above it, each rounded up plus one.
   const double left = max_dilation > 1.
       ? std::ceil(std::log(max_dilation) / step) + 1. : 0.;
   const double right = min_dilation < 1.
@@ -375,6 +418,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   data.fsigma8.set_size(nz);
 
   for (arma::uword iz = 0; iz < nz; iz++) {
+    // p_lin_cb works in units of c/H0: convert k (h/Mpc) with coverH0
+    // and the power back to (Mpc/h)^3 with coverH0^3.
     const double a = 1. / (1. + redshifts[iz]);
     arma::vec density(density_count);
     for (int i = 0; i < density_count; i++) {
@@ -437,6 +482,10 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   return data;
 }
 
+// rept_power_templates_interface: contract in rept_interface.hpp. Prepare
+// once with AP margins wide enough for every tracer's (qparallel, qperp),
+// then project each tracer with its own pair. The angular rule has
+// get_pk_mu_order() nodes, so nmu is half of it.
 std::tuple<arma::cube, arma::vec, arma::vec>
 rept_power_templates_interface(const arma::vec& redshifts,
                                const arma::vec& k_velocity_h,

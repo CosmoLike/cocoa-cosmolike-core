@@ -6,6 +6,7 @@
 namespace cosmolike_interface {
 // Named notebook views of the physical inputs and the two anchor moment
 // tables. The same native preparation supplies the sampled likelihood.
+// The ten keys, their shapes and units are listed in rept_wrapper.cpp.
 std::map<std::string, arma::mat>
 rept_spectra_wrapper(const arma::vec& redshifts,
                      const arma::vec& k_velocity_h,

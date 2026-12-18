@@ -1,7 +1,9 @@
 #ifndef COSMOLIKE_LIKELIHOOD_INTERFACE_PK_HPP
 #define COSMOLIKE_LIKELIHOOD_INTERFACE_PK_HPP
 
-// CARMA must precede Armadillo for cnalloc, as in DESI interface.cpp.
+// CARMA, the Armadillo-NumPy converter, must be included before
+// Armadillo: it sets Armadillo's allocator to cnalloc (NumPy's allocator)
+// so that Armadillo memory can be handed to NumPy arrays.
 #include <carma.h>
 #include <armadillo>
 
@@ -10,6 +12,8 @@ namespace cosmolike_interface
 
 // Measurements for one tracer and redshift bin. Each block has its own
 // survey window and a covariance joining its full-shape and BAO measurements.
+// Full shape = the power multipoles P0, P2 (theory also P4) in (Mpc/h)^3;
+// BAO = the dimensionless distance ratios of the same block.
 class IPk
 {
   public:
@@ -41,7 +45,8 @@ class IPk
     arma::mat window_;     // [ndata, 3*nk + nbao] maps theory to data
     arma::vec inv_sigma_;  // [ndata] inverse measurement standard deviations
     arma::mat chol_corr_;  // [ndata, ndata] lower factor of the correlation
-    // At fixed cosmology the 19 columns carry all nuisance dependence.
+    // At fixed cosmology the 19 columns carry all nuisance dependence
+    // (column order in rept.h: biases, counterterms, stochastic terms).
     arma::mat windowed_basis_; // [ndata,19] projected power templates
     arma::vec windowed_bao_;   // [ndata] projected BAO contribution
     unsigned int nbao_ = 0;    // number of BAO ratios in the input
