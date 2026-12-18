@@ -10,9 +10,8 @@ using std::exit;
 
 #include <pybind11/numpy.h>
 #include "spectra_interface_cov.hpp"
-#include "assembly_cov.h"
-#include "cosmolike/basics.h"
 #include "gaussian_cov.h"
+#include "cosmolike/basics.h"
 
 namespace py = pybind11;
 
@@ -68,198 +67,7 @@ using index_array_cov = py::array_t<int, py::array::c_style>;
 // field IDs below nfield and positive pair areas. No lazy core table is
 // read, so no warm-up is needed; the conversion calls no BLAS routine.
 // ---------------------------------------------------------------------------
-static matrix_array_cov gaussian_matrix_cpp(
-    const matrix_array_cov& spectra,   // [ell][field][field], signal (above)
-    const matrix_array_cov& noise,     // [field], nonnegative white powers
-    const index_array_cov& rows,       // real: [probe,A,B]; Fourier: [A,B]
-    const matrix_array_cov& operators, // real [4,bin,ell], Fourier [bin,ell]
-    const int ell_min,                 // first consecutive input multipole
-    const double area_sr,              // common footprint area, steradians
-    const matrix_array_cov& pair_area, // real: [bin], ordered-pair area in sr^2
-    const bool realspace,              // selects the stated noise convention
-    const matrix_array_cov& b_spectra   // empty or [ell,field,field] BB
-  )
-{
-  // --- 1. CHECK THE ARRAY CONTRACT BEFORE ALLOCATION OR C CALLS ---
 
-  if (spectra.ndim() != 3
-      || spectra.shape(0) < 1
-      || spectra.shape(1) < 1
-      || spectra.shape(1) != spectra.shape(2)
-      || noise.ndim() != 1
-      || noise.size() != spectra.shape(1)
-      || rows.ndim() != 2
-      || rows.shape(0) < 1
-      || rows.shape(1) != (realspace ? 3 : 2)) {
-    critical("{}: need spectra[ell,field,field], "
-      "noise[field] and observable rows", "gaussian_matrix_cpp");
-    exit(1);
-  }
-  if (ell_min < 0
-      || !std::isfinite(area_sr)
-      || area_sr <= 0.0
-      || area_sr > 4.0*M_PI) {
-    critical("{}: need ell_min>=0 and 0<area_sr<=4*pi", "gaussian_matrix_cpp");
-    exit(1);
-  }
-  if (realspace) {
-    if (operators.ndim() != 3
-        || operators.shape(0) != 4
-        || operators.shape(1) < 1
-        || operators.shape(2) != spectra.shape(0)
-        || pair_area.ndim() != 1
-        || pair_area.size() != operators.shape(1)
-        || ell_min < 2) {
-      critical("{}: real-space needs operators[4,bin,ell], "
-        "pair_area[bin], ell_min>=2", "gaussian_matrix_cpp");
-      exit(1);
-    }
-  } else if (operators.ndim() != 2
-             || operators.shape(0) < 1
-             || operators.shape(1) != spectra.shape(0)) {
-    critical("{}: Fourier operators must have shape [bin,ell]",
-      "gaussian_matrix_cpp");
-    exit(1);
-  }
-
-  const int nell = spectra.shape(0); // shared integer-multipole count
-  const int nfield = noise.size();  // number of catalogs/observed fields
-  const int nobs = rows.shape(0);   // number of measured field pairs
-  const int nbin = operators.shape(realspace ? 1 : 0); // bins per observable
-  const int offset = realspace ? 1 : 0; // first field column in the row map
-  const int ndata = nobs*nbin;      // dimension of the returned covariance
-
-  // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
-  // here, before a C primitive runs (critical + exit, like every check
-  // in this file). The outer loop visits each array once; the inner
-  // loop scans its
-  // flat C-order storage.
-  for (const auto* array : {&spectra, &noise, &operators, &pair_area}) {
-    for (py::ssize_t index=0; index<array->size(); index++) {
-      if (!std::isfinite(array->data()[index])) {
-        critical("{}: Gaussian matrix inputs must be finite",
-          "gaussian_matrix_cpp");
-        exit(1);
-      }
-    }
-  }
-  for (int field=0; field<nfield; field++) {
-    if (noise.data()[field] < 0.0) {
-      critical("{}: white noise powers must be nonnegative",
-        "gaussian_matrix_cpp");
-      exit(1);
-    }
-  }
-
-  // C indexes spectra[A*nfield+B] and the operator role by probe, so an
-  // out-of-range ID would read outside the supplied arrays.
-  for (int observable=0; observable<nobs; observable++) {
-    if (realspace
-        && (rows.at(observable, 0) < XI_PLUS_COV
-            || rows.at(observable, 0) > W_THETA_COV)) {
-      critical("{}: real-space probe IDs must lie in 0..3",
-        "gaussian_matrix_cpp");
-      exit(1);
-    }
-    for (int leg=0; leg<2; leg++) {
-      const int field = rows.at(observable, offset+leg);
-      if (field < 0
-          || field >= nfield) {
-        critical("{}: observable field ID exceeds spectra",
-          "gaussian_matrix_cpp");
-        exit(1);
-      }
-    }
-  }
-  if (realspace) {
-    for (int bin=0; bin<nbin; bin++) {
-      if (pair_area.data()[bin] <= 0.0) {
-        critical("{}: ordered-pair areas must be positive",
-          "gaussian_matrix_cpp");
-        exit(1);
-      }
-    }
-  }
-
-  if (b_spectra.size() != 0) {
-    if (b_spectra.ndim() != 3
-        || b_spectra.shape(0) != nell
-        || b_spectra.shape(1) != nfield
-        || b_spectra.shape(2) != nfield) {
-      critical("{}: b_spectra must match spectra", "gaussian_matrix_cpp");
-      exit(1);
-    }
-    for (py::ssize_t index=0; index<b_spectra.size(); index++) {
-      if (!std::isfinite(b_spectra.data()[index])) {
-        critical("{}: b_spectra must be finite", "gaussian_matrix_cpp");
-        exit(1);
-      }
-    }
-  }
-
-  // --- 2. PREPARE CONTIGUOUS SPECTRA AND ROW MAPS ---
-
-  // C integrates along ell. In the input, adjacent values instead belong
-  // to different fields. This one transpose gives each Wick input a full
-  // contiguous ell row, reused by every observable that needs that pair.
-  // The transposed copies are temporary vectors owned by this call; row
-  // A*nfield+B of power holds C_AB(ell) for every ell (B modes likewise).
-  std::vector<double> power((size_t) nfield*nfield*nell);
-  std::vector<double> b_power;
-  std::vector<const double*> b_rows;
-  if (b_spectra.size() != 0) {
-    b_power.resize(power.size());
-    b_rows.resize(nfield*nfield);
-  }
-  for (int first=0; first<nfield; first++) {
-    for (int second=0; second<nfield; second++) {
-      double* row = power.data()+((size_t) first*nfield+second)*nell;
-      for (int ell=0; ell<nell; ell++) {
-        row[ell] = spectra.at(ell, first, second);
-        if (!b_power.empty()) {
-          b_power[((size_t) first*nfield+second)*nell+ell] =
-              b_spectra.at(ell, first, second);
-        }
-      }
-    }
-  }
-
-  // Row maps borrow the contiguous values above. Kernel rows already
-  // have ell as their last axis, so only their addresses are collected.
-  std::vector<const double*> power_rows(nfield*nfield);
-  std::vector<const double*> kernel_rows((realspace ? 4 : 1)*nbin);
-  std::vector<int> layout(3*nobs);
-  matrix_array_cov output({ndata, ndata});
-  std::vector<double*> output_rows(ndata);
-  for (int pair=0; pair<nfield*nfield; pair++) {
-    power_rows[pair] = power.data()+(size_t) pair*nell;
-    if (!b_rows.empty()) {
-      b_rows[pair] = b_power.data()+(size_t) pair*nell;
-    }
-  }
-  for (size_t row=0; row<kernel_rows.size(); row++) {
-    kernel_rows[row] = operators.data()+row*nell;
-  }
-
-  // C reads one flat [nobs,3] (probe,A,B) map in both modes. Fourier rows
-  // carry no probe column, so their probe slot is 0: the single operator
-  // role [nbin,nell].
-  for (int row=0; row<nobs; row++) {
-    layout[3*row] = realspace ? rows.at(row, 0) : 0;
-    layout[3*row+1] = rows.at(row, offset);
-    layout[3*row+2] = rows.at(row, offset+1);
-  }
-  for (int row=0; row<ndata; row++) {
-    output_rows[row] = output.mutable_data(row, 0);
-  }
-
-  gaussian_matrix_cov(nell, nfield, nobs, nbin, layout.data(),
-      power_rows.data(), b_rows.empty() ? nullptr : b_rows.data(),
-      noise.data(), kernel_rows.data(), ell_min,
-      area_sr, realspace ? pair_area.data() : nullptr, realspace,
-      output_rows.data());
-  return output;
-}
 
 // ---------------------------------------------------------------------------
 // Add catalog windows to an already angularly projected matter trispectrum.
@@ -364,11 +172,7 @@ static matrix_array_cov connected_matrix_cpp(
   return output;
 }
 
-// Register the connected projection and the two Gaussian assemblers on the
-// production submodule. The real-space lambda selects the pair-count pure
-// noise and optional BB spectra. None selects E modes only. The Fourier
-// lambda passes empty arrays for the unused pair areas and B modes.
-// All supplied arrays must have the required dtype and C storage order.
+
 void bind_production_matrices_cov(py::module_& module)
 {
   module.def("covariance_project_connected", &connected_matrix_cpp,
@@ -390,78 +194,5 @@ sum order. No input or cosmology/likelihood state is changed.
 )doc",
       py::arg("probes").noconvert(), py::arg("pair_window").noconvert(),
       py::arg("projected").noconvert(), py::arg("measure").noconvert());
-
-  module.def("covariance_gaussian_real",
-      [](const matrix_array_cov& spectra, const matrix_array_cov& noise,
-         const index_array_cov& rows, const matrix_array_cov& operators,
-         const int ell_min, const double area_sr,
-         const matrix_array_cov& pair_area_sr2,
-         const py::object& b_spectra) {
-        // Borrow a supplied BB spectrum without copying or casting it.
-        if (!b_spectra.is_none()
-            && !matrix_array_cov::check_(b_spectra)) {
-          throw py::type_error(
-            "b_spectra must be None or a C-contiguous float64 array");
-        }
-        const matrix_array_cov bb = b_spectra.is_none()
-            ? matrix_array_cov(0)
-            : py::reinterpret_borrow<matrix_array_cov>(b_spectra);
-        return gaussian_matrix_cpp(spectra, noise, rows, operators, ell_min,
-                                   area_sr, pair_area_sr2, true, bb);
-      },
-      R"doc(Compute a real-space Gaussian matrix from supplied field spectra.
-
-spectra[ell,field,field] contains signal in the observed-shear convention;
-noise[field] gives independent white shot/shape noise powers in steradians
-(1/n or sigma_e^2/n, with the number density n per steradian).
-Optional b_spectra has the same axes and units as spectra and contains
-source-source BB signals, with galaxy rows/columns zero. EB and gB vanish
-by parity. The xi+/xi- BB signs are applied in C; pure noise is not doubled.
-rows[observable,3] contains (probe,A,B), with probe=0 xi+, 1 xi-,
-2 gamma_t, 3 w. operators[4,bin,ell] covers the same consecutive ell
-values as spectra, starting at ell_min>=2. Supply angular-bin-averaged
-kernels and positive ordered-pair areas pair_area_sr2[bin]. area_sr is
-survey area in steradians. All numeric arrays are contiguous float64;
-rows is contiguous int32. Every internal crossed field pair is required.
-
-Returns an owned symmetric [nobservable*nbin,nobservable*nbin] matrix,
-with bins inside each observable. Pure noise is added analytically;
-the multipole sum contains signal and mixed noise only. No likelihood
-state is changed and no input is modified. This is a Gaussian fsky
-calculation, not exact cut-sky mode coupling or non-Gaussian covariance.
-)doc",
-      py::arg("spectra").noconvert(), py::arg("noise").noconvert(),
-      py::arg("rows").noconvert(), py::arg("operators").noconvert(),
-      py::arg("ell_min"), py::arg("area_sr"),
-      py::arg("pair_area_sr2").noconvert(),
-      py::arg("b_spectra") = py::none());
-
-  module.def("covariance_gaussian_fourier",
-      [](const matrix_array_cov& spectra, const matrix_array_cov& noise,
-         const index_array_cov& pairs, const matrix_array_cov& operators,
-         const int ell_min, const double area_sr) {
-        const matrix_array_cov unused((py::ssize_t) 0);
-        return gaussian_matrix_cpp(spectra, noise, pairs, operators, ell_min,
-                                   area_sr, unused, false, unused);
-      },
-      R"doc(Compute a Gaussian bandpower matrix from supplied field spectra.
-
-spectra[ell,field,field] contains signal (the core-convention C_ell of
-the measured bandpowers) on consecutive integer multipoles starting at
-ell_min>=0. noise[field] is independent white
-shot/shape power. pairs[observable,2] contains field IDs (A,B).
-operators[band,ell] supplies normalized band weights; the supplied bands
-may overlap. area_sr is the common survey area in steradians.
-Use contiguous float64 arrays and int32 pairs. Internal crossed spectra
-are required even when excluded from the measured bandpower vector.
-
-Returns an owned symmetric [nobservable*nband,nobservable*nband] matrix,
-with bands inside each observable. The harmonic Wick sum includes pure
-noise. No state or input is changed. This fsky Gaussian calculation does
-not include SSC, cNG or exact cut-sky mode coupling.
-)doc",
-      py::arg("spectra").noconvert(), py::arg("noise").noconvert(),
-      py::arg("pairs").noconvert(), py::arg("operators").noconvert(),
-      py::arg("ell_min"), py::arg("area_sr"));
 }
 }

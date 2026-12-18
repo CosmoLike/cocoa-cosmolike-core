@@ -1,5 +1,6 @@
 #include <carma.h>
 #include "spectra_interface_cov.hpp"
+#include "gaussian_interface_cov.hpp"
 #include "spectra_wrapper_cov.hpp"
 #include "covariance_wrapper_cov.hpp"
 #include "notebook_bindings_cov.hpp"
@@ -38,8 +39,8 @@ void bind_covariance(py::module_& module)
   bind_covariance_production(module);
   module.attr("has_covariance_svd") = true;
 
+  bind_covariance_gaussian_notebook(module);
   bind_covariance_components(module);
-  bind_covariance_wrappers(module);
 
   // Notebook covariance_limber_spectra: the lambda converts the Python
   // objects and forwards every scalar unchanged. The docstring and the
@@ -542,7 +543,9 @@ void bind_covariance_production(py::module_& parent)
 {
   py::module_ module = parent.def_submodule("covariance",
       "Contiguous-array production bindings to the shared covariance C code.");
+  bind_production_gaussian_cov(module);
   bind_production_components_cov(module);
+  bind_production_gaussian_matrices_cov(module);
   bind_production_matrices_cov(module);
 
   module.def("covariance_limber_spectra", &covariance_limber_spectra,

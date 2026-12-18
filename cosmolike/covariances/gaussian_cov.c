@@ -1,15 +1,14 @@
 #include <math.h>
-#ifdef _OPENMP
 #include <omp.h>
-#endif
 #include <stddef.h>
 #include <stdlib.h>
-
 #include "gaussian_cov.h"
 #include "log.c/src/log.h"
-
 #include "simde/x86/sse2.h"
 #include "simde/x86/fma.h"
+#include "cosmolike/basics.h"
+
+typedef simde__m128d v2d;
 
 // SIMD (single instruction, multiple data) applies one arithmetic
 // operation to several numbers at once. Each number occupies a vector
@@ -28,7 +27,6 @@
 // has no FMA instruction. The calls below retain the chosen operations.
 // Unaligned stores (the "u" in storeu) accept addresses that are not
 // multiples of 16 bytes. They still require two valid adjacent doubles.
-typedef simde__m128d v2d;
 
 // ============================================================================
 // GAUSSIAN COVARIANCE AT INTEGER MULTIPOLES
@@ -166,7 +164,6 @@ void gaussian_wick_cov(
                     /mode_count;
   }
 }
-
 
 
 // ============================================================================
@@ -432,7 +429,6 @@ void gaussian_project_cov(
 }
 
 
-
 // ============================================================================
 // PURE NOISE FROM ANGULAR PAIR COUNTS
 // ============================================================================
@@ -622,4 +618,1380 @@ double gaussian_noise_pair_cov(
 
   // xi_+ or xi_-: both pairings, times the two shear components.
   return 2.0*(direct + exchanged)*pair_variance;
+}
+
+
+// ---------------------------------------------------------------------------
+// Assemble the Gaussian covariance of every measured pair of catalogs.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+// A measured spectrum AB correlates with CD through two Wick contractions:
+// C_AC*C_BD + C_AD*C_BC. The internal spectra include every catalog pair,
+// even a pair excluded from the measured data vector. Independent catalog
+// noise enters a crossed spectrum only when its two field IDs coincide.
+// For observables r = AB and s = CD, gaussian_wick_cov returns
+//
+//   G_rs(ell) = [(C_AC+N_AC)(C_BD+N_BD) + (C_AD+N_AD)(C_BC+N_BC)]
+//               / [(2 ell+1) fsky],       fsky = area_sr/(4 pi),
+//
+// diagonal in ell: in this approximation different multipoles do not
+// couple. A measured row is linear in its spectrum,
+// x_(r,i) = sum_ell K_(p_r,i)(ell) C_AB(ell), with K the bin operator of
+// the probe p_r of observable r. The covariance is therefore the
+// both-sides contraction (gaussian_project_cov)
+//
+//   Cov[(r,i),(s,j)] = sum_ell K_(p_r,i)(ell) G_rs(ell) K_(p_s,j)(ell),
+//
+// which is O_r G_rs O_s^T with a diagonal G_rs.
+//
+// Each bin operator averages the harmonic covariance into an angular bin
+// or a Fourier band. In real space the white-noise tail extends beyond any
+// finite ell_max: integrate signal and mixed noise here, then add the exact
+// pure-noise pair-count expression on equal bins (gaussian_noise_pair_cov).
+// A Fourier band has finite support and includes all three terms in its
+// harmonic integral. For xi+ and xi- the B-mode Wick term is added with
+// sign +1 for equal probes and -1 for xi+ with xi-.
+//
+// WORK OWNERSHIP AND THREADS
+// A task owns an observable block (r <= s) and its transpose. One OpenMP
+// team shares the flat task list; each worker reuses private scratch.
+// Inside that active team the helpers find omp_in_parallel() true and
+// start no nested team, so the calling worker computes its whole block.
+// The C projection retains its SIMD arithmetic and ordered multipole sums,
+// irrespective of the team size. With one observable the if clause leaves
+// the region inactive (one thread); omp_in_parallel() is then false and
+// the helpers distribute multipoles and bins themselves. No kernel,
+// covariance formula or task loop lives in the interfaces.
+//
+// Inputs use the units and row shapes in assembly_cov.h. The output has
+// observable first, bin second (row r*nbin + i), and is overwritten in
+// full. Both triangles receive the same number, without averaging or
+// repairing eigenvalues.
+// ---------------------------------------------------------------------------
+void gaussian_matrix_cov(
+    const int nell,                       // consecutive integer multipoles
+    const int nfield,                     // lens plus source catalogs
+    const int nobs,                       // measured catalog pairs
+    const int nbin,                       // angular or Fourier bins
+    const int* rows,                      // flat [nobs,3] (probe,A,B)
+    const double* const* spectra,         // [nfield*nfield,nell], signal
+    const double* const* b_spectra,       // optional BB rows, NULL for E only
+    const double* noise,                  // [nfield], white noise powers
+    const double* const* kernels,         // [4*nbin,nell], or [nbin,nell]
+    const int ell_min,                    // first input multipole
+    const double area_sr,                 // common footprint area
+    const double* pair_area,              // [nbin] sr^2, NULL for Fourier
+    const int realspace,                  // exact real-space pure noise
+    double* const* output                 // [nobs*nbin,nobs*nbin]
+  )
+{
+  if (nell < 1
+      || nfield < 1
+      || nobs < 1
+      || nbin < 1) {
+    log_fatal("gaussian_matrix_cov needs positive axis lengths");
+    exit(1);
+  }
+
+  // --- 1. ENUMERATE DISTINCT OBSERVABLE BLOCKS ---
+
+  // Cov(AB,CD)=Cov(CD,AB), so only blocks with first <= second are
+  // computed. The flat list holds (first, second) in tasks[2*task] and
+  // tasks[2*task+1]. A flat triangle gives each worker similar numbers of
+  // blocks; a loop over triangular rows would be unbalanced.
+  const int ntask = nobs*(nobs+1)/2; // distinct observable pairs
+  int* tasks = malloc(2*(size_t) ntask*sizeof(int)); // two row IDs per task
+  int task = 0; // next unfilled task
+
+  for (int first=0; first<nobs; first++) {
+    for (int second=first; second<nobs; second++) {
+      tasks[2*task] = first;
+      tasks[2*task+1] = second;
+      task++;
+    }
+  }
+
+  // --- 2. PROJECT COMPLETE BLOCKS WITH PRIVATE SCRATCH ---
+
+  // Every task reads the same spectra/operators but writes disjoint cells:
+  // its block and that block's transpose. Keeping a complete ell sum on one
+  // worker makes results independent of thread count. For a single
+  // observable the if clause leaves this region inactive, and C
+  // parallelizes its bins instead. Each worker's private scratch, reused by
+  // all its tasks: harmonics[0] (alias harmonic) holds the E-mode, later
+  // combined, G(ell), and harmonics[1] the B-mode G(ell); weighted holds
+  // K_left*G of one block; block holds the projected nbin-by-nbin result.
+  #pragma omp parallel if(nobs > 1)
+  {
+    double** harmonics = (double**) malloc2d(2, nell); // E and B Wick power
+    double* harmonic = harmonics[0]; // combined angular covariance
+    double** weighted = (double**) malloc2d(nbin, nell); // left times power
+    double** block = (double**) malloc2d(nbin, nbin); // one projected block
+
+    #pragma omp for schedule(static)
+    for (int index=0; index<ntask; index++) {
+      const int first = tasks[2*index]; // left observable
+      const int second = tasks[2*index+1]; // right observable
+      const int a = rows[3*first+1]; // first field of AB
+      const int b = rows[3*first+2]; // second field of AB
+      const int c = rows[3*second+1]; // first field of CD
+      const int d = rows[3*second+2]; // second field of CD
+      const int left_probe = realspace ? rows[3*first] : 0; // operator role
+      const int right_probe = realspace ? rows[3*second] : 0; // role for CD
+      const int fields[4] = {a, b, c, d}; // pure-noise catalog IDs
+      const double noise_ab[2] = {noise[a], noise[b]}; // AB white powers
+      const double cross_noise[4] = { // AC,BD,AD,BC in Wick order
+        a == c ? noise[a] : 0.0,
+        b == d ? noise[b] : 0.0,
+        a == d ? noise[a] : 0.0,
+        b == c ? noise[b] : 0.0
+      };
+      const double* cross[4] = { // contiguous ell rows, without copying
+        spectra[a*nfield+c],
+        spectra[b*nfield+d],
+        spectra[a*nfield+d],
+        spectra[b*nfield+c]
+      };
+
+      // G_rs(ell) of the E modes (or scalar fields) into harmonic, with
+      // fsky = area_sr/(4 pi). The flag !realspace keeps the pure-noise
+      // product NN only for Fourier bands; real space adds it below from
+      // pair counts.
+      gaussian_wick_cov(ell_min, nell, area_sr/(4.0*M_PI), cross,
+          cross_noise, !realspace, harmonic);
+      if (realspace
+          && b_spectra != NULL
+          && left_probe <= XI_MINUS_COV
+          && right_probe <= XI_MINUS_COV) {
+        // xi+ measures EE+BB; xi- measures EE-BB. With parity-symmetric
+        // fields EB vanishes, so their Gaussian covariances add with the
+        // product of these signs: G^EE + sign*G^BB, with sign = +1 for
+        // equal probes and -1 for xi+ with xi-. Shape-noise BB*BB is
+        // already included in the analytic pair term below: add only BB
+        // signal and B-noise, the C^BB C^BB and mixed C^BB N terms (flag 0
+        // omits NN). Shape noise is the same for E and B modes, so
+        // cross_noise serves both calls.
+        const double* cross_b[4] = {
+          b_spectra[a*nfield+c],
+          b_spectra[b*nfield+d],
+          b_spectra[a*nfield+d],
+          b_spectra[b*nfield+c]
+        };
+        gaussian_wick_cov(ell_min, nell, area_sr/(4.0*M_PI), cross_b,
+            cross_noise, 0, harmonics[1]);
+        const double sign = left_probe == right_probe ? 1.0 : -1.0;
+
+        // scalar: for (int ell=0; ell<nell; ell++) {
+        //           harmonic[ell] += sign*harmonics[1][ell];
+        //         }
+        // Here ell is a column index: column ell holds multipole
+        // ell_min+ell. sign is +1 or -1, so sign*G^BB is exact and the
+        // addition is the only rounding; fused or not, the scalar tail gives
+        // the same double as the vector lanes. SIMD handles adjacent
+        // multipoles, without changing either Wick contraction: lane 0 and
+        // lane 1 are separate columns, never added to each other.
+
+        // vsign = [sign, sign]: set1 copies the xi sign product into both
+        // lanes.
+        const simde__m128d vsign = simde_mm_set1_pd(sign);
+
+        // Two adjacent columns per step while both exist (ell+1 < nell);
+        // an odd nell leaves one column for the scalar remainder below.
+        int ell = 0;
+        for (; ell+1<nell; ell+=2) {
+          // ve = [G^EE at column ell, at column ell+1]: loadu reads
+          // harmonic[ell] and harmonic[ell+1] from ordinary storage.
+          const simde__m128d ve = simde_mm_loadu_pd(harmonic+ell);
+
+          // vb = [G^BB at column ell, at ell+1]: load harmonics[1][ell] and
+          // harmonics[1][ell+1] into matching lanes (loadu).
+          const simde__m128d vb = simde_mm_loadu_pd(harmonics[1]+ell);
+
+          // vchange = sign*G^BB: mul applies the xi sign to each B
+          // contribution independently; a product with +1 or -1 is exact.
+          const simde__m128d vchange = simde_mm_mul_pd(vsign, vb);
+
+          // vtotal = G^EE + sign*G^BB: add combines E and signed B without
+          // mixing the two multipoles, one rounding per lane.
+          const simde__m128d vtotal = simde_mm_add_pd(ve, vchange);
+
+          // storeu writes lane 0 to harmonic[ell] and lane 1 to
+          // harmonic[ell+1], the harmonic projection input; no vector
+          // alignment is needed.
+          simde_mm_storeu_pd(harmonic+ell, vtotal);
+        }
+
+        // scalar remainder: the last column of an odd nell.
+        if (ell < nell) {
+          harmonic[ell] += sign*harmonics[1][ell];
+        }
+      }
+
+      // Both-sides contraction of this block (gaussian_project_cov):
+      // block[i][j] = sum_ell K_left[i][ell] G(ell) K_right[j][ell], with K
+      // the operator rows of each observable's probe (kernels+probe*nbin;
+      // probe 0 for Fourier bands). weighted is this worker's K_left*G
+      // scratch. Inside the team the helper runs on this worker alone and
+      // sums each entry in increasing ell.
+      gaussian_project_cov(nbin, nbin, nell, kernels+left_probe*nbin,
+          kernels+right_probe*nbin, harmonic, weighted, block);
+
+      if (realspace) {
+        // Distinct angular bins do not share pure pair noise. Its diagonal
+        // includes the entire white tail, rather than truncating at ell_max.
+        // gaussian_noise_pair_cov returns the exact pair-count value, zero
+        // unless the probes and catalogs match.
+        for (int bin=0; bin<nbin; bin++) {
+          block[bin][bin] += gaussian_noise_pair_cov(
+              left_probe, right_probe, fields, noise_ab, pair_area[bin]);
+        }
+      }
+
+      // Copy the block to rows first*nbin+left and columns
+      // second*nbin+right, and mirror it into the transpose. A diagonal
+      // observable block needs only its bin triangle: it is symmetric
+      // mathematically, but block[left][right] and block[right][left] round
+      // their products differently. Choose that triangle explicitly, so
+      // reversed products never overwrite it. Only this task writes these
+      // cells.
+      for (int left=0; left<nbin; left++) {
+        const int start = first == second ? left : 0; // distinct bin pair
+        for (int right=start; right<nbin; right++) {
+          const int i = first*nbin+left; // complete matrix row
+          const int j = second*nbin+right; // complete matrix column
+          output[i][j] = block[left][right];
+          output[j][i] = block[left][right];
+        }
+      }
+    }
+    free(harmonics);
+    free(weighted);
+    free(block);
+  }
+  free(tasks);
+}
+
+// ---------------------------------------------------------------------------
+// Add catalog windows to the angularly projected matter trispectrum.
+//
+// Observable r measures fields A,B and carries W_r=W_A*W_B in each radial
+// shell. The connected covariance after the angular transforms is
+//
+//   C[(r,i),(s,j)] = sum_node W_r W_s T[p_r*nbin+i,p_s*nbin+j] measure.
+//
+// T is common to all catalog pairs with the same probe IDs and angular
+// bins. Compute measure*T once for that angular block, then integrate all
+// its catalog combinations using the existing SIMD projection. The measure
+// contains dchi/(area*f_K^6). No abundance or bias approximation is added;
+// the windows carry any linear bias. For one angular block this is
+// W_p diag(measure*T) W_q^T: the same both-sides contraction as the
+// Gaussian case, with radial nodes in place of multipoles and catalog
+// windows in place of bin operators.
+//
+// Only blocks with left probe <= right probe, and left bin <= right bin
+// for equal probes, are computed; their transposes fill the rest. The
+// projected table is read only in those blocks, so it must be symmetric
+// under exchanging its two transform indices, as T(k1,k2) is.
+//
+// Probe groups preserve input catalog order. Each task owns its block and
+// transpose; round-robin static scheduling balances groups of unequal size
+// over the OpenMP team. Inside the team the projection helper starts no
+// nested team (omp_in_parallel), so every radial sum stays on one worker
+// and retains the C kernel's order. With a single task the region is
+// inactive and the helper parallelizes itself. Signed trispectra remain
+// signed. Inputs are read-only and output is fully overwritten, with the
+// row shapes and physical units in assembly_cov.h.
+// ---------------------------------------------------------------------------
+void connected_matrix_cov(
+    const int nobs,                       // measured catalog pairs
+    const int nbin,                       // bins for each observable
+    const int nnode,                      // radial integration nodes
+    const int* probes,                    // [nobs], statistic IDs 0..3
+    const double* const* pair_window,     // [nobs,nnode], W_A*W_B
+    const double* const* projected,       // [(4*nbin)^2,nnode], matter T
+    const double* measure,                // [nnode], dchi/(area*f_K^6)
+    double* const* output                 // [nobs*nbin,nobs*nbin]
+  )
+{
+  if (nobs < 1
+      || nbin < 1
+      || nnode < 1) {
+    log_fatal("connected_matrix_cov needs positive axis lengths");
+    exit(1);
+  }
+
+  // --- 1. GROUP CATALOG PAIRS BY THEIR MEASUREMENT OPERATOR ---
+
+  // The four probes have different spin kernels. Within a probe, all
+  // catalogs share one transformed matter function. Store their row IDs
+  // and borrow their radial windows; no numerical table is duplicated.
+  // Slot probe*nobs+k holds the k-th observable of that probe, in input
+  // order: groups[] has its row ID and windows[] its W_A*W_B row.
+  int counts[4] = {0}; // number of catalog pairs in each probe
+  int* groups = malloc(4*(size_t) nobs*sizeof(int)); // IDs within groups
+  const double** windows = malloc(4*(size_t) nobs*sizeof(double*));
+  int largest = 0; // maximum number of catalog pairs in one group
+
+  for (int row=0; row<nobs; row++) {
+    const int probe = probes[row]; // statistic assigned to this catalog pair
+    if (probe < XI_PLUS_COV
+        || probe > W_THETA_COV) {
+      log_fatal("connected_matrix_cov: probe %d is outside 0..3", probe);
+      exit(1);
+    }
+    const int slot = probe*nobs+counts[probe]; // next entry in its group
+    groups[slot] = row;
+    windows[slot] = pair_window[row];
+    counts[probe]++;
+    if (counts[probe] > largest) largest = counts[probe];
+  }
+
+  // --- 2. ENUMERATE DISTINCT PAIRS OF ANGULAR BINS AND PROBES ---
+
+  // Equal probes need only the bin triangle. Different probes need every
+  // bin pairing; swapping both observables supplies the transpose later.
+  // At most 10 probe pairs times nbin*nbin bin pairs, four ints each,
+  // bound the allocation. Probes without catalogs produce no tasks.
+  int* tasks = malloc(40*(size_t) nbin*nbin*sizeof(int)); // p,q,i,j per task
+  int ntask = 0; // filled entries of this upper-bound allocation
+  for (int left=0; left<4; left++) {
+    if (counts[left] == 0) continue;
+    for (int right=left; right<4; right++) {
+      if (counts[right] == 0) continue;
+      for (int first=0; first<nbin; first++) {
+        const int start = left == right ? first : 0; // first distinct bin
+        for (int second=start; second<nbin; second++) {
+          tasks[4*ntask] = left;
+          tasks[4*ntask+1] = right;
+          tasks[4*ntask+2] = first;
+          tasks[4*ntask+3] = second;
+          ntask++;
+        }
+      }
+    }
+  }
+
+  // --- 3. INTEGRATE EACH ANGULAR BLOCK OVER ALL ITS CATALOG PAIRS ---
+
+  // A worker receives whole blocks with private radial weights and matrix
+  // scratch: weight holds measure*T at each node, weighted the left
+  // windows times weight, and block one catalog block. One team serves all
+  // blocks instead of one parallel region per small projection.
+  // schedule(static, 1) deals tasks round-robin, task k to worker k modulo
+  // the team size, spreading probe groups of very different catalog counts
+  // over all workers. SIMD prepares two independent shells; the projection
+  // still sums them in the established order and never divides a sum
+  // among workers.
+  #pragma omp parallel if(ntask > 1)
+  {
+    double* weight = malloc((size_t) nnode*sizeof(double)); // measure*T
+    double** weighted = (double**) malloc2d(largest, nnode); // weighted W
+    double** block = (double**) malloc2d(largest, largest); // catalog block
+
+    #pragma omp for schedule(static, 1)
+    for (int task=0; task<ntask; task++) {
+      const int left = tasks[4*task]; // left probe
+      const int right = tasks[4*task+1]; // right probe
+      const int first = tasks[4*task+2]; // left angular bin
+      const int second = tasks[4*task+3]; // right angular bin
+      const int i = left*nbin+first; // combined left transform index
+      const int j = right*nbin+second; // combined right transform index
+      const double* matter = projected[i*(4*nbin)+j]; // T at radial nodes
+
+      // scalar: for (int n=0; n<nnode; n++) {
+      //           weight[n] = measure[n]*matter[n];
+      //         }
+      // weight[n] is the radial integrand shared by every catalog pair of
+      // this angular block. SIMD puts shells n and n+1 in separate lanes
+      // (positions) of one two-double register while both exist; an odd
+      // nnode leaves one shell for the scalar remainder. These products
+      // prepare the radial integrand, each rounded once as in the scalar
+      // line; they do not add the shells or change their later summation
+      // order.
+      int node = 0; // first shell not yet weighted
+      for (; node+1<nnode; node+=2) {
+        // vm = [measure[node], measure[node+1]], the radial measures of the
+        // two shells in low/high lanes. loadu accepts an ordinary double
+        // address without requiring 16-byte alignment.
+        const simde__m128d vm = simde_mm_loadu_pd(measure+node);
+
+        // vt = [matter[node], matter[node+1]]: T of this angular block at
+        // the same two shells, preserving lane correspondence (loadu).
+        const simde__m128d vt = simde_mm_loadu_pd(matter+node);
+
+        // Multiply within each lane, one rounding per product:
+        // vw = [measure[n]*T[n], measure[n+1]*T[n+1]] with n = node.
+        const simde__m128d vw = simde_mm_mul_pd(vm, vt);
+
+        // Write lane 0 to weight[node] and lane 1 to weight[node+1], this
+        // worker's integrand row. storeu has the same relaxed alignment
+        // rule and preserves lane order.
+        simde_mm_storeu_pd(weight+node, vw);
+      }
+
+      // scalar remainder: the last shell of an odd nnode.
+      if (node < nnode) {
+        weight[node] = measure[node]*matter[node];
+      }
+
+      // Both-sides contraction over catalogs (gaussian_project_cov):
+      // block[a][b] = sum_node W_a weight W_b for left catalog pair a of
+      // probe left and right pair b of probe right, that is
+      // W_p diag(weight) W_q^T. Inside the team the helper runs on this
+      // worker alone and sums the nodes in increasing order.
+      gaussian_project_cov(counts[left], counts[right], nnode,
+          windows+left*nobs, windows+right*nobs, weight, weighted, block);
+
+      // On a diagonal angular block only one catalog triangle is distinct.
+      // Other blocks retain all pairings. Mirror rather than averaging:
+      // row groups[left*nobs+a]*nbin+first and column
+      // groups[right*nobs+b]*nbin+second receive block[a][b], and so does
+      // the transposed cell. Each cell belongs to exactly one task.
+      const int diagonal = left == right
+                           && first == second; // same statistic and bin
+      for (int a=0; a<counts[left]; a++) {
+        const int start = diagonal ? a : 0; // first distinct catalog partner
+        for (int b=start; b<counts[right]; b++) {
+          const int row = groups[left*nobs+a]*nbin+first; // matrix row
+          const int col = groups[right*nobs+b]*nbin+second; // matrix column
+          output[row][col] = block[a][b];
+          output[col][row] = block[a][b];
+        }
+      }
+    }
+    free(weight);
+    free(weighted);
+    free(block);
+  }
+  free(tasks);
+  free(groups);
+  free(windows);
+}
+
+
+// SIMD (single instruction, multiple data) applies one arithmetic operation
+// to several numbers at once; each number sits in a vector position called
+// a lane. A v2d holds two doubles, lane 0 and lane 1, in one 128-bit
+// register: SSE2 on x86-64, NEON on arm64. SIMDe translates the x86
+// intrinsic names used below into the native instructions of either
+// processor, so one source serves both. Vector variables carry a v prefix.
+//
+// The real-space loop puts two neighboring quadrature angles of one bin in
+// the two lanes; the band loop puts two neighboring integer multipoles.
+//
+// A fused multiply-add evaluates a*b + c exactly and rounds once, while a
+// separate multiply and add rounds twice; the two answers can differ in
+// the last bit. The two fused calls of this file round as follows:
+//   simde_mm_fmadd_pd(a, b, c) = a*b + c: one rounding with native x86 FMA
+//     (_mm_fmadd_pd) and on arm64 (vfmaq_f64). An x86 build without FMA
+//     rounds the product and then the sum.
+//   simde_mm_fmsub_pd(a, b, c) = a*b - c: one rounding only with native
+//     x86 FMA. Elsewhere, arm64 included, SIMDe evaluates it as
+//     simde_mm_sub_pd(simde_mm_mul_pd(a, b), c): the product is rounded,
+//     then the difference.
+// The last bits of the operators can therefore differ between x86 and
+// arm64. On one machine they do not depend on the number of threads.
+//
+// loadu/storeu (u for unaligned) accept the address of any double, not
+// only multiples of 16 bytes. Each still reads or writes two consecutive
+// doubles, and both must lie inside the array.
+
+// ---------------------------------------------------------------------------
+// Area-averaged full-sky angular operators for observed scalar/shear fields.
+//
+// PHYSICS AND NORMALIZATION
+// A harmonic spectrum C_ell predicts a two-point correlation through
+//
+//   X(theta) = sum_ell (2 ell+1)/(4 pi) d_ell(theta) C_ell.
+//
+// The factor (2 ell+1)/(4 pi) is the number of harmonic modes of degree
+// ell, 2 ell+1, per steradian of the full sky. The kernel d_ell is an
+// element of Wigner's small rotation matrix d^ell_(m',m)(theta). Shear has
+// spin two: rotating the local axes by an angle psi multiplies
+// gamma_1 + i gamma_2 by exp(2 i psi). A correlation function measures
+// shear in the tangential and cross components defined by the line joining
+// the two objects, and d^ell_(m',m) rotates spin-m' and spin-m harmonic
+// modes into that frame. With both spins zero it is the Legendre
+// polynomial P_ell(cos theta). The four rows of this operator are
+//
+//   xi+     = <gamma_t gamma_t> + <gamma_x gamma_x>:  d^ell_(2,2),  EE+BB
+//   xi-     = <gamma_t gamma_t> - <gamma_x gamma_x>:  d^ell_(2,-2), EE-BB
+//   gamma_t = <delta_g gamma_t>:                      d^ell_(2,0),  gE
+//   w       = <delta_g delta_g>:                      d^ell_(0,0),  gg
+//
+// Tangential shear has the positive P_ell^2 convention of Friedrich et al.,
+// arXiv:2012.08568, Appendices A/B, Eqs. 95 and 98-100; for example
+// d^2_(2,0) = sqrt(3/8) sin^2(theta) > 0. These are also the full-sky
+// kernels of the Core Cosmology Library (arXiv:1812.05995) for spin-2
+// E/B spectra.
+//
+// Here C_ell is the spectrum of the observed fields: galaxy overdensity
+// and the spin-2 E and B modes of the measured shear, normalized so that
+// white shape noise is sigma_component^2/n. The core real-space
+// transformation uses different kernels: its xi+- kernels are
+// (ell-1)(ell+2)/(ell(ell+1)) times d^ell_(2,+-2), and its gamma_t kernel
+// is the square root of that factor times d^ell_(2,0). To reproduce it,
+// multiply each source (shear) leg of the core spectrum by
+// sqrt[(ell-1)(ell+2)/(ell(ell+1))] first: twice for source-source, once
+// for lens-source, never for lens-lens and never for the white noise,
+// which already describes the measured shear. The core's Limber shear
+// spectra already carry the curved-sky factor
+// sqrt[(ell-1)ell(ell+1)(ell+2)]/(ell+1/2)^2 per source leg, which contains
+// this spin factor once; the conversion applies it a second time, as the
+// core kernels do. Which convention a survey should adopt needs its own
+// validation; these operators cannot settle it. Xi+ acts on EE+BB, xi- on
+// EE-BB; B-mode bookkeeping belongs to the caller.
+//
+// With x = cos(theta), s = sin(theta/2), c = cos(theta/2) and n = ell-2,
+// the rotation elements, normalized so that d^ell_(m,m)(0) = 1, are
+//
+//   d^ell_(2, 2) = c^4 P_n^(0,4)(x),
+//   d^ell_(2,-2) = s^4 P_n^(4,0)(x),
+//   d^ell_(2, 0) = s^2 c^2 sqrt[(ell+2)(ell+1)/(ell(ell-1))] P_n^(2,2)(x),
+//   d^ell_(0, 0) = P_ell^(0,0)(x) = P_ell(x).
+//
+// P_n^(alpha,beta) is the Jacobi polynomial of degree n: a polynomial in
+// x, orthogonal on [-1,1] with weight (1-x)^alpha (1+x)^beta. The
+// half-angle factors carry the small-angle behavior explicitly. For xi-,
+// d^ell_(2,-2) is of order theta^4 at small theta, and s^4 is computed
+// from sin(theta/2) directly. Writing s^2 as (1-x)/2 with x near one, or
+// subtracting two nearly equal antiderivatives at the bin edges as an
+// analytic bin average does, would lose that small signal to cancellation.
+//
+// NUMERICAL STEPS
+// A measured bin averages the correlation over the annulus between its
+// edges, weighting each separation by its spherical area
+// 2 pi sin(theta) dtheta. The average is the integral of f sin(theta)
+// dtheta divided by the annulus measure cos(theta_low)-cos(theta_high),
+// which is evaluated as two sines to avoid cancellation. Mask-dependent
+// pair-separation weighting is not included.
+//
+// At large ell the kernel oscillates roughly as cos(ell*theta), so a wide
+// bin contains many sign changes, and one low-order rule across the whole
+// bin could miss those oscillations. Each bin is therefore split into
+// equal panels with ell_max*panel_width <= 128 radians, and the same
+// precomputed nquad-node Gauss-Legendre rule integrates every panel.
+// Across one panel the fastest kernel completes at most 128/(2 pi), about
+// 20, oscillations, so even the smallest 64-node rule puts about three
+// nodes on each. To see the margin another way, map a panel to t in
+// [-1,1]: its oscillatory phase varies as at most 64*t, whereas a 64-node
+// Gaussian rule integrates every polynomial through degree 127 exactly,
+// leaving room to resolve the oscillation's polynomial expansion. This is
+// numerical averaging, not an exact endpoint formula, and the margin is
+// not an error bound: refine nquad to test it. The analytic scalar-bin
+// integral supplies an independent high-ell check. Panel boundaries depend
+// on bin geometry and ell_max, not on nquad, so changing integration
+// accuracy tests the same panel integrals.
+//
+// At every angular node, Jacobi polynomials follow the three-term relation
+//   P_(n+1) = (A_n x + B_n) P_n - C_n P_(n-1),
+// starting from P_0 = 1 and P_(-1) = 0. DLMF 18.9.1-2 gives the
+// coefficients. They depend only on degree and on (alpha,beta), so they
+// are constructed once for all bins. Each step needs only the two previous
+// degrees: two rolling rows over the nodes replace a node-by-multipole
+// work table.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+//   1. For each bin and node: x = cos(theta), the area weight
+//      w = dtheta sin(theta)/[cos(theta_low)-cos(theta_high)], s^2, c^2.
+//   2. For each probe and degree: A_n, B_n, C_n of P_n^(alpha,beta), and
+//      norm = (2 ell+1)/(4 pi), times the d^ell_(2,0) square root for
+//      gamma_t.
+//   3. For each (probe,bin) row and degree n, at ell = n+2 (ell = n for w):
+//        kernel[probe*nbin+bin][ell] = norm * sum_node w h P_n(x),
+//      with half-angle prefactor h = c^4, s^4, s^2 c^2 or 1 for xi+, xi-,
+//      gamma_t, w; then every node advances from P_n to P_(n+1).
+//
+// OWNERSHIP, MODES AND THREADS
+// Output row probe*nbin+bin has ell = 0..ell_max. Spin rows (xi+, xi-,
+// gamma_t) are zero at ell = 0, 1, where no spin-2 harmonic exists. The
+// scalar w row retains its monopole and dipole; a survey estimator that
+// removes them must remove the same modes from its signal/noise treatment
+// explicitly. All angles are radians and the operators are dimensionless.
+//
+// Each OpenMP worker computes complete (probe,bin) rows, one degree after
+// another. Inside a row, SIMDe advances two quadrature nodes and their two
+// partial sums; the final two-lane addition is fixed, so the result is
+// independent of the thread count. Grouped scratch is allocated before
+// the parallel region. Output rows must be disjoint. No BLAS call.
+//
+// Cache invalidation:
+// No static cache. Rebuild only when bin edges, ell_max or nquad change;
+// the caller can retain these geometry-only operators across cosmologies.
+// ---------------------------------------------------------------------------
+void realspace_operator_cov(
+    const int nbin,            // number of angular bins
+    const double* edges_rad,   // [nbin+1], increasing angles in radians
+    const int ell_max,         // highest included multipole
+    const int nquad,           // precomputed GSL nodes per angular panel
+    double* const* kernel      // [4*nbin][ell_max+1], caller-owned rows
+  )
+{
+  if (nbin < 1
+      || ell_max < 2) {
+    log_fatal("realspace_operator_cov needs nbin>=1 and ell_max>=2");
+    exit(1);
+  }
+  if (nquad != 64
+      && nquad != 96
+      && nquad != 128
+      && nquad != 256
+      && nquad != 512
+      && nquad != 1024
+      && nquad != 2048
+      && nquad != 4096
+      && nquad != 8192) {
+    log_fatal("realspace_operator_cov: unsupported GL size %d", nquad);
+    exit(1);
+  }
+  // Validate each angular boundary before allocating tables: bins must
+  // have positive width and lie within physical separations from 0 to pi.
+  for (int edge=0; edge<=nbin; edge++) {
+    if (!isfinite(edges_rad[edge])
+        || edges_rad[edge] < 0.0
+        || edges_rad[edge] > M_PI) {
+      log_fatal("realspace_operator_cov: angle %d is outside [0,pi]", edge);
+      exit(1);
+    }
+    if (edge > 0
+        && edges_rad[edge] <= edges_rad[edge-1]) {
+      log_fatal("realspace_operator_cov: angular edges must increase");
+      exit(1);
+    }
+  }
+
+  // --- 1. SAMPLE THE GEOMETRY OF EACH ANGULAR BIN ---
+
+  // Count the panels of each bin. ell_max*(theta_high - theta_low) is the
+  // phase, in radians, by which the fastest kernel cos(ell_max theta)
+  // advances across the bin; ceil(phase/128) equal panels keep the advance
+  // within one panel at or below 128 radians, and a narrow bin keeps a
+  // single panel. For example, a 200-250 arcmin bin at ell_max = 50000
+  // spans about 727 radians and gets 6 panels. More panels resolve more
+  // oscillations without constructing a new GSL rule. Store each bin's
+  // node count and size the shared scratch for the widest bin.
+  int* nnode = (int*) malloc1d_int(nbin); // total nodes in each angular bin
+  int max_nodes = 0; // largest count, setting the padded workspace size
+
+  for (int bin=0; bin<nbin; bin++) {
+    const double phase = ell_max*(edges_rad[bin+1]-edges_rad[bin]);
+    const int npanel = (int) fmax(1.0, ceil(phase/128.0)); // resolved panels
+    nnode[bin] = npanel*nquad;
+    if (nnode[bin] > max_nodes) {
+      max_nodes = nnode[bin];
+    }
+  }
+
+  // Allocate all four geometry tables together, indexed
+  // [quantity][angular bin][quadrature node]. The quantities are
+  //   0: x = cos(theta), the argument of the Jacobi polynomials,
+  //   1: the normalized area weight of the node,
+  //   2: s^2 = sin^2(theta/2),
+  //   3: c^2 = cos^2(theta/2).
+  // A bin with fewer than max_nodes nodes leaves the end of its rows unused.
+  double*** geometry = (double***) malloc3d(4, nbin, max_nodes);
+
+  // A Gauss-Legendre rule approximates an integral over an interval by a
+  // weighted sum of the integrand at nquad special nodes; it is exact for
+  // polynomials through degree 2 nquad - 1. GSL tabulates nodes and weights
+  // once; every panel of every bin maps them onto its own boundaries.
+  gsl_integration_glfixed_table* rule = malloc_gslint_glfixed(nquad);
+
+  // Build the geometry of one angular annulus per iteration. Its boundaries
+  // set the area normalization; Gaussian nodes supply the angles and
+  // weights stored for reuse by every probe and multipole.
+  for (int bin=0; bin<nbin; bin++) {
+    // These are the two angular boundaries of the measured annulus.
+    const double lower = edges_rad[bin];
+    const double upper = edges_rad[bin+1];
+
+    // The spherical area element is 2 pi sin(theta) dtheta. Dividing an
+    // annulus integral by its area cancels 2 pi, leaving the normalization
+    // width = integral sin(theta) dtheta = cos(lower)-cos(upper).
+    // The identity cos(a)-cos(b) = 2 sin((a+b)/2) sin((b-a)/2) avoids
+    // subtracting two cosines near one in a narrow small-angle bin.
+    const double width = 2.0*sin((upper+lower)/2.0)*sin((upper-lower)/2.0);
+
+    // A zero-area annulus cannot define an average correlation.
+    if (width <= 0.0) {
+      log_fatal("realspace_operator_cov: bin %d has zero angular area", bin);
+      exit(1);
+    }
+
+    // Each panel contributes part of the same measured annulus; its
+    // weights use the full annulus area above, not a separate panel area.
+    const int npanel = nnode[bin]/nquad; // fixed across integration levels
+    const double step = (upper-lower)/npanel; // angular panel width
+
+    // The flat node index visits panels in angle order. Its quotient
+    // selects a panel; its remainder selects the precomputed Gaussian
+    // node inside that panel. Every later multipole reuses this geometry.
+    for (int node=0; node<nnode[bin]; node++) {
+      // GSL returns theta and its weight for integral f(theta) dtheta.
+      // The spherical sin(theta) factor is added explicitly below.
+      double theta;   // angle at this Gaussian node, in radians
+      double measure; // integration weight for dtheta
+
+      const int panel = node/nquad; // panel containing this angular node
+      const double begin = lower+panel*step; // lower panel boundary
+      const double end = lower+(panel+1)*step; // upper panel boundary
+      gsl_integration_glfixed_point(begin, end, node % nquad,
+                                    &theta, &measure, rule);
+
+      // The spin-two rotation kernels use powers of these half angles.
+      // Evaluating them directly retains precision at tiny separations.
+      const double sine = sin(theta/2.0);
+      const double cosine = cos(theta/2.0);
+
+      // Jacobi polynomials are evaluated at x = cos(theta).
+      geometry[0][bin][node] = cos(theta);
+
+      // Convert the dtheta weight to a normalized spherical-area weight,
+      // w = measure sin(theta)/width. Summed over the bin's nodes these
+      // weights approximate the area average of unity, which is one.
+      geometry[1][bin][node] = measure*sin(theta)/width;
+
+      // Cache the squared half angles: every multipole reuses them.
+      geometry[2][bin][node] = sine*sine;
+      geometry[3][bin][node] = cosine*cosine;
+    }
+  }
+
+  // All sample angles and weights have been copied into geometry.
+  gsl_integration_glfixed_table_free(rule);
+
+  // --- 2. PRECOMPUTE THE POLYNOMIAL RECURRENCE ---
+
+  // Jacobi parameters (alpha, beta) of each probe in enum probe_cov order:
+  // xi+ (0,4), xi- (4,0), gamma_t (2,2) and w (0,0), the Legendre case.
+  // coefficient[probe][role][degree] holds role 0: A_n, 1: B_n, 2: C_n,
+  // and 3: the harmonic normalization (2 ell+1)/(4 pi), which for gamma_t
+  // also includes the square root of the d^ell_(2,0) representation.
+  const double alpha[4] = {0.0, 4.0, 2.0, 0.0};
+  const double beta[4] = {4.0, 0.0, 2.0, 0.0};
+  double*** coefficient = (double***) malloc3d(4, 4, ell_max+1);
+
+  // Each probe has its own Jacobi-polynomial parameters. Build its degree
+  // coefficients and harmonic normalizations once, shared by all bins.
+  for (int probe=0; probe<4; probe++) {
+    const double sum = alpha[probe]+beta[probe];
+    const double difference = alpha[probe]-beta[probe];
+    const int first_ell = probe == W_THETA_COV ? 0 : 2;
+
+    // Store A_n, B_n and C_n for advancing this probe's polynomial by one
+    // degree, plus the normalization mapping that degree to physical ell.
+    for (int degree=0; degree<=ell_max-first_ell; degree++) {
+      const double n = degree;
+      const double twice = 2.0*n+sum;
+      const double denominator = 2.0*(n+1.0)*(n+sum+1.0);
+
+      // A multiplies x P_n, B multiplies P_n and C multiplies P_(n-1).
+      // DLMF 18.9.2 with a = alpha, b = beta and t = twice = 2n+a+b:
+      //   A_n = (t+1)(t+2) / [2(n+1)(n+a+b+1)],
+      //   B_n = (a^2-b^2)(t+1) / [2(n+1)(n+a+b+1) t],
+      //   C_n = (n+a)(n+b)(t+2) / [(n+1)(n+a+b+1) t],
+      // with a^2-b^2 = difference*sum; the 2 in the code's C_n numerator
+      // cancels the 2 of the shared denominator. At n = 0 the general B_n
+      // is 0/0 for w (t = a+b = 0), so every probe uses the special form:
+      // P_1 = A_0 x + (a-b)/2 gives B_0 = (a-b)/2, and C_0 multiplies
+      // P_(-1) = 0, so it is set to zero.
+      coefficient[probe][0][degree] = (twice+1.0)*(twice+2.0)/denominator;
+      if (degree == 0) {
+        coefficient[probe][1][degree] = difference/2.0;
+        coefficient[probe][2][degree] = 0.0;
+      } else {
+        coefficient[probe][1][degree] = difference*sum*(twice+1.0)
+                                         /(denominator*twice);
+        coefficient[probe][2][degree] = 2.0*(n+alpha[probe])*(n+beta[probe])
+                                         *(twice+2.0)/(denominator*twice);
+      }
+
+      // Convert the area-averaged polynomial into the harmonic operator at
+      // ell = degree + first_ell. Gamma_t also needs the square root of
+      // the d^ell_(2,0) representation; ell >= 2 keeps ell(ell-1) > 0.
+      const double ell = degree+first_ell;
+      double normalization = (2.0*ell+1.0)/(4.0*M_PI);
+      if (probe == GAMMA_T_COV) {
+        normalization *= sqrt((ell+2.0)*(ell+1.0)/(ell*(ell-1.0)));
+      }
+      coefficient[probe][3][degree] = normalization;
+    }
+  }
+
+  // --- 3. SPIN POLYNOMIALS AND AREA AVERAGES ---
+
+  // Per-worker scratch work[worker][row][node], three rows per worker:
+  //   row 0, previous: P_(n-1) at every node of the current bin;
+  //   row 1, current:  P_n at every node;
+  //   row 2, weight:   the node's area weight times the probe's half-angle
+  //                    prefactor, which does not change with degree.
+  // Every worker reuses its rows for the next bin; no allocation occurs
+  // inside OpenMP.
+  const int nthreads = omp_get_max_threads();
+  double*** work = (double***) malloc3d(nthreads, 3, max_nodes);
+
+  // A measured angular bin averages correlations over an annulus, rather
+  // than observing the correlation at just its center. For each multipole
+  // we therefore integrate the appropriate spin kernel over the sample
+  // angles, using the area weights prepared above. The polynomial recurrence
+  // obtains the next multipole from the previous two without starting over.
+  // One iteration of the collapsed (probe,bin) loop builds one complete
+  // output row; rows are independent, so static scheduling hands whole rows
+  // to workers and no row is shared. SIMD evaluates two angles together:
+  // the lanes accumulate even/odd-node contributions to the same bin
+  // integral, so their subtotals are added after visiting all angles.
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int probe=0; probe<4; probe++) {
+    // For this probe, use each bin's own geometry to fill its ell row.
+    // The two SIMD lanes always refer to two angles inside that same bin.
+    for (int bin=0; bin<nbin; bin++) {
+      const int thread = omp_get_thread_num();
+      const int first_ell = probe == W_THETA_COV ? 0 : 2;
+
+      // Local restrict pointers. The three scratch rows are distinct padded
+      // rows of this worker, the output row belongs to this (probe,bin)
+      // alone, and the geometry is read-only, so a store through one
+      // pointer never changes what another reads. restrict promises the
+      // compiler exactly this, so it need not reload values after each
+      // store. Writes cannot change another worker's input or output.
+      double* restrict previous = work[thread][0];
+      double* restrict current = work[thread][1];
+      double* restrict weight = work[thread][2];
+      double* restrict output = kernel[probe*nbin+bin];
+      const double* restrict cosine = geometry[0][bin];
+
+      // Start the recurrence at every node with P_(-1) = 0 in previous and
+      // P_0 = 1 in current. Attach the probe's half-angle prefactor h to
+      // the area weight: c^4 for xi+, s^4 for xi-, s^2 c^2 for gamma_t and
+      // 1 for w. It does not change with degree, so it is applied once.
+      for (int node=0; node<nnode[bin]; node++) {
+        const double sine2 = geometry[2][bin][node];
+        const double cosine2 = geometry[3][bin][node];
+        double prefactor = 1.0;
+
+        if (probe == XI_PLUS_COV) {
+          prefactor = cosine2*cosine2;
+        } else if (probe == XI_MINUS_COV) {
+          prefactor = sine2*sine2;
+        } else if (probe == GAMMA_T_COV) {
+          prefactor = sine2*cosine2;
+        }
+
+        previous[node] = 0.0;
+        current[node] = 1.0;
+        weight[node] = geometry[1][bin][node]*prefactor;
+      }
+
+      // d^ell_(2,m) exists only for ell >= 2: a spin-two field has no
+      // ell=0 or ell=1 contribution, so the spin rows start with two zeros.
+      // The w row has first_ell = 0 and keeps its monopole and dipole.
+      for (int ell=0; ell<first_ell; ell++) {
+        output[ell] = 0.0;
+      }
+
+      // Each degree n produces one harmonic-operator entry, at
+      // ell = n + first_ell: sum the current polynomial over angles, then
+      // advance its recurrence. SIMD keeps separate even/odd-node sums until
+      // their final addition. All allowed rules are even, and nnode[bin] is
+      // a multiple of nquad, so each two-node load has two real angular
+      // samples of this bin.
+      for (int degree=0; degree<=ell_max-first_ell; degree++) {
+        // scalar: one degree, with A = coefficient[probe][0][degree] and B,
+        // C in roles 1, 2, visiting the nodes j in increasing order:
+        //   double subtotal[2] = {0.0, 0.0};
+        //   for (int j=0; j<nnode[bin]; j++) {
+        //     subtotal[j%2] = fma(weight[j], current[j], subtotal[j%2]);
+        //     const double linear = fma(A, cosine[j], B);
+        //     const double next = fma(linear, current[j], -(C*previous[j]));
+        //     previous[j] = current[j];
+        //     current[j] = next;
+        //   }
+        //   output[degree+first_ell] = (subtotal[0]+subtotal[1])
+        //                              *coefficient[probe][3][degree];
+        // The first statement in the loop integrates the current polynomial
+        // over the bin; the other four advance it by one degree. The fma
+        // for next is what x86 with FMA computes; on arm64 SIMDe rounds
+        // linear*current[j] before subtracting C*previous[j] (see the top
+        // of this file). Lane 0 carries subtotal[0] (nodes 0, 2, 4, ...)
+        // and lane 1 subtotal[1] (nodes 1, 3, 5, ...), each accumulated in
+        // increasing node order, so the vector loop preserves this scalar
+        // summation order.
+        //
+        // Rolling rows. On entry to degree n, previous[j] = P_(n-1)(x_j)
+        // and current[j] = P_n(x_j) at every node j (0 and 1 when n = 0).
+        // A vector step at nodes node, node+1 reads both rows there and
+        // overwrites them with P_n and P_(n+1); nodes not yet visited still
+        // hold P_(n-1) and P_n. After the node loop previous holds P_n and
+        // current holds P_(n+1) at every node, ready for degree n+1. The
+        // last degree also computes a P_(n+1) beyond ell_max; it is unused.
+
+        // A_n in lanes 0 and 1 (set1_pd copies one double into both lanes):
+        // the recurrence coefficient is the same at the two angles, even
+        // though the polynomial values differ.
+        const v2d va = simde_mm_set1_pd(coefficient[probe][0][degree]);
+
+        // B_n in both lanes (set1_pd): the angle-independent additive term
+        // of A_n x + B_n.
+        const v2d vb = simde_mm_set1_pd(coefficient[probe][1][degree]);
+
+        // C_n in both lanes (set1_pd): the weight of the previous-degree
+        // contribution C_n P_(n-1).
+        const v2d vc = simde_mm_set1_pd(coefficient[probe][2][degree]);
+
+        // [0.0, 0.0] (setzero_pd clears both lanes): two partial bin
+        // integrals of this degree. Lane 0 will sum nodes 0,2,4,... and
+        // lane 1 nodes 1,3,5,..., always in this fixed order.
+        v2d vsum = simde_mm_setzero_pd();
+
+        // Process two angles together: accumulate weight*P_n, advance both
+        // polynomials to P_(n+1), and save them for the next degree. Lane 0
+        // owns node and lane 1 owns node+1; their sums stay separate here.
+        // node advances by two up to the even nnode[bin]: no remainder.
+        for (int node=0; node<nnode[bin]; node+=2) {
+          // vcurrent = [P_n at node, P_n at node+1]: loadu reads
+          // current[node] into lane 0 and current[node+1] into lane 1. It
+          // needs no vector alignment; both nodes exist in this bin.
+          const v2d vcurrent = simde_mm_loadu_pd(current+node);
+
+          // vprevious = [P_(n-1) at node, at node+1], from previous[node]
+          // and previous[node+1] (loadu, no alignment needed).
+          const v2d vprevious = simde_mm_loadu_pd(previous+node);
+
+          // vx = [cos(theta) at node, at node+1], from cosine[node] and
+          // cosine[node+1] (loadu): each lane's polynomial argument x.
+          const v2d vx = simde_mm_loadu_pd(cosine+node);
+
+          // vweight = [w h at node, at node+1], from weight[node] and
+          // weight[node+1] (loadu): area weight times half-angle prefactor.
+          const v2d vweight = simde_mm_loadu_pd(weight+node);
+
+          // vsum[lane] = fma(weight, P_n, vsum[lane]): each lane adds
+          // weight*P_n of its own node to its own bin-integral subtotal,
+          // rounded once on x86 with FMA and on arm64. Lane 0 is never
+          // added to lane 1 here.
+          vsum = simde_mm_fmadd_pd(vweight, vcurrent, vsum);
+
+          // vlinear[lane] = fma(A_n, x, B_n) = A_n*cos(theta) + B_n at each
+          // lane's angle, rounded once on x86 with FMA and on arm64.
+          const v2d vlinear = simde_mm_fmadd_pd(va, vx, vb);
+
+          // vbackward[lane] = C_n*P_(n-1), lane by lane. This product is
+          // rounded before it enters the subtraction in the next step.
+          const v2d vbackward = simde_mm_mul_pd(vc, vprevious);
+
+          // vnext[lane] = vlinear*P_n - vbackward = P_(n+1) at each angle.
+          // fmsub means multiply-minus-third-argument. With native x86 FMA
+          // it is fma(vlinear, P_n, -vbackward), one rounding; on arm64
+          // SIMDe rounds vlinear*P_n first and then the difference.
+          const v2d vnext = simde_mm_fmsub_pd(vlinear, vcurrent, vbackward);
+
+          // previous[node] and previous[node+1] = P_n of lanes 0 and 1:
+          // the degree just summed becomes the P_(n-1) of the next degree.
+          // storeu needs two valid doubles, but no vector-aligned address.
+          simde_mm_storeu_pd(previous+node, vcurrent);
+
+          // current[node] and current[node+1] = P_(n+1) of lanes 0 and 1,
+          // the polynomial of the next degree (storeu, no alignment). Both
+          // rows have now advanced at these two nodes; later nodes still
+          // hold P_(n-1) and P_n until the loop reaches them.
+          simde_mm_storeu_pd(current+node, vnext);
+        }
+
+        // The two lane subtotals of this degree, read out of the register.
+        double sum[2];
+
+        // sum[0] = lane 0, the even-node subtotal, and sum[1] = lane 1, the
+        // odd-node subtotal. storeu allows this stack array without special
+        // vector alignment.
+        simde_mm_storeu_pd(sum, vsum);
+
+        // This is the only addition between lanes. Its order is fixed (even
+        // plus odd) and independent of the thread count. The normalization
+        // (2 ell+1)/(4 pi), with the d^ell_(2,0) square root for gamma_t,
+        // then converts the bin average of h P_n into K_ell at
+        // ell = degree + first_ell.
+        output[degree+first_ell] = (sum[0]+sum[1])
+                                  *coefficient[probe][3][degree];
+      }
+    }
+  }
+
+  free(work);
+  free(coefficient);
+  free(geometry);
+  free(nnode);
+}
+
+// ---------------------------------------------------------------------------
+// Exact discrete Fourier-band averaging on an integer multipole grid.
+//
+// Each ell has 2 ell+1 angular modes (m = -ell..ell). A mode-weighted band
+// counts each of its modes once:
+//   C_band = sum_(ell=first)^last (2 ell+1) C_ell / N_band,
+//   N_band = (last+1)^2-first^2 = (last-first+1)(last+first+1).
+// The factored form avoids subtracting two close squared integers. A
+// spectrum that is constant across the band returns that constant.
+//
+// Multiplying these operators on both sides of a covariance, O Cov O^T,
+// performs the band average. For Gaussian covariance proportional to
+// 1/(2 ell+1), G(ell) = X/[(2 ell+1) fsky], a constant Wick numerator X
+// gives exactly its value divided by fsky*N_band:
+//   sum_ell [(2 ell+1)/N_band]^2 X/[(2 ell+1) fsky] = X/(fsky N_band).
+// Non-Gaussian covariance gets no extra mode-count division: it has no
+// 1/(2 ell+1) of its own, its two band sums already contain both
+// normalizations, and a constant matrix stays constant. See Krause &
+// Eifler, arXiv:1601.05779, Appendix A. Overlapping bands are allowed and
+// correlated.
+//
+// Parameters: first/last are inclusive absolute multipoles, not column IDs;
+// column j of a row is multipole ell_min + j. Every band must fit within
+// the supplied integer grid. All rows, including columns outside each
+// band, are overwritten. No allocation or static cache.
+// Each worker owns whole band rows; within a row the two SIMD lanes fill
+// two adjacent multipoles, separate entries that are never added.
+//
+// Cache invalidation:
+// No static state. The caller can reuse these weights until the integer
+// multipole grid or inclusive band limits change.
+// ---------------------------------------------------------------------------
+void bandpower_operator_cov(
+    const int nband,           // number of Fourier bands
+    const int ell_min,         // first integer multipole of output columns
+    const int nell,            // number of consecutive multipoles
+    const int* first,          // [nband], inclusive lower edges
+    const int* last,           // [nband], inclusive upper edges
+    double* const* kernel      // [nband][nell], caller-owned rows
+  )
+{
+  if (nband < 1
+      || ell_min < 0
+      || nell < 1) {
+    log_fatal("bandpower_operator_cov: invalid band count or ell grid");
+    exit(1);
+  }
+  for (int band=0; band<nband; band++) {
+    if (first[band] < ell_min
+        || last[band] < first[band]
+        || (double) last[band] >= (double) ell_min+nell) {
+      log_fatal("bandpower_operator_cov: band %d outside ell grid", band);
+      exit(1);
+    }
+  }
+
+  // A Fourier band combines many multipoles. An ell with more independent
+  // modes should contribute more to this average, hence its weight 2*ell+1.
+  // Dividing by the band's total mode count makes the weights sum to one.
+  // One iteration fills one band's row, leaving zero outside its limits;
+  // rows are independent, so static scheduling hands whole rows to workers.
+  // SIMD computes weights for two neighboring ell values; these are separate
+  // operator entries, so they are stored separately rather than added here.
+  #pragma omp parallel for schedule(static)
+  for (int band=0; band<nband; band++) {
+    double* restrict row = kernel[band]; // this band owns its writable row
+    const double lower = first[band];
+    const double upper = last[band];
+
+    // The sum of 2 ell+1 over this inclusive band is the mode count
+    // N_band, a product of two integers that is exact in double precision.
+    const double modes = (upper-lower+1.0)*(upper+lower+1.0);
+
+    // Both adjacent multipoles use the same band normalization. set1_pd
+    // copies 1/N_band into lane 0 and lane 1: [1/N_band, 1/N_band]. The
+    // reciprocal is rounded once here and shared by every vector step.
+    const v2d vnorm = simde_mm_set1_pd(1.0/modes);
+
+    // Multipoles outside this band must contribute zero to its average.
+    for (int node=0; node<nell; node++) {
+      row[node] = 0.0;
+    }
+
+    // Convert absolute ell limits into indices of the supplied row.
+    int node = first[band]-ell_min;
+    const int end = last[band]-ell_min;
+
+    // scalar: for each column j from node to end,
+    //   const double mode = 2.0*((double) ell_min+j)+1.0;
+    //   row[j] = mode*(1.0/modes);
+    // The numerator counts full-sky modes at that multipole; the common
+    // denominator makes their weights sum to one across the whole band.
+    // The vector loop takes j = node (lane 0) and node+1 (lane 1) per step,
+    // only while both are in the band, and writes two separate weights,
+    // not their sum. Mathematically each is (2 ell+1)/N_band; the scalar
+    // remainder below divides directly, which can differ from
+    // mode*(1/N_band) in the last bit.
+    for (; node+1<=end; node+=2) {
+      // mode = 2 ell+1 at ell = ell_min+node, an exact integer in double
+      // precision. Increasing ell by one adds two modes:
+      // (2(ell+1)+1) = mode+2, also exact.
+      const double mode = 2.0*((double) ell_min+node)+1.0;
+
+      // set_pd(high, low) takes lane 1 first. Its second argument becomes
+      // lane 0, so the vector is [mode, mode+2] in increasing ell order.
+      const v2d vmode = simde_mm_set_pd(mode+2.0, mode);
+
+      // Multiply matching lanes, each product rounded once:
+      // [(2 ell+1)/N_band, (2(ell+1)+1)/N_band], the weights of columns
+      // node and node+1. The two weights are independent.
+      const v2d vband_weight = simde_mm_mul_pd(vmode, vnorm);
+
+      // Write lane 0 to row[node] and lane 1 to row[node+1]. storeu allows
+      // an ordinary double-array address without special vector alignment;
+      // node+1 <= end keeps both writes inside the band.
+      simde_mm_storeu_pd(row+node, vband_weight);
+    }
+
+    // An odd number of multipoles leaves one final weight, node == end.
+    // Compute it scalarly so no two-value store writes beyond the band
+    // boundary. This direct division can differ from the vector lanes'
+    // mode*(1/N_band) in the last bit.
+    if (node <= end) {
+      row[node] = (2.0*((double) ell_min+node)+1.0)/modes;
+    }
+  }
+}
+
+
+// SIMD (single instruction, multiple data) applies one arithmetic
+// operation to several numbers at once. v2d is a 128-bit vector of two
+// doubles; its two positions, lanes 0 and 1, hold separate angular-bin
+// sums throughout this file and are never added to each other.
+//
+// SIMDe calls are named simde_mm_<operation>_pd: "mm" marks a 128-bit
+// vector and "pd" means packed doubles. SIMDe translates each call into
+// the matching x86 SSE2/FMA instruction, the NEON instruction on 64-bit
+// ARM (Apple silicon), or portable C when neither is available.
+//
+// A fused multiply-add (FMA) evaluates a*b+c with one rounding when
+// supported directly by the processor. This differs from rounding a*b
+// first and then adding c, which is what SIMDe does when the build target
+// has no FMA instruction. The calls below retain the chosen operations.
+// Unaligned stores (the "u" in storeu) accept addresses that are not
+// multiples of 16 bytes. They still require two valid adjacent doubles.
+
+// ---------------------------------------------------------------------------
+// Ordered-pair angular area from a common survey footprint.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+// For an unclustered catalog with density n per steradian, the expected
+// number of objects in dOmega is n W(nhat) dOmega. W is the survey mask,
+// 1 inside the footprint and 0 outside. Integrating two such positions
+// with separation inside a bin gives
+//
+//   N_pair = n_A n_B A_pair,
+//   A_pair = integral dOmega_1 dOmega_2 W_1 W_2 1_bin(theta_12).
+//
+// Two standard steps turn this into a sum over mask multipoles. First,
+// expand the bin indicator in Legendre polynomials of cos(theta_12):
+//
+//   1_bin(theta_12) = sum_L (2L+1)/2 P_L(cos(theta_12))
+//                     integral_bin sin(theta) dtheta P_L(cos(theta)).
+//
+// Second, the addition theorem for spherical harmonics,
+// P_L(cos(theta_12)) = 4 pi/(2L+1) sum_M Y_LM(nhat_1) Y*_LM(nhat_2),
+// separates the two positions, so each position integral becomes a mask
+// harmonic W_LM = integral dOmega W Y*_LM. For a common mask with raw
+// power C_L^W = sum_M |W_LM|^2/(2L+1), this gives
+//
+//   A_pair = 2 pi sum_L (2L+1) C_L^W
+//                       integral_bin sin(theta) dtheta P_L(cos(theta)).
+//
+// See Friedrich et al., arXiv:2012.08568, Appendix C, Eqs. 104-108.
+// The supplied scalar-bin operator is
+//   K_bin,L = (2L+1)/(4 pi Delta_x) integral_bin sin(theta) dtheta P_L,
+// so A_pair = 8 pi^2 Delta_x sum_L C_L^W K_bin,L.
+// Delta_x = cos(theta_low)-cos(theta_high) is evaluated with two sines.
+//
+// RAW MASK, NOT SSC NORMALIZATION
+// The same raw spectrum can feed SSC and this function. Its monopole is
+// C_0^W = |W_00|^2 = area_sr^2/(4 pi), because Y_00 = 1/sqrt(4 pi) gives
+// W_00 = area_sr/sqrt(4 pi). Do not divide it by C_0, area_sr or f_sky
+// here. A full-sky mask has C_0=4 pi and all other modes zero; with
+// K_bin,0 = 1/(4 pi) the result is 4 pi * 2 pi Delta_x = 8 pi^2 Delta_x,
+// the uniform ordered-pair area. For a finite mask the angular boundary
+// removes pairs relative to area_sr * 2 pi Delta_x, the edge-free value
+// of annulus_pair_area_cov, which increases the pure-noise variance.
+// The input K must retain L=0 and L=1 even if the signal estimator removes
+// those modes: these L describe the footprint geometry, not the
+// cosmological signal.
+//
+// The result goes directly into gaussian_noise_pair_cov. That function
+// accounts for catalog Kronecker factors and shape variance per component;
+// no additional factor of two for unordered pairs belongs here.
+// This contract assumes a common binary footprint, independent catalogs,
+// and uniform noise within it. Different catalog masks and general object
+// weights require the corresponding cross/weighted pair counts explicitly.
+// The mask band limit must be refined, especially at small separations.
+// A nonpositive reconstructed pair area stops; it is never clipped.
+//
+// OWNERSHIP AND THREADS
+// All input arrays are finite and caller-owned. Each scalar-kernel row
+// must represent its supplied angular bin and include nmask multipoles.
+// Output is overwritten in sr^2. Each loop iteration owns two adjacent
+// bins; static scheduling gives every worker a contiguous run of such
+// iterations. Each SIMD lane retains its complete L sum in the same order
+// for every thread count. There is no allocation, cache, BLAS call or
+// hidden mask renormalization, and no lazy table is read, so no serial
+// warm-up is needed. The loop always starts its own parallel region: it
+// has no if(!omp_in_parallel()) clause, unlike gaussian_wick_cov and
+// gaussian_project_cov, so it is meant to be called from serial code.
+//
+// Cache invalidation:
+// No static state. The caller may retain the result until its mask spectrum,
+// area, angular bins or scalar-bin quadrature changes.
+// ---------------------------------------------------------------------------
+void mask_pair_area_cov(
+    const int nbin,                     // number of angular bins
+    const int nmask,                    // raw mask modes 0..nmask-1
+    const double area_sr,               // integral of the common mask
+    const double* edges_rad,            // [nbin+1], increasing radians
+    const double* mask_cl,              // [nmask], raw mask C_L
+    const double* const* scalar_kernel, // [nbin][nmask], full scalar operator
+    double* pair_area                   // [nbin], ordered area in sr^2
+  )
+{
+  // --- 1. CHECK THE RAW MASK AND THE ANGULAR BINS ---
+
+  if (nbin < 1
+      || nmask < 1
+      || !isfinite(area_sr)
+      || area_sr <= 0.0
+      || area_sr > 4.0*M_PI) {
+    log_fatal("mask_pair_area_cov needs positive sizes and area in (0,4pi]");
+    exit(1);
+  }
+
+  // Validate the raw spectrum before interpreting its monopole as area.
+  // A power spectrum is a sum of squared moduli, so it cannot be negative.
+  // Here the loop index ell is the mask multipole L.
+  for (int ell=0; ell<nmask; ell++) {
+    if (!isfinite(mask_cl[ell])
+        || mask_cl[ell] < 0.0) {
+      log_fatal("mask_pair_area_cov: invalid raw mask power at L=%d", ell);
+      exit(1);
+    }
+  }
+
+  // Raw-mask guard: C_0^W = |W_00|^2 = area_sr^2/(4 pi), as derived in the
+  // function header. Dividing a raw spectrum by C_0, area_sr or f_sky
+  // changes its monopole (unless that divisor is 1), so a normalized
+  // spectrum, or one computed for a different footprint area, is rejected.
+  // The comparison allows a 1e-8 relative difference for rounding.
+  const double monopole = area_sr*area_sr/(4.0*M_PI);
+  if (fabs(mask_cl[0]/monopole-1.0) > 1.e-8) {
+    log_fatal("mask_pair_area_cov needs raw C0=area^2/(4pi)");
+    exit(1);
+  }
+
+  // Ordered boundaries are needed for a positive spherical annulus area.
+  for (int edge=0; edge<=nbin; edge++) {
+    if (!isfinite(edges_rad[edge])
+        || edges_rad[edge] < 0.0
+        || edges_rad[edge] > M_PI) {
+      log_fatal("mask_pair_area_cov: angular edge %d outside [0,pi]", edge);
+      exit(1);
+    }
+    if (edge > 0
+        && edges_rad[edge] <= edges_rad[edge-1]) {
+      log_fatal("mask_pair_area_cov needs strictly increasing edges");
+      exit(1);
+    }
+  }
+
+  // --- 2. MASK SUM AND PAIR AREA, TWO BINS AT A TIME ---
+
+  // A pair is observable only when both positions lie inside the footprint.
+  // The mask spectrum describes how the availability of two positions varies
+  // with separation: A(theta) = sum_L (2L+1) C_L^W P_L(cos(theta)) is the
+  // footprint area weighted by the fraction of each point's ring of radius
+  // theta that also lies inside (area_sr at theta = 0, 4 pi on the full
+  // sky). Its sum against K_bin,L, sum_L K_bin,L C_L^W, is the average of
+  // A(theta)/(4 pi) over the bin's area element sin(theta) dtheta, and the
+  // factor 8*pi^2*Delta_x below converts the average to the ordered-pair
+  // area. Each iteration computes two bins. SIMD accumulates their
+  // separate multipole sums, one per lane, so bins are never mixed; each
+  // lane adds L = 0, 1, ..., nmask-1 in increasing order.
+  #pragma omp parallel for schedule(static)
+  for (int bin=0; bin<nbin; bin+=2) {
+    // The last group may duplicate its read-only row. Store that bin once.
+    // With an odd nbin the final iteration has next = bin, so lane 1
+    // repeats lane 0 and is discarded before any store to pair_area.
+    const int next = bin+1 < nbin ? bin+1 : bin;
+    const double* restrict kernel0 = scalar_kernel[bin];
+    const double* restrict kernel1 = scalar_kernel[next];
+
+    // Scalar equivalent for either angular bin b=bin,next:
+    //   sum = 0;
+    //   for (int ell=0; ell<nmask; ell++) {
+    //     sum = fma(scalar_kernel[b][ell], mask_cl[ell], sum);
+    //   }
+    // The later area factor converts this mask-correlation average into
+    // an ordered-pair area. SIMD accumulates two bin averages separately:
+    // lane 0 holds the sum of bin and lane 1 the sum of next.
+
+    // scalar: sum_bin = 0.0; sum_next = 0.0;
+    // setzero_pd returns a v2d with 0.0 in both lanes: lane 0 starts the
+    // sum of K_bin,L*C_L^W for bin, lane 1 the sum for next.
+    v2d vsum = simde_mm_setzero_pd();
+
+    // Add one mask multipole to both bin sums. SIMD reuses C_L^W across
+    // lanes, but multiplies it by a different bin kernel in each lane.
+    // scalar: sum_bin  = fma(kernel0[ell], mask_cl[ell], sum_bin);
+    //         sum_next = fma(kernel1[ell], mask_cl[ell], sum_next);
+    for (int ell=0; ell<nmask; ell++) {
+      // set_pd(high, low) takes lane 1 first: lane 0 = kernel0[ell] =
+      // K_bin,L and lane 1 = kernel1[ell] = K_next,L, the scalar operators
+      // of two different angular bins at this mask multipole.
+      const v2d vkernel = simde_mm_set_pd(kernel1[ell], kernel0[ell]);
+
+      // set1_pd copies the one mask power C_L^W = mask_cl[ell] into both
+      // lanes: both bins see the same footprint.
+      const v2d vmask = simde_mm_set1_pd(mask_cl[ell]);
+
+      // fmadd_pd(x, y, z) evaluates x*y + z lane by lane, with one rounding
+      // on native FMA hardware (x86 FMA, ARM NEON): lane 0 is
+      // fma(kernel0[ell], mask_cl[ell], sum_bin) and lane 1 is
+      // fma(kernel1[ell], mask_cl[ell], sum_next). Each bin adds
+      // K_bin,L*C_L^W to its own running sum; lanes are never combined.
+      vsum = simde_mm_fmadd_pd(vkernel, vmask, vsum);
+    }
+
+    double sum[2]; // sum_L K_bin,L C_L^W for bin [0] and next [1]
+
+    // scalar: sum[0] = sum_bin; sum[1] = sum_next;
+    // storeu_pd writes lane 0 to sum[0] and lane 1 to sum[1]; the two bin
+    // sums are not added to each other. The unaligned form accepts this
+    // two-double stack array without 16-byte alignment.
+    simde_mm_storeu_pd(sum, vsum);
+
+    // Recover each bin's pair area from its harmonic sum. The row check
+    // discards the repeated lane when there is an odd number of bins.
+    // scalar: pair_area[row] = 8 pi^2 Delta_x(row) sum[lane] for each
+    // real row = bin + lane.
+    for (int lane=0; lane<2; lane++) {
+      const int row = bin+lane;
+      if (row < nbin) {
+        const double lower = edges_rad[row];
+        const double upper = edges_rad[row+1];
+
+        // width = cos(lower)-cos(upper) is the annulus area divided by
+        // 2 pi. The sine identity retains precision for narrow annuli.
+        const double width = 2.0*sin((upper+lower)/2.0)
+                               *sin((upper-lower)/2.0);
+
+        // 8 pi^2 width = (4 pi width)(2 pi). The first factor undoes the
+        // scalar operator's 1/(4 pi width) normalization; the 2 pi comes
+        // from integrating the second object's azimuth around the first.
+        const double area = 8.0*M_PI*M_PI*width*sum[lane];
+
+        if (!isfinite(area)
+            || area <= 0.0) {
+          log_fatal("mask_pair_area_cov: bin %d has no positive pair area; "
+                    "check footprint, bins and mask resolution", row);
+          exit(1);
+        }
+
+        pair_area[row] = area;
+      }
+    }
+  }
 }

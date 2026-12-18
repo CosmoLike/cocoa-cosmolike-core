@@ -12,12 +12,10 @@ using std::exit;
 
 #include <carma.h>
 #include <armadillo>
-#include "covariance_wrapper_cov.hpp"
+#include "spectra_wrapper_cov.hpp"
 #include "gaussian_cov.h"
 #include "halo_cov.h"
-#include "mask_cov.h"
 #include "non_gaussian_cov.h"
-#include "operators_cov.h"
 #include "perturbation_cov.h"
 #include "ssc_cov.h"
 #include "spectra_cov.h"
