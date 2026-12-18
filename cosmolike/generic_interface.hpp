@@ -682,8 +682,7 @@ void init_nonlinear_kaiser_gg(
 // multiplies that order for one probe, as ceil(order * factor) and
 // never below one node. Probes: ss shear x shear, gs lens x shear, gg
 // lens x lens, gk lens x CMB lensing, ks CMB lensing x shear, kk CMB
-// lensing auto, cg cluster x lens, cc cluster x cluster, cs cluster x
-// shear, n cluster counts.
+// lensing auto.
 // The gg factor also divides the chi step of the one-loop white-noise
 // correction of the k window (C_gg_kwindow_white_noise_ells, cosmo2D.c).
 // The counts factor multiplies the counts order after its 1024-node
@@ -697,11 +696,7 @@ void init_accuracy_boost(
     const double integration_accuracy_gg = 1.0,
     const double integration_accuracy_gk = 1.0,
     const double integration_accuracy_ks = 1.0,
-    const double integration_accuracy_kk = 1.0,
-    const double integration_accuracy_cg = 1.0,
-    const double integration_accuracy_cc = 1.0,
-    const double integration_accuracy_cs = 1.0,
-    const double integration_accuracy_n = 1.0
+    const double integration_accuracy_kk = 1.0
   );
 
 // reads the scenario from the given simulation library file

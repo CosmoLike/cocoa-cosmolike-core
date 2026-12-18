@@ -3483,6 +3483,10 @@ class FakeInterface:
         self.state["integration_accuracy"] = integration_accuracy
         self.state.update(factors)
 
+    def init_accuracy_boost_cluster(self, **factors):
+        """Advertise support for counts and cluster correlation factors."""
+        self.state.update(factors)
+
     def init_lensing_efficiency_refinement(self, refinement):
         """Store the lensing-efficiency grid factor (a positive integer)."""
         self.state["lensing_refinement"] = refinement

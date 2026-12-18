@@ -333,10 +333,6 @@ void reset_Ntable_struct(void)
   Ntable.integration_accuracy_gk = 1.0;
   Ntable.integration_accuracy_ks = 1.0;
   Ntable.integration_accuracy_kk = 1.0;
-  Ntable.integration_accuracy_cg = 1.0;
-  Ntable.integration_accuracy_cc = 1.0;
-  Ntable.integration_accuracy_cs = 1.0;
-  Ntable.integration_accuracy_n = 1.0;
   Ntable.FPTboost=0;
   Ntable.FPT_refinement = 1; // init_fastpt_refinement
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] = 256;

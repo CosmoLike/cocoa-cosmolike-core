@@ -1750,11 +1750,6 @@ void init_nonlinear_kaiser_gg(const int flag)
 //   integration_accuracy_gk - lens galaxies x CMB lensing convergence
 //   integration_accuracy_ks - CMB lensing convergence x shear
 //   integration_accuracy_kk - CMB lensing convergence auto spectrum
-//   integration_accuracy_cg - clusters x lens galaxies
-//   integration_accuracy_cc - clusters x clusters
-//   integration_accuracy_cs - clusters x shear (cluster lensing)
-//   integration_accuracy_n  - the redshift integral of the cluster
-//                             number counts
 //
 // Returns:
 //   void
@@ -1767,11 +1762,7 @@ void init_accuracy_boost(
     const double integration_accuracy_gg,
     const double integration_accuracy_gk,
     const double integration_accuracy_ks,
-    const double integration_accuracy_kk,
-    const double integration_accuracy_cg,
-    const double integration_accuracy_cc,
-    const double integration_accuracy_cs,
-    const double integration_accuracy_n
+    const double integration_accuracy_kk
   )
 {
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
@@ -1795,7 +1786,7 @@ void init_accuracy_boost(
   }
 
   // Each probe factor paired with its yaml name, so one loop can check
-  // all ten and name the bad one in the error message.
+  // each one and name the bad one in the error message.
   const std::pair<std::string_view, double> probe_factors[] = {
     {"integration_accuracy_ss"sv, integration_accuracy_ss},
     {"integration_accuracy_gs"sv, integration_accuracy_gs},
@@ -1803,10 +1794,6 @@ void init_accuracy_boost(
     {"integration_accuracy_gk"sv, integration_accuracy_gk},
     {"integration_accuracy_ks"sv, integration_accuracy_ks},
     {"integration_accuracy_kk"sv, integration_accuracy_kk},
-    {"integration_accuracy_cg"sv, integration_accuracy_cg},
-    {"integration_accuracy_cc"sv, integration_accuracy_cc},
-    {"integration_accuracy_cs"sv, integration_accuracy_cs},
-    {"integration_accuracy_n"sv, integration_accuracy_n},
   };
   for (const auto& [name, factor] : probe_factors) {
     if (!std::isfinite(factor) || factor <= 0.0) {
@@ -1929,10 +1916,6 @@ void init_accuracy_boost(
   Ntable.integration_accuracy_gk = integration_accuracy_gk;
   Ntable.integration_accuracy_ks = integration_accuracy_ks;
   Ntable.integration_accuracy_kk = integration_accuracy_kk;
-  Ntable.integration_accuracy_cg = integration_accuracy_cg;
-  Ntable.integration_accuracy_cc = integration_accuracy_cc;
-  Ntable.integration_accuracy_cs = integration_accuracy_cs;
-  Ntable.integration_accuracy_n = integration_accuracy_n;
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;

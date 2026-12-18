@@ -814,6 +814,10 @@ def variants(
     }
     factors = {}
     for name in PROBE_FACTORS:
+        if name in ("cg", "cc", "cs", "n") and not hasattr(
+            ci, "init_accuracy_boost_cluster"
+        ):
+            continue
         key = f"integration_accuracy_{name}"
         factors[key] = float(getattr(like, key, 1.0))
     base["factors"] = factors

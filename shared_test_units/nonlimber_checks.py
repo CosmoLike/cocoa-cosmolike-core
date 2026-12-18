@@ -2531,6 +2531,11 @@ def apply_joint_setting(
     """
     # The integration level and projection exits must be applied together for each joint
     # comparison.
+    factors = {}
+    if hasattr(ci, "init_accuracy_boost_cluster"):
+        for name in ("cg", "cc", "cs", "n"):
+            key = f"integration_accuracy_{name}"
+            factors[key] = getattr(like, key, 1.0)
     ci.init_accuracy_boost(
         accuracy_boost=like.accuracyboost,
         integration_accuracy=int(setting["level"]),
@@ -2540,10 +2545,7 @@ def apply_joint_setting(
         integration_accuracy_gk=getattr(like, "integration_accuracy_gk", 1.0),
         integration_accuracy_ks=getattr(like, "integration_accuracy_ks", 1.0),
         integration_accuracy_kk=getattr(like, "integration_accuracy_kk", 1.0),
-        integration_accuracy_cg=getattr(like, "integration_accuracy_cg", 1.0),
-        integration_accuracy_cc=getattr(like, "integration_accuracy_cc", 1.0),
-        integration_accuracy_cs=getattr(like, "integration_accuracy_cs", 1.0),
-        integration_accuracy_n=getattr(like, "integration_accuracy_n", 1.0),
+        **factors,
     )
     ci.init_nonlimber_accuracy_boost(nonlimber_boost=setting["boost"])
     ci.init_nonlimber_tolerance(

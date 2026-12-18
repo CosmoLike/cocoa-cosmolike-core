@@ -180,6 +180,33 @@ void check_cluster_state(std::string_view fname)
 
 
 
+void init_accuracy_boost_cluster(
+    const double integration_accuracy_cg,
+    const double integration_accuracy_cc,
+    const double integration_accuracy_cs,
+    const double integration_accuracy_n
+  )
+{
+  static constexpr std::string_view fname = "init_accuracy_boost_cluster"sv;
+  const std::pair<std::string_view, double> factors[] = {
+    {"integration_accuracy_cg"sv, integration_accuracy_cg},
+    {"integration_accuracy_cc"sv, integration_accuracy_cc},
+    {"integration_accuracy_cs"sv, integration_accuracy_cs},
+    {"integration_accuracy_n"sv, integration_accuracy_n},
+  };
+  for (const auto& [name, factor] : factors) {
+    if (!std::isfinite(factor) || factor <= 0.0) {
+      critical("{}: {} = {} must be finite and positive", fname, name, factor);
+      exit(1);
+    }
+  }
+  cluster.integration_accuracy_cg = integration_accuracy_cg;
+  cluster.integration_accuracy_cc = integration_accuracy_cc;
+  cluster.integration_accuracy_cs = integration_accuracy_cs;
+  cluster.integration_accuracy_n = integration_accuracy_n;
+  Ntable.random = RandomNumber::get_instance().get();
+}
+
 // ============================================================================
 // [SECTION] INIT AND SET FUNCTIONS
 // ============================================================================

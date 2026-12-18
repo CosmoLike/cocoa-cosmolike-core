@@ -28,6 +28,11 @@ void reset_cluster_struct(void)
   cluster.random_pairs = 0;
   cluster.random_area = 0;
 
+  cluster.integration_accuracy_cg = 1.0;
+  cluster.integration_accuracy_cc = 1.0;
+  cluster.integration_accuracy_cs = 1.0;
+  cluster.integration_accuracy_n = 1.0;
+
   cluster.mor_model = CLUSTER_MOR_LOGNORMAL;
   cluster.kernel_mode = CLUSTER_KERNEL_VOLUME;
   cluster.selection_model = CLUSTER_SELECTION_Y6;

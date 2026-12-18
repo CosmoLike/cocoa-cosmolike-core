@@ -144,11 +144,6 @@ typedef struct
   double integration_accuracy_gk; // lens galaxies x CMB lensing
   double integration_accuracy_ks; // CMB lensing x source shear
   double integration_accuracy_kk; // CMB lensing auto spectrum
-  double integration_accuracy_cg; // clusters x galaxies (cosmo2D_cluster.c)
-  double integration_accuracy_cc; // cluster clustering
-  double integration_accuracy_cs; // clusters x source shear
-  double integration_accuracy_n;  // cluster number counts (redshift
-                                  // integral; base order >= 1024)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CONTROL NUM POINTS EVALUATED ON LIMBER DERIVATIVES

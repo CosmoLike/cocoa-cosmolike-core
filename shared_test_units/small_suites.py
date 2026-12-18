@@ -743,7 +743,7 @@ def build_cluster_input_tests(
     ci,  # the project's compiled module
     test_file,  # the project test module that runs each child
 ):
-    """Bind IPCluster and early bounds checks to either compiled interface."""
+    """Bind the joint measurement and early bounds checks to either compiled interface."""
     from .common import assert_aborts, own_process, require_cocoa_environment
 
     class TestClusterInput(unittest.TestCase):
@@ -1618,9 +1618,13 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
             "accuracy_boost": like.accuracyboost,
             "integration_accuracy": INTEGRATION_LEVEL,
         }
+        factors = dict(FACTORS)
+        if not hasattr(ci, "init_accuracy_boost_cluster"):
+            for name in ("cg", "cc", "cs", "n"):
+                factors.pop(f"integration_accuracy_{name}")
         ci.init_accuracy_boost(**nominal)
         baseline = np.array(ci.compute_data_vector_masked(), copy=True)
-        ci.init_accuracy_boost(**nominal, **FACTORS)
+        ci.init_accuracy_boost(**nominal, **factors)
         np.testing.assert_array_equal(ci.compute_data_vector_masked(), baseline)
 
         # Step 3. np.r_[0, cumsum] lists the first row of every probe
@@ -1635,19 +1639,27 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
                 # a probe with no retained rows has nothing to check
                 continue
             # active = a copy of FACTORS with this probe's multiplier at 2
-            active = dict(FACTORS)
+            active = dict(factors)
             active[f"integration_accuracy_{probe}"] = 2.0
             fkem = probe in fkem_probes
-            # every spectrum of the block holds ntheta angular bins
-            ntheta = int(like.ntheta)
+            # The CMB auto-spectrum has one row per bandpower. Only
+            # the correlation functions use the survey's angular bins.
             block_rows = end - start
-            if ntheta <= 0 or block_rows % ntheta != 0:
+            if "kk" == probe:
+                from getdist import IniFile
+
+                dataset = IniFile(os.path.join(like.path, like.data_file))
+                bins = dataset.int("nbp_kk")
+                if block_rows != bins:
+                    raise ValueError(f"kk has {block_rows} rows for {bins} bandpowers")
+            else:
+                bins = int(like.ntheta)
+            if bins <= 0 or block_rows % bins != 0:
                 raise ValueError(
-                    f"{probe} block has {block_rows} rows and {ntheta} angular "
-                    "bins; the bin count must be positive and divide the block. "
-                    "Check the survey binning and probe sizes."
+                    f"{probe} block has {block_rows} rows and {bins} bins. "
+                    "The bin count must be positive and divide the block."
                 )
-            n_spectra = block_rows // ntheta
+            n_spectra = block_rows // bins
             if fkem:
                 terms_before = _fkem_limber_terms(
                     ci,
@@ -1688,7 +1700,7 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
                             f"the {label} FKEM input unchanged; it must update. "
                             "Check the FKEM cache."
                         )
-            ci.init_accuracy_boost(**nominal, **FACTORS)
+            ci.init_accuracy_boost(**nominal, **factors)
             np.testing.assert_array_equal(
                 ci.compute_data_vector_masked(),
                 baseline,

@@ -96,6 +96,12 @@ typedef struct
   uint64_t random_pairs;     // cs / cg / cc pair lists
   uint64_t random_area;      // survey area table area(z)
 
+  // Per-probe cluster quadrature factors.
+  double integration_accuracy_cg;
+  double integration_accuracy_cc;
+  double integration_accuracy_cs;
+  double integration_accuracy_n;
+
   // ---------------------------------------------------------------------------
   // MODEL CHOICES
   // ---------------------------------------------------------------------------

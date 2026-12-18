@@ -273,15 +273,15 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
     double factor;
     const char* accuracy_name;
     if (CLUSTER_CC == stat) {
-      factor = Ntable.integration_accuracy_cc;
+      factor = cluster.integration_accuracy_cc;
       accuracy_name = "integration_accuracy_cc";
     }
     else if (CLUSTER_CG == stat) {
-      factor = Ntable.integration_accuracy_cg;
+      factor = cluster.integration_accuracy_cg;
       accuracy_name = "integration_accuracy_cg";
     }
     else if (CLUSTER_CS == stat) {
-      factor = Ntable.integration_accuracy_cs;
+      factor = cluster.integration_accuracy_cs;
       accuracy_name = "integration_accuracy_cs";
     }
     else {
@@ -292,7 +292,7 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
         nodes_per_panel = 1024;
       }
       max_panels = 1;
-      factor = Ntable.integration_accuracy_n;
+      factor = cluster.integration_accuracy_n;
       accuracy_name = "integration_accuracy_n";
     }
 

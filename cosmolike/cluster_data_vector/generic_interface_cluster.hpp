@@ -102,6 +102,13 @@ constexpr int cluster_nselection = 4;      // see structs_cluster.h
 // initial_setup also clears the cluster measurement and Limber switches
 // through this entry point.
 void reset_cluster();
+void init_accuracy_boost_cluster(
+    const double integration_accuracy_cg = 1.0,
+    const double integration_accuracy_cc = 1.0,
+    const double integration_accuracy_cs = 1.0,
+    const double integration_accuracy_n = 1.0
+  );
+
 
 // probe combination by name ("4x2pt_N", "6x2pt_N", ...): sets
 // like.probe[] for ss/gs/gg (gk, ks, kk off) and cluster.probe[] for

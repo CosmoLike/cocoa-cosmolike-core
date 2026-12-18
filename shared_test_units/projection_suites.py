@@ -1401,36 +1401,14 @@ def nonlimber_tolerance_suite(
                             1.0,
                         ),
                     ),
-                    "integration_accuracy_cg": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_cg",
-                            1.0,
-                        ),
-                    ),
-                    "integration_accuracy_cc": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_cc",
-                            1.0,
-                        ),
-                    ),
-                    "integration_accuracy_cs": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_cs",
-                            1.0,
-                        ),
-                    ),
-                    "integration_accuracy_n": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_n",
-                            1.0,
-                        ),
-                    ),
                 },
             }
+            if hasattr(cls.ci, "init_accuracy_boost_cluster"):
+                for name in ("cg", "cc", "cs", "n"):
+                    key = f"integration_accuracy_{name}"
+                    cls.production["probe_integration_factors"][key] = float(
+                        getattr(cls.like, key, 1.0)
+                    )
             # the emulator path of the likelihoods replaces the yaml
             # accuracy by a fixed low one (boost 0.35, level -1)
             if 1 == int(getattr(
