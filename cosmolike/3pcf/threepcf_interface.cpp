@@ -599,11 +599,11 @@ static void bridge_baseline_3pcf(
 
 // ---------------------------------------------------------------------------
 // Owned variance snapshot from the installed linear power. The matter
-// variance sigma^2(R, z), the variance of the density field smoothed on
-// the scale R, drives both the halo model and the bispectrum fit.
-// This adapter copies the derived quantities out of the shared core
-// tables into arrays the caller owns, so a later cosmology change can
-// never alter a snapshot the caller already holds.
+// variance sigma^2(R,z) describes density fluctuations smoothed on
+// scale R. With variance_source set to shared, Python BiHalofit uses
+// the fit block below to prepare B. The C projection reads B directly.
+// The caller owns each returned array, so changing cosmology cannot
+// alter a snapshot the caller already holds.
 //
 // At each requested redshift the fit block holds
 //   rnl    - R_nl, the radius where the Gaussian-smoothed variance
@@ -720,11 +720,12 @@ static void bind_threepcf_core_bridge(
       py::arg("z").noconvert(), py::arg("mass") = py::none(),
       py::arg("reference_rho") = 0.0, py::arg("include_fit") = true,
       "Copy total-matter variance quantities from the installed linear "
-      "power into new arrays that later cosmology changes cannot alter; "
-      "no cosmology is installed or changed. reference_rho fixes the "
-      "mass-to-radius convention R^3 = 3 M/(4 pi rho); zero selects the "
-      "core matter density. include_fit=False skips the Gaussian fit "
-      "outputs. Halo slopes are d ln sigma/d ln M.");
+      "power into independent arrays without changing cosmology. "
+      "Python BiHalofit can use the Gaussian radius rnl and slope neff "
+      "together with the top-hat sigma8. For halo quantities alone, "
+      "pass mass and include_fit=False to leave those three arrays empty. "
+      "reference_rho fixes R^3 = 3 M/(4 pi rho). Zero selects the core "
+      "matter density. Halo slopes are d ln sigma/d ln M.");
 
   core.def("variance_sampling", []() {
     const auto sampling = threepcf_core_variance_sampling();

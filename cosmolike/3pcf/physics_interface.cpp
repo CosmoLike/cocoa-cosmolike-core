@@ -570,8 +570,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // Refuse a model without a supplied matter bispectrum before any
   // array is read (the header above states the reason).
   if (baseline.empty()) { throw py::value_error(
-    "A theory-supplied matter bispectrum is required; internal C "
-    "BiHalofit has been removed. Supply baseline and omega_m_z."); }
+    "A theory-supplied matter bispectrum is required. Pass a nonempty "
+    "baseline dictionary and omega_m_z."); }
 
   shape_physics(k, 1);
   shape_physics(p_linear0, 1);
@@ -835,14 +835,11 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     input.baseline = &supplied;
   }
 
-  // The compatibility variance dictionary (see the header above) must
-  // hold exactly z, rnl, neff and sigma8, so a misspelled field cannot
-  // silently drop a quantity. The adapter validates the arrays and
-  // keeps them alive in fit_arrays until physics_create_3pcf returns;
-  // the C model never reads them.
-  physics_variance_input_3pcf fit = {};
-  std::vector<physics_array> fit_arrays;
+  // Validate snapshots from callers that still pass them. The theory
+  // producer has already used its smoothing inputs to build the supplied
+  // bispectrum, so the projection needs no pointers to those arrays.
   if (!variance.empty()) {
+    py::ssize_t anchors = 0;
     const char* names[4] = {"z", "rnl", "neff", "sigma8"};
     if (4 != variance.size()) {
       throw py::value_error("variance requires exactly z, rnl, neff, sigma8");
@@ -852,24 +849,18 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
           || !physics_array::check_(variance[name])) {
         throw py::value_error("variance requires contiguous float64 arrays");
       }
-      fit_arrays.push_back(py::reinterpret_borrow<physics_array>(
-        variance[name]));
-      shape_physics(fit_arrays.back(), 1);
-      finite_physics(fit_arrays.back());
-      if (fit_arrays[0].size() != fit_arrays.back().size()) {
+      const auto values = py::reinterpret_borrow<physics_array>(variance[name]);
+      shape_physics(values, 1);
+      finite_physics(values);
+      if (0 == anchors) {
+        anchors = values.size();
+      } else if (anchors != values.size()) {
         throw py::value_error("variance array lengths disagree");
       }
     }
-    if (4 > fit_arrays[0].size()
-        || INT_MAX < fit_arrays[0].size()) {
+    if (4 > anchors) {
       throw py::value_error("variance requires at least four anchors");
     }
-    fit.nz = static_cast<int>(fit_arrays[0].size());
-    fit.z = fit_arrays[0].data();
-    fit.rnl = fit_arrays[1].data();
-    fit.neff = fit_arrays[2].data();
-    fit.sigma8 = fit_arrays[3].data();
-    input.variance = &fit;
   }
 
   return std::make_shared<physics_owner_3pcf>(input);
@@ -1023,8 +1014,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   // Refuse a model without a supplied matter bispectrum before any
   // copy is made (model_physics_common states the reason).
   if (baseline.empty()) { throw py::value_error(
-    "A theory-supplied matter bispectrum is required; internal C "
-    "BiHalofit has been removed. Supply baseline and omega_m_z."); }
+    "A theory-supplied matter bispectrum is required. Pass a nonempty "
+    "baseline dictionary and omega_m_z."); }
 
   const arma::Col<double> wave = copy_column_physics(k);
   const arma::Col<double> linear = copy_column_physics(p_linear0);

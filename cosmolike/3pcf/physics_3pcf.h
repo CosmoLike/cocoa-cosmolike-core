@@ -97,7 +97,7 @@ typedef struct {
 // keeps the cubic interpolation of fastnc, the Python three-point code
 // this model ports, for comparisons.
 //
-// The model copies every buffer during creation and owns its
+// The model copies each table it uses during creation and owns its
 // interpolation data, so the caller may free the inputs once
 // physics_create_3pcf returns.
 //
@@ -108,10 +108,10 @@ typedef struct {
 // (Chevallier-Polarski-Linder, w(a) = w0 + wa (1 - a)) background.
 // Flat lensing geometry remains the provider's responsibility.
 //
-// The smoothing snapshots below are an adapter data type for the
-// theory producer; this projection model never reads them. R_NL is
-// the radius where the smoothed linear density variance reaches one,
-// and n_eff the local slope of the linear power spectrum there.
+// Keep this type and the variance slot below for existing C callers.
+// Python BiHalofit reads the shared core snapshot before supplying B.
+// Projection starts from B and never fits it again. The Python adapters
+// validate any compatibility arrays and leave the C pointer null.
 typedef struct {
   int nz; // anchor count
   const double* z; // piecewise-uniform redshift nodes [nz]

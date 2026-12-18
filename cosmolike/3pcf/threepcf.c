@@ -94,7 +94,7 @@ double threepcf_core_variance_snapshot(
   const int nmass, // mass count; zero omits halo outputs
   const double* mass, // masses [nmass], Msun/h
   const double reference_rho, // reference density; zero uses core rho_m
-  const int include_fit, // 1 also copies Gaussian fit quantities
+  const int include_fit, // 1 copies Gaussian radius and slope plus sigma8
   double* rnl, // nonlinear Gaussian radius [nz], Mpc/h
   double* neff, // effective Gaussian spectral slope [nz]
   double* sigma8, // top-hat rms at 8 Mpc/h [nz]

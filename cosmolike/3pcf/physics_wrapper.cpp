@@ -23,7 +23,7 @@ namespace cosmolike_interface {
 // ---------------------------------------------------------------------------
 
 
-// Build the immutable C model; physics_create_3pcf copies every input.
+// The C model copies the tables it needs during construction.
 physics_owner_3pcf::physics_owner_3pcf(
   // validated arrays and scalars copied into this owner
   const physics_input_3pcf& input
@@ -217,7 +217,6 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   // Compatibility smoothing snapshots (physics_wrapper.hpp): the four
   // arrays must share one anchor count of at least four. The adapter
   // validates them; the C model never reads them.
-  physics_variance_input_3pcf fit = {};
   if (nullptr != variance) {
     const arma::uword count = variance->z.n_elem;
     if (4 > count
@@ -229,12 +228,6 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
         "one common anchor count of at least four");
       std::exit(1);
     }
-    fit.nz = static_cast<int>(count);
-    fit.z = variance->z.memptr();
-    fit.rnl = variance->rnl.memptr();
-    fit.neff = variance->neff.memptr();
-    fit.sigma8 = variance->sigma8.memptr();
-    input.variance = &fit;
   }
 
   feedback_input_3pcf response = {};

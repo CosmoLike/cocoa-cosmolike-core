@@ -1823,7 +1823,8 @@ void bind_threepcf_transform(
       py::arg("padding")=0, py::arg("window")=false,
       py::arg("window_width")=0.25);
 
-  py::class_<bessel_owner_3pcf>(production, "TwoBesselPlan")
+  py::class_<bessel_owner_3pcf>(production, "TwoBesselPlan",
+      "Reusable double-Bessel FFTLog plan on a fixed logarithmic ell grid.")
       .def(py::init<const transform_array&, int, double, double, double,
           double, int, bool, double>(),
           "Retained double-Bessel FFTLog plan on one logarithmic grid ell: "
@@ -1858,7 +1859,9 @@ void bind_threepcf_transform(
     "Return an FFT grid aligned with the requested radial and multipole "
     "bounds.");
 
-  py::class_<transform_owner_3pcf>(production, "TransformPlan")
+  py::class_<transform_owner_3pcf>(production, "TransformPlan",
+      "Reusable projection plan for bispectrum multipoles and aperture "
+      "moments on a fixed triangle grid.")
       .def(py::init<const transform_array&, const transform_array&,
                     const transform_indices&, int, int, double, double, double,
                     double, int, bool, double, int, double, const std::string&,
