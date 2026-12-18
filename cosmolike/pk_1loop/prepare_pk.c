@@ -35,6 +35,11 @@ void peakaverage_rept(int n,
                       double rdrag_mpc,
                       double* smooth)
 {
+  if (n < 4 || !k || !power || !smooth) {
+    log_fatal("peakaverage_rept: need buffers and at least four nodes");
+    exit(EXIT_FAILURE);
+  }
+
   // The release's EH continuum uses cold matter plus baryons in omega_m.
   // The fitting formula for the drag scale here controls T_EH(k); the
   // independently supplied sound horizon dilates the fiducial BAO extrema.
@@ -124,6 +129,13 @@ void continue_rept_power(int n,
                          const double* kout,
                          double* out)
 {
+  if (n < 3 || nout < 1 || !k || !p || !kout || !out
+      || !isfinite(p[0]) || !isfinite(p[n - 1])
+      || p[0] <= 0. || p[n - 1] <= 0.) {
+    log_fatal("continue_rept_power: invalid grid, buffer or endpoint power");
+    exit(EXIT_FAILURE);
+  }
+
   // A natural cubic in P(ln k) gives the logarithmic slopes at each
   // endpoint. These same slopes define the exterior power-law continuation.
   double* x = malloc1d(n);
@@ -132,7 +144,10 @@ void continue_rept_power(int n,
   }
   gsl_spline* spline = gsl_spline_alloc(gsl_interp_cspline, n);
   gsl_interp_accel* lookup = gsl_interp_accel_alloc();
-  gsl_spline_init(spline, x, p, n);
+  if (!spline || !lookup || gsl_spline_init(spline, x, p, n)) {
+    log_fatal("continue_rept_power: cannot prepare GSL spline for %d nodes", n);
+    exit(EXIT_FAILURE);
+  }
   const double lo = gsl_spline_eval_deriv(spline, x[0], lookup) / p[0];
   const double hi = gsl_spline_eval_deriv(spline, x[n - 1], lookup) / p[n - 1];
   for (int i = 0; i < nout; i++) {

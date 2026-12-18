@@ -150,6 +150,11 @@ static inline double sample_spline_pk(
 void interpolate_rept_spline(int n, const double* x, const double* y,
                              int nout, const double* xout, double* out)
 {
+  if (n < 4 || nout < 1 || !x || !y || !xout || !out) {
+    log_fatal("interpolate_rept_spline: invalid buffers or grid dimensions");
+    exit(EXIT_FAILURE);
+  }
+
   double* factor[3];
   pk_scratch_rows(factor, 3, n);
   double* curve = malloc1d(n);

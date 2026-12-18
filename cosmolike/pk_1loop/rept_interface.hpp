@@ -12,6 +12,7 @@ namespace cosmolike_interface {
 struct ReptAnchor {
   arma::vec k;
   int first_observed = 0;
+  int n_observed = 0;
   arma::mat pcb;
   arma::mat smooth;
   arma::mat growth_rate;
@@ -20,7 +21,7 @@ struct ReptAnchor {
   arma::vec fsigma8;
   arma::mat full_moments;
   arma::mat smooth_moments;
-  double displacement;
+  double displacement = 0.0;
 };
 
 ReptAnchor prepare_rept_interface(const arma::vec& redshifts,

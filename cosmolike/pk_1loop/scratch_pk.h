@@ -11,6 +11,10 @@
 static inline size_t pk_scratch_stride(size_t count, size_t element_size)
 {
   const size_t align = 64;
+  if (!element_size || align % element_size) {
+    log_fatal("REPT: element size %zu must divide 64 bytes", element_size);
+    exit(EXIT_FAILURE);
+  }
   const size_t elements = align / element_size;
   if (count > (SIZE_MAX - align) / element_size) {
     log_fatal("REPT: scratch row size overflow");

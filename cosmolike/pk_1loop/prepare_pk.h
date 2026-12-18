@@ -4,7 +4,7 @@
 extern "C" {
 #endif
 
-// Full and smooth output are on the same logarithmic filter axis. The
+// Power and smooth share n >= 4 log-spaced k in [1e-7, 100] h/Mpc. The
 // DESI fiducial acoustic extrema stay fixed as the evaluation grid refines.
 void peakaverage_rept(int n,
                       const double* k,
@@ -16,6 +16,8 @@ void peakaverage_rept(int n,
                       double rdrag_mpc,
                       double* smooth);
 
+// Use n >= 3 increasing positive k with positive endpoint power and
+// nout >= 1 positive targets kout, all wavenumbers in h/Mpc.
 // P versus ln(k) with natural cubic end conditions and power-law tails.
 void continue_rept_power(int n,
                          const double* k,

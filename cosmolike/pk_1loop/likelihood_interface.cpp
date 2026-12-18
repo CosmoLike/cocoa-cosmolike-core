@@ -1,6 +1,7 @@
 #include "cosmolike/generic_interface.hpp"
 #include "likelihood_interface.hpp"
 #include "cosmolike/pk_1loop/multipoles_pk.h"
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -179,7 +180,11 @@ double IPk::get_chi2(const arma::vec& model) const
     throw std::runtime_error(
       "IPk: triangular solve for the whitened residual failed");
   }
-  return arma::dot(white, white);
+  const double chi2 = arma::dot(white, white);
+  if (!std::isfinite(chi2)) {
+    throw std::runtime_error("IPk: chi-squared is not finite");
+  }
+  return chi2;
 }
 
 } // namespace cosmolike_interface

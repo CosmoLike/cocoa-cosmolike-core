@@ -70,9 +70,16 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                                   double min_dilation,
                                   double max_dilation)
 {
-  if (!cosmology.lnPL || !cosmology.lnPL_cb || cosmology.lnPL_nk < 4) {
+  if (!cosmology.lnPL || !cosmology.lnPL_cb || cosmology.lnPL_nk < 4
+      || cosmology.lnPL_nz < 2) {
     throw std::logic_error(
         "Install the shared total and cb spectra before REPT");
+  }
+  if (!std::isfinite(min_dilation) || !std::isfinite(max_dilation)
+      || min_dilation <= 0. || max_dilation <= 0.
+      || min_dilation > max_dilation) {
+    throw std::invalid_argument(
+        "REPT requires finite positive AP dilation bounds in order");
   }
   const double h = cosmology.h0;
   const double ocb = cosmology.Omega_m - cosmology.Omega_nu;
@@ -81,6 +88,7 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   if (!nz || !redshifts.is_finite() || !redshifts.is_sorted("strictascend")
       || redshifts[0] < 0. || !std::isfinite(spectral_index)
       || !std::isfinite(rdrag_mpc) || !(rdrag_mpc > 0)
+      || !std::isfinite(h) || !std::isfinite(ocb) || !std::isfinite(ob)
       || !(h > 0 && ob > 0 && ocb > ob)) {
     throw std::invalid_argument(
         "REPT requires ordered tracer redshifts, positive densities "
@@ -136,6 +144,7 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     throw std::invalid_argument("REPT AP grid exceeds the table size limit");
   }
   data.first_observed = static_cast<int>(left);
+  data.n_observed = nobs;
   const int nt = nobs + data.first_observed + static_cast<int>(right);
   data.k.set_size(nt);
   data.k.subvec(data.first_observed, data.first_observed + nobs - 1) = observed;
@@ -241,7 +250,7 @@ rept_power_templates_interface(const arma::vec& redshifts,
                     data.growth_squared[iz], data.displacement, qparallel[iz],
                     qperp[iz], get_pk_mu_order() / 2, k_observed_h.n_elem,
                     k_observed_h.memptr(), poles.slice_memptr(3 * iz),
-                    data.first_observed, get_pk_table_size());
+                    data.first_observed, data.n_observed);
   }
   return {std::move(poles), std::move(data.sigma8), std::move(data.fsigma8)};
 }

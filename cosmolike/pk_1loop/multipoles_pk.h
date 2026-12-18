@@ -11,7 +11,8 @@ enum {
   REPT_MULTIPOLES = 3
 };
 
-// Evaluate a not-a-knot cubic with at least four ordered input nodes.
+// Not-a-knot cubic on n >= 4 strictly increasing x nodes. The nout >= 1
+// targets xout must be sorted since the cell search moves only forward.
 void interpolate_rept_spline(int n, const double* x, const double* y,
                              int nout, const double* xout, double* out);
 
