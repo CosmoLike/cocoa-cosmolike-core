@@ -19,7 +19,7 @@
 
 #include "radial_weights_cluster.h"
 #include "redshift_spline_cluster.h"
-#include "structs.h"
+#include "cosmolike/structs.h"
 #include "structs_cluster.h"
 
 

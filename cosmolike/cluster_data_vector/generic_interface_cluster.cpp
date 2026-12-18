@@ -1,4 +1,4 @@
-#include "cosmolike/generic_interface_cluster.hpp"
+#include "cosmolike/cluster_data_vector/generic_interface_cluster.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>

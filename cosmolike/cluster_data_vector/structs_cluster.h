@@ -1,5 +1,5 @@
 #include <stdint.h>
-#include "structs.h"
+#include "cosmolike/structs.h"
 
 #ifndef __COSMOLIKE_STRUCTS_CLUSTER_H
 #define __COSMOLIKE_STRUCTS_CLUSTER_H

@@ -11,7 +11,7 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/halo.h"
 #include "cosmolike/structs.h"
-#include "cosmolike/structs_cluster.h"
+#include "cosmolike/cluster_data_vector/structs_cluster.h"
 #include "spectra_cov.h"
 
 // Abort on invalid input like the data-vector layer: print through

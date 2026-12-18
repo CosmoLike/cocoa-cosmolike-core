@@ -9,10 +9,10 @@
 #include "cluster_wrapper_cov.hpp"
 #include "cluster_cov.h"
 #include "cosmolike/halo.h"
-#include "cosmolike/halo_cluster.h"
-#include "cosmolike/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 #include "cosmolike/structs.h"
-#include "cosmolike/structs_cluster.h"
+#include "cosmolike/cluster_data_vector/structs_cluster.h"
 #include "spectra_cov.h"
 #include "spectra_interface_cov.hpp"
 

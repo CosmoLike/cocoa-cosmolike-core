@@ -72,14 +72,14 @@
 
 #include <gsl/gsl_integration.h>
 
-#include "basics.h"
-#include "bias.h"
-#include "cosmo3D.h"
-#include "cosmo2D.h"
-#include "IA.h"
-#include "radial_weights.h"
-#include "redshift_spline.h"
-#include "structs.h"
+#include "cosmolike/basics.h"
+#include "cosmolike/bias.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/cosmo2D.h"
+#include "cosmolike/IA.h"
+#include "cosmolike/radial_weights.h"
+#include "cosmolike/redshift_spline.h"
+#include "cosmolike/structs.h"
 
 #include "structs_cluster.h"
 #include "redshift_spline_cluster.h"

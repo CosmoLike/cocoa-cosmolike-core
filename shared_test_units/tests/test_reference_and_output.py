@@ -1498,7 +1498,11 @@ def test_w0wa_cluster_sources_are_build_specific():
     for name in ("cosmo2D_cluster.c", "generic_interface_cluster.cpp",
                  "generic_interface_cluster.hpp", "structs_cluster.h"):
         saved["files"][core + name] = "old"
-    current = dict(saved, files=dict.fromkeys(saved["files"], "new"))
+    current = dict(saved, files={})
+    for path in saved["files"]:
+        name = Path(path).name
+        current["files"][core + "cluster_data_vector/" + name] = "new"
+    current["files"][core + "cluster_data_vector/README.md"] = "guide"
     assert Survey().computation_identity(saved) != Survey().computation_identity(current)
 
     identity = Optical().computation_identity
@@ -1506,6 +1510,7 @@ def test_w0wa_cluster_sources_are_build_specific():
     assert "old" == saved["files"][core + "structs_cluster.h"]
     for path in (core + "cosmo2D.c", core + "structs.h",
                  core + "covariances/cluster_cov.c",
+                 core + "cluster_data_vector_extra/halo_cluster.c",
                  "projects/survey/interface/MakefileCosmolike",
                  "projects/survey/likelihood/source_cluster.cpp"):
         changed = dict(current, files=dict(current["files"]))

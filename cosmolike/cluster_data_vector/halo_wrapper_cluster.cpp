@@ -34,11 +34,11 @@ namespace py = pybind11;
 #include "cosmolike/structs.h"
 
 // cosmolike: the cluster contract (every header carries its extern "C" guard)
-#include "cosmolike/structs_cluster.h"
-#include "cosmolike/redshift_spline_cluster.h"
-#include "cosmolike/radial_weights_cluster.h"
-#include "cosmolike/halo_cluster.h"
-#include "cosmolike/halo_wrapper_cluster.hpp"
+#include "cosmolike/cluster_data_vector/structs_cluster.h"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_wrapper_cluster.hpp"
 
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the cluster halo model (halo_cluster.c), the

@@ -725,7 +725,8 @@ class W0waAccuracyCore:
         from mcmc_w0wa_fisher import mcmc_support_hash
         if self.CLUSTER_FREE_BUILD:
             makefile = self.PROJECT / 'interface/MakefileCosmolike'
-            if '_cluster.' in makefile.read_text():
+            recipe = makefile.read_text()
+            if '_cluster.' in recipe or 'cluster_data_vector/' in recipe:
                 raise ValueError(
                     f'{makefile} lists cluster code. Remove CLUSTER_FREE_BUILD '
                     'from the w0wa driver and repeat preflight.'
@@ -797,9 +798,14 @@ class W0waAccuracyCore:
                 continue
             # Keep the full record. Only the comparison omits the separate
             # cluster kernels when the project's interface does not use them.
-            if (self.CLUSTER_FREE_BUILD and path.endswith(cluster)
-                    and Path(path).parent == native):
-                continue
+            if self.CLUSTER_FREE_BUILD:
+                # Old records use the flat file names. The covariance
+                # folder is separate and must still be compared.
+                source = Path(path)
+                if native / "cluster_data_vector" in source.parents:
+                    continue
+                if source.parent == native and path.endswith(cluster):
+                    continue
             files[path] = record['files'][path]
         return {'files': files,
                 'prior_physics_sha256': record['prior_physics_sha256'],

@@ -15,11 +15,11 @@ using namespace std::literals; // enables "sv" literal
 #include "cosmolike/generic_interface.hpp"
 
 // cosmolike: the cluster contract (every header carries its extern "C" guard)
-#include "cosmolike/structs_cluster.h"
-#include "cosmolike/redshift_spline_cluster.h"
-#include "cosmolike/radial_weights_cluster.h"
-#include "cosmolike/halo_cluster.h"
-#include "cosmolike/cosmo2D_cluster.h"
+#include "cosmolike/cluster_data_vector/structs_cluster.h"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
 
 #ifndef __COSMOLIKE_GENERIC_INTERFACE_CLUSTER_HPP
 #define __COSMOLIKE_GENERIC_INTERFACE_CLUSTER_HPP

@@ -6,14 +6,14 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo.h"
-#include "cosmolike/halo_cluster.h"
+#include "cosmolike/cluster_data_vector/halo_cluster.h"
 #include "cosmolike/structs.h"
-#include "cosmolike/structs_cluster.h"
+#include "cosmolike/cluster_data_vector/structs_cluster.h"
 #include "simde/x86/fma.h"
 #include "spectra_cov.h"
 #include "cosmolike/bias.h"
 #include "cosmolike/radial_weights.h"
-#include "cosmolike/redshift_spline_cluster.h"
+#include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 
 typedef simde__m128d v2d;
 

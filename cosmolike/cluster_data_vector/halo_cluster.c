@@ -7,12 +7,12 @@
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_sf.h>
 
-#include "basics.h"
-#include "cosmo3D.h"
-#include "halo.h"
+#include "cosmolike/basics.h"
+#include "cosmolike/cosmo3D.h"
+#include "cosmolike/halo.h"
 #include "halo_cluster.h"
 #include "redshift_spline_cluster.h"
-#include "structs.h"
+#include "cosmolike/structs.h"
 #include "structs_cluster.h"
 
 #include "log.c/src/log.h"

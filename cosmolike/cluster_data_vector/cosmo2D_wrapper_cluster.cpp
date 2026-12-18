@@ -38,8 +38,8 @@ namespace py = pybind11;
 
 // cosmolike: the cluster contract (every cluster C header, the Y transform
 // matrix and the selection-bias factor of the joint data vector)
-#include "cosmolike/generic_interface_cluster.hpp"
-#include "cosmolike/cosmo2D_wrapper_cluster.hpp"
+#include "cosmolike/cluster_data_vector/generic_interface_cluster.hpp"
+#include "cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.hpp"
 
 // ---------------------------------------------------------------------------
 // Pybind-facing batch evaluators of the cluster 2D statistics: the
