@@ -1,0 +1,497 @@
+#include "cosmolike/cmb_data_vector/generic_interface_cmb.hpp"
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
+
+#include <boost/algorithm/string.hpp>
+#include <cmath>
+#include <string_view>
+#include <utility>
+
+using namespace std::literals;
+using spdlog::debug;
+using spdlog::critical;
+
+namespace cosmolike_interface
+{
+using matrix = arma::Mat<double>;
+using vector = arma::Col<double>;
+
+static constexpr std::string_view errbegins = "Begins Execution"sv;
+static constexpr std::string_view errends = "Ends Execution"sv;
+static constexpr std::string_view errorns2 = "{}: {}={} not supported"sv;
+static constexpr std::string_view erroric0 = "{}: {} incompatible input"sv;
+
+IPCMB& IPCMB::get_instance()
+{
+  static IPCMB instance;
+  if (NULL == instance.params_) {
+    instance.params_ = &cmb;
+  }
+  return instance;
+}
+
+void IPCMB::reset()
+{
+  this->is_wxk_fwhm_set_ = false;
+  this->is_wxk_lminmax_set_ = false;
+  this->is_wxk_healpix_window_set_ = false;
+  this->is_kk_bandpower_ = false;
+  this->is_kk_binning_matrix_set_ = false;
+  this->is_kk_offset_set_ = false;
+  this->is_alpha_Hartlap_cov_kkkk_set_ = false;
+  return;
+}
+
+bool IPCMB::is_kk_bandpower() const
+{
+  return this->is_kk_bandpower_;
+}
+
+void IPCMB::update_cache(const uint64_t random)
+{
+  this->params_->random = random;
+  return;
+}
+
+void IPCMB::set_wxk_beam_size(const double fwhm)
+{
+  this->params_->fwhm = fwhm;
+  this->is_wxk_fwhm_set_ = true;
+  return;
+}
+
+void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
+{
+  this->params_->lk_wxk[RANGE_MIN] = lmin;
+  this->params_->lk_wxk[RANGE_MAX] = lmax;
+  this->is_wxk_lminmax_set_ = true;
+  return;
+}
+
+void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
+{
+  this->params_->alpha_Hartlap_cov_kkkk = alpha;
+  this->is_alpha_Hartlap_cov_kkkk_set_ = true;
+  return;
+}
+
+double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
+{
+  static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
+  if (!this->is_kk_binning_matrix_set_) [[unlikely]] {
+    spdlog::critical(errornset, fn, "is_kk_binning_matrix_set_"); exit(1);
+  }
+  const int nbp  = this->get_nbins_kk_bandpower();
+  const int lmax = this->get_lmax_kk_bandpower();
+  const int lmin = this->get_lmin_kk_bandpower();
+  const int ncl  = lmax - lmin + 1;
+  if (ci >= nbp || ci < 0) [[unlikely]] {
+    spdlog::critical(errornv, fn, ci, 0, nbp); exit(1);
+  }
+  if (cj >= ncl || cj < 0) [[unlikely]] {
+    spdlog::critical(errornv, fn, cj, 0, ncl); exit(1);
+  }
+  return this->params_->binning_matrix_kk[ci][cj];
+}
+
+double IPCMB::get_kk_theory_offset(const int ci) const
+{
+  static constexpr std::string_view fn = "IPCMB::get_kk_theory_offset"sv;
+  if (!this->is_kk_offset_set_) [[unlikely]] {
+    spdlog::critical(errornset, fn, "is_kk_offset_set_"); exit(1);
+  }
+  const int nbp = this->get_nbins_kk_bandpower();
+  if (ci >= nbp || ci < 0) [[unlikely]] {
+    spdlog::critical(errornv, fn, ci, 0, nbp); exit(1);
+  }
+  return this->params_->theory_offset_kk[ci];
+}
+
+double IPCMB::get_alpha_Hartlap_cov_kkkk() const
+{
+  static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
+  if (!this->is_alpha_Hartlap_cov_kkkk_set_) [[unlikely]] {
+    spdlog::critical(errornset , fn,"is_alpha_Hartlap_cov_kkkk_set_"); exit(1);
+  }
+  return this->params_->alpha_Hartlap_cov_kkkk;
+}
+
+int IPCMB::get_nbins_kk_bandpower() const
+{
+  return this->params_->nbp_kk;
+}
+
+int IPCMB::get_lmin_kk_bandpower() const
+{
+  return this->params_->lbp_kk[RANGE_MIN];
+}
+
+int IPCMB::get_lmax_kk_bandpower() const
+{
+  return this->params_->lbp_kk[RANGE_MAX];
+}
+
+// Configure the w_xk real-space cross correlation with CMB lensing through
+// the IPCMB singleton (a front end to the C global struct cmb).
+//
+// Writes cmb.fwhm (input beam fwhm in arcmin, stored in rad),
+// cmb.lk_wxk[RANGE_MIN] and cmb.lk_wxk[RANGE_MAX], and the tabulated
+// HealPix window (cmb.healpixwin = column 1 of healpixwin_filename).
+//
+// Cache invalidation:
+// bumps cmb.random so tables keyed on it rebuild.
+//
+// Parameters:
+//   lmin                - lowest multipole of the w_xk sum (cmb.lk_wxk[RANGE_MIN])
+//   lmax                - highest multipole of the w_xk sum (cmb.lk_wxk[RANGE_MAX])
+//   fwhm                - CMB beam fwhm (arcmin; stored in rad)
+//   healpixwin_filename - table whose column 1 is the HealPix window
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_cmb_cross_correlation (
+    const int lmin,
+    const int lmax,
+    const double fwhm, // fwhm = beam size in arcmin
+    std::string healpixwin_filename
+  )
+{
+  static constexpr std::string_view fname = "init_cmb_cross_correlation"sv;
+  debug("{}: {}", fname, errbegins);
+  IPCMB& cmb = IPCMB::get_instance();
+  // fwhm = beam size in arcmin - cmb.fwhm = beam size in rad
+  cmb.set_wxk_beam_size(fwhm*2.90888208665721580e-4);
+  cmb.set_wxk_lminmax(lmin, lmax);
+  cmb.set_wxk_healpix_window(healpixwin_filename);
+  cmb.update_cache(RandomNumber::get_instance().get());
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Configure the CMB lensing auto-spectrum (kk) bandpower compression
+// through the IPCMB singleton.
+//
+// Writes cmb.nbp_kk and cmb.lbp_kk[RANGE_MIN, RANGE_MAX], the nbins x
+// (lmax - lmin + 1) binning matrix, the per-band theory offsets (zeros
+// when theory_offset is an empty string) and the Hartlap alpha that
+// IP::set_inv_cov applies to the kkkk covariance block.
+//
+// The Hartlap alpha debiases an inverse covariance estimated from a
+// finite set of simulated realizations: the unbiased estimate is
+// alpha * (sample cov)^-1 with
+//
+//   alpha = (N_sim - N_data - 2) / (N_sim - 1) < 1
+//
+// (Hartlap et al. 2007). The caller computes alpha; IP::set_inv_cov
+// applies it by dividing the kkkk covariance block by alpha before the
+// joint inversion, which scales that block of the inverse by exactly
+// alpha when kk has no cross-covariance with the other probes.
+//
+// Cache invalidation:
+// bumps cmb.random so tables keyed on it rebuild.
+//
+// Parameters:
+//   nbins          - number of kk band powers (> 0)
+//   lmin           - lowest multipole entering the bands (> 0)
+//   lmax           - highest multipole entering the bands (> 0)
+//   binning_matrix - file with the nbins x (lmax - lmin + 1) matrix
+//   theory_offset  - file with per-band offsets ("" = zeros)
+//   alpha          - Hartlap alpha for the kkkk covariance block
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_cmb_auto_bandpower (
+    const int nbins,
+    const int lmin,
+    const int lmax,
+    std::string binning_matrix,
+    std::string theory_offset,
+    const double alpha
+  )
+{
+  static constexpr std::string_view fname = "init_cmb_auto_bandpower"sv;
+  debug("{}: Begins", fname);
+  IPCMB& cmb = IPCMB::get_instance();
+  cmb.set_kk_binning_bandpower(nbins, lmin, lmax);
+  cmb.set_kk_binning_mat(binning_matrix);
+  cmb.set_kk_theory_offset(theory_offset);
+  cmb.set_alpha_Hartlap_cov_kkkk(alpha);
+  cmb.update_cache(RandomNumber::get_instance().get());
+  debug("{}: Ends", fname);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// The auto-spectrum uses measured band powers when supplied. Its
+// covariance correction applies only within that block.
+void append_cmb_blocks(DataVectorLayout& layout, Space space)
+{
+  const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
+  const auto& bands = IPCMB::get_instance();
+  const bool binned = 1 == bands.is_kk_bandpower();
+  layout.append("gk", bins*redshift.clustering_nbin, like.probe[PROBE_GK]);
+  layout.append("ks", bins*redshift.shear_nbin, like.probe[PROBE_KS]);
+  layout.append("kk", binned ? bands.get_nbins_kk_bandpower() : like.Ncl,
+    like.probe[PROBE_KK], {}, binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.);
+}
+
+void fill_cmb_blocks(
+    vector& dv,
+    const DataVectorLayout& layout,
+    Space space
+  )
+{
+  const IP& survey = IP::get_instance();
+  const auto& gk = layout.block("gk");
+  const auto& ks = layout.block("ks");
+  const auto& kk = layout.block("kk");
+  if (space != Space::real) {
+    critical("CMB cross-correlations require angular bins");
+    exit(1);
+  }
+  if (gk.enabled) {
+    for (int nz=0; nz<redshift.clustering_nbin; nz++) {
+      for (int i=0; i<Ntable.Ntheta; i++) {
+        const int index = gk.offset + Ntable.Ntheta*nz + i;
+        if (survey.get_mask(index)) {
+          dv(index) = w_gk_tomo(i, nz, 1);
+        }
+      }
+    }
+  }
+  if (ks.enabled) {
+    for (int nz=0; nz<redshift.shear_nbin; nz++) {
+      for (int i=0; i<Ntable.Ntheta; i++) {
+        const int index = ks.offset + Ntable.Ntheta*nz + i;
+        if (survey.get_mask(index)) {
+          dv(index) = w_ks_tomo(i, nz, 1);
+        }
+      }
+    }
+  }
+  if (!kk.enabled) {
+    return;
+  }
+  IPCMB& bands = IPCMB::get_instance();
+  if (0 == bands.is_kk_bandpower()) {
+    for (int i=0; i<like.Ncl; i++) {
+      const int index = kk.offset + i;
+      if (survey.get_mask(index)) {
+        const double ell = like.ell[i];
+        dv(index) = (ell <= limits.LMIN_tab) ?
+          C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
+      }
+    }
+    return;
+  }
+
+  // Sum in increasing multipole order before subtracting the offset.
+  const int low = bands.get_lmin_kk_bandpower();
+  const int high = bands.get_lmax_kk_bandpower();
+  for (int ell=low; ell<=high; ell++) {
+    const double power = (ell <= limits.LMIN_tab) ?
+      C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
+    for (int j=0; j<kk.size; j++) {
+      const int index = kk.offset + j;
+      if (survey.get_mask(index)) {
+        dv(index) += power*bands.get_kk_binning_matrix(j, ell-low);
+      }
+    }
+  }
+  for (int j=0; j<kk.size; j++) {
+    const int index = kk.offset + j;
+    if (survey.get_mask(index)) {
+      dv(index) -= bands.get_kk_theory_offset(j);
+    }
+  }
+}
+
+void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
+{
+  const IP& survey = IP::get_instance();
+  for (const auto& name : {"gk", "ks", "kk"}) {
+    const auto& block = layout.block(name);
+    if (!block.enabled) {
+      continue;
+    }
+    for (int i=0; i<block.size; i++) {
+      const int index = block.offset + i;
+      if (!survey.get_mask(index)) {
+        dv(index) = 0.;
+      }
+      else if (block.name == "ks") {
+        dv(index) *= 1.0 + nuisance.shear_calibration_m[i/Ntable.Ntheta];
+      }
+    }
+  }
+}
+
+// Class IPCMB MEMBER FUNCTIONS
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Load the HealPix window applied to the w_xk real-space cross
+// correlation: cmb.healpixwin[l] = column 1 of the file,
+// cmb.healpixwin_ncls = row count. Sets is_wxk_healpix_window_set_.
+//
+// Parameters:
+//   healpixwin_filename - table whose column 1 is the window (row = l)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
+  static constexpr std::string_view fname = "IPCMB::set_wxk_healpix_window"sv;
+  debug("{}: {}", fname, errbegins);
+  matrix table = read_table(healpixwin_filename);
+  this->params_->healpixwin_ncls = static_cast<int>(table.n_rows);
+  if (this->params_->healpixwin != NULL) {
+    free(this->params_->healpixwin);
+  }
+  this->params_->healpixwin = (double*) malloc1d(this->params_->healpixwin_ncls);
+  for (int i=0; i<this->params_->healpixwin_ncls; i++) {
+    this->params_->healpixwin[i] = static_cast<double>(table(i,1));
+  }
+  this->is_wxk_healpix_window_set_ = true;
+  debug("{}: {}", fname, errends);
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Load the kk bandpower binning matrix, nbins x (lmax - lmin + 1), into
+// cmb.binning_matrix_kk. Requires set_kk_binning_bandpower first (sizes
+// and the bandpower flag), else critical() + exit(1). Sets
+// is_kk_binning_matrix_set_.
+//
+// Parameters:
+//   binned_matrix_filename - file with the nbins x (lmax - lmin + 1) matrix
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
+{
+  static constexpr std::string_view fname = "IPCMB::set_kk_binning_mat"sv;
+  debug("{}: {}", fname, errbegins);
+  if(!this->is_kk_bandpower_) [[unlikely]] {
+    critical(erroric0, fname, "is_kk_bandpower"); exit(1);
+  }
+  matrix table = read_table(binned_matrix_filename);
+
+  const int nbp  = this->get_nbins_kk_bandpower();
+  const int lmax = this->get_lmax_kk_bandpower();
+  const int lmin = this->get_lmin_kk_bandpower();
+  const int ncl  = lmax - lmin + 1;
+
+  if (this->params_->binning_matrix_kk != NULL) {
+    free(this->params_->binning_matrix_kk);
+  }
+  this->params_->binning_matrix_kk = (double**) malloc2d(nbp, ncl);
+
+  #pragma omp parallel for schedule(static)
+  for (int i=0; i<nbp; i++) {
+    for (int j=0; j<ncl; j++) {
+      this->params_->binning_matrix_kk[i][j] = table(i,j);
+    }
+  }
+  debug("{}: kk binning matrix has {} x {} elements", fname, nbp, ncl);
+  debug("{}: {}", fname, errends);
+  this->is_kk_binning_matrix_set_ = true;
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Load the per-band kk theory offsets (column 0 of the file), or zeros
+// when the filename is empty. Requires set_kk_binning_bandpower first,
+// else critical() + exit(1). Sets is_kk_offset_set_.
+//
+// Parameters:
+//   theory_offset_filename - column-0 offsets file; "" installs zeros
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
+{
+  static constexpr std::string_view fname = "IPCMB::set_kk_theory_offset"sv;
+  debug("{}: {}", fname, errbegins);
+  if(!this->is_kk_bandpower_) [[unlikely]] {
+    critical(erroric0, fname, "is_kk_bandpower"); exit(1);
+  }
+  const int nbp = this->get_nbins_kk_bandpower();
+  if (this->params_->theory_offset_kk != NULL) {
+    free(this->params_->theory_offset_kk);
+  }
+  this->params_->theory_offset_kk = (double*) malloc1d(nbp);
+
+  if (!theory_offset_filename.empty()) {
+    matrix table = read_table(theory_offset_filename);
+    for (int i=0; i<nbp; i++) {
+      this->params_->theory_offset_kk[i] = static_cast<double>(table(i,0));
+    }
+  }
+  else {
+    for (int i=0; i<nbp; i++) {
+      this->params_->theory_offset_kk[i] = 0.0;
+    }
+  }
+  debug("{}: CMB theory offset has {} elements", fname, nbp);
+  debug("{}: {}", fname, errends);
+  this->is_kk_offset_set_ = true;
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Declare the kk bandpower compression: cmb.nbp_kk bands over multipoles
+// [lmin, lmax], and raise the is_kk_bandpower_ flag that gates the other
+// kk setters and the Hartlap scaling in IP::set_inv_cov.
+//
+// Validation: nb, lmin, lmax > 0, else critical() + exit(1).
+//
+// Parameters:
+//   nb   - number of kk band powers (cmb.nbp_kk)
+//   lmin - lowest multipole entering the bands (cmb.lbp_kk[RANGE_MIN])
+//   lmax - highest multipole entering the bands (cmb.lbp_kk[RANGE_MAX])
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void IPCMB::set_kk_binning_bandpower (
+    const int nb,
+    const int lmin,
+    const int lmax
+  )
+{
+  static constexpr std::string_view fname = "IPCMB::set_kk_binning_bandpower"sv;
+  debug("{}: {}", fname, errbegins);
+  if (!(nb > 0)) [[unlikely]] {
+    critical(errorns2, fname, "nbins", nb); exit(1);
+  }
+  if (!(lmin > 0)) [[unlikely]] {
+    critical(errorns2, fname, "lmin", lmin); exit(1);
+  }
+  if (!(lmax > 0)) [[unlikely]] {
+    critical(errorns2, fname, "lmax", lmax); exit(1);
+  }
+  debug("{}: {} = {} selected.", fname, "nbins", nb);
+  debug("{}: {} = {} selected.", fname, "lmin", lmin);
+  debug("{}: {} = {} selected.", fname, "lmax", lmax);
+  this->is_kk_bandpower_ = 1;
+  this->params_->nbp_kk  = nb;
+  this->params_->lbp_kk[RANGE_MIN] = lmin;
+  this->params_->lbp_kk[RANGE_MAX] = lmax;
+  debug("{}: {}", fname, errends);
+}
+
+} // namespace cosmolike_interface

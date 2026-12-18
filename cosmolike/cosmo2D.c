@@ -817,22 +817,6 @@ void C_gg_tomo_limber_fill(
     double* RESTRICT out
   );
 
-void C_gk_tomo_limber_fill(
-    const int nz,
-    const int lmin,
-    const int lmax,
-    const double* RESTRICT ln_ell,
-    double* RESTRICT out
-  );
-
-void C_ks_tomo_limber_fill(
-    const int nz,
-    const int lmin,
-    const int lmax,
-    const double* RESTRICT ln_ell,
-    double* RESTRICT out
-  );
-
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------

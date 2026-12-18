@@ -232,171 +232,6 @@ class IP {
 };
 
 
-// Class IPCMB (Interface to the Cosmolike C global struct CMBparams cmb)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Front end to the C global cmb (CMBparams): the CMB-lensing settings.
-// get_instance() binds params_ to &cmb, so every setter/getter below
-// reads and writes the C struct the cosmo2D.c kernels consume.
-//
-// Two kk representations coexist; is_kk_bandpower_ selects one:
-//   bandpower = nbp_kk bands: binning_matrix_kk compresses C_kk(L)
-//               over [lminbp, lmaxbp], theory_offset_kk is subtracted
-//               per band (primary-CMB marginalization), and
-//               alpha_Hartlap_cov_kkkk rescales the kkkk covariance
-//               block (IP::set_inv_cov)
-//   plain Ncl = C_kk read directly at the like.Ncl bin-center ells,
-//               no matrix, offset or Hartlap factor
-//
-// "wxk" names the real-space w_xk = (galaxy or shear) x CMB-kappa
-// cross settings: the kappa-map beam and multipole range consumed by
-// the beam/window functions of cosmo2D.c.
-//
-// name = meaning of the wrapped fields:
-//   fwhm                   = kappa-map beam fwhm (rad)
-//   healpixwin             = HealPix pixel window, one entry per l
-//   lk_wxk[RANGE_MIN/MAX]  = multipole range of the w_xk sums
-//   nbp_kk                 = number of kk band powers
-//   lbp_kk[RANGE_MIN/MAX]  = multipole range entering the bands
-//   binning_matrix_kk      = (nbp) x (lmax - lmin + 1) band weights
-//   theory_offset_kk       = per-band offset subtracted from theory
-//   alpha_Hartlap_cov_kkkk = kkkk covariance debias factor
-//
-// Several functions in this header bind IPCMB& cmb locally; inside
-// them that name shadows the C global struct the class wraps.
-// ---------------------------------------------------------------------------
-class IPCMB
-{
-private:
-  static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call"sv;
-  static constexpr std::string_view errornv = "{}: idx i={} not supported (min={},max={})"sv;
-public:
-    static IPCMB& get_instance() {
-      static IPCMB instance;
-      if (NULL == instance.params_) {
-        instance.params_ = &cmb;
-      }
-      return instance;
-    }
-    ~IPCMB() = default;
-
-    // forget every option set (initial_setup): the flags return to their
-    // constructed values; the cmb struct has its own reset_cmb_struct
-    void reset() {
-      this->is_wxk_fwhm_set_ = false;
-      this->is_wxk_lminmax_set_ = false;
-      this->is_wxk_healpix_window_set_ = false;
-      this->is_kk_bandpower_ = false;
-      this->is_kk_binning_matrix_set_ = false;
-      this->is_kk_offset_set_ = false;
-      this->is_alpha_Hartlap_cov_kkkk_set_ = false;
-      return;
-    }
-    
-    bool is_kk_bandpower() const {
-      return this->is_kk_bandpower_;
-    }
-
-    void update_cache(const double random) {
-      this->params_->random = random;
-      return;
-    }
-    
-    void set_wxk_beam_size(const double fwhm) {
-      this->params_->fwhm = fwhm;
-      this->is_wxk_fwhm_set_ = true;
-      return;
-    }
-    
-    void set_wxk_lminmax(const int lmin, const int lmax) {
-      this->params_->lk_wxk[RANGE_MIN] = lmin;
-      this->params_->lk_wxk[RANGE_MAX] = lmax;
-      this->is_wxk_lminmax_set_ = true;
-      return;
-    }
-    
-    void set_alpha_Hartlap_cov_kkkk(const double alpha) {
-      this->params_->alpha_Hartlap_cov_kkkk = alpha;
-      this->is_alpha_Hartlap_cov_kkkk_set_ = true;
-      return;
-    }
-
-    void set_wxk_healpix_window(std::string healpixwin_filename);
-
-    void set_kk_binning_mat(std::string binned_matrix_filename);
-
-    void set_kk_theory_offset(std::string theory_offset_filename);
-    
-    void set_kk_binning_bandpower(const int, const int, const int);
-
-    double get_kk_binning_matrix(const int ci, const int cj) const {
-      static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
-      if (!this->is_kk_binning_matrix_set_) [[unlikely]] {
-        spdlog::critical(errornset, fn, "is_kk_binning_matrix_set_"); exit(1);
-      }
-      const int nbp  = this->get_nbins_kk_bandpower();
-      const int lmax = this->get_lmax_kk_bandpower();
-      const int lmin = this->get_lmin_kk_bandpower();
-      const int ncl  = lmax - lmin + 1;
-      if (ci >= nbp || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, nbp); exit(1);
-      }
-      if (cj >= ncl || cj < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, cj, 0, ncl); exit(1);
-      }
-      return this->params_->binning_matrix_kk[ci][cj];
-    }
-
-    double get_kk_theory_offset(const int ci) const {
-      static constexpr std::string_view fn = "IPCMB::get_kk_theory_offset"sv;
-      if (!this->is_kk_offset_set_) [[unlikely]] {
-        spdlog::critical(errornset, fn, "is_kk_offset_set_"); exit(1);
-      }
-      const int nbp = this->get_nbins_kk_bandpower();
-      if (ci >= nbp || ci < 0) [[unlikely]] {
-        spdlog::critical(errornv, fn, ci, 0, nbp); exit(1);
-      }
-      return this->params_->theory_offset_kk[ci];
-    }
-
-    double get_alpha_Hartlap_cov_kkkk() const {
-      static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
-      if (!this->is_alpha_Hartlap_cov_kkkk_set_) [[unlikely]] {
-        spdlog::critical(errornset , fn,"is_alpha_Hartlap_cov_kkkk_set_"); exit(1);
-      }
-      return this->params_->alpha_Hartlap_cov_kkkk;
-    }
-    
-    int get_nbins_kk_bandpower() const {
-      return this->params_->nbp_kk; 
-    }
-    
-    int get_lmin_kk_bandpower() const {
-      return this->params_->lbp_kk[RANGE_MIN]; 
-    }
-    
-    int get_lmax_kk_bandpower() const {
-      return this->params_->lbp_kk[RANGE_MAX];
-    }
-
-  private: 
-    CMBparams* params_ = NULL;
-    bool is_wxk_fwhm_set_ = false;
-    bool is_wxk_lminmax_set_ = false;
-    bool is_wxk_healpix_window_set_ = false;
-    bool is_kk_bandpower_ = false;
-    bool is_kk_binning_matrix_set_ = false; 
-    bool is_kk_offset_set_ = false; 
-    bool is_alpha_Hartlap_cov_kkkk_set_ = false; 
-    IPCMB() = default;
-    IPCMB(IPCMB const&) = delete; 
-};
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Class PointMass
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -728,23 +563,7 @@ void init_binning_real_space(
     const double theta_max_arcmin
   );
 
-void init_cmb_auto_bandpower (
-    const int nbins, 
-    const int lmin, 
-    const int lmax,
-    std::string binning_matrix, 
-    std::string theory_offset,
-    const double alpha
-  );
-
 void init_cosmo_runmode(const bool is_linear);
-
-void init_cmb_cross_correlation (
-    const int lmin, 
-    const int lmax, 
-    const double fwhm, // fwhm = beam size in arcmin
-    std::string healpixwin_filename
-  );
 
 void init_IA_fastpt(
     const int IA_MODEL, 
@@ -959,17 +778,6 @@ void calibrate_3x2pt_blocks(
   );
 arma::Col<double> compute_3x2pt(Space space);
 arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
-
-void append_cmb_blocks(DataVectorLayout& layout, Space space);
-void fill_cmb_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout,
-    Space space
-  );
-void calibrate_cmb_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout
-  );
 
 } // namespace cosmolike_interface
 #endif

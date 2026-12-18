@@ -83,7 +83,6 @@ arma::Cube<double> w_gammat_tomo_cpp();
 
 arma::Cube<double> w_gg_tomo_cpp();
 
-arma::Mat<double> w_ks_tomo_cpp();
 
 // ---------------------------------------------------------------------------
 // Fourier-space C_l: shear-shear (EE, BB tuple)
@@ -130,39 +129,13 @@ arma::Cube<double> C_gg_tomo_cpp(const arma::Col<double> l);
 // Fourier-space C_l: galaxy x CMB lensing
 // ---------------------------------------------------------------------------
 
-double C_gk_tomo_limber_cpp(
-    const double l, 
-    const int ni
-  );
-
-arma::Mat<double> C_gk_tomo_limber_cpp(
-    const arma::Col<double> l
-  );
-
 // ---------------------------------------------------------------------------
 // Fourier-space C_l: CMB lensing x shear
 // ---------------------------------------------------------------------------
 
-double C_ks_tomo_limber_cpp(
-    const double l, 
-    const int ni
-  );
-
-arma::Mat<double> C_ks_tomo_limber_cpp(
-    const arma::Col<double> l
-  );
-
 // ---------------------------------------------------------------------------
 // Fourier-space C_l: CMB lensing auto
 // ---------------------------------------------------------------------------
-
-double C_kk_limber_cpp(
-    const double l
-  );
-
-arma::Col<double> C_kk_limber_cpp(
-    const arma::Col<double> l
-  );
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

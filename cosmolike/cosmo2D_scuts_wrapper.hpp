@@ -47,11 +47,7 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
 // -----------------------------------------------------------------------------
 
 // dlnw_ks/dlnk at one k / at many k (real space, all source bins)
-arma::Mat<double> dlnw_ks_dlnk_tomo_cpp(const double k);
 
-py::array_t<double,py::array::f_style> dlnw_ks_dlnk_tomo_cpp(
-    const arma::Col<double> k
-  );
 
 // -----------------------------------------------------------------------------
 
@@ -68,15 +64,7 @@ py::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
 // -----------------------------------------------------------------------------
 
 // RF of w_ks at one (kmax, theta, source bin) / on a kmax grid
-double RF_w_ks_tomo_cpp(
-    const double k,
-    const int nt,
-    const int ni
-  );
 
-py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
-    const arma::Col<double> k
-  );
 
 // -----------------------------------------------------------------------------
 
@@ -96,16 +84,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 // -----------------------------------------------------------------------------
 
 // dlnC_ks/dlnk at one (k, l, source bin) / on a (k, l) grid
-double dlnC_ks_dlnk_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni
-  );
 
-py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
-    const arma::Col<double> k,
-    const arma::Col<double> l
-  );
 
 // -----------------------------------------------------------------------------
 
@@ -123,16 +102,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
 // -----------------------------------------------------------------------------
 
 // RF of C_ks at one (kmax, l, source bin) / on a (kmax, l) grid
-double RF_C_ks_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni
-  );
 
-py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
-    const arma::Col<double> k,
-    const arma::Col<double> l
-  );
 
 // -----------------------------------------------------------------------------
 

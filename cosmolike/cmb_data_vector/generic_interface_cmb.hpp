@@ -1,0 +1,122 @@
+#pragma once
+#include "cosmolike/generic_interface.hpp"
+
+namespace cosmolike_interface
+{
+// Class IPCMB (Interface to the Cosmolike C global struct CMBparams cmb)
+
+// ---------------------------------------------------------------------------
+// Front end to the C global cmb (CMBparams): the CMB-lensing settings.
+// get_instance() binds params_ to &cmb, so every setter/getter below
+// reads and writes the C struct the cosmo2D.c kernels consume.
+//
+// Two kk representations coexist; is_kk_bandpower_ selects one:
+//   bandpower = nbp_kk bands: binning_matrix_kk compresses C_kk(L)
+//               over [lminbp, lmaxbp], theory_offset_kk is subtracted
+//               per band (primary-CMB marginalization), and
+//               alpha_Hartlap_cov_kkkk rescales the kkkk covariance
+//               block (IP::set_inv_cov)
+//   plain Ncl = C_kk read directly at the like.Ncl bin-center ells,
+//               no matrix, offset or Hartlap factor
+//
+// "wxk" names the real-space w_xk = (galaxy or shear) x CMB-kappa
+// cross settings: the kappa-map beam and multipole range consumed by
+// the beam/window functions of cosmo2D.c.
+//
+// name = meaning of the wrapped fields:
+//   fwhm                   = kappa-map beam fwhm (rad)
+//   healpixwin             = HealPix pixel window, one entry per l
+//   lk_wxk[RANGE_MIN/MAX]  = multipole range of the w_xk sums
+//   nbp_kk                 = number of kk band powers
+//   lbp_kk[RANGE_MIN/MAX]  = multipole range entering the bands
+//   binning_matrix_kk      = (nbp) x (lmax - lmin + 1) band weights
+//   theory_offset_kk       = per-band offset subtracted from theory
+//   alpha_Hartlap_cov_kkkk = kkkk covariance debias factor
+//
+// Several functions in this header bind IPCMB& cmb locally; inside
+// them that name shadows the C global struct the class wraps.
+// ---------------------------------------------------------------------------
+class IPCMB
+{
+private:
+  static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call";
+  static constexpr std::string_view errornv = "{}: idx i={} not supported (min={},max={})";
+public:
+    static IPCMB& get_instance();
+    ~IPCMB() = default;
+
+    // forget every option set (initial_setup): the flags return to their
+    // constructed values; the cmb struct has its own reset_cmb_struct
+    void reset();
+
+    bool is_kk_bandpower() const;
+
+    void update_cache(const uint64_t random);
+
+    void set_wxk_beam_size(const double fwhm);
+
+    void set_wxk_lminmax(const int lmin, const int lmax);
+
+    void set_alpha_Hartlap_cov_kkkk(const double alpha);
+
+    void set_wxk_healpix_window(std::string healpixwin_filename);
+
+    void set_kk_binning_mat(std::string binned_matrix_filename);
+
+    void set_kk_theory_offset(std::string theory_offset_filename);
+
+    void set_kk_binning_bandpower(const int, const int, const int);
+
+    double get_kk_binning_matrix(const int ci, const int cj) const;
+
+    double get_kk_theory_offset(const int ci) const;
+
+    double get_alpha_Hartlap_cov_kkkk() const;
+
+    int get_nbins_kk_bandpower() const;
+
+    int get_lmin_kk_bandpower() const;
+
+    int get_lmax_kk_bandpower() const;
+
+  private:
+    CMBparams* params_ = NULL;
+    bool is_wxk_fwhm_set_ = false;
+    bool is_wxk_lminmax_set_ = false;
+    bool is_wxk_healpix_window_set_ = false;
+    bool is_kk_bandpower_ = false;
+    bool is_kk_binning_matrix_set_ = false;
+    bool is_kk_offset_set_ = false;
+    bool is_alpha_Hartlap_cov_kkkk_set_ = false;
+    IPCMB() = default;
+    IPCMB(IPCMB const&) = delete;
+};
+
+void init_cmb_auto_bandpower (
+    const int nbins,
+    const int lmin,
+    const int lmax,
+    std::string binning_matrix,
+    std::string theory_offset,
+    const double alpha
+  );
+
+void init_cmb_cross_correlation (
+    const int lmin,
+    const int lmax,
+    const double fwhm, // fwhm = beam size in arcmin
+    std::string healpixwin_filename
+  );
+
+void append_cmb_blocks(DataVectorLayout& layout, Space space);
+void fill_cmb_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout,
+    Space space
+  );
+void calibrate_cmb_blocks(
+    arma::Col<double>& dv,
+    const DataVectorLayout& layout
+  );
+
+} // namespace cosmolike_interface

@@ -92,7 +92,6 @@ void zmean_all(double* out);
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
-double g_cmb(double a); // lens efficiency for CMB lensing
 
 // lens efficiency of source galaxies in tomography bin ni
 double g_tomo(double a, const int ni);

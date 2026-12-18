@@ -69,18 +69,12 @@ double w_gammat_tomo(const int nt, const int ni, const int nj, const int limber)
 
 double w_gg_tomo(const int nt, const int ni, const int nj, const int limber);
 
-double w_gk_tomo(const int nt, const int ni, const int limber);
-
-double w_ks_tomo(const int nt, const int ni, const int limber);
-
 // CMB beam transfer function B_l (Gaussian approximation); zero outside
 // the [cmb.lk_wxk[RANGE_MIN], cmb.lk_wxk[RANGE_MAX]] cross-correlation
 // multipole range.
-double beam_cmb(const int l);
 
 // Precomputed HEALPix pixel window function at multipole l; zero for
 // l >= cmb.healpixwin_ncls.
-double w_pixel(const int l);
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
@@ -169,12 +163,6 @@ void unset_gg_kwindow(void);
 // engine runs with one-loop galaxies)
 void C_gg_kwindow_white_noise_ells(const double* ells, const int nell,
     double** out, double** outx);
-
-double C_ks_tomo_limber(const double l, const int ni);
-
-double C_gk_tomo_limber(const double l, const int ni);
-
-double C_kk_limber(const double l);
 
 // ----------------------------------------------------------------------------
 // Non-Interpolated Version (Will compute the Integral at every call)
@@ -378,50 +366,16 @@ void C_gg_tomo_limber_nointerp_batch(
     double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
   );
 
-double C_gk_tomo_limber_nointerp(
-    const double l,   // multipole moment
-    const int ni      // lens redshift bin index
-  ); // slow (whole-tomography batch per call) - use the batch version
-
-void C_gk_tomo_limber_nointerp_ells(
-    const double* ells,  // array of multipole values (length nell)
-    const int nell,      // number of multipole values
-    const int NSIZE,     // number of lens tomographic bins (= clustering_nbin)
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
-  );
-
 // Batch computation at integer multipoles lmin..lmax-1.
 // Thin wrapper around C_gk_tomo_limber_nointerp_ells.
-void C_gk_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double** Cl
-  );
 
 // CMB-lensing x shear C_l (the CMB is a single source plane, so one
 // spectrum per source bin): the single-multipole point diagnostic, then
 // the batch at arbitrary multipole values.
-double C_ks_tomo_limber_nointerp(
-    const double l,   // multipole moment
-    const int ns      // source redshift bin index
-  ); // slow (whole-tomography batch per call) - use the batch version
 
-void C_ks_tomo_limber_nointerp_ells(
-    const double* ells,  // array of multipole values (length nell)
-    const int nell,      // number of multipole values
-    const int NSIZE,     // number of source tomographic bins (= shear_nbin)
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
-  );
 
 // Batch computation at integer multipoles lmin..lmax-1.
 // Thin wrapper around C_ks_tomo_limber_nointerp_ells.
-void C_ks_tomo_limber_nointerp_batch(
-    const int lmin,   // first multipole (inclusive)
-    const int lmax,   // last multipole (exclusive)
-    const int NSIZE,  // number of source tomographic bins (= shear_nbin)
-    double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
-  );
 
 // Batch computation of the scale-cut derivative dC_ks/dlnk (2011.06469
 // eq 17) on a (ln k, ell) grid. Each (k, ell) maps onto the single Limber
@@ -441,13 +395,11 @@ void dC_ks_dlnk_tomo_limber_work(
     double*** table      // output [NSIZE][nlnk][nell]
   );
 
-double C_kk_limber_nointerp(const double l, const int init);
 
 // ----------------------------------------------------------------------------
 // Integrands 
 // ----------------------------------------------------------------------------
 
-double int_for_C_kk_limber(double a, void* params);
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
