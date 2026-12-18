@@ -1039,7 +1039,10 @@ void pt_rept_moments(int n,
   }
 
   // All inverse rows must be ready before either shape is assembled.
-#pragma omp parallel for schedule(static)
+  // Keep the first failure in serial order (shape, k, row). Only the
+  // caller can report it and exit once all workers have finished.
+  size_t first_bad = SIZE_MAX;
+#pragma omp parallel for schedule(static) reduction(min:first_bad)
   for (int shape = 0; shape < 2; shape++) {
     rept_assemble_moments(shape);
     // Match EPT's exterior subtraction at exactly the requested k. The
@@ -1070,13 +1073,21 @@ void pt_rept_moments(int n,
           value += (4.0 / 3.0) * plin[i] / (kout[i] * kout[i]);
         }
         if (!isfinite(value)) {
-          log_fatal("pt_rept: nonfinite loop moment at k=%g row=%d", kout[i],
-                    row);
-          exit(EXIT_FAILURE);
+          const size_t index = ((size_t)shape*nk + i)*REPT_LOOP_MOMENTS + row;
+          if (index < first_bad) {
+            first_bad = index;
+          }
         }
         output[(size_t)row * nk + i] = value;
       }
     }
+  }
+  if (SIZE_MAX != first_bad) {
+    const int index = (first_bad / REPT_LOOP_MOMENTS) % nk;
+    const int row = first_bad % REPT_LOOP_MOMENTS;
+    log_fatal("pt_rept: nonfinite loop moment at k=%g row=%d", kout[index],
+              row);
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -1459,7 +1470,10 @@ void multipoles_rept_grid(
                                   project_stride * sizeof(double));
 
   // One worker sums all angles in order for each multipole and column.
-  #pragma omp parallel for collapse(2) schedule(static)
+  // Reduce failures in output order so the diagnostic is independent of
+  // which worker reaches a nonfinite value first.
+  size_t first_bad = SIZE_MAX;
+  #pragma omp parallel for collapse(2) schedule(static) reduction(min:first_bad)
   for (int ell=0; ell<REPT_MULTIPOLES; ell++) {
     for (int col=0; col<REPT_POWER_COLUMNS; col++) {
 #ifdef _OPENMP
@@ -1485,13 +1499,22 @@ void multipoles_rept_grid(
       for (int out=0; out<nout; out++) {
         output[out] = sample_spline_pk(projected, curve, cell, weights, out);
         if (!isfinite(output[out])) {
-          log_fatal("multipoles_rept: nonfinite ell=%d column=%d at k=%g, "
-                    "qparallel=%g qperp=%g",
-                    2*ell, col, kout[out], qparallel, qperp);
-          exit(EXIT_FAILURE);
+          const size_t line = (size_t)ell*REPT_POWER_COLUMNS + col;
+          const size_t index = line*nout + out;
+          if (index < first_bad) {
+            first_bad = index;
+          }
         }
       }
     }
+  }
+  if (SIZE_MAX != first_bad) {
+    const int ell = (first_bad / nout) / REPT_POWER_COLUMNS;
+    const int col = (first_bad / nout) % REPT_POWER_COLUMNS;
+    log_fatal("multipoles_rept: nonfinite ell=%d column=%d at k=%g, "
+              "qparallel=%g qperp=%g",
+              2*ell, col, kout[first_bad % nout], qparallel, qperp);
+    exit(EXIT_FAILURE);
   }
   free(work);
   free(weights[0]);
