@@ -100,10 +100,6 @@
 //                       FKEM pair cancels at high l only when both
 //                       carry the term); 1 by default
 //   include_RSD_GY    = never read (no gy probe in this file)
-static int include_HOD_GX = 0; // 0 or 1
-static int include_halo_IA = 0; // 0 or 1
-static int include_RSD_GS = 0; // 0 or 1
-static int include_RSD_GG = 1; // 0 or 1
 static int include_RSD_GY = 0; // 0 or 1
 
 // Low-rank non-Limber galaxy clustering (default off: the FKEM path,
@@ -131,14 +127,11 @@ static int include_RSD_GY = 0; // 0 or 1
 //                         sizes the gs non-Limber arrays, and the point
 //                         of the low-rank path is to raise the gg cap
 //                         without touching gs
-static int use_lowrank_DD_GG = 0;    // 0 or 1
 // nrank default 5: on the lsst_y1 frozen 3x2pt fiducial the gg-block
 // delta^T C^-1 delta against nrank = 16 falls 1.2e-2 -> 1.6e-5 ->
 // 4.8e-10 -> 4.1e-14 at nrank 1 -> 2 -> 4 -> 8, so five ranks leave
 // the truncation below 1e-10 - far under the 0.002 early-exit
 // tolerance - while costing three fewer FFTLog rows per bin than 8
-static int lowrank_DD_GG_nrank = 5;  // 1..16
-static int lowrank_DD_GG_lmax = 150; // 32..Ntable.LMAX
 
 // Nonlinear Kaiser (default off: the linear Kaiser terms, bit for bit).
 // The RSD rows of the non-Limber gg engines take the one-loop velocity
@@ -149,85 +142,8 @@ static int lowrank_DD_GG_lmax = 150; // 32..Ntable.LMAX
 // The loop pieces ride extra FFTLog rows (D^2 and D^3 kernels) against
 // the templates of get_FPT_kaiser (pt_cfastpt.c), and the Limber linear
 // term subtracts their Limber limit, so they cancel at high l.
-static int use_nonlinear_kaiser_GG = 0; // 0 or 1
 
-// ---------------------------------------------------------------------------
-// The k window of the gg engines: off unless the scale-cut driver of
-// cosmo2D_scuts.c turns it on (set_gg_kwindow), so every data-vector
-// evaluation runs without it. The window diagnoses which band powers
-// a cut keeps; the analysis then fixes the selected data and
-// covariance rows downstream and evaluates the full, unwindowed
-// theory on them. It is never applied to the observed catalogue.
-//
-// The UV-fraction scale cut (arXiv:2603.13031) splits each C_l into
-// the part sourced by modes below a cut, k <= k_max/D(z), and the
-// rest: the IR and UV parts. D is the linear growth factor with
-// D(0) = 1, so the cut grows with redshift - the adopted growth-scaled
-// prescription for where the bias model degrades, not a derived law of
-// the nonlinear scale. The split multiplies the 3D power spectrum by a step
-// function, so every gg engine applies the step where its integrand
-// meets P(k).
-//
-// Where the step goes, and which threshold it uses:
-//
-//   Limber sums      - at each line-of-sight node, that node's own
-//                      k_max/D(a)
-//   non-Limber sums  - in the final sum over the FFTLog wavenumbers,
-//                      one threshold per lens bin (per pair for the
-//                      crosses): k_max/D at the bin's mean redshift
-//
-// Why one threshold per bin there: by the final sum the radial integral
-// has already run, so the integrand no longer knows the redshift of its
-// modes. Across a thin bin D barely changes; across a wide bin the
-// Limber sums, which dominate there, keep the exact per-node step.
-//
-// Inside a non-Limber core, the Limber terms that cancel the FFTLog sum
-// at high l must see the same per-bin threshold as that sum (per_bin =
-// 1), or the cancellation fails. The Limber value at the band centers,
-// computed outside the cores, keeps the per-node threshold (per_bin =
-// 0).
-//
-// The same window serves the cosmic-shear and galaxy-galaxy lensing
-// engines (the gg_ prefix of its names is historical): the Limber works
-// C_ss_tomo_limber_work and C_gs_tomo_limber_work step every 3D spectrum
-// of their integrands per node, and the FKEM core C_gs_tomo_core steps
-// its final FFTLog sum at the lens bin's threshold Kbin, bracketing its
-// own Limber terms with per_bin = 1. Shear has no non-Limber engine, so
-// its threshold is always the node's own. The step acts at the evaluated
-// wavenumber; the internal loop momenta of a one-loop kernel (bias or
-// TATT) are not re-cut.
-//
-// Fields:
-//   active  - 0 = no window, 1 = window on
-//   keep_ir - 1 = keep k <= K (the IR part), 0 = keep k > K (UV)
-//   kmax    - the cut at z = 0, in h/Mpc
-//   per_bin - Limber nodes: 0 = node threshold, 1 = bin (pair) one
-//   Kbin    - threshold of each lens bin, in h/Mpc
-//   Kpair   - threshold of each gg cross pair (npairs entries)
-//   nonce   - changes at every set and unset; keys the cross-pair stash
-// ---------------------------------------------------------------------------
-static struct {
-  int active;
-  int keep_ir;
-  double kmax;
-  int per_bin;
-  double Kbin[MAX_SIZE_ARRAYS];
-  double* Kpair;
-  int npairs;
-  uint64_t nonce;
-} gg_kwin = {0};
 
-// 1.0 when a mode passes the window, 0.0 when the step removes it.
-// The engines measure k in units of H0/c (k times c/H0); the thresholds
-// are in h/Mpc, and cosmology.coverH0 = c/H0 in Mpc/h converts them.
-static inline double gg_kwin_pass(
-    const double k,   // wavenumber times c/H0
-    const double K    // threshold in h/Mpc
-  )
-{
-  const int below = (k <= K*cosmology.coverH0);
-  return (below == gg_kwin.keep_ir) ? 1.0 : 0.0;
-}
 
 // ---------------------------------------------------------------------------
 // Runtime switch of include_HOD_GX (bias_interface.cpp
@@ -260,10 +176,6 @@ void set_include_HOD_GX(const int flag)
   include_HOD_GX = flag;
 }
 
-int get_include_HOD_GX(void)
-{
-  return include_HOD_GX;
-}
 
 // ---------------------------------------------------------------------------
 // Runtime switch of include_halo_IA (IA_interface.cpp
@@ -280,10 +192,6 @@ void set_include_halo_IA(const int flag)
   include_halo_IA = flag;
 }
 
-int get_include_halo_IA(void)
-{
-  return include_halo_IA;
-}
 
 // ---------------------------------------------------------------------------
 // Runtime switch and knobs of the low-rank non-Limber
@@ -328,20 +236,8 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
   lowrank_DD_GG_lmax = lmax;
 }
 
-int get_use_lowrank_DD_GG(void)
-{
-  return use_lowrank_DD_GG;
-}
 
-int get_lowrank_DD_GG_nrank(void)
-{
-  return lowrank_DD_GG_nrank;
-}
 
-int get_lowrank_DD_GG_lmax(void)
-{
-  return lowrank_DD_GG_lmax;
-}
 
 // ---------------------------------------------------------------------------
 // Runtime switch of the nonlinear Kaiser terms (generic_interface.cpp
@@ -362,10 +258,6 @@ void set_nonlinear_kaiser_GG(const int flag)
   use_nonlinear_kaiser_GG = flag;
 }
 
-int get_use_nonlinear_kaiser_GG(void)
-{
-  return use_nonlinear_kaiser_GG;
-}
 
 // ---------------------------------------------------------------------------
 // The early-exit tolerances the real-space non-Limber C_l use: the settings
@@ -517,7 +409,7 @@ int has_b2_galaxies(void) {
 // Returns:
 //   1 if at least one bin has alpha_2 != 0, 0 otherwise
 // ---------------------------------------------------------------------------
-static int has_alpha2_galaxies(void) {
+int has_alpha2_galaxies(void) {
   int res = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (0.0 != nuisance.gb[6][i]) {
@@ -565,7 +457,7 @@ static int has_alpha2_galaxies(void) {
 // Returns:
 //   1 if at least one bin has A_sel != 0, 0 otherwise
 // ---------------------------------------------------------------------------
-static int has_selection_galaxies(void) {
+int has_selection_galaxies(void) {
   int res = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (0.0 != nuisance.gb[7][i]) {
@@ -10078,24 +9970,6 @@ void cfftlog_ells_p2_lowrank(
 // the cross-pair rule, quadrature nodes and Limber batch live in the
 // cross-bin section further down this file; the core above them needs
 // all three
-static const gsl_integration_glfixed_table* gg_pair_glrule(void);
-
-static cosmo_nodes create_cosmo_nodes_lens_pair(
-    const int ni,                           // first lens bin
-    const int nj,                           // second lens bin
-    const gsl_integration_glfixed_table* w  // rule per panel
-  );
-
-static void C_gg_cross_tomo_limber_work(
-    const cosmo_nodes* cn_all,    // nodes per pair [gg_cross_npairs]
-    const double* lx,             // multipole values (length nell)
-    const int nell,               // number of multipole values
-    double** table,               // full model  [npairs][nell] (or NULL)
-    double** table_lin,           // linear term [npairs][nell] (or NULL)
-    double** table_dd,            // DD of the full model (or NULL)
-    double** table_dd_lin         // DD of the linear term (or NULL)
-  );
-
 static double** C_cl_tomo_lowrank_core(
     double* const* const Cl,  // output [nbins][>= lowrank_DD_GG_lmax]
     int* const LMAX,          // output [nbins], the freeze points
@@ -11387,13 +11261,6 @@ static void C_gg_tomo_lowrank_ells(
 // upper bound on the installed pair list: measured pair sets are
 // nearly diagonal in the bin index, so a few hundred covers any
 // thin-bin survey without sizing arrays off the full upper triangle
-#define GG_CROSS_MAX_PAIRS 512
-
-// the measured cross pairs (set_gg_cross_pairs): bin indices with
-// pair_i < pair_j, in the data-vector's gg-cross block order
-static int gg_cross_npairs = 0;
-static int gg_cross_i[GG_CROSS_MAX_PAIRS];
-static int gg_cross_j[GG_CROSS_MAX_PAIRS];
 
 // ---------------------------------------------------------------------------
 // Install the gg cross-pair list. Pair (bi[n], bj[n]) becomes
@@ -11448,20 +11315,8 @@ void set_gg_cross_pairs(
   gg_cross_npairs = npairs;
 }
 
-int get_gg_cross_npairs(void)
-{
-  return gg_cross_npairs;
-}
 
-const int* get_gg_cross_bins_i(void)
-{
-  return gg_cross_i;
-}
 
-const int* get_gg_cross_bins_j(void)
-{
-  return gg_cross_j;
-}
 
 // ---------------------------------------------------------------------------
 // Turn the k window of the gg engines on (see gg_kwin at the top of this
@@ -12083,7 +11938,7 @@ void C_gg_kwindow_white_noise_ells(
 // included). The lazy static rebuild is not synchronized, so call this
 // outside parallel regions, like the other cached rules of this file;
 // the caller must not free the returned table.
-static const gsl_integration_glfixed_table* gg_pair_glrule(void)
+const gsl_integration_glfixed_table* gg_pair_glrule(void)
 {
   static gsl_integration_glfixed_table* w = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
@@ -12154,7 +12009,7 @@ static const gsl_integration_glfixed_table* gg_pair_glrule(void)
 // Returns:
 //   a cosmo_nodes the caller releases with free_cosmo_nodes
 // ---------------------------------------------------------------------------
-static cosmo_nodes create_cosmo_nodes_lens_pair(
+cosmo_nodes create_cosmo_nodes_lens_pair(
     const int ni,                           // first lens bin
     const int nj,                           // second lens bin
     const gsl_integration_glfixed_table* w  // rule per panel
@@ -12372,7 +12227,7 @@ static cosmo_nodes create_cosmo_nodes_lens_pair(
 //                   reference: the density kernels alone against the
 //                   separable linear spectrum (or NULL)
 // ---------------------------------------------------------------------------
-static void C_gg_cross_tomo_limber_work(
+void C_gg_cross_tomo_limber_work(
     const cosmo_nodes* cn_all,    // nodes per pair [gg_cross_npairs]
     const double* lx,             // multipole values (length nell)
     const int nell,               // number of multipole values
@@ -12921,7 +12776,7 @@ static void C_gg_cross_tomo_limber_work(
 //   nell - number of multipole values
 //   out  - output [gg_cross_npairs][nell]
 // ---------------------------------------------------------------------------
-static void C_gg_cross_tomo_limber_nointerp_ells(
+void C_gg_cross_tomo_limber_nointerp_ells(
     const double* ells,  // multipole values (length nell)
     const int nell,      // number of multipole values
     double** out         // output [gg_cross_npairs][nell]

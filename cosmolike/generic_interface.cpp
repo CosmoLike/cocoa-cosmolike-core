@@ -147,16 +147,9 @@ void initial_setup()
   // above. Clear it too: a model built after a pair-carrying one in
   // the same process would otherwise inherit pairs between bins it
   // may not have.
-  set_gg_cross_pairs(NULL, NULL, 0);
-  // and the k window of the UV-fraction scale cuts, which also lives there
-  unset_gg_kwindow();
-  // the cosmo2D.c model switches, at the values of their definitions
-  // there (include_HOD_GX, include_halo_IA, use_lowrank_DD_GG with its
-  // rank and multipole cap, use_nonlinear_kaiser_GG)
-  set_include_HOD_GX(0);
-  set_include_halo_IA(0);
-  set_lowrank_DD_GG(0, 5, 150);
-  set_nonlinear_kaiser_GG(0);
+  reset_gg_cross_pairs();
+  reset_gg_kwin_struct();
+  reset_cosmo2D_switches();
   // the non-Limber multipole cap, at its value in structs.c (limits)
   limits.LMAX_NOLIMBER = 150;
   // The measurement (IP: mask, data vector, covariance) and the baryon

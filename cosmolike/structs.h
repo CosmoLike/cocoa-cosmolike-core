@@ -25,8 +25,100 @@ extern "C" {
 #define MAX_SIZE_ARRAYS 20
 #endif
 
+#define GG_CROSS_MAX_PAIRS 512
+extern int gg_cross_npairs;
+extern int gg_cross_i[GG_CROSS_MAX_PAIRS];
+extern int gg_cross_j[GG_CROSS_MAX_PAIRS];
+void reset_gg_cross_pairs(void);
+
+
+// ---------------------------------------------------------------------------
+// The k window of the gg engines: off unless the scale-cut driver of
+// cosmo2D_scuts.c turns it on (set_gg_kwindow), so every data-vector
+// evaluation runs without it. The window diagnoses which band powers
+// a cut keeps; the analysis then fixes the selected data and
+// covariance rows downstream and evaluates the full, unwindowed
+// theory on them. It is never applied to the observed catalogue.
+//
+// The UV-fraction scale cut (arXiv:2603.13031) splits each C_l into
+// the part sourced by modes below a cut, k <= k_max/D(z), and the
+// rest: the IR and UV parts. D is the linear growth factor with
+// D(0) = 1, so the cut grows with redshift - the adopted growth-scaled
+// prescription for where the bias model degrades, not a derived law of
+// the nonlinear scale. The split multiplies the 3D power spectrum by a step
+// function, so every gg engine applies the step where its integrand
+// meets P(k).
+//
+// Where the step goes, and which threshold it uses:
+//
+//   Limber sums      - at each line-of-sight node, that node's own
+//                      k_max/D(a)
+//   non-Limber sums  - in the final sum over the FFTLog wavenumbers,
+//                      one threshold per lens bin (per pair for the
+//                      crosses): k_max/D at the bin's mean redshift
+//
+// Why one threshold per bin there: by the final sum the radial integral
+// has already run, so the integrand no longer knows the redshift of its
+// modes. Across a thin bin D barely changes; across a wide bin the
+// Limber sums, which dominate there, keep the exact per-node step.
+//
+// Inside a non-Limber core, the Limber terms that cancel the FFTLog sum
+// at high l must see the same per-bin threshold as that sum (per_bin =
+// 1), or the cancellation fails. The Limber value at the band centers,
+// computed outside the cores, keeps the per-node threshold (per_bin =
+// 0).
+//
+// The same window serves the cosmic-shear and galaxy-galaxy lensing
+// engines (the gg_ prefix of its names is historical): the Limber works
+// C_ss_tomo_limber_work and C_gs_tomo_limber_work step every 3D spectrum
+// of their integrands per node, and the FKEM core C_gs_tomo_core steps
+// its final FFTLog sum at the lens bin's threshold Kbin, bracketing its
+// own Limber terms with per_bin = 1. Shear has no non-Limber engine, so
+// its threshold is always the node's own. The step acts at the evaluated
+// wavenumber; the internal loop momenta of a one-loop kernel (bias or
+// TATT) are not re-cut.
+//
+// Fields:
+//   active  - 0 = no window, 1 = window on
+//   keep_ir - 1 = keep k <= K (the IR part), 0 = keep k > K (UV)
+//   kmax    - the cut at z = 0, in h/Mpc
+//   per_bin - Limber nodes: 0 = node threshold, 1 = bin (pair) one
+//   Kbin    - threshold of each lens bin, in h/Mpc
+//   Kpair   - threshold of each gg cross pair (npairs entries)
+//   nonce   - changes at every set and unset; keys the cross-pair stash
+// ---------------------------------------------------------------------------
+typedef struct gg_kwinpara {
+  int active;
+  int keep_ir;
+  double kmax;
+  int per_bin;
+  double Kbin[MAX_SIZE_ARRAYS];
+  double* Kpair;
+  int npairs;
+  uint64_t nonce;
+} gg_kwinpara;
+
+extern gg_kwinpara gg_kwin;
+void reset_gg_kwin_struct(void);
+
 // Slots of every [min, max] range array (limits.halo_m[], limits.k_cH0[],
 // Ntable.vt[], redshift.shear_zdist_z[][], cmb.lk_wxk[], ...)
+extern int include_HOD_GX;
+extern int include_halo_IA;
+extern int use_lowrank_DD_GG;
+extern int lowrank_DD_GG_nrank;
+extern int lowrank_DD_GG_lmax;
+extern int use_nonlinear_kaiser_GG;
+int get_include_HOD_GX(void);
+int get_include_halo_IA(void);
+int get_use_lowrank_DD_GG(void);
+int get_lowrank_DD_GG_nrank(void);
+int get_lowrank_DD_GG_lmax(void);
+int get_use_nonlinear_kaiser_GG(void);
+int get_gg_cross_npairs(void);
+const int* get_gg_cross_bins_i(void);
+const int* get_gg_cross_bins_j(void);
+void reset_cosmo2D_switches(void);
 #define RANGE_MIN 0
 #define RANGE_MAX 1
 // third slot of redshift.clustering_zdist_z[][]: the fiducial mean

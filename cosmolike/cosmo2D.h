@@ -91,12 +91,10 @@ double C_gg_tomo_limber(const double l, const int ni, const int nj);
 // runtime switch and reader of the HOD gate (cosmo2D.c include_HOD_GX)
 void set_include_HOD_GX(const int flag);
 
-int get_include_HOD_GX(void);
 
 // runtime switch and reader of the halo-model IA gate (include_halo_IA)
 void set_include_halo_IA(const int flag);
 
-int get_include_halo_IA(void);
 
 // runtime switch and knobs of the low-rank non-Limber
 // galaxy clustering (cosmo2D.c use_lowrank_DD_GG and friends): flag 0
@@ -105,18 +103,14 @@ int get_include_halo_IA(void);
 // (32..Ntable.LMAX), independent of limits.LMAX_NOLIMBER
 void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax);
 
-int get_use_lowrank_DD_GG(void);
 
-int get_lowrank_DD_GG_nrank(void);
 
-int get_lowrank_DD_GG_lmax(void);
 
 // runtime switch and reader of the nonlinear Kaiser terms (cosmo2D.c
 // use_nonlinear_kaiser_GG): 0 keeps the linear Kaiser terms, bit for
 // bit; 1 adds the one-loop velocity spectra to the non-Limber RSD rows
 void set_nonlinear_kaiser_GG(const int flag);
 
-int get_use_nonlinear_kaiser_GG(void);
 
 // the early-exit tolerances w_gg_tomo and w_gammat_tomo use: the settings
 // Ntable.NL_tol_gg/gs of init_nonlimber_tolerance, divided by
@@ -131,11 +125,8 @@ double nonlimber_tolerance_gs(void);
 // keeps every pre-existing project on its exact auto-only path
 void set_gg_cross_pairs(const int* bi, const int* bj, const int npairs);
 
-int get_gg_cross_npairs(void);
 
-const int* get_gg_cross_bins_i(void);
 
-const int* get_gg_cross_bins_j(void);
 
 void C_gg_cross_tomo_ells(const double* ells, const int nell,
                           double** out);
@@ -497,6 +488,52 @@ void cfftlog_ells_p2(
   );
 #endif // __cplusplus
 
+
+#ifndef __cplusplus
+#include "cosmolike/structs.h"
+enum { include_RSD_GS = 0, include_RSD_GG = 1 };
+// 1.0 when a mode passes the window, 0.0 when the step removes it.
+// The engines measure k in units of H0/c (k times c/H0); the thresholds
+// are in h/Mpc, and cosmology.coverH0 = c/H0 in Mpc/h converts them.
+static inline double gg_kwin_pass(
+    const double k,   // wavenumber times c/H0
+    const double K    // threshold in h/Mpc
+  )
+{
+  const int below = (k <= K*cosmology.coverH0);
+  return (below == gg_kwin.keep_ir) ? 1.0 : 0.0;
+}
+
+int has_alpha2_galaxies(void);
+int has_selection_galaxies(void);
+const gsl_integration_glfixed_table* gg_pair_glrule(void);
+cosmo_nodes create_cosmo_nodes_lens_pair(
+    const int ni,                           // first lens bin
+    const int nj,                           // second lens bin
+    const gsl_integration_glfixed_table* w  // rule per panel
+  );
+void C_gg_cross_tomo_limber_work(
+    const cosmo_nodes* cn_all,    // nodes per pair [gg_cross_npairs]
+    const double* lx,             // multipole values (length nell)
+    const int nell,               // number of multipole values
+    double** table,               // full model  [npairs][nell] (or NULL)
+    double** table_lin,           // linear term [npairs][nell] (or NULL)
+    double** table_dd,            // DD of the full model (or NULL)
+    double** table_dd_lin         // DD of the linear term (or NULL)
+  );
+void C_gg_cross_tomo_limber_nointerp_ells(
+    const double* ells,  // multipole values (length nell)
+    const int nell,      // number of multipole values
+    double** out         // output [gg_cross_npairs][nell]
+  );
+void C_gs_tomo_limber_fill(
+    const int nz,                    // tomographic pair index (0..ggl_Npowerspectra-1)
+    const int lmin,                  // first multipole to fill (inclusive)
+    const int lmax,                  // last multipole to fill (exclusive)
+    const double* restrict ln_ell,   // precomputed log(l) array, indexed by l
+    double* restrict out             // output C_l array, indexed by l
+  );
+#endif
 #ifdef __cplusplus
 }
 #endif

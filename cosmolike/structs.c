@@ -314,3 +314,90 @@ void reset_Ntable_struct(void)
   // path for values down to 0.27, and 1.0 recovers that path exactly
   Ntable.FPT_internal_accuracy_boost = 0.5;
 }
+int include_HOD_GX = 0; // 0 or 1
+int include_halo_IA = 0; // 0 or 1
+int use_lowrank_DD_GG = 0;    // 0 or 1
+int lowrank_DD_GG_nrank = 5;  // 1..16
+int lowrank_DD_GG_lmax = 150; // 32..Ntable.LMAX
+int use_nonlinear_kaiser_GG = 0; // 0 or 1
+
+gg_kwinpara gg_kwin = {0};
+
+
+// the measured cross pairs (set_gg_cross_pairs): bin indices with
+// pair_i < pair_j, in the data-vector's gg-cross block order
+int gg_cross_npairs = 0;
+int gg_cross_i[GG_CROSS_MAX_PAIRS];
+int gg_cross_j[GG_CROSS_MAX_PAIRS];
+
+int get_include_HOD_GX(void)
+{
+  return include_HOD_GX;
+}
+
+int get_include_halo_IA(void)
+{
+  return include_halo_IA;
+}
+
+int get_use_lowrank_DD_GG(void)
+{
+  return use_lowrank_DD_GG;
+}
+
+int get_lowrank_DD_GG_nrank(void)
+{
+  return lowrank_DD_GG_nrank;
+}
+
+int get_lowrank_DD_GG_lmax(void)
+{
+  return lowrank_DD_GG_lmax;
+}
+
+int get_use_nonlinear_kaiser_GG(void)
+{
+  return use_nonlinear_kaiser_GG;
+}
+
+int get_gg_cross_npairs(void)
+{
+  return gg_cross_npairs;
+}
+
+const int* get_gg_cross_bins_i(void)
+{
+  return gg_cross_i;
+}
+
+const int* get_gg_cross_bins_j(void)
+{
+  return gg_cross_j;
+}
+
+void reset_gg_kwin_struct(void)
+{
+  const uint64_t nonce = gg_kwin.nonce + 1;
+  free(gg_kwin.Kpair);
+  gg_kwin = (gg_kwinpara){0};
+  gg_kwin.nonce = nonce;
+}
+
+void reset_gg_cross_pairs(void)
+{
+  gg_cross_npairs = 0;
+  for (int i=0; i<GG_CROSS_MAX_PAIRS; i++) {
+    gg_cross_i[i] = 0;
+    gg_cross_j[i] = 0;
+  }
+}
+
+void reset_cosmo2D_switches(void)
+{
+  include_HOD_GX = 0;
+  include_halo_IA = 0;
+  use_lowrank_DD_GG = 0;
+  lowrank_DD_GG_nrank = 5;
+  lowrank_DD_GG_lmax = 150;
+  use_nonlinear_kaiser_GG = 0;
+}
