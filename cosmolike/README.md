@@ -241,7 +241,9 @@ discovery does not collect these studies: run each project's
 guide. Synthetic reader checks and the stored-reference likelihood
 checks remain in the usual tests.
 
-Figure 1 is reproducible with `dev_scripts/plot_nz_akima_preparation.py`;
+Figure 1 is reproducible with
+[`shared_test_units/plot_nz_akima_preparation.py`](../shared_test_units/plot_nz_akima_preparation.py)
+([commands](../shared_test_units/README.md#nz_reconstruction_running));
 it uses uniform toy bins and is separate from the actual survey-reader figures.
 Uniform-grid preparation is mandatory in both reconstruction modes.
 

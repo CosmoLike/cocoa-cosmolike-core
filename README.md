@@ -214,7 +214,6 @@ comments define their inputs, units and equations.
 | [shared_test_units/covariance_fom_and_checks.py](shared_test_units/covariance_fom_and_checks.py) | The shared per-project covariance forecast check. |
 | [shared_test_units/redshift_checks.py](shared_test_units/redshift_checks.py), [shared_test_units/figures.py](shared_test_units/figures.py) | The n(z) reconstruction comparison, its opt-in study driver and figures, and the n(z) selection cache round-trip checks. |
 | [log.c/](log.c/README.md) | C logging library. |
-| [dev_scripts/](dev_scripts/README.md) | Source maintenance tools, redshift reconstruction studies and saved validation records. |
 
 The testing modules divide the work in one direction: a project's
 adapter, `tests/cocoa_test_utils.py`, supplies its survey configuration,
