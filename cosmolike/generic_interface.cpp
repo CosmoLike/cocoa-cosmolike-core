@@ -434,10 +434,13 @@ static void reset_boost_baselines(void);
 // carry the bridge; in every other build the symbol stays unresolved,
 // the pointer compares equal to NULL and initial_setup skips the
 // call, leaving those builds bitwise unchanged.
+// The one-loop module is linked only by DESI.
 #if defined(__APPLE__)
+extern "C" void reset_pk_1loop(void) __attribute__((weak_import));
 extern "C" void reset_threepcf_core_bridge(void)
     __attribute__((weak_import));
 #else
+extern "C" void reset_pk_1loop(void) __attribute__((weak));
 extern "C" void reset_threepcf_core_bridge(void) __attribute__((weak));
 #endif
 
@@ -539,6 +542,9 @@ void initial_setup()
   // module leave this weak reference unresolved (NULL) and skip it
   if (reset_threepcf_core_bridge != NULL) {
     reset_threepcf_core_bridge();
+  }
+  if (reset_pk_1loop != NULL) {
+    reset_pk_1loop();
   }
 
   like.adopt_limber[LIMBER_GG] = 0;

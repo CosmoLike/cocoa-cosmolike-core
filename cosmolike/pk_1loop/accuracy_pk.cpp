@@ -1,4 +1,6 @@
 #include "accuracy_pk.hpp"
+#include "prepare_pk.h"
+#include "pt_rept.h"
 #include "cosmolike/structs.h"
 #include <algorithm>
 #include <cmath>
@@ -24,8 +26,7 @@ PkAccuracy pk_accuracy;
 
 } // namespace
 
-// The project initial_setup binding calls this together with the existing
-// core reset and the two FFT workspace resets. No shared struct changes.
+// Clear only the DESI sampling multipliers, leaving global settings alone.
 void reset_pk_accuracy()
 {
   pk_accuracy = PkAccuracy{};
@@ -163,3 +164,11 @@ int get_pk_mu_order()
 }
 
 } // namespace cosmolike_interface
+
+// The shared initial_setup can also be called outside the Python binding.
+extern "C" void reset_pk_1loop(void)
+{
+  cosmolike_interface::reset_pk_accuracy();
+  reset_pt_rept();
+  reset_rept_sigma8();
+}
