@@ -110,6 +110,11 @@ void init_pk_accuracy(double pk_loop_accuracyboost,
                       double pk_norm_accuracyboost,
                       double pk_table_accuracyboost)
 {
+  if (!std::isfinite(Ntable.accuracy_boost)
+      || Ntable.accuracy_boost <= 0.0) {
+    throw std::logic_error(
+        "Call initial_setup before setting PK accuracy");
+  }
   resolve_pk_loop_size(Ntable.accuracy_boost, pk_loop_accuracyboost);
   resolve_pk_mu_order(Ntable.high_def_integration,
                        integration_accuracy_pk_mu);
@@ -117,19 +122,12 @@ void init_pk_accuracy(double pk_loop_accuracyboost,
   resolve_pk_grid_size(1024, pk_smooth_accuracyboost, false);
   resolve_pk_grid_size(1024, pk_norm_accuracyboost, true);
   resolve_pk_grid_size(200, pk_table_accuracyboost, false);
-  if (pk_accuracy.pk_loop_accuracyboost != pk_loop_accuracyboost ||
-      pk_accuracy.integration_accuracy_pk_mu != integration_accuracy_pk_mu ||
-      pk_accuracy.pk_input_accuracyboost != pk_input_accuracyboost ||
-      pk_accuracy.pk_smooth_accuracyboost != pk_smooth_accuracyboost ||
-      pk_accuracy.pk_norm_accuracyboost != pk_norm_accuracyboost ||
-      pk_accuracy.pk_table_accuracyboost != pk_table_accuracyboost) {
-    pk_accuracy.pk_loop_accuracyboost = pk_loop_accuracyboost;
-    pk_accuracy.integration_accuracy_pk_mu = integration_accuracy_pk_mu;
-    pk_accuracy.pk_input_accuracyboost = pk_input_accuracyboost;
-    pk_accuracy.pk_smooth_accuracyboost = pk_smooth_accuracyboost;
-    pk_accuracy.pk_norm_accuracyboost = pk_norm_accuracyboost;
-    pk_accuracy.pk_table_accuracyboost = pk_table_accuracyboost;
-  }
+  pk_accuracy.pk_loop_accuracyboost = pk_loop_accuracyboost;
+  pk_accuracy.integration_accuracy_pk_mu = integration_accuracy_pk_mu;
+  pk_accuracy.pk_input_accuracyboost = pk_input_accuracyboost;
+  pk_accuracy.pk_smooth_accuracyboost = pk_smooth_accuracyboost;
+  pk_accuracy.pk_norm_accuracyboost = pk_norm_accuracyboost;
+  pk_accuracy.pk_table_accuracyboost = pk_table_accuracyboost;
 }
 
 int get_pk_input_size()

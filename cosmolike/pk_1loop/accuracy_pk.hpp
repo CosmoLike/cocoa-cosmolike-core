@@ -5,6 +5,8 @@ namespace cosmolike_interface {
 
 // Local sampling factors multiply the existing global accuracy boost.
 // The angular factor multiplies the rule selected by integration_accuracy.
+// Call initial_setup before setting accuracy; the global and PK setters
+// may then be called in either order.
 // These declarations live with the full-shape calculation; other projects
 // need no new shared fields or methods to compile their current interfaces.
 void reset_pk_accuracy();
