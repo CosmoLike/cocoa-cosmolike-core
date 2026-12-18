@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include <pybind11/numpy.h>
@@ -2298,7 +2299,14 @@ void bind_threepcf_physics(
     const physics_ia_3pcf ia = parameters_physics(parameters);
     const physics_grid_settings_3pcf configuration
       = settings_physics_grid(settings);
-    std::vector<physics_grid_3pcf*> prepared(bins.shape(0));
+    std::vector<physics_grid_3pcf*> prepared(bins.shape(0), nullptr);
+    using grid_handle = std::unique_ptr<physics_grid_3pcf,
+      decltype(&physics_grid_destroy_3pcf)>;
+    std::vector<grid_handle> owned;
+    owned.reserve(prepared.size());
+    for (size_t index=0; index<prepared.size(); index++) {
+      owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
+    }
     {
       // Release the GIL while the C side fills every table in the
       // batch (see points_physics).
@@ -2307,10 +2315,15 @@ void bind_threepcf_physics(
         static_cast<int>(bins.shape(0)), bins.data(), &configuration,
         prepared.data());
     }
+    for (size_t index=0; index<prepared.size(); index++) {
+      owned[index].reset(prepared[index]);
+    }
     py::list result;
-    for (physics_grid_3pcf* table : prepared) {
-      result.append(std::make_shared<physics_grid_owner_3pcf>(table,
-        configuration.lmax));
+    for (auto& table : owned) {
+      auto table_owner = std::make_shared<physics_grid_owner_3pcf>(table.get(),
+        configuration.lmax);
+      table.release();
+      result.append(table_owner);
     }
     return result;
   }, py::arg("bins").noconvert(), py::arg("parameters") = py::dict(),

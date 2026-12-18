@@ -551,11 +551,11 @@ class transform_owner_3pcf {
     nphi_ = static_cast<int>(phi.size());
     lmax_ = lmax;
 
-    plan_ = transform_create_3pcf(nell_, ell.data(), ntheta_,
+    plan_.reset(transform_create_3pcf(nell_, ell.data(), ntheta_,
         indices.data(), nphi_, phi.data(), lmax, mmax,
         worker_count_transform(), nu1, nu2, xy, dlnt, padding, window,
         window_width, npsi, dphi, projection_transform(projection),
-        convention == "treecorr", ordered_legs);
+        convention == "treecorr", ordered_legs));
 
     // Build the two theta tables. FFTLog maps the rising logarithmic
     // ell grid onto the reversed reciprocal grid theta = xy/ell, so
@@ -576,11 +576,6 @@ class transform_owner_3pcf {
     }
   }
 
-  ~transform_owner_3pcf()
-  {
-    transform_destroy_3pcf(plan_);
-  }
-
   transform_owner_3pcf(const transform_owner_3pcf&) = delete;
   transform_owner_3pcf& operator=(const transform_owner_3pcf&) = delete;
 
@@ -596,7 +591,7 @@ class transform_owner_3pcf {
     transform_array real({4, ntheta_, ntheta_, nphi_});
     transform_array imag({4, ntheta_, ntheta_, nphi_});
 
-    transform_natural_3pcf(plan_, multipoles.data(), real.mutable_data(),
+    transform_natural_3pcf(plan_.get(), multipoles.data(), real.mutable_data(),
         imag.mutable_data());
 
     finite_transform(real);
@@ -622,7 +617,7 @@ class transform_owner_3pcf {
       std::exit(1);
     }
 
-    auto output = natural_cpp_3pcf(plan_, input, ntheta_, nphi_);
+    auto output = natural_cpp_3pcf(plan_.get(), input, ntheta_, nphi_);
     py::object real = carma::cube_to_arr(std::move(output.real));
     py::object imag = carma::cube_to_arr(std::move(output.imag));
 
@@ -671,7 +666,7 @@ class transform_owner_3pcf {
 
     const int nfilter = static_cast<int>(real.shape(0));
     transform_array output(nfilter);
-    transform_aperture_3pcf(plan_, multipoles.data(), nfilter, real.data(),
+    transform_aperture_3pcf(plan_.get(), multipoles.data(), nfilter, real.data(),
         imag.data(), output.mutable_data());
 
     finite_transform(output);
@@ -725,7 +720,7 @@ class transform_owner_3pcf {
     // This call keeps the GIL, like every method here: the plan owns
     // one set of mutable FFT and interpolation scratch, and the lock
     // keeps a second Python thread out of it until the method returns.
-    transform_aperture_grid_3pcf(plan_, physical, nfilter, real.data(),
+    transform_aperture_grid_3pcf(plan_.get(), physical, nfilter, real.data(),
         imag.data(), result.mutable_data());
 
     finite_transform(result);
@@ -747,7 +742,7 @@ class transform_owner_3pcf {
         notebook_transform_input<arma::Cube<double>>(imag, 3);
 
     const auto* physical = borrow_physics_grid_3pcf(grid);
-    py::object output = carma::col_to_arr(aperture_grid_cpp_3pcf(plan_,
+    py::object output = carma::col_to_arr(aperture_grid_cpp_3pcf(plan_.get(),
         physical, real_copy, imag_copy, ntheta_*ntheta_*nphi_));
 
     // Armadillo columns arrive as [nfilter,1]. Both adapters expose the
@@ -1021,9 +1016,19 @@ class transform_owner_3pcf {
     for (int start=0; start<ntriplet; start+=aperture_batch_) {
       const int count = std::min(aperture_batch_, ntriplet-start);
       std::vector<physics_grid_3pcf*> grids(count, nullptr);
+      using grid_handle = std::unique_ptr<physics_grid_3pcf,
+        decltype(&physics_grid_destroy_3pcf)>;
+      std::vector<grid_handle> owned;
+      owned.reserve(count);
+      for (int index=0; index<count; index++) {
+        owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
+      }
       if (aperture_prepared_) {
         physics_grid_create_many_3pcf(physical, &parameters, count,
           aperture_triplets_.data()+3*start, &aperture_settings_, grids.data());
+        for (int index=0; index<count; index++) {
+          owned[index].reset(grids[index]);
+        }
       }
       // Three routes lead to the aperture values of one triplet: the
       // prepared total contracts its grid directly; a prepared
@@ -1034,7 +1039,7 @@ class transform_owner_3pcf {
       for (int i=0; i<count; i++) {
         const int triplet = start+i;
         if (aperture_prepared_ && component == 0) {
-          transform_aperture_grid_3pcf(plan_, grids[i], aperture_nfilter_,
+          transform_aperture_grid_3pcf(plan_.get(), grids[i], aperture_nfilter_,
             aperture_real_.data(), aperture_imag_.data(), values.data());
         } else {
           if (aperture_prepared_) {
@@ -1045,7 +1050,7 @@ class transform_owner_3pcf {
               aperture_triplets_.data()+3*triplet, nell_, ell_.data(),
               lmax_, aperture_nmu_, component, multipoles.data());
           }
-          transform_aperture_3pcf(plan_, multipoles.data(), aperture_nfilter_,
+          transform_aperture_3pcf(plan_.get(), multipoles.data(), aperture_nfilter_,
             aperture_real_.data(), aperture_imag_.data(), values.data());
         }
         // Copy this triplet's values into every row that requested
@@ -1055,7 +1060,7 @@ class transform_owner_3pcf {
             result.mutable_data()[row] = values[aperture_filter_[row]];
           }
         }
-        physics_grid_destroy_3pcf(grids[i]);
+        owned[i].reset();
       }
     }
     for (int row=0; row<nrow; row++) {
@@ -1236,7 +1241,8 @@ class transform_owner_3pcf {
   // unique radius triplets; grids per batch; direct quadrature count
   int aperture_nfilter_=0, aperture_batch_=1, aperture_nmu_=0;
   bool aperture_prepared_=true; // false = direct reference quadrature
-  transform_plan_3pcf* plan_ = nullptr; // owned C plan and FFT scratch
+  std::unique_ptr<transform_plan_3pcf, decltype(&transform_destroy_3pcf)>
+    plan_{nullptr, transform_destroy_3pcf}; // owned C plan and FFT scratch
   int nell_ = 0; // Fourier grid length
   int ntheta_ = 0; // radial bins the indices pick
   int nphi_ = 0; // opening-angle samples
@@ -1714,26 +1720,27 @@ static transform_array bessel_production(
   // Create a one-shot workspace. The literal 1 is the worker count:
   // one scratch slice suffices because this helper fills, transforms
   // and frees the workspace within a single serial call.
-  auto* work = fftlog_create_3pcf(nell, ell.data(),
+  std::unique_ptr<fftlog_workspace_3pcf, decltype(&fftlog_destroy_3pcf)>
+    work(fftlog_create_3pcf(nell, ell.data(),
       std::max(order1, order2), 1, nu1, nu2, xy, dlnt, padding, window,
-      window_width);
+      window_width), fftlog_destroy_3pcf);
 
   // Copy the integrand into the workspace's input slice.
   std::copy_n(integrand.data(), integrand.size(),
-      fftlog_input_3pcf(work, 0));
+      fftlog_input_3pcf(work.get(), 0));
 
   // Forward pass: compute the FFT coefficients of the biased integrand.
-  fftlog_forward_3pcf(work, 0);
+  fftlog_forward_3pcf(work.get(), 0);
 
   // Inverse pass: contract those coefficients with the Bessel kernels
   // of the requested orders and land on the theta grid.
-  const double* result = fftlog_inverse_3pcf(work, 0, order1, order2);
+  const double* result = fftlog_inverse_3pcf(work.get(), 0, order1, order2);
 
   // Copy the [nell,nell] result into an output the caller owns, then
   // release the workspace before the final finiteness check.
   transform_array output({nell, nell});
   std::copy_n(result, integrand.size(), output.mutable_data());
-  fftlog_destroy_3pcf(work);
+  work.reset();
 
   finite_transform(output);
 

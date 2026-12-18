@@ -815,16 +815,28 @@ physics_grids_cpp_3pcf(
     }
   }
 
-  std::vector<physics_grid_3pcf*> prepared(bins.n_rows);
+  std::vector<physics_grid_3pcf*> prepared(bins.n_rows, nullptr);
+  using grid_handle = std::unique_ptr<physics_grid_3pcf,
+    decltype(&physics_grid_destroy_3pcf)>;
+  std::vector<grid_handle> owned;
+  owned.reserve(prepared.size());
+  for (size_t index=0; index<prepared.size(); index++) {
+    owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
+  }
   physics_grid_create_many_3pcf(owner.get(), &parameters,
     static_cast<int>(bins.n_rows), ordered.memptr(), &settings,
     prepared.data());
+  for (size_t index=0; index<prepared.size(); index++) {
+    owned[index].reset(prepared[index]);
+  }
 
   std::vector<std::shared_ptr<physics_grid_owner_3pcf>> result;
   result.reserve(bins.n_rows);
-  for (physics_grid_3pcf* table : prepared) {
-    result.push_back(std::make_shared<physics_grid_owner_3pcf>(table,
-      settings.lmax));
+  for (auto& table : owned) {
+    auto table_owner = std::make_shared<physics_grid_owner_3pcf>(table.get(),
+      settings.lmax);
+    table.release();
+    result.push_back(table_owner);
   }
 
   return result;

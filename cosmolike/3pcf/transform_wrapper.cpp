@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <climits>
+#include <memory>
 #include <cstdlib>
 #include <spdlog/spdlog.h>
 #include "coupling_3pcf.h"
@@ -155,14 +156,15 @@ arma::Mat<double> bessel_cpp_3pcf(
   // Create a one-shot workspace. The literal 1 is the worker count: one
   // scratch slice suffices because this helper fills, transforms and
   // frees the workspace within a single serial call.
-  auto* work = fftlog_create_3pcf(nell, ell.memptr(),
+  std::unique_ptr<fftlog_workspace_3pcf, decltype(&fftlog_destroy_3pcf)>
+    work(fftlog_create_3pcf(nell, ell.memptr(),
       std::max(order1, order2), 1, nu1, nu2, xy, dlnt, padding, window,
-      window_width);
+      window_width), fftlog_destroy_3pcf);
 
-  bessel_forward_cpp_3pcf(work, nell, integrand);
+  bessel_forward_cpp_3pcf(work.get(), nell, integrand);
   arma::Mat<double> result =
-      bessel_inverse_cpp_3pcf(work, nell, order1, order2);
-  fftlog_destroy_3pcf(work);
+      bessel_inverse_cpp_3pcf(work.get(), nell, order1, order2);
+  work.reset();
   return result;
 }
 
