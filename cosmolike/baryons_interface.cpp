@@ -1,0 +1,284 @@
+#include "cosmolike/basics_interface.hpp"
+#include "cosmolike/baryons_interface.hpp"
+
+#include "cosmolike/basics.h"
+#include "cosmolike/structs.h"
+#include "cosmolike/baryons.h"
+
+#include <algorithm>
+#include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/replace.hpp>
+#include <boost/lexical_cast.hpp>
+#include <string>
+#include <vector>
+
+using namespace std::literals;
+using spdlog::debug;
+using spdlog::critical;
+
+namespace cosmolike_interface
+{
+// ---------------------------------------------------------------------------
+// Normalize a user-facing baryon-simulation label into (name, tag).
+//
+// Stages: trim and lowercase; restore the canonical family spelling
+// (owls_AGN, BAHAMAS, HzAGN, TNG) and translate the legacy temperature
+// suffixes into numeric tags (owls_AGN: _t80/_t85/_t87 -> 1/2/3;
+// BAHAMAS: _t78/_t76/_t80 -> 1/2/3); split at the last "-" into name and
+// integer tag; a label without "-" gets tag = 1.
+//
+// Validation: more than one "-" is rejected with critical() + exit(1)
+// (the two-dash range syntax is expanded earlier, by the two-argument
+// BaryonScenario::set_scenarios only).
+//
+// Parameters:
+//   sim - scenario label from python, case-insensitive (e.g. "owls_agn_t80")
+//
+// Returns:
+//   std::tuple(name, tag), e.g. ("owls_AGN", 1)
+// ---------------------------------------------------------------------------
+std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
+{
+  static constexpr std::string_view fname = "get_baryon_sim_name_and_tag"sv;
+  // Desired Convention:
+  // (1) Python input: not case sensitive
+  // (2) simulation names only have "_" as delimiter, e.g., owls_AGN.
+  // (3) simulation IDs are indicated by "-", e.g., antilles-1.
+
+  boost::trim_if(sim, boost::is_any_of("\t "));
+  sim = boost::algorithm::to_lower_copy(sim);
+
+  { // Count occurrences of - (dashes)
+    size_t pos = 0;
+    size_t count = 0;
+    std::string tmp = sim;
+    while ((pos = tmp.rfind("-")) != std::string::npos) {
+      tmp = tmp.substr(0, pos);
+      count++;
+    }
+    if (count > 1) {
+      critical("{}: Scenario {} not supported (too many dashes)", fname, sim);
+      exit(1);
+    }
+  }
+
+  if (sim.rfind("owls_agn") != std::string::npos) {
+    boost::replace_all(sim, "owls_agn", "owls_AGN");
+    boost::replace_all(sim, "_t80", "-1");
+    boost::replace_all(sim, "_t85", "-2");
+    boost::replace_all(sim, "_t87", "-3");
+  }
+  else if (sim.rfind("bahamas") != std::string::npos) {
+    boost::replace_all(sim, "bahamas", "BAHAMAS");
+    boost::replace_all(sim, "_t78", "-1");
+    boost::replace_all(sim, "_t76", "-2");
+    boost::replace_all(sim, "_t80", "-3");
+  }
+  else if (sim.rfind("hzagn") != std::string::npos) {
+    boost::replace_all(sim, "hzagn", "HzAGN");
+  }
+  else if (sim.rfind("tng") != std::string::npos) {
+    boost::replace_all(sim, "tng", "TNG");
+  }
+
+  std::string name;
+  int tag;
+  if (sim.rfind('-') != std::string::npos) {
+    const size_t pos = sim.rfind('-');
+    name = sim.substr(0, pos);
+    tag = std::stoi(sim.substr(pos + 1));
+  }
+  else {
+    name = sim;
+    tag = 1;
+  }
+
+  return std::make_tuple(name, tag);
+}
+
+// ---------------------------------------------------------------------------
+// Contaminate the matter power spectrum with a fixed baryon scenario from
+// the library compiled into baryons.c. Parses sim with
+// get_baryon_sim_name_and_tag and forwards "name-tag" to init_baryons,
+// which fills the bary struct 2D interpolator read by PkRatio_baryons.
+//
+// Parameters:
+//   sim - scenario label, case-insensitive (see get_baryon_sim_name_and_tag)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_baryons_contamination(std::string sim)
+{
+  static constexpr std::string_view fname = "init_baryons_contamination"sv;
+  debug("{}: {}", fname, errbegins);
+  auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",fname,name,tag);
+  std::string tmp = name + "-" + std::to_string(tag);
+  init_baryons(tmp.c_str());
+  // the scenario multiplies P(k): every table built from P(k) keys on
+  // cosmology.random
+  cosmology.random = RandomNumber::get_instance().get();
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// ---------------------------------------------------------------------------
+// Overload of the above that reads the scenario from an HDF5 library file:
+// forwards (name, tag, all_sims_file) to init_baryons_from_hdf5_file.
+//
+// Parameters:
+//   sim           - scenario label, case-insensitive
+//   all_sims_file - HDF5 library with the scenario suppression tables
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_baryons_contamination(std::string sim, std::string all_sims_file)
+{
+  static constexpr std::string_view fname = "init_baryons_contamination"sv;
+  debug("{}: {}", fname, errbegins);
+  auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected", fname, name, tag);
+  init_baryons_from_hdf5_file(name.c_str(), tag, all_sims_file.c_str());
+  // the scenario multiplies P(k): every table built from P(k) keys on
+  // cosmology.random
+  cosmology.random = RandomNumber::get_instance().get();
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// Forget the baryon principal components (PCs): the simulation file name,
+// the list of baryon scenarios and the PC eigenvectors that
+// compute_add_baryons_pcs adds to the data vector. Every is_*_set_ flag
+// returns to false, so a second model must load its own PCs before it
+// can use them.
+//
+// Called by initial_setup, for the same reason as IP::reset: the
+// singleton outlives the Cosmolike structs.
+//
+// Parameters:
+//   (none)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void BaryonScenario::reset()
+{
+  this->is_allsims_file_set_ = false;
+  this->is_pcs_set_ = false;
+  this->is_scenarios_set_ = false;
+  this->nscenarios_ = 0;
+  this->allsims_file_.clear();
+  this->scenarios_.clear();
+  this->eigenvectors_.reset();
+}
+
+// ---------------------------------------------------------------------------
+// Register the baryon scenarios entering the PCA from one delimited string
+// (separators: "/", space, tab). Each token is normalized by
+// get_baryon_sim_name_and_tag and stored as "name-tag"; writes nscenarios_
+// and sets is_scenarios_set_.
+//
+// Validation: an empty string is critical() + exit(1).
+//
+// Parameters:
+//   scenarios - delimited scenario list (separators "/", space, tab)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void BaryonScenario::set_scenarios(std::string scenarios)
+{
+  static constexpr std::string_view fname = "BaryonScenario::set_scenarios"sv;
+  debug("{}: {}", fname, errbegins);
+  std::vector<std::string> lines;
+  lines.reserve(50);
+  boost::trim_if(scenarios, boost::is_any_of("\t "));
+  boost::trim_if(scenarios, boost::is_any_of("\n"));
+  if (scenarios.empty()) [[unlikely]] {
+    critical("{}: invalid string input (empty)", fname); exit(1);
+  }
+
+  debug("{}: Selecting baryon scenarios for PCA", fname);
+
+  boost::split(lines,scenarios,boost::is_any_of("/ \t"),boost::token_compress_on);
+  int nscenarios = 0;
+  for (auto it=lines.begin(); it != lines.end(); ++it) {
+    auto [name, tag] = get_baryon_sim_name_and_tag(*it);
+    this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
+  }
+  this->nscenarios_ = nscenarios;
+  this->is_scenarios_set_ = true;
+  debug("{}: {} scenarios are registered", fname, this->nscenarios_);
+  debug("{}: Registering baryon scenarios for PCA done!", fname);
+  debug("{}: {}", fname, errends);
+}
+
+// ---------------------------------------------------------------------------
+// Overload that also records the scenario library file (set_sims_file) and
+// expands range tokens: "root-a-b" (two dashes) registers root-min(a,b)
+// through root-(max(a,b) - 1), the upper tag exclusive. Single-tag tokens
+// behave as in the one-argument overload.
+//
+// Parameters:
+//   data_sims - scenario library file recorded via set_sims_file
+//   scenarios - delimited scenario list; "root-a-b" expands a tag range
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
+{
+  static constexpr std::string_view fname = "BaryonScenario::set_scenarios"sv;
+  debug("{}: {}", fname, errbegins);
+  this->set_sims_file(data_sims);
+  std::vector<std::string> lines;
+  lines.reserve(50);
+  boost::trim_if(scenarios, boost::is_any_of("\t "));
+  boost::trim_if(scenarios, boost::is_any_of("\n"));
+  if (scenarios.empty()) [[unlikely]] {
+    critical("{}: invalid string input (empty)", fname);
+    exit(1);
+  }
+
+  debug("{}: Selecting baryon scenarios for PCA", fname);
+
+  boost::split(lines,scenarios,boost::is_any_of("/ \t"),boost::token_compress_on);
+
+  int nscenarios = 0;
+  for (auto it=lines.begin(); it != lines.end(); ++it)  {
+    // check if the name contains 2 dashes (range) begins ----------------------
+    std::vector<int> tags;
+    std::string root = *it;
+    size_t count = 0;
+    size_t pos = 0;
+    while ((pos = root.rfind("-")) != std::string::npos) {
+      const int tag = boost::lexical_cast<int>(root.substr(pos+1));
+      tags.push_back(tag);
+      root = root.substr(0, pos);
+      count++;
+    }
+    // check if the name contains 2 dashes (range) ends ------------------------
+    if (2 == count) {
+      const int a = std::min(tags[0], tags[1]);
+      const int b = std::max(tags[0], tags[1]);
+      for (int i=a; i<b; i++) {
+        std::string sim = root + "-" + std::to_string(i);
+        auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+        this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
+      }
+    }
+    else {
+      auto [name, tag] = get_baryon_sim_name_and_tag(*it);
+      this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
+    }
+  }
+  this->nscenarios_ = nscenarios;
+  this->is_scenarios_set_ = true;
+  debug("{}: {} scenarios are registered", fname, this->nscenarios_);
+  debug("{}: Registering baryon scenarios for PCA done!", fname);
+  debug("{}: {}", fname, errends);
+}
+
+} // namespace cosmolike_interface
