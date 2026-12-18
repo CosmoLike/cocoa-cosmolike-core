@@ -1886,15 +1886,20 @@ void IP::set_mask(std::string mask_filename, arma::Col<int>::fixed<M> ord)
   this->mask_filename_ = mask_filename;
   
   matrix table = read_table(mask_filename);
-  if (static_cast<int>(table.n_rows) != this->ndata_) [[unlikely]] {
-    spdlog::critical(errorim, fname); exit(1);
+  if (table.n_rows != static_cast<arma::uword>(this->ndata_) ||
+      table.n_cols < 2) [[unlikely]] {
+    spdlog::critical(errorim, fname);
+    exit(1);
   }
-
+  this->is_data_set_ = false;
+  this->is_inv_cov_set_ = false;
   for (int i=0; i<this->ndata_; i++) {
-    this->mask_(i) = static_cast<int>(table(i,1)+1e-13);
-    if (!(0 == this->mask_(i) || 1 == this->mask_(i))) [[unlikely]] {
-      spdlog::critical(errorim, fname); exit(1);
+    const double flag = table(i,1);
+    if (!std::isfinite(flag) || (flag != 0.0 && flag != 1.0)) [[unlikely]] {
+      spdlog::critical("{}: invalid mask at row {}: {}", fname, i, flag);
+      exit(1);
     }
+    this->mask_(i) = static_cast<int>(flag);
   }
 
   arma::Col<int>::fixed<M> sizes = compute_data_vector_Mx2pt_N_sizes<N,M>();

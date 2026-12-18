@@ -1,4 +1,7 @@
 #include "cosmolike/generic_interface.hpp"
+#include <bit>
+#include <cctype>
+#include <cstring>
 #include <dlfcn.h>
 #include <string_view>
 #include <utility>
@@ -236,6 +239,10 @@ arma::Mat<double> read_table(const std::string file_name)
     return boost::starts_with(mystr, "#");
   };
   lines.erase(std::remove_if(lines.begin(), lines.end(), check), lines.end());
+  if (lines.empty()) {
+    critical("read_table: no data rows in {}", file_name);
+    exit(1);
+  }
   
   // --------------------------------------------------------
   // Third: Split line into words
@@ -5684,10 +5691,16 @@ void IP::set_data(std::string datavector_filename)
   this->data_filename_ = datavector_filename;
 
   matrix table = read_table(datavector_filename);
-  if (static_cast<int>(table.n_rows) != this->ndata_) {
-    critical("{}: inconsistent data vector", fname); exit(1);
+  if (table.n_rows != static_cast<arma::uword>(this->ndata_) ||
+      table.n_cols < 2) {
+    critical("{}: inconsistent data vector", fname);
+    exit(1);
   }
-  for(int i=0; i<like.Ndata; i++) {
+  for (int i=0; i<this->ndata_; i++) {
+    if (!std::isfinite(table(i,1))) {
+      critical("{}: non-finite data at row {}", fname, i);
+      exit(1);
+    }
     this->data_masked_(i) = table(i,1);
     this->data_masked_(i) *= this->get_mask(i);
     if(this->get_mask(i) == 1) {
@@ -5699,6 +5712,148 @@ void IP::set_data(std::string datavector_filename)
   }
   this->is_data_set_ = true;
   debug("{}: {}", fname, errends);
+}
+
+// ---------------------------------------------------------------------------
+// Binary covariance files are identified by the NumPy magic bytes, even
+// when a survey supplies an extensionless file.
+static bool is_npy_file(const std::string& file_name)
+{
+  std::ifstream input_file(file_name, std::ios::binary);
+  char magic[6] = {0};
+  input_file.read(magic, 6);
+  return (6 == input_file.gcount()) &&
+      (0 == std::memcmp(magic, "\x93NUMPY", 6));
+}
+
+// ---------------------------------------------------------------------------
+// Read a covariance stored as a NumPy .npy file: the packed upper triangle
+// (diagonal included) of the n x n matrix, row by row (row i holds columns
+// j = i ... n-1; numpy: C[np.triu_indices(n)]), as little-endian float64.
+// Returns the (i, j, cov) table that read_table returns for the 3-column
+// text format, so both formats share every later stage of set_inv_cov.
+//
+// Why: the joint covariance of the cluster data set (n = 2812) is 124 MB as
+// text and 32 MB in this form, and every regeneration of it adds a Git LFS
+// object. The doubles are stored exactly (scripts/make_synthetic_data.py
+// writes them), so the inverse and every chi2 are bitwise those of the
+// text file holding the same numbers.
+//
+// Validation: critical() + exit(1) unless the file holds an .npy header of
+// version 1-3 describing a C-ordered 1-D '<f8' array of n(n+1)/2 entries,
+// followed by exactly that many doubles.
+//
+// Parameters:
+//   file_name - the .npy file
+//   n         - size of the joint vector (the covariance is n x n)
+//
+// Returns:
+//   (n(n+1)/2 x 3) matrix of (i, j, cov) rows, i <= j
+// ---------------------------------------------------------------------------
+static matrix read_npy_packed_upper_cov(
+    const std::string& file_name,
+    const int n
+  )
+{
+  static constexpr std::string_view fname = "read_npy_packed_upper_cov"sv;
+  if (std::endian::native != std::endian::little) {
+    critical("{}: {} holds little-endian doubles; this host is big-endian",
+      fname, file_name);
+    exit(1);
+  }
+  std::ifstream input_file(file_name, std::ios::binary);
+  if (!input_file.is_open()) [[unlikely]] {
+    critical("{}: file {} cannot be opened", fname, file_name);
+    exit(1);
+  }
+  // magic (6 bytes), major and minor version, header length: 2 bytes
+  // (version 1) or 4 bytes (versions 2 and 3), little-endian
+  unsigned char lead[10] = {0};
+  input_file.read(reinterpret_cast<char*>(lead), 8);
+  if (!input_file) [[unlikely]] {
+    critical("{}: {}: truncated .npy lead bytes", fname, file_name);
+    exit(1);
+  }
+  const int major = lead[6];
+  size_t hlen = 0;
+  if (1 == major) {
+    input_file.read(reinterpret_cast<char*>(lead + 8), 2);
+    if (!input_file) [[unlikely]] {
+      critical("{}: {}: truncated .npy header length", fname, file_name);
+      exit(1);
+    }
+    hlen = static_cast<size_t>(lead[8]) | (static_cast<size_t>(lead[9]) << 8);
+  }
+  else if (2 == major || 3 == major) {
+    unsigned char length[4] = {0};
+    input_file.read(reinterpret_cast<char*>(length), 4);
+    if (!input_file) [[unlikely]] {
+      critical("{}: {}: truncated .npy header length", fname, file_name);
+      exit(1);
+    }
+    hlen = static_cast<size_t>(length[0])
+         | (static_cast<size_t>(length[1]) << 8)
+         | (static_cast<size_t>(length[2]) << 16)
+         | (static_cast<size_t>(length[3]) << 24);
+  }
+  else {
+    critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
+    exit(1);
+  }
+  // A packed vector header needs a dtype, one length and an order flag.
+  // Bound the allocation before trusting the length stored in the file.
+  constexpr size_t max_header_bytes = 1024*1024;
+  if (hlen == 0 || hlen > max_header_bytes) [[unlikely]] {
+    critical("{}: {}: invalid .npy header length {}", fname, file_name, hlen);
+    exit(1);
+  }
+  std::string header(hlen, ' ');
+  input_file.read(&header[0], static_cast<std::streamsize>(hlen));
+  if (!input_file) [[unlikely]] {
+    critical("{}: {}: truncated .npy header", fname, file_name);
+    exit(1);
+  }
+  // the header is a python dict literal; compare it without whitespace
+  std::string h;
+  for (const char c : header) {
+    if (!std::isspace(static_cast<unsigned char>(c))) {
+      h += c;
+    }
+  }
+  const size_t npacked = static_cast<size_t>(n)
+                       * (static_cast<size_t>(n) + 1)/2;
+  const std::string shape = fmt::format("'shape':({},)", npacked);
+  if (std::string::npos == h.find("'descr':'<f8'") ||
+      std::string::npos == h.find("'fortran_order':False") ||
+      std::string::npos == h.find(shape)) [[unlikely]] {
+    critical("{}: {}: header {} is not a 1-D '<f8' array of {} entries "
+      "(the packed upper triangle of the {} x {} covariance)",
+      fname, file_name, header, npacked, n, n);
+    exit(1);
+  }
+  std::vector<double> packed(npacked);
+  input_file.read(reinterpret_cast<char*>(packed.data()),
+                  static_cast<std::streamsize>(npacked*sizeof(double)));
+  if (!input_file) [[unlikely]] {
+    critical("{}: {}: fewer than {} doubles after the header",
+      fname, file_name, npacked);
+    exit(1);
+  }
+  if (std::char_traits<char>::eof() != input_file.peek()) [[unlikely]] {
+    critical("{}: {}: bytes left after {} doubles", fname, file_name, npacked);
+    exit(1);
+  }
+  matrix table(npacked, 3);
+  size_t r = 0;
+  for (int i=0; i<n; i++) {
+    for (int j=i; j<n; j++) {
+      table(r,0) = i;
+      table(r,1) = j;
+      table(r,2) = packed[r];
+      r++;
+    }
+  }
+  return table;
 }
 
 // ---------------------------------------------------------------------------
@@ -5741,64 +5896,32 @@ void IP::set_inv_cov(std::string cov_filename)
   }
 
   this->cov_filename_ = cov_filename;
-  matrix table = read_table(cov_filename); 
-  
-  this->cov_masked_.set_size(this->ndata_, this->ndata_);
-  this->cov_masked_.zeros();
-  this->cov_masked_sqzd_.set_size(this->ndata_sqzd_, this->ndata_sqzd_);
-  this->inv_cov_masked_sqzd_.set_size(this->ndata_sqzd_, this->ndata_sqzd_);
+  matrix table = is_npy_file(cov_filename) ?
+    read_npy_packed_upper_cov(cov_filename, this->ndata_) :
+    read_table(cov_filename);
 
-  switch (table.n_cols)
+  // --- 1. COLUMNS OF THE FILE FORMAT ---
+
+  const int ncols = static_cast<int>(table.n_cols);
+  int col_a = -1;  // covariance = table(r, col_a) [+ table(r, col_b)]
+  int col_b = -1;
+  switch (ncols)
   {
     case 3:
     {
-      #pragma omp parallel for schedule(static)
-      for (int i=0; i<static_cast<int>(table.n_rows); i++) {
-        const int j = static_cast<int>(table(i,0));
-        const int k = static_cast<int>(table(i,1));
-        this->cov_masked_(j,k) = table(i,2);
-        if (j!=k) {
-          // apply mask to off-diagonal covariance elements
-          this->cov_masked_(j,k) *= this->get_mask(j);
-          this->cov_masked_(j,k) *= this->get_mask(k);
-          // m(i,j) = m(j,i)
-          this->cov_masked_(k,j) = this->cov_masked_(j,k);
-        }
-      };
+      col_a = 2;
       break;
     }
     case 4:
     {
-      #pragma omp parallel for schedule(static)
-      for (int i=0; i<static_cast<int>(table.n_rows); i++) {
-        const int j = static_cast<int>(table(i,0));
-        const int k = static_cast<int>(table(i,1));
-        this->cov_masked_(j,k) = table(i,2) + table(i,3);
-        if (j!=k) {
-          // apply mask to off-diagonal covariance elements
-          this->cov_masked_(j,k) *= this->get_mask(j);
-          this->cov_masked_(j,k) *= this->get_mask(k);
-          // m(i,j) = m(j,i)
-          this->cov_masked_(k,j) = this->cov_masked_(j,k);
-        }
-      };
+      col_a = 2;
+      col_b = 3;
       break;
     }
     case 10:
     {
-      #pragma omp parallel for schedule(static)
-      for (int i=0; i<static_cast<int>(table.n_rows); i++) {
-        const int j = static_cast<int>(table(i,0));
-        const int k = static_cast<int>(table(i,1));
-        this->cov_masked_(j,k) = table(i,8) + table(i,9);
-        if (j!=k) {
-          // apply mask to off-diagonal covariance elements
-          this->cov_masked_(j,k) *= this->get_mask(j);
-          this->cov_masked_(j,k) *= this->get_mask(k);
-          // m(i,j) = m(j,i)
-          this->cov_masked_(k,j) = this->cov_masked_(j,k);
-        }
-      }
+      col_a = 8;
+      col_b = 9;
       break;
     }
     default:
@@ -5807,6 +5930,49 @@ void IP::set_inv_cov(std::string cov_filename)
       exit(1);
     }
   }
+
+  // --- 2. FULL MASKED MATRIX ---
+
+  this->cov_masked_.zeros(this->ndata_, this->ndata_);
+  for (arma::uword r=0; r<table.n_rows; r++) {
+    const double raw_j = table(r,0);
+    const double raw_k = table(r,1);
+    if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
+        raw_j < 0.0 || raw_k < 0.0 ||
+        raw_j >= this->ndata_ || raw_k >= this->ndata_ ||
+        std::trunc(raw_j) != raw_j || std::trunc(raw_k) != raw_k) [[unlikely]] {
+      critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
+        fname, cov_filename, r, raw_j, raw_k, this->ndata_);
+      exit(1);
+    }
+    const int j = static_cast<int>(raw_j);
+    const int k = static_cast<int>(raw_k);
+    double value = table(r, col_a);
+    if (!std::isfinite(value) ||
+        (col_b >= 0 && !std::isfinite(table(r, col_b)))) [[unlikely]] {
+      critical("{}: cov file {} row {} has non-finite entry",
+        fname, cov_filename, r);
+      exit(1);
+    }
+    if (col_b >= 0) {
+      value += table(r, col_b);
+    }
+    if (!std::isfinite(value)) [[unlikely]] {
+      critical("{}: cov file {} row {} has non-finite sum",
+        fname, cov_filename, r);
+      exit(1);
+    }
+    if (j == k) {
+      this->cov_masked_(j,k) = value;
+    }
+    else {
+      const double masked = value*this->mask_(j)*this->mask_(k);
+      this->cov_masked_(j,k) = masked;
+      this->cov_masked_(k,j) = masked;
+    }
+  }
+
+  this->cov_masked_sqzd_.set_size(this->ndata_sqzd_, this->ndata_sqzd_);
 
   if (1 == IPCMB::get_instance().is_kk_bandpower())
   {
@@ -5840,7 +6006,8 @@ void IP::set_inv_cov(std::string cov_filename)
   // corrupt or mismatched covariance file can be seen whole. The negated
   // compare also refuses a NaN variance.
   for (int i=0; i<this->ndata_; i++) {
-    if (!(this->cov_masked_(i,i) > 0.0)) [[unlikely]] {
+    if (!std::isfinite(this->cov_masked_(i,i)) ||
+        !(this->cov_masked_(i,i) > 0.0)) [[unlikely]] {
       critical("{}: non-positive variance {} at entry {} of {}",
         fname, this->cov_masked_(i,i), i, cov_filename);
       exit(1);
@@ -6021,7 +6188,7 @@ double IP::get_chi2(vector datavector) const
                                   this->data_masked_sqzd_;
   const double chi2 = arma::dot(delta, this->inv_cov_masked_sqzd_ * delta);
 
-  if (chi2 < 0.0) [[unlikely]] {
+  if (!(chi2 >= 0.0) || !std::isfinite(chi2)) [[unlikely]] {
     critical("{}: chi2 = {} (invalid)", fname, chi2); exit(1);
   }
   debug("{}: {}", fname, errends);
