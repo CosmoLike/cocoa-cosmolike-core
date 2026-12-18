@@ -47,6 +47,7 @@ class W0waAccuracyCore:
 
     PRE_CAMB_KMAX = None
     CLUSTER_FREE_BUILD = False  # count every native dependency unless declared otherwise
+    CMB_FREE_BUILD = False
 
     def __init__(self):
         """Track whether this process has reported its OpenMP placement."""
@@ -722,10 +723,17 @@ class W0waAccuracyCore:
         Raises:
           ValueError when a source folder is missing or holds no files.
         """
-        if self.CLUSTER_FREE_BUILD:
+        if self.CLUSTER_FREE_BUILD or self.CMB_FREE_BUILD:
             makefile = self.PROJECT / 'interface/MakefileCosmolike'
             recipe = makefile.read_text()
-            if '_cluster.' in recipe or 'cluster_data_vector/' in recipe:
+            if self.CMB_FREE_BUILD and ('_cmb.' in recipe or 'cmb_data_vector/' in recipe):
+                raise ValueError(
+                    f'{makefile} lists CMB code. Remove CMB_FREE_BUILD '
+                    'from the w0wa driver and repeat preflight.'
+                )
+            if self.CLUSTER_FREE_BUILD and (
+                '_cluster.' in recipe or 'cluster_data_vector/' in recipe
+            ):
                 raise ValueError(
                     f'{makefile} lists cluster code. Remove CLUSTER_FREE_BUILD '
                     'from the w0wa driver and repeat preflight.'
@@ -791,6 +799,8 @@ class W0waAccuracyCore:
         """
         native = Path('external_modules/code/cosmolike_core/cosmolike')
         cluster = ('_cluster.c', '_cluster.h', '_cluster.cpp', '_cluster.hpp')
+        cmb_module = native / 'cmb_data_vector'
+        cmb_suffix = ('_cmb.c', '_cmb.h', '_cmb.cpp', '_cmb.hpp')
         files = {}
         for path in sorted(record['files']):
             if not path.startswith(self.COMPUTATION_ROOTS) or path.startswith(
@@ -806,6 +816,12 @@ class W0waAccuracyCore:
                 if native / "cluster_data_vector" in source.parents:
                     continue
                 if source.parent == native and path.endswith(cluster):
+                    continue
+            if self.CMB_FREE_BUILD:
+                source = Path(path)
+                if cmb_module in source.parents:
+                    continue
+                if source.parent == native and path.endswith(cmb_suffix):
                     continue
             files[path] = record['files'][path]
         return {'files': files,

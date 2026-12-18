@@ -528,10 +528,7 @@ void init_accuracy_boost(
     const int integration_accuracy,
     const double integration_accuracy_ss = 1.0,
     const double integration_accuracy_gs = 1.0,
-    const double integration_accuracy_gg = 1.0,
-    const double integration_accuracy_gk = 1.0,
-    const double integration_accuracy_ks = 1.0,
-    const double integration_accuracy_kk = 1.0
+    const double integration_accuracy_gg = 1.0
   );
 
 // reads the scenario from the given simulation library file

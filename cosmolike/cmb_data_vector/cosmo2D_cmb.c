@@ -1,5 +1,6 @@
-#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #define _GNU_SOURCE
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include <assert.h>
 #include <complex.h>
 #include <fftw3.h>
@@ -955,14 +956,14 @@ static void C_gk_tomo_limber_work(
 //
 // Builds the Gauss-Legendre nodes of each lens bin on [amin_lens,
 // amax_lens], with resolution selected by Ntable.high_def_integration
-// and refined by Ntable.integration_accuracy_gk.
+// and refined by cmb.integration_accuracy_gk.
 // Magnification extends the support: those bins get a separate rule on
 // the foreground (see create_cosmo_nodes_lens). Also builds the spin-0 factor
 // l*(l+1)/(l + 1/2)^2 per multipole, then calls C_gk_tomo_limber_work.
 //
 // Cache invalidation:
 // the static Gauss-Legendre table (ladder order times
-// Ntable.integration_accuracy_gk, up to two panels per lens bin) rebuilds
+// cmb.integration_accuracy_gk, up to two panels per lens bin) rebuilds
 // when Ntable.random changes; the quadrature nodes are rebuilt on every call
 // (they depend on the current cosmology through create_cosmo_nodes_lens).
 //
@@ -996,7 +997,7 @@ void C_gk_tomo_limber_nointerp_ells(
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
     if (w != NULL) gsl_integration_glfixed_table_free(w);
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gk,
+    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
   }
@@ -1680,7 +1681,7 @@ static void C_ks_tomo_limber_work(
 //
 // Cache invalidation:
 // the static Gauss-Legendre table w, whose size is selected by
-// abs(Ntable.high_def_integration) and Ntable.integration_accuracy_ks
+// abs(Ntable.high_def_integration) and cmb.integration_accuracy_ks
 // (one panel per source bin), rebuilds when Ntable.random changes; the
 // per-bin cosmo_nodes are rebuilt on every call (they depend on the
 // current cosmology).
@@ -1714,7 +1715,7 @@ void C_ks_tomo_limber_nointerp_ells(
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
     if (w != NULL) gsl_integration_glfixed_table_free(w);
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ks,
+    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
   }
@@ -1938,7 +1939,7 @@ void dC_ks_dlnk_tomo_limber_work(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ks,
+    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
     for (int b = 0; b < redshift.shear_nbin; b++) {
       cn_all[b] = create_cosmo_nodes(aminb[b], amaxb[b], w);
@@ -2518,7 +2519,7 @@ double int_for_C_kk_limber(double a, void* params)
 //
 // Cache invalidation:
 // the static GSL table w, whose size is selected by
-// abs(Ntable.high_def_integration) and Ntable.integration_accuracy_kk
+// abs(Ntable.high_def_integration) and cmb.integration_accuracy_kk
 // (one panel: the whole line of sight), rebuilds when Ntable.random
 // changes.
 //
@@ -2547,7 +2548,7 @@ double C_kk_limber_nointerp(const double l, const int init)
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_kk,
+    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_kk,
         1, "integration_accuracy_kk");
     cache[0] = Ntable.random;
   }

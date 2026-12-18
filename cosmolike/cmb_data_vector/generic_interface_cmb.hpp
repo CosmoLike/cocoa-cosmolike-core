@@ -1,4 +1,5 @@
 #pragma once
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/generic_interface.hpp"
 
 namespace cosmolike_interface
@@ -8,7 +9,7 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 // Front end to the C global cmb (CMBparams): the CMB-lensing settings.
 // get_instance() binds params_ to &cmb, so every setter/getter below
-// reads and writes the C struct the cosmo2D.c kernels consume.
+// reads and writes the C struct the cosmo2D_cmb.c kernels consume.
 //
 // Two kk representations coexist; is_kk_bandpower_ selects one:
 //   bandpower = nbp_kk bands: binning_matrix_kk compresses C_kk(L)
@@ -118,5 +119,11 @@ void calibrate_cmb_blocks(
     arma::Col<double>& dv,
     const DataVectorLayout& layout
   );
+
+void reset_cmb();
+void init_accuracy_boost_cmb(double integration_accuracy_gk = 1.0,
+                             double integration_accuracy_ks = 1.0,
+                             double integration_accuracy_kk = 1.0);
+void init_probes_cmb(std::string possible_probes);
 
 } // namespace cosmolike_interface

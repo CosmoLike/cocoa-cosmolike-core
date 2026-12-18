@@ -1,3 +1,4 @@
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
 #include <assert.h>

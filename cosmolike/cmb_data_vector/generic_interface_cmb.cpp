@@ -1,3 +1,4 @@
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/cmb_data_vector/generic_interface_cmb.hpp"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 
@@ -5,6 +6,8 @@
 #include <cmath>
 #include <string_view>
 #include <utility>
+#include <array>
+#include <unordered_map>
 
 using namespace std::literals;
 using spdlog::debug;
@@ -237,10 +240,10 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
   const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
   const auto& bands = IPCMB::get_instance();
   const bool binned = 1 == bands.is_kk_bandpower();
-  layout.append("gk", bins*redshift.clustering_nbin, like.probe[PROBE_GK]);
-  layout.append("ks", bins*redshift.shear_nbin, like.probe[PROBE_KS]);
+  layout.append("gk", bins*redshift.clustering_nbin, cmb.probe[CMB_PROBE_GK]);
+  layout.append("ks", bins*redshift.shear_nbin, cmb.probe[CMB_PROBE_KS]);
   layout.append("kk", binned ? bands.get_nbins_kk_bandpower() : like.Ncl,
-    like.probe[PROBE_KK], {}, binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.);
+    cmb.probe[CMB_PROBE_KK], {}, binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.);
 }
 
 void fill_cmb_blocks(
@@ -494,4 +497,64 @@ void IPCMB::set_kk_binning_bandpower (
   debug("{}: {}", fname, errends);
 }
 
+void reset_cmb()
+{
+  reset_cmb_struct();
+  IPCMB::get_instance().reset();
+  Ntable.random = RandomNumber::get_instance().get();
+}
+
+void init_accuracy_boost_cmb(double integration_accuracy_gk,
+                             double integration_accuracy_ks,
+                             double integration_accuracy_kk)
+{
+  static constexpr std::string_view fname = "init_accuracy_boost_cmb"sv;
+  const std::pair<std::string_view, double> factors[] = {
+    {"integration_accuracy_gk"sv, integration_accuracy_gk},
+    {"integration_accuracy_ks"sv, integration_accuracy_ks},
+    {"integration_accuracy_kk"sv, integration_accuracy_kk},
+  };
+  for (const auto& [name, factor] : factors) {
+    if (!std::isfinite(factor) || factor <= 0.0) {
+      spdlog::critical("{}: {} = {} must be finite and positive", fname, name, factor);
+      exit(1);
+    }
+  }
+  cmb.integration_accuracy_gk = integration_accuracy_gk;
+  cmb.integration_accuracy_ks = integration_accuracy_ks;
+  cmb.integration_accuracy_kk = integration_accuracy_kk;
+  Ntable.random = RandomNumber::get_instance().get();
+}
+
+void init_probes_cmb(std::string possible_probes)
+{
+  boost::trim_if(possible_probes, boost::is_any_of("\t "));
+  const std::string key = boost::algorithm::to_lower_copy(possible_probes);
+  // The columns follow the measured vector order, ss gs gg gk ks kk.
+  static const std::unordered_map<std::string, std::array<int,6>> probes = {
+    {"5x2pt",          {1,1,1,1,1,0}},
+    {"6x2pt",          {1,1,1,1,1,1}},
+    {"3x2pt_ks_gk_kk", {0,0,0,1,1,1}},
+    {"3x2pt_ss_sk_sk", {1,0,0,0,1,1}},
+    {"2x2pt_ss_sk",    {1,0,0,0,1,0}},
+    {"2x2pt_ss_gk",    {1,0,0,1,0,0}},
+    {"2x2pt_ss_kk",    {1,0,0,0,0,1}},
+  };
+  const auto selected = probes.find(key);
+  if (probes.end() == selected) {
+    // An optical selection also clears any previous CMB selection.
+    init_probes(possible_probes);
+    cmb.probe[CMB_PROBE_GK] = 0;
+    cmb.probe[CMB_PROBE_KS] = 0;
+    cmb.probe[CMB_PROBE_KK] = 0;
+    return;
+  }
+  const auto& [ss, gs, gg, gk, ks, kk] = selected->second;
+  like.probe[PROBE_SS] = ss;
+  like.probe[PROBE_GS] = gs;
+  like.probe[PROBE_GG] = gg;
+  cmb.probe[CMB_PROBE_GK] = gk;
+  cmb.probe[CMB_PROBE_KS] = ks;
+  cmb.probe[CMB_PROBE_KK] = kk;
+}
 } // namespace cosmolike_interface

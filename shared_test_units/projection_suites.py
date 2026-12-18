@@ -1380,31 +1380,16 @@ def nonlimber_tolerance_suite(
                             1.0,
                         ),
                     ),
-                    "integration_accuracy_gk": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_gk",
-                            1.0,
-                        ),
-                    ),
-                    "integration_accuracy_ks": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_ks",
-                            1.0,
-                        ),
-                    ),
-                    "integration_accuracy_kk": float(
-                        getattr(
-                            cls.like,
-                            "integration_accuracy_kk",
-                            1.0,
-                        ),
-                    ),
                 },
             }
             if hasattr(cls.ci, "init_accuracy_boost_cluster"):
                 for name in ("cg", "cc", "cs", "n"):
+                    key = f"integration_accuracy_{name}"
+                    cls.production["probe_integration_factors"][key] = float(
+                        getattr(cls.like, key, 1.0)
+                    )
+            if hasattr(cls.ci, "init_accuracy_boost_cmb"):
+                for name in ("gk", "ks", "kk"):
                     key = f"integration_accuracy_{name}"
                     cls.production["probe_integration_factors"][key] = float(
                         getattr(cls.like, key, 1.0)

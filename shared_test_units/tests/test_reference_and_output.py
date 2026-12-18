@@ -1485,17 +1485,21 @@ def test_reuse_rows_of_replaced_sample(tmp_path):
 @pytest.mark.parametrize("source", [
     "cosmolike/halo_cluster.c",
     "cosmolike/cluster_data_vector/selection.c",
+    "cosmolike/cmb_data_vector/cosmo2D_cmb.c",
+    "cosmolike/cmb_data_vector/selection.cpp",
 ])
-def test_optical_replay_refuses_a_cluster_build(tmp_path, source):
-    """Only a makefile without cluster sources may ignore cluster changes."""
+def test_optical_replay_refuses_a_linked_module(tmp_path, source):
+    """A build may only ignore sources for modules that it does not link."""
     class Optical(W0waAccuracyCore):
         PROJECT = tmp_path
         CLUSTER_FREE_BUILD = True
+        CMB_FREE_BUILD = True
 
     recipe = tmp_path / "interface/MakefileCosmolike"
     recipe.parent.mkdir()
     recipe.write_text(f"CSOURCES += {source}\n")
-    with pytest.raises(ValueError, match="Remove CLUSTER_FREE_BUILD"):
+    module = "CMB" if "cmb" in source else "CLUSTER"
+    with pytest.raises(ValueError, match=f"Remove {module}_FREE_BUILD"):
         Optical().provenance(
             probe="shear",
             info={},
@@ -1504,8 +1508,9 @@ def test_optical_replay_refuses_a_cluster_build(tmp_path, source):
         )
 
 
-def test_w0wa_cluster_sources_are_build_specific():
-    """A cluster edit invalidates only builds that can use those kernels."""
+@pytest.mark.parametrize("module", ["cluster", "cmb"])
+def test_w0wa_sources_are_build_specific(module):
+    """A module edit invalidates only builds that can use those kernels."""
     core = "external_modules/code/cosmolike_core/cosmolike/"
 
     class Survey(W0waAccuracyCore):
@@ -1513,26 +1518,27 @@ def test_w0wa_cluster_sources_are_build_specific():
         THREE_POINT_ROOT = core + "3pcf/"
 
     class Optical(Survey):
-        CLUSTER_FREE_BUILD = True
+        CLUSTER_FREE_BUILD = "cluster" == module
+        CMB_FREE_BUILD = "cmb" == module
 
     saved = {"prior_physics_sha256": "model", "candidates": "base", "finer": "fine"}
     saved["files"] = {}
-    for name in ("cosmo2D_cluster.c", "generic_interface_cluster.cpp",
-                 "generic_interface_cluster.hpp", "structs_cluster.h"):
+    for name in (f"cosmo2D_{module}.c", f"generic_interface_{module}.cpp",
+                 f"generic_interface_{module}.hpp", f"structs_{module}.h"):
         saved["files"][core + name] = "old"
     current = dict(saved, files={})
     for path in saved["files"]:
         name = Path(path).name
-        current["files"][core + "cluster_data_vector/" + name] = "new"
-    current["files"][core + "cluster_data_vector/README.md"] = "guide"
+        current["files"][core + f"{module}_data_vector/" + name] = "new"
+    current["files"][core + f"{module}_data_vector/README.md"] = "guide"
     assert Survey().computation_identity(saved) != Survey().computation_identity(current)
 
     identity = Optical().computation_identity
     assert identity(saved) == identity(current)
-    assert "old" == saved["files"][core + "structs_cluster.h"]
+    assert "old" == saved["files"][core + f"structs_{module}.h"]
     for path in (core + "cosmo2D.c", core + "structs.h",
                  core + "covariances/cluster_cov.c",
-                 core + "cluster_data_vector_extra/halo_cluster.c",
+                 core + f"{module}_data_vector_extra/halo_cluster.c",
                  "projects/survey/interface/MakefileCosmolike",
                  "projects/survey/likelihood/source_cluster.cpp"):
         changed = dict(current, files=dict(current["files"]))

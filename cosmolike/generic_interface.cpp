@@ -490,7 +490,6 @@ void initial_setup()
   // scales another build's values.
   reset_boost_baselines();
   reset_like_struct();
-  reset_cmb_struct();
   // the baryon scenario multiplies P(k) and lives outside the structs
   reset_bary_struct();
 
@@ -1712,9 +1711,6 @@ void init_nonlinear_kaiser_gg(const int flag)
 //   integration_accuracy_gg - galaxy clustering (lens x lens), the
 //                             cross-bin pair rule and the chi step of
 //                             the white-noise correction included
-//   integration_accuracy_gk - lens galaxies x CMB lensing convergence
-//   integration_accuracy_ks - CMB lensing convergence x shear
-//   integration_accuracy_kk - CMB lensing convergence auto spectrum
 //
 // Returns:
 //   void
@@ -1724,10 +1720,7 @@ void init_accuracy_boost(
     const int integration_accuracy,
     const double integration_accuracy_ss,
     const double integration_accuracy_gs,
-    const double integration_accuracy_gg,
-    const double integration_accuracy_gk,
-    const double integration_accuracy_ks,
-    const double integration_accuracy_kk
+    const double integration_accuracy_gg
   )
 {
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
@@ -1756,9 +1749,6 @@ void init_accuracy_boost(
     {"integration_accuracy_ss"sv, integration_accuracy_ss},
     {"integration_accuracy_gs"sv, integration_accuracy_gs},
     {"integration_accuracy_gg"sv, integration_accuracy_gg},
-    {"integration_accuracy_gk"sv, integration_accuracy_gk},
-    {"integration_accuracy_ks"sv, integration_accuracy_ks},
-    {"integration_accuracy_kk"sv, integration_accuracy_kk},
   };
   for (const auto& [name, factor] : probe_factors) {
     if (!std::isfinite(factor) || factor <= 0.0) {
@@ -1878,9 +1868,6 @@ void init_accuracy_boost(
   Ntable.integration_accuracy_ss = integration_accuracy_ss;
   Ntable.integration_accuracy_gs = integration_accuracy_gs;
   Ntable.integration_accuracy_gg = integration_accuracy_gg;
-  Ntable.integration_accuracy_gk = integration_accuracy_gk;
-  Ntable.integration_accuracy_ks = integration_accuracy_ks;
-  Ntable.integration_accuracy_kk = integration_accuracy_kk;
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
@@ -2386,17 +2373,7 @@ void init_IA(const int IA_MODEL, const int IA_REDSHIFT_EVOL)
 // ---------------------------------------------------------------------------
 // Turn on the probes that enter the data vector.
 //
-// Writes the flags like.probe[PROBE_SS], like.probe[PROBE_GS], like.probe[PROBE_GG], like.probe[PROBE_GK],
-// like.probe[PROBE_KS], like.probe[PROBE_KK] from a named combination (probe_map keys: "xi",
-// "gammat", "wtheta", "2x2pt", "3x2pt", "5x2pt", "6x2pt" and the partial
-// ss/sg/gg/gk/sk/kk combinations below; input trimmed and lowercased for
-// the lookup). IP::set_mask reads these flags to zero the mask entries of
-// disabled probes. No cache key is bumped.
-//
-// Validation: unknown names are critical() + exit(1).
-//
-// Parameters:
-//   possible_probes - probe-combination name (probe_map key, case-insensitive)
+// Selects the optical probe combination by name.
 //
 // Returns:
 //   void
@@ -2406,24 +2383,17 @@ void init_probes(std::string possible_probes)
   static constexpr std::string_view fname = "init_probes"sv;
   debug("{}: {}", fname, errbegins);
   
-  static const std::unordered_map<std::string, arma::Col<int>::fixed<6>> 
+  static const std::unordered_map<std::string, arma::Col<int>::fixed<3>>
     probe_map = {
-        { "xi",     arma::Col<int>::fixed<6>{{1,0,0,0,0,0}} },
-        { "gammat", arma::Col<int>::fixed<6>{{0,1,0,0,0,0}} },
-        { "wtheta", arma::Col<int>::fixed<6>{{0,0,1,0,0,0}} },
-        { "2x2pt",  arma::Col<int>::fixed<6>{{0,1,1,0,0,0}} },
-        { "3x2pt",  arma::Col<int>::fixed<6>{{1,1,1,0,0,0}} },
-        { "5x2pt",  arma::Col<int>::fixed<6>{{1,1,1,1,1,0}} },
-        { "6x2pt",  arma::Col<int>::fixed<6>{{1,1,1,1,1,1}} },
-        { "3x2pt_ks_gk_kk", arma::Col<int>::fixed<6>{{0,0,0,1,1,1}} },
-        { "3x2pt_ss_sk_sk", arma::Col<int>::fixed<6>{{1,0,0,0,1,1}} },
-        { "xi_ggl", arma::Col<int>::fixed<6>{{1,1,0,0,0,0}} },
-        { "xi_gg", arma::Col<int>::fixed<6>{{1,0,1,0,0,0}} },
-        { "2x2pt_ss_sg", arma::Col<int>::fixed<6>{{1,1,0,0,0,0}} },
-        { "2x2pt_ss_gg", arma::Col<int>::fixed<6>{{1,0,1,0,0,0}} },
-        { "2x2pt_ss_sk", arma::Col<int>::fixed<6>{{1,0,0,0,1,0}} },
-        { "2x2pt_ss_gk", arma::Col<int>::fixed<6>{{1,0,0,1,0,0}} },
-        { "2x2pt_ss_kk", arma::Col<int>::fixed<6>{{1,0,0,0,0,1}} },
+        { "xi",     arma::Col<int>::fixed<3>{{1,0,0}} },
+        { "gammat", arma::Col<int>::fixed<3>{{0,1,0}} },
+        { "wtheta", arma::Col<int>::fixed<3>{{0,0,1}} },
+        { "2x2pt",  arma::Col<int>::fixed<3>{{0,1,1}} },
+        { "3x2pt",  arma::Col<int>::fixed<3>{{1,1,1}} },
+        { "xi_ggl", arma::Col<int>::fixed<3>{{1,1,0}} },
+        { "xi_gg", arma::Col<int>::fixed<3>{{1,0,1}} },
+        { "2x2pt_ss_sg", arma::Col<int>::fixed<3>{{1,1,0}} },
+        { "2x2pt_ss_gg", arma::Col<int>::fixed<3>{{1,0,1}} },
     };
   static const std::unordered_map<std::string,std::string> 
     names = {
@@ -2436,13 +2406,6 @@ void init_probes(std::string possible_probes)
        {"xi_gg",  "xi + gg (2x2pt)"},
        {"2x2pt_ss_sg", "ss + sg (2x2pt)"},
        {"2x2pt_ss_gg", "ss + gg (2x2pt)"},
-       {"2x2pt_ss_sk", "ss + sk (2x2pt)"},
-       {"2x2pt_ss_gk", "ss + gk (2x2pt)"},
-       {"2x2pt_ss_kk", "ss + kk (2x2pt)"},
-       {"5x2pt",  "5x2pt"},
-       {"3x2pt_ks_gk_kk", "3x2pt (gk + sk + kk)"},
-       {"3x2pt_ss_sk_sk", "3x2pt (ss + sk + kk)"},
-       {"6x2pt",  "6x2pt"},
     };
 
   boost::trim_if(possible_probes, boost::is_any_of("\t "));
@@ -2458,9 +2421,6 @@ void init_probes(std::string possible_probes)
   like.probe[PROBE_SS] = flags(0);
   like.probe[PROBE_GS] = flags(1);
   like.probe[PROBE_GG] = flags(2);
-  like.probe[PROBE_GK] = flags(3);
-  like.probe[PROBE_KS] = flags(4);
-  like.probe[PROBE_KK] = flags(5);
   debug(debugsel, fname, "possible_probes", names.at(probe_key));
   debug("{}: Ends", "init_probes");
   return;

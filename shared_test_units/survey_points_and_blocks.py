@@ -814,6 +814,10 @@ def variants(
     }
     factors = {}
     for name in PROBE_FACTORS:
+        if name in ("gk", "ks", "kk") and not hasattr(
+            ci, "init_accuracy_boost_cmb"
+        ):
+            continue
         if name in ("cg", "cc", "cs", "n") and not hasattr(
             ci, "init_accuracy_boost_cluster"
         ):

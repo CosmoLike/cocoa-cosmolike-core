@@ -2536,15 +2536,16 @@ def apply_joint_setting(
         for name in ("cg", "cc", "cs", "n"):
             key = f"integration_accuracy_{name}"
             factors[key] = getattr(like, key, 1.0)
+    if hasattr(ci, "init_accuracy_boost_cmb"):
+        for name in ("gk", "ks", "kk"):
+            key = f"integration_accuracy_{name}"
+            factors[key] = getattr(like, key, 1.0)
     ci.init_accuracy_boost(
         accuracy_boost=like.accuracyboost,
         integration_accuracy=int(setting["level"]),
         integration_accuracy_ss=getattr(like, "integration_accuracy_ss", 1.0),
         integration_accuracy_gs=getattr(like, "integration_accuracy_gs", 1.0),
         integration_accuracy_gg=getattr(like, "integration_accuracy_gg", 1.0),
-        integration_accuracy_gk=getattr(like, "integration_accuracy_gk", 1.0),
-        integration_accuracy_ks=getattr(like, "integration_accuracy_ks", 1.0),
-        integration_accuracy_kk=getattr(like, "integration_accuracy_kk", 1.0),
         **factors,
     )
     ci.init_nonlimber_accuracy_boost(nonlimber_boost=setting["boost"])

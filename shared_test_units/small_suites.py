@@ -1622,6 +1622,9 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
         if not hasattr(ci, "init_accuracy_boost_cluster"):
             for name in ("cg", "cc", "cs", "n"):
                 factors.pop(f"integration_accuracy_{name}")
+        if not hasattr(ci, "init_accuracy_boost_cmb"):
+            for name in ("gk", "ks", "kk"):
+                factors.pop(f"integration_accuracy_{name}")
         ci.init_accuracy_boost(**nominal)
         baseline = np.array(ci.compute_data_vector_masked(), copy=True)
         ci.init_accuracy_boost(**nominal, **factors)
@@ -1705,6 +1708,14 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
                 ci.compute_data_vector_masked(),
                 baseline,
             )
+
+            # No global setter between A, B and A. A missing cache
+            # refresh in the module itself would leave stale predictions.
+            if probe in ("gk", "ks", "kk"):
+                ci.init_accuracy_boost_cmb(**{f"integration_accuracy_{probe}": 2.0})
+                np.testing.assert_array_equal(ci.compute_data_vector_masked(), changed)
+                ci.init_accuracy_boost_cmb()
+                np.testing.assert_array_equal(ci.compute_data_vector_masked(), baseline)
 
 
 def invalid_probe_quadrature_factor(

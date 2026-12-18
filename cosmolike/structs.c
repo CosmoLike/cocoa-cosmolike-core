@@ -28,19 +28,6 @@ pdeltapara pdeltaparams =
   .runmode = "Halofit"
 };
 
-CMBparams cmb =
-{
-  .random = 0.0,
-  .fwhm = 0.0,
-  .healpixwin_ncls = 0,
-  .healpixwin = NULL,
-  .lk_wxk = {0, 0},
-  .alpha_Hartlap_cov_kkkk = 1.0,
-  .nbp_kk = 0,
-  .lbp_kk = {0, 0},
-  .binning_matrix_kk = NULL,
-  .theory_offset_kk = NULL
-};
 
 lim limits = 
 {
@@ -250,28 +237,6 @@ void reset_nuisance_struct(void)
   nuisance.IA_code = 0; // 0 = CFASTPT; 1 = PyFASTPT
 }
 
-void reset_cmb_struct(void)
-{
-  cmb.random = 0.0;
-  cmb.fwhm = 0.0;
-  cmb.healpixwin_ncls = 0;
-  if (cmb.healpixwin != NULL) {
-    free(cmb.healpixwin);
-    cmb.healpixwin = NULL;
-  }
-  cmb.alpha_Hartlap_cov_kkkk = 1.0;
-  cmb.nbp_kk = 0;
-  cmb.lbp_kk[RANGE_MIN] = 0;
-  cmb.lbp_kk[RANGE_MAX] = 0;
-  if (cmb.theory_offset_kk != NULL) {
-    free(cmb.theory_offset_kk);
-    cmb.theory_offset_kk = NULL;
-  }
-  if (cmb.binning_matrix_kk != NULL) {
-    free(cmb.binning_matrix_kk);
-    cmb.binning_matrix_kk = NULL;
-  }
-}
 
 void reset_Ntable_struct(void)
 { // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
@@ -330,9 +295,6 @@ void reset_Ntable_struct(void)
   Ntable.integration_accuracy_ss = 1.0;
   Ntable.integration_accuracy_gs = 1.0;
   Ntable.integration_accuracy_gg = 1.0;
-  Ntable.integration_accuracy_gk = 1.0;
-  Ntable.integration_accuracy_ks = 1.0;
-  Ntable.integration_accuracy_kk = 1.0;
   Ntable.FPTboost=0;
   Ntable.FPT_refinement = 1; // init_fastpt_refinement
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] = 256;

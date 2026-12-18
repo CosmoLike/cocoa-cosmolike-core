@@ -287,9 +287,6 @@ void init_probes_cluster(std::string possible_probes)
   like.probe[PROBE_SS] = flags(cluster_block::ss);
   like.probe[PROBE_GS] = flags(cluster_block::gs);
   like.probe[PROBE_GG] = flags(cluster_block::gg);
-  like.probe[PROBE_GK] = 0;
-  like.probe[PROBE_KS] = 0;
-  like.probe[PROBE_KK] = 0;
 
   cluster.probe[CLUSTER_PROBE_CG] = flags(cluster_block::cg);
   cluster.probe[CLUSTER_PROBE_N]  = flags(cluster_block::N);

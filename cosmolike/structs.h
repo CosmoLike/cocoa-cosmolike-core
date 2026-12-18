@@ -141,9 +141,6 @@ typedef struct
   double integration_accuracy_gg; // galaxy clustering: auto and cross-bin
                                   // pair rules, and the chi step of the
                                   // k-window white-noise correction
-  double integration_accuracy_gk; // lens galaxies x CMB lensing
-  double integration_accuracy_ks; // CMB lensing x source shear
-  double integration_accuracy_kk; // CMB lensing auto spectrum
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CONTROL NUM POINTS EVALUATED ON LIMBER DERIVATIVES
@@ -464,12 +461,8 @@ typedef struct
 #define PROBE_SS 0           // cosmic shear (xi+-, C_ss)
 #define PROBE_GS 1           // galaxy-galaxy lensing (gamma_t, C_gs)
 #define PROBE_GG 2           // galaxy clustering (w, C_gg)
-#define PROBE_GK 3           // galaxy x CMB lensing
-#define PROBE_KK 4           // CMB lensing
-#define PROBE_KS 5           // CMB lensing x shear
 #define PROBE_GY 6           // galaxy x tSZ
 #define PROBE_SY 7           // shear x tSZ
-#define PROBE_KY 8           // CMB lensing x tSZ
 #define PROBE_YY 9           // tSZ
 #define NPROBES 10
 
@@ -529,37 +522,6 @@ typedef struct
   char runmode[CHAR_MAX_SIZE];
 } pdeltapara;
 
-typedef struct
-{
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // CACHE VARIABLES
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  uint64_t random;
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // To be applied on w_xk (real space cross-corr w/ cmb lensing)
-  // Why? cross-correlations are measured by projecting the CMB lensing
-  // potential into healpix map, then smoothed by a Gaussian beam  
-  // then cross-correlating with galaxy catalog using TreeCorr.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double fwhm;     // beam fwhm in rad (smoothed by a Gaussian beam)
-  int healpixwin_ncls; // Precomputed HealPix window function
-  double* healpixwin;
-  int lk_wxk[2];   // multipole range [RANGE_MIN, RANGE_MAX] of the w_xk sums
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // auto-correlation kk bandpower
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  int nbp_kk;
-  int lbp_kk[2];   // multipole range [RANGE_MIN, RANGE_MAX] of the kk bands
-  double alpha_Hartlap_cov_kkkk;
-  double* theory_offset_kk;
-  double** binning_matrix_kk;
-} CMBparams;
 
 typedef struct 
 {
@@ -641,8 +603,6 @@ extern pdeltapara pdeltaparams;
 
 extern nuisanceparams nuisance;
 
-extern CMBparams cmb;
-
 extern lim limits;
 
 extern Ntab Ntable;
@@ -661,7 +621,6 @@ extern FPT FPTkaiser;
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 
-void reset_cmb_struct(void);
 void reset_like_struct(void);
 void reset_bary_struct(void);
 void reset_nuisance_struct(void);
