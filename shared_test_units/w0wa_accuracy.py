@@ -722,7 +722,6 @@ class W0waAccuracyCore:
         Raises:
           ValueError when a source folder is missing or holds no files.
         """
-        from mcmc_w0wa_fisher import mcmc_support_hash
         if self.CLUSTER_FREE_BUILD:
             makefile = self.PROJECT / 'interface/MakefileCosmolike'
             recipe = makefile.read_text()
@@ -731,6 +730,8 @@ class W0waAccuracyCore:
                     f'{makefile} lists cluster code. Remove CLUSTER_FREE_BUILD '
                     'from the w0wa driver and repeat preflight.'
                 )
+
+        from mcmc_w0wa_fisher import mcmc_support_hash
         paths = [self.SCRIPT, self.TESTS / 'cocoa_test_utils.py',
                  self.TESTS / 'mcmc_w0wa_fisher.py']
         for root in [self.PROJECT / 'likelihood', self.PROJECT / 'interface', self.PROJECT / 'mcmc',

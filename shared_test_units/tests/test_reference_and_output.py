@@ -1482,6 +1482,28 @@ def test_reuse_rows_of_replaced_sample(tmp_path):
     assert sorted(checked["rows"]) == [0, 2]
 
 
+@pytest.mark.parametrize("source", [
+    "cosmolike/halo_cluster.c",
+    "cosmolike/cluster_data_vector/selection.c",
+])
+def test_optical_replay_refuses_a_cluster_build(tmp_path, source):
+    """Only a makefile without cluster sources may ignore cluster changes."""
+    class Optical(W0waAccuracyCore):
+        PROJECT = tmp_path
+        CLUSTER_FREE_BUILD = True
+
+    recipe = tmp_path / "interface/MakefileCosmolike"
+    recipe.parent.mkdir()
+    recipe.write_text(f"CSOURCES += {source}\n")
+    with pytest.raises(ValueError, match="Remove CLUSTER_FREE_BUILD"):
+        Optical().provenance(
+            probe="shear",
+            info={},
+            ladder=[],
+            finer=None,
+        )
+
+
 def test_w0wa_cluster_sources_are_build_specific():
     """A cluster edit invalidates only builds that can use those kernels."""
     core = "external_modules/code/cosmolike_core/cosmolike/"
