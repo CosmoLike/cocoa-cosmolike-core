@@ -3781,11 +3781,15 @@ whole matrix does shows that the changes of the components cancel.
 ## Which errors can the component tests catch? <a name="cov_checks"></a>
 
 The component tests use small cases in which a physical identity, a
-single option or an independent answer can be checked. Several kernel
-tests use the artificial two-bin surveys of `survey_inputs.py` and
-`halo_inputs.py`, which isolate single terms. Each project keeps the
-files of Table 12 in its `tests/covariance/` folder; its guide lists the
-tests it adds.
+single option or an independent answer can be checked. The shared
+independent calculations are in
+[covariance_suites/reference.py](covariance_suites/reference.py), which
+imports no compiled interface.
+
+Several kernel tests use the artificial two-bin surveys of
+`survey_inputs.py` and `halo_inputs.py`, which isolate single terms.
+Each project keeps the files of Table 12 in its `tests/covariance/`
+folder; its guide lists the tests it adds.
 
 **Table 12.** The component test files: each row pairs a wrong result with
 the comparison that catches it.
@@ -4158,7 +4162,7 @@ modules that implement the checks and handle their saved outputs.
 | [emulator.py](emulator.py) | The hybrid-emulator comparison (E5): matched theory predictions, reference archives and FoM stage selection. |
 | [emulator_inputs_and_ee2.py](emulator_inputs_and_ee2.py) | The inputs of the hybrid-emulator comparison (priors, test box and support caps) and the EE2 implementation comparisons. |
 | [diagnose_ee2_threads.py](diagnose_ee2_threads.py) | The EE2 thread diagnostic: saved EE2 cosmologies replayed at several thread counts, with the CPU use of each ([The EE2 modification tests](#fid_ee2)). |
-| [covariance_suites/](covariance_suites/__init__.py) | The covariance checks, bound to each survey's compiled interface. |
+| [covariance_suites/](covariance_suites/__init__.py) | The covariance checks, bound to each survey's compiled interface, and in [reference.py](covariance_suites/reference.py) the independent NumPy calculations they compare against. |
 | [covariance_fom_and_checks.py](covariance_fom_and_checks.py) | Covariance forecasts: FoMs with fixed data-vector derivatives, paired noise tests, component replacements and checks against false FoM plateaus. |
 | [covariance_check.sh](covariance_check.sh) | The sourced stage that runs a project's covariance unit checks and collects their logs. |
 | [covariance_run.sh](covariance_run.sh) | The sourced stages that run a project's covariance forecast steps under MPI with resumable progress. |

@@ -340,21 +340,17 @@ their provenance records stay as they are.
 
 # Regenerate the 3PCF plot examples <a name="plot_examples"></a>
 
-Run from the activated `Cocoa/` directory. The default destination is
-`projects/des_3pcf/chains/3pcf_plot_examples/`. Inspect the rendered
-panels before updating the tracked examples. The explicit destination
-below replaces the PNGs and the list of input sources and file hashes in
-`manifest.json`.
+Run from the activated `Cocoa/` directory. The renderer writes its PNG
+figures and `manifest.json`, the list of input sources and file hashes,
+to `projects/des_3pcf/chains/3pcf_plot_examples/`. The figures stay in
+the project: Cosmolike Core keeps no committed example plots.
 
 ```bash
 plots=external_modules/code/cosmolike_core/cosmolike_notebook_utils/3pcf
 python -B "$plots/tests/render_examples.py" --project-dir projects/des_3pcf
-python -B "$plots/tests/render_examples.py" --project-dir projects/des_3pcf \
-  --output-dir "$plots/examples"
 ```
 
 Verify the list against the rendered files and inspect every image.
-Commit the generated images and their manifest together.
 
 # Writes into tests/ without an option <a name="default_writes"></a>
 

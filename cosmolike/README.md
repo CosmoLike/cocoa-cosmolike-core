@@ -22,8 +22,11 @@
 
 This directory holds CosmoLike's theory code. The C and C++ files at its
 top level, described on this page, predict the two-point **mean data
-vector** used by Cocoa's CosmoLike likelihoods. Three subdirectories
-have their own guides:
+vector** used by Cocoa's CosmoLike likelihoods. The subdirectory
+[cluster_data_vector/](cluster_data_vector/) holds the cluster sources,
+which this page also describes ([Cluster observables](#clusters)).
+
+Three other subdirectories have their own guides:
 
 - [covariances/](covariances/README.md): the covariance of the two-point
   data vector, which describes how the measurements fluctuate around
@@ -294,7 +297,7 @@ scale-cut diagnostics.
 | [IA.c](IA.c), [header](IA.h) | Evaluate intrinsic-alignment amplitudes and their bin or redshift dependence. The angular calculation combines these amplitudes with the required spectra. |
 | [pt_cfastpt.c](pt_cfastpt.c), [header](pt_cfastpt.h) | Build perturbative galaxy-bias and intrinsic-alignment tables through the [C FAST-PT engine](../cfastpt/). Upsample its results for repeated interpolation. |
 | [halo.c](halo.c), [header](halo.h) | Calculate halo abundance, bias, concentration, density profiles, halo occupation and the corresponding galaxy–matter, galaxy–galaxy and halo-alignment terms. |
-| [halo_profile.c](halo_profile.c), [header](halo_profile.h) | Tabulate the smooth functions that give the Fourier transform of the truncated Navarro–Frenk–White (NFW) halo density profile, on a grid in the dimensionless $`k r_s`$ ($`r_s`$: the profile's scale radius). `halo.c`, `halo_cluster.c` and the three-point covariance read it. The header holds the table and its readers; the `.c` file defines nothing of its own. |
+| [halo_profile.c](halo_profile.c), [header](halo_profile.h) | Tabulate the smooth functions that give the Fourier transform of the truncated Navarro-Frenk-White (NFW) halo density profile, on a grid in the dimensionless $`k r_s`$ ($`r_s`$: the profile's scale radius). `halo.c`, `cluster_data_vector/halo_cluster.c` and the three-point covariance read it. The header holds the table and its readers; the `.c` file defines nothing of its own. |
 | [baryons.c](baryons.c), [header](baryons.h) | Load and interpolate baryonic power-ratio tables used to modify the matter spectrum. |
 | [cosmo2D_scuts.c](cosmo2D_scuts.c), [header](cosmo2D_scuts.h) | Physical-scale-cut diagnostics: measure how spatial wavenumbers contribute to shear and CMB-lensing–shear observables (the response function), and split the Fourier $`C_\ell^{gg}`$, $`C_\ell^{g\gamma}`$ and $`C_\ell^{\gamma\gamma}`$ and the real-space $`w(\theta)`$ into large-scale (IR, infrared) and small-scale (UV, ultraviolet) parts at a redshift-dependent wavenumber cut (the IR/UV split). [Both criteria](#physical-scale-cuts) are explained below. |
 
@@ -776,7 +779,7 @@ Table 7 lists its two sources.
 | Source and header | Responsibility |
 | --- | --- |
 | [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | Cosmology/survey setters, numerical configuration, prediction assembly, supplied data and covariance handling, and likelihood evaluation. |
-| [generic_interface_cluster.cpp](generic_interface_cluster.cpp), [header](generic_interface_cluster.hpp) | Cluster-model setters, joint block ordering, cluster-lensing transformation, selection factors and joint likelihood data handling. |
+| [generic_interface_cluster.cpp](cluster_data_vector/generic_interface_cluster.cpp), [header](cluster_data_vector/generic_interface_cluster.hpp) | Cluster-model setters, joint block ordering, cluster-lensing transformation, selection factors and joint likelihood data handling. |
 
 Each Cocoa project has its own `interface/interface.cpp`. It uses
 **pybind11**, the library that exposes C++ functions to Python, to register
@@ -816,8 +819,8 @@ Table 8 lists the wrapper sources and what each exposes.
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
 | [halo_wrapper.cpp](halo_wrapper.cpp), [header](halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
 | [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the shear and CMB-lensing–shear observables, and the IR/UV split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
-| [cosmo2D_wrapper_cluster.cpp](cosmo2D_wrapper_cluster.cpp), [header](cosmo2D_wrapper_cluster.hpp) | Cluster counts, spectra, correlations and cluster-lensing outputs before or after the likelihood's transformation. |
-| [halo_wrapper_cluster.cpp](halo_wrapper_cluster.cpp), [header](halo_wrapper_cluster.hpp) | Richness-selection probabilities, selected abundance/bias, halo profiles and cluster radial weights. |
+| [cosmo2D_wrapper_cluster.cpp](cluster_data_vector/cosmo2D_wrapper_cluster.cpp), [header](cluster_data_vector/cosmo2D_wrapper_cluster.hpp) | Cluster counts, spectra, correlations and cluster-lensing outputs before or after the likelihood's transformation. |
+| [halo_wrapper_cluster.cpp](cluster_data_vector/halo_wrapper_cluster.cpp), [header](cluster_data_vector/halo_wrapper_cluster.hpp) | Richness-selection probabilities, selected abundance and bias, the selected one-halo cluster-matter power, and the cluster redshift selection and radial weights. |
 
 For example, `ci.p_gm(k, a, ni)` is registered by the project, enters
 `p_gm_cpp` in `halo_wrapper.cpp`, and calls `p_gm` in `halo.c`.
@@ -838,17 +841,21 @@ Cluster counts and correlations require a selection by observed
 **richness**, a proxy for halo mass. A halo of a given mass can enter
 different richness bins with different probabilities. Integrating those
 probabilities over the halo population determines the selected abundance
-and its clustering bias. Table 9 lists the cluster sources.
+and its clustering bias.
+
+Table 9 lists the cluster C sources. They live in
+[cluster_data_vector/](cluster_data_vector/) with the cluster interface
+(Table 7) and the cluster notebook wrappers (Table 8).
 
 **Table 9.** Cluster sources.
 
 | Source and header | Responsibility |
 | --- | --- |
-| [halo_cluster.c](halo_cluster.c), [header](halo_cluster.h) | Mass–richness probabilities, richness-bin abundance and bias, and the selected one-halo cluster–matter power. |
-| [redshift_spline_cluster.c](redshift_spline_cluster.c), [header](redshift_spline_cluster.h) | Cluster redshift selection, normalized distributions, lensing efficiencies and cluster/source/galaxy pair maps. |
-| [radial_weights_cluster.c](radial_weights_cluster.c), [header](radial_weights_cluster.h) | Cluster-density and magnification weights for angular projection. |
-| [cosmo2D_cluster.c](cosmo2D_cluster.c), [header](cosmo2D_cluster.h) | Expected counts, cluster–shear, cluster–galaxy and cluster–cluster spectra and correlations. |
-| [structs_cluster.c](structs_cluster.c), [header](structs_cluster.h) | Cluster sample, model and nuisance state. |
+| [halo_cluster.c](cluster_data_vector/halo_cluster.c), [header](cluster_data_vector/halo_cluster.h) | Mass-richness probabilities, richness-bin abundance and bias, and the selected one-halo cluster-matter power. |
+| [redshift_spline_cluster.c](cluster_data_vector/redshift_spline_cluster.c), [header](cluster_data_vector/redshift_spline_cluster.h) | Cluster redshift selection, normalized distributions, lensing efficiencies and cluster/source/galaxy pair maps. |
+| [radial_weights_cluster.c](cluster_data_vector/radial_weights_cluster.c), [header](cluster_data_vector/radial_weights_cluster.h) | Cluster-density and magnification weights for angular projection. |
+| [cosmo2D_cluster.c](cluster_data_vector/cosmo2D_cluster.c), [header](cluster_data_vector/cosmo2D_cluster.h) | Expected counts, cluster-shear, cluster-galaxy and cluster-cluster spectra and correlations. |
+| [structs_cluster.c](cluster_data_vector/structs_cluster.c), [header](cluster_data_vector/structs_cluster.h) | Cluster sample, model and nuisance state. |
 
 The cluster C++ interface combines these observables with the ordinary
 galaxy/shear vector. It also applies the configured cluster-lensing

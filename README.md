@@ -198,7 +198,8 @@ that folder's `README.md`. It does not overwrite the likelihood covariance.
 Within a Cocoa installation this repository is located at
 `Cocoa/external_modules/code/cosmolike_core/`. Paths below are relative
 to this repository. The C headers describe the available calls; function
-comments define their inputs, units and equations.
+comments define their inputs, units and equations. Table 3 lists where
+each responsibility lives.
 
 **Table 3.** Where each responsibility lives in the repository.
 
@@ -215,6 +216,7 @@ comments define their inputs, units and equations.
 | [shared_test_units/suites.py](shared_test_units/suites.py) | Factories that build the shared test classes for one project; their docstrings are the test reports' documentation. |
 | [shared_test_units/figures.py](shared_test_units/figures.py) | The shared diagnostic figures of the data-vector checks (photo-z conventions, N-random-models). |
 | [shared_test_units/covariance_fom_and_checks.py](shared_test_units/covariance_fom_and_checks.py) | The shared per-project covariance forecast check. |
+| [shared_test_units/covariance_suites/reference.py](shared_test_units/covariance_suites/reference.py) | Independent numerical implementations that the covariance component tests compare with the compiled covariance code. |
 | [shared_test_units/redshift_checks.py](shared_test_units/redshift_checks.py), [shared_test_units/figures.py](shared_test_units/figures.py) | The n(z) reconstruction comparison, its opt-in study driver and figures, and the n(z) selection cache round-trip checks. |
 | [log.c/](log.c/README.md) | C logging library. |
 
@@ -351,9 +353,10 @@ Each project registers its entry points in `interface/interface.cpp` and
 selects sources in `interface/MakefileCosmolike`. The project exposes both
 covariance paths only when covariance generation is enabled.
 
-The default `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE=1` omits covariance
-kernels and bindings. Unset the project's key and recompile to enable them;
-`ci.has_covariance` reports the compiled mode.
+The default build includes the covariance kernels and bindings: each
+project's `IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE` export ships commented
+out in `Cocoa/set_installation_options.sh`. Exporting the key and
+recompiling omits them; `ci.has_covariance` reports the compiled mode.
 
 Ordinary likelihoods still read and invert supplied covariance matrices
 in a build that omits covariance generation. See the
@@ -514,17 +517,13 @@ lists the shared Python tools.
 | [camb_cosmology.py](cosmolike_notebook_utils/camb_cosmology.py) | Run CAMB and prepare linear/nonlinear matter power, cb power, growth and distance tables for the interface. |
 | [plot_datavectors.py](cosmolike_notebook_utils/plot_datavectors.py) | Plot tomographic galaxy and shear predictions and baryonic changes. |
 | [plot_datavectors_cluster.py](cosmolike_notebook_utils/plot_datavectors_cluster.py) | Plot the cluster observables. |
-| [plot_response.py](cosmolike_notebook_utils/plot_response.py) | Show which physical wavenumbers contribute to a prediction. |
-| [plot_scale_cuts.py](cosmolike_notebook_utils/plot_scale_cuts.py) | Plot the scale cut of each tomographic bin against $`k_{\mathrm{max}}`$ at $`z = 0`$. |
+| [plot_diagnostics.py](cosmolike_notebook_utils/plot_diagnostics.py) | Show which physical wavenumbers contribute to a prediction, plot the scale cut of each tomographic bin against $`k_{\mathrm{max}}`$ at $`z = 0`$, and plot elapsed times and speedups from supplied OpenMP thread-scaling records. |
 | [fisher.py](cosmolike_notebook_utils/fisher.py) | Calculate numerical derivatives, Fisher matrices, priors, marginalized Figures of Merit and forecast contours. |
-| [caches.py](cosmolike_notebook_utils/caches.py) | Read a notebook result saved in the project's `chains/`, or compute and save it when the file is missing. |
-| [mpi_batching.py](cosmolike_notebook_utils/mpi_batching.py) | Group tomographic bins into derivative batches and assign independent jobs to MPI ranks. |
+| [caches.py](cosmolike_notebook_utils/caches.py) | Read a notebook result saved in the project's `chains/`, or compute and save it when the file is missing. Group tomographic bins into derivative batches and assign independent jobs to MPI ranks. |
 | [plot_nz_reconstruction.py](cosmolike_notebook_utils/plot_nz_reconstruction.py) | Redraw the figure of the n(z) reconstruction study from its saved records. |
-| [plot_thread_scaling.py](cosmolike_notebook_utils/plot_thread_scaling.py) | Plot elapsed times and speedups from supplied OpenMP thread-scaling records. |
 | [3pcf/](cosmolike_notebook_utils/3pcf/README.md) | Plot three-point shear, aperture-mass and covariance figures from supplied arrays. |
 | [covariance/](cosmolike_notebook_utils/covariance/README.md) | Prepare geometry and noise, assemble Gaussian blocks and halo inputs, construct dense interpolation tables and check covariance modes. |
 | [plot_covariances.py](cosmolike_notebook_utils/plot_covariances.py) | Plot split correlation matrices, component maps/histograms and angular standard deviations. |
-| [covariance/reference/](cosmolike_notebook_utils/covariance/reference/) | Independent numerical implementations used by the component tests. |
 
 The covariance plots preserve negative correlations and visibly mask
 undefined ratios. They do not alter a matrix to make it appear positive.
@@ -1377,17 +1376,21 @@ integrates the mass–richness distribution over the selected bins.
 cluster modeling framework. Implementing these observables does not
 transfer that paper's validation to an arbitrary survey configuration.
 
+Table 16 lists the cluster C and C++ sources. They and their headers
+live in [cosmolike/cluster_data_vector/](cosmolike/cluster_data_vector/).
+
 **Table 16.** The cluster C and C++ sources.
 
 | Cluster source | Responsibility |
 | --- | --- |
-| [structs_cluster.c](cosmolike/structs_cluster.c), [header](cosmolike/structs_cluster.h) | Cluster state and defaults. |
-| [redshift_spline_cluster.c](cosmolike/redshift_spline_cluster.c) | Cluster selection, redshift distributions and pair maps. |
-| [radial_weights_cluster.c](cosmolike/radial_weights_cluster.c) | Cluster-density and magnification weights. |
-| [halo_cluster.c](cosmolike/halo_cluster.c) | Mass–observable relation, abundance, bias and richness-bin halo terms. |
-| [cosmo2D_cluster.c](cosmolike/cosmo2D_cluster.c) | Counts, angular spectra and real-space correlations. |
-| [generic_interface_cluster.cpp](cosmolike/generic_interface_cluster.cpp) | Cluster configuration, joint data-vector assembly and supplied covariance handling. |
-| [cosmo2D_wrapper_cluster.cpp](cosmolike/cosmo2D_wrapper_cluster.cpp), [halo_wrapper_cluster.cpp](cosmolike/halo_wrapper_cluster.cpp) | Cluster arrays for Python notebooks. |
+| [structs_cluster.c](cosmolike/cluster_data_vector/structs_cluster.c), [header](cosmolike/cluster_data_vector/structs_cluster.h) | Cluster state and defaults. |
+| [redshift_spline_cluster.c](cosmolike/cluster_data_vector/redshift_spline_cluster.c) | Cluster selection, redshift distributions and pair maps. |
+| [radial_weights_cluster.c](cosmolike/cluster_data_vector/radial_weights_cluster.c) | Cluster-density and magnification weights. |
+| [halo_cluster.c](cosmolike/cluster_data_vector/halo_cluster.c) | Mass-observable relation, abundance, bias and richness-bin halo terms. |
+| [cosmo2D_cluster.c](cosmolike/cluster_data_vector/cosmo2D_cluster.c) | Counts, angular spectra and real-space correlations. |
+| [generic_interface_cluster.cpp](cosmolike/cluster_data_vector/generic_interface_cluster.cpp) | Cluster configuration, joint data-vector assembly and supplied covariance handling. |
+| [cosmo2D_wrapper_cluster.cpp](cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.cpp) | Cluster counts, spectra and correlations as arrays for Python notebooks. |
+| [halo_wrapper_cluster.cpp](cosmolike/cluster_data_vector/halo_wrapper_cluster.cpp) | Richness-selection probabilities, selected abundance and bias, and cluster radial weights as arrays for Python notebooks. |
 
 Cluster-specific state and extensions live in the `_cluster` files.
 They use shared cosmology and halo readers while keeping cluster sample

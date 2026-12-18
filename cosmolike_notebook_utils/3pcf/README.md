@@ -23,6 +23,7 @@
 These functions display arrays that a calculation has already produced.
 They do not run a cosmological model. They leave its angular bins, source
 ordering, intrinsic-alignment (IA) prescription and covariance unchanged.
+
 This separation matters when comparing the C implementation with its
 original libraries: interpolation, sorting or a change of shear projection
 inside a plotting function could hide the discrepancy that the figure is
@@ -57,22 +58,19 @@ describes the physical contributions to a joint covariance.
 
 Table 1 lists the files of this folder. The import shown in
 [Loading the plotting functions](#loading) loads every figure function
-except those of `fisher_accuracy.py` and `derivative_templates.py`; their
-sections, [Reading Fisher accuracy diagnostics](#fisher-accuracy) and
-[Derivative shapes and parameter degeneracy](#derivative-shapes), load them.
+except those of `derivative_templates.py`. The two sections that use
+that module, [Reading Fisher accuracy diagnostics](#fisher-accuracy) and
+[Derivative shapes and parameter degeneracy](#derivative-shapes), load it.
 
 **Table 1.** The files of the three-point plotting package.
 
 | File | What it holds |
 |---|---|
-| [`__init__.py`](__init__.py) | The package entry point: re-exports the figure functions, `check_figure_labels` and three covariance figures. |
-| [`plots.py`](plots.py) | Aperture-moment, natural-component, IA-component, code-comparison and parameter-error figures. |
-| [`ia_components.py`](ia_components.py) | `plot_ia_operator_placement`: signed IA aperture terms by operator and by galaxy placement. |
-| [`figure_checks.py`](figure_checks.py) | `check_figure_labels`: refuses labels and legends that touch a plotted line. |
-| [`fisher_accuracy.py`](fisher_accuracy.py) | Figures of saved Fisher-accuracy checks. |
-| [`derivative_templates.py`](derivative_templates.py) | Fits one parameter response with another and draws the fit residuals. |
-| [`tests/test_plots.py`](tests/test_plots.py) | pytest checks of the `plots.py` figures on small algebraic arrays. |
-| [`tests/render_examples.py`](tests/render_examples.py) | Draws every figure family from public Y3 inputs, a saved reference of the original fastnc code and an analytic shear reference. |
+| [`__init__.py`](__init__.py) | The package entry point: re-exports the figure functions of `plots.py`, `check_figure_labels` and three covariance figures. |
+| [`plots.py`](plots.py) | Aperture-moment, natural-component, IA-component, code-comparison and parameter-error figures; `plot_ia_operator_placement`, the signed IA aperture terms by operator and by galaxy placement; `check_figure_labels`, which refuses labels and legends that touch the plotted data. |
+| [`derivative_templates.py`](derivative_templates.py) | Fits one parameter response with another and draws the fit residuals; draws the saved Fisher-accuracy checks. |
+| [`tests/test_plots.py`](tests/test_plots.py) | pytest checks of the `plots.py` and `derivative_templates.py` figures on small algebraic arrays. |
+| [`tests/render_examples.py`](tests/render_examples.py) | Draws the line, map, covariance and parameter-error figures from public Y3 inputs, a saved reference of the original fastnc code and an analytic shear reference, into the des_3pcf project's `chains/` folder ([Running the plot checks](#running)). |
 
 ## What is on the axes? <a name="axes"></a>
 
@@ -83,11 +81,12 @@ names, is sensitive to departures from a Gaussian density field.
 
 For three source populations one can average the product of three aperture
 masses, each formed from one population. A panel labeled `(1,3,4)` identifies
-those populations; it does not denote three angular bins. The `plot_Map3`
-function uses the same radius for the three filters and places that common
-radius, in arcminutes, on the horizontal axis. Unequal-radius measurements
-require a separately specified slice and can use `plot_ia_components` with an
-explicit coordinate label.
+those populations; it does not denote three angular bins.
+
+The `plot_Map3` function uses the same radius for the three filters and
+places that common radius, in arcminutes, on the horizontal axis.
+Unequal-radius measurements require a separately specified slice and can
+use `plot_ia_components` with an explicit coordinate label.
 
 The natural shear correlations $`\Gamma^{(0)},\ldots,\Gamma^{(3)}`$ are complex
 three-point functions. Their four definitions differ in which shear factor is
@@ -196,22 +195,20 @@ If a publication displays $`-C_t`$ rather than $`C_t`$, calculate that explicitl
 before plotting and put the minus sign in the panel label. This prevents a
 visual convention from being mistaken for a physical sign prediction.
 
-Figure 1 displays the 80 entries of the public simulated Y3
-Map3 input: 20 source triplets and four equal aperture radii. Each panel has
-its own amplitude scale, so compare its axis as well as the curve height.
-Figure 2 uses six saved original fastnc kernel samples, with explicit
-density (`d`) and intrinsic E-mode (`E`) field positions. It compares two
-physical power-input choices, not two numerical accuracies or two codes.
+Step :four: of [Running the plot checks](#running) renders these
+functions on saved inputs. Its `map3_absolute.png` shows the 80 entries of
+the public simulated Y3 Map3 input: 20 source triplets, each at four equal
+aperture radii. Each panel has its own amplitude scale, so compare its
+axis as well as the curve height.
 
-![Public simulated Y3 aperture moments](examples/map3_absolute.png)
+The renderer's `ia_residual_scaled.png` shows six field placements of the
+saved original fastnc IA kernels on six declared test triangles. The panel
+names mark the density (`d`) and intrinsic E-mode (`E`) field positions.
 
-**Figure 1.** The public simulated Y3 aperture moments: 20 source
-triplets over four equal aperture radii, one amplitude scale per panel.
-
-![Signed original IA power-choice differences](examples/ia_residual_scaled.png)
-
-**Figure 2.** Signed differences between two physical power-input
-choices of the original fastnc IA kernels.
+Each panel draws the nonlinear-power kernel minus the linear-power kernel,
+in percent of the largest absolute linear-power value of that panel (the
+scaled mode of Table 2). The plot compares two physical power-input
+choices, not two numerical accuracies or two codes.
 
 ## Natural components as maps or slices <a name="natural"></a>
 
@@ -251,10 +248,12 @@ not zero-valued white pixels.
 `plot_natural_components` displays all four complex components along one
 declared coordinate slice. Its input curves contain complex `[4,ncoordinate]`
 arrays. The first row shows their real parts; the second shows their imaginary
-parts. Supply `coordinate_label`, `slice_label`, and `projection` to state what
+parts.
+
+Supply `coordinate_label`, `slice_label`, and `projection` to state what
 is held fixed. The default reference comparison is an absolute difference,
 because imaginary components frequently pass through zero. If needed, sigma
-arrays have shape `[8,ncoordinate]`, ordered Re0–Re3 followed by Im0–Im3.
+arrays have shape `[8,ncoordinate]`, ordered Re0 to Re3, then Im0 to Im3.
 
 `plot_code_comparison` is a short route to the same signed line panels for
 `reference[nseries,ncoordinate]` and `ported[nseries,ncoordinate]`. It defaults
@@ -266,16 +265,15 @@ input arrays, physical choices, and numerical settings along with its
 full-array error assessment. A convenient slice can illustrate that assessment
 but cannot replace it.
 
-The map of Figure 3 uses an exact polynomial-Gaussian shear reference, with no DES
-cosmology or source populations. Its single label denotes one hypothetical
-source field. The imaginary component changes sign with triangle shape;
-replacing it by an absolute value would discard information. The supplied
-calculation and scale are recorded in the [figure manifest](examples/manifest.json).
+The renderer's `gamma_map_imag.png` maps the imaginary part of
+$`\Gamma^{(1)}`$ over the two triangle side lengths, at a 60 degree
+opening angle. Its input is an exact polynomial-Gaussian shear reference,
+with no DES cosmology or source populations. Its single label denotes one
+hypothetical source field.
 
-![Imaginary natural component of an analytic Gaussian shear reference](examples/gamma_map_imag.png)
-
-**Figure 3.** The imaginary part of one natural component of an
-analytic Gaussian shear reference, over the two triangle side lengths.
+The imaginary component changes sign with triangle shape; replacing it by
+an absolute value would discard information. The renderer's
+`manifest.json` records the calculation and scale of each figure.
 
 ## Covariance blocks and parameter errors <a name="covariance"></a>
 
@@ -319,26 +317,23 @@ belong to the Fisher calculation. Without a reference, use parameters in common
 units or explicitly normalized errors; unrelated parameter units should not be
 compared on one unexplained vertical axis.
 
-The example correlation matrix of Figure 4 comes from the supplied public Y3
-sample covariance. The labels preserve its 200 $`\xi_+`$, 200 $`\xi_-`$, and
-80 Map3 entries. The cross blocks contain correlations between distinct
-estimators; this picture alone does not establish the accuracy of an analytic
-covariance or the numerical stability of its inverse.
-
-![Correlation matrix of the public joint Y3 input](examples/correlation.png)
-
-**Figure 4.** The correlation matrix of the public joint Y3 input,
-split into $`\xi_+`$, $`\xi_-`$ and Map3 blocks.
+The renderer's `correlation.png` shows the correlation matrix of the
+supplied public Y3 joint sample covariance, split into $`\xi_+`$,
+$`\xi_-`$ and Map3 blocks. The labels preserve its 200 $`\xi_+`$,
+200 $`\xi_-`$, and 80 Map3 entries. The cross blocks contain correlations
+between distinct estimators. This picture alone does not establish the
+accuracy of an analytic covariance or the numerical stability of its inverse.
 
 ## Reading Fisher accuracy diagnostics <a name="fisher-accuracy"></a>
 
-The separate `fisher_accuracy` module draws saved numerical checks.
+The [derivative module](derivative_templates.py) also draws saved
+numerical checks of a Fisher calculation.
 
 **Step :one:**: Load it through the same explicit import mechanism.
 
 ```python
-accuracy_plots = importlib.import_module(
-    "cosmolike_notebook_utils.3pcf.fisher_accuracy"
+derivative_plots = importlib.import_module(
+    "cosmolike_notebook_utils.3pcf.derivative_templates"
 )
 ```
 
@@ -353,8 +348,8 @@ to screen numerical settings before paying for another full calculation.
 Table 4 lists the plotting functions, which keep those different checks
 separately labeled.
 
-**Table 4.** The `fisher_accuracy` plotting functions and what each
-displays.
+**Table 4.** The Fisher-accuracy plotting functions of
+`derivative_templates.py` and what each displays.
 
 | Function | Supplied arrays and interpretation |
 |---|---|
@@ -389,7 +384,8 @@ parameter moves. Proportional patterns can imitate each other. The
 [derivative module](derivative_templates.py) fits one response with another
 and draws the part that the fit cannot reproduce.
 
-**Step :one:**: Load it through the same explicit import mechanism.
+**Step :one:**: Load it through the same explicit import mechanism,
+unless the Fisher-accuracy step above has already loaded it.
 
 ```python
 derivative_plots = importlib.import_module(
@@ -400,10 +396,11 @@ derivative_plots = importlib.import_module(
 `compare_templates` receives two responses
 $`a_i=\Delta_p\partial\mu_i/\partial p`$ and
 $`b_i=\Delta_q\partial\mu_i/\partial q`$, where $`\mu_i`$ is the mean
-prediction of data-vector row $`i`$. It also receives the full covariance
-and a Boolean selection of the two-point rows. The intervals
-$`\Delta_p,\Delta_q`$ are explicit physical parameter scales; the function
-assigns no priors.
+prediction of data-vector row $`i`$.
+
+It also receives the full covariance and a Boolean selection of the
+two-point rows. The intervals $`\Delta_p,\Delta_q`$ are explicit physical
+parameter scales; the function assigns no priors.
 
 The function returns $`a_i/\sqrt{C_{ii}}`$ and $`b_i/\sqrt{C_{ii}}`$ for
 plotting. This normalization keeps individual angles and source labels
@@ -427,11 +424,12 @@ logarithmic angular axes. `show=None` returns the figure and axes.
 
 The des_3pcf notebook `notes/intrinsic_alignments/EXAMPLE_FISHER_IA.ipynb`
 compares the alignment amplitude $`A_1`$ with the primordial amplitude
-$`A_s`$ in NLA, the nonlinear alignment model. It compares $`A_1`$ with the
-tidal-torque amplitude $`A_2`$ in TATT, the tidal alignment and tidal
-torquing model. Both follow the scaled-response construction of the
-fingers-of-God note (`notes/fog_parameter_degeneracy_study/` in the
-lssty1xdesi project).
+$`A_s`$ in NLA, the nonlinear alignment model.
+
+The notebook also compares $`A_1`$ with the tidal-torque amplitude $`A_2`$
+in TATT, the tidal alignment and tidal torquing model. Both comparisons
+follow the scaled-response construction of the fingers-of-God note
+(`notes/fog_parameter_degeneracy_study/` in the lssty1xdesi project).
 
 The notebook selects the source bins to display; it does not refit
 coefficients on that subset.
@@ -458,8 +456,8 @@ velocity shear. Negative values retain their physical sign.
 
 Each legend lies outside the data axes, and a clearance check raises
 `ValueError` when a legend overlaps a panel. The calculation lives in the
-native `TransformPlan.aperture_components` method. This module only plots
-its signed terms and their total.
+native `TransformPlan.aperture_components` method;
+`plot_ia_operator_placement` only plots its signed terms and their total.
 
 ## Style, errors and label checks <a name="style"></a>
 
@@ -475,7 +473,13 @@ that bar; `colorbarshrink` controls its height. Avoid legends with dozens
 of parameter values when a labeled colorbar explains them.
 
 For line panels, `bintextpos=None` places component labels above the axes,
-keeping them clear of extrema or zero crossings. A logarithmic axis with
+keeping them clear of extrema or zero crossings. A requested position
+inside the panel stays where it is when the label is clear of the curves,
+markers, error bars and other text. Otherwise the label moves to the first
+clear corner, and above the panel when no corner is clear.
+
+Moving a label never changes a vertical range: comparison, rescaled and
+absolute panels keep the ranges described below. A logarithmic axis with
 only a few aperture radii labels the supplied radii rather than crowding
 logarithmic minor tick labels into each panel.
 
@@ -488,14 +492,16 @@ rendering script; the functions do not mutate global Matplotlib style.
 
 Call `check_figure_labels(figure=figure)` before saving a line figure.
 It draws the final layout and refuses labels or legends that touch the
-visible line segments or markers, including the zero reference line.
-The des_3pcf notebook `EXAMPLE_FEEDBACK_SCENARIOS.ipynb` uses this check
-after choosing empty corners for its panel labels.
+visible line segments, markers, error bars or filled patches, including
+the zero reference line. It also refuses a shared legend that extends
+beyond the figure. The des_3pcf notebook `EXAMPLE_FEEDBACK_SCENARIOS.ipynb`
+uses this check after choosing empty corners for its panel labels.
 
-The helper supports rectangular clipping and markers at every supplied
-point; it refuses custom clip shapes and marker subsets whose visible
-locations it has not checked. Move a label or change the figure layout
-when the check fails, then render and inspect the saved image as well.
+The helper supports rectangular clipping, markers at every supplied point
+and error-bar line collections. It refuses custom clip shapes, marker
+subsets and other collections, whose visible locations it has not checked.
+Move a label or change the figure layout when the check fails, then render
+and inspect the saved image as well.
 
 Most functions follow the error convention of the data-vector plotting
 functions: malformed input prints one message, `Bad Input (<figure>): <problem>`,
@@ -508,11 +514,11 @@ label or legend that covers the data.
 
 | Function | Malformed input | Label or legend over the data |
 |---|---|---|
-| `plot_Map3` | prints `Bad Input (Map3)`, returns `0` | not checked |
-| `plot_ia_components` | prints `Bad Input (IA components)`, returns `0` | not checked |
-| `plot_natural_components` | prints `Bad Input (natural components)`, returns `0` | not checked |
+| `plot_Map3` | prints `Bad Input (Map3)`, returns `0` | moves the panel label; legend not checked |
+| `plot_ia_components` | prints `Bad Input (IA components)`, returns `0` | moves the panel label; legend not checked |
+| `plot_natural_components` | prints `Bad Input (natural components)`, returns `0` | moves the panel label; legend not checked |
 | `plot_Gamma` | prints `Bad Input (Gamma map)`, returns `0` | not checked |
-| `plot_code_comparison` | prints `Bad Input (code comparison)` for a reference without two axes, otherwise `Bad Input (IA components)`; returns `0` | not checked |
+| `plot_code_comparison` | prints `Bad Input (code comparison)` for a reference without two axes, otherwise `Bad Input (IA components)`; returns `0` | moves the panel label; legend not checked |
 | `plot_parameter_errors` | prints `Bad Input (parameter errors)`, returns `0` | raises `ValueError` |
 | `plot_noise_contributions` | prints `Bad Input (noise contributions)`, returns `0` | raises `ValueError` |
 | `plot_accuracy_screen` | prints `Bad Input (FoM ratios)`, returns `0` | raises `ValueError` |
@@ -521,7 +527,7 @@ label or legend that covers the data.
 | `plot_derivative_templates` | prints `Bad Input (derivative templates)`, returns `0` | raises `ValueError` |
 | `compare_templates` | raises `ValueError`; a covariance that is not positive definite raises `numpy.linalg.LinAlgError` | draws no figure |
 | `plot_ia_operator_placement` | prints `Bad Input (IA operator placement)`, returns `0` | raises `ValueError` |
-| `check_figure_labels` | raises `ValueError` for custom clip shapes and marker subsets | raises `ValueError` naming the label, or when a shared legend leaves the figure |
+| `check_figure_labels` | raises `ValueError` for custom clip shapes, marker subsets and collections other than error bars | raises `ValueError` naming the label, or when a shared legend leaves the figure |
 
 The plotting functions close their figure before raising a clearance
 `ValueError`. A valid call returns `(figure, axes)` when `show=None`;
@@ -563,7 +569,8 @@ cd external_modules/code/cosmolike_core
         MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 BLIS_NUM_THREADS=1 \
         NUMEXPR_NUM_THREADS=1
 
-**Step :three:**: Run the array checks of the `plots.py` figures.
+**Step :three:**: Run the array checks of the `plots.py` and
+`derivative_templates.py` figures.
 
 ```bash
 python -m pytest --import-mode=importlib \
@@ -571,7 +578,8 @@ python -m pytest --import-mode=importlib \
 ```
 
 **Step :four:**: Render the figures. They go into
-`chains/3pcf_plot_examples/` of the des_3pcf project. Replace
+`projects/des_3pcf/chains/3pcf_plot_examples/`, the default output
+folder of `render_examples.py`, and stay in the project. Replace
 `/absolute/path/to/Cocoa` with the full path of the `Cocoa` folder.
 
 ```bash
@@ -579,8 +587,9 @@ python cosmolike_notebook_utils/3pcf/tests/render_examples.py \
   --project-dir /absolute/path/to/Cocoa/projects/des_3pcf
 ```
 
-The renderer reads three inputs, and its `manifest.json` names the input
-of each figure:
+The renderer adds no figure title or legend title of its own. It
+writes `manifest.json` next to the figures, which names the input of each
+figure. It reads three inputs:
 
 - public Y3 input files, checked against their Git blob hashes;
 - a saved reference generated by the pinned fastnc source;

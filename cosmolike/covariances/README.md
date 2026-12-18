@@ -142,6 +142,19 @@ wrappers they call.
 The wrappers only validate and convert arrays around C calls. They do not
 own a separate integration or matrix-assembly algorithm.
 
+The two layers treat arrays differently:
+
+- **Production inputs** must be C-contiguous `float64` arrays, or `int32`
+  for field and band IDs; another type or layout raises `TypeError`.
+- **Production outputs** are new C-order NumPy arrays.
+- **Notebook inputs** in C order, Fortran order, sliced or read-only are
+  copied to `float64` or `int32`; the caller's arrays keep their values
+  and layout.
+- **Notebook outputs** have their own storage and may use Fortran order.
+
+In both layers a returned array keeps its documented axes, and later
+interface calls or cosmology changes leave its values unchanged.
+
 Each project interface calls `bind_covariance` once. It creates the
 production submodule `covariance` and then registers the notebook
 functions, with the same names, on the project module itself. A project
@@ -546,7 +559,7 @@ That function inserts the selected cluster catalogs after the lenses as
 density fields with window $`q_c b_c`$, the normalized distance
 distribution times the bias of the cluster sample ([the cluster spectra
 section](#cluster_spectra); the windows of
-`survey_cluster.selected_windows`). It returns the correction for every
+`forecast_cluster.selected_windows`). It returns the correction for every
 pair with a galaxy or cluster leg; shear–shear rows are zero.
 
 With `include_rsd` each galaxy and cluster transfer gains the linear
@@ -1125,13 +1138,13 @@ independent of the length unit. The non-SSC count–spectrum term, associated
 with fluctuations of halos inside the survey, is additional; see
 [Schaan, Takada & Spergel (2014), Eq. 35](https://arxiv.org/abs/1406.3330).
 
-The shared Python
-[`counts_cluster.py`](../../cosmolike_notebook_utils/covariance/counts_cluster.py)
+The `count_statistics` helper of the shared Python
+[`forecast_cluster.py`](../../cosmolike_notebook_utils/covariance/forecast_cluster.py)
 integrates these supplied responses
 and returns count means, Poisson noise, count SSC and count–two-point SSC
 separately.
 
-Its `count_matter_cross` helper also projects the non-SSC
+The `count_matter_cross` helper of the same file projects the non-SSC
 count–matter kernel described [below](#cluster_moments), using the
 existing C weighted projection. The one- and two-halo pieces are returned
 separately. Their explicit survey area cancels between the absolute count

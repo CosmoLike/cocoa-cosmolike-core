@@ -28,15 +28,17 @@
 Every Cosmolike project ships `EXAMPLE_EVALUATE*.ipynb` notebooks that
 drive its compiled interface directly: they run CAMB, call
 `set_cosmology` and the nuisance setters, and inspect data vectors,
-spectra and covariances. The calculations and figures that do not
-depend on one project live here, once. A private copy in each notebook
-would drift, and every interface change would have to be repeated in
-each project.
+spectra and covariances.
+
+The calculations and figures that do not depend on one project live
+here, once. A private copy in each notebook would drift, and every
+interface change would have to be repeated in each project.
 
 The package serves a reader who wants to inspect a project's
 predictions interactively. Calculus, linear algebra, elementary
-probability and some NumPy suffice. The
-[data-vector guide](../cosmolike/README.md) explains the observables
+probability and some NumPy suffice.
+
+The [data-vector guide](../cosmolike/README.md) explains the observables
 and the C calculation that produces the quantities plotted here, and
 the [covariance physics guide](../cosmolike/covariances/README.md)
 explains the covariance components. Read in this order:
@@ -97,7 +99,8 @@ import cosmolike_notebook_utils as cnu
 
 - `get_camb_cosmology`;
 - the seven plotters of [plot_datavectors.py](plot_datavectors.py);
-- `plot_response_function` and `plot_scale_cuts`;
+- `plot_response_function` and `plot_scale_cuts` of
+  [plot_diagnostics.py](plot_diagnostics.py);
 - twelve functions of [fisher.py](fisher.py): `get_ddv`, `get_ddv_dkit`,
   `get_Fisher`, `get_Fisher2`, `add_gaussian_priors`, `get_FoM`,
   `get_stencil_noise`, `get_fom_noise_weights`, `predict_fom_noise`,
@@ -115,15 +118,18 @@ from cosmolike_notebook_utils import plot_datavectors_cluster as pdc
 from cosmolike_notebook_utils import covariance as cov
 from cosmolike_notebook_utils import plot_covariances as pcov
 from cosmolike_notebook_utils import caches
-from cosmolike_notebook_utils import mpi_batching
+from cosmolike_notebook_utils import plot_diagnostics
 ```
 
 The cluster plotters stay separate because only cluster projects need
 them; the covariance modules stay separate because covariance
 generation is optional at compilation and its notebooks follow their
-[own guide](covariance/README.md). `caches` and `mpi_batching` are
-usually imported by a project's notebook wrappers, which re-export
-their functions, so notebooks rarely import them directly.
+[own guide](covariance/README.md).
+
+`caches` holds the cache and MPI helpers. A project's notebook wrappers
+usually import it and re-export its functions, so notebooks rarely
+import it directly. `plot_diagnostics` also holds `plot_thread_scaling`,
+which `cnu` does not bind.
 
 Figure 1 shows how one data-vector figure is produced, from a notebook
 to the screen. Its return conventions belong to the `plot_datavectors`
@@ -153,16 +159,16 @@ Table 1 lists the modules of the package.
 | --- | --- |
 | [camb_cosmology.py](camb_cosmology.py) | `get_camb_cosmology`: one CAMB run packaged into the tuple `set_cosmology` consumes, on the nested grids the likelihoods use. |
 | [plot_datavectors.py](plot_datavectors.py) | Tomographic panel grids of the galaxy/shear data vectors: `plot_C_ss_tomo_limber`, `plot_xi`, `plot_C_gs_tomo_limber`, `plot_gammat_tomo_limber`, `plot_C_gg_tomo`, `plot_wtheta_tomo`, and the baryonic-feedback sweep `plot_baryon_suppression`. |
-| [plot_datavectors_cluster.py](plot_datavectors_cluster.py) | The cluster observables, in the same panel conventions: counts (`plot_N_cluster`), cluster lensing (`plot_gammat_cluster_tomo`, `plot_sigma_cluster_tomo`, `plot_C_cs_tomo_limber`), cluster clustering (`plot_wcc_tomo`, `plot_C_cc_tomo_limber`) and cluster × galaxy clustering (`plot_wcg_tomo`, `plot_C_cg_tomo_limber`). `plot_sigma_cluster_tomo` receives the transformed cluster-lensing statistic: the data vector's localization operator $`A`$ applied to $`\gamma_t`$, with calibration and selection factors. It omits the last angular bin, a constructed zero rather than a measured signal (the operator subtracts the outermost bin's estimate from itself); the covariance guide defines the transformation in [Localized cluster lensing](covariance/README.md#cluster_lensing). |
-| [plot_response.py](plot_response.py) | `plot_response_function`: how each data-vector entry responds to the matter power spectrum. It draws the arrays the notebook wrappers compute: local response curves (the entry's contribution per logarithmic wavenumber interval, divided by the fixed full entry) and the accumulated absolute fraction $`\mathrm{RF}(k_{\mathrm{max}})`$, normalized by the total over the finite response table so it rises from 0 to 1 for a nonzero entry. The optional peak division is display-only. |
-| [plot_scale_cuts.py](plot_scale_cuts.py) | `plot_scale_cuts`: the per-bin scale cut (`l_max` of the Fourier band powers, `theta_min` in real space) against $`k_{\mathrm{max}}`$ at $`z = 0`$, one curve per bin, drawn from the cuts the compiled interface computed. |
+| [plot_datavectors_cluster.py](plot_datavectors_cluster.py) | The cluster observables, in the same panel conventions: counts (`plot_N_cluster`), cluster lensing (`plot_gammat_cluster_tomo`, `plot_sigma_cluster_tomo`, `plot_C_cs_tomo_limber`), cluster clustering (`plot_wcc_tomo`, `plot_C_cc_tomo_limber`) and cluster-galaxy clustering (`plot_wcg_tomo`, `plot_C_cg_tomo_limber`). `plot_sigma_cluster_tomo` receives the transformed cluster-lensing statistic: the data vector's localization operator $`A`$ applied to $`\gamma_t`$, with calibration and selection factors. It omits the last angular bin, a constructed zero rather than a measured signal (the operator subtracts the outermost bin's estimate from itself); the covariance guide defines the transformation in [Localized cluster lensing](covariance/README.md#cluster_lensing). |
+| [plot_diagnostics.py](plot_diagnostics.py), `plot_response_function` | How each data-vector entry responds to the matter power spectrum. It draws the arrays the notebook wrappers compute: local response curves (the entry's contribution per logarithmic wavenumber interval, divided by the fixed full entry) and the accumulated absolute fraction $`\mathrm{RF}(k_{\mathrm{max}})`$, normalized by the total over the finite response table so it rises from 0 to 1 for a nonzero entry. The optional peak division is display-only. |
+| [plot_diagnostics.py](plot_diagnostics.py), `plot_scale_cuts` | The per-bin scale cut (`l_max` of the Fourier band powers, `theta_min` in real space) against $`k_{\mathrm{max}}`$ at $`z = 0`$, one curve per bin, drawn from the cuts the compiled interface computed. |
+| [plot_diagnostics.py](plot_diagnostics.py), `plot_thread_scaling` | Elapsed-time and speedup figures from supplied thread-scaling records (ten parameter points at one, four and eight OpenMP threads per workload). It times nothing. |
 | [fisher.py](fisher.py) | Derivatives of a supplied data-vector function by finite differences and by derivkit (`get_ddv`, `get_ddv_dkit`); the five-point stencil the project drivers share (`FIVE_POINT_OFFSETS`, `FIVE_POINT_WEIGHTS`, `five_point`); Fisher assembly and algebra (`get_Fisher`, `get_Fisher2`, `fisher_from_derivatives`, `add_gaussian_priors`, `fisher_bias`, `combine`, `marginalized_sigma`, `stable_inverse`); `get_FoM`; the FoM-noise estimate (`get_stencil_noise`, `get_fom_noise_weights`, `predict_fom_noise`); getdist contour plots (`plot_Fisher`, `plot_Fisher_amplitude_cut`, `plot_Fisher_prior_walls`); and forecasts from arrays with named parameters (`fisher_matrix`, `compare_information`, `marginalized_errors`, `hartlap_factor`). |
-| [caches.py](caches.py) | Caches of notebook results, kept in a project's `chains/`: `read_or_build` reads `<folder>/<name>.npz` when the file is there and otherwise computes and writes it. A cache made with other settings stops the read with a message naming every difference, and `write_fisher_cache` never replaces a file without `overwrite=True`. `checked_chains_path` refuses an output path outside the project's `chains/` folder; the scripts of this package check their default outputs with it. |
-| [mpi_batching.py](mpi_batching.py) | Independent jobs on MPI ranks: a greedy coloring that groups tomographic bins into batches so no batch holds both bins of a cross pair (`pair_coloring`, `bins_of_color`), and the fixed job-to-rank assignment and loop (`task_owners`, `run_owned_jobs`, `peak_rss_mb`). |
+| [caches.py](caches.py), cache files | Caches of notebook results, kept in a project's `chains/`: `read_or_build` reads `<folder>/<name>.npz` when the file is there and otherwise computes and writes it. A cache made with other settings stops the read with a message naming every difference, and `write_fisher_cache` never replaces a file without `overwrite=True`. `checked_chains_path` refuses an output path outside the project's `chains/` folder; the scripts of this package check their default outputs with it. |
+| [caches.py](caches.py), MPI jobs | Independent jobs on MPI ranks: a greedy coloring that groups tomographic bins into batches so no batch holds both bins of a cross pair (`pair_coloring`, `bins_of_color`), and the fixed job-to-rank assignment and loop (`task_owners`, `run_owned_jobs`, `peak_rss_mb`). |
 | [plot_nz_reconstruction.py](plot_nz_reconstruction.py) | `plot_nz_four_reconstructions`: redraws the two-panel figure of the n(z) reconstruction study from saved compiled-reader samples and bin-area measurements; it runs no cosmology calculation. |
 | [plot_covariances.py](plot_covariances.py) | Covariance figures from supplied arrays: split correlation triangles (`plot_correlation`), component maps and histograms (`plot_covariance_components`), standard deviations per angular or multipole bin (`plot_covariance_diagonal`), and the signed halo terms of the matter trispectrum (`plot_trispectrum_terms`). |
-| [plot_thread_scaling.py](plot_thread_scaling.py) | `plot_thread_scaling`: elapsed-time and speedup figures from supplied thread-scaling records (ten parameter points at one, four and eight OpenMP threads per workload). It times nothing; the thread-scaling tests import it explicitly. |
-| [covariance/](covariance/README.md) | Preparation and assembly of Gaussian, super-sample and connected non-Gaussian covariance forecasts, with accuracy controls, eigenvalue diagnostics and independent reference implementations for the tests. |
+| [covariance/](covariance/README.md) | Preparation and assembly of Gaussian, super-sample and connected non-Gaussian covariance forecasts, with accuracy controls and eigenvalue diagnostics. |
 | [3pcf/](3pcf/README.md) | Three-point shear, aperture and joint covariance figures from supplied arrays, with the component conventions and interpretation of the paper comparisons. |
 
 Each module's docstrings carry the complete argument lists, shapes and
@@ -216,6 +222,10 @@ different probes look alike and notebooks can swap them:
 - **`rescale = 1`** glues the absolute panels instead: each panel is
   multiplied by its own power of ten, printed inside the panel as
   $`\alpha=10^{n}`$.
+- **`plot_xi` keeps each bin label off the curves.** An absolute,
+  unglued panel with no clear place grows its y range by one label
+  height above the data; the ratio band and the `rescale` scales stay
+  fixed, and a panel still without a place raises `ValueError`.
 - **`show = 1` draws the figure; `show = None` returns `(fig, axes)`**
   for the notebook to extend. Malformed input prints one `Bad Input`
   message naming the problem and returns 0 instead of raising.
@@ -253,7 +263,8 @@ modules state their own contracts in their docstrings:
   raise `ValueError` on invalid input instead of printing `Bad Input`.
 - `plot_thread_scaling` returns `(fig, axes)` when `show` is `None`;
   otherwise it displays the figure and returns `None`. It raises
-  `ValueError` on invalid records and never saves the figure.
+  `ValueError` on invalid records and never saves the figure. The
+  des_3pcf timing guide explains how to read the figure.
 - [plot_nz_reconstruction.py](plot_nz_reconstruction.py) saves a PNG to
   the path it is given. Run as a script, it redraws the figure of the
   [n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction_running)
@@ -412,7 +423,7 @@ then estimate the effect of the noise:
 - `predict_fom_noise`: the FoM shift that this noise predicts.
 
 They implement the estimate derived in the derivative-accuracy section of the
-Fisher machinery note in the LSST Y1 × DESI project
+Fisher machinery note in the lssty1xdesi project
 (`projects/lssty1xdesi/notes/fisher_machinery/`), with the same meaning of each quantity.
 
 Let $`S=F^{-1}`$ be the parameter covariance and $`S_w`$ its marginalized
@@ -452,18 +463,20 @@ negative fiducial value.
 The factors are sums of squared stencil coefficients: 70 is
 $`1+16+36+16+1`$, 130 is $`1+64+64+1`$, and 144 is the square of the
 12 in the derivative's denominator. They describe independent numerical
-errors, not an additional physical covariance term. For large predicted shifts,
-`predict_fom_noise` also evaluates the exact ratio
-$`\mathrm{FoM}(F+\mathrm{diag}\,a)/\mathrm{FoM}(F)`$ instead of
+errors, not an additional physical covariance term.
+
+For large predicted shifts, `predict_fom_noise` also evaluates the exact
+ratio $`\mathrm{FoM}(F+\mathrm{diag}\,a)/\mathrm{FoM}(F)`$ instead of
 truncating at first order.
 
 A default-accuracy base that saves the five stencil vectors of every
 column needs no additional model evaluations for its noise estimate. A
 candidate examining $`k`$ columns at one spacing needs $`1+4k`$ distinct
-evaluations, including a shared center. The higher-accuracy change of
-a column left out of a candidate is unknown: a small baseline
-contribution does not bound how that column's noise changes at another
-accuracy.
+evaluations, including a shared center.
+
+The higher-accuracy change of a column left out of a candidate is
+unknown: a small baseline contribution does not bound how that column's
+noise changes at another accuracy.
 
 This procedure screens settings; it does not certify convergence. A
 smooth fourth derivative also enters $`\Delta^4m`$, while an odd
@@ -523,14 +536,16 @@ calling the compiled interface directly.
 [covariance/](covariance/README.md) prepares survey inputs and
 assembles Gaussian, super-sample (SSC) and connected non-Gaussian (cNG)
 covariance forecasts in real and Fourier space, through the same C
-kernels the production command line uses. Its guide documents the array
-conventions, the one `accuracy_boost` setting and the independent
-`integration_accuracy` ladder, the eigenvalue diagnostics, and the
-independent reference implementations that test the C components.
+kernels the production command line uses.
 
-Covariance generation must be enabled at compilation
-(`IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE`); reading a supplied
-likelihood covariance never requires it.
+Its guide documents the array conventions, the one `accuracy_boost`
+setting and the independent `integration_accuracy` ladder, and the
+eigenvalue diagnostics.
+
+Covariance generation is part of the default build. Exporting
+`IGNORE_COSMOLIKE_<PROJECT>_COVARIANCE` omits it, as the
+[covariance physics guide](../cosmolike/covariances/README.md#notebooks)
+explains; reading a supplied likelihood covariance never requires it.
 
 [plot_covariances.py](plot_covariances.py) draws the resulting
 matrices: split correlation triangles comparing two matrices, G/SSC/cNG
@@ -602,7 +617,8 @@ A zero reference is not repaired:
   matplotlib does not draw;
 - the cluster plotters set zero references to NaN before dividing.
 
-For covariances, `covariance.diagnostics.covariance_modes` reports the
+For covariances, `covariance_modes` of
+[covariance/precision.py](covariance/precision.py) reports the
 correlation eigenvalues of the matrix a figure summarizes; a plot can
 hide a negative mode that the eigenvalues expose. The project tests
 under `projects/<name>/tests/` remain the quantitative checks; figures
@@ -620,12 +636,13 @@ run time (a monkey patch), which these repositories do not allow.
 
 # Appendices about the shared studies <a name="appendix_studies"></a>
 
-## FAQ: Where is the n(z) reconstruction study? <a name="nz_study"></a><a name="nz_run"></a>
+## FAQ: Where is the n(z) reconstruction study? <a name="nz_study"></a>
 
 The shared test units README explains the study in its section
 [The n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction),
 and gives the commands in
 [Running the n(z) reconstruction study](../shared_test_units/README.md#nz_reconstruction_running).
+
 The study compares the original cubic reconstruction of the redshift
 histograms with 3-, 5- and 7-point Akima reconstructions. This package
 supplies only its figure, [plot_nz_reconstruction.py](plot_nz_reconstruction.py).
