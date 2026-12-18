@@ -296,7 +296,7 @@ arma::Col<double> ia_p1h_II_cpp(
 
 // ---------------------------------------------------------------------------
 // Set the halo-model intrinsic-alignment parameters (Fortuna et al.
-// 2021; halo_ia.c's IA tables, cosmo2D.c's include_halo_IA mode):
+// 2021; halo_ia.c's IA tables, structs.c's include_halo_IA mode):
 //
 //   ia_halo(0) = a_1h     satellite radial alignment amplitude; |a_1h|
 //                         must stay below 0.3 (the profile saturates

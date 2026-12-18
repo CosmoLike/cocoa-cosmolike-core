@@ -21,10 +21,9 @@
 
 // Halo mass-node loops use SIMDe in both optimized and debug builds.
 // Scalar kernels remain for individual-node calls and incomplete vectors.
-// The v4d/v2d typedefs, the lane model and the NFW table machinery (the
-// table builders and the scalar and SIMD readers) live in
-// halo_profile.h; this file holds the shared table instance nfw_ and
-// its consumers.
+// basics.h defines v4d and v2d and explains how their lanes hold mass
+// nodes. halo_profile.h builds the NFW table and provides its scalar and
+// SIMD readers. This file owns the shared table nfw_.
 
 // ---------------------------------------------------------------------------
 // Halo model: peak-background split, halo and galaxy profiles, and the

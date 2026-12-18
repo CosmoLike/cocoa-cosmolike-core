@@ -4,15 +4,14 @@
 extern "C" {
 #endif
 
-// runtime switch and knobs of the low-rank non-Limber
-// galaxy clustering (cosmo2D_nonlimber_svd.c use_lowrank_DD_GG and friends): flag 0
-// keeps the FKEM path bit-identical; nrank = SVD ranks kept per
-// lens bin (1..16); lmax = the low-rank path's own non-Limber cap
-// (32..Ntable.LMAX), independent of limits.LMAX_NOLIMBER
+// Set the low-rank clustering controls stored in structs.c. With flag 0,
+// FKEM is unchanged. The SVD keeps nrank modes per lens bin (1 to 16)
+// and uses its own multipole cap lmax (32 to Ntable.LMAX), independent
+// of limits.LMAX_NOLIMBER.
 void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax);
 
-// The low-rank counterpart of C_cl_tomo (cosmo2D_nonlimber_fkem.c
-// use_lowrank_DD_GG = 1): the density-density term carries the full
+// With use_lowrank_DD_GG = 1 in structs.c, this low-rank counterpart
+// of C_cl_tomo computes the density-density term with the full
 // one-loop P_g through a per-bin SVD factorization of sqrt(P_g), one
 // FFTLog row per kept rank, with no Limber hand-off below the path's
 // own cap lowrank_DD_GG_lmax; RSD and magnification keep FKEM.
@@ -20,6 +19,10 @@ void C_cl_tomo_lowrank(
     double* const* const Cl,
     double tol
   );
+
+// For the low-rank engine with one-loop galaxies, correct the IR spectra
+// in place. Add the finite-k projection of the white-noise constant and
+// subtract its Limber-step projection. Other configurations are unchanged.
 void C_gg_kwindow_white_noise_ells(
     const double* ells,   // band centers (length nell)
     const int nell,       // number of band centers

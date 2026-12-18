@@ -4,9 +4,9 @@
 extern "C" {
 #endif
 
-// runtime switch and reader of the nonlinear Kaiser terms (cosmo2D_nonlimber.c
-// use_nonlinear_kaiser_GG): 0 keeps the linear Kaiser terms, bit for
-// bit; 1 adds the one-loop velocity spectra to the non-Limber RSD rows
+// Set use_nonlinear_kaiser_GG, stored in structs.c. A flag of 0 keeps
+// the linear Kaiser terms bit for bit. A flag of 1 adds the one-loop
+// velocity spectra to the non-Limber RSD rows.
 void set_nonlinear_kaiser_GG(const int flag);
 
 // the early-exit tolerances w_gg_tomo and w_gammat_tomo use: the settings

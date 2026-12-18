@@ -577,7 +577,7 @@ arma::Col<double> p_gg_cpp(
 //   nuisance.random_galaxy_bias -> ngal, bgal, p_gm, p_gg tables
 //
 // A setter that changes a parameter must therefore draw a new key
-// (RandomNumber, generic_interface.hpp), or the next call would return
+// (RandomNumber, basics_interface.hpp), or the next call would return
 // a table built for the old values.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

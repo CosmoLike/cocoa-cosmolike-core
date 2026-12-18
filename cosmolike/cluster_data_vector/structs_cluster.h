@@ -86,7 +86,7 @@ typedef struct
   // ---------------------------------------------------------------------------
   // CACHE KEYS
   // ---------------------------------------------------------------------------
-  // uint64 counters drawn from RandomNumber (generic_interface.hpp) by the
+  // uint64 counters drawn from RandomNumber (basics_interface.hpp) by the
   // cluster setters, and only when a value actually changed (fdiff). A table
   // stores the keys it was built with and refills when any differs.
   uint64_t random_model;     // model choices and richness binning

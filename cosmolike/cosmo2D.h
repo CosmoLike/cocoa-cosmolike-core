@@ -110,11 +110,6 @@ void set_gg_kwindow(const double kmax, const int keep_ir);
 
 void unset_gg_kwindow(void);
 
-// The one-loop white-noise constant under the IR k window: adds, in
-// place, its finite-k projection minus the Limber-step projection the
-// low-rank splice gave the IR spectra (no-op unless the low-rank
-// engine runs with one-loop galaxies)
-
 // ----------------------------------------------------------------------------
 // Non-Interpolated Version (Will compute the Integral at every call)
 // ----------------------------------------------------------------------------
