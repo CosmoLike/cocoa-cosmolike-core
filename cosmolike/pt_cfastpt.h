@@ -162,7 +162,7 @@ void get_FPT_bias(void);
 // (FPTkaiser.tab), rebuilt when the cosmology or Ntable changes
 void get_FPT_kaiser(void);
 
-// set_IA_PS / set_bias_PS (generic_interface.cpp) installed the Python
+// set_IA_PS / set_bias_PS (pt_cfastpt_interface.cpp) installed the Python
 // FAST-PT tables (nuisance.IA_code = 1)
 void set_FPT_IA_from_python(void);
 

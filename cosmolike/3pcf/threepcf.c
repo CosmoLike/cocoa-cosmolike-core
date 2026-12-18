@@ -55,7 +55,7 @@
 //   3. the supplied-tier setters;
 //   4. the struct-read conversions and the cached-input factory;
 //   5. the core struct installers, which fill the structs without
-//      generic_interface.cpp.
+//      calling the C++ physics setters.
 
 // ---------------------------------------------------------------------------
 // Variance snapshot: copy smoothing quantities out of the shared
@@ -200,7 +200,7 @@ double threepcf_core_variance_snapshot(
 // moved.
 //
 // The full core draws its keys from the C++ RandomNumber singleton in
-// generic_interface.cpp; this C file cannot reach it, so a monotonic
+// basics_interface.hpp. This C file cannot reach it, so a monotonic
 // counter stands in. Uniqueness is the only property the cache guards
 // need: a key must never repeat a value a consumer may still hold. The
 // counter therefore never resets, not even in reset_threepcf_core_bridge.
@@ -434,8 +434,8 @@ static void supplied_clear(void)
 // refresh refuses that mismatch.
 //
 // A table installed under another count is also reloaded without an
-// entry-by-entry comparison, as in generic_interface.cpp. The record
-// lives with the table, not here: generic_interface.cpp installs the
+// entry-by-entry comparison, as in redshift_spline_interface.cpp. The record
+// lives with the table, not here. The C++ setter installs the
 // same table, and a private copy here would go out of date when it does.
 
 // ---------------------------------------------------------------------------
@@ -1423,11 +1423,11 @@ void reset_threepcf_core_bridge(void)
 // ===========================================================================
 // CORE STRUCT INSTALLERS OF THE BRIDGE
 // ===========================================================================
-// Each installer mirrors its generic_interface.cpp original: the same
+// Each installer mirrors the matching C++ physics setter: the same
 // units, the same validation, the same fdiff change detection on the
 // stored values and the same cache-key bump on change (bridge_draw
 // stands in for the RandomNumber singleton). A likelihood that fills
-// the structs through generic_interface.cpp does not call them.
+// the structs through the C++ interface does not call them.
 //
 // Deliberate differences, each tied to machinery the bridge never reads:
 //   - set_distances calls no set_chi_bucket_index (cosmo3D.c): the
@@ -1918,7 +1918,7 @@ void threepcf_core_set_nuisance_shear_photoz(
   }
 }
 
-// init_IA equivalent: the IA model registry flags. IA_MODEL_NLA is
+// init_IA_fastpt equivalent: the IA model registry flags. IA_MODEL_NLA is
 // the nonlinear linear alignment model; IA_MODEL_TATT adds the tidal
 // torque and density-weighting operators.
 void threepcf_core_init_ia(
@@ -2060,7 +2060,7 @@ void threepcf_core_set_nuisance_ia(
   }
 }
 
-// set_nuisance_IA_ct equivalent: the velocity-shear amplitude C_t.
+// Set the velocity-shear amplitude C_t.
 void threepcf_core_set_nuisance_ia_ct(
   const double ct // velocity-shear alignment amplitude
 )

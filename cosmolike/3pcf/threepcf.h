@@ -68,7 +68,7 @@ extern "C" {
 //
 // Threading: every function here mutates file-scope state and must run
 // outside parallel regions, from one thread, exactly like the set_
-// installers of generic_interface.cpp.
+// C++ physics setters.
 
 // ---------------------------------------------------------------------------
 // Supplied tier. Each setter validates its input (NaN and size checks
@@ -306,8 +306,8 @@ void reset_threepcf_core_bridge(void);
 // ---------------------------------------------------------------------------
 // Core struct installers. They fill exactly the struct fields the bridge
 // reads, so the three-point model can be built from plain arrays without
-// the set_ functions of generic_interface.cpp. A likelihood that fills
-// the structs through generic_interface.cpp does not call them.
+// the C++ physics setters. A likelihood that fills
+// the structs through the C++ interface does not call them.
 //
 // They keep the originals' units, fdiff change detection and cache-key
 // bumps (a process-unique counter stands in for the C++ RandomNumber
@@ -389,7 +389,7 @@ void threepcf_core_set_nuisance_shear_photoz(
   int n                 // must equal redshift.shear_nbin
 );
 
-// init_IA equivalent (IA_code fixed at 0): the IA model registry
+// init_IA_fastpt equivalent (IA_code fixed at 0): the IA model registry
 // flags nuisance.IA_MODEL and nuisance.IA. The ia[][] rows change
 // meaning with nuisance.IA, so a change of the redshift mode resets
 // every IA amplitude to zero; install them again afterwards. A change
@@ -412,7 +412,7 @@ void threepcf_core_set_nuisance_ia(
                      // both modes, and at least 2 under the power law
 );
 
-// set_nuisance_IA_ct equivalent: the velocity-shear amplitude C_t in
+// Set the velocity-shear amplitude C_t in
 // nuisance.ia[1][2]. Refused (log_fatal, exit) unless nuisance.IA =
 // IA_REDSHIFT_EVOLUTION: in binned mode that slot is the A2 amplitude
 // of source bin 2.

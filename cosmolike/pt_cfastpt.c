@@ -112,7 +112,7 @@ static void fpt_regrid(
 //
 // Caching: rows 0-4 depend only on P_lin(k, a = 1), but they are
 // recomputed whenever cosmology.random changes (each cosmology setter of
-// generic_interface.cpp draws a new value when its input changes), when
+// cosmo3D_interface.cpp draws a new value when its input changes), when
 // Ntable.random changes (grid and accuracy settings), when Python has
 // installed its table (FPTbias_tab_from_python is set), and when
 // FPTbias.tab is not the table this function allocated. Row 5 comes from
@@ -120,14 +120,14 @@ static void fpt_regrid(
 // cosmology.
 //
 // Two producers share FPTbias.tab. With nuisance.IA_code = 1, set_bias_PS
-// (generic_interface.cpp) frees this function's table and installs the
+// (pt_cfastpt_interface.cpp) frees this function's table and installs the
 // Python FAST-PT one (its own k grid and size), and cosmo2D.c stops
 // calling this function. When it runs again (IA_code = 0), it finds the
 // foreign table, frees it and rebuilds its own grid and spectra.
 // ---------------------------------------------------------------------------
 
 // With nuisance.IA_code = 1 the data vectors read FAST-PT tables that
-// set_IA_PS / set_bias_PS (generic_interface.cpp) install from Python.
+// set_IA_PS / set_bias_PS (pt_cfastpt_interface.cpp) install from Python.
 // A covariance call rebuilds the same storage with C-FAST-PT, and the
 // next data vector would then silently read the C tables as if they
 // were the Python ones. These flags record which origin the storage
@@ -826,14 +826,14 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 //
 // Cache invalidation: the spectra depend only on P_lin(k, a = 1), but
 // they are recomputed whenever cosmology.random changes (each cosmology
-// setter of generic_interface.cpp draws a new value when its input
+// setter of cosmo3D_interface.cpp draws a new value when its input
 // changes: parameters, distances, growth, linear or nonlinear power),
 // when Ntable.random changes (grids, FAST-PT accuracy boosts), when
 // Python has installed its table (FPTIA_tab_from_python is set), and
 // when FPTIA.tab is not the table this function allocated.
 //
 // Two producers share FPTIA.tab. With nuisance.IA_code = 1, set_IA_PS
-// (generic_interface.cpp) frees the table and installs the Python
+// (pt_cfastpt_interface.cpp) frees the table and installs the Python
 // FAST-PT one, with its own k grid and size; cosmo2D.c then stops
 // calling this function. When it runs again (cosmo2D.c with IA_code = 0,
 // or covariances/spectra_cov.c, which calls it whatever IA_code says), it

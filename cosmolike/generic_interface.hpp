@@ -168,7 +168,7 @@ class IP {
 // (constants and units in the PointMass::get_pm header,
 // generic_interface.cpp). One amplitude B_zl per lens bin, stored via
 // set_pm_vector; sampling the B_zl marginalizes the unmodeled enclosed
-// mass. add_calib_and_set_mask_X_N<N, M=1, P=1> adds the term to the
+// mass. calibrate_3x2pt_blocks adds the term to the
 // real-space gs block before the shear calibration factor.
 // ---------------------------------------------------------------------------
 class PointMass

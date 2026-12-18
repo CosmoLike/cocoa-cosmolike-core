@@ -84,7 +84,7 @@
 //                       bias; gs is NLA-only); the gk batched path
 //                       aborts. 0 by default.
 //   include_halo_IA   = halo-model intrinsic alignments (Fortuna et al.
-//                       2021; halo.c ia_* readers) in the Limber ss and
+//                       2021; halo_ia.c ia_* readers) in the Limber ss and
 //                       gs engines: NLA 2-halo for red centrals times
 //                       f_rc(a) and the k window, plus the satellite
 //                       1-halo terms. NLA only, perturbative-bias
@@ -230,7 +230,7 @@ static inline double gg_kwin_pass(
 }
 
 // ---------------------------------------------------------------------------
-// Runtime switch of include_HOD_GX (generic_interface.cpp
+// Runtime switch of include_HOD_GX (bias_interface.cpp
 // init_include_HOD_GX; the likelihoods read the yaml key of the same
 // name). The C_l^gg and C_l^gs interpolation tables key their caches on
 // the flag, so flipping it rebuilds them on the next read. The real-space
@@ -266,7 +266,7 @@ int get_include_HOD_GX(void)
 }
 
 // ---------------------------------------------------------------------------
-// Runtime switch of include_halo_IA (generic_interface.cpp
+// Runtime switch of include_halo_IA (IA_interface.cpp
 // init_include_halo_IA; yaml key of the same name). The C_ss and C_gs
 // interpolation tables key their caches on the flag and on
 // nuisance.random_ia_halo.
@@ -2556,7 +2556,7 @@ static void C_ss_tomo_limber_work(
   // -----------------------------------------------------------------------
   // halo-model IA (include_halo_IA; Fortuna et al. 2021): the IA leg of
   // each source bin becomes f_rc(a) C1 P_delta f_2h + P_1h,dI and the
-  // IA-IA term f_rc^2 C1 C1' P_delta f_2h + P_1h,II (halo.c readers)
+  // IA-IA term f_rc^2 C1 C1' P_delta f_2h + P_1h,II (halo_ia.c readers)
   const int halo_ia = include_halo_IA;
   if (1 == halo_ia && nuisance.IA_MODEL == IA_MODEL_TATT) {
     log_fatal("include_halo_IA supports the NLA model only");
@@ -2576,7 +2576,7 @@ static void C_ss_tomo_limber_work(
     const double gf   = cn->data[CN_GROWFAC][0];
     const double ell  = lx[0] + 0.5;
     if (1 == halo_ia) {
-      // halo.c builds its IA tables in its own OpenMP regions: trigger
+      // halo_ia.c builds its IA tables in its own OpenMP regions: trigger
       // them here, before this function's parallel regions
       (void) ia_f_red_central(a);
       (void) ia_p1h_dI(ell/fK, a);

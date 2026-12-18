@@ -181,7 +181,7 @@ typedef struct
   int halo_nk_step; // p_gm/p_gg coarse ln k step at high_def_integration
                     // 0 (halved per rung, down to exact; not boosted)
   int halo_na_lens; // p_gm/p_gg a nodes per lens bin (boosted)
-  int halo_ia_lmax; // halo-model IA: highest multipole (2, 4 or 6)
+  int halo_ia_lmax; // halo_ia.c multipole cap (IA_interface.cpp)
   int halo_ia_na;   // halo-model IA tables: a nodes over the source range
                     // (boosted)
   // Gaussian-window variance tables of cosmo3D.c (sigma2_gauss and the
@@ -440,7 +440,7 @@ typedef struct
   //gas[10] = gas_f_H;
   double gas[MAX_SIZE_ARRAYS]; // reserved Compton-y gas parameters
   // ---------------------------------------------------
-  // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021; halo.c)
+  // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021; halo_ia.c)
   // ---------------------------------------------------
   // ia_halo[0] = a_1h (satellite radial alignment amplitude)
   // ia_halo[1] = eta_1h (a_1h (1+z)^eta_1h / (1+z_pivot)^eta_1h)

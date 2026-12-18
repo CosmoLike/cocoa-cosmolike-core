@@ -18,7 +18,7 @@ namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
 // Highest multipole of the halo-model IA satellite-alignment profile
-// (halo.c ia_tables; Fortuna et al. 2021 use l <= 6): 2, 4 or 6.
+// (halo_ia.c ia_tables; Fortuna et al. 2021 use l <= 6): 2, 4 or 6.
 //
 // Cache invalidation:
 // redraws Ntable.random, so every Ntable-keyed table rebuilds.

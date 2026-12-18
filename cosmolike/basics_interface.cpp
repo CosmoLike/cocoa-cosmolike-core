@@ -45,7 +45,7 @@ namespace cosmolike_interface
 //     team to min(n, load-time value): BLAS stays serial only when
 //     OMP_NUM_THREADS was 1 at load (the Cocoa default). The dense
 //     algebra call sites therefore also hold a ScopedSerialAlgebra
-//     guard (generic_interface.hpp), which caps omp_get_max_threads()
+//     guard (basics_interface.hpp), which caps omp_get_max_threads()
 //     at one for the factorization scope and restores the team after.
 // dlsym finds the function in the loaded libraries without requiring an
 // OpenBLAS-specific link symbol when another BLAS backend is used.

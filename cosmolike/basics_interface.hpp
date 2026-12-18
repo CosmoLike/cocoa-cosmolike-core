@@ -79,7 +79,7 @@ struct ScopedSerialAlgebra
 // by comparing (fdiff2) that copy against the current struct member:
 // equal = reuse the table, different = rebuild.
 //
-// The set_ functions in generic_interface.cpp write a fresh draw into
+// The physics setters write a fresh draw into
 // the relevant member only when an input actually changed (most init_
 // functions, called once at setup, draw on every call), so one draw
 // invalidates exactly the tables keyed on that member:
@@ -165,7 +165,7 @@ static inline void check_wavenumbers(const char* fname, const arma::Col<double>&
 // Ask the linked OpenBLAS for one thread. Explicit CosmoLike OpenMP
 // loops own parallelism; this setting is not restored after inversion.
 // A pthreads OpenBLAS keeps the limit; an OpenMP OpenBLAS resizes its
-// team from omp_get_max_threads() at its next call (generic_interface.cpp),
+// team from omp_get_max_threads() at its next call (basics_interface.cpp),
 // which is why the dense-algebra call sites also hold a
 // ScopedSerialAlgebra guard for the factorizations themselves.
 // Has no effect when the linked BLAS does not export the OpenBLAS API.

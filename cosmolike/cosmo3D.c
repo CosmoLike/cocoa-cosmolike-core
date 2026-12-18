@@ -918,8 +918,8 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
 // equal to "linear". While the run mode is anything else, no call writes
 // it: each call compares the string again and returns -1. The latch
 // returns to -1 only through reset_pdelta_dispatch, which
-// init_cosmo_runmode calls when the run mode changes and initial_setup
-// calls always (generic_interface.cpp).
+// init_cosmo_runmode (cosmo3D_interface.cpp) calls on a mode change.
+// initial_setup (generic_interface.cpp) also resets it on every setup.
 //
 // That first "linear" call could run inside an OpenMP loop, where
 // several threads writing the static would race. Every threaded consumer

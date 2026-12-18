@@ -45,7 +45,7 @@ double ia_p1h_II_cpp(const double k, const double a);
 arma::Col<double> ia_p1h_II_cpp(const arma::Col<double> k, const double a);
 
 // halo-model IA parameters: a_1h, eta_1h, z_pivot; red-fraction sigmoids;
-// IA-population HOD (halo_wrapper.cpp header)
+// IA-population HOD (halo_ia_wrapper.cpp header)
 void set_nuisance_ia_halo_cpp(
     const arma::Col<double> ia_halo,
     const arma::Col<double> ia_red,

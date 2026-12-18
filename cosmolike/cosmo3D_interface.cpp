@@ -106,7 +106,7 @@ void init_cosmo_runmode(const bool is_linear)
 //   hubble       - H0 (km/s/Mpc)
 //   omega_nu_h2  - omega_nu h^2 = Omega_nu h^2 of the massive neutrinos
 //                  today (CAMB's omnuh2; 0 = none; the default of the
-//                  declaration in generic_interface.hpp)
+//                  declaration in cosmo3D_interface.hpp)
 //
 // Returns:
 //   void

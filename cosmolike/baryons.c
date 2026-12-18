@@ -38,7 +38,7 @@ barypara bary =
 //
 // Unloading a scenario changes P(k), so it also changes cosmology.random,
 // the key of every table built from P(k). C has no access to the nonce
-// generator (RandomNumber, generic_interface.hpp); one step gives a key
+// generator (RandomNumber, basics_interface.hpp); one step gives a key
 // that differs from the current one, so every table built from the old
 // P(k) rebuilds.
 // ---------------------------------------------------------------------------
@@ -9796,7 +9796,7 @@ void set_baryon_arrays_generic(
 // Na_bins to the dimensions of the chosen tables and copies them with
 // set_baryon_arrays_generic. The labels and their simulations are listed
 // above the tables, at the top of this file. init_baryons_contamination
-// (generic_interface.cpp) builds the label from the user spelling, e.g.
+// (baryons_interface.cpp) builds the label from the user spelling, e.g.
 // "owls_agn_t85" -> "owls_AGN-2".
 //
 // Parameters:

@@ -230,7 +230,7 @@ double gbK(const double z, const int ni)
 //
 // alpha_2 is one number per bin, with no redshift dependence inside the
 // bin. It is stored in units of (c/H0)^2, the unit of 1/k^2 in this code;
-// set_nuisance_bias_alpha2 (generic_interface.cpp) converts it from
+// set_nuisance_bias_alpha2 (bias_interface.cpp) converts it from
 // h^-2 Mpc^2.
 // ---------------------------------------------------------------------------
 double galpha2(const int ni)
@@ -260,7 +260,7 @@ double galpha2(const int ni)
 //
 // A_sel is one dimensionless number per bin, with no redshift
 // dependence inside the bin; set_nuisance_bias_selection
-// (generic_interface.cpp) sets it.
+// (bias_interface.cpp) sets it.
 // ---------------------------------------------------------------------------
 double gsel(const int ni)
 {

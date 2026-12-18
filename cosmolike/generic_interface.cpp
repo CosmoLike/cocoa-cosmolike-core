@@ -52,10 +52,10 @@ namespace cosmolike_interface
 // How a likelihood option reaches the C kernels (representative rows;
 // each project's interface.cpp binds the python names):
 //
-//   yaml option      -> init_* here            -> C struct field
+//   yaml option      -> init_* setters         -> C struct field
 //                                              -> consumer
-//   probe            -> init_probes            -> like.probe[PROBE_SS]..kk
-//                       -> gates every Mx2pt block (the hpp templates)
+//   probe            -> init_probes            -> like.probe[PROBE_SS..PROBE_GG]
+//                       -> selects the optical blocks in DataVectorLayout
 //   n_theta, theta_* -> init_binning_real_space-> Ntable.Ntheta/vt[]
 //                       -> real-space kernels (cosmo2D.c)
 //   accuracyboost    -> init_accuracy_boost    -> Ntable.N_a/N_ell/...
@@ -808,7 +808,7 @@ void init_accuracy_boost(
   if (0 == boost_base[0]) boost_base[0] = Ntable.N_a;
   n_a_accuracy_boost = accuracy_boost;
   set_n_a();
-  
+
   if (0 == boost_base[1]) boost_base[1] = Ntable.N_ell[NODES_DENSE];
   Ntable.N_ell[NODES_DENSE] =
       static_cast<int>(ceil(boost_base[1]*accuracy_boost));
@@ -985,13 +985,13 @@ void init_binning_fourier(
   like.lrange[RANGE_MIN] = lmin;
   like.lrange[RANGE_MAX] = lmax;
   like.lmax_shear = lmax_shear;
-  
+
   const double logdl = (std::log(lmax) - std::log(lmin))/ (double) like.Ncl;
   if (like.ell != NULL) {
     free(like.ell);
   }
   like.ell = (double*) malloc(sizeof(double)*like.Ncl);
-  
+
   for (int i=0; i<like.Ncl; i++) {
     like.ell[i] = std::exp(std::log(like.lrange[RANGE_MIN]) + (i + 0.5)*logdl);
     /*debug(
@@ -1198,7 +1198,7 @@ void init_probes(std::string possible_probes)
 {
   static constexpr std::string_view fname = "init_probes"sv;
   debug("{}: {}", fname, errbegins);
-  
+
   static const std::unordered_map<std::string, arma::Col<int>::fixed<3>>
     probe_map = {
         { "xi",     arma::Col<int>::fixed<3>{{1,0,0}} },
@@ -1211,7 +1211,7 @@ void init_probes(std::string possible_probes)
         { "2x2pt_ss_sg", arma::Col<int>::fixed<3>{{1,1,0}} },
         { "2x2pt_ss_gg", arma::Col<int>::fixed<3>{{1,0,1}} },
     };
-  static const std::unordered_map<std::string,std::string> 
+  static const std::unordered_map<std::string,std::string>
     names = {
        {"xi", "cosmic shear"},
        {"gammat", "gammat"},
@@ -1462,7 +1462,7 @@ void set_nuisance_shear_photoz(vector SP)
     if (fdiff(nuisance.photoz[0][0][i], SP(i))) {
       cache_update = 1;
       nuisance.photoz[0][0][i] = SP(i);
-    } 
+    }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_photoz_shear = RandomNumber::get_instance().get();
@@ -1513,7 +1513,7 @@ void set_nuisance_clustering_photoz(vector CP)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[1][0][i], CP(i))) { 
+    if (fdiff(nuisance.photoz[1][0][i], CP(i))) {
       cache_update = 1;
       nuisance.photoz[1][0][i] = CP(i);
     }

@@ -18,7 +18,7 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 // Abort unless a is a scale factor strictly inside (0, 1).
 //
-// The halo.c IA readers range-check a themselves and return 0 outside
+// The halo_ia.c IA readers range-check a themselves and return 0 outside
 // their table limits, so a mistaken input (a redshift instead of a
 // scale factor, or a = 0) would come back as a silent 0. This guard
 // refuses anything outside the open interval (0, 1) before the readers
@@ -51,7 +51,7 @@ static void check_scale_factor(const char* fname, const double a)
 // One IA population, the shape (source) sample. Red central galaxies
 // align with the large-scale tidal field (the NLA 2-halo term, built in
 // cosmo2D.c), and satellite galaxies point radially at the center of
-// their host halo (the 1-halo term, tabulated in halo.c):
+// their host halo (the 1-halo term, tabulated in halo_ia.c):
 //
 //   P_dI^1h(k, a) = a_1h(a)   f_1h(k) S_dI(k, a)     (signed with a_1h)
 //   P_II^1h(k, a) = a_1h(a)^2 f_1h(k) S_II(k, a)     (>= 0)
@@ -61,7 +61,7 @@ static void check_scale_factor(const char* fname, const double a)
 //   f_2h(k) = exp[-(k/k_2h)^2],       k_2h = 6 h/Mpc
 //
 // S_dI, S_II are the halo-mass integrals of the satellite alignment
-// (halo.c HALO-MODEL INTRINSIC ALIGNMENT banner). The red-central
+// (halo_ia.c HALO-MODEL INTRINSIC ALIGNMENT banner). The red-central
 // fraction f_rc(a) weights the NLA 2-halo term, and f_2h switches that
 // term off above k_2h.
 //
@@ -73,7 +73,7 @@ static void check_scale_factor(const char* fname, const double a)
 // a_1h > 0, returns a positive ia_p1h_dI and gives a negative physical
 // dI correlation - the same sense as A_IA > 0.
 //
-// halo.c tabulates ln S_dI and ln S_II on a uniform (a, ln k) grid -
+// halo_ia.c tabulates ln S_dI and ln S_II on a uniform (a, ln k) grid -
 // Ntable.halo_ia_na x Ntable.N_k_nlin nodes over the source a range
 // [min_i amin_source(i), max_i amax_source(i)] x [limits.k_cH0[RANGE_MIN],
 // limits.k_cH0[RANGE_MAX]] - and f_rc on the same a nodes. The readers return
@@ -92,7 +92,7 @@ static void check_scale_factor(const char* fname, const double a)
 //
 // (F21's f_cen^red, the weight of the NLA 2-halo term).
 //
-// Calls halo.c ia_f_red_central: a cached table on Ntable.halo_ia_na
+// Calls halo_ia.c ia_f_red_central: a cached table on Ntable.halo_ia_na
 // nodes in a over the source range, read by linear interpolation.
 //
 // Parameters:
@@ -119,7 +119,7 @@ double ia_f_red_central_cpp(
 //
 //   f_2h(k) = exp[-(k/k_2h)^2],   k_2h = 6 h/Mpc x coverH0
 //
-// Calls halo.c ia_window_2h. A closed form, no table.
+// Calls halo_ia.c ia_window_2h. A closed form, no table.
 //
 // Parameters:
 //   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
@@ -174,7 +174,7 @@ arma::Col<double> ia_window_2h_cpp(
 // Signed with a_1h: the C_l cores of cosmo2D.c subtract it (section
 // banner), so a_1h > 0 returns a positive value.
 //
-// Calls halo.c ia_p1h_dI: ln S_dI read bilinearly in (a, ln k) from the
+// Calls halo_ia.c ia_p1h_dI: ln S_dI read bilinearly in (a, ln k) from the
 // cached table and exponentiated (ln S_dI continued with unit slope
 // outside [ln k_min, ln k_max]).
 //
@@ -239,7 +239,7 @@ arma::Col<double> ia_p1h_dI_cpp(
 // has no 45-degree component); F21 sec. 4.1 likewise keeps only the II
 // and dI satellite terms.
 //
-// Calls halo.c ia_p1h_II: ln S_II read bilinearly in (a, ln k) from the
+// Calls halo_ia.c ia_p1h_II: ln S_II read bilinearly in (a, ln k) from the
 // cached table and exponentiated (ln S_II continued with unit slope
 // outside [ln k_min, ln k_max]).
 //
@@ -296,7 +296,7 @@ arma::Col<double> ia_p1h_II_cpp(
 
 // ---------------------------------------------------------------------------
 // Set the halo-model intrinsic-alignment parameters (Fortuna et al.
-// 2021; halo.c's IA tables, cosmo2D.c's include_halo_IA mode):
+// 2021; halo_ia.c's IA tables, cosmo2D.c's include_halo_IA mode):
 //
 //   ia_halo(0) = a_1h     satellite radial alignment amplitude; |a_1h|
 //                         must stay below 0.3 (the profile saturates

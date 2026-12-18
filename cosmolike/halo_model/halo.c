@@ -135,7 +135,7 @@
 // Suffixes:
 //
 //   *_tables     = builds or refills a cached table (hod_tables,
-//                  ia_tables)
+//                  ia_tables in halo_ia.c)
 //   (no suffix)  = the cached reader, interpolating its table
 //   (*_params_at, *_shape and *_core: the fit splits of hb1nu and fnu,
 //   listed with the quantities above)
@@ -862,7 +862,7 @@ double dlognudlogm(
 // the one shared descriptor of the ordinary halo and IA code, holding
 // f(t) and G(t) = g(t) + ln t at Ntable.halo_nfw_n nodes uniform in
 // ln t, plus the Hermite slope rows of the IA reader (built in
-// ia_tables' rebuild block). u_nfw_c, the spectrum table builders and
+// the ia_tables rebuild in halo_ia.c). u_nfw_c, the spectrum table builders and
 // the IA kernel read it through the halo_profile.h readers (nfw_um,
 // nfw_um4, nfw_fg_read).
 // ---------------------------------------------------------------------------
@@ -1628,7 +1628,7 @@ double bgal(const int ni, const double a)
 //   k   - a wavenumber of the builder's k grid, (c/H0)^-1
 //   gas - must be 0; the thermal-SZ gas profiles are unsupported
 //   hod - 1 warms the galaxy number density and Pdelta for p_gm and
-//         p_gg; 0 warms bias_norm. ia_tables passes 0 so it can run
+//         p_gg. In halo_ia.c, ia_tables selects 0 to warm bias_norm and run
 //         without a lens HOD.
 //
 // Returns:
