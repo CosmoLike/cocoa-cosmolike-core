@@ -1447,7 +1447,7 @@ double physics_power_3pcf(
 
 // ---------------------------------------------------------------------------
 // physics_feedback_power_3pcf: the paired baryon response ratio for
-// the power spectrum; feedback_3pcf.c owns the physics.
+// the power spectrum; physics_grid_3pcf.c owns the physics.
 double physics_feedback_power_3pcf(
   const physics_model_3pcf* model, // owner of the paired response
   const double k, // wave number, h/Mpc
@@ -3790,7 +3790,7 @@ void physics_aperture_integrate_3pcf(
   double angle_norm = 0.0;
   for (int node=0; node<nphi; node++) {
     if (!(isfinite(phi[node]) && phi[node] >= 0.0
-          && phi[node] <= 6.28318530717958647693
+          && phi[node] <= (2.0*M_PI)
           && isfinite(dphi[node]) && dphi[node] > 0.0
           && (node == 0 || phi[node] > phi[node - 1]))) {
       log_fatal("physics_3pcf: invalid full-aperture angular quadrature");
@@ -3799,7 +3799,7 @@ void physics_aperture_integrate_3pcf(
     angle_norm += dphi[node];
   }
 
-  if (!(fabs(angle_norm - 6.28318530717958647693) < 1.0e-10)) {
+  if (!(fabs(angle_norm - (2.0*M_PI)) < 1.0e-10)) {
     log_fatal("physics_3pcf: full-aperture angular weights must sum to 2pi");
     exit(1);
   }
@@ -3833,7 +3833,9 @@ void physics_aperture_integrate_3pcf(
   }
 
   // 1/(2 pi)^3 of the quadrature measure derived in the header.
-  const double measure_constant = 0.00403144180414993615;
+  // Use the tabulated normalization. Evaluating the quotient at runtime
+  // rounds differently in the last bit.
+  static const double INV_EIGHT_PI_CUBED = 0.00403144180414993615;
   for (size_t start=0; start<ntriangle; start += capacity) {
     const size_t remaining = ntriangle - start;
     const int count = (int)(remaining < capacity ? remaining : capacity);
@@ -3854,8 +3856,8 @@ void physics_aperture_integrate_3pcf(
       // Equal legs at phi = pi close to a zero third side exactly;
       // hypot's rounded result can miss zero, so snap it within four
       // units in the last place of pi.
-      if (first == second && fabs(phi[angle] - 3.14159265358979323846)
-          <= 4.0*DBL_EPSILON*3.14159265358979323846) {
+      if (first == second && fabs(phi[angle] - M_PI)
+          <= 4.0*DBL_EPSILON*M_PI) {
         third = 0.0;
       }
       closure[offset] = third;
@@ -3865,7 +3867,7 @@ void physics_aperture_integrate_3pcf(
       values[offset] = third == 0.0 ? 0.0
         : reader(context, ell[first], ell[second], third)
         *ell[first]*dell[first]*ell[second]*dell[second]*dphi[angle]
-        *measure_constant;
+        *INV_EIGHT_PI_CUBED;
     }
 
     const int npair = nfilter/2 + nfilter%2;

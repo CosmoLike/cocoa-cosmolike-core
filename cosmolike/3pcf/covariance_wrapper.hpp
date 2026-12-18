@@ -60,7 +60,7 @@ class covariance_request_cpp_3pcf {
 
 // Returns (mean, terms): mean[nrow], and a cube indexed
 // (row, column, term) holding the six covariance families in the
-// order covariance_physics_3pcf.h documents.
+// order covariance_3pcf.h documents.
 std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   const physics_model_3pcf* model,          // immutable physical tables
   const covariance_request_cpp_3pcf& input  // owned covariance inputs

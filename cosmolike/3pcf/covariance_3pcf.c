@@ -15,6 +15,9 @@
 #include <omp.h>
 #endif
 
+// Critical density at z = 0 in (Msun/h)/(Mpc/h)^3.
+static const double critical_density_3pcf = 2.77536627e11;
+
 // ===========================================================================
 // Covariance contractions for filtered scalar fields
 // ===========================================================================
@@ -62,7 +65,7 @@
 // sum over integration nodes. SIMDe supplies the same intrinsic
 // interface across supported processors. Unaligned loads and stores
 // accept ordinary caller buffers, which make no alignment promise.
-typedef simde__m128d v2d;
+// halo_profile.h defines the two-double type v2d.
 
 
 // ---------------------------------------------------------------------------
@@ -532,7 +535,7 @@ void gaussian_aperture_covariance_3pcf(
 }
 
 // ---------------------------------------------------------------------------
-// covariance_physics_3pcf.c: the physical covariance of aperture-mass
+// covariance_3pcf.c: the physical covariance of aperture-mass
 // statistics and shear correlation functions measured on the same
 // lensing fields.
 //
@@ -971,7 +974,7 @@ static void covariance_variance_check_3pcf(
 // the fit or substituting another one is a physical assumption the
 // caller must own. r200 is comoving and uses today's mean density.
 //
-// Parameters and units: see the declaration in covariance_physics_3pcf.h.
+// Parameters and units: see the declaration in covariance_3pcf.h.
 // ---------------------------------------------------------------------------
 void covariance_halos_3pcf(
   const physics_model_3pcf* model, // linear power and cosmology
@@ -996,7 +999,7 @@ void covariance_halos_3pcf(
     log_fatal("physical 3pcf covariance: missing halo-table input or output");
     exit(1);
   }
-  const double rho = 2.77536627e11*physics_omega_m_3pcf(model);
+  const double rho = critical_density_3pcf*physics_omega_m_3pcf(model);
   const int nm = input->nmass;
 
   if (!(nz > 0
@@ -1858,7 +1861,7 @@ static void covariance_prepare_3pcf(
   physics_radial_3pcf(work->model, &work->ns, &work->nz, &work->z,
     &work->chi, &work->dchi, &lens, &shape);
   covariance_variance_check_3pcf(in, work->nz, work->z,
-    2.77536627e11*physics_omega_m_3pcf(work->model));
+    critical_density_3pcf*physics_omega_m_3pcf(work->model));
 
   const int ns = work->ns;   // source bins
   const int nf = in->nfield; // field labels
@@ -2332,7 +2335,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d minus_low = simde_mm_set_pd(plan->values[m1], plan->values[m0]);
     // Gather the shear at the upper edge of each minus cell, in the
     // same set_pd lane order: lane 1 from m1 + 1, lane 0 from m0 + 1.
-    const v2d minus_high = simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
+    const v2d minus_high =
+        simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
     // Load the two prepared fractional positions inside those cells.
     const v2d minus_fraction = simde_mm_loadu_pd(plan->minus_fraction + p);
     // Subtract the cell edges to form each lane's interpolation slope.
@@ -2346,7 +2350,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d plus_low = simde_mm_set_pd(plan->values[p1], plan->values[p0]);
     // Gather the upper edge of each plus cell: lane 1 from p1 + 1,
     // lane 0 from p0 + 1.
-    const v2d plus_high = simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
+    const v2d plus_high =
+        simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
     // Load the prepared plus-endpoint fractional positions.
     const v2d plus_fraction = simde_mm_loadu_pd(plan->plus_fraction + p);
     // Form the two plus-cell interpolation slopes.
@@ -3113,7 +3118,8 @@ static void covariance_halo_terms_3pcf(
   // (Msun/h)/(Mpc/h)^3 (no leftover factor of h in these units); times
   // Omega_m it is today's comoving mean matter density, as in the halo
   // tables.
-  const double mean_density = 2.77536627e11*physics_omega_m_3pcf(work->model);
+  const double mean_density =
+      critical_density_3pcf * physics_omega_m_3pcf(work->model);
 
   work->sigma2 = calloc1d((int)nodes);
   work->abundance = calloc1d((int)nodes);

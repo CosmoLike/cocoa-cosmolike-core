@@ -1242,7 +1242,7 @@ void legendre_coupling_3pcf(
 //
 //    where psi = arctan(ell2/ell1) is the opening angle in [0,pi/2]
 //    that encodes the ratio of the two multipole legs, and G_LM(psi)
-//    is the geometric coupling function of coupling_3pcf.c. The
+//    is the geometric coupling function of transform_3pcf.c. The
 //    coupling integral runs over the angle between the two Fourier
 //    wave vectors, which is pi minus the angle that mu describes, and
 //    the Legendre parity P_L(-x) = (-1)^L P_L(x) supplies the factor
@@ -1251,7 +1251,7 @@ void legendre_coupling_3pcf(
 //    Bessel orders turn H_M into the four component multipoles
 //    Gamma_mu^(M)(theta1,theta2); one forward FFT of the weighted
 //    kernel ell1^2 ell2^2 H_M serves all four inverse transforms
-//    (fftlog_3pcf.c). The order table inside transform_natural_3pcf
+//    (transform_3pcf.c). The order table inside transform_natural_3pcf
 //    lists the pairs.
 // 4. Opening-angle resummation. The finite Fourier sum
 //
@@ -1276,9 +1276,6 @@ void legendre_coupling_3pcf(
 // lock, and one call owns the plan's scratch until it returns. FFTW
 // plans exist before any OpenMP region, and each worker executes
 // one-thread FFTs.
-
-// A two-double vector carries adjacent second-leg cells independently.
-
 
 struct transform_plan_3pcf {
   int nell; // Fourier grid length per axis, even
@@ -1599,7 +1596,7 @@ transform_plan_3pcf* transform_create_3pcf(
   // the real axis, side1 = theta1/scale, and this file places the
   // second side at side2 = (theta2/scale)*exp(-i*phi), so the opening
   // angle turns clockwise from side 1 to side 2. The aperture kernels
-  // of aperture_3pcf.c draw the same opening angle counterclockwise
+  // of threepcf.c draw the same opening angle counterclockwise
   // because they follow TreeCorr, whose angle is minus the fastnc one
   // (arXiv:2407.01798); at equal (theta1,theta2,phi) arguments the
   // two conventions differ only by the component order and sign of
@@ -2204,7 +2201,7 @@ void transform_natural_3pcf(
 // moments.
 //
 // The aperture statistic weights the four components over every
-// triangle (aperture_3pcf.c). This entry point computes the
+// triangle (threepcf.c). This entry point computes the
 // components into the plan's scratch, converts them to the TreeCorr
 // convention the aperture weights expect, and runs the contraction
 // for every filter triplet. Centroid projection is required because

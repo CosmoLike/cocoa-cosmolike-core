@@ -58,7 +58,7 @@ namespace cosmolike_interface {
 // owned by the binding and outlives the caller's buffer.
 //
 // Beyond the aperture and xi kernels, this file registers the
-// core-struct bridge submodule (threepcf_core_bridge.h), the joint
+// core-struct bridge submodule (threepcf.h), the joint
 // two-point plus three-point measurement state with its chi-squared
 // and log-likelihood, and the accuracy-resolution helpers that the
 // native preparation stages share.
@@ -278,7 +278,7 @@ static void set_threads_3pcf(
 // ============================================================================
 // [SECTION] CORE-STRUCT BRIDGE ADAPTERS
 // ============================================================================
-// Python adapters of threepcf_core_bridge.h: the supplied-tier
+// Python adapters of threepcf.h: the supplied-tier
 // setters, the standalone-module equivalents of the core struct
 // installers, the IA translation and the cached model factory. The
 // adapters validate NumPy arrays with the helpers above and forward
@@ -417,7 +417,7 @@ static void bridge_sources_3pcf(
 // Paired baryonic-feedback response: the hydro/DMO tables (hydro, a
 // hydrodynamic simulation with baryons; DMO, its dark-matter-only
 // twin) arrive under the same eight dictionary keys as the
-// PhysicsModel factory uses (feedback_3pcf.h documents each), with
+// PhysicsModel factory uses (physics_3pcf.h documents each), with
 // the shared log-response amplitude alongside. An empty dictionary
 // with amplitude zero clears the stored response.
 static void bridge_feedback_3pcf(
@@ -484,7 +484,7 @@ static void bridge_feedback_3pcf(
 // ---------------------------------------------------------------------------
 // Supplied baseline bispectrum. The matter bispectrum
 // B(k_1, k_2, k_3; z) enters the model as a table over four axes in
-// the sorted-triangle convention of baseline_3pcf.h: with the sides
+// the sorted-triangle convention of physics_3pcf.h: with the sides
 // sorted as a <= b <= c, the axes are the redshift z, logk for the
 // middle side k = b, logu for the side ratio u = a/b, and the shape
 // coordinate v = (c - b)/a. The dictionary carries those four axis
@@ -686,7 +686,7 @@ static py::dict bridge_variance_snapshot_3pcf(
 }
 
 // Register the core submodule: the bridge between Cosmolike's global
-// structs and the three-point model (threepcf_core_bridge.h).
+// structs and the three-point model (threepcf.h).
 static void bind_threepcf_core_bridge(
   py::module_& module // Python module receiving the bindings
 )
@@ -694,7 +694,7 @@ static void bind_threepcf_core_bridge(
   py::module_ core = module.def_submodule("core",
       "Bridge between Cosmolike's global structs and the three-point "
       "model: struct installers, supplied-tier setters and the cached "
-      "model_from_core factory (threepcf_core_bridge.h).");
+      "model_from_core factory (threepcf.h).");
 
   core.def("variance_snapshot", &bridge_variance_snapshot_3pcf,
       py::arg("z").noconvert(), py::arg("mass") = py::none(),
@@ -985,7 +985,7 @@ static void bind_threepcf_core_bridge(
   core.def("ia_parameters_from_core", &ia_parameters_from_core_3pcf,
       "Translate the stored nuisance IA state into the model's "
       "parameter dictionary (the single conversion site in "
-      "threepcf_core_bridge.c).");
+      "threepcf.c).");
 
   core.def("model_from_core", &model_from_core_3pcf,
       "Return the cached PhysicsModel built from the global structs "
@@ -1107,7 +1107,8 @@ public:
     if (data.ndim() != 1 || covariance.ndim() != 2 || indices.ndim() != 1
         || covariance.shape(0) != data.size()
         || covariance.shape(1) != data.size() || indices.size() == 0) {
-      throw py::value_error("Joint data, covariance and selected rows disagree.");
+      throw py::value_error(
+          "Joint data, covariance and selected rows disagree.");
     }
     // Row selection. unchecked<N> hands back a raw typed view without
     // per-element bounds checks; the shape guard above already proved
@@ -1202,7 +1203,8 @@ public:
       const double product = correction*(dimension-parameter_count);
       exponent = parameter_count+2.0+(mock_count-1.0+product)/(1.0+product);
       if (exponent <= dimension) {
-        throw py::value_error("Percival requires m>Nd for a normalized density.");
+        throw py::value_error(
+            "Percival requires m>Nd for a normalized density.");
       }
       normalization = std::lgamma(0.5*exponent) -
         std::lgamma(0.5*(exponent-dimension)) -
@@ -1250,7 +1252,8 @@ public:
   {
     require_data();
     if (prediction.n_elem != data_.n_elem || !prediction.is_finite()) {
-      throw py::value_error("Selected mean must have the finite shape of data.");
+      throw py::value_error(
+          "Selected mean must have the finite shape of data.");
     }
     // Whitening: solving the triangular system L y = r maps the
     // residual r to a vector y whose covariance is the identity
@@ -1272,12 +1275,15 @@ public:
     // t-distribution otherwise, whose log1p tail falls more slowly
     // than the Gaussian's -chi2/2 and so widens the posterior.
     if (mock_count_ == 0) { return log_normalization_ - 0.5*chi2; }
-    return log_normalization_ - 0.5*exponent_*std::log1p(chi2/(mock_count_-1.0));
+    return log_normalization_ -
+           0.5 * exponent_ * std::log1p(chi2 / (mock_count_ - 1.0));
   }
 
   void require_data() const
   {
-    if (!ready_) { throw py::value_error("Initialize joint data before chi2."); }
+    if (!ready_) {
+      throw py::value_error("Initialize joint data before chi2.");
+    }
   }
 
   arma::vec data() const { require_data(); return data_; }
@@ -1568,8 +1574,12 @@ py::dict accuracy_projection_3pcf(
     const double count = result.contains(names[i]) ?
       py::cast<double>(result[names[i]]) : defaults[i];
     if (i == 8 && count == 0.0) { continue; }
-    const char* stage = i < 7 ? "triangle_boost" :
-      (i < 11 ? "multipole_boost" : "angular_boost");
+    const char* stage = "angular_boost";
+    if (i < 7) {
+      stage = "triangle_boost";
+    } else if (i < 11) {
+      stage = "multipole_boost";
+    }
     result[names[i]] = accuracy_count_3pcf(accuracy, count, stage,
       i >= 11, i < 11);
   }
@@ -1791,7 +1801,8 @@ py::tuple quadrature_3pcf(
 {
   if (!std::isfinite(lower) || !std::isfinite(upper) || lower >= upper
       || count < 2 || (logarithmic && lower <= 0.0)) {
-    throw py::value_error("Quadrature requires ordered finite bounds and count>=2.");
+    throw py::value_error(
+        "Quadrature requires ordered finite bounds and count>=2.");
   }
   const double left = logarithmic ? std::log(lower) : lower;
   const double right = logarithmic ? std::log(upper) : upper;
@@ -1867,12 +1878,14 @@ py::tuple xi_bin_weights_3pcf(
     supplied = decltype(supplied)::ensure(pair_weight);
     if (!supplied || supplied.ndim() != 2 || supplied.shape(0) != nrow
         || supplied.shape(1) != count) {
-      throw py::value_error("Explicit pair weights must have shape [row,count].");
+      throw py::value_error(
+          "Explicit pair weights must have shape [row,count].");
     }
     for (py::ssize_t i=0; i<supplied.size(); i++) {
       const double value = supplied.data()[i];
       if (!std::isfinite(value) || value < 0.0) {
-        throw py::value_error("Explicit pair weights must be finite and nonnegative.");
+        throw py::value_error(
+            "Explicit pair weights must be finite and nonnegative.");
       }
     }
   }
@@ -1902,7 +1915,8 @@ py::tuple xi_bin_weights_3pcf(
       norm += weight;
     }
     if (!(norm > 0.0) || !std::isfinite(norm)) {
-      throw py::value_error("Xi row has zero or nonfinite pair-weight normalization.");
+      throw py::value_error(
+          "Xi row has zero or nonfinite pair-weight normalization.");
     }
     for (int i=0; i<count; i++) {
       weights.mutable_data()[row*count+i] /= norm;
@@ -1953,7 +1967,8 @@ static py::tuple shear_power_rows_3pcf(
     const int first = std::min(bins.data()[2*row], bins.data()[2*row+1]);
     const int second = std::max(bins.data()[2*row], bins.data()[2*row+1]);
     if (first < 0 || second >= nbin) {
-      throw py::value_error("Requested shear bin is outside the current sample.");
+      throw py::value_error(
+          "Requested shear bin is outside the current sample.");
     }
     for (int l=0; l<nell; l++) {
       e.mutable_data()[row*nell+l] = even.data()[(l*nbin+first)*nbin+second];
@@ -2027,8 +2042,9 @@ static py::array_t<double> nla_power_rows_3pcf(
 // Register every binding of this stage. Python names repeat across
 // the production and notebook submodules; only ownership and storage
 // conversion differ between the two routes. Results keep the
-// documented physical axes, and the notebook route exports matrices
-// and cubes in Fortran storage order (first index fastest).
+// documented physical axes. CARMA can export column-major storage,
+// while the physics adapters request C order. Read the shape and
+// strides of each result before passing its storage to native code.
 // ---------------------------------------------------------------------------
 void bind_threepcf(
     py::module_& module // project extension receiving both interfaces
@@ -2041,11 +2057,14 @@ void bind_threepcf(
     py::arg("logarithmic")=false);
   module.def("xi_bin_weights", &xi_bin_weights_3pcf,
     py::arg("kind"), py::arg("angles"), py::arg("count"),
-    py::arg("pair_weight"));
+    py::arg("pair_weight"),
+    "Separation nodes in radians and normalized pair weights per xi bin.");
   module.def("shear_power_rows", &shear_power_rows_3pcf,
-    py::arg("ell"), py::arg("bins"));
+    py::arg("ell"), py::arg("bins"),
+    "Return E and B shear power [pair, multipole] for integer source pairs.");
   module.def("nla_power_rows", &nla_power_rows_3pcf,
-    py::arg("model"), py::arg("ell"), py::arg("bins"), py::arg("ia"));
+    py::arg("model"), py::arg("ell"), py::arg("bins"), py::arg("ia"),
+    "Return isolated NLA shear power [pair, multipole] for the model.");
 
 
   // Joint measurement state. These bindings publish the IP3PCF
@@ -2203,8 +2222,10 @@ void bind_threepcf(
             throw py::value_error("Xi calibration needs [row,2] source bins.");
           }
           for (int row=0; row<result.size(); row++) {
-            const int first=sources.data()[2*row], second=sources.data()[2*row+1];
-            if (first < 0 || second < 0 || first >= shear.size() || second >= shear.size()) {
+            const int first = sources.data()[2 * row],
+                      second = sources.data()[2 * row + 1];
+            if (first < 0 || second < 0 || first >= shear.size() ||
+                second >= shear.size()) {
               throw py::value_error("Calibration omits a xi source bin.");
             }
             result.mutable_data()[row] *=

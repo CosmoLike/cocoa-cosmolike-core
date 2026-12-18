@@ -133,7 +133,7 @@ void threepcf_bridge_set_pixel_window(
   int n                 // sample count, or zero
 );
 
-// Paired hydro/DMO feedback response tables (feedback_3pcf.h documents
+// Paired hydro/DMO feedback response tables (physics_3pcf.h documents
 // every axis) plus the shared log-response amplitude the downstream IA
 // dictionary carries. Passing NULL axes with zero counts clears the
 // response. amplitude only travels into

@@ -491,8 +491,12 @@ static double shape_to_coordinate(
   // Pin the exact endpoints: evaluating the inverse hyperbolic tangent
   // at an argument that tanh roundoff pushed past one would amplify
   // that last-bit error into the chart.
-  if (ratio <= minimum) return -1.0;
-  if (ratio >= 0.5) return 1.0;
+  if (ratio <= minimum) {
+    return -1.0;
+  }
+  if (ratio >= 0.5) {
+    return 1.0;
+  }
 
   const double normalized = 2.0*(ratio - minimum)/(0.5 - minimum) - 1.0;
   return atanh(tanh(stretch)*normalized)/stretch;
@@ -507,8 +511,12 @@ static double coordinate_to_shape(
   const double stretch // tanh stretch of the chart
 )
 {
-  if (coordinate <= -1.0) return minimum;
-  if (coordinate >= 1.0) return 0.5;
+  if (coordinate <= -1.0) {
+    return minimum;
+  }
+  if (coordinate >= 1.0) {
+    return 0.5;
+  }
   return minimum + 0.5*(0.5 - minimum)
     *(1.0 + tanh(stretch*coordinate)/tanh(stretch));
 }
@@ -2908,7 +2916,7 @@ static void prepare_axes(
 // that turn each later query into pure arithmetic.
 //
 // Parameters:
-//   input - description of the loaded tables; feedback_3pcf.h defines
+//   input - description of the loaded tables; physics_3pcf.h defines
 //           every field. This call borrows the arrays and never keeps
 //           them.
 // Returns: the response object for the query functions and finally
@@ -3231,7 +3239,7 @@ struct baseline_3pcf {
 // expensive preparation runs.
 //
 // Parameters:
-//   input - description of the loaded table; baseline_3pcf.h defines
+//   input - description of the loaded table; physics_3pcf.h defines
 //           every field. The call borrows the arrays and keeps
 //           nothing. Unlike creation, a NULL input is refused here:
 //           validation is only ever asked about a table that exists.
@@ -3299,7 +3307,7 @@ void baseline_validate_3pcf(
 // response preparation above documents.
 //
 // Parameters:
-//   input - description of the loaded table; baseline_3pcf.h defines
+//   input - description of the loaded table; physics_3pcf.h defines
 //           every field. This call borrows the arrays and never keeps
 //           them.
 // Returns: the baseline object for baseline_bispectrum_3pcf and

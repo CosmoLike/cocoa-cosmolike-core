@@ -465,7 +465,7 @@ physics_grid_settings_3pcf settings_physics_grid(
 //
 // The model carries no internal matter-bispectrum fit, so the
 // baseline dictionary - the theory-supplied absolute bispectrum table
-// of baseline_3pcf.h - is mandatory, and an empty one is refused
+// of physics_3pcf.h - is mandatory, and an empty one is refused
 // before any array is read.
 //
 // Parameters:
@@ -483,7 +483,7 @@ physics_grid_settings_3pcf settings_physics_grid(
 //   feedback          - optional paired hydro/DMO response dictionary
 //   pixel_window      - optional W(ell) samples at integer ell
 //   baseline          - theory-supplied absolute matter bispectrum
-//                       dictionary (baseline_3pcf.h); never empty
+//                       dictionary (physics_3pcf.h); never empty
 //   omega_m_z         - exact matter fraction Omega_m(z); required
 //                       with the supplied bispectrum
 //   variance          - legacy smoothing snapshots; validated, then
@@ -615,7 +615,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
 
   // The optional paired hydro/DMO response arrives as a dictionary of
   // exactly eight entries: six arrays plus the two integers boost and
-  // clamp (feedback_3pcf.h documents each field). The borrowed arrays
+  // clamp (physics_3pcf.h documents each field). The borrowed arrays
   // stay alive in response_arrays until physics_create_3pcf has copied
   // them.
   feedback_input_3pcf response = {};
@@ -745,7 +745,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // The supplied absolute matter bispectrum arrives as a dictionary
   // of exactly seven entries: the four uniform axes z, logk, logu and
   // v, the flattened table log_bispectrum, plus the two integers
-  // boost and clamp (baseline_3pcf.h documents each field). Natural
+  // boost and clamp (physics_3pcf.h documents each field). Natural
   // cubic preparation needs at least four nodes per axis, and the
   // running product of the axis counts is bounded by INT_MAX before
   // each multiplication, so the flattened size can neither wrap nor

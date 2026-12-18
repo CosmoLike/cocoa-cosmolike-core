@@ -29,7 +29,7 @@ namespace cosmolike_interface {
 //
 //   Python dict of NumPy arrays and scalars
 //     -> covariance_arguments (type, shape and domain checks)
-//     -> covariance_input_3pcf (documented in covariance_physics_3pcf.h)
+//     -> covariance_input_3pcf (documented in covariance_3pcf.h)
 //     -> covariance_physical_3pcf / covariance_halos_3pcf (the C
 //        kernels)
 //
@@ -284,7 +284,7 @@ static void covariance_finite(
 // then owns every validated view or copy. The raw pointers inside its
 // public covariance_input_3pcf member point into those owned arrays,
 // so the struct stays valid exactly as long as this object lives; the
-// struct's fields are documented in covariance_physics_3pcf.h.
+// struct's fields are documented in covariance_3pcf.h.
 // validate() checks every physical and numerical domain before any
 // expensive C calculation starts.
 // ---------------------------------------------------------------------------
@@ -925,7 +925,7 @@ class covariance_arguments {
 //
 // The dictionary becomes a covariance_arguments object, the C engine
 // runs without the GIL, and the six covariance families come back in
-// one [6,nrow,nrow] array, in the order covariance_physics_3pcf.h
+// one [6,nrow,nrow] array, in the order covariance_3pcf.h
 // documents:
 //
 //   Gaussian            - built from pairs of power spectra plus white
@@ -1182,7 +1182,8 @@ static py::array_t<double> shape_noise_3pcf(
   for (int i=0; i<bins; i++) {
     if (!(std::isfinite(n.data()[i]) && n.data()[i] > 0.0
           && std::isfinite(sigma.data()[i]) && sigma.data()[i] > 0.0)) {
-      throw py::value_error("Density and component dispersion must be finite and positive.");
+      throw py::value_error(
+          "Density and component dispersion must be finite and positive.");
     }
     const double power = sigma.data()[i]*sigma.data()[i]
       /(n.data()[i]/(arcmin*arcmin));
@@ -1275,13 +1276,16 @@ static py::dict covariance_inputs_3pcf(
     const std::string stage = i == 5 ? "covariance_window_boost" :
       std::string("covariance_")+names[i]+"_boost";
     if (!grids.contains(names[i])) {
-      throw py::value_error(std::string("Missing covariance quadrature: ")+names[i]);
+      throw py::value_error(std::string("Missing covariance quadrature: ") +
+                            names[i]);
     }
     const auto settings = accuracy_quadrature_3pcf(controls,
       py::cast<py::dict>(grids[names[i]]), stage);
-    const auto rule = quadrature_3pcf(py::cast<double>(settings["lower"]),
-      py::cast<double>(settings["upper"]), py::cast<int>(settings["count"]),
-      settings.contains("logarithmic") && py::cast<bool>(settings["logarithmic"]));
+    const auto rule = quadrature_3pcf(
+        py::cast<double>(settings["lower"]),
+        py::cast<double>(settings["upper"]), py::cast<int>(settings["count"]),
+        settings.contains("logarithmic") &&
+            py::cast<bool>(settings["logarithmic"]));
     result[names[i]] = rule[0];
     result[weights[i]] = rule[1];
   }
@@ -1297,7 +1301,8 @@ static py::dict covariance_inputs_3pcf(
   if (!grids.contains("profile_radius")) {
     throw py::value_error("Missing covariance profile_radius grid.");
   }
-  const auto profile = input_array_3pcf<double>(grids["profile_radius"], 1, true);
+  const auto profile =
+      input_array_3pcf<double>(grids["profile_radius"], 1, true);
   covariance_finite(profile);
   if (profile.size() < 2 || profile.data()[0] != 0.0) {
     throw py::value_error("Profile radius needs increasing nodes from zero.");
@@ -1325,9 +1330,12 @@ static py::dict covariance_inputs_3pcf(
   refined.mutable_data()[refined.size()-1] = profile.data()[profile.size()-1];
   covariance_finite(refined);
   result["profile_radius"] = refined;
-  result["profile_upsample"] = accuracy_count_3pcf(controls,
-    physical.contains("profile_upsample") ? py::cast<int>(physical["profile_upsample"]) : 8,
-    "profile_upsample_boost", false, false);
+  result["profile_upsample"] =
+      accuracy_count_3pcf(controls,
+                          physical.contains("profile_upsample")
+                              ? py::cast<int>(physical["profile_upsample"])
+                              : 8,
+                          "profile_upsample_boost", false, false);
 
   // --- 4. NOISE AND FIELD LABELS ---
   // The noise matrix is copied so later changes to the caller's array
@@ -1338,7 +1346,7 @@ static py::dict covariance_inputs_3pcf(
   // field once. A xi leg carries radius zero, the bare (unfiltered)
   // shear field. The row tables record each row's observable code
   // (1 = Map3, 2 = xi+, 3 = xi-, the codes of
-  // covariance_physics_3pcf.h) and the field labels of its legs.
+  // covariance_3pcf.h) and the field labels of its legs.
   result["noise"] = py::array(noise.attr("copy")());
   std::vector<std::pair<int,double>> fields;
   py::array_t<int> row_fields({nrow, 3}), row_kind(nrow);
@@ -1348,12 +1356,17 @@ static py::dict covariance_inputs_3pcf(
     if (!aperture && kind[row] != "xip" && kind[row] != "xim") {
       throw py::value_error("Unsupported covariance row kind.");
     }
-    row_kind.mutable_data()[row] = aperture ? 1 : (kind[row] == "xip" ? 2 : 3);
+    int code = 1;  // Map3
+    if (!aperture) {
+      code = kind[row] == "xip" ? 2 : 3;
+    }
+    row_kind.mutable_data()[row] = code;
     for (int leg=0; leg<(aperture ? 3 : 2); leg++) {
       const int source = indices.data()[row*3+leg];
       const double radius = aperture ? radii.data()[row*3+leg] : 0.0;
       if (source < 0 || !std::isfinite(radius) || radius < 0.0) {
-        throw py::value_error("Covariance fields require nonnegative bins and finite radii.");
+        throw py::value_error(
+            "Covariance fields require nonnegative bins and finite radii.");
       }
       const std::pair<int,double> field(source, radius);
       const auto found = std::find(fields.begin(), fields.end(), field);
@@ -1383,7 +1396,8 @@ static py::dict covariance_inputs_3pcf(
   const int resolved = accuracy_count_3pcf(controls, theta_count,
     "xi_theta_boost", true, false);
   if (resolved != theta_count && !py::isinstance<py::str>(pair_weight)) {
-    throw py::value_error("Refining theta nodes requires new measured pair weights.");
+    throw py::value_error(
+        "Refining theta nodes requires new measured pair weights.");
   }
   const auto theta = xi_bin_weights_3pcf(kind, angles, resolved, pair_weight);
   result["theta"] = theta[0];
@@ -1394,11 +1408,14 @@ static py::dict covariance_inputs_3pcf(
   // covariance analytically over each row's exact annulus, which only
   // exists with uniform-area pair weights in the large-area limit.
   // A map3 row has no annulus and keeps zero edges.
-  if (physical.contains("noise_mode") && py::cast<int>(physical["noise_mode"]) == 1) {
-    if (!py::isinstance<py::str>(pair_weight)
-        || py::cast<std::string>(pair_weight) != "uniform_area"
-        || !physical.contains("large_area") || py::cast<int>(physical["large_area"]) != 1) {
-      throw py::value_error("Analytic xi NN requires uniform_area and large_area.");
+  if (physical.contains("noise_mode") &&
+      py::cast<int>(physical["noise_mode"]) == 1) {
+    if (!py::isinstance<py::str>(pair_weight) ||
+        py::cast<std::string>(pair_weight) != "uniform_area" ||
+        !physical.contains("large_area") ||
+        py::cast<int>(physical["large_area"]) != 1) {
+      throw py::value_error(
+          "Analytic xi NN requires uniform_area and large_area.");
     }
     py::array_t<double> edges({nrow,2});
     std::fill_n(edges.mutable_data(), edges.size(), 0.0);
@@ -1436,7 +1453,7 @@ static py::dict covariance_inputs_3pcf(
 //            submodules already exist
 //
 // Returns:
-//   nothing; the two builders appear on the module and the two
+//   nothing; the two builders appear on the module and the five
 //   compute functions appear in both submodules
 // ---------------------------------------------------------------------------
 void bind_threepcf_covariance(
@@ -1444,12 +1461,16 @@ void bind_threepcf_covariance(
 )
 {
   module.def("shape_noise", &shape_noise_3pcf,
-    py::arg("number_density"), py::arg("sigma_component"));
+    py::arg("number_density"), py::arg("sigma_component"),
+    "Diagonal white shape noise from galaxy counts per arcmin^2 and "
+    "the rms of one ellipticity component in each source bin.");
   module.def("covariance_inputs", &covariance_inputs_3pcf,
     py::arg("kind"), py::arg("bins"), py::arg("angles"),
     py::arg("noise"), py::arg("grids"), py::arg("physical"),
     py::arg("theta_count"), py::arg("pair_weight"),
-    py::arg("accuracy")=py::none());
+    py::arg("accuracy")=py::none(),
+    "Resolve the angular, mass and distance quadratures for the requested "
+    "xi and aperture rows. Angles are in radians and area is in sr.");
   py::module_ production = module.attr("production").cast<py::module_>();
   py::module_ notebook = module.attr("notebook").cast<py::module_>();
 
@@ -1559,7 +1580,8 @@ void bind_threepcf_covariance(
       ) {
         return physical_covariance_binding(model, inputs, copying);
       }, py::arg("model"), py::arg("inputs"),
-      "Mean data vector mean[nrow] and covariance terms[6,nrow,nrow] of "
+      "Inputs use area in sr, field_radius in rad, k in h/Mpc and "
+      "mass in Msun/h. Return the mean[nrow] and terms[6,nrow,nrow] of "
       "the gravitational map products. The six terms are, in order: "
       "Gaussian, bispectrum-squared (BB), power times one-halo "
       "trispectrum, power times bispectrum, connected one-halo, and the "

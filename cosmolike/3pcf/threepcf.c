@@ -25,7 +25,7 @@
 // ===========================================================================
 // CORE-STRUCT BRIDGE OF THE THREE-POINT PHYSICS MODEL
 // ===========================================================================
-// threepcf_core_bridge.h states the contract: this file reads the
+// threepcf.h states the contract: this file reads the
 // global Cosmolike structs, adapts units and layout once at the
 // boundary, and assembles the physics_input_3pcf that the immutable
 // three-point model is created from. The model's own files stay
@@ -117,7 +117,9 @@ double threepcf_core_variance_snapshot(
     /pow(cosmology.coverH0, 3.0)*cosmology.Omega_m;
   if (!isfinite(core_rho)
       || 0.0 >= core_rho) { log_fatal(
-    "threepcf variance snapshot needs a positive core matter density"); exit(1); }
+    "threepcf variance snapshot needs a positive core matter density");
+    exit(1);
+  }
   const double mass_factor = 0.0 == reference_rho
     ? 1.0 : core_rho/reference_rho;
   const double zmax = 1.0/limits.a_min - 1.0;
@@ -324,9 +326,9 @@ static struct {
     int nu;           // feedback log u nodes
     int nv;           // feedback v nodes
     int boost;        // dense intervals per loaded interval
-    int clamp;        // boundary policy (feedback_3pcf.h)
+    int clamp;        // boundary policy (physics_3pcf.h)
     double amplitude; // shared log-response amplitude for the IA dict
-    double* z;        // owned axes and tables, as in feedback_3pcf.h
+    double* z;        // owned axes and tables, as in physics_3pcf.h
     double* logk;
     double* logu;
     double* v;
@@ -403,7 +405,7 @@ static void supplied_clear(void)
 // here would go out of date when it does.
 
 // ---------------------------------------------------------------------------
-// Supplied-tier setters. Shared discipline (threepcf_core_bridge.h):
+// Supplied-tier setters. Shared discipline (threepcf.h):
 // Finite-value scan first, exact comparison against the stored copy, owned
 // replacement and one nonce redraw only when a model input changed.
 // Query-only selectors and amplitudes are read afresh by the IA adapter.
@@ -482,7 +484,7 @@ void threepcf_bridge_set_resolution(
 }
 
 // Shifted source densities on their own redshift axis.
-// threepcf_core_bridge.h explains why shifted sources are supplied by
+// threepcf.h explains why shifted sources are supplied by
 // Python rather than recomputed here; this setter only stores them.
 void threepcf_bridge_set_sources(
   const double* source_z, // source redshifts [nsource], increasing
@@ -576,7 +578,7 @@ void threepcf_bridge_set_pixel_window(
 
 // Paired hydro/DMO (dark-matter-only) feedback response tables plus
 // the shared log-response amplitude the IA dictionary carries
-// (feedback_3pcf.h documents every axis). The amplitude is a query
+// (physics_3pcf.h documents every axis). The amplitude is a query
 // quantity: it travels into threepcf_bridge_ia_from_core's output and
 // never rebuilds the immutable model, so it is stored outside the
 // change test below.
@@ -624,7 +626,7 @@ void threepcf_bridge_set_feedback(
       || nu < 4
       || nv < 4) {
     log_fatal("threepcf bridge: the paired feedback response needs six "
-              "arrays with at least four nodes per axis (feedback_3pcf.h)");
+              "arrays with at least four nodes per axis (physics_3pcf.h)");
     exit(1);
   }
   // Each leading product must fit the int count used below. Short-circuit
@@ -733,7 +735,8 @@ void threepcf_bridge_set_baseline_bispectrum(
       "threepcf bridge: Omega_m(z) must be positive"); exit(1); }
   }
   const baseline_input_3pcf* old = &supplied.baseline.input;
-  const size_t size = (size_t)baseline->nz*baseline->nk*baseline->nu*baseline->nv;
+  const size_t size =
+      (size_t)baseline->nz * baseline->nk * baseline->nu * baseline->nv;
   // memcmp compares bytes, so even a sign change of zero in a
   // logarithmic array counts as a new table: a changed representation
   // invalidates the supplied table even when every physical query
@@ -1034,7 +1037,7 @@ uint64_t threepcf_bridge_generation(void)
 // assembly reads, assembles a fresh physics_input_3pcf in the scratch
 // buffers, commits the new snapshot and returns the input; the caller
 // must create the model from it before touching the bridge again
-// (threepcf_core_bridge.h states the ownership and threading rules).
+// (threepcf.h states the ownership and threading rules).
 // ---------------------------------------------------------------------------
 const physics_input_3pcf* threepcf_bridge_refresh(void)
 {
@@ -1163,7 +1166,7 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
 
   // Source tier selection: a supplied override wins; otherwise the
   // struct table must live on the background grid with every photo-z
-  // shift exactly zero (threepcf_core_bridge.h explains why shifted
+  // shift exactly zero (threepcf.h explains why shifted
   // sources are supplied, never recomputed here).
   if (0 == supplied.nbin) {
     // The table has one row per bin plus the z row, allocated for the
@@ -1704,7 +1707,7 @@ void threepcf_core_set_source_sample_size(
 }
 
 // set_source_sample equivalent: install the n(z) table in the file
-// layout read_nz_sample loads (threepcf_core_bridge.h documents the
+// layout read_nz_sample loads (threepcf.h documents the
 // columns and the allocation metadata this installer records).
 void threepcf_core_set_source_sample(
   const double* table, // row-major n(z) table [nzbins][ntomo+1]
@@ -2371,7 +2374,7 @@ static inline void aperture_kernel_3pcf(
 // function folds the bin measure and the factor 1/4 into the weights,
 // so applying them later is one complex dot product. The input Gamma
 // must already carry the projection and the component ordering that
-// aperture_3pcf.h documents.
+// threepcf.h documents.
 //
 // Cache invalidation: this function always overwrites every weight. A
 // caller who keeps the weights must rebuild them after any change of
@@ -2637,7 +2640,7 @@ void aperture_apply_3pcf(
 // performs no ell interpolation and no binary search, so the caller
 // controls the quadrature completely. The additive noise bias of the
 // estimator is not removed. Argument shapes and units: see the
-// declaration in aperture_3pcf.h.
+// declaration in threepcf.h.
 // ---------------------------------------------------------------------------
 void covariance_xi_from_power_3pcf(
   int nrow, // number of xi rows
@@ -2660,7 +2663,8 @@ void covariance_xi_from_power_3pcf(
   if (!(nrow > 0 && nell > 0 && ntheta > 0
         && ell && dell && theta && theta_weight
         && spectra_e && spectra_b && sign && out)) {
-    log_fatal("3pcf xi: positive dimensions and all input/output arrays required");
+    log_fatal(
+        "3pcf xi: positive dimensions and all input/output arrays required");
     exit(1);
   }
   if ((size_t)nrow > (size_t)INT_MAX/(size_t)ntheta
@@ -2699,7 +2703,8 @@ void covariance_xi_from_power_3pcf(
   }
 
   if (!(nell > 0 && (size_t)nkernel <= (size_t)INT_MAX/(size_t)nell)) {
-    log_fatal("3pcf xi: workspace dimensions overflow the core allocator count");
+    log_fatal(
+        "3pcf xi: workspace dimensions overflow the core allocator count");
     exit(1);
   }
   double* kernels = calloc1d((int)((size_t)nkernel*(size_t)nell));

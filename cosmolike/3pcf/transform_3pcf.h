@@ -94,7 +94,7 @@ const double* fftlog_inverse_3pcf(
 // that encodes the ratio of the two multipole legs, not itself a ratio.
 // delta is the integration angle between the two legs, whose cosine the
 // Legendre polynomial takes, and beta_bar is the phase angle between the
-// resultant of the two legs and their bisector; coupling_3pcf.c derives
+// resultant of the two legs and their bisector; transform_3pcf.c derives
 // both the phase and the finite sum that evaluates the integral.
 //
 // The output array has C shape [mmax+1,lmax+1,nquery]. npsi=0 evaluates
@@ -137,7 +137,7 @@ transform_plan_3pcf* transform_create_3pcf(
   int lmax, // highest Legendre degree
   int mmax, // highest angular Fourier mode
   int workers, // private scratch slices, fixed for the plan's lifetime
-  double nu1, // first FFTLog bias (power-law tilt; fftlog_3pcf.h)
+  double nu1, // first FFTLog bias (power-law tilt; transform_3pcf.h)
   double nu2, // second FFTLog bias
   double xy, // Fourier/radial grid alignment constant
   double dlnt, // radial logarithmic bin width; zero means point samples

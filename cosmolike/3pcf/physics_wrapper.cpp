@@ -312,7 +312,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     }
   }
 
-  // The supplied absolute matter bispectrum (baseline_3pcf.h defines
+  // The supplied absolute matter bispectrum (physics_3pcf.h defines
   // the table and its units) requires Omega_m(z), because the C side
   // reconstructs no background of its own. Natural cubic preparation
   // needs at least four nodes per axis, and the running product of
@@ -585,7 +585,8 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
   arma::Col<double> buffer(static_cast<size_t>(lmax + 1)*nell*nell);
 
   physics_multipoles_3pcf(owner.get(), &parameters, bins.memptr(),
-    static_cast<int>(nell), ell.memptr(), lmax, nmu, component, buffer.memptr());
+                          static_cast<int>(nell), ell.memptr(), lmax, nmu,
+                          component, buffer.memptr());
 
   // The C buffer is row-major [L,ell1,ell2] with ell2 running fastest;
   // the Armadillo cube is column-major inside each slice. The loop

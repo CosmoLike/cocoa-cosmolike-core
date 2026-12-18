@@ -39,7 +39,7 @@ namespace cosmolike_interface {
 //
 // where P_L is the Legendre polynomial of degree L, M is the angular
 // Fourier mode, delta is the integration angle and beta_bar is the
-// triangle phase that the coupling geometry fixes (coupling_3pcf.c
+// triangle phase that the coupling geometry fixes (transform_3pcf.c
 // derives it). The query variable psi is the opening angle
 // arctan(ell2/ell1) in [0,pi/2]: it encodes the ratio of the two
 // multipole legs, but it is itself an angle, not a ratio.

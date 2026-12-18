@@ -126,8 +126,10 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
         if (input.size() > 0) {
           const double minimum = pybind11::cast<double>(input.attr("min")());
           const double maximum = pybind11::cast<double>(input.attr("max")());
-          if (!(static_cast<double>(std::numeric_limits<Number>::min()) <= minimum
-                && static_cast<double>(std::numeric_limits<Number>::max()) >= maximum)) {
+          if (!(static_cast<double>(std::numeric_limits<Number>::min()) <=
+                    minimum &&
+                static_cast<double>(std::numeric_limits<Number>::max()) >=
+                    maximum)) {
             spdlog::critical("3pcf interface: integer input exceeds the "
               "range of its C type");
             std::exit(1);
@@ -167,8 +169,8 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
         "aligned for its C element type");
       std::exit(1);
     }
-    return pybind11::reinterpret_borrow<pybind11::array_t<Number, pybind11::array::c_style>>(
-      input);
+    return pybind11::reinterpret_borrow<
+        pybind11::array_t<Number, pybind11::array::c_style>>(input);
   }
 
   pybind11::array_t<Number, pybind11::array::c_style> result(shape);

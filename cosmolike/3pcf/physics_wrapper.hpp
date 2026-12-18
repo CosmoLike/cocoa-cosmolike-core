@@ -11,7 +11,7 @@
 namespace cosmolike_interface {
 
 // Owned copies of the paired hydro/DMO response tables for the notebook
-// route. The axes follow feedback_input_3pcf in feedback_3pcf.h: for
+// route. The axes follow feedback_input_3pcf in physics_3pcf.h: for
 // sorted triangle sides a <= b <= c, r = b, u = a/b and v = (c - b)/a.
 struct physics_feedback_tables_cpp_3pcf {
   arma::Col<double> z; // redshift nodes of both response tables
@@ -25,7 +25,7 @@ struct physics_feedback_tables_cpp_3pcf {
 };
 
 // A copied absolute matter B table, distinct from a feedback response.
-// Units, coordinate order and positivity are defined in baseline_3pcf.h.
+// Units, coordinate order and positivity are defined in physics_3pcf.h.
 struct physics_baseline_table_cpp_3pcf {
   arma::Col<double> z; // uniform redshifts
   arma::Col<double> logk; // uniform natural log middle side, h/Mpc

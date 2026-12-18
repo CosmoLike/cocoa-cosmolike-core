@@ -340,7 +340,7 @@ const covariance_input_3pcf& covariance_request_cpp_3pcf::get() const
 //   (row, column, term) whose six slices are, in order: Gaussian,
 //   bispectrum-squared (BB), power times one-halo trispectrum, power
 //   times bispectrum, connected one-halo, and the chosen
-//   halo-abundance response (covariance_physics_3pcf.h).
+//   halo-abundance response (covariance_3pcf.h).
 // ---------------------------------------------------------------------------
 std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   const physics_model_3pcf* model, // borrowed immutable physical tables

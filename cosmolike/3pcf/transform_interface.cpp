@@ -664,8 +664,8 @@ class transform_owner_3pcf {
 
     const int nfilter = static_cast<int>(real.shape(0));
     transform_array output(nfilter);
-    transform_aperture_3pcf(plan_.get(), multipoles.data(), nfilter, real.data(),
-        imag.data(), output.mutable_data());
+    transform_aperture_3pcf(plan_.get(), multipoles.data(), nfilter,
+                            real.data(), imag.data(), output.mutable_data());
 
     finite_transform(output);
 
@@ -873,7 +873,8 @@ class transform_owner_3pcf {
         triplet[leg] = bins.data()[3*row+leg];
         radius[leg] = filters.data()[3*row+leg];
         if (triplet[leg] < 0 || radius[leg] <= 0.0) {
-          throw py::value_error("Aperture bins/radii must be nonnegative/positive.");
+          throw py::value_error(
+              "Aperture bins/radii must be nonnegative/positive.");
         }
       }
       auto t = std::find(triplets.begin(), triplets.end(), triplet);
@@ -979,7 +980,8 @@ class transform_owner_3pcf {
     if (!calibration.is_none()) {
       auto shear = transform_array::ensure(calibration);
       if (!shear || shear.ndim() != 1) {
-        throw py::value_error("Calibration must contain one offset per source.");
+        throw py::value_error(
+            "Calibration must contain one offset per source.");
       }
       finite_transform(shear);
       for (int row=0; row<nrow; row++) {
@@ -1048,8 +1050,9 @@ class transform_owner_3pcf {
               aperture_triplets_.data()+3*triplet, nell_, ell_.data(),
               lmax_, aperture_nmu_, component, multipoles.data());
           }
-          transform_aperture_3pcf(plan_.get(), multipoles.data(), aperture_nfilter_,
-            aperture_real_.data(), aperture_imag_.data(), values.data());
+          transform_aperture_3pcf(plan_.get(), multipoles.data(),
+                                  aperture_nfilter_, aperture_real_.data(),
+                                  aperture_imag_.data(), values.data());
         }
         // Copy this triplet's values into every row that requested
         // it, each row picking its own radius triplet.
@@ -1092,12 +1095,14 @@ class transform_owner_3pcf {
   )
   {
     if (aperture_filter_.empty()) {
-      throw py::value_error("Aperture rows must be configured before components.");
+      throw py::value_error(
+          "Aperture rows must be configured before components.");
     }
     const auto parameters = parameters_physics(ia);
     if (parameters.operator_component != 0 || parameters.intrinsic_legs != -1
         || (aperture_prepared_ && aperture_settings_.signed_baseline != 1)) {
-      throw py::value_error("Components require full IA and signed_baseline=1.");
+      throw py::value_error(
+          "Components require full IA and signed_baseline=1.");
     }
     const auto total = aperture_vector(model, ia, calibration, 0);
     const int nrow = total.size();
@@ -1169,14 +1174,16 @@ class transform_owner_3pcf {
   transform_array weights_real() const
   {
     transform_array result({aperture_nfilter_, 4, ntheta_*ntheta_*nphi_});
-    std::copy(aperture_real_.begin(), aperture_real_.end(), result.mutable_data());
+    std::copy(aperture_real_.begin(), aperture_real_.end(),
+              result.mutable_data());
     return result;
   }
 
   transform_array weights_imag() const
   {
     transform_array result({aperture_nfilter_, 4, ntheta_*ntheta_*nphi_});
-    std::copy(aperture_imag_.begin(), aperture_imag_.end(), result.mutable_data());
+    std::copy(aperture_imag_.begin(), aperture_imag_.end(),
+              result.mutable_data());
     return result;
   }
 
@@ -1196,7 +1203,8 @@ class transform_owner_3pcf {
   transform_array representative_sides() const
   {
     transform_array result(aperture_sides_.size());
-    std::copy(aperture_sides_.begin(), aperture_sides_.end(), result.mutable_data());
+    std::copy(aperture_sides_.begin(), aperture_sides_.end(),
+              result.mutable_data());
     return result;
   }
 
@@ -1372,7 +1380,7 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   int nmu, // baseline angular quadrature count
   const py::dict& transform_options, // existing transform constructor controls
   const std::string& projection_mode, // prepared or direct reference
-  const py::dict& projection_settings, // baseline physical interpolation controls
+  const py::dict& projection_settings, // physical interpolation controls
   int projection_batch_size, // maximum concurrent source grids
   const py::object& accuracy, // global and individual refinement multipliers
   const py::object& side_keep, // optional Boolean mask on side bins
@@ -1416,7 +1424,8 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
       || py::cast<double>(settings["ell_min"]) > ell.data()[0]
       || py::cast<double>(settings["ell_max"]) < ell.data()[ell.size()-1]
       || (projection_mode != "prepared" && projection_mode != "direct")) {
-    throw py::value_error("Finite-SAS projection must cover its FFT multipoles.");
+    throw py::value_error(
+        "Finite-SAS projection must cover its FFT multipoles.");
   }
 
   // The opening-angle representatives must march uniformly at width
@@ -1468,10 +1477,10 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
     }
     else if (key == "convention") {
       convention = py::cast<std::string>(item.second);
-    }
-    else if (key == "projection" && py::cast<std::string>(item.second) == "centroid") {}
-    else if (key == "xy" && py::cast<double>(item.second) == 1.0) {}
-    else {
+    } else if (key == "projection" &&
+               py::cast<std::string>(item.second) == "centroid") {
+    } else if (key == "xy" && py::cast<double>(item.second) == 1.0) {
+    } else {
       throw py::value_error("Unsupported aperture transform option: "+key);
     }
   }
@@ -1480,9 +1489,10 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   auto plan = std::make_unique<transform_owner_3pcf>(ell, phi, indices,
     lmax, mmax, nu1, nu2, 1.0, dlnt, padding, window, window_width,
     npsi, averaging, "centroid", convention, ordered);
-  plan->init_aperture_rows(bins, filters, theta_lower, phi, dlnt, dphi, side_keep,
-    representative_rule, representative_offset, settings,
-    projection_batch_size, projection_mode == "prepared", nmu);
+  plan->init_aperture_rows(
+      bins, filters, theta_lower, phi, dlnt, dphi, side_keep,
+      representative_rule, representative_offset, settings,
+      projection_batch_size, projection_mode == "prepared", nmu);
   return plan;
 }
 
@@ -1624,7 +1634,7 @@ static void bind_transform_notebook_3pcf(
 //
 // where P_L is the Legendre polynomial of degree L, M is the angular
 // Fourier mode, delta is the integration angle and beta_bar is the
-// triangle phase that the coupling geometry fixes (coupling_3pcf.c
+// triangle phase that the coupling geometry fixes (transform_3pcf.c
 // derives it). The query angle psi lies in [0, pi/2]. npsi = 0
 // evaluates the exact finite Fourier sum at every query; npsi >= 2
 // interpolates a uniform table of that length, matching fastnc's
@@ -1826,84 +1836,85 @@ void bind_threepcf_transform(
 
   py::class_<transform_owner_3pcf>(production, "TransformPlan")
       .def(py::init<const transform_array&, const transform_array&,
-          const transform_indices&, int, int, double, double, double,
-          double, int, bool, double, int, double, const std::string&,
-          const std::string&, bool>(),
-          "A transform plan: immutable triangle geometry with private "
-          "FFT scratch. theta holds the lower edges of the radial bins "
-          "that indices pick from the grid theta = xy/reversed(ell); "
-          "the plan never interpolates to a nearest node. projection "
-          "names the phase convention: centroid and centroid_tatt give "
-          "the TATT reference centroid phase, centroid_main its "
-          "explicit conjugate, and X the X-mode projection. dphi > 0 "
-          "averages the X modes over the opening-angle bin before the "
-          "plan applies the centroid phase at the bin center. "
-          "ordered_legs=True keeps a general b_L with ordered multipole "
-          "legs; False assumes b_L symmetric in its two legs and uses "
-          "the finite-FFT transpose shortcut of the fastnc reference "
-          "code.",
-          py::arg("ell").noconvert(), py::arg("phi").noconvert(),
-          py::arg("indices").noconvert(), py::arg("lmax"), py::arg("mmax"),
-          py::arg("nu1")=1.01, py::arg("nu2")=1.01, py::arg("xy")=1.0,
-          py::arg("dlnt")=0.0, py::arg("padding")=0,
-          py::arg("window")=false, py::arg("window_width")=0.25,
-          py::arg("npsi")=200, py::arg("dphi")=0.0,
-          py::arg("projection")="centroid", py::arg("convention")="fastnc",
-          py::arg("ordered_legs")=true)
-      .def_static("for_aperture", &aperture_plan_3pcf,
-          py::arg("bins"), py::arg("filters"), py::arg("theta_lower"),
-          py::arg("phi"), py::arg("dlnt"), py::arg("dphi"),
-          py::arg("ell_min"), py::arg("ell_max"), py::arg("minimum_size"),
-          py::arg("lmax"), py::arg("mmax"), py::arg("nmu"),
-          py::arg("transform_options")=py::dict(),
-          py::arg("projection_mode")="prepared",
-          py::arg("projection_settings")=py::dict(),
-          py::arg("projection_batch_size")=4,
-          py::arg("accuracy")=py::none(), py::arg("side_keep")=py::none(),
-          py::arg("representative_rule")="geometric",
-          py::arg("representative_offset")=0.0)
+                    const transform_indices&, int, int, double, double, double,
+                    double, int, bool, double, int, double, const std::string&,
+                    const std::string&, bool>(),
+           "A transform plan: immutable triangle geometry with private "
+           "FFT scratch. theta holds the lower edges of the radial bins "
+           "that indices pick from the grid theta = xy/reversed(ell); "
+           "the plan never interpolates to a nearest node. projection "
+           "names the phase convention: centroid and centroid_tatt give "
+           "the TATT reference centroid phase, centroid_main its "
+           "explicit conjugate, and X the X-mode projection. dphi > 0 "
+           "averages the X modes over the opening-angle bin before the "
+           "plan applies the centroid phase at the bin center. "
+           "ordered_legs=True keeps a general b_L with ordered multipole "
+           "legs; False assumes b_L symmetric in its two legs and uses "
+           "the finite-FFT transpose shortcut of the fastnc reference "
+           "code.",
+           py::arg("ell").noconvert(), py::arg("phi").noconvert(),
+           py::arg("indices").noconvert(), py::arg("lmax"), py::arg("mmax"),
+           py::arg("nu1") = 1.01, py::arg("nu2") = 1.01, py::arg("xy") = 1.0,
+           py::arg("dlnt") = 0.0, py::arg("padding") = 0,
+           py::arg("window") = false, py::arg("window_width") = 0.25,
+           py::arg("npsi") = 200, py::arg("dphi") = 0.0,
+           py::arg("projection") = "centroid", py::arg("convention") = "fastnc",
+           py::arg("ordered_legs") = true)
+      .def_static("for_aperture", &aperture_plan_3pcf, py::arg("bins"),
+                  py::arg("filters"), py::arg("theta_lower"), py::arg("phi"),
+                  py::arg("dlnt"), py::arg("dphi"), py::arg("ell_min"),
+                  py::arg("ell_max"), py::arg("minimum_size"), py::arg("lmax"),
+                  py::arg("mmax"), py::arg("nmu"),
+                  py::arg("transform_options") = py::dict(),
+                  py::arg("projection_mode") = "prepared",
+                  py::arg("projection_settings") = py::dict(),
+                  py::arg("projection_batch_size") = 4,
+                  py::arg("accuracy") = py::none(),
+                  py::arg("side_keep") = py::none(),
+                  py::arg("representative_rule") = "geometric",
+                  py::arg("representative_offset") = 0.0)
       .def("aperture_vector", &transform_owner_3pcf::aperture_vector,
-          py::arg("model"), py::arg("ia"),
-          py::arg("calibration")=py::none(), py::arg("component")=0)
+           py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none(),
+           py::arg("component") = 0)
       .def("aperture_components", &transform_owner_3pcf::aperture_components,
-          py::arg("model"), py::arg("ia"),
-          py::arg("calibration")=py::none())
-      .def_property_readonly("weights_real", &transform_owner_3pcf::weights_real)
-      .def_property_readonly("weights_imag", &transform_owner_3pcf::weights_imag)
+           py::arg("model"), py::arg("ia"), py::arg("calibration") = py::none())
+      .def_property_readonly("weights_real",
+                             &transform_owner_3pcf::weights_real)
+      .def_property_readonly("weights_imag",
+                             &transform_owner_3pcf::weights_imag)
       .def_property_readonly("side_keep", &transform_owner_3pcf::side_keep)
       .def_property_readonly("representative_sides",
-          &transform_owner_3pcf::representative_sides)
+                             &transform_owner_3pcf::representative_sides)
       .def_property_readonly("ell", &transform_owner_3pcf::ell)
       .def_property_readonly("projection_settings",
-          &transform_owner_3pcf::projection_settings)
+                             &transform_owner_3pcf::projection_settings)
       .def("natural_components", &transform_owner_3pcf::natural,
-          "Natural components from bispectrum multipoles: return the "
-          "pair (real, imag) of arrays [4, theta, theta, phi] holding "
-          "the four natural components Gamma_0..Gamma_3 split into "
-          "real and imaginary parts. b_l holds the Legendre "
-          "coefficients of the projected E-mode bispectrum in mu, the "
-          "cosine in the triangle closure ell3^2 = ell1^2 + ell2^2 - "
-          "2 ell1 ell2 mu, on axes [L, ell1, ell2].",
-          py::arg("b_l").noconvert())
+           "Natural components from bispectrum multipoles: return the "
+           "pair (real, imag) of arrays [4, theta, theta, phi] holding "
+           "the four natural components Gamma_0..Gamma_3 split into "
+           "real and imaginary parts. b_l holds the Legendre "
+           "coefficients of the projected E-mode bispectrum in mu, the "
+           "cosine in the triangle closure ell3^2 = ell1^2 + ell2^2 - "
+           "2 ell1 ell2 mu, on axes [L, ell1, ell2].",
+           py::arg("b_l").noconvert())
       .def("aperture_from_multipoles", &transform_owner_3pcf::aperture,
-          "Aperture moments from bispectrum multipoles: transform b_l "
-          "to the four natural components, convert them to the "
-          "TreeCorr component convention -[Gamma_0, Gamma_1, Gamma_3, "
-          "Gamma_2], and contract with the caller's finite-bin "
-          "aperture weights. weights_real and weights_imag hold the "
-          "real and imaginary parts of the integration weights, on "
-          "axes [filter, 4, triangle].",
-          py::arg("b_l").noconvert(),
-          py::arg("weights_real").noconvert(),
-          py::arg("weights_imag").noconvert())
+           "Aperture moments from bispectrum multipoles: transform b_l "
+           "to the four natural components, convert them to the "
+           "TreeCorr component convention -[Gamma_0, Gamma_1, Gamma_3, "
+           "Gamma_2], and contract with the caller's finite-bin "
+           "aperture weights. weights_real and weights_imag hold the "
+           "real and imaginary parts of the integration weights, on "
+           "axes [filter, 4, triangle].",
+           py::arg("b_l").noconvert(), py::arg("weights_real").noconvert(),
+           py::arg("weights_imag").noconvert())
       .def("aperture_from_grid", &transform_owner_3pcf::aperture_grid,
-          "Aperture moments refreshed from a physical grid: read fresh "
-          "bispectrum multipoles b_L from the grid on every call, "
-          "reusing only this plan's query geometry and temporary "
-          "storage, and return the same aperture moments as "
-          "aperture_from_multipoles.",
-          py::arg("grid"), py::arg("weights_real").noconvert(),
-          py::arg("weights_imag").noconvert())
+           "Aperture moments refreshed from a physical grid: read fresh "
+           "bispectrum multipoles b_L from the grid on every call, "
+           "reusing only this plan's query geometry and temporary "
+           "storage, and return the same aperture moments as "
+           "aperture_from_multipoles.",
+           py::arg("grid"), py::arg("weights_real").noconvert(),
+           py::arg("weights_imag").noconvert())
       .def_property_readonly("theta", &transform_owner_3pcf::theta)
       .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full);
 
