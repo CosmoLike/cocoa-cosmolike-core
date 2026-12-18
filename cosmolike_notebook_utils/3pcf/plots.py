@@ -646,6 +646,7 @@ def _line_panels(
         figure.canvas.draw()
         renderer = figure.canvas.get_renderer()
         for panel, axis, annotation, panel_label in annotations:
+            error_bars = _error_bars(axis)
             initial_position = annotation.get_position()
             candidates = [
                 initial_position,
@@ -669,6 +670,8 @@ def _line_panels(
                     if _touches_box(line=line, box=box, radius=padding):
                         collision = True
                         break
+                if not collision:
+                    collision = _touches_error_bar(error_bars, box)
                 if not collision:
                     for other in axis.texts:
                         if other is annotation or not other.get_visible():
@@ -1229,12 +1232,8 @@ def plot_Gamma(
     try:
         if param is not None or part not in ("real", "imag"):
             raise ValueError("param must be None and part must be real or imag")
-        if isinstance(component, (bool, np.bool_)) or component not in (
-            0,
-            1,
-            2,
-            3,
-        ):
+        if (isinstance(component, bool) or not isinstance(component, (int, np.integer))
+                or not 0 <= component <= 3):
             raise ValueError("component must be an integer 0..3")
         if bintextpos is not None:
             position = np.asarray(bintextpos, dtype=float)
@@ -1703,6 +1702,36 @@ def _touches_box(
     return False
 
 
+def _error_bars(axis):
+    """Collect visible error-bar segments in display pixels after layout."""
+    paths = []
+    for collection in axis.collections:
+        if not collection.get_visible() or 0.0 == collection.get_alpha():
+            continue
+        if not isinstance(collection, LineCollection):
+            raise ValueError("This label check supports error-bar line collections only.")
+        clip = collection.get_clip_box() if collection.get_clip_on() else None
+        for segment in collection.get_segments():
+            if 2 <= len(segment):
+                path = Path(collection.get_transform().transform(segment))
+                paths.append((path, clip))
+    return paths
+
+
+def _touches_error_bar(
+    paths,  # error bars in display coordinates
+    box,  # label bounds in pixels
+):
+    """An error bar hidden outside the panel cannot obscure its label."""
+    for path, clip in paths:
+        target = box.padded(2.0)
+        if clip is not None:
+            target = Bbox.intersection(target, clip)
+        if target is not None and path.intersects_bbox(target, filled=False):
+            return True
+    return False
+
+
 def check_figure_labels(figure):
     """Refuse annotation or legend placement that touches a plotted line.
 
@@ -1740,20 +1769,7 @@ def check_figure_labels(figure):
         for line in axis.lines:
             if line.get_visible() and 0.0 != line.get_alpha():
                 lines.append(line)
-        for collection in axis.collections:
-            if not collection.get_visible() or 0.0 == collection.get_alpha():
-                continue
-            if not isinstance(collection, LineCollection):
-                raise ValueError(
-                    "This label check supports error-bar line collections only."
-                )
-            # Error bars live in a LineCollection, outside axis.lines.
-            for segment in collection.get_segments():
-                if 2 <= len(segment):
-                    segment_paths.append((
-                        Path(collection.get_transform().transform(segment)),
-                        axis.bbox if collection.get_clip_on() else None,
-                    ))
+        segment_paths.extend(_error_bars(axis))
         for patch in axis.patches:
             if patch.get_visible() and 0.0 != patch.get_alpha():
                 filled_paths.append((
@@ -1786,13 +1802,9 @@ def check_figure_labels(figure):
             ):
                 name = label.get_text() if hasattr(label, "get_text") else "legend"
                 raise ValueError(f"Move {name}: its label touches a plotted line.")
-        for path, clip in segment_paths:
-            target = box.padded(2.0)
-            if clip is not None:
-                target = Bbox.intersection(target, clip)
-            if target is not None and path.intersects_bbox(target, filled=False):
-                name = label.get_text() if hasattr(label, "get_text") else "legend"
-                raise ValueError(f"Move {name}: its label touches an error bar.")
+        if _touches_error_bar(segment_paths, box):
+            name = label.get_text() if hasattr(label, "get_text") else "legend"
+            raise ValueError(f"Move {name}: its label touches an error bar.")
         for path, clip in filled_paths:
             target = box.padded(2.0)
             if clip is not None:

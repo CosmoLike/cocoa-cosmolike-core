@@ -567,3 +567,19 @@ def test_bin_label_clears_alpha_annotation():
     label = [text for text in axis.texts if "(1,1,1)" == text.get_text()]
     assert not label or (0.06, 0.06) != label[0].get_position()
     plt.close(figure)
+
+
+def test_bin_label_moves_clear_of_error_bars():
+    """A clear model curve can still have an observed error bar over its label."""
+    k = np.array([1., 2., 4.])
+    y = np.full((1, 3), 0.1)
+    figure, axes = plots.plot_Map3(
+        map3=[(k, y)], triplets=np.zeros((1, 3), dtype=int),
+        data=(k, np.full_like(y, 0.3)), sigma=np.full_like(y, 0.7),
+        bintextpos=(0.45, 0.73), show=None,
+    )
+    try:
+        assert (0.45, 0.73) != axes[0, 0].texts[0].get_position()
+        plots.check_figure_labels(figure=figure)
+    finally:
+        plt.close(figure)
