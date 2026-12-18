@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include "feedback_3pcf.h"
 #include "baseline_3pcf.h"
 #include "cosmolike/basics.h"
@@ -148,6 +151,15 @@ static double* dense_table(
   // the result. Each line runs the same serial arithmetic whichever
   // worker takes it, so the tables are bitwise independent of the
   // thread count.
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("3pcf logarithmic table: preparation requires a serial caller");
+    exit(1);
+  }
+  const int workers = omp_get_max_threads();
+#else
+  const int workers = 1;
+#endif
   for (int axis=0; axis<dimensions; axis++) {
     const int old_count = current[axis];
     const int new_count = boost*(old_count - 1) + 1;
@@ -166,14 +178,24 @@ static double* dense_table(
     const double h = (axes[axis][old_count - 1] - axes[axis][0])
       /(old_count - 1);
 
+    // Each worker writes four separate spline lines. Padding keeps
+    // neighboring workers from writing the same cache line.
+    const size_t slot = ((size_t)old_count + 7)/8*8;
+    if (slot > (size_t)INT_MAX/4/(size_t)workers) {
+      log_fatal("3pcf logarithmic table: scratch dimensions overflow");
+      exit(1);
+    }
+    double* scratch = malloc1d((int)(slot*4*(size_t)workers));
     #pragma omp parallel
     {
-      // One scratch set per worker, private to this region: the
-      // gathered line and its spline coefficients.
-      double* line = malloc1d(old_count);
-      double* c = malloc1d(old_count); // c_q = S''(x_q)/2 at each loaded node
-      double* b = malloc1d(old_count - 1); // linear coefficient per interval
-      double* d = malloc1d(old_count - 1); // cubic coefficient per interval
+      int worker = 0;
+#ifdef _OPENMP
+      worker = omp_get_thread_num();
+#endif
+      double* line = scratch + (size_t)worker*4*slot;
+      double* c = line + slot; // c_q = S''(x_q)/2
+      double* b = c + slot;
+      double* d = b + slot;
       const double* restrict input = table; // finished previous pass
       double* restrict output = dense; // this pass, disjoint lines
 
@@ -225,11 +247,8 @@ static double* dense_table(
         }
       }
 
-      free(d);
-      free(b);
-      free(c);
-      free(line);
     }
+    free(scratch);
 
     free(table);
     table = dense;
