@@ -516,7 +516,7 @@ def plot_ranks(output):
 
 def native_projection_controls(ci):
     """Read the actual FKEM cap, SVD cap, SVD switch and rank from the library."""
-    # cosmo2D.h exposes the SVD settings. structs.h defines the initial
+    # structs.h declares the SVD getters and defines the initial
     # fields of the single native limits object containing the FKEM cap.
     import ctypes
 

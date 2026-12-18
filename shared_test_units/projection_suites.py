@@ -782,7 +782,7 @@ def lowrank_gg_suite(
 
     The likelihood key nonlimber_lowrank_gg picks the non-Limber
     clustering engine: 0 = FKEM, 1 = the low-rank SVD thin-bin
-    engine (C_cl_tomo_lowrank in cosmo2D.c); the `default` argument
+    engine (C_cl_tomo_lowrank in cosmo2D_nonlimber_svd.c); the `default` argument
     names the engine the project's likelihood defaults to. The
     delta compares the two implementations at the frozen
     configuration: their main modeling differences are FKEM's

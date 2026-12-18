@@ -55,18 +55,6 @@ extern "C" {
 // t = (1 + c) k r_s); f, g and u m(c) are dimensionless.
 // ---------------------------------------------------------------------------
 
-// SIMDe vectors (simde/x86/avx2.h and fma.h, included by basics.h).
-//
-// A v4d holds four doubles side by side, its "lanes" 0, 1, 2, 3, and one
-// simde_mm256_* call applies the same operation to all four lanes at
-// once (one AVX2 register on x86-64, two NEON registers on arm64). A v2d
-// holds two doubles: one half of a v4d, lanes 0,1 (the low half) or
-// lanes 2,3 (the high half). Vector variables carry a v prefix. In the
-// halo spectra the four lanes are four consecutive mass nodes q, q+1,
-// q+2, q+3 of one quadrature sum, so a v4d line does what the scalar
-// path's line does for one node, four nodes at a time.
-
-
 // ---------------------------------------------------------------------------
 // The NFW transform table, shared by u_nfw_c, the spectrum table
 // builders and the IA readers: the two smooth functions f, g of

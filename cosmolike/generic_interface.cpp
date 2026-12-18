@@ -143,10 +143,9 @@ void initial_setup()
   // the baryon scenario multiplies P(k) and lives outside the structs
   reset_bary_struct();
 
-  // The gg cross-pair list lives in cosmo2D.c, outside the structs
-  // above. Clear it too: a model built after a pair-carrying one in
-  // the same process would otherwise inherit pairs between bins it
-  // may not have.
+  // A new model can have different lens bins. Clear the pair list,
+  // free the window and restore the projection switches in structs.c
+  // before another measurement uses them.
   reset_gg_cross_pairs();
   reset_gg_kwin_struct();
   reset_cosmo2D_switches();

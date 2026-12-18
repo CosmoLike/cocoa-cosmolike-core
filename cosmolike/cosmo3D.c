@@ -1579,7 +1579,7 @@ static inline void sigma2_restore_tails(
 //   are zeros appended, if necessary, to reach a transform length that
 //   FFTW can factor efficiently. The two operations must not be swapped.
 //
-// Threading and plan reuse follow cfftlog_ells_p1/p2 in cosmo2D.c:
+// Threading and plan reuse follow cfftlog_ells_p1/p2 in cosmo2D_nonlimber.c:
 //   FFTW planning is done here, outside OpenMP, only when the workspace
 //   is rebuilt. Cosmology changes reuse those plans. Parallel workers
 //   execute a shared plan on their own arrays through FFTW's new-array

@@ -903,7 +903,7 @@ int next_even_fft_size(
 // Returns the smallest even m >= minimum whose prime factorization
 // contains only 2, 3, 5 and 7. The radix {2, 3, 5} sibling above
 // serves the three-point FFTLog grids; this one serves the
-// one-dimensional FFTLog convolution lengths of cfastpt.c, cosmo2D.c
+// one-dimensional FFTLog convolution lengths of cfastpt.c, cosmo2D_nonlimber.c
 // and cosmo2D_cluster.c, which admit 7 and need an even length
 // because they reconstruct the negative-frequency coefficients by
 // conjugation around the Nyquist index N/2 - the highest frequency a
@@ -927,6 +927,16 @@ long next_even_fft_size_radix7(
 // ---------------------------------------------------------------------------
 // SIMD type aliases for readability.
 //
+// A v4d holds four doubles side by side, its "lanes" 0, 1, 2, 3, and one
+// simde_mm256_* call applies the same operation to all four lanes at
+// once (one AVX2 register on x86-64, two NEON registers on arm64). A v2d
+// holds two doubles: one half of a v4d, lanes 0,1 (the low half) or
+// lanes 2,3 (the high half). Vector variables carry a v prefix. In the
+// halo spectra the four lanes are four consecutive mass nodes q, q+1,
+// q+2, q+3 of one quadrature sum, so a v4d line does what the scalar
+// path's line does for one node, four nodes at a time.
+//
+//
 // All SIMD code goes through SIMDe (SIMD Everywhere), which provides
 // portable intrinsics: native AVX2/SSE2 instructions on x86; on arm64,
 // NEON instructions, a 256-bit operation running as two 128-bit halves.
@@ -939,7 +949,7 @@ long next_even_fft_size_radix7(
 //   v4d  = 4 doubles (one AVX2 register on x86, two NEON registers on
 //          arm64): the lanes of limber_fill_interp and of the Fy
 //          normalization in cfftlog_ells_p2
-//   v2d  = 2 doubles (SSE2, one NEON register); not used in this file
+//   v2d  = 2 doubles (SSE2, one NEON register)
 //   v4i  = 4 int32s (SSE2): the per-lane table indices of the gathers in
 //          limber_fill_interp (i32gather_pd: one instruction on x86 AVX2)
 // ---------------------------------------------------------------------------

@@ -17,7 +17,7 @@ namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
 // Switch the galaxy probes to the halo-model (HOD) galaxy power,
-// writing cosmo2D.c's include_HOD_GX through set_include_HOD_GX: 0 =
+// writing structs.c's include_HOD_GX through set_include_HOD_GX: 0 =
 // the perturbative galaxy bias model (the default), 1 = C_l^gg and
 // C_l^gs from p_gg/p_gm of halo.c (HOD occupations set per lens bin with
 // set_nuisance_hod). HOD C_l^gg and C_l^gs are Limber-only, so 1

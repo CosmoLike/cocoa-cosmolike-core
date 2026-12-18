@@ -101,8 +101,7 @@ typedef struct gg_kwinpara {
 extern gg_kwinpara gg_kwin;
 void reset_gg_kwin_struct(void);
 
-// Slots of every [min, max] range array (limits.halo_m[], limits.k_cH0[],
-// Ntable.vt[], redshift.shear_zdist_z[][], cmb.lk_wxk[], ...)
+// Model switches shared across the angular projection engines.
 extern int include_HOD_GX;
 extern int include_halo_IA;
 extern int use_lowrank_DD_GG;
@@ -119,6 +118,9 @@ int get_gg_cross_npairs(void);
 const int* get_gg_cross_bins_i(void);
 const int* get_gg_cross_bins_j(void);
 void reset_cosmo2D_switches(void);
+
+// Slots of every [min, max] range array (limits.halo_m[], limits.k_cH0[],
+// Ntable.vt[], redshift.shear_zdist_z[][], cmb.lk_wxk[], ...)
 #define RANGE_MIN 0
 #define RANGE_MAX 1
 // third slot of redshift.clustering_zdist_z[][]: the fiducial mean
@@ -206,7 +208,7 @@ typedef struct
   double NL_tol_gs;     // the same for the gamma_t C_l (w_gammat_tomo)
   double accuracy_boost; // the global boost of the last init_accuracy_boost
                          // call (1 = none); above 1 it divides the two
-                         // tolerances above (cosmo2D.c nonlimber_tolerance_*)
+                         // tolerances above (cosmo2D_nonlimber.c nonlimber_tolerance_*)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // THETA RANGE ON REAL SPACE CORRELATION FUNCTIONS

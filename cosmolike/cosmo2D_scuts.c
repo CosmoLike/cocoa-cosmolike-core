@@ -1512,20 +1512,20 @@ void RF_xi_tomo_limber_work(
 // choice).
 //
 // Every gg engine implements the same split through the k window of
-// cosmo2D.c (gg_kwin) - Limber, FKEM and the low-rank non-Limber path -
+// structs.c (gg_kwin) - Limber, FKEM and the low-rank non-Limber path -
 // so a thin bin's radial modes, which Limber misses, count toward its
 // UV part. The radial realization of the threshold differs by engine,
 // though: the Limber sums apply each line-of-sight node's own
 // kmax/D(a), while the non-Limber sums - and the Limber terms that must
 // cancel them at high l - use one pivot threshold per bin or pair,
-// kmax/D at the bin's mean redshift. The gg_kwin contract in cosmo2D.c
+// kmax/D at the bin's mean redshift. The gg_kwin contract in structs.c
 // explains why.
 //
 // One term needs care beyond the step: the one-loop white-noise
 // constant that the sigma4 subtractions introduce, which the low-rank
 // engine restores through its Limber splice. Under the window its IR
 // part must be projected with the same finite-k kernel as the rest of
-// the low-rank IR spectrum (C_gg_kwindow_white_noise_ells, cosmo2D.c).
+// the low-rank IR spectrum (C_gg_kwindow_white_noise_ells, cosmo2D_nonlimber_svd.c).
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -1537,7 +1537,7 @@ void RF_xi_tomo_limber_work(
 // kmax <= 0 it returns the data vector's own spectra.
 //
 // A windowed run with the low-rank engine and one-loop galaxies does
-// two things more (see C_gg_kwindow_white_noise_ells in cosmo2D.c):
+// two things more (see C_gg_kwindow_white_noise_ells in cosmo2D_nonlimber_svd.c):
 // the IR part receives the finite-k correction of the spliced
 // white-noise constant, and the UV part is computed as full - IR, so
 // IR + UV = full stays exact.
@@ -1791,7 +1791,7 @@ void gg_scale_cuts_tomo_ells_work(
 //
 //   |C_l^UV| / (|C_l^UV| + |C_l^IR|) < alpha,
 //
-// and the same window of cosmo2D.c (gg_kwin; the gg_ prefix of its names
+// and the same window of structs.c (gg_kwin; the gg_ prefix of its names
 // is historical). The criterion matters most for shear: the lensing
 // efficiency spans the whole line of sight from the observer to the
 // source, so one multipole l collects 3D modes k = (l + 1/2)/chi from a

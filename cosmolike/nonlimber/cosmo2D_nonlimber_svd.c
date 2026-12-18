@@ -34,7 +34,7 @@
 typedef cfftlog_config config;
 
 // Runtime switch and knobs of the low-rank non-Limber
-// galaxy clustering (generic_interface.cpp init_lowrank_nonlimber_gg;
+// galaxy clustering (cosmo2D_nonlimber_interface.cpp init_lowrank_nonlimber_gg;
 // the likelihoods read the yaml keys nonlimber_lowrank_gg,
 // nonlimber_lowrank_rank and nonlimber_lowrank_lmax). w_gg_tomo keys its
 // cache on all three values, so one process can flip the flag and get

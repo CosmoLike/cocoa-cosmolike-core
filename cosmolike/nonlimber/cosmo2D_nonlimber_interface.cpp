@@ -124,7 +124,7 @@ void init_lmax_nonlimber(const int lmax)
 //
 // The global accuracy boost AB of init_accuracy_boost refines these
 // settings too: above AB = 1 the C_l use tolerance/(1 + 2 (AB - 1)), a
-// third at AB = 2 and a fifth at AB = 3 (cosmo2D.c nonlimber_tolerance_gg
+// third at AB = 2 and a fifth at AB = 3 (cosmo2D_nonlimber.c nonlimber_tolerance_gg
 // and _gs; get_nonlimber_tolerance returns the values in use). A setting
 // of 0 stays 0 at every boost, and AB = 1 uses the settings unchanged.
 //
@@ -175,7 +175,7 @@ void init_nonlimber_tolerance(const double gg_tol, const double gs_tol)
 // ---------------------------------------------------------------------------
 // Return the early-exit tolerances the real-space galaxy C_l use now:
 // the settings of init_nonlimber_tolerance after the accuracy-boost
-// division (cosmo2D.c nonlimber_tolerance_gg and _gs, the same functions
+// division (cosmo2D_nonlimber.c nonlimber_tolerance_gg and _gs, the same functions
 // w_gg_tomo and w_gammat_tomo call).
 //
 // Returns:
@@ -188,7 +188,7 @@ std::tuple<double, double> get_nonlimber_tolerance()
 
 // ---------------------------------------------------------------------------
 // Switch the non-Limber w(theta) galaxy clustering to the
-// low-rank density-density method, writing cosmo2D.c's use_lowrank_DD_GG
+// low-rank density-density method, writing structs.c's use_lowrank_DD_GG
 // and its two knobs through set_lowrank_DD_GG: flag 0 = the FKEM split
 // (the default, bit-identical to the code without the feature), 1 = the
 // density-density term carries the full one-loop P_g through a per-bin
@@ -232,7 +232,7 @@ void init_lowrank_nonlimber_gg(const int flag, const int nrank,
 
 // ---------------------------------------------------------------------------
 // Switch the non-Limber galaxy clustering to the nonlinear Kaiser terms,
-// writing cosmo2D.c's use_nonlinear_kaiser_GG through
+// writing structs.c's use_nonlinear_kaiser_GG through
 // set_nonlinear_kaiser_GG: flag 0 = the linear Kaiser RSD rows (the
 // default, bit-identical to the code without the feature), 1 = the RSD
 // rows also carry the one-loop velocity spectra P_delta_Theta and

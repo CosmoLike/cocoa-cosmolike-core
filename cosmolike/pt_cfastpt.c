@@ -623,7 +623,7 @@ static void fpt_kaiser_compute(
 
 // ---------------------------------------------------------------------------
 // get_FPT_kaiser: the one-loop velocity templates of the nonlinear Kaiser
-// terms (cosmo2D.c use_nonlinear_kaiser_GG)
+// terms (structs.c use_nonlinear_kaiser_GG)
 // ---------------------------------------------------------------------------
 //
 // Theta = -div v/(a H) is the velocity divergence, with linear part

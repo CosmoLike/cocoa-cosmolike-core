@@ -88,32 +88,11 @@ double C_gs_tomo_limber(const double l, const int ni, const int nj);
 
 double C_gg_tomo_limber(const double l, const int ni, const int nj);
 
-// runtime switch and reader of the HOD gate (cosmo2D.c include_HOD_GX)
+// Set the HOD gate. Its reader lives in structs.c.
 void set_include_HOD_GX(const int flag);
 
-
-// runtime switch and reader of the halo-model IA gate (include_halo_IA)
+// Set the halo-model IA gate. Its reader lives in structs.c.
 void set_include_halo_IA(const int flag);
-
-
-// runtime switch and knobs of the low-rank non-Limber
-// galaxy clustering (cosmo2D.c use_lowrank_DD_GG and friends): flag 0
-// keeps the FKEM path bit-identical; nrank = SVD ranks kept per
-// lens bin (1..16); lmax = the low-rank path's own non-Limber cap
-// (32..Ntable.LMAX), independent of limits.LMAX_NOLIMBER
-
-
-
-
-// runtime switch and reader of the nonlinear Kaiser terms (cosmo2D.c
-// use_nonlinear_kaiser_GG): 0 keeps the linear Kaiser terms, bit for
-// bit; 1 adds the one-loop velocity spectra to the non-Limber RSD rows
-
-
-// the early-exit tolerances w_gg_tomo and w_gammat_tomo use: the settings
-// Ntable.NL_tol_gg/gs of init_nonlimber_tolerance, divided by
-// 1 + 2 (AB - 1) when the global accuracy boost AB > 1
-
 
 // gg cross pairs for thin-bin surveys (the cross-pair section at the
 // end of cosmo2D.c): the measured pair list, each pair one spectrum of
@@ -121,11 +100,7 @@ void set_include_halo_IA(const int flag);
 // keeps every pre-existing project on its exact auto-only path
 void set_gg_cross_pairs(const int* bi, const int* bj, const int npairs);
 
-
-
-
-
-// k window of the gg engines (gg_kwin in cosmo2D.c): every Fourier gg
+// k window of the gg engines (gg_kwin in structs.c): every Fourier gg
 // engine multiplies the 3D power spectrum by a step at kmax/D(z) (kmax
 // in h/Mpc, D the linear growth factor with D(0) = 1), keeping
 // k <= kmax/D(z) (keep_ir = 1) or k > kmax/D(z) (keep_ir = 0). The
@@ -342,42 +317,7 @@ void C_gg_tomo_limber_nointerp_batch(
     double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
   );
 
-// ----------------------------------------------------------------------------
-// Integrands 
-// ----------------------------------------------------------------------------
-
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// Non Limber (Angular Power Spectrum)
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
-
-// The low-rank counterpart of C_cl_tomo (cosmo2D.c
-// use_lowrank_DD_GG = 1): the density-density term carries the full
-// one-loop P_g through a per-bin SVD factorization of sqrt(P_g), one
-// FFTLog row per kept rank, with no Limber hand-off below the path's
-// own cap lowrank_DD_GG_lmax; RSD and magnification keep FKEM.
-
-// Fourier-space data vectors: Limber C_gg at arbitrary multipoles plus the
-// non-Limber correction of C_cl_tomo, interpolated between integers. With
-// cross pairs installed it dispatches to a twin that also stashes their
-// band-center corrections for C_gg_cross_tomo_ells.
-
-// Non-Limber galaxy-galaxy lensing below limits.LMAX_NOLIMBER, per
-// lens-source pair; tol <= 0 disables the per-pair early exit.
-
-// Fourier-space data vectors: Limber C_gs at arbitrary multipoles plus the
-// non-Limber correction, interpolated between integers, below LMAX_NOLIMBER.
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
-
+// Projection helpers shared by the C engines.
 #ifndef __cplusplus
 #include "cosmolike/structs.h"
 enum { include_RSD_GS = 0, include_RSD_GG = 1 };

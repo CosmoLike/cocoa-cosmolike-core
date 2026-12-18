@@ -29,7 +29,7 @@
 //                                 gathers)
 //     -> limber = 0 (w_cc, w_cg): C_cluster_nonlimber_core replaces the
 //        multipoles below each row's freeze point (FFTLog of the radial
-//        rows through cfftlog_ells_p1/p2 of cosmo2D.c, FKEM split)
+//        rows through cfftlog_ells_p1/p2 of cosmo2D_nonlimber.c, FKEM split)
 //     -> Legendre sum against the bin-averaged kernels
 //
 //   C_xx_tomo_limber_batch_rows
@@ -61,7 +61,7 @@
 
 // <complex.h> before every header that includes <fftw3.h> (basics.h,
 // cosmo2D.h): fftw_complex is then the native complex type, as in
-// cosmo2D.c, whose FFTLog functions the non-Limber spectra call
+// cosmo2D_nonlimber.c, whose FFTLog functions the non-Limber spectra call
 #include <complex.h>
 #include <limits.h>
 #include <math.h>
@@ -389,13 +389,13 @@ static inline __attribute__((always_inline)) void limber_load_pairs4(
 
 
 // ============================================================================
-// [SECTION] QUADRATURE NODES (PRIVATE COPY OF cosmo2D.c's cosmo_nodes_cluster)
+// [SECTION] QUADRATURE NODES (PRIVATE COPY OF cosmo2D.c's cosmo_nodes)
 // ============================================================================
 //
 // The Limber integrals run over Gauss-Legendre nodes in the scale factor.
 // Everything that depends on the node alone (a, weight, f_K, D, H/H0,
 // dchi/da) is computed once per node and reused for every (row, l). This
-// is cosmo2D.c's cosmo_nodes_cluster, copied here so the core exports nothing for
+// is cosmo2D.c's cosmo_nodes, copied here so the core exports nothing for
 // clusters.
 //
 // Two panels per cluster bin ni, concatenated into one node list:

@@ -29,7 +29,7 @@ void init_nonlimber_tolerance(
 // the effective galaxy (gg, gs) tolerances after the boost division
 std::tuple<double, double> get_nonlimber_tolerance();
 
-// low-rank non-Limber gg (cosmo2D.c set_lowrank_DD_GG):
+// low-rank non-Limber gg (cosmo2D_nonlimber_svd.c set_lowrank_DD_GG):
 // flag 0 = FKEM (default, bit-identical), 1 = low-rank DD; nrank = SVD
 // ranks kept per lens bin (1..16); lmax = the path's own non-Limber cap
 void init_lowrank_nonlimber_gg(
@@ -38,7 +38,7 @@ void init_lowrank_nonlimber_gg(
     const int lmax
   );
 
-// nonlinear Kaiser terms of the non-Limber gg engines (cosmo2D.c
+// nonlinear Kaiser terms of the non-Limber gg engines (cosmo2D_nonlimber.c
 // set_nonlinear_kaiser_GG): flag 0 = linear Kaiser (default,
 // bit-identical), 1 = the one-loop velocity spectra in the RSD rows
 void init_nonlinear_kaiser_gg(

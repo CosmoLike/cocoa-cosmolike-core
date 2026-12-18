@@ -785,7 +785,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
 
 // ---------------------------------------------------------------------------
 // The white-noise correction alone, at the data-vector band centers:
-// what C_gg_kwindow_white_noise_ells (cosmo2D.c) adds to the low-rank
+// what C_gg_kwindow_white_noise_ells (cosmo2D_nonlimber_svd.c) adds to the low-rank
 // IR spectra at this kmax - the one-loop constant's finite-k IR
 // projection minus its Limber-step one. C_gg_kwindow_tomo_cpp already
 // applies it; this export isolates it for notebooks and the scale-cut

@@ -2688,7 +2688,7 @@ def effective_tolerance(
 ):
     """Return the non-Limber early-exit tolerance the code uses after the boost.
 
-    The rule of nonlimber_tolerance_boosted in cosmolike/cosmo2D.c: above a
+    The rule of nonlimber_tolerance_boosted in cosmolike/nonlimber/cosmo2D_nonlimber.c: above a
     global accuracyboost AB of 1, the setting is divided by 1 + 2 (AB - 1);
     a tolerance of 0 (no early exit) stays 0.
 

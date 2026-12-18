@@ -6292,7 +6292,7 @@ void C_gg_tomo_limber_fill(
 // ---------------------------------------------------------------------------
 // The thin-bin machinery lives in its own sections at the end of this
 // file (search for LOW-RANK THIN-BIN and CROSS-BIN), so the long-standing
-// ordering of cosmo2D.c stays familiar. C_gg_tomo_ells below dispatches
+// ordering of cosmo2D_nonlimber_fkem.c stays familiar. C_gg_tomo_ells below dispatches
 // into two of its twins - the low-rank engine, and FKEM with cross
 // pairs - hence these forward declarations.
 // ---------------------------------------------------------------------------

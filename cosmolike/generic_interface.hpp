@@ -229,7 +229,7 @@ int get_lensing_efficiency_nodes();
 // never below one node. Probes: ss shear x shear, gs lens x shear, gg
 // lens x lens.
 // The gg factor also divides the chi step of the one-loop white-noise
-// correction of the k window (C_gg_kwindow_white_noise_ells, cosmo2D.c).
+// correction of the k window (C_gg_kwindow_white_noise_ells, cosmo2D_nonlimber_svd.c).
 // The lensing-efficiency, halo and FFTLog grids follow only
 // the global controls. Default factor 1 = the rules of the ladder.
 void init_accuracy_boost(

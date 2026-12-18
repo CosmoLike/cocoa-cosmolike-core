@@ -3,7 +3,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// runtime switch and reader of the nonlinear Kaiser terms (cosmo2D_nonlimber.c
+// use_nonlinear_kaiser_GG): 0 keeps the linear Kaiser terms, bit for
+// bit; 1 adds the one-loop velocity spectra to the non-Limber RSD rows
 void set_nonlinear_kaiser_GG(const int flag);
+
+// the early-exit tolerances w_gg_tomo and w_gammat_tomo use: the settings
+// Ntable.NL_tol_gg/gs of init_nonlimber_tolerance, divided by
+// 1 + 2 (AB - 1) when the global accuracy boost AB > 1
 double nonlimber_tolerance_gg(void);
 double nonlimber_tolerance_gs(void);
 void C_gg_cross_tomo_ells(
