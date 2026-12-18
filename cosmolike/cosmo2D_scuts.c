@@ -127,7 +127,6 @@ static struct { double**** tab; double lim[6]; int nlnk; int nell; }
 // holds four doubles side by side, its lanes 0, 1, 2, 3 (one AVX2
 // register on x86-64, two NEON registers on arm64); one SIMDe call
 // applies the same operation to all four lanes.
-typedef simde__m256d v4d; // 4 doubles, AVX2-width (as in cosmo2D.c)
 
 // ---------------------------------------------------------------------------
 // Blend two k-rows of a cached (ln k, ln l) table at one fixed weight.

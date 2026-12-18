@@ -2163,7 +2163,6 @@ void threepcf_core_initial_setup(void)
 // the other lane. The two-point quadrature gives the lanes adjacent
 // nodes of one sum and adds them back in the scalar order. No optional
 // scalar implementation exists.
-typedef simde__m128d v2d;
 
 
 // A positive physical length can still overflow or underflow the

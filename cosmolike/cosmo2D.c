@@ -592,28 +592,6 @@ static int has_selection_galaxies(void) {
   return res;
 }
 
-// ---------------------------------------------------------------------------
-// SIMD type aliases for readability.
-//
-// All SIMD code goes through SIMDe (SIMD Everywhere), which provides
-// portable intrinsics: native AVX2/SSE2 instructions on x86; on arm64,
-// NEON instructions, a 256-bit operation running as two 128-bit halves.
-// An operation without a NEON counterpart (the gather) runs as a loop
-// over its lanes.
-//
-// The short aliases keep the vectorized code readable without repeating
-// the simde__ prefix on every variable declaration.
-//
-//   v4d  = 4 doubles (one AVX2 register on x86, two NEON registers on
-//          arm64): the lanes of limber_fill_interp and of the Fy
-//          normalization in cfftlog_ells_p2
-//   v2d  = 2 doubles (SSE2, one NEON register); not used in this file
-//   v4i  = 4 int32s (SSE2): the per-lane table indices of the gathers in
-//          limber_fill_interp (i32gather_pd: one instruction on x86 AVX2)
-// ---------------------------------------------------------------------------
-typedef simde__m256d v4d;   // 4 doubles, AVX2-width
-typedef simde__m128d v2d;   // 2 doubles (SSE2)
-typedef simde__m128i v4i;   // 4 int32s (SSE2) - used for SIMD gather indices
 
 // ---------------------------------------------------------------------------
 // Generic Limber table interpolation with SIMDe vector arithmetic.

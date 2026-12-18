@@ -116,7 +116,6 @@
 // cells or the real and imaginary parts of one complex coefficient;
 // each loop below says which. SIMDe, a portable header library, maps
 // the operations to the processor's vector instructions or to plain C.
-typedef simde__m128d v2d;
 
 struct fftlog_workspace_3pcf {
   int n; // length of the physical grid on each axis

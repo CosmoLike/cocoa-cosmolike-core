@@ -12,7 +12,6 @@
 #include "simde/x86/sse2.h"
 #include "simde/x86/fma.h"
 
-typedef simde__m128d v2d;
 
 // SIMD (single instruction, multiple data) applies one operation to
 // several numbers at once. A v2d holds two doubles, in positions called

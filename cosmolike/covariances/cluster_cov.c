@@ -15,7 +15,6 @@
 #include "cosmolike/radial_weights.h"
 #include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 
-typedef simde__m128d v2d;
 
 // ---------------------------------------------------------------------------
 // SIMD vocabulary for every vector loop of this file.

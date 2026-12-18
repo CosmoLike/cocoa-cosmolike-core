@@ -10,7 +10,6 @@
 #include "simde/x86/fma.h"
 #include "cosmolike/basics.h"
 
-typedef simde__m128d v2d;
 
 // SIMD (single instruction, multiple data) applies one arithmetic
 // operation to several numbers at once. Each number occupies a vector

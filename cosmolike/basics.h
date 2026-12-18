@@ -8,8 +8,6 @@
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_matrix.h>
 #include "structs.h"
-#include "simde/x86/avx2.h"
-#include "simde/x86/fma.h"
 #ifndef __COSMOLIKE_BASICS_H
 #define __COSMOLIKE_BASICS_H
 #ifdef __cplusplus
@@ -247,17 +245,7 @@ double simd_array_sum(
     const int n                // number of elements to sum
   );
 
-// ---------------------------------------------------------------------------
-// Reduce a 256-bit SIMD register containing four packed doubles to a
-// single scalar sum.
-//
-// Performs a horizontal add across all four lanes of the input register
-// and returns the result as a plain double: the lanes are stored to
-// memory and added left to right, ((lane 0 + lane 1) + lane 2) + lane 3.
-// ---------------------------------------------------------------------------
-double simd_horizontal_sum(
-    simde__m256d four_lanes  // 256-bit register holding four doubles to sum
-  );
+
 
 // ---------------------------------------------------------------------------
 // The malloc*d allocators: layout and ownership rules for all of them
@@ -934,6 +922,43 @@ long next_even_fft_size_radix7(
   );
 
 #ifndef __cplusplus
+#include "simde/x86/avx2.h"
+#include "simde/x86/fma.h"
+// ---------------------------------------------------------------------------
+// SIMD type aliases for readability.
+//
+// All SIMD code goes through SIMDe (SIMD Everywhere), which provides
+// portable intrinsics: native AVX2/SSE2 instructions on x86; on arm64,
+// NEON instructions, a 256-bit operation running as two 128-bit halves.
+// An operation without a NEON counterpart (the gather) runs as a loop
+// over its lanes.
+//
+// The short aliases keep the vectorized code readable without repeating
+// the simde__ prefix on every variable declaration.
+//
+//   v4d  = 4 doubles (one AVX2 register on x86, two NEON registers on
+//          arm64): the lanes of limber_fill_interp and of the Fy
+//          normalization in cfftlog_ells_p2
+//   v2d  = 2 doubles (SSE2, one NEON register); not used in this file
+//   v4i  = 4 int32s (SSE2): the per-lane table indices of the gathers in
+//          limber_fill_interp (i32gather_pd: one instruction on x86 AVX2)
+// ---------------------------------------------------------------------------
+typedef simde__m256d v4d;
+typedef simde__m128d v2d;
+typedef simde__m128i v4i;
+
+// ---------------------------------------------------------------------------
+// Reduce a 256-bit SIMD register containing four packed doubles to a
+// single scalar sum.
+//
+// Performs a horizontal add across all four lanes of the input register
+// and returns the result as a plain double: the lanes are stored to
+// memory and added left to right, ((lane 0 + lane 1) + lane 2) + lane 3.
+// ---------------------------------------------------------------------------
+double simd_horizontal_sum(
+    simde__m256d four_lanes  // 256-bit register holding four doubles to sum
+  );
+
 // ---------------------------------------------------------------------------
 // exp(value) - 1 at full double precision for a complex exponent: the
 // complex counterpart the C standard library's expm1 lacks. A small

@@ -65,8 +65,6 @@ extern "C" {
 // halo spectra the four lanes are four consecutive mass nodes q, q+1,
 // q+2, q+3 of one quadrature sum, so a v4d line does what the scalar
 // path's line does for one node, four nodes at a time.
-typedef simde__m256d v4d;
-typedef simde__m128d v2d;
 
 
 // ---------------------------------------------------------------------------

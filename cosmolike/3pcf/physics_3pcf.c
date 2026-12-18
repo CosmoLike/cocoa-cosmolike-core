@@ -126,7 +126,7 @@ static int reference_interval_3pcf(
 
 // Vector arithmetic. SIMD (single instruction, multiple data) applies
 // one operation to several numbers at once; each number occupies a
-// vector position called a lane. physics_v2d holds two doubles in one
+// vector position called a lane. v2d holds two doubles in one
 // 128-bit register, and the simde_mm_* calls are the portable SIMDe
 // versions of the x86 SSE2 instructions.
 //
@@ -140,7 +140,6 @@ static int reference_interval_3pcf(
 // written, so the product is rounded to a double and cannot fuse with
 // the addition. A value then keeps its bits whether it falls in a
 // vector pair or in the odd scalar remainder of a pair loop.
-typedef simde__m128d physics_v2d;
 
 // The same segment metadata used by the core power and background tables.
 // Segment boundaries preserve a producer's finer low-redshift sampling.
@@ -3157,18 +3156,18 @@ void physics_projected_batch_3pcf(
       // restrict states this promise for reads through the local pointers.
       // Load the two running sums out[triplet] and out[triplet + 1];
       // loadu needs no vector-aligned address.
-      physics_v2d sum = simde_mm_loadu_pd(out + triplet);
+      v2d sum = simde_mm_loadu_pd(out + triplet);
       if (component != 2) {
         // Pair the two triplets' baseline weights at this node;
         // set_pd places its first argument in the high lane, so lane 1
         // holds triplet t + 1 and lane 0 holds triplet t.
-        const physics_v2d weight = simde_mm_set_pd(second_weights[node],
+        const v2d weight = simde_mm_set_pd(second_weights[node],
           first_weights[node]);
         // Broadcast the shared matter value of this node to both lanes.
-        const physics_v2d value = simde_mm_set1_pd(baseline);
+        const v2d value = simde_mm_set1_pd(baseline);
         // Multiply each triplet's weight by the matter value and add
         // the product to that triplet's running sum.
-        const physics_v2d contribution = simde_mm_mul_pd(weight, value);
+        const v2d contribution = simde_mm_mul_pd(weight, value);
         // Add each matter contribution to its own triplet's radial sum.
         sum = simde_mm_add_pd(sum, contribution);
       }
@@ -3177,13 +3176,13 @@ void physics_projected_batch_3pcf(
           const size_t index = (size_t)(term + 1)*count + node;
           // Gather one radial weight per triplet; both share this
           // vertex. set_pd again puts triplet t + 1 in the high lane.
-          const physics_v2d weight = simde_mm_set_pd(second_weights[index],
+          const v2d weight = simde_mm_set_pd(second_weights[index],
             first_weights[index]);
           // Broadcast the shared tensor value of this term.
-          const physics_v2d value = simde_mm_set1_pd(intrinsic[term]);
+          const v2d value = simde_mm_set1_pd(intrinsic[term]);
           // Multiply and accumulate, preserving the scalar node/term
           // order independently in each lane.
-          const physics_v2d contribution = simde_mm_mul_pd(weight, value);
+          const v2d contribution = simde_mm_mul_pd(weight, value);
           // Add each intrinsic term to its own triplet's radial sum.
           sum = simde_mm_add_pd(sum, contribution);
         }
@@ -3197,7 +3196,7 @@ void physics_projected_batch_3pcf(
       const double* restrict weights = projections[triplet]->weights;
       if (component != 2) {
         // Round the product before the addition, as a vector lane does
-        // (volatile; see the note at physics_v2d), so adding another
+        // (volatile; see the note at v2d), so adding another
         // triplet cannot change this triplet's value.
         volatile double term = weights[node]*baseline;
         out[triplet] += term;
@@ -3283,16 +3282,16 @@ void physics_projection_batch_evaluate_3pcf(
     for (; triplet + 1<nprojection; triplet += 2) {
       // Each lane continues one triplet's existing sum: load
       // out[triplet] and out[triplet + 1] with one unaligned read.
-      physics_v2d sum = simde_mm_loadu_pd(out + triplet);
+      v2d sum = simde_mm_loadu_pd(out + triplet);
       if (component != 2) {
         // One contiguous load reads the two adjacent baseline weights
         // weights[triplet] and weights[triplet + 1].
-        const physics_v2d weight = simde_mm_loadu_pd(weights + triplet);
+        const v2d weight = simde_mm_loadu_pd(weights + triplet);
         // Broadcast the shared matter value of this node to both lanes.
-        const physics_v2d value = simde_mm_set1_pd(baseline);
+        const v2d value = simde_mm_set1_pd(baseline);
         // Multiply each triplet's weight by the matter value and add
         // the product to that triplet's running sum.
-        const physics_v2d contribution = simde_mm_mul_pd(weight, value);
+        const v2d contribution = simde_mm_mul_pd(weight, value);
         // Add the two products to their respective triplet sums.
         sum = simde_mm_add_pd(sum, contribution);
       }
@@ -3301,11 +3300,11 @@ void physics_projection_batch_evaluate_3pcf(
           const size_t index = (size_t)(term + 1)*nprojection + triplet;
           // Term planes keep contiguous triplets, including in odd
           // batches, so one load reads both weights of this term.
-          const physics_v2d weight = simde_mm_loadu_pd(weights + index);
+          const v2d weight = simde_mm_loadu_pd(weights + index);
           // Broadcast the shared tensor value of this term.
-          const physics_v2d value = simde_mm_set1_pd(intrinsic[term]);
+          const v2d value = simde_mm_set1_pd(intrinsic[term]);
           // Multiply and accumulate without exchanging terms or nodes.
-          const physics_v2d contribution = simde_mm_mul_pd(weight, value);
+          const v2d contribution = simde_mm_mul_pd(weight, value);
           // Keep each intrinsic product in its own triplet sum.
           sum = simde_mm_add_pd(sum, contribution);
         }
@@ -3318,7 +3317,7 @@ void physics_projection_batch_evaluate_3pcf(
       if (component != 2) {
         // The odd triplet rounds its product before adding, exactly as
         // the separate multiply/add SIMD instructions do for a full pair
-        // (volatile; see the note at physics_v2d).
+        // (volatile; see the note at v2d).
         volatile double term = weights[triplet]*baseline;
         out[triplet] += term;
       }
@@ -3475,16 +3474,16 @@ void physics_multipoles_3pcf(
         int order = 0;
         for (; order + 1<=lmax; order += 2) {
           // Both independent L accumulators start at zero.
-          physics_v2d sum = simde_mm_setzero_pd();
+          v2d sum = simde_mm_setzero_pd();
           for (int node=0; node<nmu; node++) {
             // set_pd places its first argument in the higher lane.
-            const physics_v2d factor = simde_mm_set_pd(
+            const v2d factor = simde_mm_set_pd(
               legendre[(size_t)(order + 1)*nmu + node],
               legendre[(size_t)order*nmu + node]);
             // Broadcast this node's bispectrum to the two L values.
-            const physics_v2d value = simde_mm_set1_pd(values[node]);
+            const v2d value = simde_mm_set1_pd(values[node]);
             // Multiply each Legendre weight by the shared bispectrum.
-            const physics_v2d term = simde_mm_mul_pd(factor, value);
+            const v2d term = simde_mm_mul_pd(factor, value);
             // Add in increasing Gauss-node order for each L.
             sum = simde_mm_add_pd(sum, term);
           }
@@ -3500,7 +3499,7 @@ void physics_multipoles_3pcf(
           for (int node=0; node<nmu; node++) {
             // The same L keeps its bits when a higher requested order
             // moves this scalar tail into a two-lane accumulation
-            // (volatile; see the note at physics_v2d).
+            // (volatile; see the note at v2d).
             volatile double term =
               legendre[(size_t)order*nmu + node]*values[node];
             sum += term;
@@ -3595,7 +3594,7 @@ double physics_omega_m_z_3pcf(
 // Gathers load the two cell endpoints; SIMD lanes represent independent
 // ell values, not partial pieces of a radial sum. The source-comparison
 // and endpoint extrapolation cases keep their scalar physical readers.
-static physics_v2d nla_power_pair(
+static v2d nla_power_pair(
   const physics_power_row* row, // bracketing nonlinear redshift rows
   const int* indices, // prepared cells; negative marks a scalar read [2]
   const double* fractions // cell fractions, or log k for a scalar read [2]
@@ -3616,7 +3615,7 @@ static physics_v2d nla_power_pair(
         // Each volatile temporary rounds one subtraction, product or
         // addition on its own, as the vector instructions do, so the
         // compiler cannot fuse a product and a sum into one FMA (see
-        // the note at physics_v2d).
+        // the note at v2d).
         volatile double lower_delta = row->lower->y[index + 1]
           - row->lower->y[index];
         volatile double upper_delta = row->upper->y[index + 1]
@@ -3646,38 +3645,38 @@ static physics_v2d nla_power_pair(
   //   power = exp(first + row->fraction*(second - first));
   // Lane 0 uses index0 and lane 1 uses index1; neither lane is reduced.
   // Load the two prepared interpolation fractions contiguously.
-  const physics_v2d fraction = simde_mm_loadu_pd(fractions);
+  const v2d fraction = simde_mm_loadu_pd(fractions);
   // Place each lane's lower-row left endpoint in its own position.
-  const physics_v2d lower0 = simde_mm_set_pd(lower[index1], lower[index0]);
+  const v2d lower0 = simde_mm_set_pd(lower[index1], lower[index0]);
   // Place the lower-row right endpoints beside those left endpoints.
-  const physics_v2d lower1 = simde_mm_set_pd(lower[index1 + 1],
+  const v2d lower1 = simde_mm_set_pd(lower[index1 + 1],
     lower[index0 + 1]);
   // Place each lane's upper-row left endpoint in its own position.
-  const physics_v2d upper0 = simde_mm_set_pd(upper[index1], upper[index0]);
+  const v2d upper0 = simde_mm_set_pd(upper[index1], upper[index0]);
   // Place the upper-row right endpoints beside those left endpoints.
-  const physics_v2d upper1 = simde_mm_set_pd(upper[index1 + 1],
+  const v2d upper1 = simde_mm_set_pd(upper[index1 + 1],
     upper[index0 + 1]);
   // Subtract adjacent log-power values in the lower redshift row.
-  const physics_v2d lower_delta = simde_mm_sub_pd(lower1, lower0);
+  const v2d lower_delta = simde_mm_sub_pd(lower1, lower0);
   // Scale each lower-row slope by its own log-k cell fraction.
-  const physics_v2d lower_term = simde_mm_mul_pd(fraction, lower_delta);
+  const v2d lower_term = simde_mm_mul_pd(fraction, lower_delta);
   // Add each scaled slope to its lower-row left endpoint.
-  const physics_v2d first = simde_mm_add_pd(lower0, lower_term);
+  const v2d first = simde_mm_add_pd(lower0, lower_term);
   // Subtract adjacent log-power values in the upper redshift row.
-  const physics_v2d upper_delta = simde_mm_sub_pd(upper1, upper0);
+  const v2d upper_delta = simde_mm_sub_pd(upper1, upper0);
   // Scale each upper-row slope by its own log-k cell fraction.
-  const physics_v2d upper_term = simde_mm_mul_pd(fraction, upper_delta);
+  const v2d upper_term = simde_mm_mul_pd(fraction, upper_delta);
   // Add each scaled slope to its upper-row left endpoint.
-  const physics_v2d second = simde_mm_add_pd(upper0, upper_term);
+  const v2d second = simde_mm_add_pd(upper0, upper_term);
   // Both lanes share the precomputed interpolation fraction in redshift.
-  const physics_v2d redshift_fraction = simde_mm_set1_pd(row->fraction);
+  const v2d redshift_fraction = simde_mm_set1_pd(row->fraction);
   // Subtract the two log-power estimates at each lane's wave number.
-  const physics_v2d redshift_delta = simde_mm_sub_pd(second, first);
+  const v2d redshift_delta = simde_mm_sub_pd(second, first);
   // Scale those differences by the common redshift fraction.
-  const physics_v2d redshift_term = simde_mm_mul_pd(redshift_fraction,
+  const v2d redshift_term = simde_mm_mul_pd(redshift_fraction,
     redshift_delta);
   // Add the redshift correction to the lower-row log power.
-  const physics_v2d logarithm = simde_mm_add_pd(first, redshift_term);
+  const v2d logarithm = simde_mm_add_pd(first, redshift_term);
   double values[2];
   // SSE2 has no exponential intrinsic; apply scalar exp to the two
   // independent log-P values and return them to their original lanes.
@@ -3811,12 +3810,12 @@ void physics_nla_power_batch_3pcf(
       const int index = pair*2;
       // Independent ell accumulators start at zero; each visits radial
       // nodes in increasing order, independent of the worker schedule.
-      physics_v2d sum = simde_mm_setzero_pd();
+      v2d sum = simde_mm_setzero_pd();
       for (int node=0; node<count; node++) {
         const size_t cell = (size_t)node*capacity + index;
         const physics_power_row* row = model->los_power + (size_t)2*count
           + node;
-        physics_v2d power = nla_power_pair(row, indices + cell,
+        v2d power = nla_power_pair(row, indices + cell,
           fractions + cell);
         if (parameters->feedback_amplitude != 0.0) {
           const double first_ratio = feedback_power_3pcf(model->feedback,
@@ -3829,17 +3828,17 @@ void physics_nla_power_batch_3pcf(
           // NLA power; the immutable DMO rows also serve unmodified
           // IA loops. set_pd places second_ratio, the ratio of the
           // higher ell, in the high lane to match the power lanes.
-          const physics_v2d feedback_ratio = simde_mm_set_pd(second_ratio,
+          const v2d feedback_ratio = simde_mm_set_pd(second_ratio,
             first_ratio);
           // Apply each ell's feedback ratio to its own power value.
           power = simde_mm_mul_pd(power, feedback_ratio);
         }
         // Broadcast the node's radial weight: the same weight
         // multiplies both ell values.
-        const physics_v2d weight = simde_mm_set1_pd(radial_weight[node]);
+        const v2d weight = simde_mm_set1_pd(radial_weight[node]);
         // Multiply weight times power per lane and add each product
         // to that lane's radial sum.
-        const physics_v2d contribution = simde_mm_mul_pd(weight, power);
+        const v2d contribution = simde_mm_mul_pd(weight, power);
         // Add the radial contribution to each ell's independent sum.
         sum = simde_mm_add_pd(sum, contribution);
       }
@@ -3853,14 +3852,14 @@ void physics_nla_power_batch_3pcf(
       // Duplicate the final coordinate into both lanes. Reusing the
       // prepared reader preserves its interpolation arithmetic as well
       // as its radial sum; a separate scalar spline read would differ.
-      physics_v2d sum = simde_mm_setzero_pd();
+      v2d sum = simde_mm_setzero_pd();
       for (int node=0; node<count; node++) {
         const size_t cell = (size_t)node*capacity + index;
         const int pair_indices[2] = {indices[cell], indices[cell]};
         const double pair_fractions[2] = {fractions[cell], fractions[cell]};
         const physics_power_row* row = model->los_power + (size_t)2*count
           + node;
-        physics_v2d power = nla_power_pair(row, pair_indices,
+        v2d power = nla_power_pair(row, pair_indices,
           pair_fractions);
         if (parameters->feedback_amplitude != 0.0) {
           const double ratio = feedback_power_3pcf(model->feedback,
@@ -3868,14 +3867,14 @@ void physics_nla_power_batch_3pcf(
             parameters->feedback_amplitude);
           // Both lanes duplicate the same final ell coordinate, so one
           // broadcast ratio multiplies them identically.
-          const physics_v2d feedback_ratio = simde_mm_set1_pd(ratio);
+          const v2d feedback_ratio = simde_mm_set1_pd(ratio);
           // Apply the same feedback correction to both duplicate lanes.
           power = simde_mm_mul_pd(power, feedback_ratio);
         }
         // Broadcast the node's radial weight to both duplicate lanes.
-        const physics_v2d weight = simde_mm_set1_pd(radial_weight[node]);
+        const v2d weight = simde_mm_set1_pd(radial_weight[node]);
         // Multiply and accumulate exactly as in the paired loop.
-        const physics_v2d contribution = simde_mm_mul_pd(weight, power);
+        const v2d contribution = simde_mm_mul_pd(weight, power);
         // Add the identical radial contribution to both duplicate sums.
         sum = simde_mm_add_pd(sum, contribution);
       }
@@ -4101,7 +4100,7 @@ void physics_aperture_integrate_3pcf(
       // triangles in the same global order and never mix.
       if (filter + 1 < nfilter) {
         // Continue the two independent filter sums from preceding tiles.
-        physics_v2d sum = simde_mm_loadu_pd(output);
+        v2d sum = simde_mm_loadu_pd(output);
         for (int offset=0; offset<count; offset++) {
           const size_t triangle = start + (size_t)offset;
           const int second = (triangle/(size_t)nphi)%(size_t)nell;
@@ -4115,11 +4114,11 @@ void physics_aperture_integrate_3pcf(
             *aperture_filter_physics(closure[offset],
               filters[(size_t)3*filter + 5]);
           // set_pd puts filter+1 in the high lane, filter in the low lane.
-          const physics_v2d weights = simde_mm_set_pd(weight1, weight0);
+          const v2d weights = simde_mm_set_pd(weight1, weight0);
           // Both filters use the same projected B and integration measure.
-          const physics_v2d value = simde_mm_set1_pd(values[offset]);
+          const v2d value = simde_mm_set1_pd(values[offset]);
           // The scalar operation is sum_f += B_measure*U1_f*U2_f*U3_f.
-          const physics_v2d term = simde_mm_mul_pd(weights, value);
+          const v2d term = simde_mm_mul_pd(weights, value);
           // Each lane retains increasing global triangle order.
           sum = simde_mm_add_pd(sum, term);
         }
@@ -4137,7 +4136,7 @@ void physics_aperture_integrate_3pcf(
               filters[(size_t)3*filter + 2]);
           // Keep the vector path's separate product and addition
           // rounding when this is the last unpaired filter in the
-          // request (volatile; see the note at physics_v2d).
+          // request (volatile; see the note at v2d).
           volatile double term = values[offset]*weight;
           sum += term;
         }

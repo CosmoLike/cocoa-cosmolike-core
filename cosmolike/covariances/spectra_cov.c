@@ -22,7 +22,6 @@
 #include <omp.h>
 #endif
 
-typedef simde__m128d v2d;
 
 // ============================================================================
 // Radial inputs and all-pairs angular spectra for the covariance

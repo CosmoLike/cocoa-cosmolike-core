@@ -135,7 +135,7 @@ static int omp_get_thread_num(void) { return 0; }
 
 // Vector arithmetic. SIMD (single instruction, multiple data) applies
 // one operation to several numbers at once; each number occupies a
-// vector position called a lane. grid_v2d holds two doubles in one
+// vector position called a lane. v2d holds two doubles in one
 // 128-bit register, and the simde_mm_* calls are the portable SIMDe
 // versions of the x86 SSE2 instructions.
 //
@@ -145,7 +145,6 @@ static int omp_get_thread_num(void) { return 0; }
 // separately. Their scalar tails store each product in a volatile
 // double, which the compiler must write and read as written, so the
 // product cannot fuse with the addition.
-typedef simde__m128d grid_v2d;
 
 struct physics_grid_3pcf {
   physics_grid_settings_3pcf settings; // complete construction-time copy
@@ -1371,7 +1370,7 @@ static void prepare_multipole_grid(
             for (; order + 1<=lmax; order += 2) {
               // Set both lanes of the running sums to zero: the two
               // neighboring degrees accumulate independently.
-              grid_v2d sum = simde_mm_setzero_pd();
+              v2d sum = simde_mm_setzero_pd();
               const double* restrict pair_weights
                 = paired_weights + (size_t)order*count;
               for (int node=0; node<count; node++) {
@@ -1380,15 +1379,15 @@ static void prepare_multipole_grid(
                 // no vector-aligned address): the low lane takes index
                 // 2*node, degree L, and the high lane takes
                 // 2*node + 1, degree L+1.
-                const grid_v2d weight = simde_mm_loadu_pd(pair_weights
+                const v2d weight = simde_mm_loadu_pd(pair_weights
                   + (size_t)node*2);
                 // Broadcast the sampled B(mu[node]) into both lanes:
                 // the two degrees weight the same physical sample.
-                const grid_v2d value = simde_mm_set1_pd(values[node]);
+                const v2d value = simde_mm_set1_pd(values[node]);
                 // Multiply lane by lane: each lane now holds the
                 // scalar product weights[L,node]*values[node] for its
                 // own degree.
-                const grid_v2d term = simde_mm_mul_pd(weight, value);
+                const v2d term = simde_mm_mul_pd(weight, value);
                 // Add the term into the running sums, keeping the
                 // increasing mu-node order within each lane.
                 sum = simde_mm_add_pd(sum, term);
@@ -1409,7 +1408,7 @@ static void prepare_multipole_grid(
               double sum = 0.0;
               for (int node=0; node<count; node++) {
                 // Round the product before the addition, as the vector
-                // lanes do (volatile; see the note at grid_v2d).
+                // lanes do (volatile; see the note at v2d).
                 // Otherwise extending lmax by one would move this
                 // degree from a fused scalar tail into a separately
                 // rounded vector lane and change the stored bits.
@@ -2539,7 +2538,7 @@ void physics_grid_query_evaluate_3pcf(
         const size_t point = (size_t)first*nell + second;
         // Set both running sums to zero; each lane accumulates its own
         // output element.
-        grid_v2d sum = simde_mm_setzero_pd();
+        v2d sum = simde_mm_setzero_pd();
         for (int part=0; part<2; part++) {
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
             continue;
@@ -2554,16 +2553,16 @@ void physics_grid_query_evaluate_3pcf(
             // the high lane: the high lane holds the ell2[second+1]
             // cell's value tables[base1 + ...] and the low lane the
             // ell2[second] cell's value tables[base0 + ...].
-            const grid_v2d values = simde_mm_set_pd(
+            const v2d values = simde_mm_set_pd(
               tables[base1 + offsets[corner]], tables[base0 + offsets[corner]]);
             // The matching corner weights in the same lane order: the
             // high lane takes fractions[(point+1)*4 + corner] and the
             // low lane fractions[point*4 + corner].
-            const grid_v2d weights = simde_mm_set_pd(
+            const v2d weights = simde_mm_set_pd(
               fractions[(point + 1)*4 + corner], fractions[point*4 + corner]);
             // Multiply lane by lane: one corner's bilinear
             // contribution, weight times table value, for each output.
-            const grid_v2d term = simde_mm_mul_pd(weights, values);
+            const v2d term = simde_mm_mul_pd(weights, values);
             // Add into the running sums; both lanes keep the same
             // part-then-corner addition order as the scalar tail.
             sum = simde_mm_add_pd(sum, term);
@@ -2587,7 +2586,7 @@ void physics_grid_query_evaluate_3pcf(
             + order)*plane + cells[point];
           for (int corner=0; corner<4; corner++) {
             // Round the product before the addition, as the vector
-            // lanes do (volatile; see the note at grid_v2d); strict
+            // lanes do (volatile; see the note at v2d); strict
             // floating-point flags alone do not forbid the fusion.
             // Otherwise a query with one more ell value would change
             // earlier outputs when a scalar tail becomes a vector lane.
