@@ -1,3 +1,5 @@
+#include "cosmolike/cluster_data_vector/halo_wrapper_cluster.hpp"
+
 #include <cmath>
 #include <cstdlib>
 
@@ -12,7 +14,6 @@
 #include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 #include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
 #include "cosmolike/cluster_data_vector/halo_cluster.h"
-#include "cosmolike/cluster_data_vector/halo_wrapper_cluster.hpp"
 
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the cluster halo model (halo_cluster.c), the
@@ -229,6 +230,10 @@ double prob_richness_bin_given_m_cpp(
 {
   check_finite("prob_richness_bin_given_m_cpp", z);
   check_finite("prob_richness_bin_given_m_cpp", lnM);
+  if (!(z > -1.0)) {
+    spdlog::critical("prob_richness_bin_given_m_cpp: z must exceed -1");
+    exit(1);
+  }
   return prob_richness_bin_given_m(lnM, z, nl);
 }
 
@@ -256,6 +261,10 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
   check_richness_bins("prob_richness_bin_given_m_cpp");
   check_samples("prob_richness_bin_given_m_cpp", "lnM", lnM);
   check_samples("prob_richness_bin_given_m_cpp", "z", z);
+  if (!(z.min() > -1.0)) {
+    spdlog::critical("prob_richness_bin_given_m_cpp: z must exceed -1");
+    exit(1);
+  }
 
   arma::Cube<double> result(lnM.n_elem,
                             z.n_elem,

@@ -273,18 +273,29 @@ static void mor_check(void)
     log_fatal("cluster.mor_model = %d not supported", cluster.mor_model);
     exit(1);
   }
+  for (int i=0; i<4; i++) {
+    if (!isfinite(cluster.mor[i])) {
+      log_fatal("MOR parameter cluster.mor[%d] = %g must be finite", i,
+                cluster.mor[i]);
+      exit(1);
+    }
+  }
   if (!(cluster.mor[2] > 0.0)) {
     log_fatal("MOR scatter sigma_int = cluster.mor[2] = %g must be > 0",
               cluster.mor[2]);
     exit(1);
   }
-  if (!(cluster.mor_pivot_mass > 0.0) || !(cluster.mor_pivot_1pz > 0.0)) {
+  if (!isfinite(cluster.mor_pivot_mass) ||
+      !isfinite(cluster.mor_pivot_1pz) ||
+      !(cluster.mor_pivot_mass > 0.0) || !(cluster.mor_pivot_1pz > 0.0)) {
     log_fatal("MOR pivots M_piv = %g, 1 + z_piv = %g must be > 0",
               cluster.mor_pivot_mass, cluster.mor_pivot_1pz);
     exit(1);
   }
   for (int nl=0; nl<cluster.richness_nbin; nl++) {
-    if (!(cluster.richness[RANGE_MIN][nl] > 0.0) ||
+    if (!isfinite(cluster.richness[RANGE_MIN][nl]) ||
+        !isfinite(cluster.richness[RANGE_MAX][nl]) ||
+        !(cluster.richness[RANGE_MIN][nl] > 0.0) ||
         !(cluster.richness[RANGE_MAX][nl] > cluster.richness[RANGE_MIN][nl])) {
       log_fatal("richness bin %d = [%g, %g) is not a valid interval", nl,
                 cluster.richness[RANGE_MIN][nl],
@@ -316,6 +327,10 @@ double prob_richness_bin_given_m(
 {
   if (nl < 0 || nl > cluster.richness_nbin - 1) {
     log_fatal("error in selecting richness bin nl = %d", nl);
+    exit(1);
+  }
+  if (!isfinite(lnM) || !isfinite(z) || !(z > -1.0)) {
+    log_fatal("invalid MOR inputs lnM = %g, z = %g (need z > -1)", lnM, z);
     exit(1);
   }
   mor_check();
@@ -805,9 +820,9 @@ static void cluster_mass_tables(void)
     const int alpha_fixed = (CLUSTER_HMF_ALPHA_FIXED == cluster.hmf_alpha_mode);
 
     // --- 2a. INPUT CHECKS ---
-    if (cluster.zdist_nbin < 1) {
-      log_fatal("cluster redshift bins not set (cluster.zdist_nbin = %d)",
-                cluster.zdist_nbin);
+    if (cluster.zdist_nbin < 1 || cluster.zdist_nbin > MAX_SIZE_ARRAYS) {
+      log_fatal("cluster.zdist_nbin = %d not in [1, %d]",
+                cluster.zdist_nbin, MAX_SIZE_ARRAYS);
       exit(1);
     }
     if (cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED &&
@@ -1108,6 +1123,10 @@ double ncl_richness(
     const int nl
   )
 {
+  if (!isfinite(a)) {
+    log_fatal("invalid scale factor a = %g in ncl_richness", a);
+    exit(1);
+  }
   if (nl < 0 || nl > cluster.richness_nbin - 1) {
     log_fatal("error in selecting richness bin nl = %d", nl);
     exit(1);
@@ -1139,6 +1158,10 @@ double bcl_richness(
     const int nl
   )
 {
+  if (!isfinite(a)) {
+    log_fatal("invalid scale factor a = %g in bcl_richness", a);
+    exit(1);
+  }
   if (nl < 0 || nl > cluster.richness_nbin - 1) {
     log_fatal("error in selecting richness bin nl = %d", nl);
     exit(1);

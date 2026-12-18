@@ -50,6 +50,8 @@
 // tables copy them.
 // ============================================================================
 
+#include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -210,6 +212,7 @@ static const double ALIGNMENT_SLACK = 1.0e-6;
 static struct {
   uint64_t cache[2];              // [0] Ntable.random, [1] cluster.random_zdist
   int nbin;                       // cluster redshift bins of the allocation
+  int capacity;                   // maximum length across the fine grids
   int n[MAX_SIZE_ARRAYS];         // fine z nodes of bin ni, both edges included
   double zmin[MAX_SIZE_ARRAYS];   // support of bin ni = first fine node
   double zmax[MAX_SIZE_ARRAYS];   // support of bin ni = last fine node
@@ -329,7 +332,8 @@ static void selection_kernel_table(void)
     for (int j=0; j<nz_input-1; j++) {
       const double step = z_input[j+1] - z_input[j];
 
-      if (!(step > 0.0)) {
+      if (!isfinite(z_input[j]) || !isfinite(z_input[j+1]) ||
+          !(step > 0.0)) {
         log_fatal("cluster kernel z column not strictly increasing at "
           "row %d", j);
         exit(1);
@@ -342,7 +346,8 @@ static void selection_kernel_table(void)
       const double zmin = cluster.zdist_z[RANGE_MIN][ni];
       const double zmax = cluster.zdist_z[RANGE_MAX][ni];
 
-      if (!(zmin > 0.0) || !(zmax > zmin)) {
+      if (!isfinite(zmin) || !isfinite(zmax) ||
+          !(zmin > 0.0) || !(zmax > zmin)) {
         log_fatal("invalid support of cluster bin %d: [%e, %e] (need "
           "0 < zmin < zmax)", ni, zmin, zmax);
         exit(1);
@@ -362,7 +367,12 @@ static void selection_kernel_table(void)
     const double dz_bound =
       DZ_FINE_REFERENCE/((double) Ntable.nz_fine_sampling_factor);
 
-    int refinement = (int) ceil(dz_input/dz_bound - ALIGNMENT_SLACK);
+    const double ratio = ceil(dz_input/dz_bound - ALIGNMENT_SLACK);
+    if (!isfinite(ratio) || ratio > INT_MAX) {
+      log_fatal("cluster redshift subdivision is too large");
+      exit(1);
+    }
+    int refinement = (int) ratio;
     if (refinement < 1) {
       refinement = 1;
     }
@@ -378,7 +388,12 @@ static void selection_kernel_table(void)
       const double width =
           cluster.zdist_z[RANGE_MAX][ni] - cluster.zdist_z[RANGE_MIN][ni];
 
-      int n_steps = (int) ceil(width/dz_target - ALIGNMENT_SLACK);
+      const double steps = ceil(width/dz_target - ALIGNMENT_SLACK);
+      if (!isfinite(steps) || steps > INT_MAX - 1) {
+        log_fatal("cluster bin %d: too many fine redshift nodes", ni);
+        exit(1);
+      }
+      int n_steps = (int) steps;
       if (n_steps < 1) {
         n_steps = 1;
       }
@@ -402,6 +417,7 @@ static void selection_kernel_table(void)
       free(phi_.phi);
     }
 
+    phi_.capacity = n_max;
     phi_.nbin = nbin;
     phi_.phi  = (double**) malloc2d(nbin, n_max);
 
@@ -457,6 +473,10 @@ static void selection_kernel_table(void)
 // ---------------------------------------------------------------------------
 double phi_cluster(const double z, const int ni)
 {
+  if (!isfinite(z)) {
+    log_fatal("invalid redshift z = %g in phi_cluster", z);
+    exit(1);
+  }
   selection_kernel_table();
 
   if (ni < 0 || ni > cluster.zdist_nbin - 1) {
@@ -506,6 +526,7 @@ static struct {
   int nrows;                      // kernel rows per bin: 1 (volume) or
                                   //   cluster.richness_nbin (abundance)
   int n_a;                        // nodes of the a grid of g (every bin)
+  int n_z;                        // largest fine z grid in nz allocation
   double amin[MAX_SIZE_ARRAYS];   // a grid of bin ni: first node a(zmax),
   double da[MAX_SIZE_ARRAYS];     //   step, and 1/step; the last node is
   double inv_da[MAX_SIZE_ARRAYS]; //   a = 1 (today)
@@ -629,6 +650,17 @@ static int kernel_row(const int nl)
 // ---------------------------------------------------------------------------
 static void cluster_kernel_tables(void)
 {
+  selection_kernel_table(); // current fine z dimensions for allocation check
+  const int refinement = Ntable.nz_fine_sampling_factor;
+  if (Ntable.N_a < 2 || refinement < 1 ||
+      Ntable.N_a - 1 > (INT_MAX - 1)/refinement) {
+    log_fatal("invalid cluster a grid: N_a=%d, refinement=%d",
+      Ntable.N_a, refinement);
+    exit(1);
+  }
+  const int n_a = refinement*(Ntable.N_a - 1) + 1;
+  const int n_max = phi_.capacity;
+
   // n_A(z) depends on the MOR only through the abundance kernel: the
   // volume kernel ignores MOR changes (key slot held at 0)
   uint64_t mor_key = 0;
@@ -645,15 +677,9 @@ static void cluster_kernel_tables(void)
       fdiff2(kernel_.cache[2], cluster.random_zdist) ||
       fdiff2(kernel_.cache[3], cluster.random_model) ||
       kernel_.nbin != cluster.zdist_nbin ||
-      kernel_.nrows != kernel_nrows())
+      kernel_.nrows != kernel_nrows() ||
+      kernel_.n_a != n_a || kernel_.n_z != n_max)
   {
-    selection_kernel_table(); // the fine z grids the tables live on
-
-    if (Ntable.N_a < 2) {
-      log_fatal("invalid Ntable.N_a = %d", Ntable.N_a);
-      exit(1);
-    }
-
     if (kernel_.nz != NULL) {
       free(kernel_.nz);
       free(kernel_.g);
@@ -661,14 +687,8 @@ static void cluster_kernel_tables(void)
 
     kernel_.nbin  = phi_.nbin;
     kernel_.nrows = kernel_nrows();
-    kernel_.n_a   = Ntable.nz_fine_sampling_factor*(Ntable.N_a - 1) + 1;
-
-    int n_max = 0;
-    for (int ni=0; ni<kernel_.nbin; ni++) {
-      if (phi_.n[ni] > n_max) {
-        n_max = phi_.n[ni];
-      }
-    }
+    kernel_.n_a   = n_a;
+    kernel_.n_z   = n_max;
 
     kernel_.nz = (double***) malloc3d(kernel_.nbin, kernel_.nrows, n_max);
     kernel_.g  = (double***) malloc3d(kernel_.nbin, kernel_.nrows,
@@ -706,13 +726,6 @@ static void cluster_kernel_tables(void)
     const int nbin      = kernel_.nbin;
     const int nrows     = kernel_.nrows;
     const int abundance = (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode);
-
-    int n_max = 0;
-    for (int ni=0; ni<nbin; ni++) {
-      if (phi_.n[ni] > n_max) {
-        n_max = phi_.n[ni];
-      }
-    }
 
     // per-refill work arrays (freed at the end of the refill)
     double* chi_node     = (double*) malloc1d(n_max);       // chi(z_k)
@@ -783,12 +796,28 @@ static void cluster_kernel_tables(void)
           const double dz = fine_z_node(ni, k+1) - fine_z_node(ni, k);
           norm += 0.5*dz*(n_z[k] + n_z[k+1]);
         }
-
-        double inv_norm = 0.0;
-        if (norm > 0.0) {
-          inv_norm = 1.0/norm;
+        if (!isfinite(norm)) {
+          log_fatal("cluster bin %d, richness bin %d: non-finite kernel "
+            "norm = %e", ni, row, norm);
+          exit(1);
         }
-        else if (abundance) {
+
+        if (norm >= DBL_MIN) {
+          const double inv_norm = 1.0/norm;
+          for (int k=0; k<n_fine; k++) {
+            n_z[k] *= inv_norm;
+          }
+        }
+        else if (norm > 0.0) {
+          // The reciprocal can overflow even when the ratio is finite.
+          for (int k=0; k<n_fine; k++) {
+            n_z[k] /= norm;
+          }
+        }
+        else if (abundance && norm == 0.0) {
+          for (int k=0; k<n_fine; k++) {
+            n_z[k] = 0.0;
+          }
           log_warn("cluster bin %d, richness bin %d: no clusters predicted "
             "(norm = %e); kernel set to 0", ni, row, norm);
         }
@@ -796,10 +825,6 @@ static void cluster_kernel_tables(void)
           log_fatal("cluster bin %d: dV/dz <phi|z> integrates to %e "
             "(empty selection kernel)", ni, norm);
           exit(1);
-        }
-
-        for (int k=0; k<n_fine; k++) {
-          n_z[k] *= inv_norm;
         }
 
         // --- 5. RUNNING SUMS P, Q FROM THE FAR EDGE ---
@@ -902,6 +927,10 @@ static void cluster_kernel_tables(void)
 // ---------------------------------------------------------------------------
 double nz_cluster(const double z, const int ni, const int nl)
 {
+  if (!isfinite(z)) {
+    log_fatal("invalid redshift z = %g in nz_cluster", z);
+    exit(1);
+  }
   cluster_kernel_tables();
 
   if (ni < 0 || ni > cluster.zdist_nbin - 1) {

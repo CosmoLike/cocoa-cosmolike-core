@@ -12,9 +12,6 @@
 #include <armadillo>
 #include <pybind11/pybind11.h>
 
-// cosmolike: the core interface (RandomNumber, read_table, the Mx2pt sizes)
-#include "cosmolike/generic_interface.hpp"
-
 // cosmolike: the cluster contract (every header carries its extern "C" guard)
 #include "cosmolike/cluster_data_vector/structs_cluster.h"
 
@@ -74,6 +71,9 @@ namespace cosmolike_interface
 // lists, read-only arrays or strided views without changing their storage.
 arma::Col<double> cluster_column(const pybind11::object& input);
 arma::Mat<double> cluster_matrix(const pybind11::object& input);
+
+// Build cluster pair maps on the calling thread before threaded readers.
+void warmup_cluster_pair_maps();
 
 // ---------------------------------------------------------------------------
 // Block indices of the joint data vector (the order of the layout above).
@@ -196,7 +196,6 @@ class IPCluster
     arma::Mat<double> cov_masked_;
     arma::Mat<double> inv_cov_masked_;
     arma::Col<double> data_masked_sqzd_;
-    arma::Mat<double> cov_masked_sqzd_;
     arma::Mat<double> inv_cov_masked_sqzd_;
     IPCluster() = default;
     IPCluster(IPCluster const&) = delete;

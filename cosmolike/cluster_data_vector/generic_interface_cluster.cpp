@@ -1,6 +1,6 @@
 #include "cosmolike/cluster_data_vector/generic_interface_cluster.hpp"
+#include "cosmolike/generic_interface.hpp"
 #include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
-#include "cosmolike/cluster_data_vector/radial_weights_cluster.h"
 #include "cosmolike/cluster_data_vector/halo_cluster.h"
 #include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
 #include <algorithm>
@@ -12,6 +12,7 @@
 #include <fstream>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 using namespace std::literals; // enables "sv" literal
 
 // boost library
@@ -63,7 +64,8 @@ arma::Col<double> cluster_column(const pybind11::object& input)
   }
   arma::Col<double> result(values.size());
   if (result.n_elem) {
-    std::memcpy(result.memptr(), values.data(), values.nbytes());
+    std::memcpy(result.memptr(),
+      static_cast<const pybind11::array&>(values).data(), values.nbytes());
   }
   return result;
 }
@@ -77,7 +79,8 @@ arma::Mat<double> cluster_matrix(const pybind11::object& input)
   const auto columns = 1 == values.ndim() ? 1 : values.shape(1);
   arma::Mat<double> result(values.shape(0), columns);
   if (result.n_elem) {
-    std::memcpy(result.memptr(), values.data(), values.nbytes());
+    std::memcpy(result.memptr(),
+      static_cast<const pybind11::array&>(values).data(), values.nbytes());
   }
   return result;
 }
@@ -131,7 +134,7 @@ static int any_cluster_probe()
 // reader of those counts calls this first. Any reader runs the builder;
 // the calls below respect each reader's range checks.
 // ---------------------------------------------------------------------------
-static void warmup_cluster_pair_maps()
+void warmup_cluster_pair_maps()
 {
   if (cluster.zdist_nbin > 0 && redshift.shear_nbin > 0) {
     (void) N_cs(0, 0);
@@ -1624,7 +1627,6 @@ void IPCluster::reset()
   this->cov_masked_.reset();
   this->inv_cov_masked_.reset();
   this->data_masked_sqzd_.reset();
-  this->cov_masked_sqzd_.reset();
   this->inv_cov_masked_sqzd_.reset();
 }
 
@@ -1926,7 +1928,8 @@ static matrix read_npy_packed_upper_cov(
       h += c;
     }
   }
-  const size_t npacked = static_cast<size_t>(n)*static_cast<size_t>(n + 1)/2;
+  const size_t npacked = static_cast<size_t>(n)
+                       * (static_cast<size_t>(n) + 1)/2;
   const std::string shape = fmt::format("'shape':({},)", npacked);
   if (std::string::npos == h.find("'descr':'<f8'") ||
       std::string::npos == h.find("'fortran_order':False") ||
@@ -2026,7 +2029,7 @@ void IPCluster::set_inv_cov(std::string cov_filename)
   // --- 2. FULL MASKED MATRIX ---
 
   this->cov_masked_.zeros(this->ndata_, this->ndata_);
-  for (int r=0; r<static_cast<int>(table.n_rows); r++) {
+  for (arma::uword r=0; r<table.n_rows; r++) {
     const double raw_j = table(r,0);
     const double raw_k = table(r,1);
     if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
@@ -2066,7 +2069,8 @@ void IPCluster::set_inv_cov(std::string cov_filename)
 
   // --- 3. SQUEEZE ---
 
-  this->cov_masked_sqzd_.zeros(this->ndata_sqzd_, this->ndata_sqzd_);
+  matrix cov_masked_sqzd(this->ndata_sqzd_, this->ndata_sqzd_,
+                         arma::fill::zeros);
   for (int i=0; i<this->ndata_; i++) {
     if (0 == this->mask_(i)) {
       continue;
@@ -2075,7 +2079,7 @@ void IPCluster::set_inv_cov(std::string cov_filename)
       if (1 == this->mask_(j)) {
         const int a = this->index_sqzd_(i);
         const int b = this->index_sqzd_(j);
-        this->cov_masked_sqzd_(a,b) = this->cov_masked_(i,j);
+        cov_masked_sqzd(a,b) = this->cov_masked_(i,j);
       }
     }
   }
@@ -2093,9 +2097,9 @@ void IPCluster::set_inv_cov(std::string cov_filename)
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
 
   for (int a=0; a<this->ndata_sqzd_; a++) {
-    if (!(this->cov_masked_sqzd_(a,a) > 0.0)) [[unlikely]] {
+    if (!(cov_masked_sqzd(a,a) > 0.0)) [[unlikely]] {
       critical("{}: non-positive variance {} at unmasked squeezed entry {}",
-        fname, this->cov_masked_sqzd_(a,a), a);
+        fname, cov_masked_sqzd(a,a), a);
       exit(1);
     }
   }
@@ -2112,8 +2116,8 @@ void IPCluster::set_inv_cov(std::string cov_filename)
   // run. It gives the yes/no answer of an eigenvalue scan at a fraction of
   // the cost. L itself is not used and is released at once; the inverse
   // below still comes from solve(R, I).
-  const vector inv_sigma = 1.0/arma::sqrt(this->cov_masked_sqzd_.diag());
-  const matrix corr = this->cov_masked_sqzd_ % (inv_sigma*inv_sigma.t());
+  const vector inv_sigma = 1.0/arma::sqrt(cov_masked_sqzd.diag());
+  const matrix corr = cov_masked_sqzd % (inv_sigma*inv_sigma.t());
   matrix chol_factor;
   if (!arma::chol(chol_factor, corr, "lower")) [[unlikely]] {
     critical("{}: masked correlation matrix not positive definite", fname);

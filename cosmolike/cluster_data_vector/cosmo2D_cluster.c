@@ -78,6 +78,7 @@
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/IA.h"
+#include "cosmolike/halo_profile.h"
 #include "cosmolike/radial_weights.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
@@ -307,82 +308,16 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
 
 
 // ============================================================================
-// [SECTION] SIMDe VECTORS AND FUSED MULTIPLY-ADDS (private copies of halo.c's)
+// [SECTION] SIMDe VECTORS AND FUSED MULTIPLY-ADDS
 // ============================================================================
 //
-// The explicit vector code of this file goes through SIMDe
-// (simde/x86/avx2.h and fma.h): AVX2 on x86-64, NEON on arm64, from one
-// source. basics.h supplies these types in both optimized and debug
-// builds. Scalar calls handle individual points and incomplete vectors.
-//
-// A v4d holds four doubles side by side, its "lanes" 0, 1, 2, 3 (one AVX2
-// register on x86-64, two NEON registers on arm64); a v2d holds two: one
-// half of a v4d. Vector variables carry a v prefix.
-//
-// halo.c keeps its fused multiply-add helpers (nfw_fmadd4) static, so
-// this file holds its own copy (as halo_cluster.c does). Both helpers are
-// always inlined: on arm64 a v4d is a union of two NEON registers and a
-// real call would pass it through memory.
-typedef simde__m256d v4d;   // 4 doubles
-typedef simde__m128d v2d;   // 2 doubles: one half of a v4d
-
-
-// ---------------------------------------------------------------------------
-// limber_fmadd4: a*b + c on four lanes with one rounding.
-//
-// A fused multiply-add keeps the product a*b exact and rounds only the
-// final sum; a separate multiply and add rounds twice, and the two results
-// can differ in the last bit. The compiler fuses the scalar a*b + c of
-// the reference loops, so a vector path must fuse the same products at
-// the same places to stay bitwise equal to them.
-//
-// With native x86 FMA, simde_mm256_fmadd_pd is one AVX2 instruction.
-// Without it (arm64) SIMDe writes that call as a multiply and then an
-// add, two roundings, while the two-lane simde_mm_fmadd_pd is a real
-// fused NEON instruction: the v4d is split into its two v2d halves (lanes
-// 0,1 low, lanes 2,3 high), each half is fused, and the halves are joined
-// again. Lane l of the result is a[l]*b[l] + c[l] either way.
-// ---------------------------------------------------------------------------
-static inline __attribute__((always_inline)) v4d limber_fmadd4(
-    const v4d va,   // a on four lanes
-    const v4d vb,   // b on four lanes
-    const v4d vc    // c on four lanes
-  )
-{
-#ifdef SIMDE_X86_FMA_NATIVE
-  // a*b + c on all four lanes, one fused instruction
-  return simde_mm256_fmadd_pd(va, vb, vc);
-#else
-  // the low half of each input (castpd256_pd128 keeps the lower two
-  // doubles; it moves no data)
-  const v2d va_low = simde_mm256_castpd256_pd128(va);  // a, lanes 0,1
-  const v2d vb_low = simde_mm256_castpd256_pd128(vb);  // b, lanes 0,1
-  const v2d vc_low = simde_mm256_castpd256_pd128(vc);  // c, lanes 0,1
-
-  // the high half of each input (extractf128_pd(v, 1) takes the upper
-  // two doubles)
-  const v2d va_high = simde_mm256_extractf128_pd(va, 1);  // a, lanes 2,3
-  const v2d vb_high = simde_mm256_extractf128_pd(vb, 1);  // b, lanes 2,3
-  const v2d vc_high = simde_mm256_extractf128_pd(vc, 1);  // c, lanes 2,3
-
-  // a*b + c fused on lanes 0,1
-  const v2d vlow  = simde_mm_fmadd_pd(va_low, vb_low, vc_low);
-
-  // a*b + c fused on lanes 2,3
-  const v2d vhigh = simde_mm_fmadd_pd(va_high, vb_high, vc_high);
-
-  // join the halves: set_m128d(high, low) puts vlow in lanes 0,1 and
-  // vhigh in lanes 2,3
-  return simde_mm256_set_m128d(vhigh, vlow);
-#endif
-}
-
+// halo_profile.h supplies v4d, v2d and the fused four-lane multiply-add.
 
 // ---------------------------------------------------------------------------
 // limber_fmsub4: a*b - c on four lanes with one rounding, the vector form
 // of the scalar a*b - c that the compiler fuses.
 //
-// Written as a*b + (-c) through limber_fmadd4: IEEE 754 defines x - y as
+// Written as a*b + (-c) through nfw_fmadd4: IEEE 754 defines x - y as
 // x + (-y), so the two are the same double, signed zeros included. -c is
 // exact: xor with -0.0 (only the sign bit set) flips the sign bit of each
 // lane and touches nothing else. SIMDe's own simde_mm256_fmsub_pd is not
@@ -402,7 +337,7 @@ static inline __attribute__((always_inline)) v4d limber_fmsub4(
   const v4d vminus_c = simde_mm256_xor_pd(vc, vsign_bit);
 
   // a*b + (-c), one rounding
-  return limber_fmadd4(va, vb, vminus_c);
+  return nfw_fmadd4(va, vb, vminus_c);
 }
 
 
@@ -842,7 +777,7 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
   // every node, with the multiply-adds fused where the compiler fuses the
   // scalar expressions: the product (y[j+1] - y[j])*inv_h into the
   // subtraction that forms b (limber_fmsub4) and the three t*(..) + ..
-  // of the Horner form (limber_fmadd4). c[j+1] + 2.0*c[j] is the same
+  // of the Horner form (nfw_fmadd4). c[j+1] + 2.0*c[j] is the same
   // double fused or not (2 c[j] is exact), and the divisions stay
   // divisions.
   //
@@ -919,13 +854,13 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
       // first, each dx*(..) + .. fused
 
       // c[j] + dx d
-      const v4d vinner = limber_fmadd4(vdx, vd, vc0);
+      const v4d vinner = nfw_fmadd4(vdx, vd, vc0);
 
       // b + dx (c[j] + dx d)
-      const v4d vouter = limber_fmadd4(vdx, vinner, vb);
+      const v4d vouter = nfw_fmadd4(vdx, vinner, vb);
 
       // y[j] + dx (b + dx (c[j] + dx d))
-      const v4d vdense = limber_fmadd4(vdx, vouter, vy0);
+      const v4d vdense = nfw_fmadd4(vdx, vouter, vy0);
 
       // to dense[i..i+3] (storeu writes the four lanes to memory)
       simde_mm256_storeu_pd(dense + i, vdense);
@@ -970,28 +905,33 @@ static void limber_table_cluster_update(
   int refill = 0;
 
   // --- 1. GEOMETRY ---
+  const int nell_house = Ntable.N_ell[NODES_DENSE];
+  if (nell_house < 4 ||
+      nell_house - 1 > (INT_MAX - 1)/CLUSTER_ELL_REFINEMENT) {
+    log_fatal("invalid Ntable.N_ell[NODES_DENSE] = %d", nell_house);
+    exit(1);
+  }
+  const int nell = CLUSTER_ELL_REFINEMENT*(nell_house - 1) + 1;
+  int nexact = nell_house;
+  if (1 == smooth_in_ln_ell && Ntable.N_ell[NODES_COARSE] > 3 &&
+      Ntable.N_ell[NODES_COARSE] < nell_house) {
+    nexact = Ntable.N_ell[NODES_COARSE];
+  }
+  const double ell_min = fmax(limits.LMIN_tab, 1.0);
+  const double ell_max = Ntable.LMAX + 1.0;
+  if (!(ell_max > ell_min)) {
+    log_fatal("invalid cluster multipole range [%g, %g]", ell_min, ell_max);
+    exit(1);
+  }
+  const double log_min = log(ell_min);
+  const double log_max = log(ell_max);
   if (NULL == T->tab ||
       fdiff2(T->cache_ntable, Ntable.random) ||
-      nrows != T->nrows ||
+      nrows != T->nrows || nell != T->nell || nexact != T->nexact ||
+      log_min != T->lim[0] || log_max != T->lim[1] ||
       smooth_in_ln_ell != T->smooth_in_ln_ell)
   {
     limber_table_cluster_free(T);
-
-    // the spline needs at least four nodes
-    const int nell_house = Ntable.N_ell[NODES_DENSE];
-    if (nell_house < 4) {
-      log_fatal("Ntable.N_ell[NODES_DENSE] = %d < 4", nell_house);
-      exit(1);
-    }
-
-    int nexact = nell_house;
-    if (1 == smooth_in_ln_ell &&
-        Ntable.N_ell[NODES_COARSE] > 3 &&
-        Ntable.N_ell[NODES_COARSE] < nell_house)
-    {
-      nexact = Ntable.N_ell[NODES_COARSE];
-    }
-    const int nell = CLUSTER_ELL_REFINEMENT*(nell_house - 1) + 1;
 
     T->nrows            = nrows;
     T->nell             = nell;
@@ -1000,8 +940,8 @@ static void limber_table_cluster_update(
 
     // same l range as cosmo2D.c: from the first multipole the real-space
     // sums read from the table to one past the last one they need
-    T->lim[0] = log(fmax(limits.LMIN_tab, 1.0));
-    T->lim[1] = log(Ntable.LMAX + 1.0);
+    T->lim[0] = log_min;
+    T->lim[1] = log_max;
     T->lim[2] = (T->lim[1] - T->lim[0])/((double) nell - 1.0);
 
     T->dlnx = (T->lim[1] - T->lim[0])/((double) nexact - 1.0);
@@ -1050,6 +990,31 @@ static void limber_table_cluster_update(
 
 
 // ---------------------------------------------------------------------------
+// The non-Limber split also evaluates the monopole internally. These
+// checks apply to the public Limber calls and positive table nodes only.
+// ---------------------------------------------------------------------------
+static void check_cluster_ell(const double ell)
+{
+  if (!(ell > 0.0) || !isfinite(ell)) {
+    log_fatal("invalid cluster multipole l = %e", ell);
+    exit(1);
+  }
+}
+
+static void check_cluster_batch(
+    const double* ells,
+    const int nell,
+    const void* output
+  )
+{
+  if (NULL == ells || NULL == output || nell <= 0) {
+    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+    exit(1);
+  }
+}
+
+
+// ---------------------------------------------------------------------------
 // Read row `row` of a table at multipole l (linear in ln l, the core's
 // interpol1d; outside the grid it warns and extrapolates, as cosmo2D.c).
 // ---------------------------------------------------------------------------
@@ -1059,10 +1024,6 @@ static double limber_table_cluster_read(
     const double l
   )
 {
-  if (!(l > 0.0) || !isfinite(l)) {
-    log_fatal("invalid cluster multipole l = %e", l);
-    exit(1);
-  }
   const double lnl = log(l);
 
   if (lnl < T->lim[0]) {
@@ -1606,15 +1567,9 @@ static void C_cs_tomo_limber_batch_rows(
     double** rows        // out [cs_npowerspectra*richness_nbin][nell]
   )
 {
-  if (NULL == ells || nell <= 0) {
-    log_fatal("invalid cluster multipole array (nell = %d)", nell);
-    exit(1);
-  }
+  check_cluster_batch(ells, nell, rows);
   for (int i = 0; i < nell; i++) {
-    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-      log_fatal("invalid cluster multipole l = %e", ells[i]);
-      exit(1);
-    }
+    check_cluster_ell(ells[i]);
   }
   check_cluster_setup_cs();
 
@@ -1652,6 +1607,7 @@ void C_cs_tomo_limber_nointerp_ells(
     double*** out        // out [cs_npowerspectra][richness_nbin][nell]
   )
 {
+  check_cluster_batch(ells, nell, out);
   check_cluster_setup_cs();
 
   const int nbin_richness = cluster.richness_nbin;
@@ -1708,6 +1664,7 @@ double C_cs_tomo_limber(
     const int ns     // source redshift bin
   )
 {
+  check_cluster_ell(l);
   check_cluster_setup_cs();
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -1896,15 +1853,9 @@ static void C_cc_tomo_limber_batch_rows(
     double** rows        // out [cc_npowerspectra*npairs_richness][nell]
   )
 {
-  if (NULL == ells || nell <= 0) {
-    log_fatal("invalid cluster multipole array (nell = %d)", nell);
-    exit(1);
-  }
+  check_cluster_batch(ells, nell, rows);
   for (int i = 0; i < nell; i++) {
-    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-      log_fatal("invalid cluster multipole l = %e", ells[i]);
-      exit(1);
-    }
+    check_cluster_ell(ells[i]);
   }
   check_cluster_setup_cc();
 
@@ -1938,6 +1889,7 @@ void C_cc_tomo_limber_nointerp_ells(
     double*** out        // out [cc_npowerspectra][npairs_richness][nell]
   )
 {
+  check_cluster_batch(ells, nell, out);
   check_cluster_setup_cc();
 
   const int nbin_cluster    = cluster.cc_npowerspectra;
@@ -2015,6 +1967,7 @@ double C_cc_tomo_limber(
     const int ni     // cluster redshift bin (0 .. cc_npowerspectra-1)
   )
 {
+  check_cluster_ell(l);
   check_cluster_setup_cc();
 
   if (nl1 < 0 || nl1 > cluster.richness_nbin - 1 ||
@@ -2243,15 +2196,9 @@ static void C_cg_tomo_limber_batch_rows(
     double** rows        // out [cg_npowerspectra*richness_nbin][nell]
   )
 {
-  if (NULL == ells || nell <= 0) {
-    log_fatal("invalid cluster multipole array (nell = %d)", nell);
-    exit(1);
-  }
+  check_cluster_batch(ells, nell, rows);
   for (int i = 0; i < nell; i++) {
-    if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-      log_fatal("invalid cluster multipole l = %e", ells[i]);
-      exit(1);
-    }
+    check_cluster_ell(ells[i]);
   }
   check_cluster_setup_cg();
 
@@ -2285,6 +2232,7 @@ void C_cg_tomo_limber_nointerp_ells(
     double*** out        // out [cg_npowerspectra][richness_nbin][nell]
   )
 {
+  check_cluster_batch(ells, nell, out);
   check_cluster_setup_cg();
 
   const int nbin_richness = cluster.richness_nbin;
@@ -2340,6 +2288,7 @@ double C_cg_tomo_limber(
     const int ng     // lens (galaxy) redshift bin
   )
 {
+  check_cluster_ell(l);
   check_cluster_setup_cg();
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -2556,13 +2505,9 @@ static double** legendre_kernel_cluster(const int spin)
 
 
 // ---------------------------------------------------------------------------
-// Growth pivot of each cluster bin: a_piv = 1/(1 + zbar), zbar the mean
-// redshift of the bin's radial kernel nz_cluster at richness bin 0
-// (with the volume kernel the shape is richness independent; with
-// CLUSTER_KERNEL_ABUNDANCE it is not, and the pivot still uses the
-// richness bin 0 kernel), by the trapezoid rule
-// on 512 points of the support. The analog of zmean(lens bin) in
-// C_cl_tomo: the separable growth D(z)/D(z_piv) is exact at the pivot.
+// The growth pivot is the mean redshift of the first populated richness
+// bin. Volume kernels are independent of richness. An abundance kernel
+// can be empty, in which case both its density and magnification vanish.
 // ---------------------------------------------------------------------------
 static void cluster_pivot_a(
     double* apiv  // out [zdist_nbin]
@@ -2573,17 +2518,30 @@ static void cluster_pivot_a(
     const double z0 = cluster.zdist_z[RANGE_MIN][ni];
     const double z1 = cluster.zdist_z[RANGE_MAX][ni];
     const double dz = (z1 - z0)/(npts - 1);
+    int nl = 0;
+    if (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode) {
+      // At the observer g is the integral of the tabulated n(z). Test
+      // that integral, not whether the coarser pivot grid hit the support.
+      while (nl < cluster.richness_nbin && g_cluster(1.0, ni, nl) == 0.0) {
+        nl++;
+      }
+      if (nl == cluster.richness_nbin) {
+        // No row in this bin contributes. Keep the power reader in range.
+        apiv[ni] = 1.0/(1.0 + 0.5*(z0 + z1));
+        continue;
+      }
+    }
     double num = 0.0;
     double den = 0.0;
     for (int j = 0; j < npts; j++) {
-      const double z = z0 + j*dz;
+      const double z = (npts - 1 == j) ? z1 : z0 + j*dz;
       const double w = ((0 == j || npts - 1 == j) ? 0.5 : 1.0)*
-                       nz_cluster(z, ni, 0);
+                       nz_cluster(z, ni, nl);
       num += w*z;
       den += w;
     }
-    if (!(den > 0.0)) {
-      log_fatal("cluster bin %d: empty radial kernel", ni);
+    if (!(den > 0.0) || !isfinite(den) || !isfinite(num)) {
+      log_fatal("cluster bin %d: invalid growth pivot integral", ni);
       exit(1);
     }
     apiv[ni] = 1.0/(1.0 + num/den);
@@ -2973,18 +2931,18 @@ static void C_cluster_nonlimber_core(
 
     // y is the same for every row (p2 writes it for all of them)
     #pragma omp parallel for collapse(2) schedule(static)
-    for (int k = ks; k < ke; k++) {
+    for (int ell = ks; ell < ke; ell++) {
       for (int q = 0; q < nchi; q++) {
-        const double ty = y[0][k][q];
-        IY2[k - ks][q] = 1.0/(ty*ty);
+        const double ty = y[0][ell][q];
+        IY2[ell - ks][q] = 1.0/(ty*ty);
       }
     }
     #pragma omp parallel for collapse(3) schedule(static)
     for (int ni = 0; ni < nbin_cluster; ni++) {
-      for (int k = ks; k < ke; k++) {
+      for (int ell = ks; ell < ke; ell++) {
         for (int q = 0; q < nchi; q++) {
-          const double k1cH0 = y[0][k][q]*real_coverH0;
-          PK[ni][k - ks][q] = (k1cH0*k1cH0*k1cH0)*
+          const double k1cH0 = y[0][ell][q]*real_coverH0;
+          PK[ni][ell - ks][q] = (k1cH0*k1cH0*k1cH0)*
                               p_lin(k1cH0, apiv[ni])*invgf2piv[ni];
         }
       }
@@ -2992,23 +2950,23 @@ static void C_cluster_nonlimber_core(
 
     #pragma omp parallel for collapse(2) schedule(static)
     for (int row = 0; row < nrows; row++) {
-      for (int k = ks; k < ke; k++) {
+      for (int ell = ks; ell < ke; ell++) {
         if (1 == converged[row]) {
           continue;
         }
         const int r1 = row_r1[row];
         const int r2 = row_r2[row];
-        const double lp = k*(k + 1.);
+        const double lp = ell*(ell + 1.);
         const double m1 = row_c1[row]*lp;
         const double m2 = row_c2[row]*lp;
-        const double* restrict d1  = Fy[r1][0][k];
-        const double* restrict v1  = Fy[r1][1][k];
-        const double* restrict g1  = Fy[r1][2][k];
-        const double* restrict d2  = Fy[r2][0][k];
-        const double* restrict v2  = Fy[r2][1][k];
-        const double* restrict g2  = Fy[r2][2][k];
-        const double* restrict pk  = PK[row_ni[row]][k - ks];
-        const double* restrict iy2 = IY2[k - ks];
+        const double* restrict d1  = Fy[r1][0][ell];
+        const double* restrict v1  = Fy[r1][1][ell];
+        const double* restrict g1  = Fy[r1][2][ell];
+        const double* restrict d2  = Fy[r2][0][ell];
+        const double* restrict v2  = Fy[r2][1][ell];
+        const double* restrict g2  = Fy[r2][2][ell];
+        const double* restrict pk  = PK[row_ni[row]][ell - ks];
+        const double* restrict iy2 = IY2[ell - ks];
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
         for (int q = 0; q < nchi; q++) {
@@ -3016,7 +2974,7 @@ static void C_cluster_nonlimber_core(
           const double F2 = d2[q] + v2[q] + m2*g2[q]*iy2[q];
           sum += F1*F2*pk[q];
         }
-        Cl[row][k] = sum*dlnk*2./M_PI + CLnl[row][k] - CLlin[row][k];
+        Cl[row][ell] = sum*dlnk*2./M_PI + CLnl[row][ell] - CLlin[row][ell];
       }
     }
 
@@ -3134,6 +3092,9 @@ typedef struct
   int nrows;
   int ntheta;
   int lmax;
+  int lmin_tab;      // first multipole interpolated from the Limber table
+  int dense_nodes;
+  int coarse_nodes;
   uint64_t cache_ntable;              // Ntable.random of the allocation
   uint64_t cache[CLUSTER_NKEYS_MAX];  // keys of the values
 } real_space_cluster;
@@ -3173,10 +3134,14 @@ static void real_space_cluster_update(
       fdiff2(R->cache_ntable, Ntable.random) ||
       nrows != R->nrows ||
       Ntable.Ntheta != R->ntheta ||
-      Ntable.LMAX != R->lmax)
+      Ntable.LMAX != R->lmax ||
+      limits.LMIN_tab != R->lmin_tab ||
+      Ntable.N_ell[NODES_DENSE] != R->dense_nodes ||
+      Ntable.N_ell[NODES_COARSE] != R->coarse_nodes)
   {
-    if (Ntable.LMAX <= limits.LMIN_tab) {
-      log_fatal("Ntable.LMAX = %d <= limits.LMIN_tab = %d",
+    if (Ntable.LMAX < 2 || Ntable.LMAX == INT_MAX ||
+        Ntable.LMAX <= limits.LMIN_tab) {
+      log_fatal("invalid cluster LMAX = %d, LMIN_tab = %d",
         Ntable.LMAX, limits.LMIN_tab);
       exit(1);
     }
@@ -3193,6 +3158,9 @@ static void real_space_cluster_update(
     R->nrows  = nrows;
     R->ntheta = Ntable.Ntheta;
     R->lmax   = Ntable.LMAX;
+    R->lmin_tab = limits.LMIN_tab;
+    R->dense_nodes = Ntable.N_ell[NODES_DENSE];
+    R->coarse_nodes = Ntable.N_ell[NODES_COARSE];
 
     R->lnell = (double*) malloc1d(Ntable.LMAX + 1);
     R->lnell[0] = 0.0; // never read (the fill starts at l >= 1)
@@ -3493,7 +3461,7 @@ static double cluster_area_deg2(
   }
   const double* zt = cluster.area_table[0];
   const double* at = cluster.area_table[1];
-  if (z < zt[0] || z > zt[n-1]) {
+  if (!isfinite(z) || z < zt[0] || z > zt[n-1]) {
     log_fatal("z = %e outside the cluster area table [%e, %e]",
       z, zt[0], zt[n-1]);
     exit(1);
@@ -3612,7 +3580,8 @@ double N_cluster_tomo(
     log_fatal("error in selecting bin number (nl, ni) = (%d, %d)", nl, ni);
     exit(1);
   }
-  if (0 == cluster.area_nz && !(survey.area > 0.0)) {
+  if (0 == cluster.area_nz &&
+      (!isfinite(survey.area) || !(survey.area > 0.0))) {
     log_fatal("survey.area = %e deg^2 not set", survey.area);
     exit(1);
   }

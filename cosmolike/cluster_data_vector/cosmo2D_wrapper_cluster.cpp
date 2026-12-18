@@ -1,3 +1,5 @@
+#include "cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.hpp"
+
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -6,7 +8,6 @@
 
 // cosmolike
 #include "cosmolike/basics.h"
-#include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
 
 // cosmolike: to_np4d (the 4d numpy stacking of the galaxy wrappers)
@@ -18,7 +19,6 @@
 #include "cosmolike/cluster_data_vector/redshift_spline_cluster.h"
 #include "cosmolike/cluster_data_vector/halo_cluster.h"
 #include "cosmolike/cluster_data_vector/cosmo2D_cluster.h"
-#include "cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.hpp"
 
 namespace py = pybind11;
 
@@ -105,39 +105,6 @@ static void check_cluster_bins(const char* fname)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Build the pair maps of redshift_spline_cluster.c on the calling
-// thread (private copy of warmup_cluster_pair_maps of
-// generic_interface_cluster.cpp, which is static there).
-//
-// Any lookup function of the maps (N_cs, N_cc_richness, ZC_cg, ...)
-// runs the builder, which rebuilds on a new cluster.random_pairs or bin
-// count and writes cluster.cs/cg/cc_npowerspectra; every reader of those
-// counts calls this first. The calls respect each lookup function's
-// range checks.
-//
-// Parameters:
-//   none (reads the bin counts of cluster and redshift)
-//
-// Returns:
-//   nothing; the pair maps and the pair counts are up to date
-// ---------------------------------------------------------------------------
-static void warmup_pair_maps()
-{
-  if (cluster.zdist_nbin > 0 && redshift.shear_nbin > 0) {
-    (void) N_cs(0, 0);
-  }
-  if (cluster.richness_nbin > 0) {
-    (void) N_cc_richness(0, 0);
-  }
-  if (cluster.cg_npowerspectra > 0) {  // count written by the builder above
-    (void) ZC_cg(0);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Everything an evaluator needs before its first engine call: the bin
 // checks, the pair maps, and the lazily filled cluster tables
 // (cluster_warmup: the n_nl and b_nl tables, the selection kernel, the
@@ -156,7 +123,7 @@ static void warmup_pair_maps()
 static void warmup_cluster_state(const char* fname)
 {
   check_cluster_bins(fname);
-  warmup_pair_maps();
+  warmup_cluster_pair_maps();
   cluster_warmup();
 }
 
@@ -277,7 +244,7 @@ static arma::field<arma::Cube<double>> zero_cubes(
 arma::Mat<double> cs_bins()
 {
   check_cluster_bins("cs_bins");
-  warmup_pair_maps();
+  warmup_cluster_pair_maps();
   arma::Mat<double> result(cluster.cs_npowerspectra, 2);
   for (int n=0; n<cluster.cs_npowerspectra; n++) {
     result(n,0) = ZC_cs(n);
@@ -303,7 +270,7 @@ arma::Mat<double> cs_bins()
 arma::Mat<double> cg_bins()
 {
   check_cluster_bins("cg_bins");
-  warmup_pair_maps();
+  warmup_cluster_pair_maps();
   arma::Mat<double> result(cluster.cg_npowerspectra, 2);
   for (int n=0; n<cluster.cg_npowerspectra; n++) {
     result(n,0) = ZC_cg(n);
@@ -329,7 +296,7 @@ arma::Mat<double> cg_bins()
 arma::Mat<double> cc_richness_bins()
 {
   check_cluster_bins("cc_richness_bins");
-  warmup_pair_maps();
+  warmup_cluster_pair_maps();
   const int npairs = cluster.richness_nbin*(cluster.richness_nbin + 1)/2;
   arma::Mat<double> result(npairs, 2);
   for (int n=0; n<npairs; n++) {
