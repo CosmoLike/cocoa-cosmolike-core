@@ -25,12 +25,17 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from .gaussian import observed_spectra, limber_spectra
-from .geometry import angular_rule, correlation_pair_area, footprint_mask
-from .accuracy import log_multipole_grid, non_gaussian_multipoles
+from .kernels import (
+    _mass_grid, _two_halo_slope, angular_rule, correlation_pair_area, footprint_mask,
+    limber_spectra,
+    log_multipole_grid, non_gaussian_multipoles, observed_spectra,
+)
 
 
-def _survey_gaussian(settings, mass_order="halo_mass_nquad"):
+def _survey_gaussian(
+    settings,  # resolved survey forecast
+    mass_order='halo_mass_nquad',  # quadrature key required by the assembler
+):
     """Check resolved integration orders and the complete survey model."""
     for key in ("integration_accuracy_limber", "integration_accuracy_halo"):
         if key in settings and ("limber_nquad" not in settings
@@ -291,11 +296,22 @@ def project_connected(
     probes = indices[:, 0]
     if np.any(0 > probes) or np.any(3 < probes):
         raise ValueError("row probe IDs must lie in 0..3")
+    pair_window = np.ascontiguousarray(pair_window, dtype=float)
+    projected = np.ascontiguousarray(projected, dtype=float)
+    measure = np.asarray(measure, dtype=float)
+    if (0 == len(probes) or 1 != measure.ndim or 0 == measure.size
+            or pair_window.shape != (len(probes), measure.size)
+            or 3 != projected.ndim or projected.shape[0] < 4 or projected.shape[0] % 4
+            or projected.shape != (projected.shape[0], projected.shape[0], measure.size)):
+        raise ValueError("Check the observable, four-probe angular and radial dimensions")
+    for array in (pair_window, projected, measure):
+        if not np.all(np.isfinite(array)):
+            raise ValueError("Connected projection inputs must be finite")
     return interface.covariance_project_connected(
         probes=np.ascontiguousarray(probes, dtype=np.int32),
-        pair_window=np.ascontiguousarray(pair_window, dtype=float),
-        projected=np.ascontiguousarray(projected, dtype=float),
-        measure=np.ascontiguousarray(measure, dtype=float),
+        pair_window=pair_window,
+        projected=projected,
+        measure=np.ascontiguousarray(measure),
     )
 
 
@@ -335,7 +351,8 @@ def _matter_covariance_tables(
     """
     if 0.0 != settings["mnu"]:
         raise ValueError("matter covariance tables require mnu=0")
-    if not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]:
+    if (isinstance(settings["response_step"], (bool, np.bool_))
+            or not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]):
         raise ValueError("response_step must be finite and positive")
     # Output tables, filled one radial shell (node) at a time below.
     nnode = geometry.shape[1]
@@ -381,14 +398,11 @@ def _matter_covariance_tables(
     # covariance_project(left, right, weight) returns left*diag(weight)*right^T;
     # unit weights reduce it to the plain contraction left*right^T.
     unit_weight = np.ones(len(coarse_ell))
-    # Keep the factors exp(-step) and exp(+step) of the centered slope
-    # below; [[0, 2]] selects the first and last of the three samples.
-    shift = np.exp(np.array([
-        -settings["response_step"],
-        0.0,
-        settings["response_step"],
-    ]))
-    shift = shift[[0, 2]]
+    step = settings["response_step"]
+    with np.errstate(over="ignore", under="ignore"):
+        shift = np.exp([-step, step])
+    if not np.all(np.isfinite(shift)) or 0 >= shift[0]:
+        raise ValueError("response_step gives invalid wavenumber offsets")
 
     # diagonal holds the positions of the K=Q pairs in (first, second); the
     # response reads the halo moments there. mask_modes is L+1/2 for each
@@ -401,7 +415,7 @@ def _matter_covariance_tables(
     # independent (a,k) rows to occupy eight workers. Only eight shells
     # are held at once, rather than the entire refined radial grid.
     # This grouping changes scheduling only, never the integration nodes.
-    lnm_edges = np.ascontiguousarray(settings["lnm_edges"], dtype=float)
+    lnm_edges = _mass_grid(settings["lnm_edges"])
     batch_size = 8
     for begin in range(
         0,
@@ -412,7 +426,11 @@ def _matter_covariance_tables(
         scale_factor = geometry[0, begin:end].copy()
         # wave[row, i] = (ell_i+1/2)/f_K for shell begin+row: the None axes
         # broadcast the [nk] modes against the batch's distances, [nbatch,nk].
-        wave = modes[None, :]/geometry[2, begin:end, None]
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            wave = modes[None, :]/geometry[2, begin:end, None]
+            shifted_k = wave[:, :, None]*shift
+        if np.any(shifted_k <= 0) or not np.all(np.isfinite(shifted_k)):
+            raise ValueError("Shifted halo wavenumbers must be positive and finite")
         single, moments = interface.covariance_halo_moments(
             a=scale_factor,
             k=wave,
@@ -427,7 +445,6 @@ def _matter_covariance_tables(
         # shifted_k is [nbatch,nk,2]: k*exp(-step) and k*exp(+step) on the
         # last axis. reshape(end-begin, -1) lays each shell's 2*nk values in
         # one row for the C call; the result is folded back to that shape.
-        shifted_k = wave[:, :, None]*shift
         shifted_single, unused = interface.covariance_halo_moments(
             a=scale_factor,
             k=shifted_k.reshape(end-begin, -1),
@@ -501,8 +518,7 @@ def _matter_covariance_tables(
                 linear=True,
             )
             two_halo = shifted_single[row]**2*shifted_power
-            slope = np.log(two_halo[:, 1]/two_halo[:, 0])
-            slope /= 2*settings["response_step"]
+            slope = _two_halo_slope(two_halo=two_halo, step=settings["response_step"])
 
             # The halo model predicts the fractional response to background
             # density. Transfer that fraction to the chosen nonlinear power;
@@ -703,12 +719,24 @@ def _survey_covariance(
     # response derivative needs a positive step.
     if 0.0 != settings["mnu"]:
         raise ValueError("the full halo matter model currently requires mnu=0")
-    if not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]:
+    if (isinstance(settings["response_step"], (bool, np.bool_))
+            or not np.isfinite(settings["response_step"]) or 0 >= settings["response_step"]):
         raise ValueError("response_step must be finite and positive")
     model = _survey_gaussian(settings)
     # Rows are integer (probe,A,B) triplets. Fourier space has no xi- row:
     # one E-mode spectrum already supplies both real-space shear correlations.
-    if 2 != rows.ndim or 3 != rows.shape[1] or rows.dtype.kind not in "iu":
+    noise = np.asarray(noise, dtype=float)
+    if 1 != noise.ndim or 0 == noise.size or np.any(noise < 0) or not np.all(np.isfinite(noise)):
+        raise ValueError("Noise must be a nonempty finite vector of nonnegative powers")
+    noise = np.ascontiguousarray(noise)
+    if "real" == space:
+        edges_rad = np.asarray(settings["edges_rad"], dtype=float)
+        if (1 != edges_rad.ndim or edges_rad.size < 2 or not np.all(np.isfinite(edges_rad))
+                or np.any(np.diff(edges_rad) <= 0) or edges_rad[0] < 0 or edges_rad[-1] > np.pi):
+            raise ValueError("edges_rad must increase within [0, pi]")
+        edges_rad = np.ascontiguousarray(edges_rad)
+    rows = np.asarray(rows)
+    if 2 != rows.ndim or 0 == len(rows) or 3 != rows.shape[1] or rows.dtype.kind not in "iu":
         raise ValueError("rows must contain integer (probe,A,B) triplets")
     if "fourier" == space and np.any(1 == rows[:, 0]):
         raise ValueError("Fourier rows must omit xi-: retain E-E only once")
@@ -900,7 +928,6 @@ def _survey_covariance(
     if "real" == space:
         # Bin-averaged spin kernels [4,nbin,ell_max+1] for xi+, xi-, gamma_t
         # and w, with columns ell = 0..ell_max.
-        edges_rad = np.ascontiguousarray(settings["edges_rad"], dtype=float)
         operators = interface.covariance_realspace_operator(
             edges_rad=edges_rad,
             ell_max=ell_max,
@@ -973,7 +1000,7 @@ def _survey_covariance(
     if "real" == space:
         gaussian = interface.covariance_gaussian_real(
             spectra=signal,
-            noise=np.ascontiguousarray(noise, dtype=float),
+            noise=noise,
             rows=np.ascontiguousarray(rows, dtype=np.int32),
             operators=kernels,
             ell_min=2,
@@ -988,7 +1015,7 @@ def _survey_covariance(
         # contributes only its field pair (A,B).
         gaussian = interface.covariance_gaussian_fourier(
             spectra=signal,
-            noise=np.ascontiguousarray(noise, dtype=float),
+            noise=noise,
             pairs=np.ascontiguousarray(rows[:, 1:], dtype=np.int32),
             operators=bands,
             ell_min=2,

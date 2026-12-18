@@ -41,8 +41,7 @@ from cobaya.parameterization import Parameterization
 from cobaya.prior import Prior
 from cobaya.yaml import yaml_dump
 from scipy.stats import chi2
-from cosmolike_notebook_utils.covariance.gaussian import limber_spectra
-from cosmolike_notebook_utils.covariance.geometry import footprint_area, noise_powers
+from cosmolike_notebook_utils.covariance.kernels import footprint_area, limber_spectra, noise_powers
 
 from .baseline_yamls import tests_path
 from .nonlimber_bias import native_projection_controls

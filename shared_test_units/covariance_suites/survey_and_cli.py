@@ -35,7 +35,9 @@ import pytest
 import numpy as np
 from cosmolike_notebook_utils import covariance as cov
 from cosmolike_notebook_utils.covariance.forecast_cluster import compute_forecast
-from cosmolike_notebook_utils.covariance.accuracy import non_gaussian_multipoles
+from cosmolike_notebook_utils.covariance.kernels import (
+    non_gaussian_multipoles, realspace_block, refine_power_tables,
+)
 from cosmolike_notebook_utils.covariance.survey import (
     compress_operators,
     observable_rows,
@@ -45,9 +47,7 @@ from cosmolike_notebook_utils.covariance.likelihood import (
     read_likelihood_covariance,
     select_likelihood_entries,
 )
-from cosmolike_notebook_utils.covariance.gaussian import realspace_block
 from scipy.interpolate import CubicSpline
-from cosmolike_notebook_utils.covariance.power import refine_power_tables
 
 from ..worker_process import (
     assert_clean_array_shutdown,

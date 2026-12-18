@@ -66,7 +66,8 @@ def read_likelihood_covariance(
     # beyond them are read and then dropped in section 4.
     if size is None:
         size = file_size
-    if not isinstance(size, (int, np.integer)) or not 0 < size <= file_size:
+    if (isinstance(size, bool) or not isinstance(size, (int, np.integer))
+            or not 0 < size <= file_size):
         raise ValueError("size must select a nonempty leading part of the file")
     total = np.zeros(shape=(size, size))
 

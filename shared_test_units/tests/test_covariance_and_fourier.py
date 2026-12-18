@@ -40,7 +40,7 @@ from cosmolike_notebook_utils.camb_cosmology import (
     _validate_explicit_camb_accuracy,
     get_camb_cosmology,
 )
-from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
+from cosmolike_notebook_utils.covariance.kernels import covariance_accuracy
 from shared_test_units import covariance_fom_and_checks as driver
 from shared_test_units.covariance_fom_and_checks import (
     TRIALS,
@@ -220,12 +220,21 @@ def test_three_profile_parameters_are_not_rescaled(
     {"explicit_accuracy": False, "camb_grid_reference_boost": 1.5},
     {"k_per_logint": 2.5},
     {"lAccuracyBoost": np.inf},
+    {"pk_z_refinement": True},
+    {"mnu": -1.},
+    {"omegam": np.nan},
+    {"H0": 0.},
+    {"CLAccuracyBoost": 0.39},
+    {"lens_potential_accuracy": -1.},
 ])
 def test_invalid_camb_grids_and_nonlinear_choices(controls):
     """Bad model choices and nonpositive scaled grids stop before CAMB."""
     options = _cosmology()
     options.update(controls)
-    with pytest.raises(ValueError, match="non_linear_emul|k_per_logint|lAccuracyBoost"):
+    with pytest.raises(ValueError, match=(
+        "non_linear_emul|k_per_logint|lAccuracyBoost|pk_z_refinement|mnu|omegam|H0|"
+        "table boost|lens_potential_accuracy"
+    )):
         get_camb_cosmology(**options)
 
 
@@ -2338,7 +2347,7 @@ def test_mask_before_solve_and_marginalize():
 
 def test_mixed_unit_covariance_symmetry_is_checked_per_block():
     """A large counts variance must not hide an asymmetric shear block."""
-    from cosmolike_notebook_utils.covariance.diagnostics import covariance_modes
+    from cosmolike_notebook_utils.covariance.precision import covariance_modes
 
     matrix = np.diag([1e4, 1e-11, 1e-11])
     matrix[1, 2] = 5e-12
@@ -2446,3 +2455,57 @@ def test_covariance_plots_preserve_extreme_scales():
     with pytest.raises(ValueError, match="finite"):
         plots.plot_covariance_components(total=tiny, components={"G": huge}, show=None)
     assert figures == plt.get_fignums()
+
+
+def test_element_masks_preserve_the_threshold_and_both_triangles():
+    """Threshold equality is excluded and an underflow must not hide one triangle."""
+    import matplotlib.pyplot as plt
+    from cosmolike_notebook_utils import plot_covariances as plots
+
+    for total, floor, masked in (
+        (np.array([[3., 1.5], [1.5, 3.]]), 0.5, True),
+        (np.array([[1.e300, 1.e-250], [1.e-250, 1.e-300]]), 0., False),
+    ):
+        figure, axes = plots.plot_covariance_components(
+            total=total, components={"all": total}, normalization="element",
+            denominator_floor=floor, show=None,
+        )
+        try:
+            mask = np.ma.getmaskarray(axes["maps"][0].images[0].get_array())
+            np.testing.assert_array_equal(mask, [[False, masked], [masked, False]])
+        finally:
+            plt.close(figure)
+
+
+def test_invalid_native_inputs_raise_in_python():
+    """Invalid arrays must stop before the C routines can terminate a notebook."""
+    from cosmolike_notebook_utils.covariance import kernels, survey
+
+    common = dict(interface=None, lnm_edges=kernels.halo_mass_edges(), accuracy_boost=1, mnu=0.)
+    with pytest.raises(ValueError, match="scale factor"):
+        kernels.halo_trispectrum(a=np.array([0.5]), k=[1.], **common)
+    for wave in (np.empty((1, 0)), [[np.finfo(float).max]]):
+        with pytest.raises(ValueError, match="wavenumber"):
+            kernels.halo_power_response(a=[0.5], k=wave, **common)
+    with pytest.raises(ValueError, match="finite"):
+        survey.project_connected(
+            interface=None, rows=[[0, 0, 0]], pair_window=np.array([[np.nan]], dtype=np.float32),
+            projected=np.ones((4, 4, 1)), measure=[1.],
+        )
+    with pytest.raises(ValueError, match="sky fraction"):
+        kernels.gaussian_block(
+            interface=None, spectra=np.ones((1, 1, 1)), noise=[0.], fields=[0]*4,
+            left=[[1.]], right=[[1.]], ell_min=2, area_sr=np.nextafter(0., 1.),
+        )
+
+
+def test_two_halo_logarithmic_slope_is_independent_of_batch():
+    """One extreme offset pair must leave the nearby pair's rounding unchanged."""
+    from cosmolike_notebook_utils.covariance.kernels import _two_halo_slope
+
+    powers = np.array([[1.e300, np.nextafter(1.e300, np.inf)], [1.e-300, 1.e300]])
+    slope = _two_halo_slope(two_halo=powers, step=1.e-5)
+    assert slope[0] == _two_halo_slope(two_halo=powers[:1], step=1.e-5)[0]
+    assert np.isfinite(slope).all()
+    with pytest.raises(ValueError, match="two-halo"):
+        _two_halo_slope(two_halo=np.array([[0., 1.]]), step=1.e-5)

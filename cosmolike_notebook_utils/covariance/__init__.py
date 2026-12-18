@@ -24,24 +24,17 @@ or project example. The underlying C components run with OpenMP threads and
 SIMDe vector instructions; Python prepares common inputs and assembles the
 requested matrix blocks.
 
-Modules: geometry (noise, cap mask, survey-mask spectrum and area, noise
-pair areas, angle rule), accuracy (numerical
-controls), power (dense power tables), sampling (dense response tables),
-halo (halo-model cNG and SSC inputs), gaussian (G blocks), survey (3x2pt
-G/SSC/cNG matrices), counts_cluster (cluster count terms), diagnostics
-(positivity and refinement checks), likelihood (comparison with a supplied
-matrix), forecast (project set-up and archives) and command_line (YAML
-command). The other *_cluster modules are imported explicitly where needed.
+The kernels module prepares geometry and spectra, survey assembles
+galaxy and shear covariances, and precision compares the matrices.
+Import forecast_cluster explicitly for counts and cluster correlations.
 """
 
-from .geometry import (angular_rule, cap_mask, correlation_pair_area, footprint_area,
-                       footprint_mask, load_mask_cl, mask_area, noise_powers)
-from .diagnostics import covariance_modes, compare_covariances
-
-from .gaussian import gaussian_block, observed_spectra, realspace_block, shear_gaussian
-from .sampling import DenseLogTable
-from .halo import halo_mass_edges, halo_power_response, halo_trispectrum
-from .accuracy import covariance_accuracy, load_covariance_accuracy
-from .power import refine_power_tables
-
+from .kernels import (
+    DenseLogTable, angular_rule, cap_mask, correlation_pair_area,
+    covariance_accuracy, footprint_area, footprint_mask, gaussian_block,
+    halo_mass_edges, halo_power_response, halo_trispectrum,
+    load_covariance_accuracy, load_mask_cl, mask_area, noise_powers,
+    observed_spectra, realspace_block, refine_power_tables, shear_gaussian,
+)
+from .precision import covariance_modes, compare_covariances
 from .survey import realspace_covariance, fourier_covariance, observable_rows

@@ -258,10 +258,23 @@ def plot_trispectrum_terms(
     )
 
 
-def _normalize_matrix(matrix, std):
-    """Avoid multiplying two variances that may overflow or underflow."""
+def _covariance_scale(diagonal):
+    """Form geometric means without multiplying two variances first."""
+    std = np.sqrt(diagonal)
+    scale = std[:, None]*std[None, :]
+    # Equal variances have their own exact scale. Squaring a rounded
+    # square root would move a ratio sitting on the masking threshold.
+    np.copyto(scale, diagonal, where=diagonal[:, None] == diagonal[None, :])
+    return scale
+
+
+def _normalize_matrix(
+    matrix,  # covariance or one contribution
+    scale,  # geometric means of the variances
+):
+    """Divide once so opposite triangles round alike even for mixed units."""
     with np.errstate(over="ignore", invalid="ignore"):
-        scaled = matrix/std[:, None]/std[None, :]
+        scaled = matrix/scale
     if not np.all(np.isfinite(scaled)):
         raise ValueError("covariance normalization gives nonfinite entries")
     return scaled
@@ -314,13 +327,13 @@ def plot_correlation(
     diagonal = np.diag(v=values)
     if np.any(0 >= diagonal):
         raise ValueError("correlation normalization needs positive diagonal variances")
-    result = _normalize_matrix(matrix=values, std=np.sqrt(diagonal))
+    result = _normalize_matrix(matrix=values, scale=_covariance_scale(diagonal))
     if covariance_ref is not None:
         reference = _matrix(values=covariance_ref, name="covariance_ref")
         if reference.shape != values.shape or np.any(0 >= np.diag(reference)):
             raise ValueError("reference needs matching shape and positive diagonal")
         ref_diagonal = np.diag(v=reference)
-        ref_correlation = _normalize_matrix(matrix=reference, std=np.sqrt(ref_diagonal))
+        ref_correlation = _normalize_matrix(matrix=reference, scale=_covariance_scale(ref_diagonal))
         upper = np.triu_indices(n=len(values), k=1)
         result[upper] = ref_correlation[upper]
 
@@ -419,10 +432,11 @@ def plot_covariance_components(
         block_labels=block_labels,
     )
     diagonal = np.diag(v=values)
-    std = np.sqrt(diagonal)
+    scale = _covariance_scale(diagonal)
     valid = np.ones(shape=values.shape, dtype=bool)
     if "element" == normalization:
-        valid = np.abs(_normalize_matrix(matrix=values, std=std)) > denominator_floor
+        with np.errstate(over="ignore"):
+            valid = np.abs(values) > denominator_floor*scale
     if not np.any(valid):
         raise ValueError("no ratios survive denominator_floor; inspect total")
     ratios = {}
@@ -432,7 +446,7 @@ def plot_covariance_components(
         if matrix.shape != values.shape:
             raise ValueError(f"{name} does not match the total covariance shape")
         if "diagonal" == normalization:
-            ratio = _normalize_matrix(matrix=matrix, std=std)
+            ratio = _normalize_matrix(matrix=matrix, scale=scale)
         else:
             # Mask only the deliberately excluded elements. An overflow in
             # a retained entry should be reported, not hidden from the plot.

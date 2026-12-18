@@ -726,7 +726,7 @@ def build_fftlog(
 
         def test_multipole_batches_preserve_every_spectrum(self):
             """Batch boundaries and worker counts leave all radial sums unchanged."""
-            from cosmolike_notebook_utils.covariance.gaussian import limber_spectra
+            from cosmolike_notebook_utils.covariance.kernels import limber_spectra
 
             for linear in (False, True):
                 for include_rsd in (False, True):
@@ -1374,7 +1374,7 @@ def build_ia(
     @restore_alignment()
     def test_gaussian_options_leave_ssc_cng_unchanged(survey):
         """The full assembler changes only G when its Gaussian model is changed."""
-        from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
+        from cosmolike_notebook_utils.covariance.kernels import covariance_accuracy
         from cosmolike_notebook_utils.covariance.forecast import gaussian_model
         from cosmolike_notebook_utils.covariance.survey import realspace_covariance
 

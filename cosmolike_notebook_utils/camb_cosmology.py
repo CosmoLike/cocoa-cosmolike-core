@@ -191,6 +191,46 @@ def get_camb_cosmology(
       ValueError for an unknown nonlinear prescription, invalid sampling
       controls or disagreement with the requested explicit CAMB settings.
     """
+    for label, value in (
+        ("omegam", omegam),
+        ("omegab", omegab),
+        ("H0", H0),
+        ("ns", ns),
+        ("As_1e9", As_1e9),
+        ("w", w),
+        ("w0pwa", w0pwa),
+        ("mnu", mnu),
+    ):
+        if (isinstance(value, bool) or not isinstance(value, Real)
+                or not np.isfinite(value)):
+            raise ValueError(
+                f"Invalid {label}={value!r}; require a finite real value. "
+                "Correct the cosmology input."
+            )
+    if not 0 < omegab < omegam:
+        raise ValueError(
+            f"Matter densities omegab={omegab!r}, omegam={omegam!r}; require "
+            "0 < omegab < omegam. Correct the cosmology input."
+        )
+    for label, value in (("H0", H0), ("ns", ns), ("As_1e9", As_1e9)):
+        if value <= 0:
+            raise ValueError(
+                f"Invalid {label}={value!r}; require a positive value. "
+                "Correct the cosmology input."
+            )
+    if mnu < 0:
+        raise ValueError(
+            f"Invalid mnu={mnu!r}; require nonnegative neutrino mass. "
+            "Correct the cosmology input."
+        )
+    if (isinstance(lens_potential_accuracy, bool)
+            or not isinstance(lens_potential_accuracy, Real)
+            or not np.isfinite(lens_potential_accuracy)
+            or lens_potential_accuracy < 0):
+        raise ValueError(
+            f"Invalid lens_potential_accuracy={lens_potential_accuracy!r}; "
+            "require a finite nonnegative value. Correct the CAMB setting."
+        )
     if (isinstance(non_linear_emul, bool) or not isinstance(non_linear_emul, Integral)
             or non_linear_emul not in (1, 2)):
         raise ValueError(
@@ -212,7 +252,8 @@ def get_camb_cosmology(
     if int(k_per_logint) != k_per_logint:
         raise ValueError(f"k_per_logint={k_per_logint}. Use a whole number of samples.")
     k_per_logint = int(k_per_logint)
-    if (not np.isfinite(pk_z_refinement) or 1 > pk_z_refinement
+    if (isinstance(pk_z_refinement, bool) or not isinstance(pk_z_refinement, Real)
+            or not np.isfinite(pk_z_refinement) or 1 > pk_z_refinement
             or int(pk_z_refinement) != pk_z_refinement):
         raise ValueError(
             f"pk_z_refinement = {pk_z_refinement}; choose a positive integer.",
@@ -235,19 +276,18 @@ def get_camb_cosmology(
             "max_eta_k": max(400.0, 18000.0 * lens_potential_accuracy),
         }
 
-    # each lambda is a one-line function: called below with explicit
-    # arguments, they keep the unit conversions readable and in one
-    # place (omegach2 subtracts the massive-neutrino share,
-    # omega_nu h^2 = mnu (3.046/3)^(3/4) / 94.0708 eV for N_eff =
-    # 3.046, from the cold component)
-    As = lambda As_1e9: 1e-9 * As_1e9
-    wa = lambda w0pwa, w: w0pwa - w
-    omegabh2 = lambda omegab, H0: omegab*(H0/100)**2
-    omegach2 = (
-        lambda omegam, omegab, mnu, H0: (omegam-omegab)*(H0/100)
-            **2-(mnu*(3.046/3)**0.75)/94.0708
-    )
-    omegamh2 = lambda omegam, H0: omegam*(H0/100)**2
+    h = H0/100.0
+    As = 1e-9*As_1e9
+    wa = w0pwa - w
+    omegabh2 = omegab*h**2
+    # Massive-neutrino share at N_eff=3.046, in omega_nu h^2.
+    neutrino_h2 = (mnu*(3.046/3)**0.75)/94.0708
+    omegach2 = (omegam - omegab)*h**2 - neutrino_h2
+    if not np.isfinite(omegach2) or omegach2 <= 0:
+        raise ValueError(
+            f"Cold-matter density omega_c h^2={omegach2!r}; require a positive "
+            "finite value. Reduce mnu or increase omegam."
+        )
 
     # the overall boost hands one third of its excess over 1 to the
     # CAMB side (AccuracyBoost = 4 doubles it); the CAMB-side settings
@@ -268,6 +308,12 @@ def get_camb_cosmology(
                 f"Scaled CAMB grid has kmax={kmax} and k_per_logint={k_per_logint}. "
                 "Increase CAMBAccuracyBoost or supply positive explicit settings."
             )
+
+    if table_boost < 0.4:
+        raise ValueError(
+            f"CosmoLike table boost={table_boost!r}; require at least 0.4 "
+            "for the redshift and k grids. Increase the accuracy boost."
+        )
 
     # Import only after validation so the notebook can first select its CAMB build.
     import camb
@@ -371,17 +417,12 @@ def get_camb_cosmology(
     # own constants, so pars.omnuh2 differs slightly from that share
     pars = camb.set_params(
         H0=H0,
-        ombh2=omegabh2(omegab, H0),
-        omch2=omegach2(
-            omegam,
-            omegab,
-            mnu,
-            H0,
-        ),
+        ombh2=omegabh2,
+        omch2=omegach2,
         mnu=mnu,
         omk=0,
         tau=0.06,
-        As=As(As_1e9),
+        As=As,
         ns=ns,
         halofit_version=halofit_version,
         lmax=10,
@@ -409,13 +450,13 @@ def get_camb_cosmology(
         lens_k_eta_reference=18000.0,
         k_per_logint=k_per_logint,
         kmax = kmax,
-    );
+    )
     # PPF dark-energy perturbations stay stable when w(a) crosses -1
     pars.set_dark_energy(
         w=w,
-        wa=wa(w0pwa, w),
+        wa=wa,
         dark_energy_model='ppf',
-    );
+    )
     pars.NonLinear = model.NonLinear_both
     # set_matter_power resets k_per_logint to its own default unless it
     # is passed again here
@@ -424,7 +465,7 @@ def get_camb_cosmology(
         kmax=kmax,
         k_per_logint=k_per_logint,
         silent=True,
-    );
+    )
 
     if explicit_accuracy:
         _validate_explicit_camb_accuracy(
@@ -456,7 +497,7 @@ def get_camb_cosmology(
         extrap_kmax=extrap_kmax,
         hubble_units = False,
         k_hunit = False,
-    );
+    )
     # the matter without the massive neutrinos, which free-stream out
     # of halos: sigma(M) of the cb halo field integrates this spectrum
     PKL_cb = results.get_matter_power_interpolator(
@@ -466,7 +507,7 @@ def get_camb_cosmology(
         extrap_kmax=extrap_kmax,
         hubble_units=False,
         k_hunit=False,
-    );
+    )
     PKNL = results.get_matter_power_interpolator(
         var1="delta_tot",
         var2="delta_tot",
@@ -474,7 +515,7 @@ def get_camb_cosmology(
         extrap_kmax=extrap_kmax,
         hubble_units=False,
         k_hunit=False,
-    );
+    )
 
     # PKL.P(z, k) evaluates the interpolator on the full z x k grid at
     # once and returns a 2D table; flatten(order='F') serializes it
@@ -497,13 +538,13 @@ def get_camb_cosmology(
         from scipy.interpolate import interp1d
         params = {
             'Omm'  : omegam,
-            'As'   : As(As_1e9),
+            'As'   : As,
             'Omb'  : omegab,
             'ns'   : ns,
             'h'    : H0/100.,
             'mnu'  : mnu,
             'w'    : w,
-            'wa'   : wa(w0pwa, w),
+            'wa'   : wa,
         }
         # z_interp_2D[z_interp_2D < 10.0] keeps only the entries below
         # z = 10 (a boolean mask used as an index): EE2 is trained on
@@ -535,7 +576,10 @@ def get_camb_cosmology(
         # boolean-mask assignment: every column whose k (in h/Mpc)
         # sits below EE2's trained range gets ln(boost) = 0, a boost
         # of 1, so the nonlinear spectrum equals the linear one there
-        tmp[:,8.73e-3 > 10**(log10k_interp_2D-np.log10(H0/100))] = 0.0
+        # Keep the exact low-k switch; 10**-2.0589 is only its rounded grid end.
+        ee2_low_k_hmpc = 8.73e-3
+        k_table_hmpc = 10**(log10k_interp_2D-np.log10(H0/100))
+        tmp[:,ee2_low_k_hmpc > k_table_hmpc] = 0.0
         lnbt = np.zeros((len_z_interp_2D, len_log10k_interp_2D))
         lnbt[10.0 > z_interp_2D, :] = tmp
         # halofit on every redshift first

@@ -24,30 +24,912 @@ See Krause & Eifler (2017), Appendix A, arXiv:1601.05779;
 Takada & Hu (2013), corrected Eq. 44, arXiv:1302.6994; and the DES
 covariance and localization conventions in arXiv:2503.13631, Sec. II.4.
 The linearly biased cluster cNG is the approximation implemented in the
-public DES lighthouse covariance, not a claim that all its terms are exact.
-"""
+public DES lighthouse covariance, not a claim that all its terms are exact."""
 
 import json
 import time
 
 import numpy as np
 
-from .accuracy import non_gaussian_multipoles
-from .counts_cluster import count_statistics
 from .forecast import _json_array, _theta_edges
-from .gaussian import observed_spectra, limber_spectra
-from .geometry import (
-    cap_mask, correlation_pair_area, footprint_area, footprint_mask, noise_powers,
+from .kernels import (
+    cap_mask, correlation_pair_area, footprint_area, footprint_mask,
+    limber_spectra, noise_powers, non_gaussian_multipoles, observed_spectra,
 )
 from .survey import (
-    compress_operators,
-    project_connected,
-    _matter_covariance_tables,
-    has_oneloop_bias,
-    _survey_gaussian,
+    _matter_covariance_tables, _survey_gaussian, compress_operators,
+    has_oneloop_bias, observable_rows, project_connected,
 )
-from .survey_cluster import observable_layout, selected_windows, all_pairs_spectra
-from .transform_cluster import localize_covariance
+
+
+# Compute cluster count means, Poisson/SSC terms and count-matter cross covariance.
+#
+# The count bins are exclusive observed categories: an object is assigned to
+# one richness/redshift bin. Their true-redshift or true-mass distributions
+# may overlap. Conditional Poisson sampling then gives diagonal count noise,
+# while the common large-scale density field correlates the bins through SSC.
+#
+# The caller supplies the selected abundance and its response, including any
+# environment-dependent selection. This module does not choose that physical
+# model. Count-two-point SSC uses the same shell responses as the two-point
+# covariance. The separate non-SSC count-two-point term is computed by
+# count_matter_cross, for projected matter and linearly biased galaxy
+# partners only; an SSC cross block alone is not a complete joint cluster
+# covariance.
+
+
+def count_matter_cross(
+    interface,  # compiled project with covariance_project
+    distance,  # comoving distances of the radial nodes
+    dchi,  # comoving thickness of each radial shell
+    pair_window,  # finite float [observable,state], W_A*W_B, L^-2
+    transfer,  # finite float [observable,k]
+    linear_power,  # linear matter power evaluated on the nodes
+    i11,  # linear-bias weighted halo profile moment
+    moments,  # output of covariance_cluster_moments on those same k samples
+):
+    """Project the non-SSC cross covariance of counts and matter spectra.
+
+    Schaan, Takada & Spergel (2014), arXiv:1406.3330, Eq. 35 gives
+    integral dchi W_A W_B/f_K^2 [J02_i(k,k)+2 P_lin(k) I11(k) J11_i(k)].
+    The first term places both matter points in the counted halo. The
+    second correlates that halo with a different halo; either
+    power-spectrum leg may belong to the counted halo, giving the factor
+    two. The survey area in the absolute count cancels the inverse area
+    of this local covariance. The SSC term, computed separately, does
+    depend on the survey footprint.
+
+    Arguments:
+        interface         = compiled project with covariance_project.
+        distance, dchi    = positive float [state], f_K and radial weights, L.
+        pair_window       = finite float [observable,state], W_A*W_B, L^-2. These
+                            are projected matter fields with fixed ensemble-mean
+                            normalization. Constant linear galaxy-bias factors can
+                            be included; discrete cluster legs and shared-object
+                            catalog noise require additional terms and are not
+                            covered. Observed-catalog-mean corrections are not
+                            supplied here.
+        transfer          = finite float [observable,k], product of source-leg spin
+                            factors in the intended harmonic convention (ones for
+                            scalars).
+        linear_power, i11 = finite float [state,k], nonnegative P_lin in L^3 and the
+                            dimensionless biased one-profile moment of all halos,
+                            not only the selected ones. Each column follows one
+                            angular multipole, with k=(ell+1/2)/f_K per state.
+        moments           = output of covariance_cluster_moments on those same k
+                            samples. Its selected weights must include the count
+                            catalog's radial selection exactly once. J11
+                            [state,count,k] is dimensionless; J02
+                            [state,count,k*(k+1)/2] has units L^3.
+    Returns:
+        Dict of owned, dimensionless one_halo, two_halo and total arrays,
+        each [count,observable,multipole]. total is only the non-SSC
+        count-spectrum cross block. It is neither a full joint covariance
+        nor a count-count covariance. Angular or bandpower operators can
+        be applied to its final axis afterwards.
+    Raises:
+        ValueError for incompatible shapes, nonpositive distance or dchi,
+        negative linear power or nonfinite inputs.
+    """
+    # --- 1. INPUTS AS FLOAT ARRAYS ---
+
+    # moments is the covariance_cluster_moments mapping; only its J11 and
+    # J02 tables enter this cross term.
+    distance = np.asarray(a=distance, dtype=float)
+    dchi = np.asarray(a=dchi, dtype=float)
+    window = np.asarray(a=pair_window, dtype=float)
+    transfer = np.asarray(a=transfer, dtype=float)
+    power = np.asarray(a=linear_power, dtype=float)
+    full_i11 = np.asarray(a=i11, dtype=float)
+    j11 = np.asarray(a=moments['J11'], dtype=float)
+    j02 = np.asarray(a=moments['J02'], dtype=float)
+
+    # --- 2. SHAPE AND VALUE CHECKS ---
+
+    # distance fixes the radial state axis and linear_power the k axis.
+    if 1 != distance.ndim or 0 == distance.size:
+        raise ValueError("distance must be nonempty [state]")
+    if (dchi.shape != distance.shape or np.any(0.0 >= distance)
+            or np.any(0.0 >= dchi)):
+        raise ValueError("distance and dchi must be positive matching vectors")
+    nstate = distance.size
+    if 2 != power.ndim or power.shape[0] != nstate or 0 == power.shape[1]:
+        raise ValueError("linear_power must have shape [state,k], with k nonempty")
+    nk = power.shape[1]
+    if full_i11.shape != power.shape or np.any(0.0 > power):
+        raise ValueError("i11 must match nonnegative linear_power[state,k]")
+
+    # pair_window fixes the observable axis; transfer needs one row of
+    # spin factors per observable, sampled on the same k columns.
+    if (2 != window.ndim or 0 == window.shape[0] or window.shape[1] != nstate
+            or transfer.shape != (window.shape[0], nk)):
+        raise ValueError("need pair_window[observable,state], transfer[observable,k]")
+
+    # J11 fixes the count axis. J02 stores one value per unordered (K,Q)
+    # pair, nk*(nk+1)/2 of them, in the np.triu_indices order used below.
+    if (3 != j11.ndim or j11.shape[0] != nstate
+            or 0 == j11.shape[1] or j11.shape[2] != nk):
+        raise ValueError("moments['J11'] must have shape [state,count,k]")
+    ncount = j11.shape[1]
+    if j02.shape != (
+        nstate,
+        ncount,
+        nk*(nk+1)//2,
+    ):
+        raise ValueError("moments['J02'] must match [state,count,k*(k+1)/2]")
+
+    # Signed windows, transfers and moments are allowed; only nonfinite
+    # entries are rejected here.
+    for values in (
+        distance,
+        dchi,
+        window,
+        transfer,
+        power,
+        full_i11,
+        j11,
+        j02,
+    ):
+        if not np.all(np.isfinite(values)):
+            raise ValueError("count-spectrum inputs and selected moments must be finite")
+
+    # --- 3. ONE-HALO AND TWO-HALO KERNELS AT EACH RADIAL STATE ---
+
+    # The moment table keeps the triangular (K,Q) pairs. A single power
+    # spectrum uses opposite vectors of the same magnitude, hence K=Q.
+    # flatnonzero gives the positions of the nk diagonal pairs (K,K) on the
+    # pair axis; np.take keeps only those, so one_halo is [state,count,k].
+    first, second = np.triu_indices(n=nk)
+    diagonal = np.flatnonzero(first == second)
+    one_halo = np.take(
+        a=j02,
+        indices=diagonal,
+        axis=-1,
+    )
+    # power[:, None, :] inserts a length-one count axis, [state,1,k], which
+    # broadcasts against j11 [state,count,k]; two_halo has the same shape.
+    two_halo = 2.0*power[:, None, :]*full_i11[:, None, :]*j11
+    # Limber radial measure dchi/f_K^2, shared by both terms.
+    measure = np.ascontiguousarray(dchi/distance**2)
+    right = np.ascontiguousarray(window)
+    result = {}
+
+    # --- 4. RADIAL PROJECTION, ONE C CALL PER TERM ---
+
+    # All angular samples use the same radial rule. Arrange count/mode as
+    # independent C output rows, so the existing SIMDe/OpenMP contraction
+    # integrates them together rather than starting a Python loop per pair.
+    for name, kernel in (('one_halo', one_halo), ('two_halo', two_halo)):
+        # transpose(1, 2, 0) moves the state axis last, [count,k,state];
+        # the reshape makes each (count, k) pair one left row of the C call.
+        left = np.ascontiguousarray(kernel.transpose(
+            1,
+            2,
+            0,
+        ))
+        left = left.reshape(ncount*nk, nstate)
+        # projected[row, observable] = sum over states of left*right*measure.
+        projected = interface.covariance_project(
+            left=left,
+            right=right,
+            weight=measure,
+        )
+        # Split the rows back into [count,k,observable], then swap the last
+        # two axes to [count,observable,k]; transfer [observable,k]
+        # broadcasts over the count axis.
+        projected = projected.reshape(
+            ncount,
+            nk,
+            len(window),
+        )
+        result[name] = np.ascontiguousarray(projected.transpose(
+            0,
+            2,
+            1,
+        )*transfer)
+    result['total'] = result['one_halo']+result['two_halo']
+    return result
+
+
+def count_statistics(
+    interface,  # compiled covariance interface
+    distance,  # positive float [nnode] transverse distances f_K, in L
+    dchi,  # positive float [nnode] quadrature weights, in the same L
+    density,  # nonnegative float [ncount,nnode] selected abundance, L^-3
+    derivative,  # finite float of the same shape, dn_i/d(delta_b), L^-3
+    area_sr,  # survey solid angle in steradians, inside
+    background_variance,  # nonnegative float [nnode] sigma_b^2, in L
+    two_point_response=None,  # optional finite float [ndata,nnode]
+):
+    """Integrate supplied count-shell quantities and their shared-mode SSC.
+
+    For a bin i, S_i=Omega*f_K^2*n_i and Phi_i=Omega*f_K^2*dn_i/d(delta_b).
+    Mean counts are integral S_i dchi. SSC is the weighted outer product
+    integral Phi_i Phi_j sigma_b^2 dchi. All count and two-point responses
+    must describe the same background overdensity, mask and radial nodes.
+
+    Arguments:
+        interface           = compiled project with covariance_counts_shell and
+                              covariance_project. It is supplied by the notebook,
+                              not imported.
+        distance            = positive float [nnode] transverse distances f_K, in L.
+        dchi                = positive float [nnode] quadrature weights, in the same
+                              L.
+        density             = nonnegative float [ncount,nnode] selected abundance,
+                              L^-3.
+        derivative          = finite float of the same shape, dn_i/d(delta_b), L^-3.
+        area_sr             = survey solid angle in steradians, inside (0,4*pi].
+        background_variance = nonnegative float [nnode] sigma_b^2, in L. This is the
+                              long-mode Limber strength, not a dimensionless
+                              finite-shell variance. Recompute it when the mask
+                              changes.
+        two_point_response  = optional finite float [ndata,nnode], in L^-1, after
+                              the intended angular/bandpower transform and
+                              catalog-mean subtraction. None requests no
+                              count-two-point SSC block.
+    Returns:
+        Dict with mean [ncount] expected counts; poisson, ssc, total
+        [ncount,ncount] in squared counts; cross_ssc [ncount,ndata] (zero
+        columns if not requested); and shell_density, shell_response
+        [ncount,nnode], in L^-1. total covers only the count-count
+        Poisson+SSC model. No array is repaired to enforce positive
+        eigenvalues. No files are written.
+    Raises:
+        ValueError for incompatible shapes or nonphysical integration inputs.
+        Shared-object or weighted count catalogs require a different Poisson
+        model and are outside this function's exclusive-bin contract.
+    """
+    # --- 1. RADIAL INPUTS ---
+
+    # The production bindings accept only C-contiguous float64 arrays and
+    # never convert them, so every radial input takes that layout first.
+    distance = np.ascontiguousarray(distance, dtype=float)
+    dchi = np.ascontiguousarray(dchi, dtype=float)
+    variance = np.ascontiguousarray(background_variance, dtype=float)
+    density = np.ascontiguousarray(density, dtype=float)
+    derivative = np.ascontiguousarray(derivative, dtype=float)
+
+    # distance fixes the radial node axis. covariance_counts_shell checks
+    # the [ncount,nnode] density and derivative shapes itself.
+    if 1 != distance.ndim or 0 == distance.size:
+        raise ValueError("distance must be a nonempty 1D array")
+    for name, values in (("dchi", dchi), ("background_variance", variance)):
+        if values.shape != distance.shape or not np.all(np.isfinite(values)):
+            raise ValueError(f"{name} must be finite and match distance.shape")
+    if np.any(0.0 >= dchi) or np.any(0.0 > variance):
+        raise ValueError("dchi must be positive and background_variance nonnegative")
+
+    # --- 2. OPTIONAL COUNT-TWO-POINT RESPONSES ---
+
+    # Check the optional cross responses before requesting any integration.
+    # Signed responses are physical: an observed-mean subtraction can make
+    # a two-point response negative even when its power spectrum is positive.
+    other = None
+    if two_point_response is not None:
+        other = np.ascontiguousarray(two_point_response, dtype=float)
+        if (2 != other.ndim or 0 == other.shape[0]
+                or other.shape[1] != distance.size
+                or not np.all(np.isfinite(other))):
+            raise ValueError("two_point_response must be finite [ndata,nnode]")
+
+    # --- 3. SHELL QUANTITIES, MEAN COUNTS AND POISSON NOISE ---
+
+    # S_i = Omega f_K^2 n_i and Phi_i = Omega f_K^2 dn_i/d(delta_b), both
+    # [ncount,nnode] in L^-1 and not yet multiplied by dchi.
+    shells = interface.covariance_counts_shell(
+        distance=distance,
+        density=density,
+        derivative=derivative,
+        area_sr=area_sr,
+    )
+    shell = shells["shell_density"]
+    response = shells["shell_response"]
+
+    # Each shell supplies expected objects per unit distance, dN_i/dchi,
+    # not a normalized galaxy window. Integrating against a row of ones
+    # counts all of them. The C contraction owns the ordered sums and
+    # OpenMP work for every bin.
+    unity = np.ones(shape=(1, distance.size), dtype=float)
+    mean = interface.covariance_project(
+        left=shell,
+        right=unity,
+        weight=dchi,
+    )
+    mean = mean[:, 0]
+    poisson = np.diag(mean)
+
+    # --- 4. SUPER-SAMPLE COVARIANCE OF THE COUNTS ---
+
+    # Each shell adds its nonnegative weight dchi*sigma_b^2 times the outer
+    # product of one response vector with itself, so count SSC is positive
+    # semidefinite. Every cross-bin term is retained, including bins whose
+    # true-redshift distributions overlap despite distinct labels.
+    weight = np.ascontiguousarray(dchi*variance)
+    ssc = interface.covariance_project(
+        left=response,
+        right=response,
+        weight=weight,
+    )
+    # np.triu(ssc) keeps the diagonal and upper triangle; adding the
+    # transpose of the strict upper triangle (k=1) copies it below the
+    # diagonal, so ssc is exactly symmetric.
+    ssc = np.triu(ssc)+np.triu(ssc, k=1).T
+
+    # --- 5. COUNT-TWO-POINT SSC CROSS BLOCK ---
+
+    # Counts occupy the left index. Copy its transpose when inserting this
+    # block on the opposite side of a joint matrix; do not recompute it
+    # using a different selection, radial grid or background normalization.
+    cross_ssc = np.empty(shape=(len(mean), 0), dtype=float)
+    if other is not None:
+        cross_ssc = interface.covariance_project(
+            left=response,
+            right=other,
+            weight=weight,
+        )
+
+    return {
+        "mean": mean,
+        "poisson": poisson,
+        "ssc": ssc,
+        "total": poisson+ssc,
+        "cross_ssc": cross_ssc,
+        "shell_density": shell,
+        "shell_response": response,
+    }
+
+
+# Propagate the cluster-lensing localization through a joint covariance.
+#
+# Tangential shear depends on mass inside the measured radius. The Y
+# statistic of Park, Rozo & Krause (2021), arXiv:2004.07504, is
+# Y(R)=Sigma(R)-Sigma(R_max): a linear combination of angular bins that
+# removes that interior contribution. If y=T*x, its covariance is
+# T*C*T^t. A joint analysis must also transform the cross covariances
+# with counts, galaxy clustering and other lensing bins. Transforming
+# only the shear diagonal blocks would describe inconsistent observables.
+#
+# The Y identity is written for the physical surface density Sigma, in
+# mass per area, but this module never sees Sigma itself: x is the
+# project's vector of dimensionless angular tangential-shear bin means,
+# and y=T*x is its angular Y representation. T only combines the
+# supplied angular bins, so y keeps the representation and units of x.
+# No critical-surface-density factor and no conversion from angle to
+# physical radius is applied here; where needed, those conversions
+# belong to the project's mean prediction.
+#
+# The caller supplies the angular matrix from the project's existing mean
+# prediction and the cluster-lensing positions in the full vector. This
+# module chooses no finite-difference rule, selection factor or scale cut.
+
+
+def localize_covariance(
+    interface,  # compiled project exposing covariance_project
+    covariance,  # finite square float [ndata,ndata] matrix
+    indices,  # integer [nrow,ntheta] positions in the joint vector
+    operator,  # finite float [ntheta,ntheta] angular matrix, e.g
+):
+    """Apply one angular localization to every supplied cluster-lensing row.
+
+    Write the joint transformation as A: it equals the identity on counts
+    and other probes, and equals operator (T below) on each selected
+    angular row.
+    This routine computes A*C*A^t without allocating the large, mostly
+    zero A matrix. Each multiplication uses the existing SIMDe/OpenMP
+    projection, batching all selected rows into the same call.
+
+    Arguments:
+        interface  = compiled project exposing covariance_project.
+        covariance = finite square float [ndata,ndata] matrix. It may be any
+                     component or their sum; signed entries are allowed.
+        indices    = integer [nrow,ntheta] positions in the joint vector.
+                     Each row gives one cluster/source/richness combination
+                     in increasing angular-bin order. All positions must be
+                     distinct. Count entries may lie between the two-point
+                     blocks.
+        operator   = finite float [ntheta,ntheta] angular matrix, e.g. the
+                     project's get_cluster_ytransform_matrix() for the same
+                     angular bins.
+    Returns:
+        Owned [ndata,ndata] transformed covariance. Other-other entries
+        are unchanged; selected-other and selected-selected blocks receive
+        the transformation on one and two sides respectively. The input
+        arrays and interface state are unchanged.
+    Raises:
+        ValueError for incompatible shapes, repeated/out-of-range indices,
+        noninteger indices or nonfinite numerical inputs.
+
+    The final Y row is exactly zero in the project's convention, because
+    it measures Sigma(R_max)-Sigma(R_max). Its zero covariance mode is
+    retained. Apply the likelihood's scale selection only after
+    transforming the full unmasked matrix; do not clip modes or drop input
+    angles here.
+    """
+    # --- 1. INPUT CHECKS ---
+
+    matrix = np.asarray(a=covariance, dtype=float)
+    positions = np.asarray(a=indices)
+    transform = np.asarray(a=operator, dtype=float)
+    if 2 != matrix.ndim or 0 == matrix.shape[0]:
+        raise ValueError("covariance must be a nonempty square matrix")
+    if matrix.shape[0] != matrix.shape[1]:
+        raise ValueError("covariance must be square")
+
+    # indices holds one row per cluster-lensing combination and one column
+    # per angular bin; dtype.kind "iu" admits signed or unsigned integers.
+    if 2 != positions.ndim or 0 in positions.shape:
+        raise ValueError("indices must be nonempty [nrow,ntheta]")
+    if positions.dtype.kind not in "iu":
+        raise ValueError("indices must contain integer joint-vector positions")
+    ndata = matrix.shape[0]
+    nrow, ntheta = positions.shape
+    if transform.shape != (ntheta, ntheta):
+        raise ValueError("operator must match [ntheta,ntheta] from indices")
+
+    # Positions must be in range and distinct: fancy-index assignment keeps
+    # only the last write to a repeated position, so a reused position
+    # would silently lose one transformed row.
+    if np.any(0 > positions) or np.any(positions >= ndata):
+        raise ValueError("indices must be inside the supplied covariance")
+    if np.unique(ar=positions).size != positions.size:
+        raise ValueError("indices must not reuse a joint-vector position")
+    if not np.all(np.isfinite(matrix)) or not np.all(np.isfinite(transform)):
+        raise ValueError("covariance and operator must be finite")
+
+    # --- 2. LEFT MULTIPLICATION: A*C CHANGES THE SELECTED ROWS ---
+
+    # Only ntheta terms contribute to one transformed value.
+    # covariance_project sums along the last axis of both inputs, so put
+    # the angular axis last: one C batch then sums it for every
+    # (cluster row, other observable) pair. Every C worker owns complete
+    # output sums; the result does not depend on the number of workers.
+    # matrix[positions] picks whole rows, [nrow,ntheta,ndata]; the transpose
+    # and reshape give [nrow*ndata,ntheta]. Unit weights leave the plain
+    # sum over the angular index j.
+    left = np.ascontiguousarray(transform)
+    weight = np.ones(shape=ntheta, dtype=float)
+    right = np.ascontiguousarray(matrix[positions].transpose(
+        0,
+        2,
+        1,
+    ))
+    right = right.reshape(nrow*ndata, ntheta)
+    projected = interface.covariance_project(
+        left=left,
+        right=right,
+        weight=weight,
+    )
+    result = matrix.copy()
+    # projected[i, row*ndata+other] = sum_j T[i,j] C[positions[row,j], other];
+    # reorder it to [row, i, other] to overwrite the selected rows.
+    result[positions] = projected.reshape(
+        ntheta,
+        nrow,
+        ndata,
+    ).transpose(
+        1,
+        0,
+        2,
+    )
+
+    # --- 3. RIGHT MULTIPLICATION: (A*C)*A^t CHANGES THE SELECTED COLUMNS ---
+
+    # The first multiplication changed all selected rows, including their
+    # count cross blocks. The second must read that intermediate result:
+    # selected-selected blocks need T on both sides. The columns for
+    # unselected observables keep their one-sided transformation.
+    # result[:, positions] takes every row and the selected columns,
+    # [ndata,nrow,ntheta]; its angular axis is already last.
+    right = np.ascontiguousarray(result[:, positions])
+    right = right.reshape(ndata*nrow, ntheta)
+    projected = interface.covariance_project(
+        left=left,
+        right=right,
+        weight=weight,
+    )
+    # projected[i, other*nrow+row] = sum_j T[i,j] (A*C)[other, positions[row,j]];
+    # its transpose, reshaped to [other, row, i], fills the selected columns.
+    result[:, positions] = projected.T.reshape(
+        ndata,
+        nrow,
+        ntheta,
+    )
+    return result
+
+
+# Prepare the catalog geometry of a cluster 6x2pt plus counts forecast.
+#
+# Clusters have two distinct normalizations. A count adds every selected
+# object, whereas a cluster density contrast divides by the selected
+# catalog's mean number per steradian. These helpers obtain both from the
+# same radial samples. The six two-point families are shear-shear,
+# galaxy-shear, galaxy-galaxy, cluster-galaxy, cluster-cluster and
+# cluster-shear. Counts are inserted between cluster-galaxy and
+# cluster-cluster, as in the joint DES likelihood.
+#
+# The initialized model must have massless neutrinos, lognormal richness
+# selection, no environmental selection correction and no cluster
+# magnification. All-pairs spectra follow the hybrid DES mean model:
+# linearly biased nonlinear matter for cluster clustering and cluster-galaxy;
+# cluster lensing also contains the selected halo's own mass profile.
+# These preparation helpers alone do not return a covariance matrix.
+
+
+def observable_layout(
+    nlens,  # number of lens redshift bins
+    nsource,  # number of source redshift bins
+    ncluster_z,  # number of cluster redshift bins
+    nrichness,  # number of cluster richness bins
+    cg_lens_bin,  # integer [ncluster_z]
+    nbin,  # positive integer number of angular bins per two-point row
+    excluded_gammat=(),  # measured galaxy-source exclusions, as in survey.observable_rows
+):
+    """Describe all measured rows and the insertion positions of counts.
+
+    Internal fields put galaxies first, then clusters, then sources. The
+    cluster category index is redshift*nrichness+richness; its field ID
+    adds nlens. Different richness categories at the same redshift have
+    measured cross clustering; cross-redshift cluster spectra remain
+    internal Gaussian inputs even when absent from the measured vector.
+
+    Arguments:
+        nlens, nsource, ncluster_z, nrichness = positive integer bin counts.
+        cg_lens_bin     = integer [ncluster_z], the galaxy bin paired with
+                          each cluster redshift bin in its nrichness
+                          cluster-galaxy rows, between zero and nlens-1.
+        nbin            = positive integer number of angular bins per
+                          two-point row.
+        excluded_gammat = measured galaxy-source exclusions, as in
+                          survey.observable_rows; these do not cut internal
+                          spectra.
+    Returns:
+        Dict with rows int32 [nrow,3] (probe,field_A,field_B),
+        two_point_positions int [nrow*nbin], count_positions int [ncount],
+        and cluster_lensing_positions int [ncluster_z*nsource*nrichness,nbin],
+        whose rows run over cluster redshift, then source, then richness.
+        Positions refer to the full vector, including the
+        ncount=ncluster_z*nrichness counts. Probe codes are 0 xi+, 1 xi-,
+        2 tangential shear and 3 clustering.
+    Raises:
+        ValueError for invalid dimensions or galaxy-bin assignments.
+    """
+    # --- 1. INPUT CHECKS ---
+
+    for name, value in (
+        ("nlens", nlens),
+        ("nsource", nsource),
+        ("ncluster_z", ncluster_z),
+        ("nrichness", nrichness),
+        ("nbin", nbin),
+    ):
+        if (isinstance(value, bool) or not isinstance(value, (int, np.integer))
+                or 1 > value):
+            raise ValueError(f"{name}={value} must be a positive integer")
+
+    # dtype.kind "iu" accepts signed or unsigned integers only, so a float
+    # bin index such as 1.0 is rejected rather than silently truncated.
+    matched = np.asarray(cg_lens_bin)
+    if (matched.shape != (ncluster_z,) or matched.dtype.kind not in "iu"
+            or np.any(0 > matched) or np.any(matched >= nlens)):
+        raise ValueError(
+            "cg_lens_bin needs one valid integer galaxy bin per cluster z bin",
+        )
+
+    # --- 2. GALAXY/SHEAR ROWS, THEN CLUSTER-GALAXY ROWS ---
+
+    # observable_rows numbers galaxies 0..nlens-1 and sources from nlens.
+    ncount = ncluster_z*nrichness
+    rows = observable_rows(
+        nlens=nlens,
+        nsource=nsource,
+        excluded_gammat=excluded_gammat,
+    )
+
+    # Inserting cluster fields shifts every source ID. It does not change
+    # the galaxy/shear measurement order or remove crossed Gaussian inputs.
+    # rows[:, 1:] is a view of the two field columns, not a copy, so the
+    # masked += shifts the source IDs inside rows itself. tolist() then
+    # turns the array into a Python list that can grow by append.
+    fields = rows[:, 1:]
+    fields[fields >= nlens] += ncount
+    rows = rows.tolist()
+    for redshift, galaxy in enumerate(matched):
+        for richness in range(nrichness):
+            cluster = nlens+redshift*nrichness+richness
+            rows.append([
+                3,
+                cluster,
+                int(galaxy),
+            ])
+    # Counts follow the cluster-galaxy rows, as in the joint DES order
+    # ss, gs, gg, cg, N (counts), cc, cs.
+    insertion = len(rows)*nbin
+
+    # --- 3. CLUSTER-CLUSTER ROWS: ONE REDSHIFT BIN, ALL RICHNESS PAIRS ---
+
+    # Measured cluster clustering never crosses redshift bins; within one
+    # bin, each unordered richness pair (first <= second) appears once.
+    for redshift in range(ncluster_z):
+        for first in range(nrichness):
+            for second in range(first, nrichness):
+                cluster_first = nlens+redshift*nrichness+first
+                cluster_second = nlens+redshift*nrichness+second
+                rows.append([
+                    3,
+                    cluster_first,
+                    cluster_second,
+                ])
+
+    # --- 4. CLUSTER-SHEAR ROWS: REDSHIFT, THEN SOURCE, THEN RICHNESS ---
+
+    # Source field IDs start after the galaxies and all ncount clusters.
+    lensing_start = len(rows)
+    for redshift in range(ncluster_z):
+        for source in range(nsource):
+            for richness in range(nrichness):
+                cluster = nlens+redshift*nrichness+richness
+                rows.append([
+                    2,
+                    cluster,
+                    nlens+ncount+source,
+                ])
+
+    # --- 5. POSITIONS IN THE FULL VECTOR, COUNTS INCLUDED ---
+
+    # two_point numbers the angular bins of all two-point rows in order.
+    # Bins at or after the insertion point move up by ncount, which leaves
+    # positions insertion..insertion+ncount-1 free for the counts.
+    rows = np.array(rows, dtype=np.int32)
+    two_point = np.arange(len(rows)*nbin)
+    two_point[two_point >= insertion] += ncount
+    # Each cluster-shear row owns nbin consecutive positions; reshape(-1,
+    # nbin) gives one row of positions per (cluster z, source, richness).
+    lensing = two_point[lensing_start*nbin:].reshape(-1, nbin)
+    return {
+        "rows": rows,
+        "two_point_positions": two_point,
+        "count_positions": np.arange(insertion, insertion+ncount),
+        "cluster_lensing_positions": lensing,
+    }
+
+
+def selected_windows(
+    interface,  # initialized cluster project exposing phi_cluster
+    geometry,  # float [4,nstate] (a,chi,f_K,dchi), lengths in c/H0
+):
+    """Return absolute cluster densities and normalized projected windows.
+
+    At each distance chi, n_i=phi_i(z)*n_richness(a) is the number per
+    comoving volume assigned to observed category i. Its integral over
+    f_K^2 dchi is nbar_i per steradian; f_K is the transverse comoving
+    distance, equal to chi only without spatial curvature. The
+    density-contrast window is q_i=f_K^2 n_i/nbar_i, so integral
+    q_i dchi=1. The fixed-selection abundance response is B_i=n_i*b_i.
+    Counts retain B_i itself; the observed-mean response of a density
+    contrast uses f_K^2 B_i/nbar_i.
+
+    Arguments:
+        interface = initialized cluster project exposing phi_cluster,
+                    ncl_richness, bcl_richness and covariance_project.
+        geometry  = float [4,nstate] (a,chi,f_K,dchi), lengths in c/H0.
+    Returns:
+        Dict with density, derivative [ncount,nstate] in (c/H0)^-3;
+        window [ncount,nstate] in (c/H0)^-1; dimensionless bias of the same
+        shape; number_per_sr [ncount] in sr^-1; and ncluster_z, nrichness
+        integers. Category order is redshift then richness. No model
+        setting changes; the C readers may build their cached tables.
+    Raises:
+        ValueError for nonfinite/invalid geometry, a nonfinite or negative
+        selected abundance, a nonfinite response or an empty selected bin.
+    """
+    # --- 1. RADIAL GEOMETRY: ROWS a, chi, f_K, dchi ---
+
+    geometry = np.asarray(geometry, dtype=float)
+    if (2 != geometry.ndim or 4 != geometry.shape[0]
+            or 0 == geometry.shape[1] or not np.all(np.isfinite(geometry))
+            or np.any(0.0 >= geometry[0]) or np.any(1.0 <= geometry[0])
+            or np.any(0.0 >= geometry[2:])):
+        raise ValueError("geometry needs finite [4,nstate], 0<a<1 and positive f_K,dchi")
+
+    # --- 2. SELECTION FUNCTIONS AT THE RADIAL NODES ---
+
+    # Each reader returns [nstate,ncategory]; .T puts the category axis
+    # first. phi is the redshift assignment [ncluster_z,nstate]; abundance
+    # and bias are the richness-selected n and b, [nrichness,nstate].
+    a = np.ascontiguousarray(geometry[0])
+    phi = np.asarray(interface.phi_cluster(z=1.0/a-1.0)).T
+    abundance = np.asarray(interface.ncl_richness(a=a)).T
+    bias = np.asarray(interface.bcl_richness(a=a)).T
+    ncluster_z = len(phi)
+    nrichness = len(abundance)
+
+    # --- 3. ABSOLUTE DENSITY AND ITS RESPONSE PER OBSERVED CATEGORY ---
+
+    # Radial assignment and richness selection enter once, before any
+    # catalog normalization. Multiplying two normalized q windows would
+    # instead compute a two-point projection, not an absolute count.
+    # phi[:, None, :]*abundance[None, :, :] broadcasts to
+    # [ncluster_z,nrichness,nstate]; reshape(-1, len(a)) merges the first
+    # two axes, so row redshift*nrichness+richness is one category.
+    density = phi[:, None, :]*abundance[None, :, :]
+    derivative = density*bias[None, :, :]
+    density = np.ascontiguousarray(density.reshape(-1, len(a)))
+    derivative = np.ascontiguousarray(derivative.reshape(-1, len(a)))
+    if (not np.all(np.isfinite(density)) or np.any(0.0 > density)
+            or not np.all(np.isfinite(derivative))):
+        raise ValueError(
+            "selected abundance must be finite/nonnegative, response finite"
+        )
+
+    # --- 4. NUMBER PER STERADIAN AND THE NORMALIZED WINDOW ---
+
+    # nbar_i = integral n_i f_K^2 dchi. A single row of ones turns the
+    # projection into a weighted sum over nodes, and [:, 0] drops that
+    # length-one axis. An empty catalog would divide by zero below.
+    unity = np.ones(shape=(1, len(a)))
+    per_sr = interface.covariance_project(
+        left=density,
+        right=unity,
+        weight=geometry[2]**2*geometry[3],
+    )[:, 0]
+    if np.any(0.0 >= per_sr):
+        raise ValueError(
+            "a selected catalog is empty: check its bins and radial coverage",
+        )
+    # q_i = f_K^2 n_i/nbar_i, so each window integrates to one over dchi.
+    window = density*geometry[2]**2/per_sr[:, None]
+
+    # np.tile repeats the [nrichness,nstate] bias block once per redshift
+    # bin, matching the category order redshift*nrichness+richness.
+    return {
+        "density": density,
+        "derivative": derivative,
+        "window": np.ascontiguousarray(window),
+        "bias": np.tile(bias, (ncluster_z, 1)),
+        "number_per_sr": per_sr,
+        "ncluster_z": ncluster_z,
+        "nrichness": nrichness,
+    }
+
+
+def all_pairs_spectra(
+    interface,  # initialized cluster project exposing covariance_power
+    ell,  # float [nell] multipoles >= 2
+    snapshot,  # covariance_limber_spectra output on these exact multipoles
+    catalogs,  # selected_windows output on the snapshot's radial geometry
+):
+    """Add every cluster cross spectrum to a galaxy/shear Limber snapshot.
+
+    The hybrid model uses b_c b_g P_nonlinear and b_c b_c' P_nonlinear
+    for cluster-galaxy and cluster-cluster spectra. Cluster-shear also
+    includes the cluster's own selected NFW profile, P_cm^1h. The C
+    projection attaches one harmonic shear factor per source leg.
+    No white noise or real-space convention conversion is added here.
+
+    Arguments:
+        interface = initialized cluster project exposing covariance_power,
+                    pcm_1h_richness and covariance_cluster_spectra.
+        ell       = float [nell] multipoles >= 2, the values used to construct
+                    snapshot.
+        snapshot  = covariance_limber_spectra output on these exact
+                    multipoles.
+        catalogs  = selected_windows output on the snapshot's radial geometry.
+    Returns:
+        Owned float [nell,nfield,nfield] dimensionless angular spectra,
+        with nfield=nlens+ncount+nsource. Field order is galaxy, cluster
+        (redshift then richness), source. All cross-redshift and
+        cross-richness spectra are retained.
+    """
+    # --- 1. RADIAL GEOMETRY AND THE GALAXY/SOURCE WINDOWS ---
+
+    # Unpacking the [4,nnode] geometry assigns its rows a, chi, f_K and
+    # dchi; chi itself is not needed here.
+    geometry = snapshot['geometry']
+    (
+        a,
+        unused,
+        distance,
+        dchi,
+    ) = geometry
+    nlens = snapshot['nlens']
+    # windows is [3,nfield,nnode], roles density, lensing/magnification, NLA.
+    # Galaxies take their density row and sources their lensing row, so
+    # base_window is [nbase,nnode] in the snapshot's field order.
+    base = snapshot['windows']
+    base_window = np.concatenate((base[0, :nlens], base[1, nlens:]))
+    nbase = len(base_window)
+    ncount = len(catalogs['window'])
+    nrichness = catalogs['nrichness']
+    # richness[c] is the richness index of cluster category c: the sequence
+    # 0..nrichness-1, repeated once per cluster redshift bin.
+    richness = np.tile(np.arange(nrichness, dtype=np.int32),
+                        catalogs['ncluster_z'])
+
+    # --- 2. OUTPUT LAYOUT AND THE GALAXY/SHEAR BLOCK ---
+
+    # Clusters sit between galaxies and sources in the output field order,
+    # so snapshot fields land at 0..nlens-1 and from nlens+ncount on.
+    # np.empty is safe: the base-base block here and the three cluster
+    # blocks below cover every entry. With an index vector p,
+    # result[:, p[:, None], p] is the whole [nell,len(p),len(p)] sub-block
+    # (rows p, columns p), not its diagonal.
+    result = np.empty((
+        len(ell),
+        nbase+ncount,
+        nbase+ncount,
+    ))
+    base_positions = np.concatenate(
+        (
+            np.arange(nlens),
+            np.arange(nlens+ncount, nbase+ncount),
+        ),
+    )
+    cluster_positions = np.arange(nlens, nlens+ncount)
+    result[:, base_positions[:, None], base_positions] = snapshot['spectra']
+
+    # --- 3. CLUSTER SPECTRA, ONE BATCH OF MULTIPOLES AT A TIME ---
+
+    # Only the projection needs the full k-by-distance table. Feed it
+    # 1024 multipoles at a time so a large accuracy boost does not retain
+    # all profile samples at once. This block size changes memory use,
+    # not integration nodes, sum order or the physical approximation.
+    for start in range(
+        0,
+        len(ell),
+        1024,
+    ):
+        modes = np.ascontiguousarray(ell[start:start+1024], dtype=float)
+        # The C projection reads the nonlinear matter power as
+        # [nmode,nnode] and the selected profiles as [nrichness,nmode,nnode].
+        power = np.empty((len(modes), len(a)))
+        profile = np.empty((
+            nrichness,
+            len(modes),
+            len(a),
+        ))
+        for node, scale in enumerate(a):
+            # Limber: each multipole samples k=(ell+1/2)/f_K on this shell.
+            wave = np.ascontiguousarray((modes+0.5)/distance[node])
+            power[:, node] = interface.covariance_power(
+                a=scale,
+                k=wave,
+                linear=False,
+            )
+            # pcm_1h_richness returns [k,1,nrichness]; store [nrichness,k].
+            own = interface.pcm_1h_richness(k=wave, a=np.array([scale]))
+            profile[:, :, node] = np.asarray(own)[:, 0, :].T
+
+        # projected holds cluster_base [nmode,ncount,nbase] and
+        # cluster_cluster [nmode,ncount,ncount] for this batch.
+        projected = interface.covariance_cluster_spectra(
+            ell=modes,
+            distance=np.ascontiguousarray(distance),
+            dchi=np.ascontiguousarray(dchi),
+            base=base_window,
+            window=catalogs['window'],
+            bias=catalogs['bias'],
+            power=power,
+            profile=profile,
+            richness=richness,
+            nlens=nlens,
+        )
+
+        # block is a view of this batch's multipoles, so writing into it
+        # fills result. The base-cluster block is the transpose of the
+        # cluster-base block on its last two axes.
+        block = result[start:start+len(modes)]
+        block[:, cluster_positions[:, None], base_positions] = projected['cluster_base']
+        block[:, base_positions[:, None], cluster_positions] = (
+            projected['cluster_base'].transpose(
+                0,
+                2,
+                1,
+            )
+        )
+        block[:, cluster_positions[:, None], cluster_positions] = (
+            projected['cluster_cluster']
+        )
+    return result
 
 
 def _own_profile_response(

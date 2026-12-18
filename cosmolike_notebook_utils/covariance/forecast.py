@@ -20,8 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from ..camb_cosmology import get_camb_cosmology
-from .geometry import correlation_pair_area, footprint_area, noise_powers
-from .power import refine_power_tables
+from .kernels import correlation_pair_area, footprint_area, noise_powers, refine_power_tables
 from .survey import (
     observable_rows, realspace_covariance, fourier_covariance,
     has_oneloop_bias, _survey_gaussian, _fourier_bands,
@@ -553,7 +552,7 @@ def compute_forecast(
         if "fourier" == space:
             rows = rows[1 != rows[:, 0]]
     rows = np.asarray(rows)
-    if (2 != rows.ndim or 3 != rows.shape[1]
+    if (2 != rows.ndim or 0 == len(rows) or 3 != rows.shape[1]
             or rows.dtype.kind not in "iu"
             or np.any(0 > rows)
             or np.any(rows > np.iinfo(np.int32).max)

@@ -11,13 +11,12 @@ This module uses the entire joint sample covariance. Subtracting a
 two-point block and treating the remainder as Wishart is not valid: a
 matrix with zero variance and nonzero cross-covariance is not a covariance.
 Correlated sky patches are not independent samples. The caller must
-establish the independent realization count before using this estimator.
-"""
+establish the independent realization count before using this estimator."""
 
 import numpy as np
-from scipy.linalg import solve_triangular
+from scipy.linalg import eigh, solve_triangular
 
-from cosmolike_notebook_utils.fisher import symmetric_matrix
+from ..fisher import symmetric_matrix
 
 
 def whiten_covariance(
@@ -254,7 +253,7 @@ def component_precision_expansion(
             or int(independent_count) != independent_count
             or 2 >= independent_count):
         raise ValueError("Component PME needs integer independent count >2.")
-    if order not in (1, 2):
+    if isinstance(order, (bool, np.bool_)) or order not in (1, 2):
         raise ValueError("Precision expansion order must be 1 or 2.")
     if baseline.shape != model.shape or measured.shape != model.shape:
         raise ValueError("Every covariance component must have the M shape.")
@@ -298,3 +297,122 @@ def component_precision_expansion(
     }
     precision = _restore_precision(whitened=polynomial, factor=factor)
     return precision, diagnostics
+
+
+# Covariance positivity and numerical-refinement checks for notebooks.
+#
+# No eigenvalue is clipped and no diagonal regularization is added. A failed
+# positivity check is information about the supplied matrix, not a request
+# to silently repair it. Covariance refinement is distinct from the
+# data-vector delta-chi-squared test.
+
+
+def _symmetric_matrix(matrix):
+    """Validate and symmetrize a covariance before its eigenproblem.
+
+    Arguments:
+        matrix: array-like [ndata,ndata] covariance.
+
+    Returns:
+        An owned symmetric float matrix. ValueError is raised for a
+        non-square, empty, nonfinite or asymmetric input.
+    """
+    # Each entry is checked against its own diagonal scale, so counts cannot
+    # mask an asymmetric shear block in a joint covariance.
+    return symmetric_matrix(matrix, name="Covariance")
+
+
+def covariance_modes(matrix):
+    """Report covariance and correlation eigenvalues without changing the input.
+
+    Arguments:
+        matrix: finite symmetric [ndata,ndata] total or component covariance.
+
+    Returns:
+        dict with minimum_diagonal (float), positive_diagonal (bool),
+        eigenvalues (ascending [ndata], in the units of matrix),
+        correlation_eigenvalues (ascending [ndata], dimensionless) and
+        positive_definite (bool). Correlation eigenvalues are available
+        only when every diagonal is positive; otherwise that field is None
+        and positive_definite is False, because a nonpositive variance
+        already excludes positive definiteness. A negative individual cNG
+        contribution need not be a failure, but a total covariance must
+        give nonnegative variance to every linear combination. An
+        invertible total must be positive definite. Raw largest eigenvalues
+        do not rank cosmological information.
+
+        positive_definite uses the correlation matrix when all variances
+        are positive. Dividing each observable by its standard deviation
+        is an invertible change of units: it preserves the number of
+        positive and negative modes. It also prevents a large-variance
+        block from setting the numerical error scale of tiny raw eigenvalues.
+        Raw eigenvalues are still returned, unchanged, as diagnostics.
+        No negative mode is clipped and no regularization is performed.
+    """
+    values = _symmetric_matrix(matrix=matrix)
+    diagonal = np.diag(v=values)
+    eigenvalues = np.linalg.eigvalsh(a=values)
+    correlation_eigenvalues = None
+    positive_definite = False
+    if np.all(0.0 < diagonal):
+        # C = D R D, with D the positive standard deviations. The quadratic
+        # forms v^T C v and (D v)^T R (D v) have identical possible signs.
+        # Normalize one axis at a time so the product of two very small or
+        # very large variances cannot underflow or overflow before its root.
+        deviation = np.sqrt(diagonal)
+        correlation = (values/deviation[:, None])/deviation[None, :]
+        correlation_eigenvalues = np.linalg.eigvalsh(a=correlation)
+        positive_definite = bool(0.0 < correlation_eigenvalues[0])
+    return {
+        "minimum_diagonal": float(np.min(diagonal)),
+        "positive_diagonal": bool(np.all(0.0 < diagonal)),
+        "eigenvalues": eigenvalues,
+        "correlation_eigenvalues": correlation_eigenvalues,
+        "positive_definite": positive_definite,
+    }
+
+
+def compare_covariances(
+    matrix,  # covariance matrix being tested
+    reference,  # reference covariance on the same entries
+):
+    """Measure variance changes in every direction relative to a reference.
+
+    Arguments:
+        matrix, reference: matching symmetric covariance matrices.
+        The reference must be positive definite.
+
+    Returns:
+        dict with generalized_eigenvalues, the ascending [ndata] lambda of
+        matrix v = lambda reference v, and maximum_fractional_variance_change
+        = max|lambda-1|. For any vector v, these eigenvalues bound the ratio
+        (v.T matrix v)/(v.T reference v). They avoid ranking modes solely
+        by dimensionful covariance eigenvalues.
+
+    Raises:
+        ValueError for invalid or mismatched matrices; LinAlgError when the
+        reference is not positive definite.
+
+    This is a numerical refinement diagnostic. Parameter errors and Fisher
+    Figures of Merit still require derivatives of the predicted data vector;
+    use the shared Fisher helpers with those derivatives and each covariance.
+    """
+    values = _symmetric_matrix(matrix=matrix)
+    baseline = _symmetric_matrix(matrix=reference)
+    if values.shape != baseline.shape:
+        raise ValueError("matrix and reference must have the same dimensions")
+
+    # With b given, scipy's eigh solves matrix v = lambda reference v. It
+    # first takes a Cholesky factor of reference, which is where a
+    # reference that is not positive definite raises LinAlgError.
+    eigenvalues = eigh(
+        a=values,
+        b=baseline,
+        eigvals_only=True,
+    )
+    return {
+        "generalized_eigenvalues": eigenvalues,
+        "maximum_fractional_variance_change": float(
+            np.max(np.abs(eigenvalues-1.0))
+        ),
+    }

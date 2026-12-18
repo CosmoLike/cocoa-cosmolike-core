@@ -1247,7 +1247,7 @@ def _anchored_grid(
     Returns:
       Multipoles through the first node at or above the cutoff.
     """
-    from cosmolike_notebook_utils.covariance.accuracy import non_gaussian_multipoles
+    from cosmolike_notebook_utils.covariance.kernels import non_gaussian_multipoles
 
     grid = original
     if cutoff > original[-1]:
@@ -1271,7 +1271,7 @@ def resolve(
       A new settings dictionary. Only the CAMB and numerical controls vary.
     """
     # Keep the survey Fourier grid fixed when applying covariance-only refinements.
-    from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
+    from cosmolike_notebook_utils.covariance.kernels import covariance_accuracy
 
     parameters = dict(original["accuracy_parameters"])
     if "integration_accuracy_halo" in profile:
@@ -1968,7 +1968,7 @@ def _covariance_settings(
     The input contains the unboosted settings. Apply the requested boost
     once and replace the quadrature level. Return a new settings dictionary
     without changing the cosmology, survey geometry or Gaussian model."""
-    from cosmolike_notebook_utils.covariance.accuracy import covariance_accuracy
+    from cosmolike_notebook_utils.covariance.kernels import covariance_accuracy
 
     boost, level = TRIALS[trial]
     parameters = dict(original["accuracy_parameters"])
@@ -2150,7 +2150,7 @@ def _cluster_layout(
     full-vector positions and positions after removal of the last localized
     lensing bins. Reject a retained null row or a changed count ordering."""
     # Match cluster rows to the likelihood binning before building the masked layout.
-    from cosmolike_notebook_utils.covariance.survey_cluster import observable_layout
+    from cosmolike_notebook_utils.covariance.forecast_cluster import observable_layout
 
     bins = like.ntheta
     edges = np.geomspace(like.theta_min_arcmin, like.theta_max_arcmin, bins + 1)
