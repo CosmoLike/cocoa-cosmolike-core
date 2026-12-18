@@ -125,6 +125,7 @@ class Case:
     refined_camb_reference: bool = False
     retained_blocks: tuple = ()  # masks of a common vector can retain different probes
     analysis_physics: tuple = ()  # physics of a separately specified analysis
+    fourier_bands: bool = False  # use the Fourier scan's full reference cap
 
     @property
     def active(self):
@@ -400,7 +401,18 @@ def settings(
     if "lmax" in native:
         native["lmax"] = max(native["lmax"], 200000)
     if "gg" in case.active:
-        native["lmax_nonlimber"] = max(native["lmax_nonlimber"], 800)
+        if case.fourier_bands:
+            from .fourier_scans import REFERENCE_CAP
+
+            # Both references must project the same measured bands. Switching
+            # a band from Limber to FKEM between them can dominate Δχ² even
+            # when CAMB and the radial integrals have converged. SVD uses its
+            # own clustering cutoff while FKEM still covers galaxy–shear.
+            native["lmax_nonlimber"] = REFERENCE_CAP
+            if native["nonlimber_lowrank_gg"]:
+                native["nonlimber_lowrank_lmax"] = REFERENCE_CAP
+        else:
+            native["lmax_nonlimber"] = max(native["lmax_nonlimber"], 800)
         native["nonlimber_accuracyboost"] = max(4, native["nonlimber_accuracyboost"])
         if native["nonlimber_lowrank_gg"]:
             native["nonlimber_lowrank_rank"] = max(8, native["nonlimber_lowrank_rank"])
@@ -414,7 +426,8 @@ def settings(
     # The finer target is stricter than the reference on both routes.
     native["kmax_boltzmann"] = 60.0
     if "gg" in case.active:
-        native["lmax_nonlimber"] *= 2
+        if not case.fourier_bands:
+            native["lmax_nonlimber"] *= 2
         native["nonlimber_accuracyboost"] *= 2
         if native["nonlimber_lowrank_gg"]:
             native["nonlimber_lowrank_rank"] = 16
@@ -1922,6 +1935,36 @@ def _subset_choices(label, ladder, scores, parent):
     raise ValueError(f"{label} has no passing MCMC baseline")
 
 
+def _check_reference_stability(
+    label,  # probe name in the run directory
+    stability,  # full-covariance Δχ² for each reference pair
+):
+    """Require agreement at every focused and broad point before selection.
+
+    Arguments: label names the case. The first COUNT scores are focused.
+    Returns: None on success.
+    Raises: ValueError with the failing indices in distances.json.
+    """
+    failed = []
+    for index, score in enumerate(stability):
+        if not np.isfinite(score) or 0 > score:
+            raise ValueError(
+                f"{label} reference row {index} has invalid Δχ²={score}. "
+                "Check the predictions and the masked covariance."
+            )
+        if score >= LIMIT:
+            failed.append(index)
+    if failed:
+        peak = int(np.argmax(stability))
+        group = "focused" if peak < COUNT else "broad"
+        raise ValueError(
+            f"{label} reference changes by Δχ² = {stability[peak]:.6g} "
+            f"on refinement at {group} row {peak}. "
+            f"Rows failing Δχ² < {LIMIT:g} (zero-based): {failed}. "
+            "No setting can be certified. See distances.json."
+        )
+
+
 def run_case(
     comm,  # MPI communicator or None
     project,  # project folder
@@ -2007,9 +2050,7 @@ def run_case(
     stability = scores.pop("reference")
     distances.update(scores=scores, reference_to_finer=stability)
     save(folder / "distances.json", distances)
-    if max(stability) >= LIMIT:
-        raise ValueError(f"{label} reference changes by Δχ² = {max(stability):.3g} "
-                         "on refinement. No setting can be certified.")
+    _check_reference_stability(label=label, stability=stability)
     eligible = dict(scores)
     if "local_grids" in ladder and not case.lcdm:
         del eligible["ordinary"]

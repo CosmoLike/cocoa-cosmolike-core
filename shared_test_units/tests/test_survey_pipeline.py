@@ -496,6 +496,82 @@ def test_angular_accuracy_is_measured_before_selection(refined):
         select(scores, times)
 
 
+@pytest.mark.parametrize("engine", (0, 1))
+@pytest.mark.parametrize("probe", ("combo_3x2pt", "combo_2x2pt"))
+def test_fourier_reference_covers_the_same_bands(
+    engine,  # FKEM or SVD clustering
+    probe,  # joint measurement or the galaxy subset
+):
+    """Changing the reference resolution must not change the projection model."""
+    from shared_test_units.fourier_scans import REFERENCE_CAP
+
+    info = _info()
+    native, = info["likelihood"].values()
+    native.update(
+        nonlimber_lowrank_gg=engine,
+        nonlimber_lowrank_lmax=4000 if engine else 150,
+        nonlimber_lowrank_rank=2,
+        adopt_limber_gg=0,
+        adopt_limber_gs=0,
+    )
+    ordinary = settings(info=info, case=Case(2, probe, "."))
+    fourier = settings(info=info, case=Case(2, probe, ".", fourier_bands=True))
+    assert 5000 == REFERENCE_CAP
+    for name in ordinary:
+        if name not in ("reference", "finer"):
+            assert fourier[name] == ordinary[name]
+            continue
+
+        # Real-space references keep their ladder. Only the Fourier
+        # cutoffs change, including the separate SVD cap when active.
+        expected = deepcopy(ordinary[name])
+        old = expected["native"]
+        assert old["lmax_nonlimber"] == (800 if "reference" == name else 1600)
+        old["lmax_nonlimber"] = REFERENCE_CAP
+        if engine:
+            old["nonlimber_lowrank_lmax"] = REFERENCE_CAP
+        assert expected == fourier[name]
+    assert fourier["reference"]["camb"] != fourier["finer"]["camb"]
+
+
+def test_installed_fourier_surveys_use_full_band_references(pytestconfig):
+    """Check the real driver declarations, including each generated TATT copy."""
+    from shared_test_units.fourier_scans import REFERENCE_CAP
+    from shared_test_units.tests.test_workers_and_distribution import launch_projects
+
+    root = Path(__file__).resolve().parents[5]
+    for project in launch_projects(root=root, pytestconfig=pytestconfig):
+        if not (project / "tests/data_vector/accuracy_run.py").is_file():
+            continue
+        if not (project / "tests/survey_test_settings.py").is_file():
+            continue
+        layout = load(project=project, required=("bias_fourier_layout",))
+        if not layout["bias_fourier_layout"]:
+            continue
+        for label, case in survey_accuracy.cases(project=project).items():
+            if "gg" not in case.active:
+                continue
+            # The project chooses the layout. Use synthetic numerical inputs
+            # so a core-only test needs no survey data or compiled interface.
+            ladder = settings(info=_info(), case=case)
+            for name in ("reference", "finer"):
+                native = ladder[name]["native"]
+                assert REFERENCE_CAP == native["lmax_nonlimber"], (project, label)
+
+
+def test_reference_failure_names_every_row_and_keeps_the_strict_limit():
+    """A broad reference failure blocks selection even with perfect focus scores."""
+    scores = [0.] * (2 * COUNT)
+    survey_accuracy._check_reference_stability(label="3x2pt", stability=scores)
+    scores[25] = 1.05299
+    scores[43] = 0.2
+    with pytest.raises(ValueError, match=r"broad row 25.*\[25, 43\].*distances.json"):
+        survey_accuracy._check_reference_stability(label="3x2pt", stability=scores)
+    scores[0] = np.nan
+    with pytest.raises(ValueError, match="invalid"):
+        survey_accuracy._check_reference_stability(label="3x2pt", stability=scores)
+
+
 def test_reference_solver_has_independent_angular_and_transfer_costs():
     """Vary the multipole limit independently of the coupled solver tolerances."""
     case = Case(1, "cosmic_shear", ".", refined_camb_reference=True)
