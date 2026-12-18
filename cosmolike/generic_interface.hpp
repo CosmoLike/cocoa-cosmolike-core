@@ -303,8 +303,6 @@ class BaryonScenario
 // ---------------------------------------------------------------------------
 
 
-void init_ntable_halo_ia_lmax(const int halo_ia_lmax);
-
 // Optional histogram/Akima curve. Preparation stays fixed at 3x, 5x or 7x
 // when numerical accuracy changes; omitted factor retains the 3x model.
 void init_photoz_histogram_akima(
@@ -357,10 +355,6 @@ void init_nonlimber_tolerance(
 
 // the effective galaxy (gg, gs) tolerances after the boost division
 std::tuple<double, double> get_nonlimber_tolerance();
-
-void init_include_halo_IA(
-    const int include_halo_IA
-  );
 
 // low-rank non-Limber gg (cosmo2D.c set_lowrank_DD_GG):
 // flag 0 = FKEM (default, bit-identical), 1 = low-rank DD; nrank = SVD
@@ -424,12 +418,6 @@ void init_binning_real_space(
     const double theta_max_arcmin
   );
 
-void init_IA_fastpt(
-    const int IA_MODEL, 
-    const int IA_REDSHIFT_EVOL,
-    const int IA_code
-  );
-
 
 void init_probes(
     std::string possible_probes
@@ -472,12 +460,6 @@ void set_nuisance_clustering_photoz(
   );
 
 void set_nuisance_clustering_photoz_stretch(arma::Col<double> CPS);
-
-void set_nuisance_IA(
-    arma::Col<double> A1, 
-    arma::Col<double> A2,
-    arma::Col<double> BTA
-  );
 
 
 void set_nuisance_shear_calib(
@@ -525,4 +507,5 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 #include "cosmolike/cosmo2D_interface.hpp"
 #include "cosmolike/pt_cfastpt_interface.hpp"
 #include "cosmolike/bias_interface.hpp"
+#include "cosmolike/IA_interface.hpp"
 #endif
