@@ -790,14 +790,14 @@ static void fill_radial_cov(
 
     // Direct indexing on the uniform efficiency grid: position counts grid
     // steps from amin, its integer part selects the left grid point and the
-    // fraction blends the two neighbours. (int) truncates toward zero; for
-    // amin <= a < 1, left and left+1 stay inside the table.
+    // fraction blends the two neighbours. Rounding can place the last
+    // query at nwindow-1. Use the last cell and its right endpoint there.
     // prefactor = 1.5 Omega_m f_K/a is the lensing-kernel factor
     // (3/2) Omega_m (H0/c)^2 f_K/a in c/H0 units; times g it gives a
     // lensing window in (c/H0)^-1.
     const double position = (a-amin)*inv_da;
-    const int left = (int) position;
-    const double fraction = position-left;
+    const int left = (int) fmin(nwindow-2, fmax(0.0, position));
+    const double fraction = fmin(1.0, fmax(0.0, position-left));
     const double prefactor = 1.5*cosmology.Omega_m*fk/a;
 
     // At this fixed distance, interpolate each catalog's efficiency and
