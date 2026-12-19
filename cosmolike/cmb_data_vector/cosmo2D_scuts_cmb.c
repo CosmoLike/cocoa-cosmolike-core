@@ -600,6 +600,7 @@ double dlnC_ks_dlnk_tomo_limber(
 // Use exactly the endpoints accepted by the response tables. Rebuilding
 // either edge with exp(log(kmin) + i*dx) can round outside the table and
 // turn the endpoint response into zero.
+// ---------------------------------------------------------------------------
 static double* response_nodes_ks(const int bins, const int n, scuts_lnk_grid* grid)
 {
   const double lo = Ntable.dCX_dlnk_k[RANGE_MIN];

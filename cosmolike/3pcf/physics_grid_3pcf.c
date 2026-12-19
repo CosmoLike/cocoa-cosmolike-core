@@ -2587,8 +2587,9 @@ void physics_grid_query_evaluate_3pcf(
   const int* charts = query->charts;
   const size_t* cells = query->cells;
   const double* fractions = query->fractions;
-  // Use +0.0 for an absent residual in both loops below. Skipping
-  // its addition can change the sign of a zero result.
+  // Use +0.0 for an absent residual in both loops below. Adding +0.0
+  // to a baseline result of -0.0 yields +0.0, matching the former
+  // calloc-zeroed residual plane bit for bit.
   const size_t plane = (size_t)grid->nell*grid->npsi;
   const size_t offsets[4] = {0, 1, (size_t)grid->npsi,
     (size_t)grid->npsi + 1};
@@ -2636,6 +2637,8 @@ void physics_grid_query_evaluate_3pcf(
           const size_t base1 = (plane1*(lmax + 1) + order)*plane
             + cells[point + 1];
           for (int corner=0; corner<4; corner++) {
+            // On a pure-NLA grid the absent residual substitutes 0.0
+            // in both lanes instead of reading a residual plane.
             // Gather the same corner for the two prepared cells.
             // simde_mm_set_pd(high, low) places its first argument in
             // the high lane: the high lane holds the ell2[second+1]

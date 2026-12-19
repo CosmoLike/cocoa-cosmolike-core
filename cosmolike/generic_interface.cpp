@@ -85,6 +85,7 @@ std::span<const double> cosmology_column(
   if (1 != array.ndim()) {
     throw pybind11::value_error(std::string(name) + " must be one-dimensional");
   }
+  // uintptr_t holds a pointer address for the alignment remainder.
   if (0 != reinterpret_cast<uintptr_t>(array.data()) % alignof(double)) {
     throw pybind11::value_error(std::string(name) + " needs aligned float64 data");
   }
@@ -1299,6 +1300,7 @@ matrix IP::get_inv_cov_masked() const
 //
 // A file that cannot be opened reads 0 bytes, and the function returns
 // false; read_table then reports that the file cannot be opened.
+// ---------------------------------------------------------------------------
 static bool is_npy_file(const std::string& file_name)
 {
   std::ifstream input_file(file_name, std::ios::binary);
@@ -1403,8 +1405,9 @@ static std::vector<double> read_npy_packed_upper_cov(
     exit(1);
   }
 
-  // Read bytes 0-7: magic, major and minor version (layout in the header
-  // comment above). lead has room for the 2 length bytes of version 1.
+  // Read magic and version bytes. Unsigned char prevents sign extension
+  // in length shifts; reinterpret_cast<char*> exposes the same bytes to
+  // ifstream::read without changing their storage.
   unsigned char lead[10] = {0};
   input_file.read(reinterpret_cast<char*>(lead), 8);
   if (!input_file) [[unlikely]] {
@@ -1482,7 +1485,9 @@ static std::vector<double> read_npy_packed_upper_cov(
   }
 
   // n must be positive. Widen it to 64 bits before n (n + 1)/2, then
-  // retain the file and allocation bounds of the covariance reader.
+  // retain the old three-column table bounds even though the return is
+  // now a flat vector: streamsize bounds read bytes, SIZE_MAX/(3*8)
+  // and arma::uword::max()/3 preserve the accepted dimensions.
   if (n <= 0) {
     critical("{}: invalid covariance dimension {}", fname, n);
     exit(1);
@@ -1496,8 +1501,10 @@ static std::vector<double> read_npy_packed_upper_cov(
     exit(1);
   }
   const size_t npacked = static_cast<size_t>(entries);
-  // fields and rest below are views: they point into the literals, shape
-  // and compact, which all outlive the walk.
+  // string_view is a non-owning (pointer, length) slice: fields and
+  // rest point into literals, shape and compact, all alive during this
+  // walk. starts_with tests a prefix and remove_prefix advances the
+  // slice without copying or changing compact.
   const std::string shape = fmt::format("'shape':({},)", npacked);
   const std::array<std::string_view, 3> fields = {
     "'descr':'<f8'", "'fortran_order':False", shape
@@ -1603,8 +1610,9 @@ void IP::set_inv_cov(const std::string& cov_filename)
 
   this->cov_masked_.zeros(ndata, ndata);
 
-  // Keep each variance, even on a masked row. Off-diagonal entries
-  // have the same mask and symmetry rule in both input formats.
+  // Capture this so both file formats use this object's mask_ and
+  // cov_masked_ in one symmetric storage rule. Keep each variance even
+  // on a masked row.
   const auto store = [this](const int j, const int k, const double value) {
     if (j == k) {
       this->cov_masked_(j,k) = value;
@@ -1618,7 +1626,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
 
   if (packed_file) {
     // Read the upper triangle directly into the masked matrix.
-    // Its scope ends before the inverse allocates any matrix temporaries.
+    // Its vector frees its payload at this block's closing brace,
+    // before the dense inverse matrices are allocated (RAII).
     const std::vector<double> packed = read_npy_packed_upper_cov(
       cov_filename, ndata);
     size_t packed_index = 0;
@@ -1734,6 +1743,7 @@ void IP::set_inv_cov(const std::string& cov_filename)
       if (0.0 == variance) {
         const auto& zeros = block.forced_zero_indices;
         const int local_row = i - block.offset;
+        // An absent row yields zeros.end(), one past the last entry.
         const auto found = std::find(zeros.begin(), zeros.end(), local_row);
         if (found != zeros.end()) {
           continue;

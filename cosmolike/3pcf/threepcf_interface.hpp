@@ -208,6 +208,7 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
         "contiguous C-order inputs");
       std::exit(1);
     }
+    // uintptr_t holds a pointer address for the alignment remainder.
     const auto address = reinterpret_cast<std::uintptr_t>(input.data());
     if (!(0 == address%alignof(Number))) {
       spdlog::critical("3pcf interface: production input is not "
@@ -274,6 +275,7 @@ inline void aligned_3pcf(
     const char* name // argument name for the diagnostic
   )
 {
+  // uintptr_t holds a pointer address for the alignment remainder.
   const auto address = reinterpret_cast<std::uintptr_t>(values.data());
   if (0 != address%alignment) {
     spdlog::critical("3pcf interface: {} has an unaligned buffer", name);

@@ -585,6 +585,7 @@ struct growths growfac_all(const double a)
 // ---------------------------------------------------------------------------
 // Only the bracket is clamped. Extrapolation still uses the requested
 // log10(k). An out-of-range floating-point index must never be cast to int.
+// ---------------------------------------------------------------------------
 static inline int power_cell(double position, int nk)
 {
   if (!(position > 0.0)) {
@@ -1171,7 +1172,6 @@ double MG_Sigma(double a __attribute__((unused))) {
   return 0.0;
 }
 
-// ---------------------------------------------------------------------------
 // ============================================================================
 // [SECTION] MASS VARIANCE OF TOTAL MATTER AND COLD MATTER
 // ============================================================================
@@ -2402,7 +2402,6 @@ double sigma2_matter(
 }
 
 
-// ---------------------------------------------------------------------------
 // ============================================================================
 // [SECTION] GAUSSIAN-WINDOW VARIANCE AND THE BIHALOFIT BACKGROUND
 // ============================================================================

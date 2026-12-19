@@ -215,6 +215,7 @@ void power_rows_cov(
 // ---------------------------------------------------------------------------
 // Both readers use one immutable slice of linear power at a. The
 // caller owns the interleaved log10(k), ln(P) pairs until the team joins.
+// ---------------------------------------------------------------------------
 static double* build_logk_slice_cov(
     const double a,           // scale factor of this shell
     const double shift,       // shift in log10 k
@@ -267,8 +268,9 @@ static double* build_logk_slice_cov(
   return slice;
 }
 
-// A nonfinite input must not reach the integer cell conversion. Report
-// the failure to the caller so only the serial thread logs the error.
+// A nonfinite input must not reach the integer cell conversion. Return
+// 1 when every shifted log wavenumber is finite, else 0 at the first bad
+// sample. Only the serial caller logs the error.
 static inline int eval_logk_slice_row_cov(
     const double* slice,       // interleaved log10 k and ln P
     const double total_shift,  // one shift for all wavenumbers
@@ -413,18 +415,20 @@ void linear_power_logk_rows_cov(
 // serves every pair. Each worker owns two angle rows, fills them with the
 // linear-power reader's arithmetic, then runs the shared two-pair SIMD body.
 // Validation matches tree_averages_cov and runs once before the team.
+// The same slice builder and row reader as linear_power_logk_rows_cov
+// preserve each pair's arithmetic and independent SIMD lane, bitwise.
 // ---------------------------------------------------------------------------
 void tree_averages_logk_cov(
-    const int npair,
-    const int nangle,
-    const double* const* k,
-    const double* const* pk,
-    const double* corner,
-    const double* weight,
-    const double a,
-    const double* const* log10s,
-    const double shift,
-    double* const* average
+    const int npair, // number of external (K,Q) pairs
+    const int nangle, // angular samples per pair
+    const double* const* k, // [2][npair], inverse length
+    const double* const* pk, // [2][npair], linear power
+    const double* corner, // [nangle], stable 1+cos(theta)
+    const double* weight, // [nangle], normalized dtheta/pi
+    const double a, // shell scale factor
+    const double* const* log10s, // [npair][nangle], log10 |K+Q|
+    const double shift, // shared log10 wavenumber offset
+    double* const* average // [3][npair], AvgP/B/T
   )
 {
   validate_tree_rule_cov(npair, nangle, k, corner, weight, __func__);
@@ -460,11 +464,15 @@ void tree_averages_logk_cov(
     if (invalid) {
       continue;
     }
+    // Views start at this pair, so the shared kernel sees a local
+    // two-lane group and writes back at the original pair indices.
     const double* k_rows[2] = {k[0]+pair, k[1]+pair};
     const double* pk_rows[2] = {pk[0]+pair, pk[1]+pair};
+    // An odd last group repeats row 0 in lane 1; that lane is ignored.
     const double* ps_rows[2] = {power_rows[0], power_rows[count-1]};
     double* average_rows[3] = {average[0]+pair, average[1]+pair,
                                average[2]+pair};
+    // The shifted views make the first local pair index zero.
     tree_averages_pair_cov(count, nangle, k_rows, pk_rows, corner, weight,
                            ps_rows, average_rows, 0);
   }
@@ -2138,8 +2146,7 @@ void oneloop_bias_spectra_cov(
 // Positivity of this linear matrix does not prove positivity of a hybrid
 // matrix; the latter must be checked after its Limber residual is added.
 //
-// Supported model: flat geometry, zero massive neutrinos, and these
-// fields:
+// Supported model: flat geometry, zero massive neutrinos, and these fields:
 //
 //   - lens density and magnification;
 //   - source lensing with the linear (NLA) alignment;
@@ -2190,8 +2197,7 @@ void nonlimber_spectra_cov(
     double* const* matched           // matched-Limber triangular rows
   )
 {
-  // Supported model only; anything else stops instead of being
-  // approximated.
+  // Unsupported models stop here; none is approximated.
   //
   //   - Flat geometry: f_K(chi) = chi, and j_l(k chi) are the radial modes
   //     of flat space (curved space needs hyperspherical Bessel functions).

@@ -114,7 +114,8 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
   Ntable.NL_Nchi_boost = nonlimber_boost;
   set_nl_nchi();
   debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }
@@ -241,7 +242,8 @@ void init_lmax_nonlimber(const int lmax)
     exit(1);
   }
   limits.LMAX_NOLIMBER = lmax;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }

@@ -832,8 +832,7 @@ double scuts_abs_lin_part(
 // ---------------------------------------------------------------------------
 // RF of C_ss over kmax, exact from the tabulated response.
 //
-// RF(kmax) is the fraction of the total absolute log response below
-// kmax,
+// RF(kmax) is the fraction of the total absolute log response below kmax,
 //
 //   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
 //            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,
@@ -1573,8 +1572,7 @@ double dlnxi_dlnk_pm_tomo(
 // ---------------------------------------------------------------------------
 // RF of xi_pm over kmax, exact from the tabulated response.
 //
-// RF(kmax) is the fraction of the total absolute log response below
-// kmax,
+// RF(kmax) is the fraction of the total absolute log response below kmax,
 //
 //   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
 //            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,
@@ -1722,9 +1720,6 @@ void RF_xi_tomo_limber_work(
   } // end of the parallel region
   free(kv);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -2477,8 +2472,7 @@ void gs_scale_cuts_tomo_ells_work(
 // The real-space version of the cut above, for the angular correlation
 // function of galaxy clustering, w(theta).
 //
-// w_gg_tomo (cosmo2D.c) builds w(theta) as a sum over integer
-// multipoles,
+// w_gg_tomo (cosmo2D.c) builds w(theta) as a sum over integer multipoles,
 //
 //   w(theta_i) = sum_l Pl(i, l) C_l,
 //

@@ -38,9 +38,6 @@ double f_growth(const double z);
 // linear growth factor D(a), normalized to D(1) = 1
 double growfac(const double a);
 
-// ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
-
 // comoving angular diameter distance f_K(chi); chi and f_K in c/H0 units
 double f_K(double chi);
 
@@ -65,9 +62,6 @@ double a_chi(const double io_chi);
 // (re)build a_chi's bucket index from cosmology.chi; set_distances calls
 // it after every refill of the table
 void set_chi_bucket_index(void);
-
-// ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
 
 // linear matter power spectrum P_lin(k, a); k in (c/H0)^-1 units,
 // P in (c/H0)^3 units

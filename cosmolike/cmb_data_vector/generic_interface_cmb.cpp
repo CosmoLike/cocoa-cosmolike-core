@@ -918,6 +918,8 @@ void init_probes_cmb(std::string possible_probes)
     {"2x2pt_ss_gk",    {1,0,0,1,0,0}},
     {"2x2pt_ss_kk",    {1,0,0,0,0,1}},
   };
+  // find returns end() when the key is absent; otherwise second holds
+  // the six probe flags unpacked by the structured binding below.
   const auto selected = probes.find(key);
   if (probes.end() == selected) {
     // An optical selection also clears any previous CMB selection.

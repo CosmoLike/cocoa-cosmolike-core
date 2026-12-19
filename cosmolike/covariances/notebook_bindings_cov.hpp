@@ -163,6 +163,7 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
   // valid copy.
   const auto array = py::reinterpret_borrow<py::array>(owned);
   if (!(array.flags() & py::array::f_style)
+      // uintptr_t holds a pointer address for the alignment remainder.
       || (buffer.size && reinterpret_cast<std::uintptr_t>(buffer.ptr)
                              % alignof(typename Array::elem_type))) {
     spdlog::critical("notebook_input_cov: expected aligned Fortran storage");

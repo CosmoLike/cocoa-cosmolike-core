@@ -90,7 +90,6 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 
 
 // ============================================================================
-// ============================================================================
 // [SECTION] LOW-RANK THIN-BIN NON-LIMBER GALAXY CLUSTERING
 // ============================================================================
 // The low-rank density-density method for thin spectroscopic lens

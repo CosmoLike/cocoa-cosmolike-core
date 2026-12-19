@@ -2211,7 +2211,6 @@ void hankel_kernel_FT_3D(double x, fftw_complex* res, double* arg, int argc)
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // FFT-friendly transform lengths.
 //
 // An FFT computes a length-N Fourier sum in far fewer than N*N steps

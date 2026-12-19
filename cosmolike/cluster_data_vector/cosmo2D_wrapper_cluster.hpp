@@ -138,8 +138,5 @@ pybind11::array_t<double,pybind11::array::f_style> C_cg_tomo_limber_cpp(
     const arma::Col<double> l
   );
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 }  // namespace cosmolike_interface
 #endif // COSMOLIKE_COSMO2D_WRAPPER_CLUSTER_HPP

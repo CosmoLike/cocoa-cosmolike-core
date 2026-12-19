@@ -33,6 +33,8 @@ void gaussian_wick_cov(
     double* gaussian                    // output [nell], covariance at each ell
   );
 
+// A 2048-multipole tile bounds weighted_left to nleft*2048 doubles
+// (about 320 KiB for 20 bins), keeping it near L2 size for any nell.
 enum { GAUSSIAN_PROJECT_ELL_TILE_COV = 2048 };
 
 // Bin both measurements: covariance[i][j] =

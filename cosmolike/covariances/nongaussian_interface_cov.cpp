@@ -581,15 +581,14 @@ static cov_array covariance_tree_averages(
 
 
 // ---------------------------------------------------------------------------
-// Tree-level averages fed by the log-domain power reader, block by block.
+// Tree-level averages fed by the log-domain power reader, pair by pair.
 //
 // Same physics and bit-for-bit the same numbers as covariance_power_logk
 // followed by covariance_tree_averages.
 //
 // The npair x nangle power table never exists in full:
-// tree_averages_logk_cov evaluates one even block of pairs at a time into
-// a cache-resident buffer (its header in covariances/spectra_cov.c
-// carries the full argument).
+// tree_averages_logk_cov runs one fused OpenMP team with two angle rows
+// per worker; its header in covariances/spectra_cov.c gives the rule.
 //
 // log10s is the run-constant [npair,nangle] base-10 log of the internal
 // momenta; shift is -log10(f_K) for the shell. Validation covers the
@@ -619,8 +618,8 @@ static cov_array covariance_tree_averages_logk(
 
   matrix_cov(k, "k");
   matrix_cov(pk, "pk");
-  // Validate the original storage before reading through a typed pointer.
-  // The scan below checks the entries and their shifted values together.
+  // Keep matrix_cov's rank error, but fuse raw and shifted finiteness
+  // into one scan of the large table rather than scanning it twice.
   if (2 != log10s.ndim() || log10s.shape(0) < 1 || log10s.shape(1) < 1) {
     critical("matrix_cov: log10s must be a nonempty 2D array");
     exit(1);
@@ -681,6 +680,8 @@ static cov_array covariance_tree_averages_logk(
   // wavenumber log10s + shift must itself be finite.
   const double* const data = log10s.data();
   const py::ssize_t size = log10s.size();
+  // Bit 1 reports raw nonfinite values; bit 2 reports a nonfinite
+  // shifted sum. OR reduction joins workers before serial error reports.
   int invalid = 0;
   #pragma omp parallel for if(size >= 65536) schedule(static) \
     reduction(|:invalid)
@@ -691,6 +692,7 @@ static cov_array covariance_tree_averages_logk(
       invalid |= 2;
     }
   }
+  // Keep finite_cov's existing error prefix for invalid raw entries.
   if (invalid & 1) {
     critical("finite_cov: log10s must be finite");
     exit(1);
@@ -907,8 +909,7 @@ void bind_production_nongaussian_cov(py::module_& module)
 // (cov_int_array) arrays, and the C assemblers read the caller's memory
 // directly.
 //
-// Each returned matrix is a NumPy array allocated here and owned by
-// Python.
+// Each returned matrix is a NumPy array allocated here and owned by Python.
 
 // ---------------------------------------------------------------------------
 // Add catalog windows to an already angularly projected matter trispectrum.

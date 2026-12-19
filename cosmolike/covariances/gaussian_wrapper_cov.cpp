@@ -75,6 +75,7 @@ namespace cosmolike_interface {
 //
 // The calculations below use ordinary Armadillo indexing and ownership.
 // These two helpers reject empty arrays and NaN or infinite entries.
+// ---------------------------------------------------------------------------
 void vector_cov(const arma::Col<double>& values, const char* name)
 {
   if (values.is_empty()
@@ -163,9 +164,8 @@ arma::Mat<double> covariance_integration_rule_cpp(
 // and weight arma::Col [nnode]; the result is an arma::Mat [nleft,nright]
 // whose units are the product of the three inputs' units.
 //
-// The C routine gaussian_project_cov forms left*weight once, then one dot
-// product with each right row, always summing the nodes in increasing
-// order.
+// gaussian_project_cov forms left*weight one multipole tile at a time,
+// then takes one dot product with each right row in increasing node order.
 // ---------------------------------------------------------------------------
 arma::Mat<double> covariance_project_cpp(
     const arma::Mat<double>& left,   // [nleft,nnode], left operators
@@ -186,6 +186,7 @@ arma::Mat<double> covariance_project_cpp(
   arma::Mat<double> output(left.n_rows, right.n_rows);
   double** left_c = (double**) malloc2d(left.n_rows, weight.n_elem);
   double** right_c = (double**) malloc2d(right.n_rows, weight.n_elem);
+  // std::min needs a common type for the array count and tile constant.
   const auto width = std::min<arma::uword>(
       weight.n_elem, GAUSSIAN_PROJECT_ELL_TILE_COV);
   double** scratch = (double**) malloc2d(left.n_rows, width);

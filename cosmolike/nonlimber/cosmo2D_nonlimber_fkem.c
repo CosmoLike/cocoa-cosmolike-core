@@ -622,7 +622,7 @@ static double** C_cl_tomo_core(
         continue;
       }
       const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
-      const int L = kk - 1; // check convergence
+      const int L = kk - 1; // compare Limber at this block's highest ell
       const double denom = CLnl[i][L];
       if (fabs(denom) > 1e-300) {
         const double dev = Cl[i][L] / denom - 1.0;

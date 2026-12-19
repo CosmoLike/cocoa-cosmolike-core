@@ -43,6 +43,9 @@ static PowerGridScan scan_power_grid(
     const bool compare_axes           // P_cb checks the total axes itself
   )
 {
+  // span<const double> is a non-owning (pointer, length) view: no copy.
+  // isfinite is overloaded, so this lambda selects its double overload.
+  // all_of below stops at the first nonfinite value.
   const auto is_finite = [](double value) {
     return std::isfinite(value);
   };

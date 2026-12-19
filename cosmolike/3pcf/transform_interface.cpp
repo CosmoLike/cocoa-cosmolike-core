@@ -24,6 +24,7 @@
 namespace py = pybind11;
 namespace cosmolike_interface {
 
+// c_style requires one contiguous row-major NumPy data buffer.
 using transform_array = py::array_t<double, py::array::c_style>;
 using transform_indices = py::array_t<int, py::array::c_style>;
 
@@ -99,8 +100,7 @@ using transform_indices = py::array_t<int, py::array::c_style>;
 //       plan rereads the table instead of repeating the line-of-sight
 //       projection quadrature for every triangle.
 //
-//   CARMA - the library that converts Armadillo containers into NumPy
-//       arrays.
+// CARMA - the library that converts Armadillo containers into NumPy arrays.
 //
 //   FFTW - the FFT library of the C plans; an FFTW plan (a recipe)
 //       fixes the length and memory layout of one transform.
@@ -141,6 +141,7 @@ static void shape_transform(
 
   using scalar = typename Array::value_type;
   const std::uintptr_t address =
+      // uintptr_t holds a pointer address for the alignment remainder.
       reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignof(scalar))) {
     spdlog::critical("3pcf transform: unaligned array");
@@ -318,6 +319,7 @@ class bessel_owner_3pcf {
         nu1, nu2, xy, dlnt, padding, window, window_width);
   }
 
+  // Copying an owner would release the same C workspace twice.
   bessel_owner_3pcf(const bessel_owner_3pcf&) = delete;
   bessel_owner_3pcf& operator=(const bessel_owner_3pcf&) = delete;
 
@@ -631,6 +633,7 @@ class transform_owner_3pcf {
     finite_transform(this->theta_full_);
   }
 
+  // Copying an owner would release the same C workspace twice.
   transform_owner_3pcf(const transform_owner_3pcf&) = delete;
   transform_owner_3pcf& operator=(const transform_owner_3pcf&) = delete;
 
@@ -891,6 +894,8 @@ class transform_owner_3pcf {
       if (!raw.dtype().is(expected)) {
         throw py::value_error("side_keep must be a Boolean array.");
       }
+      // ensure borrows or converts to a contiguous bool array; an
+      // empty handle reports failure without throwing.
       auto supplied = py::array_t<bool, py::array::c_style>::ensure(raw);
       if (!supplied || 1 != supplied.ndim() || supplied.size() !=
           this->ntheta_) {
@@ -1157,6 +1162,7 @@ class transform_owner_3pcf {
       std::vector<grid_handle> owned;
       owned.reserve(count);
       for (int index=0; index<count; index++) {
+        // Reserve owners first: later reset cannot allocate or leak.
         owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
       }
       if (this->aperture_prepared_) {
@@ -1415,6 +1421,8 @@ class transform_owner_3pcf {
   // unique radius triplets; grids per batch; direct quadrature count
   int aperture_nfilter_=0, aperture_batch_=1, aperture_nmu_=0;
   bool aperture_prepared_=true; // false = direct reference quadrature
+  // decltype names the C destroy function's pointer type. Braces
+  // initialize an empty owner that will call it on a later plan.
   std::unique_ptr<transform_plan_3pcf, decltype(&transform_destroy_3pcf)>
     plan_{nullptr, transform_destroy_3pcf}; // owned C plan and FFT scratch
   int nell_ = 0; // Fourier grid length

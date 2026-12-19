@@ -86,6 +86,8 @@ void set_blas_single_threaded()
   using blas_thread_setter = void (*)(int);
   static void* const symbol =
       dlsym(RTLD_DEFAULT, "openblas_set_num_threads");
+  // dlsym returns void*; C++ needs reinterpret_cast to call it as
+  // the function-pointer type declared above.
   static const blas_thread_setter set_threads =
       reinterpret_cast<blas_thread_setter>(symbol);
 

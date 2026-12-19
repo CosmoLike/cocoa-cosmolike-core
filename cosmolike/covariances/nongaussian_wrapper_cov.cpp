@@ -455,15 +455,14 @@ arma::Mat<double> covariance_power_logk_cpp(
 
 
 // ---------------------------------------------------------------------------
-// Tree-level averages fed by the log-domain reader, block by block.
+// Tree-level averages fed by the log-domain reader, pair by pair.
 //
 // Bit-for-bit covariance_power_logk_cpp followed by
 // covariance_tree_averages_cpp.
 //
 // The npair x nangle power table never exists in full:
-// tree_averages_logk_cov (covariances/spectra_cov.c, whose header carries
-// the full argument) evaluates one even block of pairs at a time into a
-// cache-resident buffer.
+// tree_averages_logk_cov (covariances/spectra_cov.c) runs one fused
+// OpenMP team with two angle rows per worker.
 //
 // log10s is the run-constant [npair,nangle] base-10 log of the internal
 // momenta and shift is -log10(f_K); the result is an arma::Mat [3,npair]
@@ -1073,7 +1072,7 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
 
   // Connected (cNG) ingredients: tree-level angular averages, halo trispectrum.
   //
-  // Fused form: P(|K+Q|) evaluated block by block from the log table;
+  // Fused form: P(|K+Q|) evaluated pair by pair in one OpenMP team;
   // bit-for-bit covariance_power_logk + covariance_tree_averages.
   //
   // The five notebook_input_cov copies below are temporaries: they live

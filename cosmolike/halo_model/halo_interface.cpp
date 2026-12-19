@@ -52,7 +52,8 @@ void init_ntable_nm_internal(const int nm_internal) {
     exit(1);
   }
   Ntable.N_M[NODES_COARSE] = nm_internal;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }
@@ -78,7 +79,8 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
     exit(1);
   }
   Ntable.halo_ia_lmax = halo_ia_lmax;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }

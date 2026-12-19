@@ -33,9 +33,6 @@
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "log.c/src/log.h"
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // Non-Limber (Angular Power Spectrum)
@@ -377,6 +374,8 @@ static gamma_run* gamma_slot(
   static gamma_run runs[MAX_RUNS];
   static int count = 0;
   static size_t used = 0;
+  // 32u << 20 is 32 MiB; reserve the descriptor array and 64 bytes.
+  // Two owned arrays each allow up to 63 bytes of alignment padding.
   const size_t budget = (32u << 20) - sizeof(runs) - 64;
   const size_t padding = 2*63; // two allocations, rounded to 64 bytes
   if (nf <= 0 || (size_t)nf > (budget - padding)/sizeof(double)) {
@@ -730,16 +729,15 @@ static void prepare_gamma_rows(
 // buffers with fftw_execute_dft_c2r (new-array interface), avoiding races
 // on shared FFTW arrays.
 //
-// Cache invalidation: the static FFTW inverse plans (planb), the gl
-// kernel array, the per-thread outfwd/outbcw buffers and base_j rebuild
-// when NTHREADS, Nmax or SIZE2 change, when any N[j][2] changes, or when
-// the block size ke - ks exceeds the cached one - not on every cosmology
-// evaluation. The base_j values are recomputed every call: x depends on
-// the cosmology through chi_min/chi_max.
+// Cache invalidation: inverse plans and worker buffers rebuild when
+// thread count, FFT sizes, component count or block capacity change.
+// Gamma rows use gamma_slot's 32 MiB, 128-entry run cache, keyed by
+// interval, bias, derivative and the exact frequency grid. Runs are
+// evicted in recency order; oversized runs bypass the cache. base_j is
+// recomputed each call because the distance grid can change.
 //
-// Validation: the entry checks of cfftlog_ells_p1 (no parallel caller,
-// Nx >= 2, SIZE1 >= 1, 1 <= SIZE2 <= MAX_SIZE_ARRAYS); a failed FFTW
-// plan or plan allocation aborts.
+// Validation: validate_fftlog_shape checks grid and component sizes;
+// LMAX < 1, ks < 0 and ks >= ke abort. FFTW plan failures abort too.
 //
 // Parameters:
 //   x         - chi grid values, length Nx (log-spaced, as passed to p1)
@@ -914,7 +912,7 @@ void cfftlog_ells_p2(
   const int n_y_rows = (SIZE1 > 1 && y[1] == y[0]) ? 1 : SIZE1;
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<n_y_rows; i++) {
-    for(int q=0; q<Nx; q++) { // q < Nx
+    for(int q=0; q<Nx; q++) {
       for (int k=ks; k<kmax; k++) {
         y[i][k][q] = (k + 1.) / x[Nx -1 -q];
       }
@@ -1058,6 +1056,7 @@ void cfftlog_ells_p2(
   return;
 }
 
+// ---------------------------------------------------------------------------
 // Runtime switch of the nonlinear Kaiser terms (generic_interface.cpp
 // init_nonlinear_kaiser_gg; yaml key nonlinear_kaiser). w_gg_tomo keys
 // its cache on the flag, so one process can flip it and get each vector
@@ -1298,7 +1297,7 @@ void cfftlog_ells_p2_lowrank(
   const int n_y_rows = (SIZE1 > 1 && y[1] == y[0]) ? 1 : SIZE1;
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<n_y_rows; i++) {
-    for(int q=0; q<Nx; q++) { // q < Nx
+    for(int q=0; q<Nx; q++) {
       for (int k=ks; k<kmax; k++) {
         y[i][k][q] = (k + 1.) / x[Nx -1 -q];
       }

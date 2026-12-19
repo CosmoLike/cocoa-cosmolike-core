@@ -211,8 +211,8 @@ static cov_array covariance_integration_rule(
 // Validation: both matrices and the weights are finite and nonempty, and
 // share the node count.
 //
-// gaussian_project_cov first forms the weighted left rows in the scratch
-// array (allocated here, discarded at return), then one ordered dot
+// gaussian_project_cov forms weighted left rows in one multipole tile
+// of scratch (allocated here, discarded at return), then one ordered dot
 // product per entry. All parallel work remains in C: a standalone call
 // distributes output tiles over the OpenMP team. No core table is read.
 // ---------------------------------------------------------------------------
@@ -242,6 +242,7 @@ static cov_array covariance_project(
   const int nleft = checked_count_cov(left.shape(0), "left rows");
   const int nright = checked_count_cov(right.shape(0), "right rows");
   const int nnode = checked_count_cov(weight.size(), "weight");
+  // std::min needs a common type for the array count and tile constant.
   const auto width = std::min<py::ssize_t>(
       weight.size(), GAUSSIAN_PROJECT_ELL_TILE_COV);
   cov_array scratch({left.shape(0), width});
@@ -610,8 +611,7 @@ void bind_production_gaussian_cov(py::module_& module)
 // (cov_int_array) arrays, and the C assemblers read the caller's memory
 // directly.
 //
-// Each returned matrix is a NumPy array allocated here and owned by
-// Python.
+// Each returned matrix is a NumPy array allocated here and owned by Python.
 
 // ---------------------------------------------------------------------------
 // Assemble a Gaussian matrix from supplied field spectra and bin operators.

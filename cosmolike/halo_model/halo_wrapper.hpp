@@ -69,8 +69,7 @@ namespace cosmolike_interface
 //
 //   ni, nj = lens (clustering) tomographic bins, counted from 0
 //
-// Dimensionless: u_nfw_c, conc, hb1nu, fnu, dlognudlogm, bias_norm,
-// bgal.
+// Dimensionless: u_nfw_c, conc, hb1nu, fnu, dlognudlogm, bias_norm, bgal.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------

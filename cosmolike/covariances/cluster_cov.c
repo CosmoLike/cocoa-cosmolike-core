@@ -297,8 +297,7 @@ void counts_shell_cluster_cov(
 // contrast of cold matter (CDM plus baryons) in a sphere of mass M, and
 // f(nu,a) the multiplicity function of the halo mass function (HMF).
 //
-// A matter-density leg contributes the halo's mass-weighted Fourier
-// profile,
+// A matter-density leg contributes the halo's mass-weighted Fourier profile,
 //
 //   p(k|M) = (M/rho_m) u_NFW(k|M),
 //

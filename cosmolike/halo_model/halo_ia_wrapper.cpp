@@ -116,8 +116,7 @@ double ia_window_2h_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// Window of the NLA 2-halo term at many k (serial loop over the scalar
-// call).
+// Window of the NLA 2-halo term at many k (serial loop over the scalar call).
 //
 // Parameters:
 //   k - wavenumbers in (c/H0)^-1; an empty array, or any k(i) that is

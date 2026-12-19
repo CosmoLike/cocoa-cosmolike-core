@@ -9913,6 +9913,7 @@ void init_baryons(const char* sim)
 // ---------------------------------------------------------------------------
 // H5Aread writes every element. Check that the attribute fits one
 // integer before letting HDF5 fill a field of the global baryon table.
+// ---------------------------------------------------------------------------
 static herr_t read_baryon_count(hid_t attribute, int* count)
 {
   const hid_t space = H5Aget_space(attribute);

@@ -101,9 +101,6 @@ double dlnxi_dlnk_pm_tomo(
     const int nj      // second source redshift bin
   );
 
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
 // Cached dC_ss/dlnk (2011.06469 eq 17) on a (ln k, ln l) table filled by
 // dC_ss_dlnk_tomo_limber_work; a (k, l) outside the table returns 0
 // (k <= 0 and l <= 0 included).
@@ -124,9 +121,6 @@ double dlnC_ss_dlnk_tomo_limber(
     const int nj,     // second source redshift bin
     const int EE      // 1 = E-mode, 0 = B-mode
   );
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 
 // Batch real-space response function RF(kmax, theta) =
 // int_{-infty}^{ln kmax} |dlnxi_pm/dlnk| normalized by the full-line
@@ -293,9 +287,6 @@ void w_gg_scale_cuts_tomo_work(
     double*** uvfrac,     // out: UV fraction [nkmax][clustering_nbin][Ntheta]
     int** nkeep           // out: kept-bin count [nkmax][clustering_nbin]
   );
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 
 #ifdef __cplusplus
 }

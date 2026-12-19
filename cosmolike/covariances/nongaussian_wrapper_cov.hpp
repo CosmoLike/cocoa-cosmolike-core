@@ -42,8 +42,7 @@ arma::Mat<double> covariance_ssc_shell_response_cpp(
     const arma::Mat<double>& power_response  // [nrow,nnode], dP/d(delta_b)
   );
 
-// Halo moments of the cold-matter-plus-baryon (cb) field
-// (halo_moments_cov).
+// Halo moments of the cold-matter-plus-baryon (cb) field (halo_moments_cov).
 //
 // Tuple: I11 arma::Mat [na,nk], dimensionless, with the low-mass
 // completion; then arma::Cube [5,na,nk(nk+1)/2] with roles I02(K,Q),
@@ -81,7 +80,7 @@ arma::Mat<double> covariance_power_logk_cpp(
     const double shift               // common addend to every sample
   );
 
-// Tree-level averages with P(|K+Q|) evaluated block by block from the
+// Tree-level averages with P(|K+Q|) evaluated pair by pair from the
 // log table (tree_averages_logk_cov): arma::Mat [3,npair]; bit-for-bit
 // the power_logk read followed by covariance_tree_averages_cpp.
 arma::Mat<double> covariance_tree_averages_logk_cpp(

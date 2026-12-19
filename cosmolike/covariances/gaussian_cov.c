@@ -237,7 +237,8 @@ void gaussian_wick_cov(
 //   kernel_left, kernel_right - row pointers; physical rows have nell values
 //   gaussian - harmonic covariance [nell], including whichever noise terms
 //              the caller requested from gaussian_wick_cov
-//   weighted_left - scratch [nleft][min(nell,2048)], reused by the caller
+//   weighted_left - scratch [nleft][min(nell,
+//     GAUSSIAN_PROJECT_ELL_TILE_COV)], reused by the caller
 //   covariance - output [nleft][nright], overwritten, in the units of G
 //                times those of both operators (the real-space and band
 //                operators are dimensionless)
@@ -372,6 +373,8 @@ void gaussian_project_cov(
             vtotals_low[row] = simde_mm_setzero_pd();
             vtotals_high[row] = simde_mm_setzero_pd();
           } else {
+            // set_pd(high, low): restore columns 1/0 and 3/2 to their
+            // original lanes before continuing the ell sum in this tile.
             vtotals_low[row] = simde_mm_set_pd(
               covariance[index][right1], covariance[index][right]);
             vtotals_high[row] = simde_mm_set_pd(

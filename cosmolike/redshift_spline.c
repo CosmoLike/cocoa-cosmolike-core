@@ -1874,8 +1874,7 @@ double nz_source_photoz(double zz, const int nj)
 // ---------------------------------------------------------------------------
 // Integrand for the mean source redshift: z * n_j(z).
 //
-// GSL quadrature callback used by zmean_source, with n_j =
-// nz_source_photoz.
+// GSL quadrature callback used by zmean_source, with n_j = nz_source_photoz.
 //
 // Parameters:
 //   z      - redshift
@@ -3026,8 +3025,7 @@ double g2_tomo(double a, int ni)
 //     This gives the accuracy of fine-grid trapezoidal integration with
 //     the memory footprint and lookup speed of the coarse grid.
 //
-//   Step 3: at query time, linearly interpolate table[ni] at the requested
-//   a.
+// Step 3: at query time, linearly interpolate table[ni] at the requested a.
 //
 // Cache invalidation:
 //   Recomputes when any of these change:

@@ -994,32 +994,32 @@ static double paired_f3_cov(
 // than these reduced formulas.
 //
 // Inputs and units:
-//   k[0/1] - positive K,Q, both in the same inverse-length unit
-//   pk[0/1] - finite, nonnegative P_K,P_Q, in length^3
-//   corner - 1+cos(theta); compute as 2 sin^2((pi-theta)/2) near pi
-//   weight - positive dtheta/pi weights, summing to one
-//   ps - finite, nonnegative P_s, from the same P_lin and scale factor
-//   average - caller-owned rows AvgP,AvgB,AvgT, in length^3,^6,^9
+//   pair - first pair index of this two-lane SIMD group
+//   k[2][npair] - positive K,Q, both in the same inverse-length unit
+//   pk[2][npair] - finite, nonnegative P_K,P_Q, in length^3
+//   corner[nangle] - stable 1+cos(theta), positive and at most 2
+//   weight[nangle] - positive dtheta/pi weights, summing to one
+//   ps[npair][nangle] - finite nonnegative P_s from the same P_lin
+//   average[3][npair] - AvgP,AvgB,AvgT, in length^3,^6,^9
 // npair and nangle describe the physical sizes; rows may be padded.
 // Power samples, angle nodes and halo moments are prepared by the caller.
 // A graded angular rule is needed when P_s is sharply peaked near pi;
 // this integrator does not silently choose or increase its resolution.
 //
-// No allocation, table lookup or static cache occurs here. Each worker
-// owns two pair outputs. Each SIMD lane accumulates one pair in increasing
-// angular-node order, so thread count does not reorder any sum. Inputs
-// cannot overlap output; output rows must not overlap one another.
+// The callers validate the rule with validate_tree_rule_cov before this
+// single-group kernel runs. It allocates no memory and reads no tables.
+// Each SIMD lane sums one pair in increasing angular-node order. Callers
+// assign groups to workers; input and output rows must not overlap.
 // ---------------------------------------------------------------------------
-
 void tree_averages_pair_cov(
     const int npair,             // number of available pairs
     const int nangle,            // shared angular nodes
-    const double* const* k,      // K and Q
-    const double* const* pk,     // linear power at K and Q
+    const double* const* k,      // [2][npair], positive K and Q
+    const double* const* pk,     // [2][npair], linear power in length^3
     const double* corner,        // 1 + cos(theta)
     const double* weight,        // normalized angular rule
-    const double* const* ps,     // P(|K+Q|) at each angle
-    double* const* average,      // three output averages
+    const double* const* ps,     // [npair][nangle], internal linear power
+    double* const* average,      // [3][npair], AvgP/AvgB/AvgT
     const int pair               // first pair of this SIMD group
   )
 {
@@ -1378,7 +1378,7 @@ void validate_tree_rule_cov(
     exit(1);
   }
 
-  // The stable formulas below divide by K and Q, so neither may vanish.
+  // tree_averages_pair_cov above divides by K and Q; neither may vanish.
   for (int pair=0; pair<npair; pair++) {
     for (int role=0; role<2; role++) {
       if (!isfinite(k[role][pair])
@@ -1390,7 +1390,12 @@ void validate_tree_rule_cov(
   }
 }
 
-// Average the supplied internal power for all external pairs.
+// ---------------------------------------------------------------------------
+// Average supplied internal linear power for all external (K,Q) pairs.
+// validate_tree_rule_cov checks geometry once; an OpenMP static loop
+// assigns each adjacent two-pair SIMD group to one worker. The physics
+// of AvgP, AvgB and AvgT is derived above the single-group kernel.
+// ---------------------------------------------------------------------------
 void tree_averages_cov(
     const int npair,                 // number of K,Q pairs
     const int nangle,                // number of angular nodes

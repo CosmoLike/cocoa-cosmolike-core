@@ -158,6 +158,7 @@ static void aligned_physics(
 )
 {
   const std::uintptr_t address =
+      // uintptr_t holds a pointer address for the alignment remainder.
       reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignment)) {
     spdlog::critical("3pcf physics interface: production input buffer is "
@@ -2550,6 +2551,7 @@ void bind_threepcf_physics(
     std::vector<grid_handle> owned;
     owned.reserve(prepared.size());
     for (size_t index=0; index<prepared.size(); index++) {
+      // Reserve owners first: later reset cannot allocate or leak.
       owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
     }
 

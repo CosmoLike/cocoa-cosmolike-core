@@ -515,10 +515,7 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
 }
 
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Galaxy-clustering Limber C_l at one multipole and one auto pair
-// (nz, nz).
+// Galaxy-clustering Limber C_l at one multipole and one auto pair (nz, nz).
 //
 // Point diagnostic: runs the batch of the array overload above at a
 // single multipole (every lens bin) and reads one entry, so it pays
@@ -628,10 +625,4 @@ arma::Cube<double> C_gg_tomo_cpp(
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 } // end namespace cosmolike_interface
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------

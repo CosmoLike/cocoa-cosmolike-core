@@ -43,7 +43,8 @@ void init_ntable_lmax(const int lmax) {
     exit(1);
   }
   Ntable.LMAX = lmax;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }
@@ -95,7 +96,8 @@ void init_ntable_ell_internal(const int nell_internal) {
     exit(1);
   }
   Ntable.N_ell[NODES_COARSE] = nell_internal;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }
@@ -141,7 +143,8 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
     exit(1);
   }
   Ntable.dCX_dlnk_nlnk[NODES_COARSE] = nlnk_internal;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  // A new stamp invalidates tables keyed by Ntable.random.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }

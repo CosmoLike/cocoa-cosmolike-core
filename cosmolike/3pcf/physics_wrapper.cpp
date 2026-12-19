@@ -854,6 +854,7 @@ physics_grids_cpp_3pcf(
   std::vector<grid_handle> owned;
   owned.reserve(prepared.size());
   for (size_t index=0; index<prepared.size(); index++) {
+    // Reserve owners first: later reset cannot allocate or leak.
     owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
   }
   physics_grid_create_many_3pcf(owner.get(), &parameters,

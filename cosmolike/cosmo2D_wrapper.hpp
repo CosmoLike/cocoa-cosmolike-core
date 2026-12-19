@@ -157,8 +157,5 @@ arma::Cube<double> C_gg_tomo_cpp(const arma::Col<double> l);
 
 // CMB-lensing spectra (gk, ks, kk): cmb_data_vector/cosmo2D_wrapper_cmb.hpp
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 }  // namespace cosmolike_interface
 #endif // HEADER GUARD

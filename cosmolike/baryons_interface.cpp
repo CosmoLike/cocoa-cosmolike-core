@@ -397,9 +397,11 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
     std::string root = scenario;
     size_t count = 0;
     size_t pos = 0;
+    // rfind searches backward; npos means no separator remains.
     while ((pos = root.rfind("-")) != std::string::npos) {
       int tag;
       try {
+        // lexical_cast parses the suffix as an int or throws below.
         tag = boost::lexical_cast<int>(root.substr(pos+1));
       }
       catch (const boost::bad_lexical_cast&) {

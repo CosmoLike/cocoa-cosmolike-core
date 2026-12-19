@@ -65,17 +65,18 @@ void validate_tree_rule_cov(
     const char* caller           // function reporting an invalid rule
   );
 
-// Prevalidated internal kernel. If only one pair remains, only lane 0
-// contributes to the output.
+// Prevalidated two-pair kernel; an odd final pair uses lane 0 only.
+// k and pk have [2][npair] entries, ps has [npair][nangle], and
+// average receives [3][npair] AvgP/AvgB/AvgT in length^3,^6,^9.
 void tree_averages_pair_cov(
     const int npair,             // number of available pairs
     const int nangle,            // shared angular nodes
-    const double* const* k,      // K and Q
-    const double* const* pk,     // linear power at K and Q
+    const double* const* k,      // [2][npair], positive K and Q
+    const double* const* pk,     // [2][npair], linear power in length^3
     const double* corner,        // 1 + cos(theta)
     const double* weight,        // normalized angular rule
-    const double* const* ps,     // P(|K+Q|) at each angle
-    double* const* average,      // three output averages
+    const double* const* ps,     // [npair][nangle], linear power
+    double* const* average,      // [3][npair], AvgP/AvgB/AvgT
     const int pair               // first pair of this SIMD group
   );
 
