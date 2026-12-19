@@ -26,8 +26,8 @@
 //   ... 3*size output values in C99 %a hexadecimal-float form, one
 //   per line, exact to the last bit, for each of the two calls ...
 //
-// Exit codes: 0 after both calls, 1 on allocation failure, 2 on a
-// usage or parse error.
+// Exit codes: 0 after both calls, 1 on a failed check or allocation,
+// 2 on a usage or parse error.
 
 #include <errno.h>
 #include <math.h>
@@ -58,6 +58,69 @@
 static long ceil_div(const long numerator, const long denominator)
 {
   return (numerator + denominator - 1) / denominator;
+}
+
+// For each kernel, extending a spectrum explicitly should agree with
+// asking FAST-PT to extrapolate it. Repeat the implicit calculation after
+// changing the split between input and tail to test the cached grid too.
+// A raw length of 64 fits exactly. For 66 samples J_abl rounds up to 70,
+// so the four extra zeros must follow the tail, never separate it from
+// the supplied values. The tensor transform keeps its original length.
+static int check_tail(const long n, const int tensor)
+{
+  const char* name = tensor ? "J_abJ1J2Jk" : "J_abl";
+  const long high = 6;
+  const long raw = n + 2*10 + 6 + high;
+  if ((32 != n && 34 != n) ||
+      next_even_fft_size_radix7(raw) != (32 == n ? 64 : 70)) {
+    fprintf(stderr, "Unexpected high-k test length %ld\n", n);
+    return 1;
+  }
+
+  // At most 34 input samples plus the six known extrapolation points.
+  double x[40], power[40], results[3][40] = {{0.}};
+  const double step = log(32.)/(n - 1);
+  for (long i = 0; i < n; i++) {
+    x[i] = exp(i*step);
+    power[i] = 1./(1. + pow(x[i], 1.7));
+  }
+  const double slope = log(power[n-1]/power[n-2]);
+  for (long j = 1; j <= high; j++) {
+    x[n-1+j] = exp(log(x[n-1]) + j*step);
+    power[n-1+j] = exp(log(power[n-1]) + j*slope);
+  }
+
+  int alpha = 0, beta = 0, ell = 0, p13 = 0, j1 = 0, j2 = 0, jk = 0;
+  for (int call = 0; call < 3; call++) {
+    const long supplied = 1 == call ? high : 0;
+    fastpt_config cfg = {-2., 0.65, 10, 6, high - supplied};
+    double* row = results[call];
+    if (tensor) {
+      J_abJ1J2Jk(x, power, n + supplied, &alpha, &beta, &j1, &j2,
+                 &jk, 1, &cfg, &row);
+    } else {
+      J_abl(x, power, n + supplied, &alpha, &beta, &ell, &p13,
+            1, &cfg, &row);
+    }
+  }
+
+  // Normalize by the peak because individual rows can cross zero.
+  double peak = 0., error = 0.;
+  for (long i = 0; i < n; i++) {
+    if (!isfinite(results[0][i]) || !isfinite(results[1][i])) {
+      fprintf(stderr, "%s nonfinite high-k result at %ld\n", name, i);
+      return 1;
+    }
+    peak = fmax(peak, fabs(results[1][i]));
+    error = fmax(error, fabs(results[0][i] - results[1][i]));
+  }
+  if (!(peak > 0.) || error > 5.e-12 * peak ||
+      0 != memcmp(results[0], results[2], (size_t)n*sizeof(double))) {
+    fprintf(stderr, "%s tail mismatch at n=%ld, error=%g, peak=%g\n",
+            name, n, error, peak);
+    return 1;
+  }
+  return 0;
 }
 
 int main(int argc, char* argv[])
@@ -168,6 +231,12 @@ int main(int argc, char* argv[])
       for (long i = 0; i < size; i++) {
         printf("%a\n", rows[term][i]);
       }
+    }
+  }
+  // These calls follow the main probe so its first FFT remains cold.
+  for (int tensor = 0; tensor <= 1; tensor++) {
+    if (check_tail(32, tensor) || check_tail(34, tensor)) {
+      return 1;
     }
   }
   return 0;
