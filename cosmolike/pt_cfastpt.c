@@ -482,7 +482,9 @@ void get_FPT_bias(void)
   // too, even when the address and the cosmology and grid keys did not
   // change.
   static double** owned_tab = NULL;
-  const int new_tables = (FPTbias_tab_from_python ||
+  // A first call can precede any grid setter. At that point both the
+  // saved tag and Ntable.random are zero, and both pointers are null.
+  const int new_tables = (NULL == FPTbias.tab || FPTbias_tab_from_python ||
                           fdiff2(cache_ntable, Ntable.random) ||
                           FPTbias.tab != owned_tab);
  
@@ -1174,7 +1176,9 @@ void get_FPT_IA(void)
   // flag FPTIA_tab_from_python also requests a rebuild (as in
   // get_FPT_bias).
   static double** owned_tab = NULL;
-  const int new_tables = (FPTIA_tab_from_python ||
+  // A first call can precede any grid setter. At that point both the
+  // saved tag and Ntable.random are zero, and both pointers are null.
+  const int new_tables = (NULL == FPTIA.tab || FPTIA_tab_from_python ||
                           fdiff2(cache_ntable, Ntable.random) ||
                           FPTIA.tab != owned_tab);
   if (new_tables)
@@ -1476,14 +1480,14 @@ void get_FPT_IA(void)
     // group g (<= Nmax[g]).
     // -------------------------------------------------------------------------
     int Njterms[NGROUPS];
-    Njterms[ID_TT_E] = J_table(NCOLS, Nrows[ID_TT_E], terms_tt_E, coeff_tt_E, jterms_tt_E, jcoeff_tt_E);
-    Njterms[ID_TT_B] = J_table(NCOLS, Nrows[ID_TT_B], terms_tt_B, coeff_tt_B, jterms_tt_B, jcoeff_tt_B);
-    Njterms[ID_TA_DE1] = J_table(NCOLS, Nrows[ID_TA_DE1], terms_ta_dE1, coeff_ta_dE1, jterms_ta_dE1, jcoeff_ta_dE1);
-    Njterms[ID_TA_0E0E] = J_table(NCOLS, Nrows[ID_TA_0E0E], terms_ta_0E0E, coeff_ta_0E0E, jterms_ta_0E0E, jcoeff_ta_0E0E);
-    Njterms[ID_TA_0B0B] = J_table(NCOLS, Nrows[ID_TA_0B0B], terms_ta_0B0B, coeff_ta_0B0B, jterms_ta_0B0B, jcoeff_ta_0B0B);
-    Njterms[ID_MIX_A] = J_table(NCOLS, Nrows[ID_MIX_A], terms_mix_A, coeff_mix_A, jterms_mix_A, jcoeff_mix_A);
-    Njterms[ID_MIX_DEE] = J_table(NCOLS, Nrows[ID_MIX_DEE], terms_mix_DEE, coeff_mix_DEE, jterms_mix_DEE, jcoeff_mix_DEE);
-    Njterms[ID_MIX_DBB] = J_table(NCOLS, Nrows[ID_MIX_DBB], terms_mix_DBB, coeff_mix_DBB, jterms_mix_DBB, jcoeff_mix_DBB);
+    Njterms[ID_TT_E] = J_table_checked(NCOLS, Nrows[ID_TT_E], terms_tt_E, coeff_tt_E, Nmax[ID_TT_E], jterms_tt_E, jcoeff_tt_E);
+    Njterms[ID_TT_B] = J_table_checked(NCOLS, Nrows[ID_TT_B], terms_tt_B, coeff_tt_B, Nmax[ID_TT_B], jterms_tt_B, jcoeff_tt_B);
+    Njterms[ID_TA_DE1] = J_table_checked(NCOLS, Nrows[ID_TA_DE1], terms_ta_dE1, coeff_ta_dE1, Nmax[ID_TA_DE1], jterms_ta_dE1, jcoeff_ta_dE1);
+    Njterms[ID_TA_0E0E] = J_table_checked(NCOLS, Nrows[ID_TA_0E0E], terms_ta_0E0E, coeff_ta_0E0E, Nmax[ID_TA_0E0E], jterms_ta_0E0E, jcoeff_ta_0E0E);
+    Njterms[ID_TA_0B0B] = J_table_checked(NCOLS, Nrows[ID_TA_0B0B], terms_ta_0B0B, coeff_ta_0B0B, Nmax[ID_TA_0B0B], jterms_ta_0B0B, jcoeff_ta_0B0B);
+    Njterms[ID_MIX_A] = J_table_checked(NCOLS, Nrows[ID_MIX_A], terms_mix_A, coeff_mix_A, Nmax[ID_MIX_A], jterms_mix_A, jcoeff_mix_A);
+    Njterms[ID_MIX_DEE] = J_table_checked(NCOLS, Nrows[ID_MIX_DEE], terms_mix_DEE, coeff_mix_DEE, Nmax[ID_MIX_DEE], jterms_mix_DEE, jcoeff_mix_DEE);
+    Njterms[ID_MIX_DBB] = J_table_checked(NCOLS, Nrows[ID_MIX_DBB], terms_mix_DBB, coeff_mix_DBB, Nmax[ID_MIX_DBB], jterms_mix_DBB, jcoeff_mix_DBB);
 
     // -------------------------------------------------------------------------
     // -------------------------------------------------------------------------

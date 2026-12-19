@@ -1,21 +1,9 @@
 #include <stdlib.h>
-#include <stdio.h>
 #include <math.h>
+#include <limits.h>
 #include <gsl/gsl_math.h>
 #include "utils_cfastpt.h"
-
-static inline double factorial(int n) {	
-	static long FACTORIAL_LIST[] = {1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880,\
-									 								3628800, 39916800, 479001600, 6227020800, 87178291200};
-  if (n<0) {
-  	printf("factorial(n): n=%d \n",n);
-  	exit(1);
-  }
-	if (n > 14) {
-		return tgamma(n + 1.0);
-	}
-	return FACTORIAL_LIST[n];
-}
+#include "../log.c/src/log.h"
 
 // ---------------------------------------------------------------------------
 // wigner_3j_jjj_000: Special case of the Wigner 3-j symbol with all m = 0:
@@ -220,9 +208,14 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 // Returns:
 //   Number of output rows written (always > 0, exits on error if 0)
 // ---------------------------------------------------------------------------
-int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
+int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
             const double *coeff_A,
-                int (*out)[Ncols], double *coeff_out) {
+                int capacity, int (*out)[Ncols], double *coeff_out) {
+  if (Ncols < 5 || Nterms <= 0 || capacity <= 0 ||
+      !terms || !coeff_A || !out || !coeff_out) {
+    log_fatal("J_table_checked: invalid shape, capacity, or pointer");
+    exit(1);
+  }
   int row = 0;
   for (int i = 0; i < Nterms; i++) {
     const int alpha = terms[i][0];
@@ -276,6 +269,10 @@ int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
  
           // Copy input columns (alpha, beta preserved), then overwrite
           // columns 2-4 with the expanded (J1, J2, Jk) values
+          if (row >= capacity) {
+            log_fatal("J_table_checked: output capacity %d exceeded", capacity);
+            exit(1);
+          }
           for (int c = 0; c < Ncols; c++) {
             out[row][c] = terms[i][c];
           }
@@ -291,8 +288,14 @@ int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
     }
   }
   if (row == 0) {
-    printf("J_table empty! Check input coefficients!\n");
+    log_fatal("J_table empty! Check input coefficients!");
     exit(1);
   }
   return row;
+}
+
+int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
+            const double *coeff_A, int (*out)[Ncols], double *coeff_out) {
+  return J_table_checked(Ncols, Nterms, terms, coeff_A,
+                         INT_MAX, out, coeff_out);
 }

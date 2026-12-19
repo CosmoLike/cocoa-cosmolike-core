@@ -9,8 +9,6 @@ extern "C" {
 
 void f_z(double z_real, double *z_imag, double complex *fz, long N);
 
-void c_window(double complex *out, double c_window_width, long halfN);
-
 void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N);
 
 void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long N);

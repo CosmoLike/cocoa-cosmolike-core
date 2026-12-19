@@ -1,13 +1,24 @@
+#include <omp.h>
 #include <stdlib.h>
 #include <math.h>
+#include <limits.h>
+#include <stdint.h>
 #include <complex.h>
 #include <string.h>
 #include <gsl/gsl_math.h>
 #include "utils_complex_cfastpt.h"
 #include "utils_cfastpt.h"
 
-#include <gsl/gsl_math.h>
 #include "../log.c/src/log.h"
+
+static void *checked_fftw_malloc(size_t bytes) {
+  void *ptr = fftw_malloc(bytes);
+  if (!ptr) {
+    log_fatal("CFASTPT: fftw_malloc failed for %zu bytes", bytes);
+    exit(1);
+  }
+  return ptr;
+}
 
 static const double LANCZOS_P[] = {
   0.99999999999980993227684700473478,
@@ -124,7 +135,7 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
 void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long N) {
   const double a_real = (mu + 1. + q_real) / 2.;
   const double b_real = (mu + 1. - q_real) / 2.;
-  #pragma omp parallel for
+  #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
   for (long i = 0; i < N; i++) {
     double qi = q_imag[i] / 2.;
     gm[i] = cexp(lngamma_ratio(a_real + I*qi, b_real - I*qi));
@@ -157,7 +168,7 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
   const double a_real = (l + nu) * 0.5;
   const double b_real = (3. + l - nu) * 0.5;
 
-  #pragma omp parallel for
+  #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
   for (long i = 0; i < N; i++) {
     double ei = eta[i] * 0.5;
     gl[i] = cexp(lngamma_ratio(a_real + I*ei, b_real - I*ei));
@@ -205,7 +216,7 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
   // M_LN2 = ln(2) from gsl/gsl_math.h, avoids recomputing log(2).
   const double sqrt_pi_2 = sqrt(M_PI) / 2.;
 
-  #pragma omp parallel for
+  #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
   for (long i = 0; i < N; i++) {
     double complex z = z_real + I*z_imag[i];
     fz[i] *= sqrt_pi_2 * cexp(z * M_LN2);
@@ -230,15 +241,20 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
 //    buffers when they do, and otherwise reuses them.
 // 2. Two template r2c plans + one c2r plan instead of creating/destroying
 //    3 plans per call. The r2c plans use fftw_execute (same buffers), the
-//    c2r plan uses fftw_execute_dft_c2r to write directly into 'out'.
+//    c2r plan uses its aligned output buffer.
 // 3. Pre-zero-pad tails once at allocation time. Per-call memcpy only
 //    writes the data portion; the zero-padded tail is untouched.
-// 4. No separate output array: the backward FFT writes directly into
-//    the caller's 'out' buffer via fftw_execute_dft_c2r.
+// 4. The backward FFT writes to aligned storage before normalization into out.
 // ---------------------------------------------------------------------------
 
 // Not thread-safe: uses static buffers/plans.
 void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
+  if (!in1 || !in2 || !out || N1 < 1 || N2 < 1 ||
+      N1 > INT_MAX - N2 + 1 ||
+      (size_t)(N1 + N2 - 1) > SIZE_MAX / sizeof(double)) {
+    log_fatal("fftconvolve_real: invalid pointers or FFT size");
+    exit(1);
+  }
   //---------------------------------------------------------------------------
   // STATIC CACHE: buffers and plans persist across calls.
   // Rebuilt only if N1 or N2 change (only when the FAST-PT grid size
@@ -248,11 +264,11 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
   static long s_Ntotal = 0;              // N1 + N2 - 1 (output/FFT size)
   static long s_Ncomplex = 0;            // number of complex bins in r2c output
   static double s_inv_Ntotal = 0;        // 1.0 / Ntotal (IFFT normalization)
-  static double *s_a = NULL, *s_b = NULL;           // real input buffers
+  static double *s_a = NULL, *s_b = NULL, *s_c = NULL;
   static fftw_complex *s_a1 = NULL, *s_b1 = NULL;  // complex FFT output buffers
   static fftw_plan s_pa = NULL;          // r2c plan: s_a -> s_a1
   static fftw_plan s_pb = NULL;          // r2c plan: s_b -> s_b1
-  static fftw_plan s_pc = NULL;          // c2r plan: s_a1 -> out (template)
+  static fftw_plan s_pc = NULL;          // c2r plan: s_a1 -> s_c
 
   // Rebuild if sizes changed
   if (s_N1 != N1 || s_N2 != N2) {
@@ -264,6 +280,7 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
       fftw_destroy_plan(s_pc);
       fftw_free(s_a);
       fftw_free(s_b);
+      fftw_free(s_c);
       fftw_free(s_a1);
       fftw_free(s_b1);
     }
@@ -279,20 +296,20 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
     // Allocate zero-padded real buffers (length Ntotal each).
     // in1 has N1 data points + (Ntotal-N1) zeros at the tail.
     // in2 has N2 data points + (Ntotal-N2) zeros at the tail.
-    s_a = fftw_malloc(sizeof(double) * s_Ntotal);
-    s_b = fftw_malloc(sizeof(double) * s_Ntotal);
+    s_a = checked_fftw_malloc(sizeof(double) * s_Ntotal);
+    s_b = checked_fftw_malloc(sizeof(double) * s_Ntotal);
+    s_c = checked_fftw_malloc(sizeof(double) * s_Ntotal);
 
     // Allocate complex buffers for r2c FFT output
-    s_a1 = fftw_malloc(sizeof(fftw_complex) * s_Ncomplex);
-    s_b1 = fftw_malloc(sizeof(fftw_complex) * s_Ncomplex);
+    s_a1 = checked_fftw_malloc(sizeof(fftw_complex) * s_Ncomplex);
+    s_b1 = checked_fftw_malloc(sizeof(fftw_complex) * s_Ncomplex);
 
     // Create FFTW plans:
     //   s_pa, s_pb: forward r2c, always applied to s_a/s_b -> s_a1/s_b1
-    //   s_pc: backward c2r template, created with s_a1 -> s_a but applied
-    //         via fftw_execute_dft_c2r to write into the caller's 'out'
+    //   s_pc: backward c2r into an aligned buffer, preserving s_a's zero tail
     s_pa = fftw_plan_dft_r2c_1d(s_Ntotal, s_a, s_a1, FFTW_ESTIMATE);
     s_pb = fftw_plan_dft_r2c_1d(s_Ntotal, s_b, s_b1, FFTW_ESTIMATE);
-    s_pc = fftw_plan_dft_c2r_1d(s_Ntotal, s_a1, s_a, FFTW_ESTIMATE);
+    s_pc = fftw_plan_dft_c2r_1d(s_Ntotal, s_a1, s_c, FFTW_ESTIMATE);
 
     // Pre-zero-pad the tails once. Per-call memcpy only overwrites the
     // data portion (indices 0..N1-1 and 0..N2-1), leaving zeros intact.
@@ -314,12 +331,11 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
   }
 
   // Backward c2r FFT: complex frequency domain -> real output.
-  // Uses fftw_execute_dft_c2r to write directly into caller's 'out'
-  // buffer instead of an intermediate array.
-  fftw_execute_dft_c2r(s_pc, s_a1, out);
+  // The plan's aligned output is required even when the caller's out is not.
+  fftw_execute(s_pc);
   
   // FFTW's backward transform is unnormalized: divide by Ntotal
   for (long i = 0; i < s_Ntotal; i++) {
-    out[i] *= s_inv_Ntotal;
+    out[i] = s_c[i] * s_inv_Ntotal;
   }
 }
