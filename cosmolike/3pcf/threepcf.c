@@ -2800,18 +2800,20 @@ void aperture_apply_3pcf(
 // bias of the estimator is not removed. Argument shapes and units: see
 // the declaration in threepcf.h.
 // ---------------------------------------------------------------------------
-void covariance_xi_from_power_3pcf(
-  int nrow, // number of xi rows
-  int nell, // Fourier quadrature nodes
-  int ntheta, // separation samples per row
-  const double* ell, // multipoles [nell]
-  const double* dell, // dell weights [nell]
-  const double* theta, // radians [nrow,ntheta]
-  const double* theta_weight, // normalized weights [nrow,ntheta]
-  const double* spectra_e, // E angular spectra [nrow,nell]
-  const double* spectra_b, // B angular spectra [nrow,nell]
-  const int* sign, // +1 or -1 [nrow]
-  double* out // bin-averaged xi [nrow]
+struct xi_kernel_plan_3pcf {
+  int nrow, nell, ntheta;
+  double *ell, *dell, *theta, *theta_weight, *kernels;
+  int *sign, *row_kernel;
+};
+
+
+// Own both the full quadrature key and its distinct Bessel kernels. The
+// equality grouping and kernel arithmetic are the same as the direct path.
+xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
+  int nrow, int nell, int ntheta,
+  const double* ell, const double* dell,
+  const double* theta, const double* theta_weight,
+  const int* sign
 )
 {
   // Rows for different source pairs often share identical separation
@@ -2819,8 +2821,7 @@ void covariance_xi_from_power_3pcf(
   // combination, so the Bessel average is prepared only once and every
   // spectrum then reads its kernel at contiguous ell nodes.
   if (!(nrow > 0 && nell > 0 && ntheta > 0
-        && ell && dell && theta && theta_weight
-        && spectra_e && spectra_b && sign && out)) {
+        && ell && dell && theta && theta_weight && sign)) {
     log_fatal(
         "3pcf xi: positive dimensions and all input/output arrays required");
     exit(1);
@@ -2830,10 +2831,30 @@ void covariance_xi_from_power_3pcf(
     log_fatal("3pcf xi: row dimensions overflow the core allocator count");
     exit(1);
   }
+  const size_t angle_count = (size_t)nrow*ntheta;
+  if ((size_t)nell > SIZE_MAX/sizeof(double)
+      || angle_count > SIZE_MAX/sizeof(double)
+      || (size_t)nrow > SIZE_MAX/sizeof(int)) {
+    log_fatal("3pcf xi: quadrature byte count overflows");
+    exit(1);
+  }
+  xi_kernel_plan_3pcf* plan = calloc1d_generic(1, sizeof(*plan));
+  plan->nrow = nrow;
+  plan->nell = nell;
+  plan->ntheta = ntheta;
+  plan->ell = malloc1d(nell);
+  plan->dell = malloc1d(nell);
+  plan->theta = malloc1d((int)angle_count);
+  plan->theta_weight = malloc1d((int)angle_count);
+  plan->sign = malloc1d_int(nrow);
+  memcpy(plan->ell, ell, (size_t)nell*sizeof(double));
+  memcpy(plan->dell, dell, (size_t)nell*sizeof(double));
+  memcpy(plan->theta, theta, angle_count*sizeof(double));
+  memcpy(plan->theta_weight, theta_weight, angle_count*sizeof(double));
+  memcpy(plan->sign, sign, (size_t)nrow*sizeof(int));
   int* representative = malloc1d_int(nrow);
-  memset(representative, 0, sizeof(int)*(size_t)nrow);
-  int* row_kernel = malloc1d_int(nrow);
-  memset(row_kernel, 0, sizeof(int)*(size_t)nrow);
+  plan->row_kernel = malloc1d_int(nrow);
+  int* row_kernel = plan->row_kernel;
   int nkernel = 0;
   for (int row=0; row<nrow; row++) {
     if (!(1 == sign[row]
@@ -2865,7 +2886,13 @@ void covariance_xi_from_power_3pcf(
         "3pcf xi: workspace dimensions overflow the core allocator count");
     exit(1);
   }
-  double* kernels = calloc1d((int)((size_t)nkernel*(size_t)nell));
+  const size_t kernel_count = (size_t)nkernel*nell;
+  if (kernel_count > SIZE_MAX/sizeof(double)) {
+    log_fatal("3pcf xi: kernel byte count overflows");
+    exit(1);
+  }
+  plan->kernels = malloc1d((int)kernel_count);
+  double* kernels = plan->kernels;
 
   // Build each distinct kernel once: the Bessel function averaged over
   // the separation bin, times the integration measure ell*dell/(2*pi).
@@ -2884,6 +2911,50 @@ void covariance_xi_from_power_3pcf(
       kernels[(size_t)k*nell + l] = ell[l]*dell[l]*(0.5*M_1_PI)*kernel;
     }
   }
+
+  free(representative);
+  return plan;
+}
+
+
+int xi_kernel_plan_matches_3pcf(
+  const xi_kernel_plan_3pcf* plan,
+  int nrow, int nell, int ntheta,
+  const double* ell, const double* dell,
+  const double* theta, const double* theta_weight,
+  const int* sign
+)
+{
+  if (!(plan && ell && dell && theta && theta_weight && sign
+        && nrow == plan->nrow && nell == plan->nell
+        && ntheta == plan->ntheta)) {
+    return 0;
+  }
+  const size_t angle_count = (size_t)nrow*ntheta;
+  return 0 == memcmp(plan->ell, ell, (size_t)nell*sizeof(double))
+    && 0 == memcmp(plan->dell, dell, (size_t)nell*sizeof(double))
+    && 0 == memcmp(plan->theta, theta, angle_count*sizeof(double))
+    && 0 == memcmp(plan->theta_weight, theta_weight,
+      angle_count*sizeof(double))
+    && 0 == memcmp(plan->sign, sign, (size_t)nrow*sizeof(int));
+}
+
+
+void xi_kernel_plan_evaluate_3pcf(
+  const xi_kernel_plan_3pcf* plan,
+  const double* spectra_e, const double* spectra_b,
+  double* out
+)
+{
+  if (!(plan && spectra_e && spectra_b && out)) {
+    log_fatal("3pcf xi: plan, spectra and output required");
+    exit(1);
+  }
+  const int nrow = plan->nrow;
+  const int nell = plan->nell;
+  const int* row_kernel = plan->row_kernel;
+  const int* sign = plan->sign;
+  const double* kernels = plan->kernels;
 
   // Contract each row's spectra with its kernel; one worker owns a row.
   // The scalar calculation, for every ell node l, is
@@ -2939,7 +3010,43 @@ void covariance_xi_from_power_3pcf(
     out[row] = sum;
   }
 
-  free(kernels);
-  free(representative);
-  free(row_kernel);
+}
+
+
+void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan)
+{
+  if (NULL == plan) {
+    return;
+  }
+  free(plan->kernels);
+  free(plan->row_kernel);
+  free(plan->ell);
+  free(plan->dell);
+  free(plan->theta);
+  free(plan->theta_weight);
+  free(plan->sign);
+  free(plan);
+}
+
+
+// The C and notebook callers retain the original one-shot entry point.
+void covariance_xi_from_power_3pcf(
+  int nrow, int nell, int ntheta,
+  const double* ell, const double* dell,
+  const double* theta, const double* theta_weight,
+  const double* spectra_e, const double* spectra_b,
+  const int* sign, double* out
+)
+{
+  if (!(nrow > 0 && nell > 0 && ntheta > 0
+        && ell && dell && theta && theta_weight
+        && spectra_e && spectra_b && sign && out)) {
+    log_fatal(
+      "3pcf xi: positive dimensions and all input/output arrays required");
+    exit(1);
+  }
+  xi_kernel_plan_3pcf* plan = xi_kernel_plan_create_3pcf(
+    nrow, nell, ntheta, ell, dell, theta, theta_weight, sign);
+  xi_kernel_plan_evaluate_3pcf(plan, spectra_e, spectra_b, out);
+  xi_kernel_plan_destroy_3pcf(plan);
 }

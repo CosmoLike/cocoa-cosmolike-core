@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <utility>
 #include <string>
@@ -2029,12 +2030,31 @@ static py::array_t<double> xi_binding(
     const int* sign_values = sign.data();
     double* result_values = result.mutable_data();
 
-    // The GIL stays held during the C call: C reads the borrowed buffers
+    // One owned plan bounds the cache to a single quadrature. Compare all
+    // geometry values on every call: shape and NumPy pointer identity do
+    // not detect an in-place edit. The mutex also protects the plan's
+    // lifetime if the binding's GIL behavior changes in the future.
+    struct xi_cache {
+      std::mutex mutex;
+      std::unique_ptr<xi_kernel_plan_3pcf,
+        decltype(&xi_kernel_plan_destroy_3pcf)> plan{
+          nullptr, xi_kernel_plan_destroy_3pcf};
+    };
+    static xi_cache cache;
+    std::lock_guard<std::mutex> guard(cache.mutex);
+    if (!xi_kernel_plan_matches_3pcf(cache.plan.get(),
+          nrow, nell, ntheta, ell_values, dell_values,
+          theta_values, weight_values, sign_values)) {
+      cache.plan.reset(xi_kernel_plan_create_3pcf(
+        nrow, nell, ntheta, ell_values, dell_values,
+        theta_values, weight_values, sign_values));
+    }
+
+    // The GIL stays held during the C call: C reads the borrowed spectra
     // in place, and no other Python thread can change them meanwhile.
     {
-      covariance_xi_from_power_3pcf(nrow, nell, ntheta, ell_values,
-        dell_values, theta_values, weight_values, e_values, b_values,
-        sign_values, result_values);
+      xi_kernel_plan_evaluate_3pcf(cache.plan.get(), e_values, b_values,
+        result_values);
     }
   }
 

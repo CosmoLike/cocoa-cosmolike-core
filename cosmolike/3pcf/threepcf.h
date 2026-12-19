@@ -504,6 +504,33 @@ void covariance_xi_from_power_3pcf(
   double* out                  // bin-averaged xi [nrow]
 );
 
+// An owned, reusable quadrature for the production xi binding. Matching
+// checks every input value, so an in-place edit cannot reuse stale kernels.
+typedef struct xi_kernel_plan_3pcf xi_kernel_plan_3pcf;
+
+xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
+  int nrow, int nell, int ntheta,
+  const double* ell, const double* dell,
+  const double* theta, const double* theta_weight,
+  const int* sign
+);
+
+int xi_kernel_plan_matches_3pcf(
+  const xi_kernel_plan_3pcf* plan,
+  int nrow, int nell, int ntheta,
+  const double* ell, const double* dell,
+  const double* theta, const double* theta_weight,
+  const int* sign
+);
+
+void xi_kernel_plan_evaluate_3pcf(
+  const xi_kernel_plan_3pcf* plan,
+  const double* spectra_e, const double* spectra_b,
+  double* out
+);
+
+void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan);
+
 #ifdef __cplusplus
 }
 #endif
