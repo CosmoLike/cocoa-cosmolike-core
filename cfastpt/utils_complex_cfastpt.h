@@ -9,8 +9,7 @@ extern "C" {
 
 // Gamma-ratio kernels and the real FFT convolution of FAST-PT
 // (cfastpt/utils_complex_cfastpt.c). f_z, gamma_ratios and g_m_vals
-// keep no static state; each runs its loop over i as an OpenMP
-// parallel for.
+// keep no static state; their loops can run serially without OpenMP.
 
 // f_z: fz[i] = sqrt(pi)/2 * 2^z * Gamma((1+z)/2) / Gamma((2-z)/2) at
 // z = z_real + I*z_imag[i], i < N (the output kernel of J_abl).

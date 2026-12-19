@@ -1,4 +1,6 @@
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
@@ -49,9 +51,8 @@ static const double LANCZOS_P[] = {
 //   => ln(Gamma(z)) = ln(pi) - ln(sin(pi*z)) - ln(Gamma(1-z))
 // This recurses once with (1-z), which has Re(1-z) > 0.5.
 //
-// No other function calls lngamma_lanczos; it calls itself once for the
-// reflection. g_m_vals and gamma_ratios use lngamma_ratio instead, which
-// computes ln(Gamma(a)) - ln(Gamma(b)) in a single fused pass.
+// Reflected Gamma ratios use this function for each argument. The direct
+// ratio remains the fast path when both real parts are at least 0.5.
 //
 // Parameters:
 //   z:  complex argument
@@ -59,9 +60,21 @@ static const double LANCZOS_P[] = {
 //   ln(Gamma(z)) as a double complex
 // ---------------------------------------------------------------------------
 
+static inline double complex log_sin_pi(double complex z) {
+  const double y = cimag(z);
+  if (fabs(y) > 100.) {
+    // The omitted correction is below exp(-200*pi); csin would overflow.
+    const double phase = copysign(1., y) *
+      (M_PI/2. - M_PI*creal(z));
+    return M_PI*fabs(y) - M_LN2 + I*phase;
+  }
+  return clog(csin(M_PI*z));
+}
+
 static inline double complex lngamma_lanczos(double complex z) {
-  if (creal(z) < 0.5)
-    return clog(M_PI) - clog(csin(M_PI*z)) - lngamma_lanczos(1. - z);
+  if (creal(z) < 0.5) {
+    return log(M_PI) - log_sin_pi(z) - lngamma_lanczos(1. - z);
+  }
   z -= 1;
   double complex x = LANCZOS_P[0];
   for (int n = 1; n < 9; n++)
@@ -111,6 +124,30 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
   return (a+0.5)*clog(ta) - (b+0.5)*clog(tb) - ta + tb + clog(xa) - clog(xb);
 }
 
+static inline int gamma_pole(double real, double imag) {
+  return 0. == imag && real <= 0. && real == floor(real);
+}
+
+static void check_gamma_inputs(const char *name, double a_real,
+    double b_real, const double *imag, double complex *out, long N) {
+  if (NULL == imag || NULL == out || N < 0 ||
+      !isfinite(a_real) || !isfinite(b_real)) {
+    log_fatal("%s: invalid Gamma arguments or arrays", name);
+    exit(1);
+  }
+  for (long i = 0; i < N; i++) {
+    if (!isfinite(imag[i]) || gamma_pole(a_real, imag[i])) {
+      log_fatal("%s: nonfinite frequency or numerator Gamma pole", name);
+      exit(1);
+    }
+  }
+}
+
+static inline double complex gamma_ratio_reflected(double complex a,
+    double complex b) {
+  return cexp(lngamma_lanczos(a) - lngamma_lanczos(b));
+}
+
 // ---------------------------------------------------------------------------
 // g_m_vals: Compute the g_m kernel values for the FAST-PT algorithm.
 //
@@ -123,8 +160,8 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
 // order (mu = J + 0.5 for the J_abJ1J2Jk terms), and q_real is the
 // biasing exponent.
 //
-// Uses lngamma_ratio for numerical stability: the log of the Gamma ratio
-// is computed in a single Lanczos pass (no overflow), then exponentiated.
+// The direct ratio uses one fused Lanczos pass. Reflected arguments use
+// Euler reflection after pole validation.
 //
 // Parameters:
 //   mu:      order parameter (typically J + 0.5)
@@ -136,7 +173,24 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
 void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long N) {
   const double a_real = (mu + 1. + q_real) / 2.;
   const double b_real = (mu + 1. - q_real) / 2.;
+  check_gamma_inputs("g_m_vals", a_real, b_real, q_imag, gm, N);
+  if (a_real < 0.5 || b_real < 0.5) {
+    #ifdef _OPENMP
+    #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
+    #endif
+    for (long i = 0; i < N; i++) {
+      double qi = q_imag[i] / 2.;
+      if (gamma_pole(b_real, qi)) {
+        gm[i] = 0.;
+      } else {
+        gm[i] = gamma_ratio_reflected(a_real + I*qi, b_real - I*qi);
+      }
+    }
+    return;
+  }
+  #ifdef _OPENMP
   #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
+  #endif
   for (long i = 0; i < N; i++) {
     double qi = q_imag[i] / 2.;
     gm[i] = cexp(lngamma_ratio(a_real + I*qi, b_real - I*qi));
@@ -153,10 +207,8 @@ void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long
 // FAST-PT integrals. The l parameter is the order of the spherical Bessel 
 // function, and nu is the biasing exponent.
 //
-// The computation uses lngamma_ratio to evaluate the log of the ratio
-// in a single pass (shared Lanczos series loop, no overflow risk), then
-// exponentiates once. This is both faster and more numerically stable
-// than computing two separate lngamma calls.
+// The direct ratio uses one fused Lanczos pass. Reflected arguments use
+// Euler reflection after pole validation.
 //
 // Parameters:
 //   l:    spherical Bessel function order (integer, but passed as double)
@@ -168,8 +220,24 @@ void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long
 void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) {
   const double a_real = (l + nu) * 0.5;
   const double b_real = (3. + l - nu) * 0.5;
-
+  check_gamma_inputs("gamma_ratios", a_real, b_real, eta, gl, N);
+  if (a_real < 0.5 || b_real < 0.5) {
+    #ifdef _OPENMP
+    #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
+    #endif
+    for (long i = 0; i < N; i++) {
+      double ei = eta[i] * 0.5;
+      if (gamma_pole(b_real, ei)) {
+        gl[i] = 0.;
+      } else {
+        gl[i] = gamma_ratio_reflected(a_real + I*ei, b_real - I*ei);
+      }
+    }
+    return;
+  }
+  #ifdef _OPENMP
   #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
+  #endif
   for (long i = 0; i < N; i++) {
     double ei = eta[i] * 0.5;
     gl[i] = cexp(lngamma_ratio(a_real + I*ei, b_real - I*ei));
@@ -202,6 +270,10 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
 //   N:       number of frequency modes
 // ---------------------------------------------------------------------------
 void f_z(double z_real, double *z_imag, double complex *fz, long N) {
+  if (!isfinite(z_real) || NULL == z_imag || NULL == fz || N < 0) {
+    log_fatal("f_z: invalid arguments or arrays");
+    exit(1);
+  }
 
   // Step 1: Compute the Gamma-function ratio part.
   // g_m_vals with mu=0.5 and q_real=z_real-0.5 gives:
@@ -216,9 +288,16 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
   // in the Hankel-like transform underlying FAST-PT.
   // M_LN2 = ln(2) from gsl/gsl_math.h, avoids recomputing log(2).
   const double sqrt_pi_2 = sqrt(M_PI) / 2.;
+  const int denominator_pole = gamma_pole((2. - z_real)/2., 0.);
 
+  #ifdef _OPENMP
   #pragma omp parallel for if (!omp_in_parallel()) schedule(static)
+  #endif
   for (long i = 0; i < N; i++) {
+    // A denominator pole is exactly zero, even if the power of two overflows.
+    if (denominator_pole && 0. == z_imag[i]) {
+      continue;
+    }
     double complex z = z_real + I*z_imag[i];
     fz[i] *= sqrt_pi_2 * cexp(z * M_LN2);
   }
@@ -313,6 +392,10 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
     s_pa = fftw_plan_dft_r2c_1d(s_Ntotal, s_a, s_a1, FFTW_ESTIMATE);
     s_pb = fftw_plan_dft_r2c_1d(s_Ntotal, s_b, s_b1, FFTW_ESTIMATE);
     s_pc = fftw_plan_dft_c2r_1d(s_Ntotal, s_a1, s_c, FFTW_ESTIMATE);
+    if (NULL == s_pa || NULL == s_pb || NULL == s_pc) {
+      log_fatal("fftconvolve_real: FFTW plan creation failed");
+      exit(1);
+    }
 
     // Pre-zero-pad the tails once. Per-call memcpy only overwrites the
     // data portion (indices 0..N1-1 and 0..N2-1), leaving zeros intact.

@@ -225,6 +225,14 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
     const int l2    = terms[i][3];
     const int l     = terms[i][4];
     const double cA = coeff_A[i];
+    // Coupling two orders can double either one. The Racah sum
+    // combines up to four such bounds before adding factorial offsets.
+    const int max_order = (INT_MAX - 2)/8;
+    if (l1 < 0 || l2 < 0 || l < 0 ||
+        l1 > max_order || l2 > max_order || l > max_order) {
+      log_fatal("J_table_checked: invalid angular order in term %d", i);
+      exit(1);
+    }
 
     // J1 loop: couples (l, l2). Starts at |l-l2|, steps by 2 to satisfy
     // parity condition (1): (J1+l2+l) must be even.
@@ -265,7 +273,10 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
           int sign = ((l + (J1+J2+Jk) / 2) % 2 ? -1 : 1);
 
           // Prefactor: sign * (2*J1+1)*(2*J2+1)*(2*Jk+1) / pi^3
-          double pf = sign * (2*J1+1) * (2*J2+1) * (2*Jk+1) / (M_PI * M_PI * M_PI);
+          // Multiply in double so the three multiplicities cannot
+          // overflow an int before division by pi cubed.
+          const double pf = (double)sign * (2*J1+1) * (2*J2+1)
+            * (2*Jk+1) / (M_PI * M_PI * M_PI);
 
           // Copy input columns (alpha, beta preserved), then overwrite
           // columns 2-4 with the expanded (J1, J2, Jk) values
