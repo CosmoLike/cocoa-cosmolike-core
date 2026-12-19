@@ -16,8 +16,7 @@ namespace cosmolike_interface
 // linear growth factor D(a), D(1) = 1
 double growfac_cpp(const double a);
 
-// linear matter power spectrum P_lin(k, a); k in (c/H0)^-1 units, result
-// in (c/H0)^3 units
+// linear matter power P_lin(k, a): k in (c/H0)^-1, result in (c/H0)^3
 double p_lin_cpp(const double k, const double a);
 
 // matter power spectrum of the run mode (nonlinear unless the run mode is

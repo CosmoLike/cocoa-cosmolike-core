@@ -311,6 +311,9 @@ py::tuple covariance_halo_moments_cpp(
 
   // make_tuple builds the Python tuple (I11, moments), with None in place
   // of the moments when only I11 was requested.
+  //
+  // mat_to_arr and cube_to_arr bind the non-const locals by reference and
+  // move them into heap objects owned by the new NumPy arrays.
   if (!pair_moments) {
     return py::make_tuple(carma::mat_to_arr(i11), py::none());
   }
@@ -944,6 +947,9 @@ arma::Mat<double> covariance_project_connected_cpp(
 //
 // carma::col_to_arr returns a column with shape [n,1]; reshape(-1)
 // exposes the same data as [n].
+//
+// col_to_arr copies a const result, as below. A wrapper result returned
+// by value is a temporary that CARMA's pybind11 converter moves instead.
 void bind_covariance_nongaussian_notebook(py::module_& module)
 {
   // SSC ingredients: the footprint variance of each shell and the shell
@@ -1000,8 +1006,7 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
       py::arg("pair_window"), py::arg("mean_window"),
       py::arg("power_response"));
 
-  // Halo-model mass moments, read by the trispectrum and the halo
-  // response below.
+  // Halo-model mass moments, read by the trispectrum and halo response below.
   //
   // a [na], k [na,nk], lnm_edges [npanel+1] -> tuple (I11 [na,nk],
   // moments [5,na,nk*(nk+1)/2] or None).
@@ -1065,11 +1070,13 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
       "Linear power for a base-10 log-wavenumber matrix plus one shift.",
       py::arg("a"), py::arg("log10k"), py::arg("shift"));
 
-  // Connected (cNG) ingredients: tree-level angular averages and the halo
-  // trispectrum.
+  // Connected (cNG) ingredients: tree-level angular averages, halo trispectrum.
   //
   // Fused form: P(|K+Q|) evaluated block by block from the log table;
   // bit-for-bit covariance_power_logk + covariance_tree_averages.
+  //
+  // The five notebook_input_cov copies below are temporaries: they live
+  // until the end of the full return expression, so through the call.
   module.def("covariance_tree_averages_logk",
       [](const py::object& k, const py::object& pk,
          const py::object& corner, const py::object& weight,
@@ -1162,6 +1169,9 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
   //
   // probes [nobs] int32, pair_window [nobs,nnode], projected
   // [4*nbin,4*nbin,nnode] and measure [nnode] -> [nobs*nbin,nobs*nbin].
+  //
+  // The docstring is a raw string literal, R"doc( ... )doc": the text
+  // between the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_project_connected", [](
           const py::object& probes,
           const py::object& pair_window,

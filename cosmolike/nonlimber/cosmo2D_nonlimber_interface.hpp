@@ -5,15 +5,13 @@
 namespace cosmolike_interface
 {
 // NL_Nchi multiplier on top of the global boost (yaml key
-// nonlimber_accuracyboost; > 0); it may run before or after the global
-// boost
+// nonlimber_accuracyboost, > 0); it may run before or after that boost
 void init_nonlimber_accuracy_boost(
     const double nonlimber_boost
   );
 
 // Apply the global boost to the same radial grid: a step of the project's
-// init_accuracy_boost binding, which redraws
-// Ntable.random once after every table.
+// init_accuracy_boost binding, which redraws Ntable.random once at the end.
 void apply_nonlimber_accuracy_boost(
     const double accuracy_boost
   );

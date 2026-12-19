@@ -21,8 +21,7 @@
 #include "structs.h"
 
 // ---------------------------------------------------------------------------
-// cosmo3D.c: background, growth and P(k) lookup functions over CAMB-fed
-// tables.
+// cosmo3D.c: background, growth and P(k) lookups over CAMB-fed tables.
 //
 // Data flow:
 //
@@ -559,8 +558,7 @@ struct growths norm_growfac_all(const double a, const bool normalize_z0)
 }
 
 // ---------------------------------------------------------------------------
-// D(a) normalized to D(1) = 1 and f(a) in one lookup: shorthand for
-// norm_growfac_all(a, true).
+// D(a)/D(1) and f(a) in one lookup: shorthand for norm_growfac_all(a, true).
 //
 // Parameters:
 //   a - scale factor
@@ -954,8 +952,7 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
 static int pdelta_type = -1;
 
 // ---------------------------------------------------------------------------
-// Return the run-mode latch to -1, so the next Pdelta call reads
-// pdeltaparams.runmode again.
+// Reset the run-mode latch to -1: the next Pdelta reads pdeltaparams.runmode.
 //
 // Thread safety: writes the static pdelta_type; call it serially, outside
 // OpenMP regions (init_cosmo_runmode and initial_setup do).
@@ -966,8 +963,7 @@ void reset_pdelta_dispatch(void)
 }
 
 // ---------------------------------------------------------------------------
-// The dispatch code of Pdelta and Pdelta_at_a: 3 selects p_lin, any
-// other value p_nonlin.
+// Dispatch code of Pdelta and Pdelta_at_a: 3 selects p_lin, else p_nonlin.
 //
 // Side effects: the first call that finds the run mode "linear" writes
 // pdelta_type = 3. That first call must be serial (see the warm-up note
@@ -1611,8 +1607,7 @@ static inline double sigma2_tail_residual(
   // ln g = ln(k^-bias Delta^2) at this node
   const double logvalue = lnP+(3.0-bias)*lnk-log(2.0*M_PI*M_PI);
 
-  // choose the primary tail, and whether this node lies on its own
-  // continued power law
+  // pick the primary tail and whether this node is on its continued power law
   int primary = 0;
   if (0 == tails->use[0]) primary = 1;
   if (source >= nk-1) {

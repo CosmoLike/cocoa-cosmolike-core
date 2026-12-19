@@ -154,8 +154,8 @@ static int last_source_interval(const double* y, const double* c,
 //
 // A nonzero final sample jumps to zero at the shifted spline endpoint.
 // Put that jump at the end of the shear quadrature, where Gauss-Legendre
-// nodes cluster. Use the latest such edge, and keep the full range if
-// another bin has a resolved tail beyond it.
+// nodes cluster. Use the highest-redshift such edge, and keep the full
+// range if another bin has a resolved tail beyond it.
 //
 // Photo-z shifts can change without rebuilding the splines, so they are
 // applied on every call. The Akima reconstruction and an empty source
@@ -193,9 +193,13 @@ double zmax_ss_limber(void)
 }
 
 // A nonzero final sample drops to zero at the shifted spline endpoint.
-// zmax_ss_limber puts the outermost jump at the integration boundary.
-// Only distinct interior jumps require a correction. The Akima
-// reconstruction instead goes to zero at its cell boundaries.
+// zmax_ss_limber puts the outermost jump at the integration boundary,
+// unless it keeps the full range. Only distinct interior jumps require
+// a correction. The Akima reader returns zero outside the outer
+// boundaries of the histogram.
+//
+// The count is 0 for the Akima reconstruction and whenever fewer than
+// two bins have a nonzero final sample.
 //
 // Call after zmax_ss_limber has prepared the spline, outside OpenMP.
 // The shifts can change between calls even when the spline is reused.
@@ -2879,8 +2883,7 @@ double g2_tomo(double a, int ni)
       }
     }
 
-    // Step 2: one bin per iteration; the three running sums are
-    // sequential in a.
+    // Step 2: one bin per iteration; the three running sums are serial in a.
     #pragma omp parallel for schedule(static)
     for (int j = 0; j < redshift.shear_nbin; j++) {
       double P = 0.0, Q = 0.0, R = 0.0;

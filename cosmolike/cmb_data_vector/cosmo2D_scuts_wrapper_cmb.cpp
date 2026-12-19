@@ -17,7 +17,17 @@ namespace py = pybind11;
 namespace cosmolike_interface
 {
 
-// Guard C allocations with std::free on scope exit or exception.
+// FreeGuard: a std::unique_ptr whose deleter is std::free
+// (decltype(&std::free) is the type of a pointer to std::free). A guard
+// calls std::free on its buffer when it leaves scope: at the return, or
+// when an exception unwinds the stack. exit() unwinds nothing, so no guard
+// runs on the critical() + exit(1) paths.
+//
+// Ownership: the function that declares a guard owns its buffer, either a
+// malloc1d array of its own or the result of dlnw_ks_dlnk_tomo_nointerp
+// (calloc1d) or of a *_grid helper (malloc3d). Each is a single block, so
+// one std::free releases it. The *_grid helpers hold no guard: they hand
+// the buffer to their caller. A const guard is never released or moved.
 using FreeGuard = std::unique_ptr<void, decltype(&std::free)>;
 
 // ---------------------------------------------------------------------------

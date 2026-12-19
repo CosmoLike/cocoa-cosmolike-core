@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstdlib>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using vector = arma::Col<double>;
 using spdlog::debug;
@@ -230,8 +233,7 @@ void set_IA_PS(
     cache_update = 1;
   }
   else {
-    // same grid: compare entry by entry, the k row times coverH0 and the
-    // spectra over coverH0^3
+    // same grid: compare each entry (k times coverH0, spectra / coverH0^3)
     for (int i=0; i<NIAPS; i++) {
       for (int j=0; j<FPTIA.N; j++) {
         if (i != FPTIA_K) {
@@ -254,8 +256,7 @@ void set_IA_PS(
     }
   }
 
-  // rebuild: the grid in code units, a fresh 12 x N table, then the
-  // converted entries
+  // rebuild: the grid in code units, a fresh 12 x N table, converted entries
   if (1 == cache_update || 1 == force_cache_update_test) {
     FPTIA.krange[RANGE_MIN]  = kmin * coverH0;     // input in units of h/Mpc
     FPTIA.krange[RANGE_MAX]  = kmax * coverH0;     // input in units of h/Mpc
@@ -390,8 +391,7 @@ void set_bias_PS(
     cache_update = 1;
   }
   else {
-    // same grid: compare entry by entry, the k row times coverH0 and the
-    // spectra over coverH0^3
+    // same grid: compare each entry (k times coverH0, spectra / coverH0^3)
     for (int i=0; i<NBIAS; i++)  {
       for (int j=0; j<FPTbias.N; j++) {
         if (i != FPTBIAS_K) {
@@ -414,8 +414,7 @@ void set_bias_PS(
     }
   }
 
-  // rebuild: the grid and sigma4 in code units, a fresh 8 x N table,
-  // then the converted entries
+  // rebuild: grid, sigma4 in code units, a fresh 8 x N table, converted entries
   if (1 == cache_update || 1 == force_cache_update_test) {
     FPTbias.N        = N;
     FPTbias.krange[RANGE_MIN]    = kmin * coverH0;    // input in units of h/Mpc

@@ -114,7 +114,9 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
   // double instantiation contains no integer-range scan.
   //
   // Each element of an integer array is compared with INT_MIN and
-  // INT_MAX as a Python object, before astype narrows it to int32.
+  // INT_MAX as a Python object, before astype narrows it to int32. The
+  // range-for walks NumPy's flat iterator; value is a borrowed handle to
+  // the current element, valid until the next step.
   if constexpr (std::is_integral_v<typename Array::elem_type>) {
     const py::object dtype = input.attr("dtype");
     const std::string kind = py::cast<std::string>(dtype.attr("kind"));

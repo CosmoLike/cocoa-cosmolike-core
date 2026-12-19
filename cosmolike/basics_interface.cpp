@@ -81,7 +81,8 @@ int checked_grid_nodes(const double requested, const int minimum)
 void set_blas_single_threaded()
 {
   // The address returned by dlsym is callable as a function taking one
-  // integer (the thread limit) and returning no value.
+  // integer (the thread limit) and returning no value. set_threads is a
+  // function-local static, so the lookup runs only at the first call.
   using blas_thread_setter = void (*)(int);
   static const blas_thread_setter set_threads =
     reinterpret_cast<blas_thread_setter>(
@@ -95,8 +96,7 @@ void set_blas_single_threaded()
 
 
 // ---------------------------------------------------------------------------
-// Parse one whitespace-trimmed token as a double, accepting underflow and
-// rejecting overflow.
+// Parse one trimmed token as a double: underflow is kept, overflow throws.
 //
 // Cosmolike covariance and data-vector tables routinely contain entries
 // well below DBL_MIN (~2.2e-308), e.g. deep-tail covariance off-diagonals
@@ -220,14 +220,15 @@ arma::Mat<double> read_table(const std::string& file_name)
 
   boost::split(lines, tmp, boost::is_any_of("\n"), boost::token_compress_on);
 
-  // Erase comment lines (the token-compressed split above already
-  // dropped blank lines)
+  // The split combines consecutive newlines. The predicate trims tabs,
+  // spaces and '\r' before testing for a blank or commented line.
   auto is_comment_or_empty = [](std::string& line) -> bool
   {
     boost::trim_if(line, boost::is_any_of("\t \r"));
     return line.empty() || boost::starts_with(line, "#");
   };
-  // remove_if compacts kept lines; erase truncates the remaining tail.
+  // Erase-remove: std::remove_if moves the kept lines, in order, to the
+  // front and returns their new end; erase then drops the leftover tail.
   const auto new_end =
       std::remove_if(lines.begin(), lines.end(), is_comment_or_empty);
   lines.erase(new_end, lines.end());

@@ -682,15 +682,13 @@ void C_gg_tomo_ells(
     log_fatal("C_gg_tomo_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
     exit(1);
   }
-  // the low-rank DD path, with its own cap (the twin lives
-  // in cosmo2D_nonlimber_svd.c)
+  // the low-rank DD path, with its own cap (twin in cosmo2D_nonlimber_svd.c)
   if (1 == use_lowrank_DD_GG) {
     C_gg_tomo_lowrank_ells(ells, nell, NSIZE, out);
     return;
   }
-  // installed cross pairs: the FKEM twin that also computes the pairs,
-  // in the FKEM WITH CROSS PAIRS section below (a project without pairs never leaves
-  // this function)
+  // installed cross pairs go to the FKEM twin of the FKEM WITH CROSS PAIRS
+  // section below; a project without pairs stays in this function
   if (get_gg_cross_npairs() > 0) {
     C_gg_tomo_fkem_pairs_ells(ells, nell, NSIZE, out);
     return;

@@ -147,6 +147,9 @@ arma::Mat<double> bessel_cpp_3pcf(
   // Create a one-shot workspace. The literal 1 is the worker count: one
   // scratch slice suffices because this helper fills, transforms and
   // frees the workspace within a single serial call.
+  //
+  // work owns the workspace: its deleter fftlog_destroy_3pcf, a function
+  // pointer typed by decltype, runs at scope exit or at reset() below.
   std::unique_ptr<fftlog_workspace_3pcf, decltype(&fftlog_destroy_3pcf)>
     work(fftlog_create_3pcf(nell, ell.memptr(),
       std::max(order1, order2), 1, nu1, nu2, xy, dlnt, padding, window,
@@ -251,8 +254,7 @@ arma::Mat<double> bessel_inverse_cpp_3pcf(
 // natural components Gamma_0..Gamma_3, the complex three-shear
 // correlators of the shear three-point function.
 //
-// The result travels split-complex: real and imaginary parts in two
-// real cubes.
+// The result travels split-complex: real and imaginary parts in two real cubes.
 //
 // The output pair axis has length ntheta*ntheta and packs the two
 // radial bins (first, second) as first*ntheta + second; the caller

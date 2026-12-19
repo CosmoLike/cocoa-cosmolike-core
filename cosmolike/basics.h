@@ -153,8 +153,7 @@ typedef struct
 } bin_avg;
 
 // ---------------------------------------------------------------------------
-// Allocate a GSL interpolation object using the globally configured
-// interpolation scheme.
+// Allocate a GSL interpolation object of the globally configured scheme.
 //
 // The interpolation type is selected via Ntable.photoz_interpolation_type:
 //   - 0: cubic spline (gsl_interp_cspline)
@@ -171,8 +170,7 @@ typedef struct
 gsl_interp* malloc_gsl_interp(const int n);
 
 // ---------------------------------------------------------------------------
-// Allocate a GSL spline object using the globally configured
-// interpolation scheme.
+// Allocate a GSL spline object of the globally configured scheme.
 //
 // Behaves identically to malloc_gsl_interp() but returns a gsl_spline,
 // which bundles the interpolation object together with copies of the
@@ -236,8 +234,7 @@ gsl_integration_glfixed_table* malloc_gslint_glfixed_scaled(
   );
 
 // ---------------------------------------------------------------------------
-// Sum all elements of a double array using AVX2 SIMD intrinsics (via
-// SIMDe for portability).
+// Sum a double array with AVX2 SIMD intrinsics (via SIMDe for portability).
 //
 // Processes eight doubles per iteration, as two 256-bit loads into two
 // independent four-lane accumulators, then adds each accumulator's lanes
@@ -301,8 +298,7 @@ void* malloc1d_int(
   );
 
 // ---------------------------------------------------------------------------
-// Allocate a 1D array of double as a single 64-byte-aligned contiguous
-// block.
+// Allocate a 1D array of double as one 64-byte-aligned contiguous block.
 //
 // The total allocation is padded to a 64-byte boundary, suitable for
 // SIMD and cache-friendly access patterns.
@@ -471,8 +467,7 @@ void*** malloc3d_complex(
   );
 
 // ---------------------------------------------------------------------------
-// Allocate a 1D array of double as a single 64-byte-aligned contiguous
-// block, zero-initialized.
+// Allocate a zeroed 1D double array as one 64-byte-aligned contiguous block.
 //
 // The block starts on a 64-byte boundary, but unlike malloc1d its size
 // is not rounded up for positive nx: exactly nx doubles, all set to
@@ -778,8 +773,7 @@ void hankel_kernel_FT(
   );
 
 // ---------------------------------------------------------------------------
-// Evaluate the complex gamma function Gamma(z) using a Lanczos-type
-// rational approximation.
+// Evaluate the complex Gamma(z) with a Lanczos-type rational approximation.
 //
 // For Re(z) >= 0 the approximation is applied directly. For Re(z) < 0
 // the reflection formula
@@ -907,8 +901,7 @@ typedef simde__m128d v2d;
 typedef simde__m128i v4i;
 
 // ---------------------------------------------------------------------------
-// Reduce a 256-bit SIMD register containing four packed doubles to a
-// single scalar sum.
+// Reduce a 256-bit SIMD register of four packed doubles to one scalar sum.
 //
 // Performs a horizontal add across all four lanes of the input register
 // and returns the result as a plain double: the lanes are stored to

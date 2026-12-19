@@ -2648,8 +2648,7 @@ void w_gg_kwindow_tomo(
     }
   }
 
-  // the kernel, threaded over (angular bin, l): each entry writes its own
-  // slot of Pl
+  // the kernel, threaded over (theta bin, l): each entry writes its own Pl slot
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i=0; i<Ntable.Ntheta; i++) {
     for (int l=lmin; l<Ntable.LMAX; l++) {

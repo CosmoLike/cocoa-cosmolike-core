@@ -305,6 +305,7 @@ py::dict covariance_limber_spectra_cpp(
   // unique_ptr is the sole owner of this temporary C snapshot. Its
   // specified cleanup function, free_radial_cov, runs when the owner
   // leaves scope, including if a later Python array allocation fails.
+  // The deleter type, decltype(&free_radial_cov), is a function-pointer type.
   std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
       radial_inputs_cov(a_edges.n_elem-1, a_edges.memptr(), nquad,
                         nwindow, include_ia), &free_radial_cov);
@@ -398,7 +399,8 @@ py::dict covariance_limber_spectra_cpp(
 
   // The results do not depend on the C state. These non-const Armadillo
   // objects let CARMA move their storage into a Python capsule without
-  // copying the elements.
+  // copying the elements; Armadillo copies only an object small enough
+  // to live inside itself (up to 16 matrix or 64 cube elements).
   //
   // A capsule is a small Python object that frees the C++ storage when the
   // last NumPy array using it is deleted; each array uses its capsule as
@@ -426,6 +428,9 @@ void bind_covariance_spectra_notebook(py::module_& module)
   // objects and forwards every scalar unchanged. The docstring and the
   // defaults repeat those of the production function, and the second
   // name covariance_spectra refers to the same function object.
+  //
+  // The docstring is a raw string literal, R"doc( ... )doc": the text
+  // between the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_limber_spectra", [](
           const py::object& ell,
           const py::object& a_edges,

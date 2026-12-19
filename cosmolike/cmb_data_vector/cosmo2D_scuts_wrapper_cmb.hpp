@@ -31,8 +31,7 @@ pybind11::array_t<double,pybind11::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     const arma::Col<double> l
   );
 
-// response function of w_ks: one (kmax, nt, ni) entry;
-// (nk, Ntheta, shear_nbin)
+// response function of w_ks: one (kmax, nt, ni) entry; (nk, Ntheta, shear_nbin)
 double RF_w_ks_tomo_cpp(
     const double k,
     const int nt,
@@ -42,8 +41,7 @@ pybind11::array_t<double,pybind11::array::f_style> RF_w_ks_tomo_cpp(
     const arma::Col<double> k
   );
 
-// response function of C_ks: one (kmax, l, ni) entry;
-// (nk, nl, shear_nbin)
+// response function of C_ks: one (kmax, l, ni) entry; (nk, nl, shear_nbin)
 double RF_C_ks_tomo_limber_cpp(
     const double k,
     const double l,

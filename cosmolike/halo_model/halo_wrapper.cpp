@@ -30,10 +30,11 @@
 //                     log(0)); the spectra also refuse a nonfinite k and
 //                     a scale factor outside 0 < a <= 1
 //
-// carma converts at the pybind11 boundary: a numpy array handed to an
-// arma::Col<double> parameter arrives as an armadillo column (a copy),
-// and a returned arma::Col<double> reaches Python as a numpy array of
-// shape (n, 1) - np.ravel gives the flat (n,) array.
+// carma converts at the pybind11 boundary. A float64 numpy array that is
+// aligned and contiguous reaches an arma::Col<double> parameter as a
+// borrowed view of its buffer, valid during the call; a list or another
+// dtype arrives as a copy. A returned arma::Col<double> reaches Python
+// as a numpy array of shape (n, 1): np.ravel gives the flat (n,) array.
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
@@ -365,8 +366,7 @@ void set_nuisance_hod_cpp(
     exit(1);
   }
 
-  // write each changed HOD value and note the change (the values were
-  // checked above)
+  // write each changed HOD value (checked above) and note the change
   int cache_update = 0;
   for (int j=0; j<6; j++) {
     if (fdiff(nuisance.hod[ni][j], hod(j))) {
@@ -381,8 +381,7 @@ void set_nuisance_hod_cpp(
     nuisance.gc[ni] = gc;
   }
 
-  // a new key only on a change: unchanged input keeps every table keyed
-  // on nuisance.random_galaxy_bias
+  // a new key only on a change: unchanged input keeps every HOD-keyed table
   if (1 == cache_update) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }

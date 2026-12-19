@@ -19,6 +19,9 @@ namespace cosmolike_interface
 // dimensions used by the C grids. Each interpolator sets its own minimum.
 int checked_grid_nodes(const double requested, const int minimum);
 
+// Message texts shared by the interfaces. inline (C++17) makes each one a
+// single object for the whole program, not a copy per .cpp; each view
+// points at its string literal, which lives for the whole run.
 inline constexpr std::string_view errbegins = "Begins Execution";
 inline constexpr std::string_view errends = "Ends Execution";
 inline constexpr std::string_view incompatible_size =
@@ -66,6 +69,8 @@ inline constexpr int force_cache_update_test = 0;
 struct ScopedSerialAlgebra
 {
 #ifdef _OPENMP
+  // team is initialized before the constructor body runs, so it records
+  // the entering team size before the body sets one thread
   const int team = omp_get_max_threads();
   ScopedSerialAlgebra() {
     omp_set_num_threads(1);
@@ -124,6 +129,9 @@ class RandomNumber
     // from 0, the value of a zero-initialized cache key
     std::uniform_int_distribution<uint64_t> dist_;
   private:
+    // Members are built in declaration order (rd_, mt_, dist_), whatever
+    // the list below says; here both orders agree, so rd_ exists when
+    // mt_ draws its seed. Private, and copies are deleted: one generator.
     RandomNumber() :
       rd_(),
       mt_(rd_()),

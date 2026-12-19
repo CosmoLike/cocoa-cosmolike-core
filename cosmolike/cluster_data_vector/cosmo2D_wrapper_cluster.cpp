@@ -620,9 +620,10 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
     return result;
   }
 
-  // One batched C call fills tmp[n][nl][i]. tmp_owner is a smart pointer
-  // whose deleter is std::free: it frees the single malloc3d block when
-  // the function returns.
+  // One batched C call fills tmp[n][nl][i]. tmp_owner is a std::unique_ptr
+  // whose deleter is the function pointer &std::free (of type
+  // decltype(&std::free)). It frees the single malloc3d block, which this
+  // function owns, when the function returns or an exception leaves it.
   double*** tmp = (double***) malloc3d(npairs, nrichness, nell);
   std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cs_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);

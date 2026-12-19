@@ -12,7 +12,11 @@
 #include <unordered_map>
 #include <array>
 #include <vector>
-using namespace std::literals; // enables "sv" literal
+// std::literals gives the "..."sv suffix: a std::string_view that points
+// into the literal itself, which has static storage (no copy, no allocation).
+// [[unlikely]] (C++20) tells the compiler a branch is rare, so it can move
+// the error path out of the hot code; results do not change.
+using namespace std::literals;
 
 // boost library
 #include <boost/algorithm/string.hpp>
@@ -33,9 +37,15 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 
-// NumPy supplies a contiguous column-major view or temporary. Copy its
-// bytes into an owning array even when the original was already contiguous.
-// memcpy also handles unaligned inputs without dereferencing a double*.
+// cluster_array::ensure returns a float64 column-major (f_style) array:
+// the input's own data when it already qualifies, else a converted copy
+// (forcecast allows a lossy dtype cast). On failure it returns a null
+// array and clears the Python error, so !values detects it.
+//
+// The bytes are copied into an owning Armadillo array, even when the input
+// was already contiguous, so the result does not depend on values or the
+// input. Cast to the base class pybind11::array, data() is a const void*:
+// memcpy then handles unaligned inputs without dereferencing a double*.
 using cluster_array = pybind11::array_t<double,
   pybind11::array::f_style | pybind11::array::forcecast>;
 
@@ -197,6 +207,8 @@ void apply_cluster_accuracy_boost(
     {"integration_accuracy_cs"sv, integration_accuracy_cs},
     {"integration_accuracy_n"sv, integration_accuracy_n},
   };
+  // Structured binding: name and factor are .first and .second of each
+  // pair, bound by const reference (no copy).
   for (const auto& [name, factor] : factors) {
     if (!std::isfinite(factor) || factor <= 0.0) {
       critical("{}: {} = {} must be finite and positive", fname, name, factor);
@@ -585,8 +597,7 @@ void init_cluster_richness_bins(
 // The widening keeps that whole ramp inside the integration range, so
 // the cut removes nothing of the interpolant.
 //
-// The widening matters for a top-hat kernel, whose ramp is the bin edge
-// itself.
+// The widening matters for a top-hat kernel, whose ramp is the bin edge itself.
 //
 // No tail is truncated here. A kernel table should be exactly zero
 // outside the range it means (the table generator's +- n sigma_z cut);
@@ -728,8 +739,7 @@ void set_cluster_zdist(
                  (cluster.zdist_nz != nz) ||
                  (NULL == cluster.zdist_table);
 
-  // Same shape: compare the stored z, every kernel value and the nominal
-  // edges with fdiff.
+  // Same shape: compare stored z, kernel values and nominal edges by fdiff.
   if (!changed) {
     const double* z_v = cluster.zdist_table[nbin];
     for (int i=0; i<nz && !changed; i++) {
@@ -1178,6 +1188,8 @@ void append_cluster_blocks(DataVectorLayout& layout)
       zeros.push_back(static_cast<int>(angles*row - 1));
     }
   }
+  // std::move: append's by-value parameter takes the buffer of zeros
+  // without a copy; append stores it in the new block, zeros ends empty.
   layout.append("cs", size, cluster.probe[CLUSTER_PROBE_CS], std::move(zeros));
 }
 

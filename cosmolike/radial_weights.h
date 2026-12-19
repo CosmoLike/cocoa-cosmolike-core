@@ -9,8 +9,7 @@ extern "C" {
 // 1.5 Omega_m (H0/c)^2 reduces to 1.5 Omega_m. a is the scale factor, nz
 // a tomographic bin index.
 
-// convergence kernel of source bin nz, 1.5 Omega_m fK/a g_tomo(a, nz),
-// in (c/H0)^-1 units
+// source-bin convergence kernel 1.5 Omega_m fK/a g_tomo(a, nz), in (c/H0)^-1
 double W_kappa(
     const double a, 
     const double fK, 

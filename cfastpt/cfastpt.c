@@ -130,8 +130,8 @@ void J_abJ1J2Jk(
   typedef fftw_complex fftwc;
   // ---------------------------------------------------------------------------
   // STATIC CACHE
-  // These variables persist across calls. Rebuild when size, k spacing,
-  // window width, padding split or term count changes.
+  // These variables persist across calls. A change of size, k grid (first
+  // k or spacing), window width, padding split or term count rebuilds them.
   // ---------------------------------------------------------------------------
   #define GM_J_MAX 16
  
@@ -152,8 +152,8 @@ void J_abJ1J2Jk(
   // Precomputed to avoid recomputing sin() on every call.
   static double *s_c_win = NULL;
  
-  // Cached padded k grid: x_full depends on k_min and the padding split,
-  // so we compute it once and reuse. Only f_unbias changes per call.
+  // Cached padded k grid: x_full depends on the k grid and the padding
+  // split, so it is computed once and reused; only f_unbias changes per call.
   static double *s_x_full = NULL;
  
   // g_m_vals cache: indexed directly by J value (0..GM_J_MAX-1).
@@ -280,7 +280,8 @@ void J_abJ1J2Jk(
     // next_fft_size rounds 2*N + 1 to a length with prime factors only
     // 2, 3, 5 and 7. The two inputs are zero beyond index N; the longer
     // circular convolution therefore preserves cv[0..2*N], the full
-    // linear convolution. The size guard below checks FFTW's int limit.
+    // linear convolution. The guard below checks the FFTW int limit and
+    // the size of the per-term workspace blocks.
     s_Ntotal = next_fft_size(2*N + 1);
     if (s_Ntotal > INT_MAX ||
         (size_t)Nterms > SIZE_MAX / sizeof(fftwc) / 5 / (size_t)s_Ntotal) {
@@ -427,7 +428,9 @@ void J_abJ1J2Jk(
     // -------------------------------------------------------------------------
     // Pre-zero-pad a and b tails for all terms
     // The convolution requires zero-padding from index N+1 to Ntotal-1.
-    // Done once here; the main loop only writes indices 0..N.
+    // Done once here: the main loop writes only indices 0..N, and the
+    // out-of-place forward plans leave a and b unchanged (FFTW keeps the
+    // input of an out-of-place complex DFT), so the tails stay zero.
     // -------------------------------------------------------------------------
     for (int i = 0; i < Nterms; i++) {
       fftwc *base = s_fft_block3 + i * 5 * s_Ntotal;
@@ -573,10 +576,10 @@ void J_abJ1J2Jk(
   fftwc *fft_alpha = checked_fftw_malloc(sizeof(fftwc)*n_unique_alpha*fft_small);
   fftwc *fft_beta  = checked_fftw_malloc(sizeof(fftwc)*n_unique_beta*fft_small);
  
-  // Temporary arrays for forward FFT (stack-allocated).
-  // Uses cached s_plan_r2c template plan via fftw_execute_dft_r2c.
-  // The FFTW plan was made with aligned buffers. Keep the same
-  // alignment here, independent of the stack alignment and grid size.
+  // Scratch arrays for the forward FFTs, from fftw_malloc and freed at
+  // the end of the call. fftw_execute_dft_r2c applies the cached template
+  // plan s_plan_r2c, which was planned on fftw_malloc buffers; these keep
+  // the same alignment for every grid size.
   double* fb_tmp = checked_fftw_malloc(sizeof(double)*N);
   fftwc* fft_tmp = checked_fftw_malloc(sizeof(fftwc)*fft_small);
  
@@ -779,19 +782,18 @@ void J_abJ1J2Jk(
     // complex-valued convolution: any imaginary part is numerical noise.
     //
     // The result out_vary is the input for the final c2r IFFT (Step 6).
-    // Its length is s_c2r_size/2 + 1 = N + 1: s_c2r_size is exactly 2*N,
-    // never padded (the setup comment above explains why frequency-domain
-    // padding would change the reconstruction). The physical data fills
-    // indices 0..N, so the zero-fill loop below has nothing to do and
-    // runs zero iterations; it would only fill extra slots if a padded
-    // c2r size were ever used.
+    // Its length is s_c2r_size/2 + 1 = N + 1: s_c2r_size is exactly 2*N
+    // (the cache setup explains why: a longer c2r transform would change
+    // the ln k spacing of its output). The data fill indices 0..N, so the
+    // zero-fill loop below runs zero iterations; it would fill slots only
+    // if s_c2r_size were larger than 2*N.
     // ------------------------------------------------------------------------
     cv[i_term][N] = creal(cv[i_term][N]); // Hermitian midpoint must be real
     const double complex *fz = s_gm_tau[Jk[i_term]];
     for (long i = 0; i <= N; i++) {
       out_vary[i_term][i] = cv[i_term][i+N] * conj(fz[i]); // C_h * conj(g_m(Jk))
     }
-    // Zero-pad for FFT-friendly c2r transform size
+    // Zero-fill the slots past N (none while s_c2r_size == 2*N)
     for (long i = N+1; i <= s_c2r_size/2; i++) {
       out_vary[i_term][i] = 0.0;
     } 
@@ -827,8 +829,8 @@ void J_abJ1J2Jk(
     }
   }
  
-  // CLEANUP: only the per-call alpha/beta FFT storage.
-  // Everything else persists in static variables for the next call.
+  // CLEANUP: the per-call buffers (alpha/beta FFTs, FFT scratch and
+  // f_unbias). The static cache persists for the next call.
   fftw_free(fft_alpha);
   fftw_free(fft_beta);
   fftw_free(fft_tmp);
@@ -895,11 +897,13 @@ void J_abJ1J2Jk(
 //   alpha=1 side: (1.5, 0.5), (3.5, 0.5)
 //   beta=-1 side: (1.5,-1.5), (3.5,-1.5)
 //
-// The cache is invalidated at the start of each J_abl call, so entries
-// from an earlier call with different (ell, nu) parameters are never
-// reused. Within a single call, the 7 unique combinations are computed
-// once and reused across the 16 per-call lookups (two per term when
-// alpha != beta).
+// Each J_abl call resets the key count s_abl_gm_count, so every call
+// recomputes its g_m arrays and no key from an earlier call answers a
+// lookup. The arrays in s_abl_gm_data persist: a slot keeps its
+// allocation across calls and is refilled in place, until the cache
+// setup of J_abl frees every slot for a new grid. Within one call the 7
+// unique pairs are computed once and serve the 16 lookups (two per term
+// when alpha != beta).
 // ---------------------------------------------------------------------------
 #define GM_ABL_MAX 16
 static int    s_abl_gm_count = 0;
@@ -963,8 +967,9 @@ void J_abl(
  
   // -------------------------------------------------------------------------
   // STATIC CACHE
-  // These variables persist across calls. Everything is rebuilt only when
-  // N changes (which in practice means only on the very first call).
+  // These variables persist across calls. Everything is rebuilt when the
+  // padded length, the k grid (first k or spacing) or the window width
+  // changes; with fixed settings only the first call builds them.
   // -------------------------------------------------------------------------
  
   // Cached padded size and derived constants
@@ -1030,9 +1035,10 @@ void J_abl(
   // Round up to next even FFT-friendly size (factors of 2,3,5,7 only).
   // Must be even so halfN = N/2 is an integer; the selection story
   // lives with next_even_fft_size_radix7 in basics.c. The FFTW
-  // planner receives this length as an int, so reject a size beyond
-  // INT_MAX here instead of truncating it in the implicit conversion
-  // at plan creation.
+  // planner receives int lengths, and the convolution step plans
+  // 2*N + 1 rounded up (checked again after next_fft_size below), so
+  // reject an N whose 2*N + 1 exceeds INT_MAX here instead of
+  // truncating it in the implicit conversion at plan creation.
   N = next_even_fft_size_radix7(N);
   if (N > (INT_MAX - 1) / 2) {
     log_fatal("J_abl: even FFT length %ld leaves no room for 2*N+1", N);
@@ -1043,9 +1049,9 @@ void J_abl(
   const double x0 = x[0];
   const double dlnx = log(x[1] / x0);
  
-  // Defensive check: if the k grid changed (different x0 or spacing) but
-  // N stayed the same, the cached eta_m/tau_l are stale. Force a
-  // full cache rebuild by resetting s_abl_N, which triggers the one-time setup.
+  // A fixed padded length can hide a new k grid (x0 or spacing) or a new
+  // window width; either one makes the cached eta_m, tau_l or c_win
+  // weights out of date. Reset s_abl_N to force the full cache setup.
   {
     static double s_x0 = 0, s_dlnx = 0, s_width = -1;
     if (s_abl_N == N && (fabs(s_x0 - x0) > 1e-14 * fabs(x0) ||
@@ -1063,7 +1069,7 @@ void J_abl(
   // CACHE SETUP (first call, or when a grid/configuration key changes)
   //
   // Allocates memory, creates plans, precomputes grids/weights.
-  // Reused while the padded length, k spacing and window stay fixed;
+  // Reused while the padded length, k grid and window width stay fixed;
   // fx changes between cosmology evaluations.
   // -------------------------------------------------------------------------
   if (s_abl_N != N)
@@ -1156,9 +1162,10 @@ void J_abl(
     // (no tapering below cutoff). The sin term makes the transition
     // smooth (continuous first derivative at both ends).
     //
-    // Ncut = halfN * c_window_width counts the modes nearest Nyquist
-    // that are tapered. Width zero disables the taper and leaves no
-    // weight allocation; the two application loops then do no work.
+    // Ncut = (long)(halfN * c_window_width) counts the modes nearest
+    // Nyquist that are tapered. Ncut = 0 (a zero width, or one too small
+    // for a single mode) disables the taper: no weights are allocated,
+    // and the loop that applies them after the forward FFT does no work.
     // -----------------------------------------------------------------------
     s_abl_Ncut = (long)(halfN * config->c_window_width);
     s_abl_c_win = NULL;
@@ -1209,9 +1216,10 @@ void J_abl(
   // INVALIDATE PER-CALL g_m CACHE
   //
   // The g_m cache is keyed by (ell_val, nu_param): ell = 0,1,2,3,4 and
-  // nu varying with alpha/beta across the 13 bias terms. Resetting
-  // ensures no stale entries from a prior call with different
-  // parameters survive.
+  // nu varying with alpha/beta across the 13 bias terms. Resetting the
+  // key count makes this call recompute every pair into the kept slot
+  // allocations: no key from an earlier call answers a lookup, and the
+  // table holds one call's pairs at most (GM_ABL_MAX slots).
   //
   // Within a single call, the cache hits for the 7 unique (ell, nu)
   // pairs among the 16 lookups (one per term, two when alpha != beta),
@@ -1327,10 +1335,9 @@ void J_abl(
   // PRE-POPULATE g_m CACHE (before parallel loop)
   //
   // get_cached_gm_abl modifies file-scope statics (s_abl_gm_count++),
-  // so it is not thread-safe. The serial loop below populates all
-  // unique (ell, nu) pairs
-  // before threading. The parallel term loop below then only reads
-  // from the cache (cache hits return a pointer without any writes).
+  // so it is not thread-safe. The serial loop below fills every unique
+  // (ell, nu) pair before threading; the parallel term loop then only
+  // reads the cache (a hit returns a pointer and writes nothing).
   //
   // For the 13 bias terms there are 7 unique pairs:
   //   alpha=0 side: (0.5,-0.5), (2.5,-0.5), (4.5,-0.5)

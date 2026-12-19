@@ -34,6 +34,9 @@ rept_spectra_wrapper(const arma::vec& redshifts,
       redshifts, k_velocity_h, p_velocity, k_observed_h,
       spectral_index, rdrag_mpc);
 
+  // std::move lets each arma::mat entry take over the anchor's buffer.
+  // The arma::vec fields (k, growth_squared, sigma8, fsigma8) are copied
+  // instead: Armadillo does not move a column buffer into a plain matrix.
   std::map<std::string, arma::mat> out;
   out["k"] = std::move(anchor.k);
   out["pcb"] = std::move(anchor.pcb);

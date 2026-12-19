@@ -60,7 +60,8 @@ inline pybind11::array_t<double,pybind11::array::f_style> to_np4d(
     }
   }
 
-  // first: do a list of cubes
+  // first: do a list of cubes. cubes is const, so cube_to_arr takes its
+  // copying overload: each numpy array owns a heap copy of its cube.
   pybind11::list cube_list;
   for (int cube_index = 0; cube_index < n_cubes; ++cube_index) {
     cube_list.append(carma::cube_to_arr(cubes(cube_index)));
@@ -109,8 +110,7 @@ arma::Cube<double> w_gg_tomo_cpp();
 // The C_l below are dimensionless; the leading axis of every array
 // overload is the multipole.
 
-// (EE, BB) doubles at one multipole for the source pair (ni, nj), in
-// either order.
+// (EE, BB) doubles at one multipole for source pair (ni, nj), either order.
 pybind11::tuple C_ss_tomo_limber_cpp(
     const double l, 
     const int ni, 
@@ -138,8 +138,7 @@ double C_gs_tomo_limber_cpp(
     const int nj
   );
 
-// Cube (nell, clustering_nbin, shear_nbin); only the enumerated ggl
-// pairs are filled.
+// Cube (nell, clustering_nbin, shear_nbin); only enumerated ggl pairs filled.
 arma::Cube<double> C_gs_tomo_limber_cpp(
     const arma::Col<double> l
   );

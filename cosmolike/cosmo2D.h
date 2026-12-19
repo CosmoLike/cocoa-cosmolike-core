@@ -63,8 +63,7 @@ int get_shear_quadrature_nodes(void);
 cosmo_nodes create_cosmo_nodes_lens(const int ni,
                                    const gsl_integration_glfixed_table* w);
 
-// 1 if any lens bin has a nonzero b2 (the one-loop bias kernels are
-// needed), 0 otherwise.
+// 1 if any lens bin has a nonzero b2 (one-loop bias kernels needed), else 0.
 int has_b2_galaxies(void);
 
 // ----------------------------------------------------------------------------
@@ -262,7 +261,7 @@ void C_gs_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of ggl power spectra
-    double** out         // output [NSIZE][nell]
+    double** out         // Limber C_l^gs, full model [NSIZE][nell]
   );
 
 // use_linear_ps = 1: the linear Limber term C_gs_tomo subtracts
@@ -274,7 +273,7 @@ void C_gs_tomo_limber_linpsopt_nointerp_ells(
     const int nell,          // number of multipole values
     const int NSIZE,         // number of ggl power spectra
     const int use_linear_ps, // 1 = P_lin + linear kernels, 0 = full model
-    double** out             // output [NSIZE][nell]
+    double** out             // C_l^gs: full model or linear term [NSIZE][nell]
   );
 
 // Both at once (either output may be NULL): one pass shares the nodes,
@@ -311,7 +310,7 @@ void C_gg_tomo_limber_linpsopt_nointerp_ells(
     const int nell,          // number of multipole values
     const int NSIZE,         // number of gg power spectra (= clustering_nbin)
     const int use_linear_ps, // 1 = P_lin, no one-loop bias; 0 = full model
-    double** out             // output [NSIZE][nell]
+    double** out             // C_l^gg: full model or linear term [NSIZE][nell]
   );
 
 // Both at once (either output may be NULL): one pass shares the nodes,
@@ -346,7 +345,7 @@ void C_gg_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // Limber C_l^gg, full model [NSIZE][nell]
   );
 
 // Batch computation at integer multipoles lmin..lmax-1.
@@ -420,7 +419,7 @@ void C_gg_cross_tomo_limber_work(
 void C_gg_cross_tomo_limber_nointerp_ells(
     const double* ells,  // multipole values (length nell)
     const int nell,      // number of multipole values
-    double** out         // output [gg_cross_npairs][nell]
+    double** out         // pair C_l^gg, full model [gg_cross_npairs][nell]
   );
 
 // Read the cached tables of C_ss_tomo_limber, C_gs_tomo_limber and

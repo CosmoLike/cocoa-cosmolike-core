@@ -8,6 +8,9 @@
 
 #include <cmath>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using vector = arma::Col<double>;
 using spdlog::debug;
@@ -67,8 +70,7 @@ void init_include_halo_IA(const int include_halo_IA)
 // or IA_REDSHIFT_EVOLUTION, see IA.h) and nuisance.IA_code (0 = CFASTPT,
 // 1 = python FAST-PT fed through set_IA_PS).
 //
-// A change of any of the three redraws nuisance.random_ia, the key of
-// every IA consumer.
+// A change of any of the three redraws nuisance.random_ia, the IA key.
 //
 // Validation: values outside these sets are critical() + exit(1).
 //
@@ -150,8 +152,9 @@ void init_IA_fastpt(
 // bumps nuisance.random_ia when any stored value
 // changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: shear_nbin set and each input at least shear_nbin long, else
-// critical() + exit(1).
+// Validation: shear_nbin set; each input at least shear_nbin long, or for
+// IA_REDSHIFT_EVOLUTION two entries of A1 and A2 and one of BTA; every
+// value read finite. Else critical() + exit(1).
 //
 // Parameters:
 //   A1  - tidal-alignment amplitudes: per bin, or (A_ia, eta_ia) in

@@ -17,8 +17,8 @@ extern "C" {
 int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
             const double *coeff_A,
                 int (*out)[Ncols], double *coeff_out);
-// Same expansion with an explicit output-row capacity. Aborts if the
-// bound is exceeded, before writing out or coeff_out.
+// Same expansion with an explicit output-row capacity. It exits on a bad
+// shape, capacity or pointer, and before it would write a row past capacity.
 int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
                     const double *coeff_A, int capacity,
                     int (*out)[Ncols], double *coeff_out);

@@ -103,8 +103,7 @@ static void halo_IA_unsupported(const char* where)
 // Scale cuts of ks: dC_ks_dlnk_tomo_limber_work (this file) feeds the
 // response tables of cmb_data_vector/cosmo2D_scuts_cmb.c.
 //
-// There is no non-Limber path: w_gk_tomo and w_ks_tomo exit when
-// limber = 0.
+// There is no non-Limber path: w_gk_tomo and w_ks_tomo exit when limber = 0.
 // ----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -1189,8 +1188,7 @@ void C_gk_tomo_limber_nointerp_batch(
 }
 
 // ---------------------------------------------------------------------------
-// Single-ell galaxy x CMB-lensing C_l: a point diagnostic on the batch
-// engine.
+// Single-ell galaxy x CMB-lensing C_l: a point diagnostic on the batch engine.
 //
 // Runs one C_gk_tomo_limber_nointerp_ells call at a single multipole and
 // reads one entry, so it pays the whole-tomography batch cost per call
@@ -1305,8 +1303,7 @@ static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
 // ---------------------------------------------------------------------------
 double C_gk_tomo_limber(const double l, const int ni)
 {
-  // Validation: as w_gk_tomo (no selection term, no HOD, a usable
-  // multipole grid).
+  // Validation: as w_gk_tomo (no selection term or HOD, usable multipole grid).
   selection_unsupported("C_gk_tomo_limber");
   if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
@@ -1635,8 +1632,7 @@ static inline double int_for_C_ks_tomo_limber_core(
 }
 
 // ---------------------------------------------------------------------------
-// Single-ell CMB-lensing x shear C_l: a point diagnostic on the batch
-// engine.
+// Single-ell CMB-lensing x shear C_l: a point diagnostic on the batch engine.
 //
 // Runs one C_ks_tomo_limber_nointerp_ells call at a single multipole and
 // reads one entry, so it pays the whole-tomography batch cost per call

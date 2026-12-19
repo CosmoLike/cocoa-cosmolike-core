@@ -24,8 +24,7 @@ extern "C" {
 //     frees it before returning. The contractions keep no state between
 //     calls.
 
-// Filtered correlation of two real, statistically isotropic scalar
-// fields:
+// Filtered correlation of two real, statistically isotropic scalar fields:
 //
 //   K_ij(r) = integral dell ell/(2*pi) U_i(ell) U_j(ell) P_ij(ell) J0(ell*r),
 //
@@ -146,8 +145,7 @@ typedef struct {
   const double* theta;            // [nrow,ntheta], xi separation nodes
   const double* theta_weight;     // [nrow,ntheta], normalized xi-bin weights
   const double* theta_edges;      // optional [nrow,2], exact xi annulus edges
-  // nsource is the source-bin count of the physics model the call
-  // receives.
+  // nsource is the source-bin count of the physics model passed to the call.
   const double* noise;            // [nsource,nsource], white E and B noise
   double area;                    // solid angle, steradians
   int center_window;              // 1=circle, 2=square, with that area

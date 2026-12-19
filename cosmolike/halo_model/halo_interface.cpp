@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdlib>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using spdlog::critical;
 using spdlog::debug;

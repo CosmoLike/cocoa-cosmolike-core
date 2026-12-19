@@ -8,6 +8,9 @@
 #include <limits>
 
 namespace cosmolike_interface {
+
+// The unnamed namespace gives its names internal linkage: like static in
+// C, they are private to this file.
 namespace {
 
 // Baseline node counts of the release (the reference code ported in
@@ -141,8 +144,7 @@ void init_pk_accuracy(double pk_loop_accuracyboost,
         "Call initial_setup before setting PK accuracy");
   }
 
-  // Resolve every size once: an invalid control throws here, before any
-  // factor is stored.
+  // Resolve every size: a bad control throws before any factor is stored.
   resolve_pk_loop_size(Ntable.accuracy_boost, pk_loop_accuracyboost);
   resolve_pk_mu_order(Ntable.high_def_integration,
                        integration_accuracy_pk_mu);
@@ -215,6 +217,8 @@ namespace cosmolike_interface {
 // n log-spaced nodes from lo to hi, with both endpoints set exactly.
 static arma::vec log_grid(double lo, double hi, int n)
 {
+  // [[maybe_unused]] (C++17) silences the unused-variable warning: the
+  // guard acts only through its constructor and destructor.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
   arma::vec k =
       arma::exp(arma::linspace<arma::vec>(std::log(lo), std::log(hi), n));
@@ -267,6 +271,9 @@ static arma::vec log_power(const arma::vec& k,
       padded_lnp[n + 2 + j] =
           lnp[n - 1] + right * (padded_lnk[n + 2 + j] - lnk[n - 1]);
     }
+
+    // std::move lets lnk and lnp reuse the padded vectors' heap storage.
+    // Armadillo can copy short vectors stored inside their objects.
     lnk = std::move(padded_lnk);
     lnp = std::move(padded_lnp);
   }
@@ -436,6 +443,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   if (data.k[0] < kloop[0] || data.k[true_count - 1] > kloop[loop_count - 3]) {
     throw std::invalid_argument("REPT AP grid exceeds the FFTLog domain");
   }
+  // std::min({...}) and std::max({...}) take an initializer list and
+  // return its smallest and largest element
   const arma::vec kin =
       log_grid(std::min({input_kmin, low / 2, data.k[0]}),
                std::max({growth_pivot, 2 * high, data.k[true_count - 1]}),

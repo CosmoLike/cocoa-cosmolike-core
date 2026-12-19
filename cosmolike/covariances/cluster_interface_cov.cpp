@@ -151,6 +151,10 @@ static py::dict covariance_counts_shell(
   // The pointer vectors describe NumPy's rows without copying values.
   // Separate output arrays ensure that C never overwrites an input.
   // One loop iteration records the four row addresses of one count bin.
+  //
+  // data(bin, 0) is the address of element [bin,0] after pybind11 checks
+  // the indices against the shape; mutable_data also needs a writeable
+  // array and returns a non-const pointer, so C or * can store through it.
   const py::ssize_t ncount = density.shape(0);
   const py::ssize_t nnode = distance.size();
   cluster_cov_array shell({ncount, nnode});
@@ -289,6 +293,9 @@ static py::dict covariance_cluster_spectra(
 
   // Reject nonfinite values before any output allocation or C operation.
   // Signed windows and profiles can be supplied; they are never clipped.
+  //
+  // The outer loop is a C++ range-for over a brace list of array
+  // addresses: input points at each borrowed array in turn, copying none.
   for (const auto* input : {&ell, &distance, &dchi, &base, &window,
                             &bias, &power, &profile}) {
     for (py::ssize_t entry=0; entry<input->size(); entry++) {
@@ -490,8 +497,7 @@ static py::dict covariance_cluster_moments(
     exit(1);
   }
 
-  // Every value enters the mass sums. The outer loop is a C++ range-for
-  // over the three array addresses.
+  // Every value enters the mass sums.
   for (const auto* input : {&weight, &bias, &profile}) {
     for (py::ssize_t entry=0; entry<input->size(); entry++) {
       if (!std::isfinite(input->data()[entry])) {
@@ -502,8 +508,7 @@ static py::dict covariance_cluster_moments(
     }
   }
 
-  // weight is a selected abundance times a quadrature weight, so it
-  // cannot be negative.
+  // weight is a selected abundance times a quadrature weight: never negative.
   for (py::ssize_t entry=0; entry<weight.size(); entry++) {
     if (weight.data()[entry] < 0.0) {
       critical("{}: selected mass weights must be nonnegative",
@@ -980,6 +985,9 @@ void bind_production_cluster_cov(py::module_& parent)
 
   // Halo-model ingredients: sample the halo model on covariance nodes,
   // then integrate the selected mass moments.
+  //
+  // Docstrings are raw string literals, R"doc( ... )doc": the text between
+  // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_cluster_halo_samples",
       &covariance_cluster_halo_samples,
       R"doc(Sample the initialized halo/richness model on covariance nodes.
@@ -1038,8 +1046,7 @@ Scope:
       py::arg("weight").noconvert(), py::arg("bias").noconvert(),
       py::arg("profile").noconvert());
 
-  // Angular spectra: the Limber cluster spectra, then their non-Limber
-  // correction.
+  // Angular spectra: Limber cluster spectra, then their non-Limber correction.
   module.def("covariance_cluster_spectra", &covariance_cluster_spectra,
       R"doc(Project every cluster-galaxy, cluster-source and cluster pair.
 
@@ -1144,9 +1151,11 @@ Model:
           exit(1);
         }
 
-        // unique_ptr owns the radial snapshot and calls free_radial_cov
-        // when the lambda returns. Fields: lenses, then the redshift x
-        // richness cluster categories, then sources.
+        // unique_ptr owns the radial snapshot. Its deleter, of type
+        // decltype(&free_radial_cov), points at that C function, which runs
+        // when the lambda returns or a NumPy allocation throws.
+        // Fields: lenses, then the redshift x richness cluster categories,
+        // then sources.
         std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
             radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);

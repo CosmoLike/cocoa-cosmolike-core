@@ -168,8 +168,7 @@ transform_plan_3pcf* transform_create_3pcf(
                // x-projected modes over each bin; zero keeps the
                // point values at the angle samples
   int projection, // 0 x projection; 1 the upstream TATT-comparison
-                  // centroid phase; 2 its conjugate, which the fastnc
-                  // main branch uses
+                  // centroid phase; 2 its conjugate, as in fastnc's main branch
   int convention, // 0 fastnc component order; 1 TreeCorr order/sign
   int ordered_legs // 1 general b_L; 0 the fastnc main-branch transpose
                    // shortcut, for b_L symmetric under leg exchange

@@ -50,8 +50,7 @@
 // of Tinker et al. 2010 (1001.3162 sec. 2), not the squared peak height
 // of Cooray & Sheth 2002 (astro-ph/0206508 Eq. 57).
 //
-// The two constants of the halo definition, defined in
-// halo_model/halo_shared.h:
+// The two constants of the halo definition, from halo_model/halo_shared.h:
 //
 //   delta_c = 1.686, the linear collapse threshold of spherical
 //             collapse, (3/20)(12 pi)^(2/3); the value the Tinker fits
@@ -203,8 +202,7 @@
 //   C = 0.019 + 0.107 y + 0.19 exp[-(4/y)^4]  = 0.26523
 //   c = 2.4
 //
-// hb1nu_params holds A, a, delta_c^a, B and C; b and c are literals in
-// hb1nu_core.
+// hb1nu_params holds A, a, delta_c^a, B and C; b, c are hb1nu_core literals.
 //
 // b -> 1 as nu -> 0, slowly because the exponent a is small (b ~ 0.6 at
 // nu = 0.2); b ~ 1 near nu = 1; the C nu^2.4 term takes over for rare,
@@ -1904,8 +1902,7 @@ void ln_k_spline_upsample(
 //   P_gm = P_delta b_gal + GM02/n_gal
 //   GM02 = int dlnM dn/dlnM (M/rho_m) u_m(k|M) [N_s u_g(k|M) + f_c N_c]
 //
-// 2-halo: the nonlinear matter spectrum (Pdelta) times the mean galaxy
-// bias (bgal).
+// 2-halo: nonlinear matter spectrum (Pdelta) times mean galaxy bias (bgal).
 //
 // 1-halo: the satellite-matter and central-matter pairs of one halo per
 // galaxy (ngal). Satellites follow u_g, the NFW profile at c_g = gc c,
@@ -2082,8 +2079,7 @@ double p_gm(
     lim     = (double**) malloc2d(nbin+1, 3);
     gl      = (double**) malloc2d(2, nnode);
     bin_tab = (double***) malloc3d(nbin, 5, nnode);
-    // one scratch block per thread (the thread count of this rebuild;
-    // cache[6] keys it)
+    // one scratch block per thread; cache[6] keys this rebuild's thread count
     a_tab   = (double***) malloc3d(omp_get_max_threads(), 10, nnode);
     k_tab   = (double***) malloc3d(omp_get_max_threads(), 3,
                                    Ntable.N_k_nlin + n_coarse);
@@ -2466,8 +2462,7 @@ double p_gm(
     exit(1);
   }
 
-  // bin ni's ln P, read bilinearly and exponentiated; 0 outside the
-  // bin's a range
+  // bin ni's ln P, read bilinearly and exponentiated; 0 outside its a range
   if (a < lim[ni][0] || a > lim[ni][1]) {
     return 0.0;
   }
@@ -2488,8 +2483,7 @@ double p_gm(
 //   P_gg = P_delta b_gal^2 + G02/n_gal^2
 //   G02  = int dlnM dn/dlnM [N_s^2 u_g(k|M)^2 + 2 f_c N_c N_s u_g(k|M)]
 //
-// 2-halo: the nonlinear matter spectrum (Pdelta) times the mean galaxy
-// bias (bgal) squared.
+// 2-halo: nonlinear matter spectrum (Pdelta) times mean galaxy bias bgal^2.
 //
 // 1-halo: the satellite-satellite and central-satellite pairs of one
 // halo per galaxy pair (ngal^2). Satellites follow u_g, the NFW profile
@@ -2560,15 +2554,13 @@ double p_gg(
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table    = NULL;
   static double**  lim      = NULL; // [nbin+1][3]: row l < nbin the a
-                                    // grid of bin l (min, max, step);
-                                    // row nbin the ln k grid
-                                    // (min, max, step)
+                                    // grid of bin l (min, max, step), row
+                                    // nbin the ln k grid (min, max, step)
   static int       nbin     = 0;    // lens bins of the allocation
   static int       na       = 0;    // a nodes per bin
   static int       nnode    = 0;    // Gauss-Legendre mass nodes in ln M
-  static double**  mass_tab = NULL; // [4][nnode] per mass node: M,
-                                    // weight, r_Delta,
-                                    // weight x (rho_cb/M)
+  static double**  mass_tab = NULL; // [4][nnode] per mass node: M, weight,
+                                    // r_Delta, weight x (rho_cb/M)
   static double*** occ_tab  = NULL; // [nbin][2][nnode] per (bin, mass
                                     // node): N_s, f_c N_c
   static double*** a_tab    = NULL; // [n_threads][6][nnode]: one
@@ -2647,8 +2639,7 @@ double p_gg(
     lim      = (double**) malloc2d(nbin+1, 3);
     mass_tab = (double**) malloc2d(4, nnode);
     occ_tab  = (double***) malloc3d(nbin, 2, nnode);
-    // one scratch block per thread (the thread count of this rebuild;
-    // cache[6] keys it)
+    // one scratch block per thread; cache[6] keys this rebuild's thread count
     a_tab    = (double***) malloc3d(omp_get_max_threads(), 6, nnode);
     k_tab    = (double***) malloc3d(omp_get_max_threads(), 3,
                                     Ntable.N_k_nlin + n_coarse);
@@ -2740,8 +2731,7 @@ double p_gg(
 
     // --- 2c. PER (BIN, MASS NODE): OCCUPATION, SERIAL ---
 
-    // the occupation at the placeholder a = amin (HOD_nc, HOD_ns only
-    // range-check it)
+    // occupation at a placeholder a = amin: HOD_nc, HOD_ns only range-check a
     for (int l=0; l<nbin; l++) {
       // gc > 0: the satellite profile u_g needs c_g = gc c > 0; checked
       // for every bin at once
@@ -2888,8 +2878,7 @@ double p_gg(
 
             // scalar: g02 += ug*(w2[q]*ug + w1[q])
 
-            // W2 ug + W1, fused: satellite pairs and central-satellite
-            // pairs
+            // W2 ug + W1, fused: satellite and central-satellite pairs
             const v4d vpair_weight = nfw_fmadd4(vw2, vug, vw1);
 
             // ug (W2 ug + W1) + g02, lane by lane, fused
@@ -2950,8 +2939,7 @@ double p_gg(
     exit(1);
   }
 
-  // bin ni's ln P, read bilinearly and exponentiated; 0 outside the
-  // bin's a range
+  // bin ni's ln P, read bilinearly and exponentiated; 0 outside its a range
   if (a < lim[ni][0] || a > lim[ni][1]) {
     return 0.0;
   }
@@ -3007,8 +2995,7 @@ static double hod_bgal_direct(
     nnode = 1024;
   }
 
-  // ln M range: two decades below the bin's lg M_min up to the global
-  // maximum halo mass
+  // ln M from two decades below the bin's lg M_min to limits.halo_m[RANGE_MAX]
   const double lnMmin = log(10.0)*(nuisance.hod[ni][0] - 2.);
   const double lnMmax = log(limits.halo_m[RANGE_MAX]);
 

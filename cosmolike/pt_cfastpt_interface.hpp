@@ -13,8 +13,7 @@ void init_fpt_internal_boost(
     const double internal_boost
   );
 
-// Integer multiplier of the C FAST-PT output k grid intervals; 1 to 16,
-// reset default 1.
+// Integer multiplier of the C FAST-PT output k intervals, 1 to 16 (default 1)
 void init_fastpt_refinement(
     const int refinement
   );

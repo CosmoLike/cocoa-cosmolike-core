@@ -104,6 +104,7 @@ public:
     bool is_kk_binning_matrix_set_ = false;
     bool is_kk_offset_set_ = false;
     bool is_alpha_Hartlap_cov_kkkk_set_ = false;
+    // one instance only: private constructor, copy construction deleted
     IPCMB() = default;
     IPCMB(IPCMB const&) = delete;
 };

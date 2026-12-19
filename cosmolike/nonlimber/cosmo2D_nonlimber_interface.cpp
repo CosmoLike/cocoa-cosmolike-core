@@ -8,6 +8,8 @@
 #include <cmath>
 #include <tuple>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation.
 using namespace std::literals;
 using spdlog::debug;
 using spdlog::critical;
@@ -92,7 +94,8 @@ static void set_nl_nchi()
 // Cache invalidation:
 // bumps Ntable.random.
 //
-// Validation: nonlimber_boost > 0, else critical() + exit(1).
+// Validation: nonlimber_boost finite and > 0, and the grid it gives
+// accepted by set_nl_nchi; else critical() + exit(1).
 //
 // Parameters:
 //   nonlimber_boost - NL_Nchi multiplier on top of the accuracy boost (> 0)

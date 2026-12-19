@@ -22,6 +22,7 @@
 #include <omp.h>
 #endif
 
+// Declared with C linkage: OpenBLAS exports the plain, unmangled C name.
 extern "C" void openblas_set_num_threads(
   int nthreads // BLAS worker count; this module always requests one
 );
@@ -414,6 +415,8 @@ static void bridge_sources_3pcf(
       "source_z and sources, or None twice to clear");
     std::exit(1);
   }
+  // check_ tests dtype and C order without converting; reinterpret_borrow
+  // then wraps the same Python object, with no copy.
   if (!(array_3pcf::check_(source_z) && array_3pcf::check_(sources))) {
     spdlog::critical("3pcf interface: supplied sources must be "
       "contiguous float64 arrays");
@@ -699,8 +702,7 @@ static py::dict bridge_variance_snapshot_3pcf(
 {
   bridge_vector_3pcf(z, "variance redshifts");
 
-  // Masses are optional: None keeps an empty vector and an empty halo
-  // block.
+  // Masses are optional: None leaves an empty mass vector and halo block.
   array_3pcf mass(0);
   if (!mass_values.is_none()) {
     if (!array_3pcf::check_(mass_values)) {
@@ -788,6 +790,8 @@ static void bind_threepcf_core_bridge(
       "reference_rho fixes R^3 = 3 M/(4 pi rho). Zero selects the core "
       "matter density. Halo slopes are d ln sigma/d ln M.");
 
+  // A [](...) {...} argument is a lambda, an unnamed function that def
+  // stores as the Python callable.
   core.def("variance_sampling", []() {
     const threepcf_variance_sampling sampling =
         threepcf_core_variance_sampling();
@@ -974,6 +978,8 @@ static void bind_threepcf_core_bridge(
     }
   };
 
+  // [power_installer] copies that local lambda into each binding, so the
+  // bindings keep it after this function returns.
   core.def("set_linear_power_spectrum", [power_installer](
       const array_3pcf& log10k, // uniform log10 k coordinates, k in h/Mpc
       const array_3pcf& z, // redshift coordinates of the supplied values
@@ -1354,6 +1360,9 @@ public:
     // Publish only a fully checked replacement. The reset at the top already
     // removed the previous data, so a failed setup leaves no dataset; changing
     // any mask or compression refactors C.
+    //
+    // std::move lets each member take over the local array's heap buffer.
+    // Small arrays stored inside the object can still be copied.
     this->full_size_ = data.size();
     this->selected_ = std::move(selected);
     this->mask_ = std::move(mask);
@@ -1459,6 +1468,8 @@ public:
       this->log_normalization_; }
 
 private:
+  // Singleton: the constructor is private and copying is deleted, so
+  // get_instance() is the only way to reach the object.
   IP3PCF() = default;
   IP3PCF(const IP3PCF&) = delete;
   IP3PCF& operator=(const IP3PCF&) = delete;
@@ -1517,8 +1528,7 @@ py::dict init_accuracy_3pcf(
     "accuracy_boost",
     "integration_accuracy_boost",
 
-    // model preparation: line of sight, kernels, sources, power and
-    // feedback tables
+    // model preparation: line of sight, kernels, sources, power, feedback
     "chi_boost",
     "kernel_boost",
     "source_boost",
@@ -1717,8 +1727,7 @@ static py::dict accuracy_variance_3pcf(
 {
   const py::dict controls = init_accuracy_3pcf(accuracy);
 
-  // stages[i] refines names[i]; both scale-factor axes share
-  // variance_a_boost.
+  // stages[i] refines names[i]; both scale-factor axes use variance_a_boost.
   const char* names[] = {"mass_nodes", "scale_factor_nodes",
     "gaussian_radius_nodes", "gaussian_scale_factor_nodes",
     "gaussian_inverse_nodes"};
@@ -2458,8 +2467,7 @@ void bind_threepcf(
     py::arg("accuracy"), py::arg("count"),
     "Resolve the line-of-sight node count from the accuracy controls.");
 
-  // Stage resolvers: each returns a settings dictionary for one native
-  // preparation stage.
+  // Stage resolvers: each returns the settings dictionary of one native stage.
   module.def("accuracy_model_settings", &accuracy_model_3pcf,
     py::arg("accuracy"), py::arg("kernel_nz") = 101,
     py::arg("table_boost") = 8,
@@ -2610,6 +2618,8 @@ void bind_threepcf(
 
     auto result = aperture_weights_cpp_3pcf(d2_input, d3_input, phi_input,
         dlnd, dphi, filters_input);
+    // std::move lets CARMA take ownership of the two cubes. The NumPy
+    // arrays keep their storage alive through Python capsules.
     auto real_arr = carma::cube_to_arr(std::move(result.real));
     auto imag_arr = carma::cube_to_arr(std::move(result.imag));
     return py::make_tuple(std::move(real_arr), std::move(imag_arr));

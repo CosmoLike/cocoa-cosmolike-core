@@ -78,8 +78,7 @@ void cluster_pair_maps_update(void);
 int N_cs(const int ni, const int ns); // pair index, -1 if not a pair
 int ZC_cs(const int n);               // cluster bin of pair n
 int ZS_cs(const int n);               // source bin of pair n
-// cluster-galaxy clustering: cluster bin ni with lens bin
-//   cluster.cg_lens_bin[ni]
+// cluster-galaxy clustering: cluster bin ni x lens bin cluster.cg_lens_bin[ni]
 int N_cg(
     const int ni,
     const int ng

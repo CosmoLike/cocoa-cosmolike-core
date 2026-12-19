@@ -296,6 +296,8 @@ static py::tuple covariance_halo_moments(
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<double*> i11_rows = output_rows_cov(i11);
 
+  // py::make_tuple returns a Python tuple that references i11 and
+  // moments (or None) without copying the arrays.
   if (!pair_moments) {
     halo_moments_cov(na, a.data(), nk, k_rows.data(), lnm_edges.size()-1,
         lnm_edges.data(), nquad, i11_rows.data(), nullptr);
@@ -372,6 +374,8 @@ static cov_array covariance_power(
     }
   }
 
+  // request() describes k's buffer; its shape vector gives output the
+  // same dimensions in a new C-order array.
   cov_array output(k.request().shape);
   if (k.ndim() == 2) {
     std::vector<const double*> k_rows = input_rows_cov(k);
@@ -900,6 +904,9 @@ static cov_array connected_matrix_cpp(
   // assigning blocks to workers belong to C, shared with the notebook API.
   // Row t*ntransform+u of matter is the radial T row of the combined
   // indices (t,u), which is how C addresses projected.
+  //
+  // data(row, 0) and mutable_data(row, 0) return the address of element
+  // [row,0] after pybind11 checks the indices against the shape.
   std::vector<const double*> windows(nobs);
   std::vector<const double*> matter(nmatter);
   cov_array output({ndata, ndata});
@@ -923,6 +930,8 @@ static cov_array connected_matrix_cpp(
 
 void bind_production_nongaussian_matrices_cov(py::module_& module)
 {
+  // The docstring is a raw string literal, R"doc( ... )doc": the text
+  // between the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_project_connected", &connected_matrix_cpp,
       R"doc(Project a connected matter table through every catalog pair.
 

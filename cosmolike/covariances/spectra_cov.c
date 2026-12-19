@@ -717,8 +717,7 @@ static double** lensing_efficiency_cov(
     }
   }
 
-  // geometry was scratch for this function; efficiency belongs to the
-  // caller.
+  // geometry was scratch for this function; efficiency belongs to the caller.
   free(geometry);
   return efficiency;
 }
@@ -2233,8 +2232,7 @@ void nonlimber_spectra_cov(
     }
   }
 
-  // The same windows at chi_i = chi_min*exp(i*dlnchi), i = 0..nchi-1, up
-  // to chi(amin).
+  // Same windows at chi_i = chi_min*exp(i*dlnchi), i = 0..nchi-1, to chi(amin).
   struct radial_cov* logarithmic = radial_logchi_cov(
       amin, chi_min, nchi, nwindow, include_ia);
 
@@ -3140,8 +3138,7 @@ struct fftlog_workspace_cov {
   int nfield;                  // number of radial functions
   int nthreads;                // allocated worker count
   int* inverse_power;          // [field], kernel selector: density 0,
-                               // lensing 2, redshift distortions
-                               // FFTLOG_RSD_COV
+                               // lensing 2, redshift distortions FFTLOG_RSD_COV
   double chi_min;              // first physical distance
   double dlnchi;               // uniform logarithmic spacing
   double** real;               // [thread][nfft], input or inverse output
@@ -4080,8 +4077,7 @@ void tatt_spectra_cov(
         // last. These are different parity channels, not bins.
         const v2d values = simde_mm_set_pd(delta_b, delta_e);
 
-        // weight = [measure, measure]: set1 copies the common dchi/f_K^2
-        // into both lanes.
+        // weight = [measure, measure]: set1 copies dchi/f_K^2 to both lanes.
         const v2d weight = simde_mm_set1_pd(measure);
 
         // scalar: E = fma(measure, delta_e, E); B = fma(measure, delta_b, B).

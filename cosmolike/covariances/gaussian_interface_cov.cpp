@@ -119,7 +119,11 @@ void matrix_cov(const cov_array& values, const char* name)
 // scope. Here it owns only the addresses; values stay in NumPy, which
 // outlives the synchronous C call.
 //
-// output_rows_cov does the same for an output.
+// values.data(row, 0) is the address of element [row,0] in NumPy's
+// buffer; pybind11 first checks the indices against the shape.
+//
+// output_rows_cov does the same for an output through mutable_data, which
+// also requires a writeable array.
 std::vector<const double*> input_rows_cov(const cov_array& values)
 {
   std::vector<const double*> rows(values.shape(0));
@@ -859,6 +863,8 @@ static cov_array gaussian_matrix_cpp(
 
 void bind_production_gaussian_matrices_cov(py::module_& module)
 {
+  // Docstrings are raw string literals, R"doc( ... )doc": the text between
+  // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_gaussian_real",
       [](const cov_array& spectra, const cov_array& noise,
          const cov_int_array& rows, const cov_array& operators,
@@ -866,6 +872,9 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
          const cov_array& pair_area_sr2,
          const py::object& b_spectra) {
         // Borrow a supplied BB spectrum without copying or casting it.
+        // cov_array::check_ is the noconvert() test: an existing float64
+        // NumPy array in C order. pybind11 turns the thrown py::type_error
+        // into a Python TypeError.
         if (!b_spectra.is_none()
             && !cov_array::check_(b_spectra)) {
           throw py::type_error(
@@ -881,6 +890,9 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
             exit(1);
           }
         }
+        // reinterpret_borrow views the checked object as a cov_array and
+        // adds a reference, with no test or copy. cov_array(0) is an empty
+        // 1D array, which gaussian_matrix_cpp reads as no B modes.
         const cov_array bb = b_spectra.is_none()
             ? cov_array(0)
             : py::reinterpret_borrow<cov_array>(b_spectra);

@@ -57,8 +57,7 @@ double growfac_cpp(
 // ---------------------------------------------------------------------------
 // Linear matter power spectrum at one (k, a).
 //
-// Calls cosmo3D.c p_lin (interpolated from the linear P(k, z) table the
-// likelihood hands over).
+// Calls cosmo3D.c p_lin (interpolated from the likelihood's linear P(k, z)).
 //
 // Validation, each failure spdlog::critical + exit(1): k finite and > 0;
 // a finite, 0 < a <= 1 and 1/a finite; a linear P(k) table installed

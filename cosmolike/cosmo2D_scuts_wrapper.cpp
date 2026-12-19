@@ -38,7 +38,20 @@ using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
 using cube = arma::Cube<double>;
 
-// Guard C allocations with std::free on scope exit or exception.
+// FreeGuard: a std::unique_ptr whose deleter is std::free (its type,
+// decltype(&std::free), is a plain function pointer; each guard is built
+// with &std::free). The malloc1d..malloc4d buffers are single blocks, so
+// one std::free releases the row pointers and the data.
+//
+// std::free runs once when the guard leaves scope: at a return, and also
+// while an exception unwinds the stack. A NULL pointer is skipped, and
+// exit(1) ends the process without running any guard.
+//
+// Ownership: each buffer has one guard, in the function that reads it
+// last. The *_grid helpers (dlnC_ss_dlnk_grid, RF_xi_grid, RF_C_ss_grid)
+// and dlnxi_dlnk_pm_tomo_nointerp (cosmo2D_scuts.c) return unguarded
+// buffers; the caller guards each one and copies the values out before
+// the guard frees it.
 using FreeGuard = std::unique_ptr<void, decltype(&std::free)>;
 
 // ---------------------------------------------------------------------------
@@ -110,8 +123,7 @@ static void dlnxi_dlnk_cubes(
     exit(1);
   }
 
-  // one batch call, then each (pair, angular bin) entry scattered into
-  // both bin orderings
+  // one batch call; each (pair, angular bin) entry goes to both orderings
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
     spdlog::critical("no shear spectra: initialize source tomography");
@@ -162,6 +174,9 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(
                                 redshift.shear_nbin,
                                 arma::fill::zeros);
   dlnxi_dlnk_cubes(k, dlnxp_dlnk, dlnxm_dlnk);
+
+  // cube_to_arr on a non-const local cube moves its buffer (cubes of up to
+  // 64 entries are copied) into a heap Cube the numpy array owns and frees
   return py::make_tuple(carma::cube_to_arr(dlnxp_dlnk),
                         carma::cube_to_arr(dlnxm_dlnk));
 }
@@ -291,8 +306,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     const int nj      // second source redshift bin
   )
 {
-  // validation: the engine takes ln k and ln l, and the pair must lie
-  // inside the tomography
+  // validation: k and l finite and > 0 (logs are taken), a valid bin pair
   if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnC_ss_dlnk_tomo_limber_cpp", k);
@@ -397,8 +411,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   double**** dlnC = dlnC_ss_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
   const FreeGuard dlnC_guard(dlnC, &std::free);
 
-  // conversion: one (nl, nbin, nbin) cube per k, stacked along a
-  // leading wavenumber axis
+  // conversion: one (nl, nbin, nbin) cube per k, stacked on a leading k axis
   arma::field<arma::Cube<double>> dlnCEEdlnk(nk);
   arma::field<arma::Cube<double>> dlnCBBdlnk(nk);
   for (int m=0; m<nk; m++) {
@@ -501,8 +514,7 @@ py::tuple RF_xi_tomo_limber_cpp(
     const int nj      // second source redshift bin
   )
 {
-  // validation: the engine takes ln kmax, and the angular bin and the
-  // pair must exist
+  // validation: kmax finite and > 0 (logs are taken), nt and pair in range
   if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_xi_tomo_limber_cpp", k);
@@ -684,8 +696,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     const int nj      // second source redshift bin
   )
 {
-  // validation: the engine takes ln kmax and ln l, and the pair must lie
-  // inside the tomography
+  // validation: kmax and l finite and > 0 (logs are taken), a valid bin pair
   if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_C_ss_tomo_limber_cpp", k);
@@ -792,8 +803,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   double**** RF = RF_C_ss_grid(lnkmaxx, nk, lx, nl, NSIZE);
   const FreeGuard RF_guard(RF, &std::free);
 
-  // conversion: one (nl, nbin, nbin) cube per kmax, stacked along a
-  // leading kmax axis
+  // conversion: one (nl, nbin, nbin) cube per kmax, on a leading kmax axis
   arma::field<arma::Cube<double>> RFEE(nk);
   arma::field<arma::Cube<double>> RFBB(nk);
   for (int m=0; m<nk; m++) {
@@ -846,8 +856,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
-  // validation: a finite kmax, keep_ir a flag, and the multipoles must
-  // exist
+  // validation: a finite kmax, keep_ir a flag, and the band centers set
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
@@ -1088,6 +1097,8 @@ py::dict gg_scale_cuts_tomo_cpp(
   }
 
 
+  // kmax is const, so col_to_arr would copy it; the local copy is moved
+  // into the returned array instead, as ell and the other locals are
   vector cut_wavenumbers = kmax;
   py::dict out;
   out["kmax"]        = carma::col_to_arr(cut_wavenumbers);
@@ -1130,8 +1141,7 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     const arma::Col<double> ells   // multipoles
   )
 {
-  // validation: a finite kmax, keep_ir a flag, and the multipoles must
-  // exist
+  // validation: a finite kmax, keep_ir a flag, and a nonempty ells array
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
@@ -1211,8 +1221,7 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
-  // validation: a finite kmax, keep_ir a flag, and the band centers
-  // must exist
+  // validation: a finite kmax, keep_ir a flag, and the band centers set
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
@@ -1271,8 +1280,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
-  // validation: a finite kmax, keep_ir a flag, and the band centers
-  // must exist
+  // validation: a finite kmax, keep_ir a flag, and the band centers set
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
@@ -1610,8 +1618,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
-  // validation: a finite kmax, keep_ir a flag, and the angular binning
-  // must exist
+  // validation: a finite kmax, keep_ir a flag, and the angular binning set
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);

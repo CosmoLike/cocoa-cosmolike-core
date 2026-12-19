@@ -256,8 +256,7 @@ struct physics_model_3pcf {
   double* kernel_chi;      // distances at the kernel nodes [kernel_nz]
   double* kernel_growth;   // growth at the kernel nodes [kernel_nz]
   double* kernel_lens;     // W_kappa / [chi (1+z)] [nbin,kernel_nz]
-                           // (the common factor is restored later by
-                           // field_kernel_physics)
+                           // (field_kernel_physics restores the common factor)
   double* kernel_shape; // NLA kernel over chi(1+z) [nbin,kernel_nz]
   double* los_z;        // LOS node redshifts, increasing [nlos]
   double* los_chi;      // LOS node comoving distances [nlos]
@@ -1338,8 +1337,7 @@ double physics_model_zmax_3pcf(const physics_model_3pcf* model)
   return model ? model->zmax : -1.0;
 }
 
-// physics_destroy_3pcf: free every owned table; a NULL model is a
-// no-op.
+// physics_destroy_3pcf: free every owned table; a NULL model is a no-op.
 void physics_destroy_3pcf(physics_model_3pcf* model)
 {
   if (model == NULL) {
@@ -1389,8 +1387,7 @@ void physics_destroy_3pcf(physics_model_3pcf* model)
 //                    squared growth factor D^2(z)
 //   intrinsic_legs = -1, keeping every field placement
 //
-// All amplitudes stay zero, so the default model has no intrinsic
-// alignment.
+// All amplitudes stay zero, so the default model has no intrinsic alignment.
 void physics_default_ia_3pcf(physics_ia_3pcf* parameters)
 {
   if (!(parameters != NULL)) {
@@ -1633,8 +1630,7 @@ static double pair_cosine_physics(
 
 
 // ---------------------------------------------------------------------------
-// f2_physics: the second-order density kernel of standard
-// perturbation theory,
+// f2_physics: the second-order density kernel of standard perturbation theory,
 //
 //   F2(k1, k2) = 5/7 + (mu/2) (k1/k2 + k2/k1) + (2/7) mu^2,
 //
@@ -2141,8 +2137,7 @@ static physics_ia_coefficients ia_coefficients(
 
 
 // ---------------------------------------------------------------------------
-// ia_vertices: the second-order shape vertices of the three cyclic
-// orderings.
+// ia_vertices: the second-order shape vertices of the three cyclic orderings.
 //
 // Helicity. A rank-two shape tensor splits into three helicity parts,
 // labelled 0, 1 and 2 and measured about the output wavevector. The
@@ -3291,8 +3286,7 @@ void physics_projected_batch_3pcf(
           sum = simde_mm_add_pd(sum, contribution);
         }
       }
-      // Store both updated sums back; the two output cells belong to
-      // these triplets alone.
+      // Store both sums back; only these triplets own the two output cells.
       simde_mm_storeu_pd(out + triplet, sum);
     }
 
@@ -3967,8 +3961,7 @@ void physics_nla_power_batch_3pcf(
         // Add the radial contribution to each ell's independent sum.
         sum = simde_mm_add_pd(sum, contribution);
       }
-      // Store the two sums; this pair owns the two adjacent output
-      // cells exclusively.
+      // Store the two sums; this pair alone owns the two adjacent output cells.
       simde_mm_storeu_pd(out + start + index, sum);
     }
 
@@ -4429,8 +4422,7 @@ static void reference_spline_coeffs_3pcf(
     }
   }
 
-  // Back substitution fills the interior second derivatives from the
-  // last row upward.
+  // Back substitution fills interior second derivatives from the last row up.
   for (int row=interior - 1; row>=0; row--) {
     const double next = row + 1 < interior ? curvature[row + 2] : 0;
     curvature[row + 1] = (rhs[row] - upper[row]*next)/diagonal[row];

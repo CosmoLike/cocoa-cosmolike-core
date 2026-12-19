@@ -158,6 +158,8 @@ py::dict covariance_counts_shell_cpp(
   }
   free(work);
 
+  // mat_to_arr binds the non-const shell by reference and moves it into a
+  // heap Mat owned by the new NumPy array; shell is left empty.
   py::dict result;
   result["shell_density"] = carma::mat_to_arr(shell);
   result["shell_response"] = carma::mat_to_arr(response);
@@ -472,8 +474,9 @@ py::dict covariance_cluster_nonlimber_cpp(
     exit(1);
   }
 
-  // unique_ptr owns the temporary snapshot; free_radial_cov releases it
-  // when this function returns.
+  // unique_ptr owns the temporary snapshot. Its deleter, of type
+  // decltype(&free_radial_cov), points at that C function, which
+  // releases the snapshot when this function returns or throws.
   std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
       radial_inputs_cov(a_edges.n_elem-1, a_edges.memptr(), nquad,
                         nwindow, 0), &free_radial_cov);
@@ -579,8 +582,7 @@ py::dict covariance_cluster_moments_cpp(
     exit(1);
   }
 
-  // weight is a selected abundance times a quadrature weight, so it
-  // cannot be negative.
+  // weight is a selected abundance times a quadrature weight: never negative.
   for (arma::uword entry=0; entry<weight.n_elem; entry++) {
     if (weight(entry) < 0.0) {
       critical("{}: selected mass weights must be nonnegative",
@@ -843,6 +845,9 @@ void bind_covariance_cluster_notebook(py::module_& module)
 {
   // Halo-model ingredients: sample the halo model on covariance nodes,
   // then integrate the selected mass moments.
+  //
+  // Docstrings are raw string literals, R"doc( ... )doc": the text between
+  // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_cluster_halo_samples",
       [](
           const py::object& a,
@@ -932,8 +937,7 @@ Scope:
       py::arg("weight"), py::arg("bias"),
       py::arg("profile"));
 
-  // Angular spectra: the Limber cluster spectra, then their non-Limber
-  // correction.
+  // Angular spectra: Limber cluster spectra, then their non-Limber correction.
   module.def("covariance_cluster_spectra", [](
           const py::object& ell,
           const py::object& distance,

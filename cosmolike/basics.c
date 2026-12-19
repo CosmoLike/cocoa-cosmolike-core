@@ -212,8 +212,7 @@ double simd_array_sum(
 }
 
 // ---------------------------------------------------------------------------
-// Allocate a GSL interpolation object using the globally configured
-// interpolation scheme.
+// Allocate a GSL interpolation object of the globally configured scheme.
 //
 // The interpolation type is selected via Ntable.photoz_interpolation_type:
 //   - 0: cubic spline (gsl_interp_cspline)
@@ -247,8 +246,7 @@ gsl_interp* malloc_gsl_interp(const int n)
 }
 
 // ---------------------------------------------------------------------------
-// Allocate a GSL spline object using the globally configured
-// interpolation scheme.
+// Allocate a GSL spline object of the globally configured scheme.
 //
 // Behaves identically to malloc_gsl_interp() but returns a gsl_spline,
 // which bundles the interpolation object together with copies of the
@@ -656,8 +654,7 @@ void* malloc1d_int(
 }
 
 // ---------------------------------------------------------------------------
-// Allocate a 1D array of double as a single 64-byte-aligned contiguous
-// block.
+// Allocate a 1D array of double as one 64-byte-aligned contiguous block.
 //
 // The total allocation is padded to a 64-byte boundary, suitable for
 // SIMD and cache-friendly access patterns.
@@ -684,8 +681,7 @@ void* malloc1d(
 }
 
 // ---------------------------------------------------------------------------
-// Allocate a 1D array of double as a single 64-byte-aligned contiguous
-// block, zero-initialized.
+// Allocate a zeroed 1D double array as one 64-byte-aligned contiguous block.
 //
 // The block starts on a 64-byte boundary, but unlike malloc1d its size
 // is not rounded up for positive nx: exactly nx doubles, all set to
@@ -1152,8 +1148,7 @@ bin_avg set_bin_average(
     cache[0] = Ntable.random;
   }
 
-  // validate the indices, then copy the cached values of bin i_theta at
-  // multipole j_L
+  // validate the indices, then copy bin i_theta's cached values at L = j_L
   if (!(i_theta < Ntable.Ntheta)) {
     log_fatal("bad i_theta index");
     exit(1);
@@ -2075,8 +2070,7 @@ void hankel_kernel_FT(double x, fftw_complex* res, double* arg, int argc)
 }
 
 // ---------------------------------------------------------------------------
-// Evaluate the complex gamma function Gamma(z) using a Lanczos-type
-// rational approximation.
+// Evaluate the complex Gamma(z) with a Lanczos-type rational approximation.
 //
 // For Re(z) >= 0 the approximation is applied directly. For Re(z) < 0
 // the reflection formula

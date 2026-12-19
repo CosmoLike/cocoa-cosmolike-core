@@ -13,6 +13,9 @@
 #include <string>
 #include <vector>
 
+// "..."sv (std::literals) makes a std::string_view into the literal, with
+// no copy. [[unlikely]] (C++20) marks a branch as rare, a code-layout
+// hint that never changes a result.
 using namespace std::literals;
 using spdlog::debug;
 using spdlog::critical;
@@ -33,8 +36,7 @@ BaryonScenario& BaryonScenario::get_instance()
   return instance;
 }
 
-// Number of registered scenarios; stops the program if set_scenarios has
-// not run.
+// Number of registered scenarios; exits if set_scenarios has not run.
 int BaryonScenario::nscenarios() const
 {
   static constexpr std::string_view fn = "BaryonScenario::nscenarios";
@@ -95,8 +97,7 @@ std::string BaryonScenario::get_scenario(const int i) const
   return this->scenarios_.at(i);
 }
 
-// A copy of the whole PC matrix; stops the program if set_pcs has not
-// run.
+// A copy of the whole PC matrix; exits if set_pcs has not run.
 arma::Mat<double> BaryonScenario::get_pcs() const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
@@ -107,7 +108,7 @@ arma::Mat<double> BaryonScenario::get_pcs() const
   return this->eigenvectors_;
 }
 
-// One PC entry: ci = data-vector entry (row), cj = PC index (column).
+// One PC entry: row = data-vector entry, col = PC index.
 double BaryonScenario::get_pcs(const int row, const int col) const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
@@ -233,13 +234,14 @@ void init_baryons_contamination(std::string sim)
 {
   static constexpr std::string_view fname = "init_baryons_contamination"sv;
   debug("{}: {}", fname, errbegins);
+  // Structured binding: name (std::string) and tag (int) are the two
+  // elements of the returned std::tuple, kept in one hidden const object.
   const auto [name, tag] = get_baryon_sim_name_and_tag(sim);
   debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",
         fname, name, tag);
   std::string tmp = name + "-" + std::to_string(tag);
   init_baryons(tmp.c_str());
-  // the scenario multiplies P(k): every table built from P(k) keys on
-  // cosmology.random
+  // the scenario multiplies P(k): a new cosmology.random rebuilds its tables
   cosmology.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
@@ -264,8 +266,7 @@ void init_baryons_contamination(std::string sim, std::string all_sims_file)
   debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",
         fname, name, tag);
   init_baryons_from_hdf5_file(name.c_str(), tag, all_sims_file.c_str());
-  // the scenario multiplies P(k): every table built from P(k) keys on
-  // cosmology.random
+  // the scenario multiplies P(k): a new cosmology.random rebuilds its tables
   cosmology.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;

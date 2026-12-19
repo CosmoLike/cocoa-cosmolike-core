@@ -323,6 +323,8 @@ static py::dict covariance_limber_spectra(
 
   // NumPy owns the values; rows only points to their starting addresses
   // for the C interface. The array stays alive throughout the calculation.
+  // mutable_data(pair, 0) is the writable address of element [pair,0],
+  // after pybind11 checks the indices against the shape.
   py::array_t<double> triangular({npair, nell});
   std::vector<double*> rows(npair);
 
@@ -349,6 +351,7 @@ static py::dict covariance_limber_spectra(
   // unique_ptr is the sole owner of this temporary C snapshot. Its
   // specified cleanup function, free_radial_cov, runs when the owner
   // leaves scope, including if a later Python array allocation fails.
+  // The deleter type, decltype(&free_radial_cov), is a function-pointer type.
   std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
       radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                         nwindow, include_ia), &free_radial_cov);
@@ -480,6 +483,8 @@ void bind_covariance_production(py::module_& parent)
   bind_production_gaussian_matrices_cov(module);
   bind_production_nongaussian_matrices_cov(module);
 
+  // The docstring is a raw string literal, R"doc( ... )doc": the text
+  // between the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_limber_spectra", &covariance_limber_spectra,
       R"doc(Build all lens/source spectra, optionally correcting Gaussian gg/gs.
 

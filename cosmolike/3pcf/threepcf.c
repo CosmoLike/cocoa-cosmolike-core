@@ -2825,8 +2825,7 @@ void covariance_xi_from_power_3pcf(
     // lanes: adjacent ell nodes use the same B-spectrum sign.
     const v2d parity = simde_mm_set1_pd(sign[row]);
     for (; l + 1 < nell; l += 2) {
-      // Load the E spectrum at nodes l and l + 1; loadu needs no
-      // aligned address.
+      // Load the E spectrum at nodes l and l + 1; loadu needs no alignment.
       const v2d e = simde_mm_loadu_pd(ce + l);
       // Load the B spectrum at the same two nodes.
       const v2d b = simde_mm_loadu_pd(cb + l);

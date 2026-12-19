@@ -281,8 +281,7 @@ void reset_Ntable_struct(void)
   Ntable.halo_uks_m[UKS_M_LNZ] = 16;       // u_KS dense refinement: ln z
   Ntable.halo_uks_m[UKS_M_LNY] = 115;      // u_KS dense refinement: ln y
   Ntable.halo_uks_m[UKS_M_LNC1D] = 70;     // u_KS dense refinement: ln c (1D)
-  // tinker_alpha table of HMF_TINKER_2010: exact (coarse) and dense aa
-  // nodes
+  // tinker_alpha table of HMF_TINKER_2010: exact (coarse) and dense aa nodes
   Ntable.halo_hmf_n[NODES_COARSE][HMF_TINKER_2010] = 128;
   Ntable.halo_hmf_n[NODES_DENSE][HMF_TINKER_2010] = 4096;
   Ntable.halo_nm = 64;       // spectra mass nodes at hdi 0: a measured

@@ -125,6 +125,13 @@ std::span<const double> cosmology_column(
 // array. The blocks are contiguous: each offset is the sum of the sizes
 // of the blocks before it.
 //
+// Why the class exists. Every step that touches rows finds them through
+// one layout: IP::set_mask and IP::set_inv_cov (offsets, flags, forced
+// zeros, divisors), the fill and calibrate functions (offsets) and
+// IP::get_chi2 (the layout check, then kept_). No step keeps its own
+// offset formula, so the append_* functions alone decide where each
+// probe sits in the files.
+//
 // Why disabled probes keep their rows. The files always hold every block
 // of the survey (all 3x2pt rows even in a cosmic-shear-only run), so
 // append reserves the slice even when enabled is false. IP::set_mask then
@@ -134,6 +141,36 @@ std::span<const double> cosmology_column(
 // A forced zero is a local index with identically zero variance, not a
 // scale cut. The divisor applies only to pairs within this one block
 // (for example the Hartlap factor of the CMB kk band powers).
+//
+// A worked example: a toy survey, counted by hand. Take 2 source bins,
+// 2 lens bins and Ntable.Ntheta = 3 angular bins in real space, and
+// remove the gs pair (lens 1, source 0) with init_ggl_exclude. Then
+// init_ntomo_powerspectra counts:
+//   - ss: the source pairs (0,0), (0,1), (1,1), shear_Npowerspectra = 3;
+//   - gs: every (lens, source) pair not excluded, lens outer and source
+//     inner: (0,0), (0,1), (1,1), so ggl_Npowerspectra = 3;
+//   - gg: one auto pair per lens bin, clustering_Npowerspectra = 2.
+//
+// With init_probes("3x2pt"), layout_3x2pt(Space::real) gives (n is the
+// pair, i the angular bin):
+//
+//   block  offset  size  enabled  rows
+//   ss          0    18  true     xi_+ at 3n + i, xi_- at 9 + 3n + i
+//   gs         18     9  true     18 + 3n + i
+//   gg         27     6  true     27 + 3n + i (lens bin n with itself)
+//
+// So layout.size() = Ndata = 33 and bin_pairs = {(0,0), (0,1), (1,1)}.
+// Excluding (lens 0, source 1) instead keeps every size, but bin_pairs
+// becomes {(0,0), (1,0), (1,1)}, and IP::check_layout sees the change.
+//
+// A cosmic-shear-only run (init_probes("xi")) keeps the same offsets
+// and sizes; only gs and gg get enabled = false:
+//   - the files still hold 33 rows;
+//   - IP::set_mask sets rows 18-32 to 0, whatever the mask file says;
+//   - bin_pairs stays empty, because only an enabled gs records pairs;
+//   - IP::kept_ lists the rows still at 1, in file order. If the mask
+//     file cuts only row 0 of ss, kept_ = {1, ..., 17}, Ndata_sqzd = 17,
+//     and retained row a is file row kept_(a): no row moves.
 //
 // Why IP::check_layout compares a freshly built layout. At setup the
 // project's loader (init_data_real, init_data_fourier, init_data_cluster,
@@ -146,20 +183,42 @@ std::span<const double> cosmology_column(
 // A setting changed after the loader, even a different gs pair selection
 // of the same count, stops the run instead of reading the wrong rows.
 //
-// The three stages of a prediction:
-//   1. build the layout: append_3x2pt_blocks, then any module blocks
-//      (append_cmb_blocks, append_cluster_blocks, or a project block such
-//      as "gg_cross");
+// The lifecycle, drawn for a 3x2pt x CMB project. A cluster project
+// calls append_cluster_blocks, fill_cluster_blocks and
+// calibrate_cluster_blocks in place of the three CMB functions.
 //
-//   2. fill: IP::prediction checks the layout and returns zeros of length
-//      layout.size(); fill_3x2pt_blocks and the module fill functions
-//      evaluate only the rows with mask 1;
+//   setup, in the project's loader (for example init_data_real):
+//     layout_3x2pt(space)              empty layout + append_3x2pt_blocks
+//     append_cmb_blocks(layout, space)
+//       |
+//       v
+//     IP::set(layout, mask_file, data_file, cov_file)
+//       stores the layout and the binning, then
+//       set_mask     file flags, disabled blocks, forced zeros -> kept_
+//       set_data     data times mask
+//       set_inv_cov  block divisors, then the inverse of the kept rows
 //
-//   3. calibrate and score: calibrate_3x2pt_blocks applies (1 + m) and
-//      the point mass and zeroes the masked rows of its blocks, and each
-//      module calibrates its own blocks; IP::get_chi2 keeps the retained
-//      rows (Ndata -> Ndata_sqzd) and applies the retained inverse
-//      covariance.
+//   every prediction and chi2 call, the three stages of a prediction:
+//     1. build the layout again from the current C globals:
+//        layout_3x2pt, then any module blocks (append_cmb_blocks,
+//        append_cluster_blocks, or a project block such as "gg_cross")
+//       |
+//       v
+//     2. fill: IP::prediction(layout) runs IP::check_layout and returns
+//        zeros of length layout.size(); fill_3x2pt_blocks and
+//        fill_cmb_blocks evaluate only the rows with mask 1
+//       |
+//       v
+//     3. calibrate and score: calibrate_3x2pt_blocks applies (1 + m) and
+//        the point mass and zeroes the masked rows of its blocks;
+//        calibrate_cmb_blocks calibrates the CMB blocks; then
+//        IP::get_chi2(dv, layout) checks the layout again, keeps the
+//        kept_ rows (Ndata -> Ndata_sqzd) and applies the retained
+//        inverse covariance.
+//
+// compute_3x2pt runs stages 1 to 3 without the chi2. An emulator
+// prediction skips stage 2: it arrives at full length and goes straight
+// to the calibrate functions.
 //
 // The two binnings (enum class Space):
 //   - Space::real: angular bins (Ntable.Ntheta) of xi_pm_tomo,
@@ -175,7 +234,8 @@ struct DataVectorBlock {
   bool enabled;       // probe flag; false: IP::set_mask masks every row
   std::vector<int> forced_zero_indices; // rows in [0, size) always masked
   double cov_divisor; // divides the covariance pairs inside the block
-  // exact equality of all six members (the C++20 default comparison)
+  // "= default" (C++20): the compiler compares the six members in
+  // declaration order; forced_zero_indices compares length, then entries
   bool operator==(const DataVectorBlock&) const = default;
 };
 
@@ -195,27 +255,49 @@ class DataVectorLayout {
         std::vector<int> forced_zero_indices = {},
         double cov_divisor = 1.0
       );
-    const DataVectorBlock& block(std::string_view name) const; // by name
+    // the block of this name (exits when missing); the reference points
+    // into blocks, valid until the next append or the end of the layout
+    const DataVectorBlock& block(std::string_view name) const;
     std::vector<int> sizes() const;  // block sizes, in file order
     std::vector<int> starts() const; // block offsets, in file order
     int size() const;                // rows of the full data vector, Ndata
-    // exact equality of space, uses_band_centers, init_name, every block
-    // and bin_pairs, in that order (the C++20 default comparison)
+    // "= default" (C++20): the compiler compares the six data members in
+    // declaration order (space, uses_band_centers, shear_band_limit,
+    // init_name, blocks, bin_pairs) and stops at the first difference.
+    // The two vectors compare their lengths, then element by element.
     bool operator==(const DataVectorLayout&) const = default;
-    Space space;                     // real (angles) or fourier (bands)
+
+    // Each data member: what it holds, where it is set, and why
+    // operator== compares it (a difference means the loaded files do not
+    // describe the current model).
+
+    // real (angles) or fourier (bands); set by the constructor; compared
+    // so a model in one binning never scores files of the other
+    Space space;
     // An angular measurement can also contain a spectrum evaluated
     // directly at multipole centers. In that case both grids matter.
     // Every Fourier layout uses the band centers; append_cmb_blocks also
     // sets it in real space when the unbinned kk spectrum is enabled.
+    // Compared so IP::set and IP::check_layout agree on checking like.ell.
     bool uses_band_centers;
-    // like.lmax_shear of an enabled Fourier ss block, else 0; part of the
-    // layout equality, so a new shear cut needs new data
+    // like.lmax_shear of an enabled Fourier ss block, else 0; set by
+    // append_3x2pt_blocks. The cut picks the ss bands that hold the model
+    // without changing any size; compared, so a new cut needs new data.
     int shear_band_limit = 0;
-    std::string init_name;           // the Python loader named in errors
-    std::vector<DataVectorBlock> blocks; // contiguous slices, file order
+    // the Python loader that errors ask to call again ("init_data_real");
+    // set by the constructor, renamed by a project with its own loader,
+    // read by reset_cluster; compared, so files loaded by one loader
+    // never pass the check of a layout built for another
+    std::string init_name;
+    // the slices, contiguous, in file order, with unique names; set by
+    // append; compared block by block: name, size, offset, flag, forced
+    // zeros and divisor must all match the loaded files
+    std::vector<DataVectorBlock> blocks;
     // Different selections can retain the same number of bin pairs.
     // Store the pair order so such a change also requires new data.
-    // Filled for the pair-selected blocks (gs, gg_cross, cg).
+    // Filled for the pair-selected blocks (gs, gg_cross, cg), in append
+    // order: append_3x2pt_blocks (enabled gs), append_cluster_blocks
+    // (enabled cg) and a project's gg_cross layout.
     std::vector<std::array<int,2>> bin_pairs;
 };
 

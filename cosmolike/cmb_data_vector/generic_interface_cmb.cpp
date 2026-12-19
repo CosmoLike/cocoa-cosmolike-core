@@ -9,6 +9,10 @@
 #include <array>
 #include <unordered_map>
 
+// std::literals gives the "..."sv suffix: a std::string_view that points
+// into the literal itself, which has static storage (no copy, no allocation).
+// [[unlikely]] (C++20) tells the compiler a branch is rare, so it can move
+// the error path out of the hot code; results do not change.
 using namespace std::literals;
 using spdlog::debug;
 using spdlog::critical;
@@ -201,8 +205,7 @@ double IPCMB::get_kk_theory_offset(const int ci) const
   return this->params_->theory_offset_kk[ci];
 }
 
-// The Hartlap factor. critical() + exit(1) when it is not set (no bands
-// loaded).
+// The Hartlap factor; critical() + exit(1) when not set (no bands loaded).
 double IPCMB::get_alpha_Hartlap_cov_kkkk() const
 {
   static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
@@ -353,6 +356,7 @@ void init_cmb_auto_bandpower (
     cmb_iface.update_cache(RandomNumber::get_instance().get());
   }
   catch (...) {
+    // any exception: drop the kk bands, then rethrow the same exception
     cmb_iface.invalidate_kk_bandpower();
     throw;
   }
@@ -402,6 +406,8 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
   const double kk_divisor =
       binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.0;
   std::vector<int> no_forced_zeros;
+  // std::move: the by-value parameter of append takes over the vector
+  // without a copy; no_forced_zeros is left empty and is not read again.
   layout.append("kk", kk_size, cmb.probe[CMB_PROBE_KK],
                 std::move(no_forced_zeros), kk_divisor);
 }
@@ -475,8 +481,7 @@ void fill_cmb_blocks(
     }
   }
 
-  // kk: after a failed band load, the bands must be reloaded before kk
-  // can be predicted.
+  // kk: after a failed band load, reload the bands before predicting kk.
   if (!kk.enabled) {
     return;
   }
@@ -752,8 +757,7 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
 // binning matrix, the theory offsets and the Hartlap factor of any
 // earlier declaration: each must be set again for the new bands.
 //
-// Validation: nb > 0, lmin > 0 and lmax >= lmin, else critical() +
-// exit(1).
+// Validation: nb > 0, lmin > 0 and lmax >= lmin, else critical() + exit(1).
 //
 // Parameters:
 //   nb   - number of kk band powers (cmb.nbp_kk)
@@ -855,6 +859,8 @@ void apply_cmb_accuracy_boost(double integration_accuracy_gk,
     {"integration_accuracy_ks"sv, integration_accuracy_ks},
     {"integration_accuracy_kk"sv, integration_accuracy_kk},
   };
+  // Structured binding: name and factor are .first and .second of each
+  // pair, bound by const reference (no copy).
   for (const auto& [name, factor] : factors) {
     if (!std::isfinite(factor) || factor <= 0.0) {
       spdlog::critical("{}: {} = {} must be finite and positive",

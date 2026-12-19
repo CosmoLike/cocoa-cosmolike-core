@@ -48,6 +48,9 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   // In Armadillo, % is the elementwise (Hadamard) product, and the outer
   // product inv_sigma * inv_sigma^T holds 1/(sigma_i sigma_j).
   set_blas_single_threaded();
+
+  // [[maybe_unused]] (C++17) silences the unused-variable warning: the
+  // guard acts only through its constructor and destructor.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
   IPk next;
   next.inv_sigma_ = 1.0 / arma::sqrt(covariance.diag());
@@ -80,6 +83,10 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   next.window_ = window;
   next.k_ = k;
   next.nbao_ = nbao;
+
+  // The implicit move assignment replaces every member in one statement;
+  // Armadillo hands over large buffers instead of copying them. A throw
+  // above leaves *this unchanged.
   *this = std::move(next);
 }
 
@@ -205,8 +212,7 @@ double IPk::get_chi2(const arma::vec& model) const
   // without forming the inverse of C.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
 
-  // This conditional likelihood uses the sampled nuisance amplitudes in
-  // the input model.
+  // This conditional likelihood uses the sampled nuisance amplitudes in model
   const arma::vec residual = (model - this->data_) % this->inv_sigma_;
 
   // The covariance couples the full-shape (FS) power multipoles and the

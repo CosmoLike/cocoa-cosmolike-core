@@ -1706,8 +1706,7 @@ static inline __attribute__((always_inline)) void cluster_load_pairs4(
   // the right values of lanes 2,3
   const v2d vright_high = simde_mm_unpackhi_pd(vpair2, vpair3);
 
-  // the left values on all four lanes (set_m128d joins the halves, low
-  // first)
+  // the left values on all four lanes (set_m128d joins the halves, low first)
   *vleft = simde_mm256_set_m128d(vleft_high, vleft_low);
 
   // the right values on all four lanes
@@ -1860,8 +1859,7 @@ void pcm_1h_richness_fill(
   const double lnk_last = p1h_.lnk_last;  // reads extrapolate above
   const double h        = p1h_.dlnk;      // ln k spacing
 
-  // the same numbers in all four lanes (set1 copies one scalar into
-  // every lane)
+  // the same numbers in all four lanes (set1 copies one scalar to every lane)
 
   // a_lo
   const v4d va_lo = simde_mm256_set1_pd(a_lo);
@@ -2010,8 +2008,7 @@ void pcm_1h_richness_fill(
       cluster_load_pairs4(c_lo, &vc0, &vc1);
       const v4d vln_p_lo = cluster_spline_horner4(vy0, vy1, vc0, vc1, vt, h);
 
-      // scalar: ln_p_hi = cluster_p1h_row(nl, i + 1, lnk, 0), the upper
-      // a row
+      // scalar: ln_p_hi = cluster_p1h_row(nl, i + 1, lnk, 0), the upper a row
       cluster_load_pairs4(y_hi, &vy0, &vy1);
       cluster_load_pairs4(c_hi, &vc0, &vc1);
       const v4d vln_p_hi = cluster_spline_horner4(vy0, vy1, vc0, vc1, vt, h);

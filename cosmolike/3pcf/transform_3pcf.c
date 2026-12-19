@@ -200,8 +200,7 @@ static double taper_fftlog_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// One kernel table entry: the analytic Bessel integral of one Fourier
-// mode.
+// One kernel table entry: the analytic Bessel integral of one Fourier mode.
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 //
@@ -305,8 +304,7 @@ static double complex kernel_fftlog_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Build one immutable FFTLog workspace: grids, kernel tables and FFTW
-// plans.
+// Build one immutable FFTLog workspace: grids, kernel tables and FFTW plans.
 //
 // The constructor runs five stages, marked by banners below:
 // validation, strides and allocation, bias tables, kernel tables, and
@@ -720,8 +718,7 @@ double* fftlog_input_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Forward step: tilt the worker's grid and save its Fourier
-// coefficients.
+// Forward step: tilt the worker's grid and save its Fourier coefficients.
 //
 // The worker's input slice holds f(ell1,ell2). This function
 // multiplies each cell by the bias factors ell1^(1/2-nu1) and
@@ -941,8 +938,7 @@ const double* fftlog_inverse_3pcf(
       const v2d first_factor =
           simde_mm_loadu_pd(work->selected_first+cell);
       const v2d first = simde_mm_mul_pd(normalized, first_factor);
-      // Multiply in the second-axis factors theta2^(1/2-nu2), loaded
-      // the same way.
+      // Multiply in the second-axis factors theta2^(1/2-nu2), loaded alike.
       const v2d second_factor =
           simde_mm_loadu_pd(work->selected_second+cell);
       const v2d second = simde_mm_mul_pd(first, second_factor);
@@ -1012,8 +1008,7 @@ const double* fftlog_inverse_3pcf(
 //
 // PHYSICAL DERIVATION & LOGIC FLOW
 //
-// The target is the angular coupling function of the multipole
-// transform,
+// The target is the angular coupling function of the multipole transform,
 //
 //   G_ML(psi) = 4*pi integral_0^pi P_L(cos delta)
 //                        cos(2 beta_bar + M delta) d delta,
@@ -1209,8 +1204,7 @@ void legendre_coupling_3pcf(
     exit(1);
   }
 
-  // calloc1d takes an int element count, so the table must also fit
-  // an int.
+  // calloc1d takes an int element count, so the table must also fit an int.
   if (stride*stride > (size_t)INT_MAX) {
     log_fatal("legendre_coupling_3pcf: size overflow");
     exit(1);
@@ -1431,8 +1425,7 @@ static double complex spin_phase_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Build one immutable geometry plan for the natural-component
-// transform.
+// Build one immutable geometry plan for the natural-component transform.
 //
 // The constructor runs six stages, marked by banners below:
 // validation; sizes and allocation; the radial selection and the FFT
@@ -2332,8 +2325,7 @@ void transform_natural_3pcf(
 
 
 // ---------------------------------------------------------------------------
-// Natural components contracted into real aperture-mass third
-// moments.
+// Natural components contracted into real aperture-mass third moments.
 //
 // The aperture statistic weights the four components over every
 // triangle (threepcf.c). This entry point computes the

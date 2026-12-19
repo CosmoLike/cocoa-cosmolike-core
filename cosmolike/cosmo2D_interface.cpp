@@ -7,6 +7,9 @@
 #include <cmath>
 #include <utility>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using spdlog::debug;
 using spdlog::critical;
@@ -156,8 +159,7 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
 // combo_3x2pt.yaml -> the likelihood calls init_adopt_limber_gs(0) and
 // the next data vector uses the non-Limber path.
 //
-// No cache key is bumped here: w_gammat_tomo keys its cache on the flag
-// itself.
+// No cache key is bumped here: w_gammat_tomo keys its cache on the flag.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
@@ -193,8 +195,7 @@ void init_adopt_limber_gs(const int adopt_limber_gs)
 // call init_adopt_limber_gg(1), and the next data vector uses Limber
 // w(theta).
 //
-// No cache key is bumped here: w_gg_tomo keys its cache on the flag
-// itself.
+// No cache key is bumped here: w_gg_tomo keys its cache on the flag.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
@@ -222,8 +223,9 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 // project's init_accuracy_boost binding, after validate_accuracy_boost.
 //
 // Writes:
-//   - the four angular grids, each ceil(baseline * accuracy_boost), at
-//     least 4 nodes; a coarse grid whose baseline is 0 (exact
+//   - the four angular grids, each ceil(baseline * accuracy_boost),
+//     which checked_grid_nodes requires to be at least 4 (else
+//     critical() + exit(1)); a coarse grid whose baseline is 0 (exact
 //     quadrature on every dense node) stays 0;
 //   - Ntable.high_def_integration (the quadrature level) and the
 //     per-probe node factors Ntable.integration_accuracy_ss, _gs, _gg.
@@ -238,7 +240,7 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 //   - every probe factor finite, > 0 and at most INT_MAX/8192, so the
 //     factor times the 8192-node cap of the quadrature ladders fits in
 //     an int.
-// Errors name the Python binding (init_accuracy_boost).
+// The probe-factor errors name the Python binding (init_accuracy_boost).
 //
 // Cache invalidation:
 // none here; the project binding draws a new Ntable.random after
@@ -276,6 +278,8 @@ void apply_cosmo2D_accuracy_boost(
     {"integration_accuracy_gs"sv, integration_accuracy_gs},
     {"integration_accuracy_gg"sv, integration_accuracy_gg},
   };
+  // Structured binding: name and factor are the .first and .second of each
+  // pair, bound by const reference (no copy).
   for (const auto& [name, factor] : probe_factors) {
     if (!std::isfinite(factor) || factor <= 0.0 ||
         factor > INT_MAX / 8192.0) {

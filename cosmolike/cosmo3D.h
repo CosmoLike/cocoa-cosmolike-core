@@ -80,8 +80,7 @@ void set_chi_bucket_index(void);
 // P in (c/H0)^3 units
 double p_lin(const double k, const double a);
 
-// linear cold dark matter + baryon spectrum (cosmology.lnPL_cb); units
-// as p_lin
+// linear cold dark matter + baryon P(k, a) (cosmology.lnPL_cb); units as p_lin
 double p_lin_cb(const double k, const double a);
 
 // Cold dark matter + baryon density fraction, Omega_m - Omega_nu
@@ -91,8 +90,7 @@ double omega_halo_field(void);
 // when it is enabled; units as p_lin
 double p_nonlin(const double k, const double a);
 
-// P(k, a) of the run mode: p_lin for "linear", else p_nonlin; units as
-// p_lin
+// P(k, a) of the run mode: p_lin if "linear", else p_nonlin; units as p_lin
 double Pdelta(double k_NL, double a); // k in (c/H0)^-1 units
 
 // forget the run-mode latch of Pdelta (init_cosmo_runmode, initial_setup)

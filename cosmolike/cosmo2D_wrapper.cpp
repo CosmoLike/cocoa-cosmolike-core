@@ -143,6 +143,8 @@ py::tuple xi_pm_tomo_cpp()
     }
   }
 
+  // cube_to_arr on a non-const local cube moves its buffer (cubes of up to
+  // 64 entries are copied) into a heap Cube the numpy array owns and frees
   return py::make_tuple(carma::cube_to_arr(xp), carma::cube_to_arr(xm));
 }
 

@@ -373,6 +373,8 @@ void set_nuisance_ia_halo_cpp(
     exit(1);
   }
 
+  // the braced list is a std::initializer_list of three pointers: one
+  // loop checks every input without copying the columns
   for (const arma::Col<double>* values : {&ia_halo, &ia_red, &ia_hod}) {
     if (!values->is_finite()) {
       spdlog::critical("{}: IA nuisance values must be finite", fname);
@@ -389,6 +391,7 @@ void set_nuisance_ia_halo_cpp(
 
   // --- 2. WRITE, NOTING ANY CHANGE ---
 
+  // write captures by reference ([&]): it sets cache_update of this scope
   int cache_update = 0;
   auto write = [&](const arma::Col<double>& v, double* dst) {
     for (int j=0; j<static_cast<int>(v.n_elem); j++) {

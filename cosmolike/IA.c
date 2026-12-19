@@ -92,8 +92,8 @@ static const double KE[31] =
 // One of them must run before the IA_NLA_LF model is evaluated: f_red_LF
 // and A_LF stop while LF_coefficients is unset.
 //
-// Side effects: changes only the file-scope LF_coefficients; no cache key
-// is redrawn.
+// Side effects: overwrites the file-scope LF_coefficients and increments
+// the IA cache key nuisance.random_ia, so tables keyed on it rebuild.
 // ---------------------------------------------------------------------------
 void set_LF_GAMA(void)
 {

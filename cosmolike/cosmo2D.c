@@ -27,6 +27,31 @@
 #include "simde/x86/avx2.h"
 #include "simde/x86/fma.h"
 
+// ---------------------------------------------------------------------------
+// Base Gauss-Legendre orders of the Limber rules: ss_gl_order (shear),
+// gs_gl_order (galaxy-shear) and gg_gl_order (galaxy clustering).
+//
+// The argument is the ladder index level = abs(Ntable.high_def_integration),
+// which init_accuracy_boost sets from the yaml key integration_accuracy.
+// The return value is the node count of one rule, that is, of one panel:
+//   - levels 0 to 6 read the table; every higher level gets 8192 nodes;
+//   - the caller scales the count by Ntable.integration_accuracy_<probe>
+//     (malloc_gslint_glfixed_scaled).
+//
+// The three ladders differ only at the low levels:
+//   - gs starts below ss (64 against 96) and agrees with it from level 1;
+//   - gg runs one level ahead of ss through level 3.
+//
+// Equal counts do not give equal node densities. The ss rule covers the
+// whole source range in one panel (shear_nodes, which can also raise its
+// order at source cutoffs). The gs and gg rules cover the Limber range of
+// one lens bin, in up to two panels (create_cosmo_nodes_lens).
+//
+// Levels 0 to 4 use only orders whose nodes GSL stores precomputed, and
+// 1024 is the largest of them. So gg reaches 1024 at level 3 and keeps it
+// at level 4. From level 5 on the three ladders agree, and GSL computes
+// the nodes when it allocates the table.
+// ---------------------------------------------------------------------------
 static int ss_gl_order(const int level)
 {
   static const int order[] = {96, 128, 256, 512, 1024, 2048, 4096};
@@ -1997,9 +2022,10 @@ void free_cosmo_nodes(cosmo_nodes* cn) {
   free(cn->data);
 }
 
-// The last shear rule of this model, for numerical diagnostics. A
-// reset makes a previous model's order unavailable. Zero also marks
-// an unresolved cutoff, so it cannot certify a convergence comparison.
+// The order of the last shear rule, for numerical diagnostics.
+// reset_Ntable_struct advances ntable_reset_epoch, which hides the order
+// of the previous setup. Zero also marks an unresolved cutoff, so it
+// cannot certify a convergence comparison.
 static int resolved_shear_order;
 static uint64_t shear_rule_epoch;
 
@@ -2009,11 +2035,28 @@ int get_shear_quadrature_nodes(void)
 }
 
 // ---------------------------------------------------------------------------
-// Keep one Gauss-Legendre grid for every shear pair. A shifted source
-// distribution with a nonzero final sample has a jump at its cutoff e.
-// A step equal to one below e and zero above integrates to e - amin.
-// Transfer the missing weight across e so that this step and the total
-// interval are both integrated exactly. Geometry and n(z) are unchanged.
+// The shear rule: one Gauss-Legendre grid on [amin, amax], shared by
+// every shear pair.
+//
+// A shifted source distribution with a nonzero final sample has a jump
+// at its cutoff e. A step equal to one below e and zero above integrates
+// to e - amin. When at least two bins have nonzero final samples,
+// shear_cutoffs lists the distinct interior jumps. For each one, move
+// weight between the two nodes bracketing e. A successful transfer
+// integrates the step and preserves the total weight up to roundoff.
+// The nodes, the geometry at the nodes and n(z) do not change.
+//
+// Retries. A cutoff needs a gap of its own between two nodes, and both
+// weights must stay positive after the transfer. Otherwise the rule
+// doubles its order and starts again, up to limit nodes.
+//
+// At the limit the function keeps the finest estimate and logs a warning:
+//   - cutoffs that share a gap act as one cutoff at the midpoint of the
+//     first and the last;
+//   - a cutoff outside the nodes, or without a positive transfer, keeps
+//     the weights.
+// get_shear_quadrature_nodes then returns zero, so this rule cannot
+// certify a convergence test.
 //
 // Only the data-vector shear rule and its scale-cut normalization use
 // this correction. The Gaussian covariance builds its own common rule.
@@ -2028,8 +2071,8 @@ static cosmo_nodes shear_nodes(
   const int nedge = shear_cutoffs(amin, amax, edges);
   cosmo_nodes cn = create_cosmo_nodes(amin, amax, rule);
 
-  // Limit automatic refinement to the largest order in the DES shear
-  // check. Never reduce a larger order explicitly requested by a caller.
+  // Stop doubling at 32768 nodes if a cutoff remains unresolved.
+  // Keep a larger order explicitly requested by the caller.
   const int limit = 32768;
   int unresolved = 0;
   while (nedge > 0) {
@@ -2127,8 +2170,7 @@ static cosmo_nodes shear_nodes(
 // ---------------------------------------------------------------------------
 static double amax_lens_nz(const int ni)
 {
-  // the redshift floor of amax_lens: it keeps a < 1, where the kernels
-  // are defined
+  // redshift floor of amax_lens: it keeps a < 1, where the kernels are defined
   const double z_floor = 0.001;
 
   const double zmin =
@@ -2276,7 +2318,8 @@ cosmo_nodes create_cosmo_nodes_lens(
 // place of PK - they are complete correlators, not factors that multiply
 // PK:
 // - C1*bta picks the density-weighted kernels ta_dE and ta;
-// - 5*C2 picks the mixed kernels mixA+mixB and mixEE;
+// - 5*C2 picks the tidal-torquing kernels mixA+mixB (A_{0|E2} and
+//   B_{0|E2} of Blazek et al. 2019, both E mode) and mixEE;
 // - 25*C2*C2 picks the tidal-tidal kernel tt (the 5 and 25 are
 //   explained below).
 //
@@ -2307,8 +2350,9 @@ cosmo_nodes create_cosmo_nodes_lens(
 //   ta_dE1 - g4 * P_ta_dE1(k): tidal-density E-mode kernel (FPTIA_TA_DE1)
 //   ta_dE2 - g4 * P_ta_dE2(k): tidal-density E-mode kernel (FPTIA_TA_DE2)
 //   ta     - g4 * P_ta(k): tidal-alignment one-loop kernel (FPTIA_TA_0E0E)
-//   mixA   - g4 * P_mixA(k): mixed A one-loop kernel (FPTIA_MIX_A)
-//   mixB   - g4 * P_mixB(k): mixed B one-loop kernel (FPTIA_MIX_B)
+//   mixA   - g4 * P_mixA(k): A_{0|E2}, tidal-torquing kernel (FPTIA_MIX_A)
+//   mixB   - g4 * P_mixB(k): B_{0|E2}, tidal-torquing kernel; an E-mode
+//            term, "B" names the correlator (FPTIA_MIX_B)
 //   mixEE  - g4 * P_mixEE(k): mixed EE one-loop kernel (FPTIA_MIX_DEE)
 //
 // Returns:
@@ -3133,8 +3177,7 @@ void dC_ss_dlnk_tomo_limber_work(
     CEE = (double**) malloc2d(NSIZE, nell);
     CBB = (double**) malloc2d(NSIZE, nell);
 
-    // radial weights and IA amplitudes per (bin, node), as in
-    // C_ss_tomo_limber_work
+    // radial weights, IA amplitudes per (bin, node) as in C_ss_tomo_limber_work
     #pragma omp parallel for schedule(static)
     for (int p = 0; p < cn.npts; p++) {
       const double a    = cn.data[CN_A][p];
@@ -3589,8 +3632,7 @@ double C_ss_tomo_limber(
       coarse_curv = NULL;
     }
 
-    // size the coarse grid (0 = off), then its nodes and the
-    // fine-to-coarse map
+    // size the coarse grid (0 = off), then its nodes and fine-to-coarse map
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
@@ -3922,8 +3964,9 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 //   BTA     - IA_BTA(a, D, ns): density weighting of tidal field
 //   ta_dE1  - g4 * P_ta_dE1(k): tidal-density kernel (FPTIA_TA_DE1)
 //   ta_dE2  - g4 * P_ta_dE2(k): tidal-density kernel (FPTIA_TA_DE2)
-//   mixA    - g4 * P_mixA(k): mixed A kernel (FPTIA_MIX_A)
-//   mixB    - g4 * P_mixB(k): mixed B kernel (FPTIA_MIX_B)
+//   mixA    - g4 * P_mixA(k): A_{0|E2}, tidal-torquing kernel (FPTIA_MIX_A)
+//   mixB    - g4 * P_mixB(k): B_{0|E2}, tidal-torquing kernel; an E-mode
+//             term, "B" names the correlator (FPTIA_MIX_B)
 //   b1      - gb1(z, nl): linear galaxy bias
 //   bmag    - gbmag(z, nl): magnification bias coefficient
 //   oneloop - one-loop galaxy bias correction (from bias_oneloop_core)
@@ -4861,7 +4904,7 @@ void C_gs_tomo_limber_linpsopt_nointerp_ells(
     const int nell,          // number of multipole values
     const int NSIZE,         // number of ggl power spectra
     const int use_linear_ps, // 1 = P_lin + linear kernels, 0 = full model
-    double** out             // output [NSIZE][nell]
+    double** out             // C_l^gs: full model or linear term [NSIZE][nell]
   )
 {
   if (0 == use_linear_ps) {
@@ -4891,7 +4934,7 @@ void C_gs_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of ggl power spectra
-    double** out         // output [NSIZE][nell]
+    double** out         // Limber C_l^gs, full model [NSIZE][nell]
   )
 {
   C_gs_tomo_limber_linpsopt_nointerp_ells(ells, nell, NSIZE, 0, out);
@@ -5204,8 +5247,7 @@ double C_gs_tomo_limber(
       // list of the same length moves every row
       fdiff2(cache[12], tomo.random_ggl))
   {
-    // per-lens-bin nodes (split rule with magnification, see
-    // create_cosmo_nodes_lens)
+    // per-lens-bin nodes, split with magnification (create_cosmo_nodes_lens)
     cosmo_nodes cn_all[redshift.clustering_nbin];
     for (int zl = 0; zl < redshift.clustering_nbin; zl++) {
       cn_all[zl] = create_cosmo_nodes_lens(zl, w);
@@ -6376,7 +6418,7 @@ void C_gg_tomo_limber_linpsopt_nointerp_ells(
     const int nell,          // number of multipole values
     const int NSIZE,         // number of gg power spectra
     const int use_linear_ps, // 1 = P_lin, no one-loop bias; 0 = full model
-    double** out             // output [NSIZE][nell]
+    double** out             // C_l^gg: full model or linear term [NSIZE][nell]
   )
 {
   if (0 == use_linear_ps) {
@@ -6407,7 +6449,7 @@ void C_gg_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra
-    double** out         // output [NSIZE][nell]
+    double** out         // Limber C_l^gg, full model [NSIZE][nell]
   )
 {
   C_gg_tomo_limber_linpsopt_nointerp_ells(ells, nell, NSIZE, 0, out);
@@ -6803,8 +6845,7 @@ void set_gg_kwindow(
     }
   }
 
-  // switch the window on; the nonce change invalidates the cross-pair
-  // stash
+  // switch the window on; the nonce change invalidates the cross-pair stash
   gg_kwin.npairs = gg_cross_npairs;
   gg_kwin.kmax = kmax;
   gg_kwin.keep_ir = keep_ir;
@@ -7724,7 +7765,7 @@ void C_gg_cross_tomo_limber_work(
 void C_gg_cross_tomo_limber_nointerp_ells(
     const double* ells,  // multipole values (length nell)
     const int nell,      // number of multipole values
-    double** out         // output [gg_cross_npairs][nell]
+    double** out         // pair C_l^gg, full model [gg_cross_npairs][nell]
   )
 {
   const int npairs = gg_cross_npairs;

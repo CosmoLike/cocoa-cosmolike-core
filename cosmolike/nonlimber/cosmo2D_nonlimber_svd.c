@@ -324,12 +324,10 @@ static void C_gg_lowrank_decomp_work(
   // svd_matrix[bin] holds M before the call and U after it.
   // -------------------------------------------------------------------------
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  static gsl_matrix*** svd_mats = NULL; // [2][nbins]: slot 0 holds M
-                                        // (U in place after the SVD),
-                                        // slot 1 holds V
-  static gsl_vector*** svd_vecs = NULL; // [2][nbins]: slot 0 the
-                                        // singular values, slot 1 the
-                                        // GSL scratch
+  // [2][nbins]: slot 0 holds M (U in place after the SVD), slot 1 holds V
+  static gsl_matrix*** svd_mats = NULL;
+  // [2][nbins]: slot 0 the singular values, slot 1 the GSL scratch
+  static gsl_vector*** svd_vecs = NULL;
   static double** kgrid = NULL;          // [1][NK]: one ln k grid, every bin
   static double** zgrid = NULL;          // [nbins][NZ]
   static double** nz_weight = NULL;      // [nbins][NZ]
@@ -1616,8 +1614,7 @@ static double** C_cl_tomo_lowrank_core(
             vres[i][k][q] += ct*plin*invgf2piv[i];
           }
           if (1 == nlk) {
-            // the one-loop velocity spectra (nl_kaiser_loop; pass 2
-            // multiplies in k^3)
+            // one-loop velocity spectra (nl_kaiser_loop); k^3 enters in pass 2
             const double v[6] = {Fy[i][0][k][q], Fy[i][1][k][q],
                                  Fy[NLK0 + i][0][k][q],
                                  Fy[NLK0 + i][1][k][q],

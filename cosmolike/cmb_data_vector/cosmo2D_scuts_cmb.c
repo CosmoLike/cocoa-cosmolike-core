@@ -23,8 +23,7 @@
 
 
 // ---------------------------------------------------------------------------
-// Legendre sums with a multipole filter, for every spectrum nz and theta
-// bin i:
+// Legendre sums with a multipole filter, for every spectrum nz and theta bin i:
 //
 //   w_vec[nz*ntheta + i] = sum_{l=lmin}^{lmax-1} (Pl[i][l]*filter[l])*Cl[nz][l]
 //
@@ -235,8 +234,7 @@ double dC_ks_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table;
-  // grid = table grid: ln l (lnl_min, lnl_max, dlnl) and ln k (lnk_min,
-  // lnk_max, dlnk)
+  // table grid: ln l (lnl_min, lnl_max, dlnl), ln k (lnk_min, lnk_max, dlnk)
   static scuts_log_grid grid;
   static int nell;
   static int nlnk;
@@ -452,8 +450,7 @@ double dlnC_ks_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table;
-  // grid = table grid: ln l (lnl_min, lnl_max, dlnl) and ln k (lnk_min,
-  // lnk_max, dlnk)
+  // table grid: ln l (lnl_min, lnl_max, dlnl), ln k (lnk_min, lnk_max, dlnk)
   static scuts_log_grid grid;
   static int nell;
   static int nlnk;
@@ -611,8 +608,7 @@ double dlnC_ks_dlnk_tomo_limber(
 // ---------------------------------------------------------------------------
 // RF of C_ks over kmax, exact from the tabulated response.
 //
-// RF(kmax) is the fraction of the total absolute log response below
-// kmax,
+// RF(kmax) is the fraction of the total absolute log response below kmax,
 //
 //   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
 //            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,
@@ -1204,8 +1200,7 @@ double dlnw_ks_dlnk_tomo(
 // ---------------------------------------------------------------------------
 // RF of w_ks over kmax, exact from the tabulated response.
 //
-// RF(kmax) is the fraction of the total absolute log response below
-// kmax,
+// RF(kmax) is the fraction of the total absolute log response below kmax,
 //
 //   RF(kmax) = int_(-inf)^(ln kmax) |dlnX/dlnk| dlnk
 //            / int_(-inf)^(+inf)    |dlnX/dlnk| dlnk,

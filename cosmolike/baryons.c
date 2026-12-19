@@ -10137,8 +10137,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     H5Dclose(dtset);
       H5Fclose(fid);
 
-    // the bilinear interpolator on the (log10 k, a) grid, as in
-    // set_baryon_arrays_generic
+    // bilinear (log10 k, a) interpolator, as in set_baryon_arrays_generic
     bary.T = gsl_interp2d_bilinear;
     bary.interp2d = gsl_interp2d_alloc((const gsl_interp2d_type*) bary.T, 
                                         bary.Nk_bins, bary.Na_bins);

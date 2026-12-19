@@ -11,6 +11,9 @@
 #include <cmath>
 #include <cstring>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using spdlog::debug;
 using spdlog::critical;
@@ -41,8 +44,7 @@ void init_cosmo_runmode(const bool is_linear)
   debug("{}: {}", fname, errbegins);
   std::string mode = is_linear ? "linear" : "Halofit";
   const size_t size = mode.size();
-  // a new run mode must reach Pdelta's latch and every table built from
-  // the previous P(k)
+  // a new run mode must reach Pdelta's latch and every P(k)-based table
   if (strcmp(pdeltaparams.runmode, mode.c_str()) != 0) {
     reset_pdelta_dispatch();
     cosmology.random = RandomNumber::get_instance().get();
@@ -159,6 +161,9 @@ void set_cosmological_parameters(
 //
 // Validation: equal input sizes and at least 5 points, else critical() +
 // exit(1); NaN entries abort inside the fill.
+//
+// io_z and io_chi are std::span views (C++20) of the caller's arrays: a
+// pointer and a length, read during the call and never stored.
 //
 // Parameters:
 //   io_z   - redshift grid (>= 5 points)
@@ -287,8 +292,7 @@ void set_growth(
     critical(size_mismatch, fname, incompatible_size, io_z.size(), io_G.size());
     exit(1);
   }
-  // the stencil needs stencil_width (= 5) nodes even at the two ends of
-  // the table
+  // the stencil needs stencil_width (= 5) nodes even at both table ends
   if (io_z.size() < static_cast<size_t>(stencil_width)) [[unlikely]] {
     critical("{}: the growth table has {} nodes; the five-point stencil "
              "of the growth rate f needs at least {}", fname, io_z.size(),
@@ -533,8 +537,7 @@ void set_linear_power_spectrum(
       }
     }
 
-    // then the two axes: the log10 k axis sits in column nz, the z axis
-    // in row nk
+    // then the two axes: log10 k sits in column nz, z in row nk
     for (int i=0; i<cosmology.lnPL_nk; i++) {
       if (fdiff(cosmology.lnPL[i][cosmology.lnPL_nz], io_log10k[i])) {
         cache_update = 1;
@@ -619,8 +622,8 @@ void set_linear_power_spectrum(
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
           if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j])) {
-          invalid_index = std::min(invalid_index, i);
-        }
+            invalid_index = std::min(invalid_index, i);
+          }
           cosmology.lnPL[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j];
         }
       }
@@ -879,8 +882,7 @@ void set_non_linear_power_spectrum(
     cosmology.lnP_nz = static_cast<int>(io_z.size());
     // -----------------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
-    // p_nonlin uses these fields to skip the per-call binary search on
-    // log10k & z
+    // p_nonlin reads these fields to skip a binary search on log10k and z
     // -----------------------------------------------------------------------
     {
       // log10k axis: required to be a single uniform segment.
@@ -938,8 +940,8 @@ void set_non_linear_power_spectrum(
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
           if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j])) {
-          invalid_index = std::min(invalid_index, i);
-        }
+            invalid_index = std::min(invalid_index, i);
+          }
           cosmology.lnP[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j];
         }
       }

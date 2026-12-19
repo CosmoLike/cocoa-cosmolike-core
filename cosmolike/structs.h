@@ -302,10 +302,9 @@ typedef struct
                        // coarse ln k of p_gm/p_gg; the u_KS axes)
   int halo_uks_m[NUKS_M];  // u_KS dense refinement factors; slots UKS_M_*
   // mass-function table sizes, one entry per like.halo_model[0] option
-  // (HMF_TINKER_2010: the tinker_alpha normalization table)
-  int halo_hmf_n[2][MAX_SIZE_ARRAYS]; // [NODES_COARSE] exact aa nodes on
-                                      // [0.25, 1]; [NODES_DENSE] dense aa
-                                      // lookup nodes
+  // (HMF_TINKER_2010: the tinker_alpha normalization table): exact aa
+  // nodes on [0.25, 1] at [NODES_COARSE], dense lookup nodes at [NODES_DENSE]
+  int halo_hmf_n[2][MAX_SIZE_ARRAYS];
   int halo_nm;      // spectra GL mass nodes at high_def_integration 0
                     // (x2 at 1, x4 at 2, then 1024, GSL's largest
                     // tabulated rule, from 3 on; not boosted)
@@ -668,12 +667,10 @@ typedef struct
   double n_gal;                   // galaxy density per arcmin^2
   double sigma_e;                 // rms intrinsic ellipticity noise
   double area_conversion_factor;  // factor from deg^2 to radian^2:
-  double n_gal_conversion_factor; // factor from n_gal/arcmin^2 to
-                                  // n_gal/radian^2:
+  double n_gal_conversion_factor; // from n_gal/arcmin^2 to n_gal/radian^2
   double n_lens;                  // lens galaxy density per arcmin^2
   double m_lim;                   // limiting apparent magnitude of the
-                                  // source sample (IA luminosity-function
-                                  // model, IA.c)
+                                  // sources (IA luminosity function, IA.c)
   char name[CHAR_MAX_SIZE];
 } sur;
 

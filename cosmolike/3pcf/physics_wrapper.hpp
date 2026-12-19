@@ -70,6 +70,7 @@ class physics_owner_3pcf {
 
  private:
   // the owned C model; the deleter physics_destroy_3pcf releases it
+  // (decltype(&physics_destroy_3pcf) is that function's pointer type)
   std::unique_ptr<physics_model_3pcf, decltype(&physics_destroy_3pcf)> model;
 };
 

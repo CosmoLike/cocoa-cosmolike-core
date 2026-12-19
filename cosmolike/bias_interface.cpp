@@ -9,6 +9,9 @@
 #include <climits>
 #include <cmath>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using vector = arma::Col<double>;
 using spdlog::debug;
@@ -82,15 +85,14 @@ void init_include_HOD_GX(const int include_HOD_GX)
 // B1_PER_BIN_EVOLV, B1_PER_BIN_PASS_EVOLV, B1_GROWTH_SCALING,
 // B1_POWER_LAW). Amplitudes arrive separately via set_nuisance_*_bias.
 //
-// A changed code redraws nuisance.random_galaxy_bias, the key of every
-// galaxy-bias consumer.
+// A changed code redraws nuisance.random_galaxy_bias, the galaxy-bias key.
 //
 // The codes arrive as doubles, like every vector argument of these
 // setters (arma::Col<double>), so each entry is checked to be finite and
 // inside the int range before the conversion to int.
 //
-// Validation: input size <= MAX_SIZE_ARRAYS and no NaN entries, else
-// critical() + exit(1).
+// Validation: input size <= MAX_SIZE_ARRAYS; each code finite, integral
+// and between 0 and the last model of its row; else critical() + exit(1).
 //
 // Parameters:
 //   bias_z_evol_model - evolution-model code per bias slot (layout in the
@@ -431,8 +433,7 @@ void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
     exit(1);
   }
 
-  // scan: NaN entries stop; record whether some bin has b2 != 0 or
-  // bs2 != 0
+  // scan: non-finite entries stop; note whether any bin has b2 or bs2 != 0
   int any_b2 = 0;
   int any_bs2 = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {

@@ -31,7 +31,11 @@
 #include <fstream>
 #include <string_view>
 #include <utility>
-using namespace std::literals; // enables "sv" literal
+// "..."sv (std::literals) makes a std::string_view: a pointer and a
+// length into the literal, which lives for the whole run; nothing is
+// copied. [[unlikely]] (C++20) marks a branch as rare, a hint for the
+// compiler's code layout that never changes a result.
+using namespace std::literals;
 
 // boost library
 #include <boost/algorithm/string.hpp>
@@ -880,6 +884,9 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
 // mode). mode picks the binning: Space::real (angular bins,
 // Ntable.Ntheta) or Space::fourier (multipole bands, like.ell). name is
 // the loader that error messages ask to call again ("init_data_real").
+//
+// The constructor receives name by value. std::move selects the string
+// move constructor for init_name. A short name can still be copied.
 DataVectorLayout::DataVectorLayout(Space mode, std::string name)
     : space(mode),
       uses_band_centers(Space::fourier == mode),
@@ -947,7 +954,9 @@ void DataVectorLayout::append(
     }
   }
 
-  // The checks passed: store the block at the end of the layout.
+  // Move the name and forced-zero list into the block, then append it.
+  // std::move allows each destination to take over the source's storage.
+  // None of the three local values is read again.
   DataVectorBlock block{};
   block.name = std::move(name);
   block.size = static_cast<int>(count);
@@ -971,8 +980,7 @@ const DataVectorBlock& DataVectorLayout::block(std::string_view name) const
   exit(1);
 }
 
-// The size of every block, in file order (the projects'
-// compute_data_vector_*_sizes bindings).
+// Every block size, in file order (compute_data_vector_*_sizes bindings).
 std::vector<int> DataVectorLayout::sizes() const
 {
   std::vector<int> result;
@@ -982,8 +990,7 @@ std::vector<int> DataVectorLayout::sizes() const
   return result;
 }
 
-// The 0-based offset of every block, in file order (the projects'
-// compute_data_vector_*_starts bindings).
+// 0-based block offsets, in file order (compute_data_vector_*_starts bindings)
 std::vector<int> DataVectorLayout::starts() const
 {
   std::vector<int> result;
@@ -996,8 +1003,7 @@ std::vector<int> DataVectorLayout::starts() const
 // ---------------------------------------------------------------------------
 // Class IP MEMBER FUNCTIONS
 // ---------------------------------------------------------------------------
-// The one measurement of the process: a function-local static, built at
-// first use.
+// The process's one measurement: a function-local static built at first use
 IP& IP::get_instance()
 {
   static IP survey;
@@ -1047,11 +1053,10 @@ int IP::get_ndata_sqzd() const
 //   - same_bands: when the layout uses band centers, like.ell against the
 //     recorded centers;
 //   - layout_ != current: the layout itself (space, uses_band_centers,
-//     loader name, every block field and the bin pairs);
+//     shear_band_limit, init_name, every block field, bin_pairs);
 //   - kept_.empty(): a mask must be loaded.
 //
-// Any difference gives critical() + exit(1), with a request to call the
-// loader (current.init_name) again.
+// Any difference: critical() + exit(1), asking to rerun current.init_name.
 //
 // Parameters:
 //   current - the layout the caller is about to fill or compare
@@ -1065,11 +1070,14 @@ void IP::check_layout(const DataVectorLayout& current) const
     (this->ntheta_ == Ntable.Ntheta &&
      this->theta_range_[0] == Ntable.vt[RANGE_MIN] &&
      this->theta_range_[1] == Ntable.vt[RANGE_MAX]);
+  // std::equal reads band_centers_.size() values from like.ell; the size
+  // test before it (&& stops at the first false) keeps the read in range.
   const bool same_bands = !current.uses_band_centers ||
     (like.Ncl > 0 && like.ell != nullptr &&
      this->band_centers_.size() == static_cast<size_t>(like.Ncl) &&
      std::equal(this->band_centers_.begin(), this->band_centers_.end(),
                 like.ell));
+  // No operator!= is declared: C++20 rewrites a != b as !(a == b).
   if (!same_angles || !same_bands || this->layout_ != current ||
       this->kept_.empty()) [[unlikely]] {
     critical("IP: the measurement binning changed, the layout changed or "
@@ -1138,6 +1146,7 @@ void IP::set(
   }
   // A Python caller can catch a file parsing error. Never expose the
   // new mask without the corresponding measurements and inverse.
+  // catch (...) takes any exception; throw; rethrows that same one.
   try {
     this->set_mask(mask_file);
     this->set_data(data_file);
@@ -1363,8 +1372,7 @@ static bool is_npy_file(const std::string& file_name)
 //   - a payload whose byte count is not n(n+1)/2 x 8, checked before the
 //     vector is allocated (so a file with bytes left over fails too).
 //
-// The caller checks the magic bytes with is_npy_file; this function does not
-// check them again.
+// The caller checks the magic bytes (is_npy_file); they are not checked again.
 //
 // Parameters:
 //   file_name - the .npy file
@@ -1489,6 +1497,8 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
   const size_t npacked = static_cast<size_t>(entries);
+  // fields and rest below are views: they point into the literals, shape
+  // and compact, which all outlive the walk.
   const std::string shape = fmt::format("'shape':({},)", npacked);
   std::array<std::string_view, 3> fields = {
     "'descr':'<f8'", "'fortran_order':False", shape
@@ -1545,9 +1555,10 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
 
-  // peek() returns the next byte without reading it, or eof() at the end
-  // of the file. A byte left means the file is longer than its header
-  // says, for example two files joined.
+  // peek() returns the next byte as an int without reading it, or, at
+  // the end of the file, std::char_traits<char>::eof(), an int no byte
+  // can equal. A byte left means the file is longer than its header says,
+  // for example two files joined.
   if (std::char_traits<char>::eof() != input_file.peek()) [[unlikely]] {
     critical("{}: {}: bytes left after {} doubles", fname, file_name, npacked);
     exit(1);
@@ -1739,6 +1750,9 @@ void IP::set_inv_cov(const std::string& cov_filename)
   const matrix kept_covariance = this->get_cov_masked_sqzd();
   set_blas_single_threaded();
   {
+    // A scope guard: the constructor caps the OpenMP team at one and the
+    // destructor, at the closing brace, restores it. [[maybe_unused]]
+    // tells the compiler that the unused name is deliberate.
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
     for (int a=0; a<retained; a++) {
       if (!(kept_covariance(a,a) > 0.0)) [[unlikely]] {
@@ -1874,8 +1888,9 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
 // ---------------------------------------------------------------------------
 // 3x2pt DATA-VECTOR LAYOUT, FILL AND CALIBRATION
 // ---------------------------------------------------------------------------
-// The three stages of the mental model in generic_interface.hpp (above
-// struct DataVectorBlock): build the layout, fill, calibrate and score.
+// The three stages of a prediction, drawn in the lifecycle diagram of
+// generic_interface.hpp (above enum class Space): build the layout, fill,
+// calibrate and score.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -2081,8 +2096,7 @@ void fill_3x2pt_blocks(
     free(signal);
   }
 
-  // gg: the same two paths as gs, for the auto pair (nz, nz) of each
-  // lens bin.
+  // gg: the same two paths as gs, for the auto pair (nz, nz) per lens bin
   if (gg.enabled && gg.size > 0) {
     const int pairs = tomo.clustering_Npowerspectra;
     const int limber = like.adopt_limber[LIMBER_GG];
@@ -2149,8 +2163,7 @@ void calibrate_3x2pt_blocks(
     bool point_mass
   )
 {
-  // Validation: the layout against the loaded measurement, then the
-  // length of dv.
+  // Validation: the layout against the loaded one, then the length of dv.
   const IP& survey = IP::get_instance();
   survey.check_layout(layout);
   if (dv.n_elem != static_cast<arma::uword>(layout.size())) {
@@ -2188,8 +2201,7 @@ void calibrate_3x2pt_blocks(
       theta = compute_binning_real_space();
     }
 
-    // The point mass is added before the (1 + m) factor, so the factor
-    // also multiplies it.
+    // The point mass is added first, so the (1 + m) factor multiplies it.
     for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
       const int zs = ZS(nz);
       for (int i=0; i<bins; i++) {

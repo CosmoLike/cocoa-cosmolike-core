@@ -12,6 +12,9 @@
 #include <cstdlib>
 #include <stdexcept>
 
+// "..."sv (std::literals) makes a std::string_view of a string literal,
+// with no copy or allocation. [[unlikely]] (C++20) marks an error branch
+// as rare: an optimizer hint that changes no result.
 using namespace std::literals;
 using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
@@ -22,8 +25,7 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// Re-feed the loaded source and lens histograms through their sample
-// setters.
+// Re-feed the loaded source and lens histograms through the sample setters.
 //
 // An n(z) selection that changes how the stored histograms are read (the
 // reconstruction mode and factor, or the file conventions) must not wait
@@ -375,8 +377,7 @@ static void init_source_sample(std::string multihisto_file, const int Ntomo)
 }
 
 // ---------------------------------------------------------------------------
-// Count the tomographic power spectra entering the data vector and warm the
-// GGL pair maps.
+// Count the tomographic power spectra of the data vector; warm the pair maps.
 //
 // Writes tomo.shear_Npowerspectra = nbin (nbin + 1) / 2 (auto + cross),
 // tomo.ggl_Npowerspectra = number of lens-source pairs with
@@ -384,10 +385,10 @@ static void init_source_sample(std::string multihisto_file, const int Ntomo)
 // tomo.clustering_Npowerspectra = clustering_nbin (auto only).
 //
 // Cache invalidation:
-// bumps tomo.random_ggl and Ntable.random, then (when any pair survives)
-// touches ZL(0)/ZS(0)/N_ggl so the static pair maps of redshift_spline.c
-// rebuild here, single-threaded - never inside an OpenMP region (see the
-// inline comments).
+// bumps tomo.random_ggl and Ntable.random, then touches ZL(0)/ZS(0)/N_ggl
+// (when any ggl pair survives) and Z1/Z2/N_shear and ZCL1/ZCL2/N_CL, so
+// the static pair maps of redshift_spline.c rebuild here on one thread,
+// never inside an OpenMP region.
 //
 // Validation: redshift.shear_nbin and redshift.clustering_nbin must already
 // be set, else critical() + exit(1).
@@ -438,8 +439,7 @@ void init_ntomo_powerspectra()
     (void) ZS(0);
     (void) N_ggl(ZL(0), ZS(0));
   }
-  // the shear and clustering pair maps follow the bin counts: rebuild
-  // them here too
+  // rebuild the shear and clustering pair maps too: they follow the bin counts
   (void) Z1(0);
   (void) Z2(0);
   (void) N_shear(0, 0);
@@ -475,6 +475,8 @@ py::tuple read_redshift_distributions_from_files(
 {
   matrix lens_table = read_nz_sample(lens_multihisto_file,lens_ntomo);
   matrix source_table = read_nz_sample(source_multihisto_file,source_ntomo);
+  // mat_to_arr on a non-const local matrix moves its buffer (up to 16
+  // entries are copied) into a heap Mat the numpy array owns and frees
   return py::make_tuple(carma::mat_to_arr(lens_table), carma::mat_to_arr(source_table));
 }
 
@@ -1104,8 +1106,7 @@ void set_nuisance_shear_photoz(const vector& photoz_shift_s)
     }
   }
 
-  // a new key only when a value changed: g_tomo and the shear spectra
-  // rebuild
+  // a new key only when a value changed: g_tomo and the shear spectra rebuild
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_photoz_shear = RandomNumber::get_instance().get();
   }

@@ -380,6 +380,8 @@ class covariance_arguments {
         py::array_t<double, py::array::c_style> array =
             input_array_3pcf<double>(item.second, rank, notebook);
         covariance_finite(array);
+        // emplace inserts (name, array); std::move passes the Python reference
+        // on without a reference-count change and leaves array null.
         this->real.emplace(name, std::move(array));
       } else if (integer_vectors.count(name) || name == "row_fields") {
         // Integer arrays: row_fields is the one rank-2 entry.
@@ -625,8 +627,7 @@ class covariance_arguments {
     return static_cast<int>(this->real.at(name).size());
   }
 
-  // A quadrature's weight array must have exactly as many entries as
-  // its node array.
+  // A quadrature's weight array must be exactly as long as its node array.
   void equal_length(
     const char* name, // dictionary key or array label checked here
     const int expected // required array length
@@ -639,8 +640,7 @@ class covariance_arguments {
     }
   }
 
-  // A labeled matrix must match the row and column counts its
-  // physical labels promise.
+  // A labeled matrix must have the row and column counts its labels promise.
   void matrix_shape(
     const char* name, // dictionary key or array label checked here
     const int rows, // required first-axis length
@@ -1639,7 +1639,8 @@ void bind_threepcf_covariance(
 
   // The notebook twins copy each input into Armadillo storage
   // (notebook_input_3pcf), run the wrapper of covariance_wrapper.cpp
-  // and hand the Armadillo result to NumPy through CARMA.
+  // and hand the Armadillo result to NumPy through CARMA. Each twin is a
+  // lambda, an unnamed function that def stores as the Python callable.
   notebook.def("filtered_pair", [](
       const py::object& ell, // [nell], angular multipoles
       const py::object& ell_weights, // [nell], d ell quadrature
@@ -1710,6 +1711,8 @@ void bind_threepcf_covariance(
   // (borrowing), true into notebook (copying).
   for (const bool copying : {false, true}) {
     py::module_ target = copying ? notebook : production;
+    // [copying] captures the flag by value: each lambda keeps the value
+    // it had in its own pass of the loop.
     target.def("physical_covariance",
       [copying](
         py::handle model, // immutable physical model retained for this call

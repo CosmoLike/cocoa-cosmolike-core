@@ -550,8 +550,7 @@ void halo_samples_cluster_cov(
           // address; both elements exist because count == 2.
           simde_mm_storeu_pd(selected+node, vweight);
         } else {
-          // A final unpaired mass node (odd nmass): the same single
-          // multiplication.
+          // Unpaired last mass node (odd nmass): the same single product.
           selected[node] = number[0]*first;
         }
       }
@@ -626,8 +625,7 @@ void halo_samples_cluster_cov(
           // alignment requirement.
           simde_mm_storeu_pd(output+node, vweighted);
         } else {
-          // A final unpaired mass node (odd nmass): the same single
-          // multiplication.
+          // Unpaired last mass node (odd nmass): the same single product.
           output[node] = volume[node]*first;
         }
       }
@@ -1225,8 +1223,7 @@ void limber_cluster_cov(
         // the scratch row weighted[cluster]; no alignment is required.
         simde_mm_storeu_pd(qb+node, vweighted);
       } else {
-        // The unmatched final shell (node = nnode-1) uses the same one
-        // multiplication.
+        // Unmatched final shell (node = nnode-1): the same single product.
         qb[node] = q[node]*b[node];
       }
     }
@@ -1406,8 +1403,7 @@ void limber_cluster_cov(
         // different distances.
         const v2d vright = simde_mm_set_pd(right1[node], right0[node]);
 
-        // mul_pd: each cluster amplitude times its own partner window,
-        // rounded once.
+        // mul_pd: cluster amplitude times its own partner window, rounded once.
         const v2d vproduct = simde_mm_mul_pd(vleft, vright);
 
         // scalar: total = fma(product, measure[node], total)

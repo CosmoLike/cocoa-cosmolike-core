@@ -272,6 +272,8 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
     const size_t count = item.second.second;
     arma::Col<double> values(count);
     std::copy_n(item.second.first, count, values.memptr());
+    // std::move gives the map entry the column's buffer (tiny ones are
+    // copied); map entries never move, so the memptr() pointers stay valid.
     this->real.emplace(item.first, std::move(values));
   }
 
@@ -391,6 +393,8 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   double* mean_data = mean.memptr();
   double* packed_data = packed.memptr();
   {
+    // The unique_ptr makes the guard optional: when it holds one, leaving
+    // these braces destroys the guard, which takes the GIL back.
     std::unique_ptr<pybind11::gil_scoped_release> release;
     if (PyGILState_Check()) {
       release = std::make_unique<pybind11::gil_scoped_release>();
@@ -410,6 +414,7 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
     }
   }
 
+  // std::move lets the pair use the two Armadillo move constructors.
   return {
       std::move(mean),
       std::move(terms)

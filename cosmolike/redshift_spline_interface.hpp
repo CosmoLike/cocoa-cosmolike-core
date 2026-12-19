@@ -32,8 +32,7 @@ pybind11::tuple read_redshift_distributions_from_files(
     const int source_ntomo
   );
 
-// Read and install both n(z) files, then count the power spectra
-// (init_ntomo_powerspectra).
+// Read and install both n(z) files, then run init_ntomo_powerspectra.
 void init_redshift_distributions_from_files(
     std::string lens_multihisto_file,
     const int lens_ntomo,
@@ -41,8 +40,7 @@ void init_redshift_distributions_from_files(
     const int source_ntomo
   );
 
-// Galaxy-galaxy lensing pairs to drop: a flat list (lens0, source0,
-// lens1, source1, ...).
+// ggl pairs to drop, as a flat list (lens0, source0, lens1, source1, ...)
 void init_ggl_exclude(
     arma::Col<int> ggl_exclude
   );

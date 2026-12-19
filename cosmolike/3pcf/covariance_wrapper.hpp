@@ -51,6 +51,7 @@ class covariance_request_cpp_3pcf {
     const covariance_input_3pcf& input,
     int nsource // full source-bin count, including bins not selected
   );
+  // Copies are deleted: a copy's request would point into this object's maps.
   covariance_request_cpp_3pcf(
     const covariance_request_cpp_3pcf& // copying this owner is disabled
   ) = delete;

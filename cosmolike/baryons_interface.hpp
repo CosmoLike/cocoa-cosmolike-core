@@ -66,7 +66,7 @@ class BaryonScenario
     // a copy of all PCs, [data-vector entry][PC]
     arma::Mat<double> get_pcs() const;
 
-    // one entry: ci = data-vector entry (full layout), cj = PC index
+    // one entry: row = data-vector entry (full layout), col = PC index
     double get_pcs(const int row, const int col) const;
 
     // path recorded by set_sims_file
@@ -80,6 +80,9 @@ class BaryonScenario
     // PCs as columns, one row per entry of the full data-vector layout
     // (masked rows hold 0), in the units of the data vector
     arma::Mat<double> eigenvectors_;
+    // Private, and copies are deleted: only get_instance builds the one
+    // instance. Its static storage is zero-initialized first, so the
+    // flags start false and nscenarios_ at 0.
     BaryonScenario() = default;
     BaryonScenario(BaryonScenario const&) = delete;
 };

@@ -685,8 +685,7 @@ void gaussian_aperture_covariance_3pcf(
 // and the flattened offsets inside the worker loops stay inside their
 // allocations.
 //
-// Returns the product when it fits; otherwise the call stops with
-// log_fatal.
+// Returns the product when it fits; otherwise the call stops with log_fatal.
 static size_t covariance_product_3pcf(
   size_t first, // first array extent
   size_t second // second array extent; must be positive
@@ -2430,8 +2429,7 @@ static void covariance_profile_fill_3pcf(
       - plan->upper[radial_node]*plan->coefficient[radial_node + 1];
   }
 
-  // Evaluate the cubic on every fine node with Horner's scheme: the
-  // nested form
+  // Evaluate the cubic on every fine node with Horner's scheme: the nested form
   //
   //   a + dx*(b + dx*(c + dx*d))
   //
@@ -3951,8 +3949,7 @@ static double covariance_pb_3pcf(
 }
 
 
-// Gaussian and BB covariance of two cubic rows, evaluated in real
-// space.
+// Gaussian and BB covariance of two cubic rows, evaluated in real space.
 //
 // Derivation. Both estimators average over their center positions
 // inside the survey. For statistically stationary fields, the

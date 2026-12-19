@@ -49,9 +49,9 @@ static const double LANCZOS_P[] = {
 //   => ln(Gamma(z)) = ln(pi) - ln(sin(pi*z)) - ln(Gamma(1-z))
 // This recurses once with (1-z), which has Re(1-z) > 0.5.
 //
-// NOTE: This function is only used standalone for rare cases
-// The hot path uses lngamma_ratio instead, which computes ln(Gamma(a)) - ln(Gamma(b))
-// in a single fused pass for better performance and numerical stability.
+// No other function calls lngamma_lanczos; it calls itself once for the
+// reflection. g_m_vals and gamma_ratios use lngamma_ratio instead, which
+// computes ln(Gamma(a)) - ln(Gamma(b)) in a single fused pass.
 //
 // Parameters:
 //   z:  complex argument
@@ -144,7 +144,7 @@ void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long
 }
 
 // ---------------------------------------------------------------------------
-// gamma_ratios: Compute ratios of Gamma functions for the FFT-PT kernels.
+// gamma_ratios: Compute ratios of Gamma functions for the FAST-PT kernels.
 //
 // Evaluates g_l(nu, eta) = Gamma((l+nu+I*eta)/2) / Gamma((3+l-nu-I*eta)/2)
 // for each frequency mode i, where eta = eta[i].
@@ -177,7 +177,7 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
 }
 
 // ---------------------------------------------------------------------------
-// f_z: Compute the f(z) kernel for the FFT-PT algorithm.
+// f_z: Compute the f(z) kernel for the FAST-PT algorithm.
 //
 // Computes f(z) = sqrt(pi)/2 * 2^z * g_m(0.5, z_real - 0.5, z_imag)
 // where z = z_real + I*z_imag[i] for each frequency mode i.
@@ -196,7 +196,7 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
 // (Step 1) and the prefactor applied in Step 2.
 //
 // Parameters:
-//   z_real:  real part of z (the biasing exponent nu)
+//   z_real:  real part of z (J_abl passes p + 1, p = -5 - 2 nu - alpha - beta)
 //   z_imag:  array of imaginary parts (Fourier frequencies), length N
 //   fz:      output array of complex f(z) values, length N
 //   N:       number of frequency modes
@@ -213,7 +213,7 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
 
   // Step 2: Multiply by the prefactor sqrt(pi)/2 * 2^z.
   // The 2^z = exp(z * ln2) factor arises from the change of variables
-  // in the Hankel-like transform underlying FFT-PT.
+  // in the Hankel-like transform underlying FAST-PT.
   // M_LN2 = ln(2) from gsl/gsl_math.h, avoids recomputing log(2).
   const double sqrt_pi_2 = sqrt(M_PI) / 2.;
 
@@ -232,8 +232,8 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
 //   out[k] = sum_j  in1[j] * in2[k-j]
 // using the convolution theorem: FFT(in1) * FFT(in2) -> IFFT -> out.
 //
-// Used by IA_ta (deltaE2 term) and IA_mix (B term) for the direct
-// convolution integrals that do not go through J_abJ1J2Jk.
+// Used by get_FPT_IA (cosmolike/pt_cfastpt.c) for the IA_ta deltaE2 and
+// IA_mix B terms, the two convolutions that do not go through J_abJ1J2Jk.
 //
 // Design:
 // 1. Static caching of memory blocks and FFTW plans. The sizes N1 and

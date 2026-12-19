@@ -49,19 +49,19 @@ static inline double wigner_3j_jjj_000(int j1, int j2, int j3) {
   int sign = (halfJ % 2 ? -1 : 1);  // Overall sign: (-1)^(J/2)
 
   // Log-space computation to avoid factorial overflow:
-  // log(result) = log(Delta) + log((J/2)!) - log((J/2-j1)!) 
+  // log(result) = log(Delta) + log((J/2)!) - log((J/2-j1)!)
   //               - log((J/2-j2)!) - log((J/2-j3)!)
   // where log(Delta) = 0.5 * [lgamma(ab_c+1) + lgamma(ac_b+1) + lgamma(bc_a+1) - lgamma(J+2)]
   // using lgamma(n+1) = log(n!)
-   double log_delta = 0.5 * (lgamma(ab_c + 1) + 
-                             lgamma(ac_b + 1) + 
-                             lgamma(bc_a + 1) - 
-                             lgamma(J + 2));
+  double log_delta = 0.5 * (lgamma(ab_c + 1) +
+                            lgamma(ac_b + 1) +
+                            lgamma(bc_a + 1) -
+                            lgamma(J + 2));
 
-  double log_result = log_delta + 
-                      lgamma(halfJ + 1) - 
-                      lgamma(halfJ - j1 + 1) - 
-                      lgamma(halfJ - j2 + 1) - 
+  double log_result = log_delta +
+                      lgamma(halfJ + 1) -
+                      lgamma(halfJ - j1 + 1) -
+                      lgamma(halfJ - j2 + 1) -
                       lgamma(halfJ - j3 + 1);
 
   return sign * exp(log_result);
@@ -210,8 +210,8 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 //   Number of output rows written (always > 0, exits on error if 0)
 // ---------------------------------------------------------------------------
 int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
-            const double *coeff_A,
-                int capacity, int (*out)[Ncols], double *coeff_out) {
+                    const double *coeff_A, int capacity,
+                    int (*out)[Ncols], double *coeff_out) {
   if (Ncols < 5 || Nterms <= 0 || capacity <= 0 ||
       !terms || !coeff_A || !out || !coeff_out) {
     log_fatal("J_table_checked: invalid shape, capacity, or pointer");
@@ -225,22 +225,21 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
     const int l2    = terms[i][3];
     const int l     = terms[i][4];
     const double cA = coeff_A[i];
-  
+
     // J1 loop: couples (l, l2). Starts at |l-l2|, steps by 2 to satisfy
     // parity condition (1): (J1+l2+l) must be even.
     // w1 = w3j(J1, l2, l) is evaluated here and reused in inner loops.
     for (int J1 = abs(l-l2); J1 <= l+l2; J1 += 2) {
       double w1 = wigner_3j_jjj_000(J1, l2, l);
       if (w1 == 0.0) continue;
- 
+
       // J2 loop: couples (l1, l). Starts at |l1-l|, steps by 2 to satisfy
       // parity condition (2): (l1+J2+l) must be even.
       // w2 = w3j(l1, J2, l) is evaluated here and reused in the Jk loop.
-      for (int J2 = abs(l1-l); J2 <= l1+l; J2 += 2) 
-      {     // satisfies (2)
+      for (int J2 = abs(l1-l); J2 <= l1+l; J2 += 2) {
         double w2 = wigner_3j_jjj_000(l1, J2, l);
         if (w2 == 0.0) continue;
- 
+
         // Jk loop: couples (l1, l2). Bounds tightened by intersecting
         // the triangle inequality from w3j(l1, l2, Jk) with that from
         // w3j(J1, J2, Jk): Jk must satisfy both |l1-l2| <= Jk <= l1+l2
@@ -251,7 +250,7 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
         if ((Jk_min + l1 + l2) % 2 != 0) Jk_min++;
         int Jk_max = l1+l2;
         if (J1+J2 < Jk_max) Jk_max = J1+J2;
- 
+
         for (int Jk = Jk_min; Jk <= Jk_max; Jk += 2) {
           // Evaluate remaining Wigner symbols with early exit on zero
           double w3 = wigner_3j_jjj_000(l1, l2, Jk);
@@ -260,14 +259,14 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
           if (w4 == 0.0) continue;
           double w6 = wigner_6j(J1, J2, Jk, l1, l2, l);
           if (w6 == 0.0) continue;
- 
+
           // Sign factor: (-1)^(l + (J1+J2+Jk)/2)
           // Note: (J1+J2+Jk) is guaranteed even by conditions (1)-(3)
           int sign = ((l + (J1+J2+Jk) / 2) % 2 ? -1 : 1);
-          
+
           // Prefactor: sign * (2*J1+1)*(2*J2+1)*(2*Jk+1) / pi^3
           double pf = sign * (2*J1+1) * (2*J2+1) * (2*Jk+1) / (M_PI * M_PI * M_PI);
- 
+
           // Copy input columns (alpha, beta preserved), then overwrite
           // columns 2-4 with the expanded (J1, J2, Jk) values
           if (row >= capacity) {
@@ -295,6 +294,8 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
   return row;
 }
 
+// J_table: J_table_checked with capacity INT_MAX, so no row bound is
+// enforced; the caller sizes out and coeff_out for every expanded row.
 int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
             const double *coeff_A, int (*out)[Ncols], double *coeff_out) {
   return J_table_checked(Ncols, Nterms, terms, coeff_A,

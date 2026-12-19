@@ -362,8 +362,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
       std::exit(1);
     }
 
-    // Hand the Armadillo storage to the C input; physics_create_3pcf
-    // copies it.
+    // Lend the Armadillo storage to the C input; physics_create_3pcf copies it.
     supplied.nz = static_cast<int>(counts[0]);
     supplied.nk = static_cast<int>(counts[1]);
     supplied.nu = static_cast<int>(counts[2]);
@@ -847,6 +846,8 @@ physics_grids_cpp_3pcf(
     }
   }
 
+  // owned holds one unique_ptr per table (deleter physics_grid_destroy_3pcf),
+  // so a throw before the hand-off below frees every table of the batch.
   std::vector<physics_grid_3pcf*> prepared(bins.n_rows, nullptr);
   using grid_handle = std::unique_ptr<physics_grid_3pcf,
     decltype(&physics_grid_destroy_3pcf)>;
@@ -862,6 +863,8 @@ physics_grids_cpp_3pcf(
     owned[index].reset(prepared[index]);
   }
 
+  // Each shared owner adopts its table first; release() then drops the
+  // handle's claim without destroying the table.
   std::vector<std::shared_ptr<physics_grid_owner_3pcf>> result;
   result.reserve(bins.n_rows);
   for (auto& table : owned) {

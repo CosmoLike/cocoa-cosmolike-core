@@ -61,8 +61,7 @@ int ZL(int Nbin);
 // find zsource bin of tomo combination (galaxy-galaxy lensing)
 int ZS(int Nbin);
 
-// find tomography combination index (galaxy-galaxy lensing); -1 when the
-// pair is excluded
+// find tomography combination index (galaxy-galaxy lensing); -1 if excluded
 int N_ggl(int zl, int zs);
 
 int Z1(int Nbin); // find z1 bin of tomo combination (cosmic shear)

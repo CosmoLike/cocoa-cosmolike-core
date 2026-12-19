@@ -886,8 +886,7 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
       simde_mm256_storeu_pd(dense + i, vdense);
     }
 
-    // scalar tail: the last nell % 4 dense nodes, the statements of the
-    // reference loop
+    // scalar tail: the last nell % 4 dense nodes, as in the reference loop
     for (; i < nell; i++) {
       const int j     = qidx[i];
       const double dx = qdel[i];
@@ -1038,8 +1037,7 @@ static double limber_table_cluster_read(
 // ============================================================================
 
 // ---------------------------------------------------------------------------
-// Node quantities of the cluster field, per (cluster bin, richness bin,
-// node):
+// Node quantities of the cluster field, per (cluster bin, richness bin, node):
 //
 //   limber_weight          w_p (dchi/da) / f_K^2    (the Limber measure)
 //   cluster_kernel         W_c = n_c(z) H/H0        (W_cluster; may be NULL)

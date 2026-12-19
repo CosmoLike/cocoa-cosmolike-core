@@ -4,7 +4,9 @@
 #include <pybind11/pybind11.h>
 
 // The Python docstring of covariance_cluster_nonlimber, shared by the
-// notebook and the production bindings.
+// notebook and the production bindings. It is a raw string literal,
+// R"doc( ... )doc": the text between the delimiters is kept verbatim,
+// line breaks and quotes included.
 #define CLUSTER_NONLIMBER_DOC \
   R"doc(Non-Limber correction of every joint cluster-forecast spectrum.
 

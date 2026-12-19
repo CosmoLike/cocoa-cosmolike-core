@@ -84,8 +84,7 @@ static int omp_get_thread_num(void) { return 0; }
 // cosines are clipped to [-1, 1], and a zero closing side returns zero.
 // Physical queries stay inside the triangle.
 //
-// Multipole stage. It samples polar coordinates of the two Fourier
-// legs:
+// Multipole stage. It samples polar coordinates of the two Fourier legs:
 //
 //   ELL = sqrt(ell1^2 + ell2^2), the two-leg magnitude
 //   PSI = atan2(ell2, ell1), the opening angle, in [0, pi/2]
@@ -1126,8 +1125,7 @@ static double* source_legendre_weights(
   //   (upper*J0 - J1)/width  to the left endpoint's weight,
   //   (J1 - lower*J0)/width  to the right endpoint's weight,
   //
-  // so an interior node collects contributions from both neighboring
-  // intervals.
+  // so an interior node collects contributions from both neighboring intervals.
   //
   // Degree zero takes both moments from the explicit integrals of 1 and
   // mu, and degree one takes its first moment from the explicit integral
@@ -1312,8 +1310,7 @@ static void prepare_multipole_grid(
           const double second = magnitude*sin(psi);
 
           for (int node=0; node<count; node++) {
-            // The closing side follows the law of cosines, rearranged
-            // as
+            // The closing side follows the law of cosines, rearranged as
             //
             //   ell3^2 = (ell1 - ell2)^2 + 2 ell1 ell2 (1 - mu).
             //
@@ -2546,8 +2543,7 @@ void physics_grid_query_evaluate_3pcf(
       // (high) the output at ell2[second+1].
       for (; second + 1<nell; second += 2) {
         const size_t point = (size_t)first*nell + second;
-        // Set both running sums to zero; each lane accumulates its own
-        // output element.
+        // Zero both running sums; each lane accumulates its own output element.
         v2d sum = simde_mm_setzero_pd();
         for (int part=0; part<2; part++) {
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {

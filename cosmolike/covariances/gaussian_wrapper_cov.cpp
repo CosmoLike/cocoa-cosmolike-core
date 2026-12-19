@@ -102,8 +102,7 @@ void notebook_quadrature_cov(const int nquad)
   require_quadrature_cov(nquad, "quadrature_cov");
 }
 
-// Angular-bin edges in radians: at least one bin, strictly increasing,
-// inside [0,pi].
+// Angular-bin edges in radians: >= 1 bin, strictly increasing, inside [0,pi].
 static void angles_cov(const arma::Col<double>& edges)
 {
   vector_cov(edges, "edges_rad");
@@ -800,6 +799,9 @@ arma::Mat<double> covariance_gaussian_fourier_cpp(
 //
 // carma::col_to_arr returns a column with shape [n,1]; reshape(-1)
 // exposes the same data as [n].
+//
+// col_to_arr copies a const result, as below. A wrapper result returned
+// by value is a temporary that CARMA's pybind11 converter moves instead.
 void bind_covariance_gaussian_notebook(py::module_& module)
 {
   // nquad -> nodes (row 0) and weights (row 1), [2,nquad] on [-1,1].
@@ -937,6 +939,9 @@ void bind_covariance_gaussian_notebook(py::module_& module)
   // operators [4,bin,ell] and pair_area_sr2 [bin]. The optional B modes
   // use the same layout as spectra. Each output axis lists bins within
   // each observable.
+  //
+  // Docstrings are raw string literals, R"doc( ... )doc": the text between
+  // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_gaussian_real",
       [](
           const py::object& spectra,

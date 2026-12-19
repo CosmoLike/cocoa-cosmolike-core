@@ -845,8 +845,7 @@ void gaussian_matrix_cov(
         // double as the vector lanes. Lane 0 and lane 1 hold two adjacent
         // multipoles and are never added to each other.
 
-        // vsign = [sign, sign]: set1 copies the xi sign product into both
-        // lanes.
+        // vsign = [sign, sign]: set1 copies the xi sign product to both lanes.
         const simde__m128d vsign = simde_mm_set1_pd(sign);
 
         // Two adjacent columns per step while both exist (ell+1 < nell);

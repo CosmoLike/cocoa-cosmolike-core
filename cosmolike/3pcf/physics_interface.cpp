@@ -1378,8 +1378,7 @@ model_notebook_physics_with_bispectrum(
   const py::object& omega_m_redshift // optional fraction axis
 )
 {
-  // Same refusals and the same four compatibility zeros as
-  // model_physics_with_bispectrum.
+  // Refusals and four compatibility zeros as in model_physics_with_bispectrum.
   if (baseline.empty()) {
     throw py::value_error(
       "supplied B requires a nonempty baseline dictionary");
@@ -1523,8 +1522,7 @@ static physics_array points_physics(
 
   if (3 == operation) {
     {
-      // Keep the GIL while C reads borrowed arrays. OpenMP workers use
-      // only native pointers.
+      // Keep the GIL while C reads borrowed arrays; workers use raw C pointers.
       physics_ia_same_shape_3pcf(owner.get(), &parameters, count, triangles,
         redshift_values, remove_alignment ? 1 : 0, result);
     }
@@ -1548,8 +1546,7 @@ static physics_array points_physics(
         : nullptr,
       physics_projector_destroy_3pcf);
   {
-    // Keep the GIL while C reads borrowed arrays. OpenMP workers use
-    // only native pointers.
+    // Keep the GIL while C reads borrowed arrays; workers use raw C pointers.
 
     // Each iteration evaluates one physical triangle: three sides plus
     // its redshift, or the shared projector for operation 2. The
@@ -1627,6 +1624,8 @@ static physics_array points_notebook_physics(
   arma::Mat<double> result = physics_points_cpp_3pcf(owner, triangles,
     redshift, bin, parameters, operation, component, remove_alignment);
 
+  // std::move lets CARMA take ownership of the result. physics_array
+  // copies the temporary array into C order when needed.
   physics_array output(
       carma::mat_to_arr(std::move(result)));
   // Only the IA decomposition carries a second axis of coefficients.
@@ -1972,8 +1971,7 @@ static physics_array projected_grid_physics(
   double* values = output.mutable_data();
 
   {
-    // Keep the GIL while C reads borrowed arrays. OpenMP workers use
-    // only native pointers.
+    // Keep the GIL while C reads borrowed arrays; workers use raw C pointers.
 
     // Each iteration interpolates the prepared table at one triangle
     // of Fourier sides. The reads are independent because the table is
@@ -2017,8 +2015,7 @@ static physics_array multipoles_grid_physics(
   const size_t nell = static_cast<size_t>(ell.size());
   const size_t norder = static_cast<size_t>(owner.lmax() + 1);
 
-  // Overflow guards as in multipoles_physics; the byte bound is
-  // NumPy's signed ssize_t.
+  // Overflow guards as in multipoles_physics; bytes fit NumPy's ssize_t.
   if (!(nell <= SIZE_MAX/nell
         && norder <= SIZE_MAX/(nell*nell)
         && norder*nell*nell
@@ -2070,9 +2067,9 @@ const physics_grid_3pcf* borrow_physics_grid_3pcf(
 
 // ---------------------------------------------------------------------------
 // Register the 3PCF physics classes on the Python module. pybind11
-// builds the Python classes from the functions and lambdas above; each
-// def(...) call below attaches one method together with its argument
-// names, defaults and docstring.
+// builds the Python classes from the functions above and the lambdas
+// below; each def(...) call attaches one method together with its
+// argument names, defaults and docstring.
 //
 // The function proceeds in bannered stages: projection-grid table
 // bindings, model construction, point and angular queries,
@@ -2093,6 +2090,9 @@ void bind_threepcf_physics(
   // construction. Python queries the table through a borrowing
   // production method or its copying notebook twin; the physics lives
   // in physics_grid_3pcf.h.
+  //
+  // The second template argument makes std::shared_ptr the holder: Python
+  // and C++ code can share one owner, which dies with its last reference.
   py::class_<physics_grid_owner_3pcf,
     std::shared_ptr<physics_grid_owner_3pcf>> grid(module, "ProjectionGrid",
     "Immutable projected-bispectrum tables for one ordered source-bin "
@@ -2115,6 +2115,8 @@ void bind_threepcf_physics(
     "Legendre multipoles b_L[L,ell1,ell2]; the model's pixel window "
     "multiplies all three legs.");
 
+  // The [](...) {...} argument is a lambda, an unnamed function; def makes
+  // it a method, and its first parameter receives the Python object.
   grid.def("projected_notebook", [](
     // owner of the immutable projected-bispectrum grid
     const physics_grid_owner_3pcf& owner,
@@ -2316,8 +2318,7 @@ void bind_threepcf_physics(
     py::arg("growth").noconvert(),
     py::arg("sources").noconvert(),
 
-    // scalars, the supplied bispectrum and its matter fraction, and the
-    // line of sight
+    // scalars, the supplied bispectrum, its matter fraction, the line of sight
     py::arg("omega_m"),
     py::arg("sigma8"),
     py::arg("baseline"),
@@ -2352,8 +2353,7 @@ void bind_threepcf_physics(
     py::arg("growth"),
     py::arg("sources"),
 
-    // scalars, the supplied bispectrum and its matter fraction, and the
-    // line of sight
+    // scalars, the supplied bispectrum, its matter fraction, the line of sight
     py::arg("omega_m"),
     py::arg("sigma8"),
     py::arg("baseline"),

@@ -337,6 +337,8 @@ class bessel_owner_3pcf {
   {
     const arma::Col<double> copied =
         notebook_transform_input<arma::Col<double>>(ell, 1);
+    // new, not std::make_unique: the default constructor is private, so
+    // only a member can call it. pybind11 owns the returned object.
     auto owner = std::unique_ptr<bessel_owner_3pcf>(new bessel_owner_3pcf());
     owner->initialize(static_cast<int>(copied.n_elem), copied.memptr(),
         max_order, nu1, nu2, xy, dlnt, padding, window, window_width);
@@ -501,6 +503,8 @@ class bessel_owner_3pcf {
     }
   }
 
+  // work_ owns the C workspace; decltype(&fftlog_destroy_3pcf) is the
+  // deleter's pointer type, and the deleter runs when this owner dies.
   std::unique_ptr<fftlog_workspace_3pcf,
       decltype(&fftlog_destroy_3pcf)> work_{nullptr, fftlog_destroy_3pcf};
   int nell_ = 0; // immutable physical-grid length
@@ -671,6 +675,8 @@ class transform_owner_3pcf {
 
     auto output = natural_cpp_3pcf(this->plan_.get(), input, this->ntheta_,
         this->nphi_);
+    // std::move lets CARMA take ownership of the two cubes. The NumPy
+    // arrays keep their storage alive through Python capsules.
     py::object real = carma::cube_to_arr(std::move(output.real));
     py::object imag = carma::cube_to_arr(std::move(output.imag));
 
@@ -810,8 +816,7 @@ class transform_owner_3pcf {
     return output.attr("reshape")(py::make_tuple(real_copy.n_rows));
   }
 
-  // Independent copy of the full reversed grid theta = xy/ell, [nell],
-  // radians.
+  // Independent copy of the full reversed grid theta = xy/ell, [nell] radians.
   transform_array theta_full() const
   {
     transform_array result(this->nell_);
@@ -876,6 +881,8 @@ class transform_owner_3pcf {
     // contraction skips it. The default keeps every bin.
     std::vector<int> keep(this->ntheta_, 1);
     if (!side_keep.is_none()) {
+      // ensure() converts the object to a NumPy array, or returns a null
+      // handle instead of throwing; the bool ensure below gives C order.
       auto raw = py::array::ensure(side_keep);
       if (!raw) {
         throw py::value_error("side_keep must be a Boolean array.");
@@ -977,8 +984,7 @@ class transform_owner_3pcf {
     std::vector<int> aperture_bins(bins.data(), bins.data()+bins.size());
     std::vector<int> aperture_triplets;
 
-    // Flatten the unique lists into the [count, 3] buffers the C
-    // engines read.
+    // Flatten the unique lists into the [count, 3] buffers of the C engines.
     for (const auto& triplet : triplets) {
       aperture_triplets.insert(aperture_triplets.end(),
         triplet.begin(), triplet.end());
@@ -1022,6 +1028,9 @@ class transform_owner_3pcf {
 
     // A nonfinite weight would reach every moment that reads it, so the
     // whole table is refused before anything is installed.
+    //
+    // is_finite is a lambda (an unnamed function); std::all_of calls it on
+    // each element and stops at the first false.
     const auto is_finite = [](const double value) {
       return std::isfinite(value);
     };
@@ -1468,6 +1477,8 @@ static py::tuple aligned_fft_grid_3pcf(
   // The grid must hold at least minimum_size nodes, reach down to
   // ell_min, and still contain the last side edge, which sits
   // "subdivisions" nodes after each previous one.
+  //
+  // std::max({...}) returns the largest entry of the brace list.
   const double required = std::max({double(minimum_size),
     std::ceil((log_maximum-std::log(ell_min))/step)+1.0,
     first+(theta.size()-1)*subdivisions+1.0});

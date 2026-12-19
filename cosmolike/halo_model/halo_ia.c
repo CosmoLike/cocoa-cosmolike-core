@@ -541,8 +541,7 @@ static inline double ia_window_1h(
 }
 
 
-// f_2h(k) of the header above, exported for the NLA 2-halo leg of
-// cosmo2D.c
+// f_2h(k) of the header above, exported for the NLA 2-halo leg of cosmo2D.c
 double ia_window_2h(
     const double k  // wavenumber in (c/H0)^-1
   )
@@ -1093,8 +1092,7 @@ static void ia_tables(void)
 
     const int accuracy = abs(Ntable.high_def_integration);
 
-    // mass-node ladder of the spectra (halo_model/halo.c POWER SPECTRA
-    // banner, item 1)
+    // spectra mass-node ladder (halo_model/halo.c POWER SPECTRA banner, item 1)
     if (0 == accuracy) {
       ia_.n_nodes = Ntable.halo_nm;
     }
@@ -1270,8 +1268,7 @@ static void ia_tables(void)
 
     const double rho_m     = cosmology.rho_crit*cosmology.Omega_m;
     const double rho_delta = Delta*rho_m;
-    // The cb density normalizes dn/dlnM (halo_model/halo.c POWER SPECTRA
-    // banner).
+    // The cb density normalizes dn/dlnM (halo.c POWER SPECTRA banner).
     const double rho_hmf   = cosmology.rho_crit*omega_halo_field();
 
     // --- 2b. PER MASS NODE, SERIAL: WEIGHTS AND OCCUPATIONS ---

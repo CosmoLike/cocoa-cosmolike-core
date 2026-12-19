@@ -675,8 +675,7 @@ void halo_moments_cov(
             // set1_pd: this tail node's I11 weight in both lanes.
             const v2d vw = simde_mm_set1_pd(weight[node]);
 
-            // fmadd: vsum[l] = fma(vu[l], vw[l], vsum[l]) in each lane,
-            // rounded as above.
+            // fmadd: vsum[l] = fma(vu[l], vw[l], vsum[l]) per lane, as above.
             vsum = simde_mm_fmadd_pd(vu, vw, vsum);
           }
 
@@ -1180,16 +1179,13 @@ void tree_averages_cov(
     // Q+K in each lane, for the difference-of-squares identity.
     const v2d vsum_kq = simde_mm_add_pd(vq, vk);
 
-    // (Q-K)*(Q+K) = Q^2-K^2 avoids subtracting nearly equal squared
-    // magnitudes.
+    // (Q-K)*(Q+K) = Q^2-K^2 avoids subtracting nearly equal squared magnitudes.
     const v2d vsquare_diff = simde_mm_mul_pd(vdiff, vsum_kq);
 
-    // vquarter = [1/4, 1/4]: set1 copies the common factor into both pair
-    // lanes.
+    // vquarter = [1/4, 1/4]: set1 copies the common factor to both pair lanes.
     const v2d vquarter = simde_mm_set1_pd(0.25);
 
-    // (Q^2-K^2)*(P_Q-P_K): the squared-magnitude difference times the
-    // power difference.
+    // (Q^2-K^2)*(P_Q-P_K): squared-magnitude difference times power difference.
     const v2d vcorrection_product = simde_mm_mul_pd(vsquare_diff, vpower_diff);
 
     // correction = 0.25*product, separately in each lane.
@@ -1272,8 +1268,7 @@ void tree_averages_cov(
       // (Q+K*mu)^2, separately for each pair.
       const v2d vproj_q2 = simde_mm_mul_pd(vproj_q, vproj_q);
 
-      // P_Q*(Q+K*mu)^2: that squared projection weighted by the pair's own
-      // P_Q.
+      // P_Q*(Q+K*mu)^2: that squared projection weighted by the pair's own P_Q.
       const v2d vterm_q = simde_mm_mul_pd(vpq, vproj_q2);
 
       // (K+Q*mu)^2, separately for each pair.
@@ -1282,8 +1277,7 @@ void tree_averages_cov(
       // P_K*(K+Q*mu)^2: weighted by the matching P_K.
       const v2d vterm_k = simde_mm_mul_pd(vpk, vproj_k2);
 
-      // projection_sum: the two power-weighted squared projections added
-      // within each pair.
+      // projection_sum: the two power-weighted squares added within each pair.
       const v2d vprojection_sum = simde_mm_add_pd(vterm_q, vterm_k);
 
       // scalar: numerator = (2.0/7.0)*projection_sum-correction
@@ -1318,8 +1312,7 @@ void tree_averages_cov(
       // dtheta/pi weight to both pair lanes.
       const v2d vw = simde_mm_set1_pd(weight[node]);
 
-      // weightedP = weight*P_s, the common angle weight times each pair's
-      // own P_s.
+      // weightedP = weight*P_s: common angle weight times each pair's own P_s.
       const v2d vweighted_p = simde_mm_mul_pd(vw, vps);
 
       // G^2 within each lane, for the connected four-point term.
@@ -1892,20 +1885,17 @@ void halo_trispectrum_cov(
     // factors: I12*(I11(K)*I11(Q)) in each lane.
     const v2d vthree_halo_weight = simde_mm_mul_pd(vm[1], vi_product);
 
-    // mul_pd by 4.0 includes the four choices of the paired legs,
-    // separately per lane.
+    // mul_pd by 4.0 includes the four choices of the paired legs, per lane.
     const v2d vfour_partitions = simde_mm_mul_pd(vfour, vthree_halo_weight);
 
-    // mul_pd by the averaged bispectrum gives T_3h at each point:
-    // (4*(I12*product))*AvgB.
+    // mul_pd by the averaged bispectrum AvgB: T_3h = (4*(I12*product))*AvgB.
     vterms[3] = simde_mm_mul_pd(vfour_partitions, vt[1]);
 
     // mul_pd squares product: four separate halos supply
     // [I11(K)*I11(Q)]^2, lane by lane.
     const v2d vfour_halo_weight = simde_mm_mul_pd(vi_product, vi_product);
 
-    // mul_pd by AvgT gives T_4h = (product*product)*AvgT at the matching
-    // point.
+    // mul_pd by AvgT gives T_4h = (product*product)*AvgT at the same point.
     vterms[4] = simde_mm_mul_pd(vfour_halo_weight, vt[2]);
 
     // --- 5. KEEP EACH HALO CONTRIBUTION IN ITS OWN OUTPUT ROW ---
@@ -2106,8 +2096,7 @@ void ssc_mask_variance_cov(
       // shared by the two distances, computed once as an ordinary double.
       const double weight = (2.0*ell+1.0)*mask_cl[ell]*inv_area2;
 
-      // vweight = [weight, weight]: set1 copies the common weight into
-      // both lanes.
+      // vweight = [weight, weight]: set1 puts the common weight in both lanes.
       const v2d vweight = simde_mm_set1_pd(weight);
 
       // scalar: sum = fma(power[j][ell], weight, sum) in each lane.

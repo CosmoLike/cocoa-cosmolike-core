@@ -455,8 +455,7 @@ static inline __attribute__((always_inline)) v4d nfw_fmadd4(
   const v2d vb_low = simde_mm256_castpd256_pd128(vb);  // b, lanes 0,1
   const v2d vc_low = simde_mm256_castpd256_pd128(vc);  // c, lanes 0,1
 
-  // the high half of each input (extractf128_pd(v, 1) takes the upper
-  // two doubles)
+  // high half of each input: extractf128_pd(v, 1) takes the upper two doubles
   const v2d va_high = simde_mm256_extractf128_pd(va, 1);  // a, lanes 2,3
   const v2d vb_high = simde_mm256_extractf128_pd(vb, 1);  // b, lanes 2,3
   const v2d vc_high = simde_mm256_extractf128_pd(vc, 1);  // c, lanes 2,3
@@ -686,8 +685,7 @@ static inline __attribute__((always_inline)) v4d nfw_read4(
 
 
 // ---------------------------------------------------------------------------
-// nfw_sin4: sin on each of four lanes, with the libm sin of the scalar
-// path.
+// nfw_sin4: sin on each of four lanes, with the libm sin of the scalar path.
 //
 // nfw_um needs sin(c x/2) and sin(c x) per node, and they are about
 // half of the kernel's cost. There is no vector sine here: a vector math
@@ -773,8 +771,7 @@ static inline __attribute__((always_inline)) v4d nfw_series_step4(
   // 1 in all four lanes
   const v4d vone = simde_mm256_set1_pd(1.0);
 
-  // 1 - (coeff_ratio v) poly, one rounding, as the scalar 1.0 -
-  // coeff_ratio*v*(...)
+  // 1 - (coeff_ratio v) poly in one rounding; scalar: 1.0 - coeff_ratio*v*(...)
   return nfw_fnmadd4(vkv, vpoly, vone);
 }
 
