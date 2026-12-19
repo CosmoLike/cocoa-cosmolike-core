@@ -375,6 +375,11 @@ void init_lowrank_nonlimber_gg(const int flag, const int nrank,
     critical("{}: low-rank clustering requires include_HOD_GX = 0", fname);
     exit(1);
   }
+  if (lmax > Ntable.LMAX) {
+    critical("{}: lmax = {} exceeds Ntable.LMAX = {}", fname,
+             lmax, Ntable.LMAX);
+    exit(1);
+  }
   if (get_use_lowrank_DD_GG() == flag &&
       get_lowrank_DD_GG_nrank() == nrank &&
       get_lowrank_DD_GG_lmax() == lmax) {

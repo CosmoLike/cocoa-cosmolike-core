@@ -212,7 +212,8 @@ static double** C_cl_tomo_core(
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) SIZE1 ||
-      cache[3] != (uint64_t) limits.LMAX_NOLIMBER)
+      cache[3] != (uint64_t) limits.LMAX_NOLIMBER ||
+      cache[4] != (uint64_t) nchi)
   {
     if (NULL != x) {
       free((void*) x);
@@ -289,6 +290,7 @@ static double** C_cl_tomo_core(
     cache[1] = (uint64_t) nbins;
     cache[2] = (uint64_t) SIZE1;
     cache[3] = (uint64_t) limits.LMAX_NOLIMBER;
+    cache[4] = (uint64_t) nchi;
   }
   // chi() returns comoving distance in c/H0 units, and real_coverH0 =
   // coverH0/h0 = 2997.92458/h0 is c/H0 in Mpc, so chi_min/chi_max are in
@@ -666,6 +668,10 @@ void C_cl_tomo(
   }
   const int LNL   = limits.LMAX_NOLIMBER;
   const int nbins = redshift.clustering_nbin;
+  if (LNL <= 0 || nbins <= 0) {
+    log_fatal("C_cl_tomo: invalid lmax = %d or lens bins = %d", LNL, nbins);
+    exit(1);
+  }
   const int BLOCK = 16; // C_cl_tomo_core's per-block arrays
   const int nruns = (LNL + BLOCK - 1)/BLOCK;
   int runs[2*nruns];
@@ -1011,7 +1017,8 @@ static double** C_gs_tomo_core(
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) SIZE1 ||
       cache[2] != (uint64_t) NSIZE ||
-      cache[3] != (uint64_t) LNL)
+      cache[3] != (uint64_t) LNL ||
+      cache[4] != (uint64_t) nchi)
   {
     if (NULL != x) {
       free((void*) x);
@@ -1077,6 +1084,7 @@ static double** C_gs_tomo_core(
     cache[1] = (uint64_t) SIZE1;
     cache[2] = (uint64_t) NSIZE;
     cache[3] = (uint64_t) LNL;
+    cache[4] = (uint64_t) nchi;
   }
   // The FFTLog chi grid of C_cl_tomo (z = 0.002..NL_zmax; chi in c/H0
   // units times real_coverH0 = c/H0 in Mpc; the units note lives there).
@@ -1464,6 +1472,11 @@ void C_gs_tomo(
   }
   const int LNL   = limits.LMAX_NOLIMBER;
   const int NSIZE = tomo.ggl_Npowerspectra;
+  if (LNL <= 0 || NSIZE <= 0 || redshift.clustering_nbin <= 0) {
+    log_fatal("C_gs_tomo: invalid lmax = %d, ggl pairs = %d, or lens bins = %d",
+              LNL, NSIZE, redshift.clustering_nbin);
+    exit(1);
+  }
   const int BLOCK = 16; // C_gs_tomo_core's per-block arrays
   static double* lnell = NULL;
   static int lnell_n = 0;
@@ -1725,7 +1738,8 @@ static double** C_cl_tomo_fkem_pairs_core(
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) LNL ||
       cache[3] != (uint64_t) npairs ||
-      cache[4] != (uint64_t) SIZE1)
+      cache[4] != (uint64_t) SIZE1 ||
+      cache[5] != (uint64_t) nchi)
   {
     if (NULL != x) {
       free((void*) x);
@@ -1801,6 +1815,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     cache[2] = (uint64_t) LNL;
     cache[3] = (uint64_t) npairs;
     cache[4] = (uint64_t) SIZE1;
+    cache[5] = (uint64_t) nchi;
   }
 
   // The chi grid of C_cl_tomo_core: z = 0.002 to NL_zmax, log-spaced, in Mpc.

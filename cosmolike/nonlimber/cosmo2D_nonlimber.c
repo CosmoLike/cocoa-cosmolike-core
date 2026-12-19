@@ -378,7 +378,8 @@ static gamma_run* gamma_slot(
   // Two owned arrays each allow up to 63 bytes of alignment padding.
   const size_t budget = (32u << 20) - sizeof(runs) - 64;
   const size_t padding = 2*63; // two allocations, rounded to 64 bytes
-  if (nf <= 0 || (size_t)nf > (budget - padding)/sizeof(double)) {
+  if (end <= first || nf <= 0 ||
+      (size_t)nf > (budget - padding)/sizeof(double)) {
     return NULL;
   }
   const size_t eta_bytes = (size_t)nf*sizeof(double);
@@ -785,7 +786,7 @@ void cfftlog_ells_p2(
   )
 {
   validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
-  if (LMAX < 1 || ks < 0 || ks >= ke) {
+  if (LMAX < 1 || ks < 0 || ks >= ke || ks >= LMAX) {
     log_fatal("%s: invalid multipole range", __func__);
     exit(1);
   }
@@ -1175,7 +1176,7 @@ void cfftlog_ells_p2_lowrank(
   )
 {
   validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
-  if (LMAX < 1 || ks < 0 || ks >= ke) {
+  if (LMAX < 1 || ks < 0 || ks >= ke || ks >= LMAX) {
     log_fatal("%s: invalid multipole range", __func__);
     exit(1);
   }

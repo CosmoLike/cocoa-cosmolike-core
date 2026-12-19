@@ -8,9 +8,12 @@
 #include <gsl/gsl_spline.h>
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_sf.h>
+#include <gsl/gsl_errno.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -156,11 +159,15 @@ static int gg_svd_lapack(
   // The outer team already distributes the lens bins. As in
   // ScopedSerialAlgebra, keep OpenMP BLAS serial for this call and
   // restore this worker's thread setting before any return.
+#ifdef _OPENMP
   const int team = omp_get_max_threads();
   omp_set_num_threads(1);
+#endif
   LAPACK_dgesdd("O", &m, &n, (*matrix)->data, &m, sigma->data,
                 left, &m, right, &m, work, &length, iwork, &info);
+#ifdef _OPENMP
   omp_set_num_threads(team);
+#endif
   if (0 != info || -1 == lwork) {
     return (int)info;
   }
@@ -545,6 +552,7 @@ static void C_gg_lowrank_decomp_work(
   // the weight that tells the SVD which redshifts matter (see the
   // header).
   // -------------------------------------------------------------------------
+  int support_error[MAX_SIZE_ARRAYS] = {0};
   #pragma omp parallel for schedule(static)
   for (int bin=0; bin<nbins; bin++) {
     const double z_lo_lim = 1.0/amax_lens(bin) - 1.0;
@@ -560,8 +568,8 @@ static void C_gg_lowrank_decomp_work(
       }
     }
     if (!(nmax > 0.0)) {
-      log_fatal("n(z) of lens bin %d vanishes on its Limber range", bin);
-      exit(1);
+      support_error[bin] = 1;
+      continue;
     }
     const double ncut = 1.0e-8*nmax;
     int mlo = 0;
@@ -573,8 +581,8 @@ static void C_gg_lowrank_decomp_work(
       mhi--;
     }
     if (mhi <= mlo) {
-      log_fatal("empty n(z) support of lens bin %d", bin);
-      exit(1);
+      support_error[bin] = 2;
+      continue;
     }
     zsupport[bin][0] = z_lo_lim + mlo*dzs;
     zsupport[bin][1] = z_lo_lim + mhi*dzs;
@@ -597,6 +605,16 @@ static void C_gg_lowrank_decomp_work(
       // row does.
       const double nz_at_node = nz_lens_photoz(z, bin);
       nz_weight[bin][iz] = fmax(nz_at_node, 0.0)/nmax + 1.0e-10;
+    }
+  }
+  for (int bin=0; bin<nbins; bin++) {
+    if (1 == support_error[bin]) {
+      log_fatal("n(z) of lens bin %d vanishes on its Limber range", bin);
+      exit(1);
+    }
+    if (2 == support_error[bin]) {
+      log_fatal("empty n(z) support of lens bin %d", bin);
+      exit(1);
     }
   }
 
@@ -749,8 +767,9 @@ static void C_gg_lowrank_decomp_work(
   free(power_at_z);
   free(factors);
   if (nclamp > 0) {
-    log_debug("C_gg_lowrank_decomp_work: %ld of %d sqrt(P_g) entries clamped "
-              "to the 1e-15 b1^2 Pdelta floor", nclamp, nbins*NK*NZ);
+    log_debug("C_gg_lowrank_decomp_work: %ld of %ld sqrt(P_g) entries clamped "
+              "to the 1e-15 b1^2 Pdelta floor", nclamp,
+              (long)nbins*NK*NZ);
   }
 
   // -------------------------------------------------------------------------
@@ -763,6 +782,9 @@ static void C_gg_lowrank_decomp_work(
   // Each worker owns its bin. Check all statuses after joining.
   // -------------------------------------------------------------------------
   int status[MAX_SIZE_ARRAYS];
+  // LAPACK's final GSL transpose and the GSL fallback both report status.
+  // Disable the process-global abort handler before starting the team.
+  gsl_error_handler_t* gsl_handler_saved = gsl_set_error_handler_off();
 #ifdef LAPACK_dgesdd
   #pragma omp parallel for schedule(static)
   for (int bin=0; bin<nbins; bin++) {
@@ -770,15 +792,13 @@ static void C_gg_lowrank_decomp_work(
                                 svd_work[bin]->data, (int)svd_work[bin]->size);
   }
 #else
-  // GSL's abort handler is process-global. Disable it outside the team.
-  gsl_error_handler_t* gsl_handler_saved = gsl_set_error_handler_off();
   #pragma omp parallel for schedule(static)
   for (int bin=0; bin<nbins; bin++) {
     status[bin] = gsl_linalg_SV_decomp(svd_matrix[bin], svd_V[bin],
                                        sigma_r[bin], svd_work[bin]);
   }
-  gsl_set_error_handler(gsl_handler_saved);
 #endif
+  gsl_set_error_handler(gsl_handler_saved);
   for (int bin=0; bin<nbins; bin++) {
     if (0 != status[bin]) {
       log_fatal("gg SVD failed on lens bin %d (status %d)", bin, status[bin]);
@@ -1080,7 +1100,9 @@ static double** C_cl_tomo_lowrank_core(
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) nrank ||
       cache[3] != (uint64_t) LNL ||
-      cache[9] != (uint64_t) SIZE1)
+      cache[9] != (uint64_t) SIZE1 ||
+      cache[10] != (uint64_t) nchi ||
+      cache[11] != (uint64_t) NK)
   {
     if (NULL != x) {
       free((void*) x);
@@ -1174,6 +1196,8 @@ static double** C_cl_tomo_lowrank_core(
     cache[2] = (uint64_t) nrank;
     cache[3] = (uint64_t) LNL;
     cache[9] = (uint64_t) SIZE1;
+    cache[10] = (uint64_t) nchi;
+    cache[11] = (uint64_t) NK;
   }
 
   // ---- the cross-pair storage, rebuilt when any of its sizes changes ----
@@ -1956,6 +1980,11 @@ void C_cl_tomo_lowrank(
     exit(1);
   }
   const int nbins = redshift.clustering_nbin;
+  if (LNL <= 0 || nbins <= 0) {
+    log_fatal("C_cl_tomo_lowrank: invalid lmax = %d or lens bins = %d",
+              LNL, nbins);
+    exit(1);
+  }
   const int BLOCK = 16; // C_cl_tomo_lowrank_core's per-block arrays
   const int nruns = (LNL + BLOCK - 1)/BLOCK;
   int runs[2*nruns];
@@ -2445,6 +2474,9 @@ void C_gg_kwindow_white_noise_ells(
   // the GSL status across threads through the OR reduction.
   #pragma omp parallel for schedule(dynamic, 1) reduction(|:bessel_failed)
   for (int s=0; s<nspec; s++) {
+    if (bessel_failed) {
+      continue;
+    }
     int worker = 0;
 #ifdef _OPENMP
     worker = omp_get_thread_num();
@@ -2467,10 +2499,28 @@ void C_gg_kwindow_white_noise_ells(
     // tail cutoff leff remain zero.
     const int same = (bi == bj);
     double** Jt[2] = {NULL, NULL};
+    double* Jdata[2] = {NULL, NULL};
     double* col = col_work[worker];
     for (int side=0; side<(same ? 1 : 2); side++) {
       const int b = (0 == side) ? bi : bj;
-      double** J = (double**) malloc2d(JROWS, nq[b]);
+      if ((size_t)JROWS > SIZE_MAX/sizeof(double*) ||
+          (size_t)nq[b] > SIZE_MAX/sizeof(double)/(size_t)JROWS) {
+        bessel_failed = 1;
+        break;
+      }
+      double** J = (double**) malloc((size_t)JROWS*sizeof(*J));
+      double* flat = (double*) malloc((size_t)JROWS*nq[b]*sizeof(*flat));
+      if (NULL == J || NULL == flat) {
+        free(J);
+        free(flat);
+        bessel_failed = 1;
+        break;
+      }
+      for (int l=0; l<JROWS; l++) {
+        J[l] = flat + (size_t)l*nq[b];
+      }
+      Jt[side] = J;
+      Jdata[side] = flat;
       for (int q=0; q<nq[b]; q++) {
         const double x = K*(q0[b] + q)*h;
         if (!(x > 0.0) || !isfinite(x)) {
@@ -2480,7 +2530,7 @@ void C_gg_kwindow_white_noise_ells(
         // Clip the order while it is still a double. A finite k cut
         // can put the argument above the representable integer range.
         const double tail = floor(x + 20.0*cbrt(0.5*x) + 20.0);
-        const int leff = (int) fmin(JROWS - 1.0, tail);
+        int leff = (int) fmin(JROWS - 1.0, tail);
         for (int l=0; l<JROWS; l++) {
           col[l] = 0.0;
         }
@@ -2500,32 +2550,54 @@ void C_gg_kwindow_white_noise_ells(
           // stable downward recursion from the two GSL seeds.
           gsl_sf_result r1;
           gsl_sf_result r0;
-          const int st1 = gsl_sf_bessel_jl_e(leff + 1, x, &r1);
-          const int st0 = gsl_sf_bessel_jl_e(leff, x, &r0);
-          if (st0 != GSL_SUCCESS || st1 != GSL_SUCCESS) {
+          int st1 = gsl_sf_bessel_jl_e(leff + 1, x, &r1);
+          int st0 = gsl_sf_bessel_jl_e(leff, x, &r0);
+          int seed_underflow = 0;
+          while (leff > 0 &&
+                 (GSL_EUNDRFLW == st0 || GSL_EUNDRFLW == st1)) {
+            seed_underflow = 1;
+            leff--;
+            st1 = gsl_sf_bessel_jl_e(leff + 1, x, &r1);
+            st0 = gsl_sf_bessel_jl_e(leff, x, &r0);
+          }
+          if (0 == leff && GSL_SUCCESS == st0 &&
+              GSL_EUNDRFLW == st1) {
+            // At this point even j1 is below GSL's range.
+            seed_underflow = 1;
+            col[0] = r0.val;
+          } else if (st0 != GSL_SUCCESS || st1 != GSL_SUCCESS) {
             bessel_failed = 1;
             break;
+          } else {
+            double jp = r1.val;
+            double jc = r0.val;
+            col[leff] = jc;
+            for (int l=leff; l>=1; l--) {
+              const double jm = (2.0*l + 1.0)/x*jc - jp;
+              jp = jc;
+              jc = jm;
+              col[l - 1] = jm;
+            }
           }
-          double jp = r1.val;
-          double jc = r0.val;
-          col[leff] = jc;
-          for (int l=leff; l>=1; l--) {
-            const double jm = (2.0*l + 1.0)/x*jc - jp;
-            jp = jc;
-            jc = jm;
-            col[l - 1] = jm;
+          if (seed_underflow) {
+            // Above the last representable seed, the leading small-x
+            // recurrence retains the remaining representable tail.
+            for (int l=leff; l<JROWS - 1; l++) {
+              col[l + 1] = col[l]*x/(2.0*l + 3.0);
+            }
           }
         }
         for (int l=0; l<JROWS; l++) {
           J[l][q] = col[l];
         }
       }
-      Jt[side] = J;
       if (bessel_failed) {
         break;
       }
     }
     if (bessel_failed) {
+      free(Jdata[0]);
+      free(Jdata[1]);
       free(Jt[0]);
       free(Jt[1]);
       continue;
@@ -2596,8 +2668,10 @@ void C_gg_kwindow_white_noise_ells(
       // one grid step h per chi integral
       dN[s][m] = -0.5*s4*(2.0/M_PI)*K*K*h*h*S;
     }
+    free(Jdata[0]);
     free(Jt[0]);
     if (!same) {
+      free(Jdata[1]);
       free(Jt[1]);
     }
   }
