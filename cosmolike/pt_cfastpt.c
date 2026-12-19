@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -1100,6 +1101,206 @@ static int Nmax_from_terms(int N, const int (*terms)[NCOLS]) {
 }
 
 // ---------------------------------------------------------------------------
+// Tabulate the two angular kernels on the offsets of a log-k grid.
+// A kernel entry m refers to k'/k = exp(-(m-Nk+1)*dlnk). Keeping the
+// original kernels here lets a direct sum check the FFT independently.
+//
+// Cache invalidation:
+//   No saved state. The caller supplies three arrays of length 2*Nk-1.
+//
+// Parameters:
+//   Nk       - number of input power samples
+//   dlnk     - positive interval in ln k
+//   k_ratio  - output k'/k at each offset
+//   delta_e2 - output density-weighted alignment kernel
+//   mix_b    - output tidal-torquing kernel
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void fpt_ia_kernels(
+    const int Nk,     // native wavenumber count
+    const double dlnk, // interval in ln k
+    double* k_ratio,   // k'/k
+    double* delta_e2,  // C_{0|0E} kernel
+    double* mix_b      // B_{0|E2} kernel
+  )
+{
+  if (Nk < 2 || Nk > INT_MAX/3 || !isfinite(dlnk) || dlnk <= 0. ||
+      !k_ratio || !delta_e2 || !mix_b || 3./dlnk > Nk-1) {
+    log_fatal("fpt_ia_kernels: invalid log-k grid or output array");
+    exit(1);
+  }
+  const int Ncut = (int)floor(3./dlnk);
+  for (int i=0; i<2*Nk-1; i++) {
+    k_ratio[i] = exp(-dlnk*(i - Nk + 1));
+  }
+
+  // IA_ta deltaE2 term: direct convolution (not via J_abJ1J2Jk).
+      //
+      // Computes
+      //
+      //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
+      //
+      // with [Pin \ast kernel] the discrete convolution of Pin with the kernel
+      // over the ln k grid (see the slice below).
+      //
+      // This is C_{0|0E} of Blazek et al. 2019 (arXiv:1708.09247), the
+      // density-weighted tidal-alignment part of the density-shape (GI)
+      // correlator: a P_13-like integral, Pin(k) times a convolution of Pin
+      // with an angular kernel.
+      //
+      // The leading 2 is its prefactor, which FAST-PT's IA_ta also applies;
+      // the 1/(896 pi^2) comes from the angular integration of the kernel.
+      //
+      // Array index i of kernel stands for s = dlnk*(i - Nk + 1) and for the ratio
+      // r = exp(-s) = k'/k, so low indices hold r >> 1 and high indices
+      // r << 1. The convolution kernel(r) has three regimes:
+      //   r >> 1 (index far below the midpoint): asymptotic expansion in
+      //          negative powers of r
+      //   r ~ 1  (near the midpoint): exact closed form with the
+      //          log(|r-1|/(r+1)) term
+      //   r << 1 (index far above the midpoint): asymptotic expansion in
+      //          positive powers of r
+      //
+      // The cutoff Ncut = floor(3/dlnk) switches between the exact formula and
+      // the asymptotic expansions near |s| = 3, as FAST-PT does.
+      //
+      // At r = 1 the closed form is an indeterminate product: the logarithm
+      // diverges while its polynomial prefactor vanishes, and the full
+      // kernel has a finite limit there.
+      //
+      // Direct evaluation cannot produce that limit, so the midpoint
+      // kernel[Nk-1] is assigned its analytic value (96, below); no physical
+      // divergence is being regulated.
+      {
+        double* kernel = delta_e2;
+
+        int i;
+
+        // Region 1: r >> 1 (asymptotic expansion for large r)
+        for (i = 0; i < Nk-1-Ncut; i++) {
+          double r = k_ratio[i];
+          const double r2 = r*r;
+          const double r4 = r2*r2;
+          const double r6 = r4*r2;
+          const double r8 = r4*r4;
+          const double r10 = r8*r2;
+          kernel[i] = r * (768./7 - 256/(7293.*r10) - 256/(3003.*r8)
+                  - 256/(1001.*r6) - 256/(231.*r4) - 256/(21.*r2));
+        }
+
+        // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
+        for ( ; i < Nk-1; i++) {
+          kernel[i] = ta_de2_kernel(k_ratio[i]);
+        }
+
+        // Region 3: r ~ 1, above midpoint (the same exact formula,
+        // continued at the indices above the midpoint - no index mirroring)
+        for (i = Nk; i < Nk-1+Ncut; i++) {
+          kernel[i] = ta_de2_kernel(k_ratio[i]);
+        }
+
+        // Region 4: r << 1 (asymptotic expansion for small r)
+        for ( ; i < 2*Nk-1; i++) {
+          double r = k_ratio[i];
+          const double r2 = r*r;
+          const double r4 = r2*r2;
+          const double r6 = r4*r2;
+          const double r8 = r4*r4;
+          const double r10 = r8*r2;
+          const double r12 = r6*r6;
+          const double r14 = r8*r6;
+          kernel[i] = r * (256*r2 - 256*r4 + (768*r6)/7.
+                  - (256*r8)/21. - (256*r10)/231.
+                  - (256*r12)/1001. - (256*r14)/3003.);
+        }
+
+        // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
+        kernel[Nk-1] = 96.;
+  }
+
+  // IA_mix B term: direct convolution (not via J_abJ1J2Jk).
+      //
+      // Computes
+      //
+      //   P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
+      //
+      // This is B_{0|E2} of Blazek et al. 2019 (arXiv:1708.09247), the
+      // tidal-torquing part of the density-shape (GI) correlator. "B" names
+      // the term: it is an E-mode contribution, not a B mode.
+      //
+      // Like deltaE2 it is a P_13-like integral, Pin(k) times a convolution
+      // of Pin with an angular kernel; the 4 is its prefactor, which
+      // FAST-PT's IA_mix also applies to this output (P_Btype2).
+      //
+      // Same structure as the deltaE2 kernel but with a different convolution
+      // kernel(r), the same index-to-r map (low indices hold r >> 1, high
+      // indices r << 1) and three regimes:
+      //   r >> 1 (index far below the midpoint): asymptotic expansion in
+      //          negative powers of r
+      //   r ~ 1  (near the midpoint): exact closed form with the
+      //          log(|r-1|/(r+1)) term and the (r^2-1)^4 factor from the
+      //          angular integral
+      //   r << 1 (index far above the midpoint): asymptotic expansion in
+      //          positive powers of r
+      //
+      // The overall /2 factor in each region is part of the kernel normalization.
+      //
+      // r = exp(-dlnk*(i - Nk + 1)) maps array index i to the ratio k'/k.
+      // Ncut = floor(3/dlnk) switches between the exact and asymptotic forms.
+      {
+        double* kernel = mix_b;
+        int i;
+
+        // Region 1: r >> 1 (asymptotic expansion for large r)
+        for (i = 0; i < Nk-1-Ncut; i++) {
+          double r = k_ratio[i];
+          const double r2 = r*r;
+          const double r4 = r2*r2;
+          const double r6 = r4*r2;
+          const double r8 = r4*r4;
+          const double r10 = r8*r2;
+          const double r12 = r6*r6;
+          kernel[i] = r * (-16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
+                  - 64/(63063.*r6) - 16/(1617.*r4) + 32/(441.*r2)) / 2.;
+        }
+
+        // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
+        // The (r^2-1)^4 factor arises from the angular integration of the
+        // IA_mix kernel; rm1_4 = (r^2 - 1)^4 is precomputed to avoid pow().
+        for ( ; i < Nk-1; i++) {
+          kernel[i] = mix_b_kernel(k_ratio[i]);
+        }
+
+        // Region 3: r ~ 1, above midpoint (the same exact formula,
+        // continued at the indices above the midpoint - no index mirroring)
+        for (i = Nk; i < Nk-1+Ncut; i++) {
+          kernel[i] = mix_b_kernel(k_ratio[i]);
+        }
+
+        // Region 4: r << 1 (asymptotic expansion for small r)
+        for ( ; i < 2*Nk-1; i++) {
+          double r = k_ratio[i];
+          const double r2 = r*r;
+          const double r4 = r2*r2;
+          const double r6 = r4*r2;
+          const double r8 = r4*r4;
+          const double r10 = r8*r2;
+          const double r12 = r6*r6;
+          const double r14 = r8*r6;
+          const double r16 = r8*r8;
+          kernel[i] = r * ((-16*r4)/147. + (32*r6)/441. - (16*r8)/1617.
+                  - (64*r10)/63063. - (16*r12)/63063. - (32*r14)/357357.
+                  - (16*r16)/415701.) / 2.;
+        }
+
+        // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
+        kernel[Nk-1] = -1./42.;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // get_FPT_IA: compute the ten one-loop TATT spectra of FPTIA.tab
 // ---------------------------------------------------------------------------
 //
@@ -1656,235 +1857,51 @@ void get_FPT_IA(void)
     }
 
     
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // Shared setup of the two direct convolutions below: the ln k step
-    // dL, the index Ncut that switches between the exact and the
-    // asymptotic kernels, and exps[i] = r = k'/k = exp(-dL (i - Nk + 1))
-    // for each of the 2 Nk - 1 kernel offsets i.
-    const double dlnk = log(k[1] / k[0]);  // log-spacing of k grid
-    const long Ncut = floor(3. / dlnk);     // exact/asymptotic switch index
-  
-    double* k_ratio = (double*) malloc1d(2*Nk - 1);
-    for (int i = 0; i < 2*Nk-1; i++) {
-      // Precompute r = k'/k ratios for all convolution offsets
-      k_ratio[i] = exp(-dlnk * (i - Nk + 1));
+    // At output i the convolution reads kernel[Nk-1+i-j], where
+    // r = k[j]/k[i]. Multiplying Pin[j] by k[j]^2 and dividing the
+    // kernel by r^2 leaves exactly k[i]^2 multiplying the sum.
+    // Both tails of the scaled kernels decay. This keeps roundoff
+    // from the large low-k signal out of the high-k tail.
+    const double dlnk = log(k[1]/k[0]);
+    double* k_ratio = (double*) malloc1d(2*Nk-1);
+    double* delta_e2 = (double*) malloc1d(2*Nk-1);
+    double* mix_b = (double*) malloc1d(2*Nk-1);
+    fpt_ia_kernels(Nk, dlnk, k_ratio, delta_e2, mix_b);
+
+    double* tilted_power = (double*) malloc1d(Nk);
+    for (int i=0; i<Nk; i++) {
+      tilted_power[i] = Pin[i]*(k[i]*k[i]);
     }
-
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // IA_ta deltaE2 term: direct convolution (not via J_abJ1J2Jk).
-    //
-    // Computes
-    //
-    //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
-    //
-    // with [Pin \ast kernel] the discrete convolution of Pin with the kernel kernel
-    // over the ln k grid (see the slice below).
-    //
-    // This is C_{0|0E} of Blazek et al. 2019 (arXiv:1708.09247), the
-    // density-weighted tidal-alignment part of the density-shape (GI)
-    // correlator: a P_13-like integral, Pin(k) times a convolution of Pin
-    // with an angular kernel.
-    //
-    // The leading 2 is its prefactor, which FAST-PT's IA_ta also applies;
-    // the 1/(896 pi^2) comes from the angular integration of the kernel.
-    //
-    // Array index i of kernel stands for s = dlnk*(i - Nk + 1) and for the ratio
-    // r = exp(-s) = k'/k, so low indices hold r >> 1 and high indices
-    // r << 1. The convolution kernel kernel(r) has three regimes:
-    //   r >> 1 (index far below the midpoint): asymptotic expansion in
-    //          negative powers of r
-    //   r ~ 1  (near the midpoint): exact closed form with the
-    //          log(|r-1|/(r+1)) term
-    //   r << 1 (index far above the midpoint): asymptotic expansion in
-    //          positive powers of r
-    //
-    // The cutoff Ncut = floor(3/dlnk) switches between the exact formula and
-    // the asymptotic expansions near |s| = 3, as FAST-PT does.
-    //
-    // At r = 1 the closed form is an indeterminate product: the logarithm
-    // diverges while its polynomial prefactor vanishes, and the full
-    // kernel has a finite limit there.
-    //
-    // Direct evaluation cannot produce that limit, so the midpoint
-    // kernel[Nk-1] is assigned its analytic value (96, below); no physical
-    // divergence is being regulated.
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    {
-      double* kernel = (double*) malloc1d(2*Nk - 1);
-
-      int i;
-
-      // Region 1: r >> 1 (asymptotic expansion for large r)
-      for (i = 0; i < Nk-1-Ncut; i++) {
-        double r = k_ratio[i];
-        const double r2 = r*r;
-        const double r4 = r2*r2;
-        const double r6 = r4*r2;
-        const double r8 = r4*r4;
-        const double r10 = r8*r2;
-        kernel[i] = r * (768./7 - 256/(7293.*r10) - 256/(3003.*r8)
-                - 256/(1001.*r6) - 256/(231.*r4) - 256/(21.*r2));
-      }
-
-      // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
-      for ( ; i < Nk-1; i++) {
-        kernel[i] = ta_de2_kernel(k_ratio[i]);
-      }
-
-      // Region 3: r ~ 1, above midpoint (the same exact formula,
-      // continued at the indices above the midpoint - no index mirroring)
-      for (i = Nk; i < Nk-1+Ncut; i++) {
-        kernel[i] = ta_de2_kernel(k_ratio[i]);
-      }
-
-      // Region 4: r << 1 (asymptotic expansion for small r)
-      for ( ; i < 2*Nk-1; i++) {
-        double r = k_ratio[i];
-        const double r2 = r*r;
-        const double r4 = r2*r2;
-        const double r6 = r4*r2;
-        const double r8 = r4*r4;
-        const double r10 = r8*r2;
-        const double r12 = r6*r6;
-        const double r14 = r8*r6;
-        kernel[i] = r * (256*r2 - 256*r4 + (768*r6)/7.
-                - (256*r8)/21. - (256*r10)/231.
-                - (256*r12)/1001. - (256*r14)/3003.);
-      }
-
-      // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
-      kernel[Nk-1] = 96.;
-
-      // Convolve Pin with the kernel kernel, then extract and normalize.
-      //
-      // The linear convolution of Pin (Nk entries) with kernel (2 Nk - 1
-      // entries) has 3 Nk - 2 entries, convolution[m] = sum_j Pin[j] kernel[m - j].
-      //
-      // Output node i reads m = Nk - 1 + i: there kernel's index stands for
-      // r = exp(dlnk (j - i)) = k_j/k_i, so convolution[Nk - 1 + i] is the ln-k sum
-      // over j of Pin(k_j) kernel(k_j/k_i), the kernel integral up to dlnk.
-      //
-      // fftconvolve_real keeps static FFTW plans and buffers, so it is not
-      // thread-safe: get_FPT_IA must not run inside a parallel region.
-      double* convolution = (double*) malloc1d(3*Nk - 2);
-
-      fftconvolve_real(Pin, kernel, Nk, 2*Nk-1, convolution);
-      
-      // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
-      for (i = 0; i < Nk; i++) {
-        double k_cubed = k[i] * k[i] * k[i];
-        tab_int[FPTIA_TA_DE2][i] =
-          2. * k_cubed / (896.*M_PI*M_PI) * Pin[i] * convolution[Nk-1+i] * dlnk;
-      }
-
-      free(convolution);
-      free(kernel);
+    for (int i=0; i<2*Nk-1; i++) {
+      const double r2 = k_ratio[i]*k_ratio[i];
+      delta_e2[i] /= r2;
+      mix_b[i] /= r2;
     }
-
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // IA_mix B term: direct convolution (not via J_abJ1J2Jk).
-    //
-    // Computes
-    //
-    //   P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
-    //
-    // This is B_{0|E2} of Blazek et al. 2019 (arXiv:1708.09247), the
-    // tidal-torquing part of the density-shape (GI) correlator. "B" names
-    // the term: it is an E-mode contribution, not a B mode.
-    //
-    // Like deltaE2 it is a P_13-like integral, Pin(k) times a convolution
-    // of Pin with an angular kernel; the 4 is its prefactor, which
-    // FAST-PT's IA_mix also applies to this output (P_Btype2).
-    //
-    // Same structure as the deltaE2 kernel but with a different convolution
-    // kernel kernel(r), the same index-to-r map (low indices hold r >> 1, high
-    // indices r << 1) and three regimes:
-    //   r >> 1 (index far below the midpoint): asymptotic expansion in
-    //          negative powers of r
-    //   r ~ 1  (near the midpoint): exact closed form with the
-    //          log(|r-1|/(r+1)) term and the (r^2-1)^4 factor from the
-    //          angular integral
-    //   r << 1 (index far above the midpoint): asymptotic expansion in
-    //          positive powers of r
-    //
-    // The overall /2 factor in each region is part of the kernel normalization.
-    //
-    // r = exp(-dlnk*(i - Nk + 1)) maps array index i to the ratio k'/k.
-    // Ncut = floor(3/dlnk) switches between the exact and asymptotic forms.
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    {
-      double* kernel = (double*) malloc1d(2*Nk - 1);
-      int i;
-
-      // Region 1: r >> 1 (asymptotic expansion for large r)
-      for (i = 0; i < Nk-1-Ncut; i++) {
-        double r = k_ratio[i];
-        const double r2 = r*r;
-        const double r4 = r2*r2;
-        const double r6 = r4*r2;
-        const double r8 = r4*r4;
-        const double r10 = r8*r2;
-        const double r12 = r6*r6;
-        kernel[i] = r * (-16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
-                - 64/(63063.*r6) - 16/(1617.*r4) + 32/(441.*r2)) / 2.;
-      }
-
-      // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
-      // The (r^2-1)^4 factor arises from the angular integration of the
-      // IA_mix kernel; rm1_4 = (r^2 - 1)^4 is precomputed to avoid pow().
-      for ( ; i < Nk-1; i++) {
-        kernel[i] = mix_b_kernel(k_ratio[i]);
-      }
-
-      // Region 3: r ~ 1, above midpoint (the same exact formula,
-      // continued at the indices above the midpoint - no index mirroring)
-      for (i = Nk; i < Nk-1+Ncut; i++) {
-        kernel[i] = mix_b_kernel(k_ratio[i]);
-      }
-
-      // Region 4: r << 1 (asymptotic expansion for small r)
-      for ( ; i < 2*Nk-1; i++) {
-        double r = k_ratio[i];
-        const double r2 = r*r;
-        const double r4 = r2*r2;
-        const double r6 = r4*r2;
-        const double r8 = r4*r4;
-        const double r10 = r8*r2;
-        const double r12 = r6*r6;
-        const double r14 = r8*r6;
-        const double r16 = r8*r8;
-        kernel[i] = r * ((-16*r4)/147. + (32*r6)/441. - (16*r8)/1617.
-                - (64*r10)/63063. - (16*r12)/63063. - (32*r14)/357357.
-                - (16*r16)/415701.) / 2.;
-      }
-
-      // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
-      kernel[Nk-1] = -1./42.;
-
-      // Convolve Pin with the kernel kernel, then extract and normalize (the
-      // same linear convolution and slice convolution[Nk - 1 + i] as for deltaE2)
-      double* convolution = (double*) malloc1d(3*Nk - 2);
-      
-      fftconvolve_real(Pin, kernel, Nk, 2*Nk-1, convolution);
-      
-      // P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
-      // The 4 is the prefactor of B_{0|E2} (see the block header above).
-      for (i = 0; i < Nk; i++) {
-        double k_cubed = k[i] * k[i] * k[i];
-        tab_int[FPTIA_MIX_B][i] =
-          4. * k_cubed / (2.*M_PI*M_PI) * Pin[i] * convolution[Nk-1+i] * dlnk;
-      }
-
-      free(convolution);
-      free(kernel);
-    }
-
     free(k_ratio);
+
+    // The linear convolution has 3*Nk-2 entries. Extract its middle
+    // Nk and undo the tilt before applying each spectrum's prefactor.
+    // fftconvolve_real owns shared FFTW plans. Run these calls in order.
+    double* convolution = (double*) malloc1d(3*Nk-2);
+    fftconvolve_real(tilted_power, delta_e2, Nk, 2*Nk-1, convolution);
+    for (int i=0; i<Nk; i++) {
+      const double integral = convolution[Nk-1+i]/(k[i]*k[i]);
+      const double k_cubed = k[i]*k[i]*k[i];
+      tab_int[FPTIA_TA_DE2][i] =
+          2. * k_cubed / (896.*M_PI*M_PI) * Pin[i] * integral * dlnk;
+    }
+    free(delta_e2);
+
+    fftconvolve_real(tilted_power, mix_b, Nk, 2*Nk-1, convolution);
+    for (int i=0; i<Nk; i++) {
+      const double integral = convolution[Nk-1+i]/(k[i]*k[i]);
+      const double k_cubed = k[i]*k[i]*k[i];
+      tab_int[FPTIA_MIX_B][i] =
+          4. * k_cubed / (2.*M_PI*M_PI) * Pin[i] * integral * dlnk;
+    }
+    free(mix_b);
+    free(convolution);
+    free(tilted_power);
 
     // separate internal grid: fill k and P_lin on the output grid, then
     // move the ten spectra there

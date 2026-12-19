@@ -57,6 +57,15 @@ int fpt_output_nodes(void);
 // cache keys at the definition in pt_cfastpt.c
 void get_FPT_IA(void);
 
+// The two P13 kernels before the FFT tilt. Each output has 2*Nk-1 entries.
+void fpt_ia_kernels(
+    const int Nk,      // number of k values
+    const double dlnk, // spacing of log k
+    double* k_ratio,   // k'/k on the offset grid
+    double* delta_e2,  // density-weighted alignment
+    double* mix_b      // tidal torquing
+  );
+
 // The five one-loop galaxy-bias spectra of FPTbias.tab (rows FPTBIAS_*)
 // and the fixed Pd1p3 row, rebuilt like get_FPT_IA
 void get_FPT_bias(void);

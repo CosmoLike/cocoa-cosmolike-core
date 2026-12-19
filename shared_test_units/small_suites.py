@@ -24,6 +24,7 @@ from ctypes import (
     cast,
 )
 import os
+import math
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -116,6 +117,96 @@ def _table_rows(
         row = np.ctypeslib.as_array(table.table[index], shape=(table.count,))
         rows.append(row.copy())
     return np.array(rows)
+
+
+def _check_p13_convolutions(
+    library,  # C functions of the loaded survey
+    table,  # native IA spectra, k and linear power
+):
+    """Check native IA rows 3 and 7 against direct sums on the internal grid."""
+    count = table.internal_count
+    if not (count == 1300 and bool(table.internal_table)):
+        raise ValueError(
+            f"FAST-PT IA internal grid has {count} nodes and "
+            f"allocated={bool(table.internal_table)}; expected 1300 allocated "
+            "nodes. Set accuracy_boost=2 before rebuilding the native table."
+        )
+    rows = {}
+    for index in (3, 7, 10, 11):
+        if not bool(table.internal_table[index]):
+            raise ValueError(
+                f"FAST-PT IA internal row {index} is null; expected an "
+                "allocated row. Rebuild the native IA table."
+            )
+        rows[index] = np.ctypeslib.as_array(
+            table.internal_table[index], shape=(count,)
+        ).copy()
+    k = rows[10]
+    pin = rows[11]
+    if not (
+        np.isclose(k[0], 0.05, rtol=1e-12, atol=0.0)
+        and np.isclose(
+            k[-1], 1e6 * math.exp(-math.log(k[1] / k[0])),
+            rtol=1e-12, atol=0.0,
+        )
+        and np.all(np.diff(k) > 0.0)
+    ):
+        raise ValueError(
+            "FAST-PT IA internal k grid differs from the 1300-node "
+            "[0.05, 1e6) log grid; restore the native IA grid."
+        )
+    dlnk = math.log(k[1] / k[0])
+    ratios = np.empty(2 * count - 1)
+    delta_e2 = np.empty(2 * count - 1)
+    mix_b = np.empty(2 * count - 1)
+    native_kernels = library.fpt_ia_kernels
+    native_kernels.argtypes = [c_int, c_double] + [POINTER(c_double)] * 3
+    native_kernels.restype = None
+    native_kernels(
+        count,
+        dlnk,
+        ratios.ctypes.data_as(POINTER(c_double)),
+        delta_e2.ctypes.data_as(POINTER(c_double)),
+        mix_b.ctypes.data_as(POINTER(c_double)),
+    )
+    if not (np.isfinite(ratios).all() and np.isfinite(delta_e2).all()
+            and np.isfinite(mix_b).all()):
+        raise ValueError("FAST-PT IA kernels are nonfinite; expected finite values.")
+    if not (
+        ratios[0] > 1.0 and ratios[count-1] == 1.0 and ratios[-1] < 1.0
+        and delta_e2[count-1] == 96.0
+        and mix_b[count-1] == -1.0 / 42.0
+    ):
+        raise ValueError(
+            "FAST-PT IA kernel ratio direction or midpoint normalization "
+            "differs from the P13 definitions."
+        )
+    for index, kernel, numerator, denominator in (
+        (3, delta_e2, 2., 896.),
+        (7, mix_b, 4., 2.),
+    ):
+        # The slice at count-1+i sums Pin[j] kernel[count-1+i-j].
+        convolution = np.convolve(pin, kernel)[count-1:2*count-1]
+        reference = (
+            numerator * (k*k*k) / (denominator * math.pi * math.pi)
+            * pin * convolution * dlnk
+        )
+        actual = rows[index]
+        if not (np.isfinite(reference).all() and np.isfinite(actual).all()
+                and np.all(reference != 0.0)):
+            raise ValueError(
+                f"FAST-PT IA row {index} contains nonfinite or zero reference "
+                "values; expected finite, nonzero values at every grid node."
+            )
+        relative_error = np.abs((actual - reference) / reference)
+        worst = int(np.argmax(relative_error))
+        maximum = float(relative_error[worst])
+        if not maximum < 1e-11:
+            raise AssertionError(
+                f"FAST-PT IA row {index} differs from the direct sum by "
+                f"{maximum:.3e} at node {worst}, k={k[worst]:.9g}. "
+                "The maximum relative error must be below 1e-11."
+            )
 
 
 def _switch_fastpt(
@@ -260,7 +351,8 @@ def run_sequence(
 
     Arguments:
         check = the transition to run: data, geometry_vector,
-                geometry_chi2, pca, ia, bias, ia_changed or bias_changed.
+                geometry_chi2, pca, ia, bias, ia_changed, ia_p13 or
+                bias_changed.
     """
     allowed_checks = {
         "data",
@@ -270,6 +362,7 @@ def run_sequence(
         "ia",
         "bias",
         "ia_changed",
+        "ia_p13",
         "bias_changed",
     }
     if check not in allowed_checks:
@@ -336,6 +429,20 @@ def run_sequence(
                 "nonempty arrays. Check the loaded measurement."
             )
         if check.startswith(("ia", "bias")):
+            if "ia_p13" == check:
+                _set_boost(ci, 2)
+                # Override the survey fraction after the global boost. Use
+                # the same 1300 samples for the transform and its output.
+                ci.init_fpt_internal_boost(internal_boost=1.0)
+                ci.init_fastpt_refinement(refinement=1)
+                library = CDLL(ci.__file__)
+                rebuild = library.get_FPT_IA
+                rebuild.argtypes = []
+                rebuild.restype = None
+                rebuild()
+                table = FastPTTable.in_dll(library, "FPTIA")
+                _check_p13_convolutions(library, table)
+                return
             # partition splits at the first "_": "ia_changed" gives
             # ("ia", "_", "changed"), "ia" gives ("ia", "", "")
             (
@@ -456,6 +563,7 @@ def build_cache_transition_test(script_path):
             ("ia", "call set_IA_PS again"),
             ("bias", "set_bias_PS again"),
             ("ia_changed", ""),
+            ("ia_p13", ""),
             ("bias_changed", ""),
         ],
     )
@@ -470,7 +578,8 @@ def build_cache_transition_test(script_path):
         "the measurement binning changed"); pca (refused with "baryon PCs not
         set"); ia and bias (a Python table that a native rebuild replaced is
         refused with "call set_IA_PS again" / "set_bias_PS again");
-        ia_changed and bias_changed (normal exit). The ownership checks live
+        ia_changed and bias_changed (normal exit); ia_p13 (direct P13 sums
+        agree with both internal native IA rows). The ownership checks live
         in generic_interface.cpp (IP::check_binning) and pt_cfastpt.c
         (FPT_IA_tables, FPT_bias_tables).
 
