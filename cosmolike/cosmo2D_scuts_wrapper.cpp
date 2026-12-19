@@ -851,6 +851,11 @@ py::tuple C_gg_kwindow_tomo_cpp(
 
   // computation: autos, then the cross pairs when a pair list is set
   const int nautos = tomo.clustering_Npowerspectra;
+  if (nautos <= 0 || nautos != redshift.clustering_nbin) {
+    spdlog::critical("C_gg_kwindow_tomo_cpp: clustering pair count "
+                     "must match the installed lens bins");
+    exit(1);
+  }
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
   const FreeGuard ca_guard(ca, &std::free);
@@ -919,6 +924,11 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   // zeroed outputs: the engine adds the correction into them and leaves
   // them at zero when none applies
   const int nautos = tomo.clustering_Npowerspectra;
+  if (nautos <= 0 || nautos != redshift.clustering_nbin) {
+    spdlog::critical("C_gg_kwindow_white_noise_cpp: clustering pair count "
+                     "must match the installed lens bins");
+    exit(1);
+  }
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
   const FreeGuard ca_guard(ca, &std::free);
@@ -1141,6 +1151,11 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
   // computation at the caller's multipoles: autos, then the cross pairs
   // when a pair list is set
   const int nautos = tomo.clustering_Npowerspectra;
+  if (nautos <= 0 || nautos != redshift.clustering_nbin) {
+    spdlog::critical("C_gg_kwindow_tomo_cpp: clustering pair count "
+                     "must match the installed lens bins");
+    exit(1);
+  }
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
   const FreeGuard ca_guard(ca, &std::free);

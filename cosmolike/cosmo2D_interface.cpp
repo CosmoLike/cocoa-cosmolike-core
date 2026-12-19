@@ -272,6 +272,10 @@ void apply_cosmo2D_accuracy_boost(
     critical("Invalid accuracy boost {}", accuracy_boost);
     exit(1);
   }
+  if (INT_MIN == integration_accuracy) {
+    critical("integration_accuracy must exceed INT_MIN");
+    exit(1);
+  }
 
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
   // Each probe factor paired with its yaml name, so one loop can check

@@ -318,6 +318,11 @@ py::tuple C_ss_tomo_limber_cpp(
     const int nj      // second source redshift bin
   )
 {
+  if (!std::isfinite(l) || l <= 0.0) {
+    spdlog::critical("C_ss_tomo_limber_cpp: l = {} must be finite and > 0",
+                     l);
+    exit(1);
+  }
   if (ni < 0 || ni > redshift.shear_nbin - 1 ||
       nj < 0 || nj > redshift.shear_nbin - 1) {
     spdlog::critical("{}: invalid bin input (ni, nj) = ({}, {})",

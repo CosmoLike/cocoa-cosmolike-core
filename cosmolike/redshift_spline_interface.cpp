@@ -433,12 +433,14 @@ void init_ntomo_powerspectra()
   }
   tomo.ggl_Npowerspectra = n;
   tomo.clustering_Npowerspectra = redshift.clustering_nbin;
-  if (n > 0) { // rebuild the pair maps here, single-threaded, so no call
-               // inside an OpenMP region ever writes them
+  if (n > 0) { // ZL and ZS need at least one admitted pair
     (void) ZL(0);
     (void) ZS(0);
     (void) N_ggl(ZL(0), ZS(0));
   }
+  // N_ggl is also queried for excluded pairs. Warm its -1 map even
+  // when every GGL pair is excluded, before an OpenMP reader sees it.
+  (void) N_ggl(0, 0);
   // rebuild the shear and clustering pair maps too: they follow the bin counts
   (void) Z1(0);
   (void) Z2(0);

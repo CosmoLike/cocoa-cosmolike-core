@@ -10056,7 +10056,16 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       exit(1);
     }
     for (int i=0; i<bary.Na_bins; i++) {
+      if (!isfinite(tmp[i]) || !(tmp[i] > -1.0f)) {
+        log_fatal("invalid baryon redshift at row %d", i);
+        exit(1);
+      }
       bary.a_bins[i] = 1.0/(1.0 + (double) tmp[i]);
+      if (!isfinite(bary.a_bins[i]) ||
+          (i > 0 && !(bary.a_bins[i] > bary.a_bins[i-1]))) {
+        log_fatal("baryon scale-factor grid must increase at row %d", i);
+        exit(1);
+      }
     }
     free(tmp);
   }
@@ -10123,6 +10132,11 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       exit(1);
     }
     for (int i=0; i<bary.Nk_bins; i++) {
+      if (!isfinite(tmp[i]) ||
+          (i > 0 && !(tmp[i] > tmp[i-1]))) {
+        log_fatal("baryon log-k grid must increase at row %d", i);
+        exit(1);
+      }
       bary.logk_bins[i] = (double) tmp[i];
     }
     free(tmp);
@@ -10195,8 +10209,13 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     // (i, j) writes one element of the output in this serial loop.
     for (int i=0; i<bary.Na_bins; i++) {
       for (int j=0; j<bary.Nk_bins; j++) {
+        const double value = (double) tmp[(size_t) j*bary.Na_bins+i];
+        if (!isfinite(value)) {
+          log_fatal("nonfinite baryon log-power ratio at (%d,%d)", i, j);
+          exit(1);
+        }
         int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i,
-                                      (double) tmp[(size_t) j*bary.Na_bins+i]);
+                                      value);
         if (status2) {
           log_fatal("gsl error %s", gsl_strerror(status2));
       free(tmp);
@@ -10210,7 +10229,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   int status2 = gsl_interp2d_init(bary.interp2d, bary.logk_bins, bary.a_bins,
                                   bary.log_PkR, bary.Nk_bins, bary.Na_bins);
   if (status2) {
-    log_fatal(gsl_strerror(status2));
+    log_fatal("%s", gsl_strerror(status2));
       exit(1);
   }
   bary.is_Pk_bary = 1;

@@ -54,18 +54,30 @@
 // ---------------------------------------------------------------------------
 static int ss_gl_order(const int level)
 {
+  if (level < 0) {
+    log_fatal("ss_gl_order: invalid integration level %d", level);
+    exit(1);
+  }
   static const int order[] = {96, 128, 256, 512, 1024, 2048, 4096};
   return level < 7 ? order[level] : 8192;
 }
 
 static int gs_gl_order(const int level)
 {
+  if (level < 0) {
+    log_fatal("gs_gl_order: invalid integration level %d", level);
+    exit(1);
+  }
   static const int order[] = {64, 128, 256, 512, 1024, 2048, 4096};
   return level < 7 ? order[level] : 8192;
 }
 
 static int gg_gl_order(const int level)
 {
+  if (level < 0) {
+    log_fatal("gg_gl_order: invalid integration level %d", level);
+    exit(1);
+  }
   static const int order[] = {128, 256, 512, 1024, 1024, 2048, 4096};
   return level < 7 ? order[level] : 8192;
 }
@@ -963,6 +975,14 @@ double xi_pm_tomo(
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
 {  
+  const long long shear_pairs =
+    (long long)redshift.shear_nbin *
+    ((long long)redshift.shear_nbin + 1) / 2;
+  if (redshift.shear_nbin <= 0 || shear_pairs > INT_MAX ||
+      tomo.shear_Npowerspectra != shear_pairs) {
+    log_fatal("xi_pm_tomo: shear pair count must match source bins");
+    exit(1);
+  }
   static double*** Glpm = NULL; //Glpm[0] = Gl+, Glpm[1] = Gl-
   static double** xipm = NULL;  //xipm[0] = xi+, xipm[1] = xi-
   static double*** Cl = NULL;
@@ -3539,6 +3559,14 @@ double C_ss_tomo_limber(
     const int EE     // 1 = E-mode, 0 = B-mode
   )
 {
+  const long long shear_pairs =
+    (long long)redshift.shear_nbin *
+    ((long long)redshift.shear_nbin + 1) / 2;
+  if (redshift.shear_nbin <= 0 || shear_pairs > INT_MAX ||
+      tomo.shear_Npowerspectra != shear_pairs) {
+    log_fatal("C_ss_tomo_limber: shear pair count must match source bins");
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table = NULL;
   static cosmo2d_log_grid grid;
@@ -6815,7 +6843,7 @@ void set_gg_kwindow(
     const int keep_ir    // 1 = keep k <= kmax/D(z), 0 = keep k > kmax/D(z)
   )
 {
-  if (!(kmax > 0.0)) {
+  if (!isfinite(kmax) || !(kmax > 0.0)) {
     log_fatal("invalid k window kmax = %e (h/Mpc, must be > 0)", kmax);
     exit(1);
   }

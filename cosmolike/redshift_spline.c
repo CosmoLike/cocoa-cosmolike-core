@@ -175,6 +175,12 @@ double zmax_ss_limber(void)
   if (Ntable.photoz_histogram_akima || 0 == redshift.shear_nbin) {
     return full;
   }
+  if (NULL == redshift.shear_zdist_table ||
+      redshift.shear_zdist_table_nbin != redshift.shear_nbin) {
+    log_fatal("source n(z) table must match %d bins",
+              redshift.shear_nbin);
+    exit(1);
+  }
 
   (void) nz_source_photoz(0., 0);
   const int last = redshift.shear_nzbins - 1;
@@ -208,6 +214,12 @@ int shear_cutoffs(const double amin, const double amax, double* edges)
 {
   if (Ntable.photoz_histogram_akima || redshift.shear_nbin < 2) {
     return 0;
+  }
+  if (NULL == redshift.shear_zdist_table ||
+      redshift.shear_zdist_table_nbin != redshift.shear_nbin) {
+    log_fatal("source n(z) table must match %d bins",
+              redshift.shear_nbin);
+    exit(1);
   }
   int count = 0;
   int nonzero = 0;
@@ -1571,6 +1583,12 @@ double nz_source_photoz(double zz, const int nj)
     log_fatal("The redshift must be finite");
     exit(1);
   }
+  const int ntomo = redshift.shear_nbin;
+  if (NULL == redshift.shear_zdist_table ||
+      redshift.shear_zdist_table_nbin != ntomo) {
+    log_fatal("source n(z) table must be installed for %d bins", ntomo);
+    exit(1);
+  }
   // Two reconstructions of the curve between histogram samples. With
   // photoz_histogram_akima = 1 the Akima branch is used; the default
   // path below places each tabulated density at its sample point (the
@@ -1601,15 +1619,16 @@ double nz_source_photoz(double zz, const int nj)
   // also distinguishes a valid key from the initially zero static cache.
   //
   // The fine-grid factor has its own key; unrelated Ntable changes do not
-  // require rebuilding n(z).
+  // require rebuilding n(z). The bin count protects a reused table even
+  // when a size setter did not redraw the histogram stamp.
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_shear) ||
       cache[1] != (uint64_t)
         (1 + (Ntable.photoz_interpolation_type >= 2
           ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
-      cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor) {
-    const int ntomo  = redshift.shear_nbin;
+      cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
+      cache[3] != (uint64_t) redshift.shear_nbin) {
     const int nzbins = redshift.shear_nzbins;
     // Z_MID reads the stored rows directly (step 3) instead of calling
     // zdistr_histo_n, so the checks of that lookup are repeated here: a
@@ -1811,12 +1830,12 @@ double nz_source_photoz(double zz, const int nj)
         ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
+    cache[3] = (uint64_t) redshift.shear_nbin;
   }
 
   // --- 5. EVALUATE THE PREPARED CURVE AT A PHOTO-Z-SHIFTED REDSHIFT ---
   // Everything above belongs to preparation. This part runs at each
   // quadrature point and only reads the completed tables.
-  const int ntomo = redshift.shear_nbin;
   if (nj < 0 || nj > ntomo - 1) {
     log_fatal("nj = %d bin outside range (max = %d)", nj, ntomo);
     exit(1);
@@ -2144,6 +2163,12 @@ double nz_lens_photoz(double zz, int nj)
     log_fatal("The redshift must be finite");
     exit(1);
   }
+  const int ntomo = redshift.clustering_nbin;
+  if (NULL == redshift.clustering_zdist_table ||
+      redshift.clustering_zdist_table_nbin != ntomo) {
+    log_fatal("lens n(z) table must be installed for %d bins", ntomo);
+    exit(1);
+  }
   // Two reconstructions of the curve between histogram samples. With
   // photoz_histogram_akima = 1 the Akima branch is used; the default
   // path below places each tabulated density at its sample point (the
@@ -2174,16 +2199,17 @@ double nz_lens_photoz(double zz, int nj)
   // also distinguishes a valid key from the initially zero static cache.
   //
   // The fine-grid factor has its own key; unrelated Ntable changes do not
-  // require rebuilding n(z).
+  // require rebuilding n(z). The bin count protects a reused table even
+  // when a size setter did not redraw the histogram stamp.
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_clustering) ||
       cache[1] != (uint64_t)
         (1 + (Ntable.photoz_interpolation_type >= 2
           ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
-      cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor)
+      cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
+      cache[3] != (uint64_t) redshift.clustering_nbin)
   {
-    const int ntomo  = redshift.clustering_nbin;
     const int nzbins = redshift.clustering_nzbins;
     // Z_MID reads the stored rows directly (step 3), so the checks of
     // pf_histo_n are repeated here, as in nz_source_photoz.
@@ -2370,12 +2396,12 @@ double nz_lens_photoz(double zz, int nj)
         ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
+    cache[3] = (uint64_t) redshift.clustering_nbin;
   }
 
   // --- 5. EVALUATE THE PREPARED CURVE AT A PHOTO-Z-SHIFTED REDSHIFT ---
   // Everything above belongs to preparation. This part runs at each
   // quadrature point and only reads the completed tables.
-  const int ntomo = redshift.clustering_nbin;
   if (nj < 0 || nj > ntomo - 1) {
     log_fatal("nj = %d bin outside range (max = %d)", nj, ntomo);
     exit(1);
@@ -2685,6 +2711,10 @@ double g_tomo(double ainput, const int ni) {
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q
   // integrand divides by chi(a')
   const double amax = 0.999999;
+  if (!(amin < amax)) {
+    log_fatal("lensing-efficiency support needs amin < amax");
+    exit(1);
+  }
   
   // one row per source bin: cache[4] holds the bin count of the tables
   if (NULL == table ||
@@ -2873,6 +2903,10 @@ double g2_tomo(double a, int ni)
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q and R
   // integrands divide by chi(a')
   const double amax = 0.999999;
+  if (!(amin < amax)) {
+    log_fatal("lensing-efficiency support needs amin < amax");
+    exit(1);
+  }
 
   // one row per source bin: cache[4] holds the bin count of the tables
   if (NULL == table ||
@@ -3063,6 +3097,10 @@ double g_lens(double a, int ni)
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q
   // integrand divides by chi(a')
   const double amax = 0.999999;
+  if (!(amin < amax)) {
+    log_fatal("lensing-efficiency support needs amin < amax");
+    exit(1);
+  }
 
   // one row per lens bin: cache[4] holds the bin count of the tables
   if (NULL == table ||

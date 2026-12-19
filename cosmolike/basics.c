@@ -1187,6 +1187,10 @@ double interpol1d(
     const double x          // query point at which to interpolate
   )
 {
+  if (NULL == f || n <= 0 || !isfinite(dx) || !(dx > 0.0)) {
+    log_fatal("interpol1d: expected data and a positive grid spacing");
+    exit(EXIT_FAILURE);
+  }
   if (!isfinite(x)) {
     log_fatal("interpol1d: nonfinite query");
     exit(EXIT_FAILURE);
@@ -1197,6 +1201,10 @@ double interpol1d(
   }
   else {
     const double r = (x - a) / dx;
+    if (!isfinite(r)) {
+      log_fatal("interpol1d: invalid grid coordinate");
+      exit(EXIT_FAILURE);
+    }
     if (r >= n - 1) {
       return f[n-1];
     }
@@ -1896,6 +1904,12 @@ double interpol2d(
     double y      // y query point
   )
 {
+  if (NULL == f || nx <= 0 || ny <= 0 ||
+      !isfinite(dx) || !isfinite(dy) ||
+      !(dx > 0.0) || !(dy > 0.0)) {
+    log_fatal("interpol2d: expected data and positive grid spacings");
+    exit(EXIT_FAILURE);
+  }
   double t;
   double dt;
   double s;

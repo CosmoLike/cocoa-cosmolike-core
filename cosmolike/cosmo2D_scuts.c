@@ -3,6 +3,9 @@
 #include <complex.h>
 #include <gsl/gsl_math.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <stdlib.h>
 
 #include "bias.h"
@@ -893,6 +896,13 @@ void RF_C_ss_tomo_limber_work(
     log_fatal("nkmax = %d and nl = %d must be positive", nkmax, nl);
     exit(1);
   }
+  // Reject invalid cuts before a worker converts their grid positions.
+  for (int m=0; m<nkmax; m++) {
+    if (!isfinite(lnkmaxx[m])) {
+      log_fatal("%s: nonfinite ln kmax at %d", __func__, m);
+      exit(1);
+    }
+  }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
   const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
   const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
@@ -908,16 +918,25 @@ void RF_C_ss_tomo_limber_work(
   (void) dlnC_ss_dlnk_tomo_limber(1.0, lx[0], Z1(0), Z2(0), 1);
 
   // OpenMP layout:
-  //   - one parallel region; each thread allocates its own prof and cum
-  //     rows once and frees them at the end
+  //   - one parallel region; preallocated prof and cum rows
+  //     belong to workers by thread number
   //   - the collapsed (EE/BB, pair, multipole) loop hands out the rows
   //     in static chunks
   //   - a row reads the cached dlnC table (built above, read-only here)
   //     and writes only table[ee][nz][m][i] for its own (ee, nz, i)
+  int nworkers = 1;
+#ifdef _OPENMP
+  nworkers = omp_get_max_threads();
+#endif
+  double*** work = (double***) malloc3d(nworkers, 2, nlnk);
   #pragma omp parallel
   {
-    double* prof = (double*) malloc1d(nlnk); // one row's response
-    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double* prof = work[worker][0]; // response at each ln k node
+    double* cum = work[worker][1]; // ordered prefix integral
 
     #pragma omp for collapse(3) schedule(static)
     for (int ee = 0; ee < 2; ee++) {       // 0 = EE, 1 = BB output row
@@ -957,6 +976,9 @@ void RF_C_ss_tomo_limber_work(
             else {
               const double grid_pos = (lnk_max - lnk0)/dx;
               int j = (int) grid_pos; // interval's left node (uniform grid)
+              if (j < 0) {
+                j = 0;
+              }
               if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
                 j = nlnk - 2;
               }
@@ -974,9 +996,8 @@ void RF_C_ss_tomo_limber_work(
       }
     }
 
-    free(prof);
-    free(cum);
   } // end of the parallel region
+  free(work);
   free(kv);
 }
 
@@ -1634,6 +1655,13 @@ void RF_xi_tomo_limber_work(
     log_fatal("Ntable.Ntheta not initialized");
     exit(1);
   }
+  // Reject invalid cuts before a worker converts their grid positions.
+  for (int m=0; m<nkmax; m++) {
+    if (!isfinite(lnkmaxx[m])) {
+      log_fatal("%s: nonfinite ln kmax at %d", __func__, m);
+      exit(1);
+    }
+  }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
   const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
   const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
@@ -1650,17 +1678,26 @@ void RF_xi_tomo_limber_work(
   (void) dlnxi_dlnk_pm_tomo(1.0, 1, 0, Z1(0), Z2(0));
 
   // OpenMP layout:
-  //   - one parallel region; each thread allocates its own prof and cum
-  //     rows once and frees them at the end
+  //   - one parallel region; preallocated prof and cum rows
+  //     belong to workers by thread number
   //   - the collapsed (xi_+/xi_-, pair, angular bin) loop hands out the
   //     rows in static chunks
   //   - a row reads the cached dlnxi table (built above, read-only
   //     here) and writes only table[sp][nz][m][nt] for its own
   //     (sp, nz, nt)
+  int nworkers = 1;
+#ifdef _OPENMP
+  nworkers = omp_get_max_threads();
+#endif
+  double*** work = (double***) malloc3d(nworkers, 2, nlnk);
   #pragma omp parallel
   {
-    double* prof = (double*) malloc1d(nlnk); // one row's response
-    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double* prof = work[worker][0]; // response at each ln k node
+    double* cum = work[worker][1]; // ordered prefix integral
 
     #pragma omp for collapse(3) schedule(static)
     for (int sp = 0; sp < 2; sp++) {       // 0 = xi_+, 1 = xi_-
@@ -1698,6 +1735,9 @@ void RF_xi_tomo_limber_work(
             else {
               const double grid_pos = (lnk_max - lnk0)/dx;
               int j = (int) grid_pos; // interval's left node (uniform grid)
+              if (j < 0) {
+                j = 0;
+              }
               if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
                 j = nlnk - 2;
               }
@@ -1715,9 +1755,8 @@ void RF_xi_tomo_limber_work(
       }
     }
 
-    free(prof);
-    free(cum);
   } // end of the parallel region
+  free(work);
   free(kv);
 }
 
@@ -1819,8 +1858,9 @@ void C_gg_kwindow_tomo_ells(
     exit(1);
   }
   const int NSIZE  = tomo.clustering_Npowerspectra;
-  if (NSIZE <= 0) {
-    log_fatal("C_gg_kwindow_tomo_ells: no clustering spectra");
+  if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
+    log_fatal("C_gg_kwindow_tomo_ells: clustering pair count "
+              "must match the installed lens bins");
     exit(1);
   }
   const int npairs = get_gg_cross_npairs();
@@ -1977,7 +2017,7 @@ void gg_scale_cuts_tomo_ells_work(
     exit(1);
   }
   for (int m=0; m<nkmax; m++) {
-    if (!(kmax[m] > 0.0) ||
+    if (!isfinite(kmax[m]) || !(kmax[m] > 0.0) ||
         (m > 0 &&
          !(kmax[m] > kmax[m-1]))) {
       log_fatal("gg_scale_cuts_tomo_ells_work: kmax must be positive "
@@ -1992,12 +2032,12 @@ void gg_scale_cuts_tomo_ells_work(
     exit(1);
   }
 
-  if (nell < 1 || !(ells[0] > 0.0)) {
+  if (nell < 1 || !isfinite(ells[0]) || !(ells[0] > 0.0)) {
     log_fatal("gg_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
   }
   for (int i=1; i<nell; i++) {
-    if (!(ells[i] > ells[i-1])) {
+    if (!isfinite(ells[i]) || !(ells[i] > ells[i-1])) {
       log_fatal("gg_scale_cuts_tomo_ells_work: band centers must be "
                 "strictly ascending");
       exit(1);
@@ -2262,7 +2302,7 @@ void ss_scale_cuts_tomo_ells_work(
     exit(1);
   }
   for (int m=0; m<nkmax; m++) {
-    if (!(kmax[m] > 0.0) ||
+    if (!isfinite(kmax[m]) || !(kmax[m] > 0.0) ||
         (m > 0 &&
          !(kmax[m] > kmax[m-1]))) {
       log_fatal("ss_scale_cuts_tomo_ells_work: kmax must be positive "
@@ -2277,12 +2317,12 @@ void ss_scale_cuts_tomo_ells_work(
     exit(1);
   }
 
-  if (nell < 1 || !(ells[0] > 0.0)) {
+  if (nell < 1 || !isfinite(ells[0]) || !(ells[0] > 0.0)) {
     log_fatal("ss_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
   }
   for (int i=1; i<nell; i++) {
-    if (!(ells[i] > ells[i-1])) {
+    if (!isfinite(ells[i]) || !(ells[i] > ells[i-1])) {
       log_fatal("ss_scale_cuts_tomo_ells_work: band centers must be "
                 "strictly ascending");
       exit(1);
@@ -2389,7 +2429,7 @@ void gs_scale_cuts_tomo_ells_work(
     exit(1);
   }
   for (int m=0; m<nkmax; m++) {
-    if (!(kmax[m] > 0.0) ||
+    if (!isfinite(kmax[m]) || !(kmax[m] > 0.0) ||
         (m > 0 &&
          !(kmax[m] > kmax[m-1]))) {
       log_fatal("gs_scale_cuts_tomo_ells_work: kmax must be positive "
@@ -2404,12 +2444,12 @@ void gs_scale_cuts_tomo_ells_work(
     exit(1);
   }
 
-  if (nell < 1 || !(ells[0] > 0.0)) {
+  if (nell < 1 || !isfinite(ells[0]) || !(ells[0] > 0.0)) {
     log_fatal("gs_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
   }
   for (int i=1; i<nell; i++) {
-    if (!(ells[i] > ells[i-1])) {
+    if (!isfinite(ells[i]) || !(ells[i] > ells[i-1])) {
       log_fatal("gs_scale_cuts_tomo_ells_work: band centers must be "
                 "strictly ascending");
       exit(1);
@@ -2832,7 +2872,7 @@ void w_gg_scale_cuts_tomo_work(
     exit(1);
   }
   for (int m=0; m<nkmax; m++) {
-    if (!(kmax[m] > 0.0) ||
+    if (!isfinite(kmax[m]) || !(kmax[m] > 0.0) ||
         (m > 0 &&
          !(kmax[m] > kmax[m-1]))) {
       log_fatal("w_gg_scale_cuts_tomo_work: kmax must be positive "

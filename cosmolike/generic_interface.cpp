@@ -227,6 +227,7 @@ void initial_setup()
   reset_Ntable_struct();
   reset_variance_tables();
   reset_like_struct();
+  reset_survey_struct();
   // the baryon scenario multiplies P(k) and lives outside the structs
   reset_bary_struct();
 

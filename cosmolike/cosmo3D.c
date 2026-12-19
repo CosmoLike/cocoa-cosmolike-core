@@ -1497,15 +1497,17 @@ struct sigma2_tails {
 // integral at the real s: the top-hat ratio of Gamma functions, or
 // Gamma(s/2)/2 for the Gaussian window.
 //
-// Validation: a used tail needs s > 0 (a finite low-k variance) and, for
-// the top-hat window, s < 4; else log_fatal + exit(1).
+// Validation: a used tail needs finite s > 0 and, for the top-hat
+// window, s < 4; the caller reports failures after its worker loop.
 //
-// Thread safety: writes only *tails, so each row's worker may call it.
+// Thread safety: writes only this row's outputs. A bad slope returns
+// its status so the caller logs after the OpenMP team has joined.
 //
 // Returns:
-//   nothing; fills *tails.
+//   zero after filling *tails; 1 for a nonpositive/nonfinite slope,
+//   2 for a top-hat high-k slope at least four.
 // ---------------------------------------------------------------------------
-static void sigma2_prepare_tails(
+static int sigma2_prepare_tails(
   double* const* power, // supplied log-power table, including its axes
   const int nk, // number of supplied wavenumbers
   const int lower, // lower redshift index
@@ -1514,7 +1516,8 @@ static void sigma2_prepare_tails(
   const double dlnk, // uniform ln(k) spacing
   const double bias, // fixed FFTLog weighting exponent
   const int gaussian, // one for Gaussian smoothing, zero for top-hat
-  struct sigma2_tails* tails // output owned by this scale-factor row
+  struct sigma2_tails* tails, // output owned by this scale-factor row
+  double* bad_exponent // invalid slope for the serial error message
 )
 {
   for (int end=0; end<2; end++) {
@@ -1543,18 +1546,14 @@ static void sigma2_prepare_tails(
     }
 
     // validation, then the window's Mellin integral at the real s
-    if (!(0.0 < exponent)) {
-      log_fatal(
-        "sigma2: low-k power law has Delta^2 slope %g; the infinite "
-        "variance requires a positive slope", exponent);
-      exit(1);
+    if (!isfinite(exponent) || !(0.0 < exponent)) {
+      *bad_exponent = exponent;
+      return 1;
     }
     if (0 == gaussian) {
       if (!(exponent < 4.0)) {
-        log_fatal(
-          "sigma2: high-k power law has Delta^2 slope %g; top-hat "
-          "variance requires a slope below four", exponent);
-        exit(1);
+        *bad_exponent = exponent;
+        return 2;
       }
       tails->ln_mellin[end] = log(4.5*M_PI)
           +gsl_sf_lngamma(4.0-exponent)+gsl_sf_lngamma(exponent/2.0)
@@ -1565,6 +1564,7 @@ static void sigma2_prepare_tails(
       tails->ln_mellin[end] = gsl_sf_lngamma(exponent/2.0)-log(2.0);
     }
   }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1808,12 +1808,16 @@ static void sigma2_fields_build(void)
   // Append low-mass nodes at the existing lnM spacing. Stretching the
   // same number of nodes over the wider interval would coarsen all HOD
   // lookups. Anchoring at the upper mass keeps the original nodes.
+  if (Ntable.N_M[NODES_DENSE] < 2) {
+    log_fatal("Invalid variance mass grid");
+    exit(1);
+  }
   const double dlnm = log(limits.halo_m[RANGE_MAX]
                          /limits.halo_m[RANGE_MIN])
                       /(Ntable.N_M[NODES_DENSE]-1);
   const double extra_nodes = ceil(log(limits.halo_m[RANGE_MIN]
                                       /limits.halo_sigma_min)/dlnm);
-  if (Ntable.N_M[NODES_DENSE] < 2 || !isfinite(extra_nodes) ||
+  if (!isfinite(extra_nodes) ||
       extra_nodes < 0 || extra_nodes > INT_MAX - Ntable.N_M[NODES_DENSE]) {
     log_fatal("Invalid variance mass grid");
     exit(1);
@@ -1823,12 +1827,15 @@ static void sigma2_fields_build(void)
   const int na = Ntable.N_a;
   const double lnm0 = log(limits.halo_m[RANGE_MIN])-extra*dlnm;
   const double lnm1 = log(limits.halo_m[RANGE_MAX]);
-  const int nradial = (int) ceil((lnm1-lnm0)/(3.0*dlnk))+2*padding+1;
-  if (nradial > nfft || nmass < 2 || na < 2) {
+  const double radial_count =
+    ceil((lnm1-lnm0)/(3.0*dlnk))+2.0*padding+1.0;
+  if (!isfinite(radial_count) || radial_count < 2.0 ||
+      radial_count > nfft || nmass < 2 || na < 2) {
     log_fatal("sigma2_field: incompatible FFT/mass/a grid; use finer "
               "logarithmic k sampling and at least two mass and a nodes");
     exit(1);
   }
+  const int nradial = (int) radial_count;
 
 
 
@@ -2002,6 +2009,18 @@ static void sigma2_fields_build(void)
   // collapse(2) treats the (field,row) pairs as one list of independent
   // jobs. schedule(static) divides that list among the workers. A worker
   // finishes a row before reusing its scratch arrays for the next one.
+  const size_t tail_rows = (size_t)nfields*(size_t)na;
+  if (tail_rows > SIZE_MAX/sizeof(double) ||
+      tail_rows > SIZE_MAX/sizeof(int)) {
+    log_fatal("sigma2_fields: tail status size overflow");
+    exit(1);
+  }
+  int* tail_problem = calloc(tail_rows, sizeof(int));
+  double* tail_slope = malloc(tail_rows*sizeof(double));
+  if (NULL == tail_problem || NULL == tail_slope) {
+    log_fatal("sigma2_fields: cannot allocate tail status");
+    exit(1);
+  }
   int bad_row = INT_MAX;
   #pragma omp parallel for collapse(2) schedule(static) reduction(min:bad_row)
   for (int field=0; field<nfields; field++) {
@@ -2058,8 +2077,16 @@ static void sigma2_fields_build(void)
       }
 
       struct sigma2_tails tails;
-      sigma2_prepare_tails(power, nk, lower, fraction_z, lnk0, dlnk,
-          bias, 0, &tails);
+      double bad_exponent = 0.0;
+      const int tail_status = sigma2_prepare_tails(
+          power, nk, lower, fraction_z, lnk0, dlnk,
+          bias, 0, &tails, &bad_exponent);
+      if (0 != tail_status) {
+        const size_t slot = (size_t)field*(size_t)na+(size_t)row;
+        tail_problem[slot] = tail_status;
+        tail_slope[slot] = bad_exponent;
+        continue;
+      }
       const int correct_tail = tails.use[0] || tails.use[1];
 
       // Each extended k node is an integer step from the supplied grid.
@@ -2198,6 +2225,22 @@ static void sigma2_fields_build(void)
     }
   }
 
+  for (size_t slot=0; slot<tail_rows; slot++) {
+    if (1 == tail_problem[slot]) {
+      log_fatal("sigma2: low-k power law has Delta^2 slope %g; "
+                "the infinite variance requires a finite positive slope",
+                tail_slope[slot]);
+      exit(1);
+    }
+    if (2 == tail_problem[slot]) {
+      log_fatal("sigma2: high-k power law has Delta^2 slope %g; "
+                "top-hat variance requires a slope below four",
+                tail_slope[slot]);
+      exit(1);
+    }
+  }
+  free(tail_problem);
+  free(tail_slope);
   if (INT_MAX != bad_row) {
     log_fatal("sigma2_fields: invalid FFTLog variance at a=%g",
               limits.a_min+bad_row*sigma_fields_.da);
@@ -2725,12 +2768,15 @@ static void sigma2_gauss_build(void)
   // The FFT writes the variance at radii spaced by dlnk; the output
   // grid is resampled from those nodes, so the FFT window must cover
   // the output window plus the spline's boundary margin on each side.
-  const int nradial = (int) ceil((log(rmax)-lnr0)/dlnk)+2*padding+1;
-  if (nradial > nfft || nr < 2 || na < 2 || ninv < 2) {
+  const double radial_count =
+    ceil((log(rmax)-lnr0)/dlnk)+2.0*padding+1.0;
+  if (!isfinite(radial_count) || radial_count < 2.0 ||
+      radial_count > nfft || nr < 2 || na < 2 || ninv < 2) {
     log_fatal("sigma2_gauss: incompatible FFT/radius/a grid; use finer "
               "logarithmic k sampling and at least two nodes per axis");
     exit(1);
   }
+  const int nradial = (int) radial_count;
 
 
 
@@ -2862,6 +2908,17 @@ static void sigma2_gauss_build(void)
   // inverse FFTs, the resample onto the output lnR grid, and the
   // row's inverse table. Workers share no writable data, so the
   // result cannot depend on the schedule or the thread count.
+  if ((size_t)na > SIZE_MAX/sizeof(double) ||
+      (size_t)na > SIZE_MAX/sizeof(int)) {
+    log_fatal("sigma2_gauss: tail status size overflow");
+    exit(1);
+  }
+  int* gauss_tail_problem = calloc((size_t)na, sizeof(int));
+  double* gauss_tail_slope = malloc((size_t)na*sizeof(double));
+  if (NULL == gauss_tail_problem || NULL == gauss_tail_slope) {
+    log_fatal("sigma2_gauss: cannot allocate tail status");
+    exit(1);
+  }
   int bad_row = INT_MAX;
   #pragma omp parallel for schedule(static) reduction(min:bad_row)
   for (int row=0; row<na; row++) {
@@ -2903,8 +2960,15 @@ static void sigma2_gauss_build(void)
         /(cosmology.lnPL[nk][lower+1]-cosmology.lnPL[nk][lower]);
 
     struct sigma2_tails tails;
-    sigma2_prepare_tails(cosmology.lnPL, nk, lower, fraction_z, lnk0,
-        dlnk, bias, 1, &tails);
+    double bad_exponent = 0.0;
+    const int tail_status = sigma2_prepare_tails(
+        cosmology.lnPL, nk, lower, fraction_z, lnk0,
+        dlnk, bias, 1, &tails, &bad_exponent);
+    if (0 != tail_status) {
+      gauss_tail_problem[row] = tail_status;
+      gauss_tail_slope[row] = bad_exponent;
+      continue;
+    }
     const int correct_tail = tails.use[0] || tails.use[1];
 
     for (int node=0; node<ninput; node++) {
@@ -3072,6 +3136,16 @@ static void sigma2_gauss_build(void)
     }
   }
 
+  for (int row=0; row<na; row++) {
+    if (0 != gauss_tail_problem[row]) {
+      log_fatal("sigma2: low-k power law has Delta^2 slope %g; "
+                "the infinite variance requires a finite positive slope",
+                gauss_tail_slope[row]);
+      exit(1);
+    }
+  }
+  free(gauss_tail_problem);
+  free(gauss_tail_slope);
   if (INT_MAX != bad_row) {
     log_fatal("sigma2_gauss: invalid FFTLog variance at a=%g",
               limits.a_min+bad_row*sigma_gauss_.da);
