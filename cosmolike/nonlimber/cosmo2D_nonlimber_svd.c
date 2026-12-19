@@ -546,6 +546,7 @@ static void C_gg_lowrank_decomp_work(
   // the weight that tells the SVD which redshifts matter (see the
   // header).
   // -------------------------------------------------------------------------
+  #pragma omp parallel for schedule(static)
   for (int bin=0; bin<nbins; bin++) {
     const double z_lo_lim = 1.0/amax_lens(bin) - 1.0;
     const double z_hi_lim = 1.0/amin_lens(bin) - 1.0;
@@ -634,10 +635,57 @@ static void C_gg_lowrank_decomp_work(
   // Fill M[ik][iz] = sqrt(w) sqrt(P_g) / zref - the dominant cost of
   // the build (nbins * NK * NZ one-loop P_g evaluations).
   //
-  // Parallel over (bin, k-row): the FPT kernels depend on k alone, so
-  // one interpolation per row serves the whole z column. Each
-  // iteration writes its own row - thread count cannot change a bit.
-  // -------------------------------------------------------------------------
+  // At fixed redshift the bias factors, growth and redshift weight
+  // are common to all k. Pdelta_at_a evaluates that entire row using
+  // the run mode already selected by the serial Pdelta warm-up.
+  typedef struct {
+    double linear_squared; // includes the selection correction
+    double growth_fourth;
+    double b1_b2;
+    double b2_squared_quarter;
+    double b1_bs2;
+    double b2_bs2_half;
+    double bs2_squared_quarter;
+    double b1_b3;
+    double twice_b1_bk;
+    double floor_factor;
+    double sqrt_weight;
+  } bias_row;
+  double*** power_at_z = (double***) malloc3d(nbins, NZ, NK);
+  bias_row* factors = (bias_row*) malloc1d_generic(
+      (size_t)nbins*NZ, sizeof(*factors));
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int bin=0; bin<nbins; bin++) {
+    for (int iz=0; iz<NZ; iz++) {
+      const double z = zgrid[bin][iz];
+      const double a = 1.0/(1.0 + z);
+      Pdelta_at_a(a, kgrid[0], NK, power_at_z[bin][iz]);
+      const double b1 = gb1(z, bin);
+      const double b1e = (1 == sel) ? b1 - gsel(bin)/3.0 : b1;
+      bias_row* row = &factors[(size_t)bin*NZ + iz];
+      row->linear_squared = b1e*b1e;
+      if (1 == nonlinear_bias) {
+        const double gf = growfac(a);
+        const double b2 = gb2(z, bin);
+        const double bs2 = gbs2(z, bin);
+        const double b3 = gb3(z, bin);
+        const double bk = gbK(z, bin);
+        row->growth_fourth = gf*gf*gf*gf;
+        row->b1_b2 = b1*b2;
+        row->b2_squared_quarter = 0.25*b2*b2;
+        row->b1_bs2 = b1*bs2;
+        row->b2_bs2_half = 0.5*b2*bs2;
+        row->bs2_squared_quarter = 0.25*bs2*bs2;
+        row->b1_b3 = b1*b3;
+        row->twice_b1_bk = 2.0*b1*bk;
+      }
+      row->floor_factor = 1.0e-15*b1*b1;
+      row->sqrt_weight = sqrt(nz_weight[bin][iz]);
+    }
+  }
+
+  // The one-loop templates depend only on k. One interpolation per
+  // row serves all redshifts. Each worker writes its own matrix row.
   long nclamp = 0;
   #pragma omp parallel for collapse(2) schedule(static) reduction(+:nclamp)
   for (int bin=0; bin<nbins; bin++) {
@@ -672,39 +720,35 @@ static void C_gg_lowrank_decomp_work(
                               lb[0], lb[1], lb[2], lnk);
       }
       gsl_matrix* M = svd_matrix[bin];
-      const double* restrict zg = zgrid[bin];
-      const double* restrict wg = nz_weight[bin];
       const double zref = sqrtPg_zref[bin][ik];
       for (int iz=0; iz<NZ; iz++) {
-        const double z = zg[iz];
-        const double a = 1.0/(1.0 + z);
-        const double PK = Pdelta(k, a);
-        const double b1 = gb1(z, bin);
-        const double b1e = (1 == sel) ? b1 - gsel(bin)/3.0 : b1;
-        double Pg = b1e*b1e*PK;
+        const bias_row* row = &factors[(size_t)bin*NZ + iz];
+        const double PK = power_at_z[bin][iz][ik];
+        double Pg = row->linear_squared*PK;
         if (1 == nonlinear_bias) {
-          const double gf = growfac(a);
-          const double g4 = gf*gf*gf*gf;
-          const double b2  = gb2(z, bin);
-          const double bs2 = gbs2(z, bin);
-          const double b3  = gb3(z, bin);
-          const double bk  = gbK(z, bin);
-          Pg += g4*(b1*b2*fpt[FPTBIAS_D1D2] + 0.25*b2*b2*fpt[FPTBIAS_D2D2] +
-                    b1*bs2*fpt[FPTBIAS_D1S2] + 0.5*b2*bs2*fpt[FPTBIAS_D2S2] +
-                    0.25*bs2*bs2*fpt[FPTBIAS_S2S2] + b1*b3*fpt[FPTBIAS_D1P3]) +
-                2.0*b1*bk*k*k*PK;
+          Pg += row->growth_fourth*
+                (row->b1_b2*fpt[FPTBIAS_D1D2] +
+                 row->b2_squared_quarter*fpt[FPTBIAS_D2D2] +
+                 row->b1_bs2*fpt[FPTBIAS_D1S2] +
+                 row->b2_bs2_half*fpt[FPTBIAS_D2S2] +
+                 row->bs2_squared_quarter*fpt[FPTBIAS_S2S2] +
+                 row->b1_b3*fpt[FPTBIAS_D1P3]) +
+                row->twice_b1_bk*k*k*PK;
         }
-        // sqrt(P_g) must exist: one-loop terms can drive P_g negative at
-        // high k and large |b2| (see the header comment)
-        const double floorPg = 1.0e-15*b1*b1*PK;
+        // Keep the original floor when a negative one-loop term
+        // would make the square root undefined.
+        const double floorPg = row->floor_factor*PK;
         if (Pg < floorPg) {
           Pg = floorPg;
           nclamp++;
         }
-        gsl_matrix_set(M, ik, iz, sqrt(wg[iz])*sqrt(Pg)/zref);
+        gsl_matrix_set(M, ik, iz,
+                       row->sqrt_weight*sqrt(Pg)/zref);
       }
     }
   }
+  free(power_at_z);
+  free(factors);
   if (nclamp > 0) {
     log_debug("C_gg_lowrank_decomp_work: %ld of %d sqrt(P_g) entries clamped "
               "to the 1e-15 b1^2 Pdelta floor", nclamp, nbins*NK*NZ);
@@ -929,58 +973,22 @@ static double** C_cl_tomo_lowrank_core(
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double* x = NULL;
   static double*** fx= NULL;
-  // Pointer views over reused data pools
+  // The FKEM and low-rank paths group multipoles into blocks. Narrow
+  // bins add nbins*nrank radial rows and may require a much higher cap.
+  // A dense Fy would store SIZE1*SIZE2*LNL*nchi doubles.
   //
-  // The twin (C_cl_tomo_core) stores its transforms in plain arrays,
+  // Each multipole finishes before the next block starts. The pointers
+  // Fy[i][j][k] keep the absolute multipole k, but refer to row k - ks
+  // of the current block. Thus Fy_pool stores BLOCK/LNL of the doubles
+  // a dense Fy would require. The pointer tables still grow with LNL.
   //
-  //   y    [SIZE1][LNL][nchi]         wavenumber grids
-  //   Fy   [SIZE1][SIZE2][LNL][nchi]  transformed kernels
-  //   vres [nbins][LNL][nchi]         integrands
-  //
-  // every row and every multipole up to the cap allocated in full.
-  // With a handful of rows and a low cap, that is cheap and simple.
-  //
-  // This path cannot follow it: narrow bins mean many rows (nbins
-  // FKEM rows plus nbins*nrank rank rows) and a high cap, and the
-  // product rows x cap x chi nodes explodes. Almost none of it is
-  // ever alive at once, for two reasons:
-  //
-  //   - a multipole's data lives only inside its own 16-multipole
-  //     convergence block: p2 fills it, the passes read it, the Cl
-  //     sum closes it, and no later block looks back;
-  //   - the wavenumber grid y[i][k][q] = (k+1)/x[Nx-1-q] does not
-  //     depend on the row i: all SIZE1 copies would hold the same
-  //     numbers.
-  //
-  // The fix shrinks the storage to what is alive without touching the
-  // pass loops or the engine. A "4D array" from malloc4d is a tree of
-  // pointers, not one slab - only the last level, Fy[i][j][k], points
-  // at numbers - and every access walks the tree. So the caller may
-  // rewire the map from indices to storage, as long as each row an
-  // access reaches holds the right numbers at that moment.
-  //
-  // The sketch (indexing unchanged everywhere):
-  //
-  //   y    - every y[i] points at one shared table y_rows[LNL][nchi];
-  //          the engine detects the aliasing by pointer identity and
-  //          fills the table once, through row 0;
-  //
-  //   Fy   - all LNL pointer slots exist, so consumers index by
-  //          absolute k, but only BLOCK rows of numbers per
-  //          (row, slot): each block repoints slots ks..ke-1 at the
-  //          same pool rows (Fy_pool);
-  //
-  //   vres - same block lifetime, same rewiring (vres_pool).
-  //
-  // The numbers, their order and their values are untouched - only
-  // the addresses changed - so the outputs are bitwise those of the
-  // plain layout, at BLOCK/cap of its footprint.
+  // All rows use y[i][k][q] = (k+1)/x[Nx-1-q]. They share one table
+  // indexed by multipole and radial node. The transform recognizes
+  // that shared address and writes the grid only once.
   static double*** y = NULL;        // row view: y[i] == y_rows for all i
   static double** y_rows = NULL;    // shared wavenumber grid [LNL][nchi]
   static double**** Fy = NULL;      // view [SIZE1][SIZE2][LNL] -> pool rows
   static double**** Fy_pool = NULL; // data [SIZE1][SIZE2][BLOCK][nchi]
-  static double*** vres = NULL;     // view [nbins][LNL] -> pool rows
-  static double*** vres_pool = NULL;// data [nbins][BLOCK][nchi]
   static double*** CL4 = NULL; // [4][nbins][LNL]: the four Limber
                                // tables of the combination - full,
                                // separable linear, and the DD part of
@@ -1062,7 +1070,7 @@ static double** C_cl_tomo_lowrank_core(
                        // is masked off per row instead of dropped, so the
                        // p1/p2 plan caches never rebuild on a bmag flip
   const int BLOCK = 16; // multipoles per convergence block: the k extent
-                        // of the Fy/vres pools, and the largest run the
+                        // of the Fy pool, and the largest run the
                         // caller may pass (validated below)
 
   if (NULL == x ||
@@ -1120,15 +1128,6 @@ static double** C_cl_tomo_lowrank_core(
     }
     fx = (double***) malloc3d(SIZE1, SIZE2, nchi);
 
-    // ---- vres: the same view-over-pool construction as Fy ----
-    if (NULL != vres_pool) {
-      free((void*) vres_pool);
-    }
-    vres_pool = (double***) malloc3d(nbins, BLOCK, nchi);
-    if (NULL != vres) {
-      free((void*) vres);
-    }
-    vres = (double***) malloc2d_ptr(nbins, LNL);
     if (NULL != CL4) {
       free((void*) CL4);
     }
@@ -1517,10 +1516,9 @@ static double** C_cl_tomo_lowrank_core(
   // magnification only when some bmag is nonzero. Rank rows: slot 0
   // alone.
   //
-  // Why a mask and not a smaller SIZE2? C_cl_tomo drops the mag slot
-  // (SIZE2 = 2), which rebuilds the p1/p2 plan caches on every switch
-  // against the gs core's SIZE2 = 3. The mask keeps SIZE2 fixed and
-  // avoids both rebuilds.
+  // As in the FKEM path, keep the three slots at all times. An
+  // inactive magnification term then leaves the FFTW plan sizes
+  // unchanged when switching between gg and gs.
   //
   // An inactive slot skips its transforms and zero-fills its Fy,
   // bitwise what transforming its zero kernel would produce.
@@ -1594,18 +1592,16 @@ static double** C_cl_tomo_lowrank_core(
                   SIZE1,
                   SIZE2);
 
-  // Scratch for the rank sum G(k_q) of pass 2 below.
-  //
-  // Each multipole accumulates its G over the ranks before squaring,
-  // so it needs a full row of chi nodes as a running sum. Threads
-  // work on different multipoles at the same time: give each thread
-  // its own row (GQ[its thread id]) and no write can race, with no
-  // reduction needed.
-  //
-  // (With cross pairs the sums move to G_block instead - every bin's
-  // G must survive the bin loop so a pair can multiply two of them -
-  // and GQ goes unused; pass 2 picks the storage.)
-  double** GQ = (double**) malloc2d(omp_get_max_threads(), nchi);
+  // The fused auto pass keeps its integrand in one row per worker.
+  // Auto-only rank sums also use worker rows; cross-pair sums must
+  // survive until the pair pass and stay in G_block.
+#ifdef _OPENMP
+  const int nworkers = omp_get_max_threads();
+#else
+  const int nworkers = 1;
+#endif
+  const int scratch_rows = (0 == npairs) ? 2 : 1;
+  double*** rowbuf = (double***) malloc3d(nworkers, scratch_rows, nchi);
 
   // ln k at the chi nodes of each multipole in the current block.
   //
@@ -1665,11 +1661,6 @@ static double** C_cl_tomo_lowrank_core(
         }
       }
     }
-    for (int i=0; i<nbins; i++) {
-      for (int k=ks; k<ke; k++) {
-        vres[i][k] = vres_pool[i][k - ks];
-      }
-    }
 
     cfftlog_ells_p2_lowrank((double* const) x,
                      nchi,
@@ -1692,34 +1683,34 @@ static double** C_cl_tomo_lowrank_core(
     // p2 has just filled the shared wavenumber rows y_rows[k] of this
     // block; real_coverH0 rescales them from 1/Mpc to the internal
     // H0/c units of the decomposition's ln k axis.
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int k=ks; k<ke; k++) {
-      double* restrict lnk_row = lnk_block[k - ks];
-      const double* restrict ty = y_rows[k];
       for (int q=0; q<nchi; q++) {
-        lnk_row[q] = log(ty[q]*real_coverH0);
+        lnk_block[k - ks][q] = log(y_rows[k][q]*real_coverH0);
       }
     }
     if (1 == nlk) {
       nl_kaiser_templates_block(y_rows, ks, ke, nchi, real_coverH0, tmpl);
     }
 
+    // Each (bin, multipole) owns one integrand row from start to sum.
+    // The rank order and the three arithmetic passes within that row
+    // remain unchanged. Per-worker rows prevent overlap between tasks.
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<nbins; i++) {
-      if (converged[i] || ks >= LMAX[i]) {
-        continue;
-      }
-      const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
+      for (int k=ks; k<ke; k++) {
+        if (converged[i] || k >= LMAX[i]) {
+          continue;
+        }
+#ifdef _OPENMP
+        const int worker = omp_get_thread_num();
+#else
+        const int worker = 0;
+#endif
+        double* restrict vr = rowbuf[worker][0];
 
-      // Pass 1 - the FKEM rows minus their own DD: F is the full FKEM
-      // integrand (density + RSD + magnification, as in
-      // C_cl_tomo_core) and F0 the density slot alone.
-      //
-      // F^2 - F0^2 keeps exactly the terms that involve RSD or
-      // magnification, riding the separable linear spectrum as FKEM's
-      // do. (With bmag = 0 the mag slot is inactive and p2
-      // zero-filled Fy[i][2]: the unconditional read is zeros.)
-      #pragma omp parallel for collapse(2) schedule(static)
-      for (int k=ks; k<kk; k++) {
+        // Pass 1 keeps the FKEM rows minus their density reference.
+        // The masked magnification slot reads zero when bmag vanishes.
         for (int q=0; q<nchi; q++) {
           const double ell_prefactor = k * (k + 1.);
           const double ty    = y[i][k][q];
@@ -1732,14 +1723,14 @@ static double** C_cl_tomo_lowrank_core(
                            bmag*ell_prefactor*Fy[i][2][k][q]/(ty*ty);
           const double F0 = Fy[i][0][k][q];
           const double plin = p_lin(k1cH0, apiv[i]);
-          vres[i][k][q] = (F*F - F0*F0)*plin*invgf2piv[i];
+          vr[q] = (F*F - F0*F0)*plin*invgf2piv[i];
           if (1 == alpha2) {
             // the counterterm (has_alpha2_galaxies): alpha_2 k^2 times
             // the linear transfer Delta1 = F0 + R times the RSD row R,
             // on the separable spectrum (pass 2 multiplies in k^3)
             const double R = Fy[i][1][k][q];
             const double ct = alpha2_bin[i]*k1cH0*k1cH0*(F0 + R)*R;
-            vres[i][k][q] += ct*plin*invgf2piv[i];
+            vr[q] += ct*plin*invgf2piv[i];
           }
           if (1 == nlk) {
             // one-loop velocity spectra (nl_kaiser_loop); k^3 enters in pass 2
@@ -1750,36 +1741,13 @@ static double** C_cl_tomo_lowrank_core(
                                  Fy[NLK0 + nbins + i][1][k][q]};
             const double t[4] = {tmpl[0][k - ks][q], tmpl[1][k - ks][q],
                                  tmpl[2][k - ks][q], tmpl[3][k - ks][q]};
-            vres[i][k][q] += nl_kaiser_loop(v, v, t);
+            vr[q] += nl_kaiser_loop(v, v, t);
           }
         }
-      }
-      // Pass 2 - the low-rank DD, then the common k^3. Per multipole:
-      //
-      //   G(k_q) = sum_r sqrtPg_kfactor[i][r](k_q) * Fy[rank row r][0]
-      //
-      // (one sum over ranks; its square G^2 expands into the full
-      // double sum over rank pairs (r, r') that the geometric-mean
-      // P_g(k; z1, z2) produces, so no pair term is ever formed
-      // explicitly), then
-      //
-      //   vres = (vres + G^2) * k^3.
-      //
-      // G^2 carries its own power spectrum - sqrtPg_kfactor is
-      // sqrt(P)-valued - so unlike the FKEM term there is no p_lin
-      // factor here. The rank tables are hoisted as restrict locals;
-      // ln k at the chi nodes comes from the per-block table
-      // lnk_block (bin-independent; filled right after p2 above).
-      // Deterministic at any thread count: each (k, q) is written by
-      // one thread, the rank sum runs in a fixed order.
-      #pragma omp parallel for schedule(static)
-      for (int k=ks; k<kk; k++) {
-        // with cross pairs the rank sum G is kept per (bin, multipole)
-        // of the block - the cross pass below multiplies two bins'
-        // sums - instead of living in per-thread scratch; the
-        // accumulation is identical either way, only the storage moves
-        double* restrict gq = (npairs > 0) ?
-            G_block[i][k - ks] : GQ[omp_get_thread_num()];
+        // Pass 2 sums ranks in the same order. Cross pairs retain G
+        // until their later product; auto-only calls reuse worker rows.
+        double* restrict gq = (0 < npairs) ?
+            G_block[i][k - ks] : rowbuf[worker][1];
         const double* restrict lnkq = lnk_block[k - ks];
         const double* restrict ty = y[i][k];
         for (int q=0; q<nchi; q++) {
@@ -1792,7 +1760,6 @@ static double** C_cl_tomo_lowrank_core(
             gq[q] += interpol1d(kfr, NK, lnkT0, lnkT1, dlnkT, lnkq[q])*fyr[q];
           }
         }
-        double* restrict vr = vres[i][k];
         for (int q=0; q<nchi; q++) {
           const double k1cH0 = ty[q]*real_coverH0;
           vr[q] = (vr[q] + gq[q]*gq[q])*(k1cH0*k1cH0*k1cH0);
@@ -1804,21 +1771,20 @@ static double** C_cl_tomo_lowrank_core(
             vr[q] *= gg_kwin_pass(ty[q]*real_coverH0, gg_kwin.Kbin[i]);
           }
         }
-      }
-      // The four-term Limber combination: the Limber pair corrects the
-      // rows the FFTLog term still carries (RSD, magnification) and
-      // restores the sigma4 constant the DD reference adds back (the
-      // header's note on the correction's content). At
-      // high l, pass 1 tends to CLlin - CLdd_lin and pass 2 to CLdd_nl,
-      // so Cl -> CLnl up to the rank truncation: the convergence test
-      // below is the same test the twin runs.
-      #pragma omp parallel for
-      for (int k=ks; k<kk; k++) {
-        const double tcl = simd_array_sum(vres[i][k], nchi);
+        // Sum after the window, then restore the four Limber terms.
+        const double tcl = simd_array_sum(vr, nchi);
         Cl[i][k] = tcl * dlnk * 2. / M_PI
                    + (CLnl[i][k] - CLdd_nl[i][k])
                    - (CLlin[i][k] - CLdd_lin[i][k]);
       }
+    }
+
+    // The convergence decision needs the completed block for this bin.
+    for (int i=0; i<nbins; i++) {
+      if (converged[i] || ks >= LMAX[i]) {
+        continue;
+      }
+      const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
       const int L = kk - 1; // check convergence
 
       const double denom = CLnl[i][L];
@@ -1952,7 +1918,7 @@ static double** C_cl_tomo_lowrank_core(
     }
   }
 
-  free((void*) GQ);
+  free(rowbuf);
   free((void*) lnk_block);
   if (NULL != tmpl) {
     free((void*) tmpl);
