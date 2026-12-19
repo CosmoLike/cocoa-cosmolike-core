@@ -53,6 +53,9 @@ cosmo_nodes create_cosmo_nodes(const double amin, const double amax,
 // Release the data block of a cosmo_nodes.
 void free_cosmo_nodes(cosmo_nodes* cn);
 
+// Last resolved shear order in this setup, or zero if absent or unresolved.
+int get_shear_quadrature_nodes(void);
+
 // The nodes of lens bin ni on [amin_lens(ni), amax_lens(ni)]. With
 // magnification and a nonempty foreground the range splits into the
 // n(z) panel and the foreground, one rule w each (2 w->n nodes). Call

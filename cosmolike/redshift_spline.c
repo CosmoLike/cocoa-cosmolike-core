@@ -192,6 +192,53 @@ double zmax_ss_limber(void)
   return edge;
 }
 
+// A nonzero final sample drops to zero at the shifted spline endpoint.
+// zmax_ss_limber puts the outermost jump at the integration boundary.
+// Only distinct interior jumps require a correction. The Akima
+// reconstruction instead goes to zero at its cell boundaries.
+//
+// Call after zmax_ss_limber has prepared the spline, outside OpenMP.
+// The shifts can change between calls even when the spline is reused.
+int shear_cutoffs(const double amin, const double amax, double* edges)
+{
+  if (Ntable.photoz_histogram_akima || redshift.shear_nbin < 2) {
+    return 0;
+  }
+  int count = 0;
+  int nonzero = 0;
+  const int last = redshift.shear_nzbins - 1;
+  for (int bin=0; bin<redshift.shear_nbin; bin++) {
+    if (0.0 == redshift.shear_zdist_table[bin][last]) {
+      continue;
+    }
+    nonzero++;
+    const double shift = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][bin];
+    const double end = source_spline_end + shift;
+    if (!(end > 0.0)) {
+      continue;
+    }
+    const double edge = 1.0/(1.0 + end);
+    if (edge <= amin || edge >= amax) {
+      continue;
+    }
+
+    // Adjacent source bins can have identical photo-z shifts.
+    int pos = 0;
+    while (pos < count && edges[pos] < edge) {
+      pos++;
+    }
+    if (pos < count && edges[pos] == edge) {
+      continue;
+    }
+    for (int j=count; j>pos; j--) {
+      edges[j] = edges[j-1];
+    }
+    edges[pos] = edge;
+    count++;
+  }
+  return nonzero > 1 ? count : 0;
+}
+
 // ---------------------------------------------------------------------------
 // Highest true redshift where the shifted and stretched lens n(z) can be
 // nonzero.

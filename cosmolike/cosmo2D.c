@@ -1997,6 +1997,109 @@ void free_cosmo_nodes(cosmo_nodes* cn) {
   free(cn->data);
 }
 
+// The last shear rule of this model, for numerical diagnostics. A
+// reset makes a previous model's order unavailable. Zero also marks
+// an unresolved cutoff, so it cannot certify a convergence comparison.
+static int resolved_shear_order;
+static uint64_t shear_rule_epoch;
+
+int get_shear_quadrature_nodes(void)
+{
+  return shear_rule_epoch == ntable_reset_epoch ? resolved_shear_order : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Keep one Gauss-Legendre grid for every shear pair. A shifted source
+// distribution with a nonzero final sample has a jump at its cutoff e.
+// A step equal to one below e and zero above integrates to e - amin.
+// Transfer the missing weight across e so that this step and the total
+// interval are both integrated exactly. Geometry and n(z) are unchanged.
+//
+// Only the data-vector shear rule and its scale-cut normalization use
+// this correction. The Gaussian covariance builds its own common rule.
+// ---------------------------------------------------------------------------
+static cosmo_nodes shear_nodes(
+    const double amax,
+    const gsl_integration_glfixed_table* rule
+  )
+{
+  double edges[MAX_SIZE_ARRAYS];
+  const double amin = 1.0/(1.0 + zmax_ss_limber());
+  const int nedge = shear_cutoffs(amin, amax, edges);
+  cosmo_nodes cn = create_cosmo_nodes(amin, amax, rule);
+
+  // Limit automatic refinement to the largest order in the DES shear
+  // check. Never reduce a larger order explicitly requested by a caller.
+  const int limit = 32768;
+  int unresolved = 0;
+  while (nedge > 0) {
+    const int at_limit = cn.npts >= limit;
+    double* wt = cn.data[CN_WT];
+    const double* a = cn.data[CN_A];
+    double cumulative = 0.0;
+    int right = 0;
+    int retry = 0;
+
+    for (int j=0; j<nedge; j++) {
+      double edge = edges[j];
+      while (right < cn.npts && a[right] < edge) {
+        cumulative += wt[right];
+        right++;
+      }
+
+      // Two jumps in the same gap impose different target sums on the
+      // same nodes. First try a finer grid. At the limit the midpoint
+      // minimizes the largest error in the two extreme step integrals.
+      if (right == 0 || right == cn.npts || a[right] == edge ||
+          (j+1 < nedge && edges[j+1] <= a[right])) {
+        if (!at_limit) {
+          retry = 1;
+          break;
+        }
+        unresolved = 1;
+        if (right == 0 || right == cn.npts) {
+          continue;
+        }
+        while (j+1 < nedge && edges[j+1] <= a[right]) {
+          j++;
+        }
+        edge += 0.5*(edges[j] - edge);
+      }
+
+      const double transfer = (edge - amin) - cumulative;
+      if (!(wt[right-1] + transfer > 0.0 && wt[right] - transfer > 0.0)) {
+        if (!at_limit) {
+          retry = 1;
+          break;
+        }
+        // Keep the positive weights when no admissible transfer exists.
+        unresolved = 1;
+        continue;
+      }
+      wt[right-1] += transfer;
+      wt[right] -= transfer;
+      cumulative += transfer;
+    }
+    if (!retry) {
+      break;
+    }
+
+    // Discard every partial correction before trying the denser rule.
+    const int order = cn.npts > limit/2 ? limit : 2*cn.npts;
+    free_cosmo_nodes(&cn);
+    gsl_integration_glfixed_table* finer = malloc_gslint_glfixed(order);
+    cn = create_cosmo_nodes(amin, amax, finer);
+    gsl_integration_glfixed_table_free(finer);
+  }
+  if (unresolved) {
+    log_warn("Shear cutoffs unresolved at %d nodes. Keeping the finest "
+             "estimate without certifying convergence.", cn.npts);
+  }
+  shear_rule_epoch = ntable_reset_epoch;
+  resolved_shear_order = unresolved ? 0 : cn.npts;
+  return cn;
+}
+
 // ---------------------------------------------------------------------------
 // Near edge (largest scale factor) of the photo-z padded n(z) support of
 // lens bin ni:
@@ -2796,10 +2899,9 @@ void C_ss_tomo_limber_nointerp_ells(
     cache[0] = Ntable.random;
   }
 
-  const double amin = 1./(zmax_ss_limber() + 1.);
   const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
-  cosmo_nodes cn = create_cosmo_nodes(amin, amax, w);
+  cosmo_nodes cn = shear_nodes(amax, w);
 
   if (nell <= 0) {
     log_fatal("nell = %d <= 0", nell);
@@ -3022,8 +3124,7 @@ void dC_ss_dlnk_tomo_limber_work(
         1, "integration_accuracy_ss");
     // Only the normalizing C_ss uses the aligned quadrature. Keep the
     // full source range for the individual (k, ell) samples below.
-    const double amin_ss = 1./(zmax_ss_limber() + 1.);
-    cn = create_cosmo_nodes(amin_ss, amax, w);
+    cn = shear_nodes(amax, w);
 
     // the quadrature-side work arrays and the C_ss rows
     WCq = (double***) malloc3d(5, redshift.shear_nbin, cn.npts);
@@ -3546,10 +3647,9 @@ double C_ss_tomo_limber(
       fdiff2(cache[6], nuisance.random_ia_halo) ||
       cache[7] != (uint64_t) tomo.shear_Npowerspectra)
   {
-    const double amin = 1./(zmax_ss_limber() + 1.);
     const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
-    cosmo_nodes cn = create_cosmo_nodes(amin, amax, w);
+    cosmo_nodes cn = shear_nodes(amax, w);
 
     if (ncoarse > 0) {
       // ---------------------------------------------------------------

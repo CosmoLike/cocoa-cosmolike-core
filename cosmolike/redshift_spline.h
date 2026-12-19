@@ -16,6 +16,10 @@ double zmax_source_photoz(void);
 // Upper redshift of the shear-shear Limber quadrature only.
 double zmax_ss_limber(void);
 
+// Distinct interior cutoffs of nonzero final source samples, in ascending a.
+// The caller provides room for MAX_SIZE_ARRAYS edges.
+int shear_cutoffs(double amin, double amax, double* edges);
+
 // upper edge (in z) of the shifted and stretched lens support
 double zmax_lens_photoz(void);
 
