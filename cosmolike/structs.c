@@ -51,9 +51,9 @@ Ntab Ntable;
 
 void reset_like_struct(void)
 {
-  like.bias = 0;
   like.Ncl = 0;
   like.Ncos = 0;
+  like.use_ggl_efficiency_zoverlap = 0;
   like.Ndata = 0;
   like.lrange[RANGE_MIN] = 0;
   like.lrange[RANGE_MAX] = 0;
@@ -77,56 +77,32 @@ void reset_like_struct(void)
   // HALO_BIAS_TINKER_2010, CONCENTRATION_BHATTACHARYA_2013,
   // HALO_PROFILE_NFW - set explicitly so the
   // defaults are deliberate
-  like.halo_model[0] = 0;
-  like.halo_model[1] = 0;
-  like.halo_model[2] = 0;
-  like.halo_model[3] = 0;
-  // the compiled default of every bias term: code 0, one free amplitude
-  // per lens bin (init_bias)
   for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
     like.galaxy_bias_model[i] = 0;
+    like.halo_model[i] = 0;
   }
+  like.halo_model[0] = HMF_TINKER_2010;
+  like.halo_model[1] = HALO_BIAS_TINKER_2010;
+  like.halo_model[2] = CONCENTRATION_BHATTACHARYA_2013;
+  like.halo_model[3] = HALO_PROFILE_NFW;
 }
 
 void reset_cosmology_struct(void)
 {
   // coverH0 and rho_crit keep the values of the definition above
-  cosmology.MGSigma = 0.0;
-  cosmology.MGmu = 0.0;
-  cosmology.Omega_b = 0.0;
-  cosmology.Omega_m = 0.0;
-  cosmology.Omega_v = 0.0;
-  cosmology.h0 = 0.0;
-  cosmology.Omega_nu = 0.0;
-  cosmology.random = 0.0;
-  cosmology.sigma_8 = 0.0;
-  cosmology.lnP_nk = 0;
-  cosmology.lnP_nz = 0;
-  // the struct owns these tables (one malloc block each): free them
-  // before dropping the pointers, or every initial_setup of a process
-  // that builds several models leaks the previous model's tables.
-  // free(NULL) is a no-op, so an empty struct passes through unchanged.
   free(cosmology.lnP);
-  cosmology.lnP = NULL;
-  cosmology.lnPL_nk = 0;
-  cosmology.lnPL_nz = 0;
   free(cosmology.lnPL);
-  cosmology.lnPL = NULL;
-  // the P_cb table belongs to the lnPL table it was installed with
-  // (structs.h), so it goes with it; free(NULL) is a no-op on the
-  // first call (the global struct starts zeroed)
   free(cosmology.lnPL_cb);
-  cosmology.lnPL_cb = NULL;
-  cosmology.chi_nz = 0;
   free(cosmology.chi);
-  cosmology.chi = NULL;
-  // the bucket index belongs to the chi table (structs.h)
   free(cosmology.chi_bucket);
-  cosmology.chi_bucket = NULL;
-  cosmology.chi_nbucket = 0;
-  cosmology.G_nz = 0;
   free(cosmology.G);
-  cosmology.G = NULL;
+
+  // Clear the grid sizes, segment boundaries and inverse spacings with
+  // their tables. The two unit conversions belong to the whole process.
+  cosmology = (cosmopara) {
+    .coverH0 = cosmology.coverH0,
+    .rho_crit = cosmology.rho_crit
+  };
 }
 
 void reset_tomo_struct(void)
@@ -144,8 +120,8 @@ void reset_tomo_struct(void)
 
 void reset_redshift_struct(void)
 {
-  redshift.random_shear = 0.0;
-  redshift.random_clustering = 0.0;
+  redshift.random_shear = 0;
+  redshift.random_clustering = 0;
 
   redshift.shear_nbin = 0;
   redshift.shear_photoz = 0;
@@ -203,12 +179,12 @@ void reset_pdeltaparams_struct(void)
 void reset_nuisance_struct(void)
 {
   // cache keys back to 0; the setters draw nonzero keys (RandomNumber)
-  nuisance.random_ia = 0.0;
-  nuisance.random_ia_halo = 0.0;
-  nuisance.random_photoz_shear = 0.0;
-  nuisance.random_photoz_clustering = 0.0;
-  nuisance.random_galaxy_bias = 0.0;
-  nuisance.random_gas = 0.0;
+  nuisance.random_ia = 0;
+  nuisance.random_ia_halo = 0;
+  nuisance.random_photoz_shear = 0;
+  nuisance.random_photoz_clustering = 0;
+  nuisance.random_galaxy_bias = 0;
+  nuisance.random_gas = 0;
 
   // every nuisance parameter to 0, except the photo-z stretches
   // photoz[sample][1][bin], which start at 1 (no stretch)
@@ -220,8 +196,6 @@ void reset_nuisance_struct(void)
     nuisance.ia_red[i] = 0.0;
     nuisance.ia_hod[i] = 0.0;
     for (int j=0; j<MAX_SIZE_ARRAYS; j++) {
-      nuisance.ia[i][j] = 0.0;
-      nuisance.ia[i][j] = 0.0;
       nuisance.ia[i][j] = 0.0;
       nuisance.gb[i][j] = 0.0;
       nuisance.hod[i][j] = 0.0;
@@ -253,7 +227,10 @@ void reset_Ntable_struct(void)
   // of 8 (cache line, AVX2 width, common 4/8-thread teams); refinement
   // factors and physical counts need not be.
   Ntable.LMAX     = 100000;
-  Ntable.random   = 0.0;
+  Ntable.random   = 0;
+  Ntable.NL_Nell_block = 0;
+  Ntable.vt[RANGE_MIN] = 0.0;
+  Ntable.vt[RANGE_MAX] = 0.0;
   Ntable.N_a      = 256;   // N_a       
   Ntable.N_a_refinement = 1; // init_lensing_efficiency_refinement
   Ntable.N_k_lin  = 512;   // N_k_lin

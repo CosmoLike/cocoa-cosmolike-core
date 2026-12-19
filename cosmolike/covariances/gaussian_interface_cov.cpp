@@ -1,3 +1,5 @@
+#include "dimensions_cov.hpp"
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <pybind11/numpy.h>
@@ -50,8 +52,18 @@ namespace cosmolike_interface {
 // Reject NaN and infinity anywhere in an array. C arithmetic would carry
 // them silently into every covariance entry that reads the value.
 
+void storage_cov(const py::array& values, const char* name)
+{
+  if (!(values.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)
+      || py::isinstance(values, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+    critical("{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
+    exit(1);
+  }
+}
+
 void finite_cov(const cov_array& values, const char* name)
 {
+  storage_cov(values, name);
   // size() multiplies the array dimensions; do it once before the scan.
   const py::ssize_t count = values.size(); // number of elements to check
   const double* data = values.data(); // borrowed contiguous array storage
@@ -244,7 +256,7 @@ static cov_array covariance_project(
 // The four rows are the AC, BD, AD and BC pairings of an AB-by-CD block.
 // Noise is supplied separately so real-space calculations can replace the
 // pure noise product by the analytic number of available galaxy pairs.
-// For ell = ell_min, ..., ell_min+nell-1 the output is
+// For ell = ell_min, ..., (static_cast<long long>(ell_min)+nell)-1 the output is
 //
 //   G(ell) = [(C_AC+N_AC)(C_BD+N_BD) + (C_AD+N_AD)(C_BC+N_BC)]
 //            / [(2 ell+1) fsky],
@@ -283,6 +295,13 @@ static cov_array covariance_gaussian_wick(
     critical("{}: need four pairings, ell_min>=0 and 0<fsky<=1",
       "covariance_gaussian_wick");
     exit(1);
+  }
+
+  for (int index=0; index<4; index++) {
+    if (cross_noise.data()[index] < 0.0) {
+      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick");
+      exit(1);
+    }
   }
 
   std::vector<const double*> rows = input_rows_cov(cross_spectra);
@@ -326,7 +345,7 @@ static cov_array covariance_realspace_operator(
 {
   angles_cov(edges_rad);
   quadrature_cov(nquad);
-  if (ell_max < 2) {
+  if (ell_max < 2 || ell_max == INT_MAX) {
     critical("{}: ell_max must be at least 2",
       "covariance_realspace_operator");
     exit(1);
@@ -372,11 +391,11 @@ static cov_array covariance_bandpower_operator(
   }
 
   // Each band must be nonempty and lie on the supplied grid, whose last
-  // multipole is ell_min+nell-1; the C routine would stop otherwise.
+  // multipole is (static_cast<long long>(ell_min)+nell)-1; the C routine would stop otherwise.
   for (py::ssize_t band=0; band<first.size(); band++) {
     if (first.data()[band] < ell_min
         || last.data()[band] < first.data()[band]
-        || last.data()[band] >= ell_min+nell) {
+        || last.data()[band] >= (static_cast<long long>(ell_min)+nell)) {
       critical("{}: band bounds must lie inside the ell grid",
         "covariance_bandpower_operator");
       exit(1);
@@ -475,7 +494,7 @@ void raw_mask_cov(const cov_array& mask, const double area)
 
   // Relative tolerance 1e-8 on the raw monopole C0.
   const double monopole = area*area/(4.0*M_PI);
-  if (std::fabs(mask.data()[0]/monopole-1.0) > 1.e-8) {
+  if (!(monopole > 0.0 && std::fabs(mask.data()[0]/monopole-1.0) <= 1.e-8)) {
     critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
       "raw_mask_cov");
     exit(1);
@@ -607,7 +626,7 @@ void bind_production_gaussian_cov(py::module_& module)
 //
 // ARRAYS CROSSING THE BOUNDARY
 //   spectra[nell,nfield,nfield]  dimensionless signal C_AB at
-//                                ell_min..ell_min+nell-1, shear
+//                                ell_min..(static_cast<long long>(ell_min)+nell)-1, shear
 //                                convention below
 //   noise[nfield]                white noise 1/n or sigma_component^2/n,
 //                                n per steradian; nonnegative
@@ -665,6 +684,7 @@ static cov_array gaussian_matrix_cpp(
   if (ell_min < 0
       || !std::isfinite(area_sr)
       || area_sr <= 0.0
+      || !(area_sr/(4.0*M_PI) > 0.0)
       || area_sr > 4.0*M_PI) {
     critical("{}: need ell_min>=0 and 0<area_sr<=4*pi", "gaussian_matrix_cpp");
     exit(1);
@@ -692,12 +712,15 @@ static cov_array gaussian_matrix_cpp(
     exit(1);
   }
 
-  const int nell = spectra.shape(0); // shared integer-multipole count
-  const int nfield = noise.size();  // number of catalogs/observed fields
-  const int nobs = rows.shape(0);   // number of measured field pairs
-  const int nbin = operators.shape(realspace ? 1 : 0); // bins per observable
+  const int nell = checked_count_cov(spectra.shape(0), "spectra"); // shared integer-multipole count
+  const int nfield = checked_count_cov(noise.size(), "noise");  // number of catalogs/observed fields
+  const int nobs = checked_count_cov(rows.shape(0), "rows");   // number of measured field pairs
+  const int nbin = checked_count_cov(operators.shape(realspace ? 1 : 0), "operators"); // bins per observable
+  storage_cov(rows, "rows");
   const int offset = realspace ? 1 : 0; // first field column in the row map
-  const int ndata = nobs*nbin;      // dimension of the returned covariance
+  const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
+  const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
+  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");      // dimension of the returned covariance
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
   // here, before a C primitive runs (critical + exit, like the other
@@ -707,6 +730,7 @@ static cov_array gaussian_matrix_cpp(
   // addresses, visits each array once; the inner loop scans its flat
   // C-order storage.
   for (const auto* array : {&spectra, &noise, &operators, &pair_area}) {
+    storage_cov(*array, "Gaussian matrix input");
     for (py::ssize_t index=0; index<array->size(); index++) {
       if (!std::isfinite(array->data()[index])) {
         critical("{}: Gaussian matrix inputs must be finite",
@@ -783,12 +807,12 @@ static cov_array gaussian_matrix_cpp(
   //
   // Casting the first index to size_t widens that offset arithmetic
   // before the products are formed, so they cannot overflow int.
-  std::vector<double> power((size_t) nfield*nfield*nell);
+  std::vector<double> power((size_t) nfield2*nell);
   std::vector<double> b_power;
   std::vector<const double*> b_rows;
   if (b_spectra.size() != 0) {
     b_power.resize(power.size());
-    b_rows.resize(nfield*nfield);
+    b_rows.resize(nfield2);
   }
   for (int first=0; first<nfield; first++) {
     for (int second=0; second<nfield; second++) {
@@ -805,12 +829,12 @@ static cov_array gaussian_matrix_cpp(
 
   // Row maps borrow the contiguous values above. Kernel rows already
   // have ell as their last axis, so only their addresses are collected.
-  std::vector<const double*> power_rows(nfield*nfield);
+  std::vector<const double*> power_rows(nfield2);
   std::vector<const double*> kernel_rows((realspace ? 4 : 1)*nbin);
-  std::vector<int> layout(3*nobs);
+  std::vector<int> layout(checked_count_cov(std::uint64_t(3)*nobs, "layout"));
   cov_array output({ndata, ndata});
   std::vector<double*> output_rows(ndata);
-  for (int pair=0; pair<nfield*nfield; pair++) {
+  for (int pair=0; pair<nfield2; pair++) {
     power_rows[pair] = power.data()+(size_t) pair*nell;
     if (!b_rows.empty()) {
       b_rows[pair] = b_power.data()+(size_t) pair*nell;
@@ -859,9 +883,16 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
           throw py::type_error(
             "b_spectra must be None or a C-contiguous float64 array");
         }
+        if (!b_spectra.is_none() && py::cast<cov_array>(b_spectra).size() == 0) {
+          critical("{}: b_spectra cannot be empty", "gaussian_matrix");
+          exit(1);
+        }
         const cov_array bb = b_spectra.is_none()
             ? cov_array(0)
             : py::reinterpret_borrow<cov_array>(b_spectra);
+        if (!b_spectra.is_none()) {
+          storage_cov(bb, "b_spectra");
+        }
         return gaussian_matrix_cpp(spectra, noise, rows, operators, ell_min,
                                    area_sr, pair_area_sr2, true, bb);
       },

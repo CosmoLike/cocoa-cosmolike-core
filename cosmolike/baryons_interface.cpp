@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <climits>
 #include <stdexcept>
 #include <boost/algorithm/string.hpp>
 #include <boost/lexical_cast.hpp>
@@ -64,14 +65,18 @@ bool BaryonScenario::is_scenarios_set() const
 
 // Store the PCs, one column per PC and one row per entry of the full
 // data-vector layout, and mark them set.
-void BaryonScenario::set_pcs(arma::Mat<double> eigenvectors)
+void BaryonScenario::set_pcs(const arma::Mat<double>& eigenvectors)
 {
+  if (eigenvectors.is_empty() || !eigenvectors.is_finite()) {
+    critical("BaryonScenario::set_pcs: PCs must be nonempty and finite");
+    exit(1);
+  }
   this->eigenvectors_ = eigenvectors;
   this->is_pcs_set_ = true;
 }
 
 // Record the path of the HDF5 scenario library and mark it set.
-void BaryonScenario::set_sims_file(std::string data_sims)
+void BaryonScenario::set_sims_file(const std::string& data_sims)
 {
   this->allsims_file_ = data_sims;
   this->is_allsims_file_set_ = true;
@@ -103,14 +108,14 @@ arma::Mat<double> BaryonScenario::get_pcs() const
 }
 
 // One PC entry: ci = data-vector entry (row), cj = PC index (column).
-double BaryonScenario::get_pcs(const int ci, const int cj) const
+double BaryonScenario::get_pcs(const int row, const int col) const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
   if (!this->is_pcs_set_) [[unlikely]] {
     spdlog::critical("{}: {} not set",fn,"PC eigenvectors");
     exit(1);
   }
-  return this->eigenvectors_(ci, cj);
+  return this->eigenvectors_(row, col);
 }
 
 // Path recorded by set_sims_file; stops the program if none was recorded.
@@ -154,20 +159,6 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
   boost::trim_if(sim, boost::is_any_of("\t "));
   sim = boost::algorithm::to_lower_copy(sim);
 
-  { // Count occurrences of - (dashes)
-    size_t pos = 0;
-    size_t count = 0;
-    std::string tmp = sim;
-    while ((pos = tmp.rfind("-")) != std::string::npos) {
-      tmp = tmp.substr(0, pos);
-      count++;
-    }
-    if (count > 1) {
-      critical("{}: Scenario {} not supported (too many dashes)", fname, sim);
-      exit(1);
-    }
-  }
-
   // Restore the canonical spelling of each simulation family; the
   // heating-temperature suffixes of owls_AGN and BAHAMAS become the
   // numeric tags of the scenario table at the top of baryons.c
@@ -188,6 +179,11 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
   }
   else if (sim.rfind("tng") != std::string::npos) {
     boost::replace_all(sim, "tng", "TNG");
+  }
+
+  if (std::count(sim.begin(), sim.end(), '-') > 1) {
+    critical("{}: Scenario {} not supported (too many dashes)", fname, sim);
+    exit(1);
   }
 
   // Split at the last "-": the name is the part before it and the tag
@@ -322,8 +318,7 @@ void BaryonScenario::set_scenarios(std::string scenarios)
   debug("{}: {}", fname, errbegins);
   std::vector<std::string> lines;
   lines.reserve(50);
-  boost::trim_if(scenarios, boost::is_any_of("\t "));
-  boost::trim_if(scenarios, boost::is_any_of("\n"));
+  boost::trim_if(scenarios, boost::is_any_of("/ \t\n"));
   if (scenarios.empty()) [[unlikely]] {
     critical("{}: invalid string input (empty)", fname);
     exit(1);
@@ -336,8 +331,17 @@ void BaryonScenario::set_scenarios(std::string scenarios)
   this->scenarios_.clear();
   int nscenarios = 0;
   for (const std::string& scenario : lines) {
+    if (scenario.empty()) continue;
+    if (nscenarios == INT_MAX) {
+      critical("{}: too many scenarios", fname);
+      exit(1);
+    }
     const auto [name, tag] = get_baryon_sim_name_and_tag(scenario);
     this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
+  }
+  if (nscenarios == 0) {
+    critical("{}: no scenarios selected", fname);
+    exit(1);
   }
   this->nscenarios_ = nscenarios;
   this->is_scenarios_set_ = true;
@@ -366,8 +370,7 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
   this->set_sims_file(data_sims);
   std::vector<std::string> lines;
   lines.reserve(50);
-  boost::trim_if(scenarios, boost::is_any_of("\t "));
-  boost::trim_if(scenarios, boost::is_any_of("\n"));
+  boost::trim_if(scenarios, boost::is_any_of("/ \t\n"));
   if (scenarios.empty()) [[unlikely]] {
     critical("{}: invalid string input (empty)", fname);
     exit(1);
@@ -381,6 +384,7 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
   this->scenarios_.clear();
   int nscenarios = 0;
   for (const std::string& scenario : lines) {
+    if (scenario.empty()) continue;
     // Read the integer after each "-", right to left: "root-a-b" gives
     // tags = {b, a}, count = 2 and root = "root". A text that is not an
     // integer after a "-" stops the program.
@@ -410,15 +414,27 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
       for (std::int64_t i = first; i < end; ++i) {
         std::string sim = root + "-" + std::to_string(i);
         const auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+        if (nscenarios == INT_MAX) {
+          critical("{}: too many scenarios", fname);
+          exit(1);
+        }
         this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
       }
     }
     else {
       const auto [name, tag] = get_baryon_sim_name_and_tag(scenario);
+      if (nscenarios == INT_MAX) {
+        critical("{}: too many scenarios", fname);
+        exit(1);
+      }
       this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
     }
   }
 
+  if (nscenarios == 0) {
+    critical("{}: no scenarios selected", fname);
+    exit(1);
+  }
   this->nscenarios_ = nscenarios;
   this->is_scenarios_set_ = true;
   debug("{}: {} scenarios are registered", fname, this->nscenarios_);

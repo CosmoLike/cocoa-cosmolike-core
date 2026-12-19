@@ -2,6 +2,9 @@
 #define COSMOLIKE_NOTEBOOK_BINDINGS_COV_HPP
 
 #include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <type_traits>
 #include <carma.h>
 #include <armadillo>
 #include <pybind11/numpy.h>
@@ -32,8 +35,8 @@ namespace cosmolike_interface {
 //
 // 2. astype(dtype, order="F", copy=True) makes a private NumPy copy
 //    with the container's element type: float64 for double, int32 for int.
-//    NumPy's default unsafe casting applies, so an integer argument given
-//    as 2.7 silently becomes 2: pass catalog and probe IDs as integers.
+//    Integer arrays require an integer dtype and every value within int32
+//    range before conversion, including signed and unsigned 64-bit inputs.
 //
 //    Fortran order stores the first index fastest, exactly as Armadillo
 //    does: matrix entry (i,j) sits at offset i + n_rows*j and cube entry
@@ -68,18 +71,55 @@ namespace cosmolike_interface {
 // copy is an accepted notebook cost.
 // ---------------------------------------------------------------------------
 template <typename Array>
-Array notebook_input_cov(const pybind11::object& input, const int rank)
+Array notebook_input_cov(const pybind11::object& value, const int rank)
 {
-  if (pybind11::cast<int>(input.attr("ndim")) != rank) {
+  namespace py = pybind11;
+  if (py::isinstance(value, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+    spdlog::critical("notebook_input_cov: masked values are not supported");
+    std::exit(1);
+  }
+  const py::object input = py::module_::import("numpy").attr("asarray")(value);
+  if (py::cast<int>(input.attr("ndim")) != rank) {
     spdlog::critical("{}: covariance input has the wrong array rank",
       "notebook_input_cov");
     std::exit(1);
+  }
+  if constexpr (std::is_integral_v<typename Array::elem_type>) {
+    const std::string kind = py::cast<std::string>(input.attr("dtype").attr("kind"));
+    if (kind != "i" && kind != "u") {
+      spdlog::critical("notebook_input_cov: indices require an integer dtype");
+      std::exit(1);
+    }
+    const py::object lower = py::int_(INT_MIN);
+    const py::object upper = py::int_(INT_MAX);
+    for (const py::handle value : input.attr("flat")) {
+      if (PyObject_RichCompareBool(value.ptr(), lower.ptr(), Py_LT) == 1
+          || PyObject_RichCompareBool(value.ptr(), upper.ptr(), Py_GT) == 1) {
+        spdlog::critical("notebook_input_cov: integer index exceeds int32 range");
+        std::exit(1);
+      }
+    }
   }
   const pybind11::object owned = input.attr("astype")(
       pybind11::dtype::of<typename Array::elem_type>(),
       pybind11::arg("order") = "F", pybind11::arg("copy") = true);
   const pybind11::buffer_info buffer =
       pybind11::reinterpret_borrow<pybind11::buffer>(owned).request();
+
+  if (buffer.ndim != rank || buffer.itemsize != sizeof(typename Array::elem_type)
+      || (buffer.size > 0 && buffer.ptr == nullptr)) {
+    spdlog::critical("notebook_input_cov: invalid converted buffer");
+    std::exit(1);
+  }
+  // An axis with one element can have any stride. NumPy checks
+  // contiguity using only axes that are actually traversed.
+  const auto array = py::reinterpret_borrow<py::array>(owned);
+  if (!(array.flags() & py::array::f_style)
+      || (buffer.size && reinterpret_cast<std::uintptr_t>(buffer.ptr)
+                             % alignof(typename Array::elem_type))) {
+    spdlog::critical("notebook_input_cov: expected aligned Fortran storage");
+    std::exit(1);
+  }
 
   // Keep the physical axes unchanged. Storage order alone changes: a
   // matrix entry (i,j) or cube entry (i,j,k) retains its original meaning.

@@ -306,6 +306,10 @@ double W_RSD_unit(double l, double a0, double a1, int ni)
 // ---------------------------------------------------------------------------
 double W_y(double a) // efficiency weight function for Compton-y
 { // sigma_Th /(m_e*c^2) / a^2 , see Eq.D9 of 2005.00009.
+  if (!isfinite(a) || a <= 0) {
+    log_fatal("Invalid scale factor %g for W_y", a);
+    exit(1);
+  }
   // c/H0 in Mpc (coverH0 is in Mpc/h)
   const double real_coverH0 = cosmology.coverH0 / cosmology.h0;
 

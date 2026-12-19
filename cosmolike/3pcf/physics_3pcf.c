@@ -1333,6 +1333,11 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
 // ---------------------------------------------------------------------------
 // physics_destroy_3pcf: free every owned table; a NULL model is a
 // no-op.
+double physics_model_zmax_3pcf(const physics_model_3pcf* model)
+{
+  return model ? model->zmax : -1.0;
+}
+
 void physics_destroy_3pcf(physics_model_3pcf* model)
 {
   if (model == NULL) {

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <cmath>
 #include <stdexcept>
+#include <memory>
+#include <cstdlib>
 
 // SPDLOG
 #define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
@@ -25,6 +27,7 @@ namespace py = pybind11;
 #include "cosmolike/bias.h"
 #include "cosmolike/IA.h"
 #include "cosmolike/cosmo2D_wrapper.hpp"
+#include "cosmolike/cosmo2D_scuts_wrapper.hpp"
 #include "cosmolike/cosmo2D_scuts.h"
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_svd.h"
@@ -96,7 +99,7 @@ static void dlnxi_dlnk_cubes(
     arma::Cube<double>& XM    // output xi- (Ntheta, shear_nbin, shear_nbin)
   )
 {
-  if (!(k > 0.0)) {
+  if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnxi_dlnk_pm_tomo_limber_cpp", k);
     exit(1);
@@ -105,7 +108,12 @@ static void dlnxi_dlnk_cubes(
   // one batch call, then each (pair, angular bin) entry scattered into
   // both bin orderings
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   double** tmp = dlnxi_dlnk_pm_tomo_nointerp(k);
+  const std::unique_ptr<void, decltype(&std::free)> tmp_guard(tmp, &std::free);
   for (int nz=0; nz<NSIZE; nz++) {
     const int z1 = Z1(nz);
     const int z2 = Z2(nz);
@@ -117,7 +125,6 @@ static void dlnxi_dlnk_cubes(
       XM(i,z2,z1) = tmp[1][q];
     }
   }
-  free(tmp);
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +251,7 @@ static double**** dlnC_ss_dlnk_grid(
   )
 {
   double**** dlnC = (double****) malloc4d(2, NSIZE, nk, nl);
+  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
   dC_ss_dlnk_tomo_limber_work(lnkx, nk, lx, nl, NSIZE, 1, dlnC);
   return dlnC;
 }
@@ -280,12 +288,12 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 {
   // validation: the engine takes ln k and ln l, and the pair must lie
   // inside the tomography
-  if (!(k > 0)) {
+  if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnC_ss_dlnk_tomo_limber_cpp", k);
     exit(1);
   }
-  if (!(l > 0.0)) {
+  if (!std::isfinite(l) || l <= 0.0) {
     spdlog::critical("{}: l = {} not positive",
                      "dlnC_ss_dlnk_tomo_limber_cpp", l);
     exit(1);
@@ -300,13 +308,17 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   // computation: a one-point (k, l) batch over every pair, then the
   // entry of the requested pair
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   const double lnkx = std::log(k);
   const double lx = l;
   double**** dlnC = dlnC_ss_dlnk_grid(&lnkx, 1, &lx, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double CEE = dlnC[0][q][0][0];
   const double CBB = dlnC[1][q][0][0];
-  free(dlnC);
   return py::make_tuple(CEE, CBB);
 }
 
@@ -350,9 +362,14 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   // C copies of the grid, ln k and l, each entry checked positive (the
   // engine takes logarithms)
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   double* lnkx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkx_guard(lnkx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "dlnC_ss_dlnk_tomo_limber_cpp", m, k(m));
       exit(1);
@@ -360,8 +377,9 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     lnkx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
+  const std::unique_ptr<void, decltype(&std::free)> lx_guard(lx, &std::free);
   for (int i=0; i<nl; i++) {
-    if (!(l(i) > 0.0)) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
       spdlog::critical("{}: l({}) = {} not positive",
                        "dlnC_ss_dlnk_tomo_limber_cpp", i, l(i));
       exit(1);
@@ -371,6 +389,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 
   // computation: one batch over the whole (k, l) grid
   double**** dlnC = dlnC_ss_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
 
   // conversion: one (nl, nbin, nbin) cube per k, stacked along a
   // leading wavenumber axis
@@ -395,9 +414,6 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     dlnCBBdlnk(m) = BB;
   }
 
-  free(dlnC);
-  free(lnkx);
-  free(lx);
   return py::make_tuple(to_np4d(dlnCEEdlnk), to_np4d(dlnCBBdlnk));
 }
 
@@ -446,6 +462,7 @@ static double**** RF_xi_grid(
   )
 {
   double**** RF = (double****) malloc4d(2, NSIZE, nk, Ntable.Ntheta);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   RF_xi_tomo_limber_work(lnkmaxx, nk, NSIZE, RF);
   return RF;
 }
@@ -481,7 +498,7 @@ py::tuple RF_xi_tomo_limber_cpp(
 {
   // validation: the engine takes ln kmax, and the angular bin and the
   // pair must exist
-  if (!(k > 0)) {
+  if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_xi_tomo_limber_cpp", k);
     exit(1);
@@ -501,12 +518,16 @@ py::tuple RF_xi_tomo_limber_cpp(
   // computation: a one-kmax batch over every pair and angular bin, then
   // the entry of the requested (nt, pair)
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   const double lnkmax = std::log(k);
   double**** RF = RF_xi_grid(&lnkmax, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double RFXIP = RF[0][q][0][nt];
   const double RFXIM = RF[1][q][0][nt];
-  free(RF);
   return py::make_tuple(RFXIP, RFXIM);
 }
 
@@ -540,9 +561,14 @@ py::tuple RF_xi_tomo_limber_cpp(
 
   // C copy of ln kmax, each kmax checked positive
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   double* lnkmaxx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_guard(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "RF_xi_tomo_limber_cpp", m, k(m));
       exit(1);
@@ -552,6 +578,7 @@ py::tuple RF_xi_tomo_limber_cpp(
 
   // computation: one batch over every kmax
   double**** RF = RF_xi_grid(lnkmaxx, nk, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
 
   // conversion: one (Ntheta, nbin, nbin) cube per kmax, both bin
   // orderings filled, stacked along a leading kmax axis
@@ -580,8 +607,6 @@ py::tuple RF_xi_tomo_limber_cpp(
     RFXIM(m) = XM;
   }
 
-  free(RF);
-  free(lnkmaxx);
   return py::make_tuple(to_np4d(RFXIP), to_np4d(RFXIM));
 }
 
@@ -620,6 +645,7 @@ static double**** RF_C_ss_grid(
   )
 {
   double**** RF = (double****) malloc4d(2, NSIZE, nk, nl);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   RF_C_ss_tomo_limber_work(lnkmaxx, nk, lx, nl, NSIZE, RF);
   return RF;
 }
@@ -655,12 +681,12 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 {
   // validation: the engine takes ln kmax and ln l, and the pair must lie
   // inside the tomography
-  if (!(k > 0)) {
+  if (!std::isfinite(k) || k <= 0.0) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_C_ss_tomo_limber_cpp", k);
     exit(1);
   }
-  if (!(l > 0.0)) {
+  if (!std::isfinite(l) || l <= 0.0) {
     spdlog::critical("{}: l = {} not positive",
                      "RF_C_ss_tomo_limber_cpp", l);
     exit(1);
@@ -675,13 +701,17 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   // computation: a one-point (kmax, l) batch over every pair, then the
   // entry of the requested pair
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   const double lnkmax = std::log(k);
   const double lx = l;
   double**** RF = RF_C_ss_grid(&lnkmax, 1, &lx, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double RFEE = RF[0][q][0][0];
   const double RFBB = RF[1][q][0][0];
-  free(RF);
   return py::make_tuple(RFEE, RFBB);
 }
 
@@ -726,9 +756,14 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   // C copies of the grid, ln kmax and l, each entry checked positive
   // (the engine takes logarithms)
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (NSIZE <= 0) {
+    spdlog::critical("no shear spectra: initialize source tomography");
+    exit(1);
+  }
   double* lnkmaxx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_guard(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "RF_C_ss_tomo_limber_cpp", m, k(m));
       exit(1);
@@ -736,8 +771,9 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     lnkmaxx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
+  const std::unique_ptr<void, decltype(&std::free)> lx_guard(lx, &std::free);
   for (int i=0; i<nl; i++) {
-    if (!(l(i) > 0.0)) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
       spdlog::critical("{}: l({}) = {} not positive",
                        "RF_C_ss_tomo_limber_cpp", i, l(i));
       exit(1);
@@ -747,6 +783,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 
   // computation: one batch over the whole (kmax, l) grid
   double**** RF = RF_C_ss_grid(lnkmaxx, nk, lx, nl, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
 
   // conversion: one (nl, nbin, nbin) cube per kmax, stacked along a
   // leading kmax axis
@@ -771,9 +808,6 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     RFBB(m) = BB;
   }
 
-  free(RF);
-  free(lnkmaxx);
-  free(lx);
   return py::make_tuple(to_np4d(RFEE), to_np4d(RFBB));
 }
 
@@ -804,6 +838,10 @@ py::tuple C_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: keep_ir is a flag, and the multipoles must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
@@ -813,7 +851,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "C_gg_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)", "C_gg_kwindow_tomo_cpp");
     exit(1);
   }
 
@@ -821,7 +859,9 @@ py::tuple C_gg_kwindow_tomo_cpp(
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
+  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
   C_gg_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, ca, cx);
 
   matrix auto_spectra(nautos, nell);
@@ -835,10 +875,6 @@ py::tuple C_gg_kwindow_tomo_cpp(
     }
   }
 
-  free(ca);
-  if (cx != NULL) {
-    free(cx);
-  }
   return py::make_tuple(carma::mat_to_arr(auto_spectra),
                         carma::mat_to_arr(cross_spectra));
 }
@@ -868,6 +904,10 @@ py::tuple C_gg_kwindow_white_noise_cpp(
     const double kmax    // cut at z = 0 in h/Mpc
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: a positive cut (the correction exists only under the
   // window) and the Fourier band centers
   if (!(kmax > 0.0)) {
@@ -878,7 +918,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "C_gg_kwindow_white_noise_cpp");
+                     " or init_binning_fourier_ells)", "C_gg_kwindow_white_noise_cpp");
     exit(1);
   }
 
@@ -887,7 +927,9 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
+  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
   zero2d(ca, nautos, nell);
   if (cx != NULL) {
     zero2d(cx, npairs, nell);
@@ -913,10 +955,6 @@ py::tuple C_gg_kwindow_white_noise_cpp(
     }
   }
 
-  free(ca);
-  if (cx != NULL) {
-    free(cx);
-  }
   return py::make_tuple(carma::mat_to_arr(auto_correction),
                         carma::mat_to_arr(cross_correction));
 }
@@ -967,6 +1005,12 @@ py::dict gg_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  for (arma::uword i = 0; i < kmax.n_elem; i++) {
+    if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
+      spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
+      exit(1);
+    }
+  }
   // validation: a nonempty kmax array and the Fourier band centers (the
   // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
@@ -977,7 +1021,7 @@ py::dict gg_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "gg_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)", "gg_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nautos = tomo.clustering_Npowerspectra;
@@ -986,14 +1030,19 @@ py::dict gg_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the gg_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
+  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
 
   gg_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1027,11 +1076,6 @@ py::dict gg_scale_cuts_tomo_cpp(
     }
   }
 
-  free(kv);
-  free(full);
-  free(ir);
-  free(uvfrac);
-  free(nkeep);
 
   vector cut_wavenumbers = kmax;
   py::dict out;
@@ -1073,6 +1117,10 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     const arma::Col<double> ells   // multipoles
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: keep_ir is a flag, and the multipoles must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
@@ -1088,13 +1136,20 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
   // computation at the caller's multipoles: autos, then the cross pairs
   // when a pair list is set
   double* lv = (double*) malloc1d(nell);
+  const std::unique_ptr<void, decltype(&std::free)> lv_guard(lv, &std::free);
   for (int i=0; i<nell; i++) {
+    if (!std::isfinite(ells(i)) || ells(i) <= 0.0) {
+      spdlog::critical("ells[{}] = {} (must be finite and > 0)", i, ells(i));
+      exit(1);
+    }
     lv[i] = ells(i);
   }
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
+  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
   C_gg_kwindow_tomo_ells(kmax, keep_ir, lv, nell, ca, cx);
 
   matrix auto_spectra(nautos, nell);
@@ -1106,11 +1161,6 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     for (int n=0; n<npairs; n++) {
       cross_spectra(n, i) = cx[n][i];
     }
-  }
-  free(lv);
-  free(ca);
-  if (cx != NULL) {
-    free(cx);
   }
   return py::make_tuple(carma::mat_to_arr(auto_spectra),
                         carma::mat_to_arr(cross_spectra));
@@ -1144,6 +1194,10 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: keep_ir is a flag, and the band centers must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
@@ -1153,13 +1207,14 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "C_ss_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)", "C_ss_kwindow_tomo_cpp");
     exit(1);
   }
 
   // computation at the data-vector band centers
   const int nspec = tomo.shear_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> cs_guard(cs, &std::free);
   C_ss_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
 
   // conversion: row s = spectrum s of the data-vector block
@@ -1169,7 +1224,6 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
       shear_spectra(s, i) = cs[s][i];
     }
   }
-  free(cs);
   return shear_spectra;
 }
 
@@ -1198,6 +1252,10 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: keep_ir is a flag, and the band centers must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
@@ -1207,13 +1265,14 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "C_gs_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)", "C_gs_kwindow_tomo_cpp");
     exit(1);
   }
 
   // computation at the data-vector band centers
   const int nspec = tomo.ggl_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> cs_guard(cs, &std::free);
   C_gs_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
 
   // conversion: row s = spectrum s of the data-vector block
@@ -1223,7 +1282,6 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
       ggl_spectra(s, i) = cs[s][i];
     }
   }
-  free(cs);
   return ggl_spectra;
 }
 
@@ -1275,6 +1333,12 @@ py::dict ss_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  for (arma::uword i = 0; i < kmax.n_elem; i++) {
+    if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
+      spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
+      exit(1);
+    }
+  }
   // validation: a nonempty kmax array and the Fourier band centers (the
   // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1285,7 +1349,7 @@ py::dict ss_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "ss_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)", "ss_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nspec = tomo.shear_Npowerspectra;
@@ -1293,14 +1357,19 @@ py::dict ss_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the ss_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
+  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
 
   ss_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1337,11 +1406,6 @@ py::dict ss_scale_cuts_tomo_cpp(
     }
   }
 
-  free(kv);
-  free(full);
-  free(ir);
-  free(uvfrac);
-  free(nkeep);
 
   vector cut_wavenumbers = kmax;
   py::dict out;
@@ -1399,6 +1463,12 @@ py::dict gs_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  for (arma::uword i = 0; i < kmax.n_elem; i++) {
+    if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
+      spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
+      exit(1);
+    }
+  }
   // validation: a nonempty kmax array and the Fourier band centers (the
   // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1409,7 +1479,7 @@ py::dict gs_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     "_ells)", "gs_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)", "gs_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nspec = tomo.ggl_Npowerspectra;
@@ -1417,14 +1487,19 @@ py::dict gs_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the gs_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
+  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
+  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
 
   gs_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1461,11 +1536,6 @@ py::dict gs_scale_cuts_tomo_cpp(
     }
   }
 
-  free(kv);
-  free(full);
-  free(ir);
-  free(uvfrac);
-  free(nkeep);
 
   vector cut_wavenumbers = kmax;
   py::dict out;
@@ -1515,6 +1585,10 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  if (!std::isfinite(kmax)) {
+    spdlog::critical("kmax = {} (must be finite)", kmax);
+    exit(1);
+  }
   // validation: keep_ir is a flag, and the angular binning must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
@@ -1531,6 +1605,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
   const int nbins  = tomo.clustering_Npowerspectra;
   const int ntheta = Ntable.Ntheta;
   double* wv = (double*) malloc1d(nbins*ntheta);
+  const std::unique_ptr<void, decltype(&std::free)> wv_guard(wv, &std::free);
   w_gg_kwindow_tomo(kmax, keep_ir, wv);
 
   // conversion: row = lens bin, column = angular bin
@@ -1540,7 +1615,6 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
       window_correlation(s, i) = wv[s*ntheta + i];
     }
   }
-  free(wv);
   return window_correlation;
 }
 
@@ -1595,6 +1669,12 @@ py::dict w_gg_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  for (arma::uword i = 0; i < kmax.n_elem; i++) {
+    if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
+      spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
+      exit(1);
+    }
+  }
   const int nk = static_cast<int>(kmax.n_elem);
   if (nk < 1) {
     spdlog::critical("{}: empty kmax array", "w_gg_scale_cuts_tomo_cpp");
@@ -1609,14 +1689,19 @@ py::dict w_gg_scale_cuts_tomo_cpp(
   const int ntheta = Ntable.Ntheta;
 
   double* kv = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nbins, ntheta);
+  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nbins, ntheta);
+  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nbins, ntheta);
+  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nbins);
+  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
 
   w_gg_scale_cuts_tomo_work(kv, nk, alpha, full, ir, uvfrac, nkeep);
 
@@ -1649,11 +1734,6 @@ py::dict w_gg_scale_cuts_tomo_cpp(
       }
     }
   }
-  free(kv);
-  free(full);
-  free(ir);
-  free(uvfrac);
-  free(nkeep);
 
   vector cut_wavenumbers = kmax;
   py::dict out;

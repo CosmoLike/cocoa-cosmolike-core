@@ -21,6 +21,8 @@
 // ---------------------------------------------------------------------------
 #include "cosmolike/generic_interface.hpp"
 #include <bit>
+#include <limits>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <fstream>
@@ -330,6 +332,12 @@ void init_binning_fourier(
     critical(errorns2, fname, "Number of l modes (nells)", nells);
     exit(1);
   }
+  // A real-space project can load Fourier bins for kk alone. Its
+  // lmax_shear = -1 denotes an unused shear cut.
+  if (lmax_shear != -1 && lmax_shear <= 0) {
+    critical("{}: invalid shear cut {}", fname, lmax_shear);
+    exit(1);
+  }
   if (!(lmin > 0 && lmax > lmin)) [[unlikely]] {
     critical("{}: require 0 < lmin < lmax (got {}, {})",
              fname, lmin, lmax);
@@ -349,12 +357,18 @@ void init_binning_fourier(
   if (like.ell != NULL) {
     free(like.ell);
   }
-  like.ell = (double*) malloc(sizeof(double)*like.Ncl);
+  like.ell = static_cast<double*>(malloc(sizeof(double)*like.Ncl));
+  if (nullptr == like.ell) {
+    critical("{}: cannot allocate multipole centers", fname);
+    exit(1);
+  }
 
   for (int i=0; i<like.Ncl; i++) {
     like.ell[i] = std::exp(
         std::log(like.lrange[RANGE_MIN]) + (i + 0.5)*dln_ell);
   }
+  // Changing the grid changes the projection tables and cross-pair stash.
+  Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
 }
@@ -395,7 +409,15 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
 {
   static constexpr std::string_view fname = "init_binning_fourier_ells"sv;
   debug("{}: {}", fname, errbegins);
-  const int nells = (int) ells.n_elem;
+  if (lmax_shear != -1 && lmax_shear <= 0) {
+    critical("{}: invalid shear cut {}", fname, lmax_shear);
+    exit(1);
+  }
+  if (ells.n_elem > INT_MAX) {
+    critical("{}: too many multipole bins", fname);
+    exit(1);
+  }
+  const int nells = static_cast<int>(ells.n_elem);
   if (!(nells > 0)) [[unlikely]] {
     critical(errorns2, fname, "Number of l modes (nells)", nells);
     exit(1);
@@ -416,7 +438,7 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
   // the Fourier tables and the gg-cross stash key on Ntable.random: new
   // centers, even of the same count, must reach them
   int cache_update = 0;
-  if (NULL == like.ell ||
+  if (NULL == like.ell || like.lmax_shear != lmax_shear ||
       like.Ncl != nells) {
     cache_update = 1;
   }
@@ -441,7 +463,11 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
   if (like.ell != NULL) {
     free(like.ell);
   }
-  like.ell = (double*) malloc(sizeof(double)*like.Ncl);
+  like.ell = static_cast<double*>(malloc(sizeof(double)*like.Ncl));
+  if (nullptr == like.ell) {
+    critical("{}: cannot allocate multipole centers", fname);
+    exit(1);
+  }
   for (int i=0; i<like.Ncl; i++) {
     like.ell[i] = ells(i);
   }
@@ -635,6 +661,11 @@ void init_survey(
              fname);
     exit(1);
   }
+  if (!(area > 0.0) || !std::isfinite(area) ||
+      sigma_e < 0.0 || !std::isfinite(sigma_e)) {
+    critical("{}: require finite area > 0 and finite sigma_e >= 0", fname);
+    exit(1);
+  }
   if (!(surveyname.size()>0)) {
     critical(erroric0, fname, "surveyname.size()");
     exit(1);
@@ -709,11 +740,13 @@ vector compute_binning_real_space()
 {
   static constexpr std::string_view fname = "compute_binning_real_space"sv;
   debug("{}: {}", fname, errbegins);
-  if (0 == Ntable.Ntheta)  [[unlikely]] {
+  if (Ntable.Ntheta <= 0) [[unlikely]] {
     critical(errornset, fname, "Ntable.Ntheta");
     exit(1);
   }
-  if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]))  [[unlikely]] {
+  if (!(Ntable.vt[RANGE_MIN] > 0.0) ||
+      !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
+      !std::isfinite(Ntable.vt[RANGE_MAX])) [[unlikely]] {
     critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
@@ -757,7 +790,7 @@ vector compute_binning_real_space()
 // Returns:
 //   the contaminated data vector (modified copy of dv)
 // ---------------------------------------------------------------------------
-vector compute_add_baryons_pcs(vector Q, vector dv)
+vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
 {
   static constexpr std::string_view fname = "compute_add_baryons_pcs"sv;
   debug("{}: {}", fname, errbegins);
@@ -788,15 +821,22 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
   }
 
   // Only the retained rows change; Q may use fewer PCs than are stored.
-  for (int j=0; j<static_cast<int>(dv.n_elem); j++) {
+  if (!Q.is_finite() || !dv.is_finite() || !pcs.is_finite()) {
+    throw std::invalid_argument("Nonfinite baryon PC input");
+  }
+
+  // An input array can belong to Python. Never return a view of that array
+  // or add the correction to the caller's unmodified prediction.
+  vector result(dv);
+  for (arma::uword j=0; j<dv.n_elem; j++) {
     if (survey.get_mask(j)) {
-      for (int i=0; i<static_cast<int>(Q.n_elem); i++) {
-        dv(j) += Q(i) * pcs(j, i);
+      for (arma::uword i=0; i<Q.n_elem; i++) {
+        result(j) += Q(i) * pcs(j, i);
       }
     }
   }
   debug("{}: {}", fname, errends);
-  return dv;
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1369,34 +1409,73 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
 
-  // The header is a Python dict literal, and NumPy parses it as one, so its
-  // spacing is free; np.save also adds padding spaces. Removing every
-  // whitespace character lets plain substring searches find each key.
-  //
-  // std::isspace accepts only an unsigned char value or EOF; a negative
-  // value is undefined behavior. A plain char can be negative (char is
-  // signed on x86-64), so the loop casts it to unsigned char first.
-  std::string compact_header;
-  for (const char c : header) {
-    if (!std::isspace(static_cast<unsigned char>(c))) {
-      compact_header += c;
+  // The header is a Python dictionary with three fields. Ignore only
+  // spacing outside quoted strings, and match each field exactly once.
+  std::string compact;
+  bool quoted = false;
+  for (char ch : header) {
+    if (ch == '\'') {
+      quoted = !quoted;
+    }
+    if (quoted || !std::isspace(static_cast<unsigned char>(ch))) {
+      compact += ch;
     }
   }
 
-  // Check the three fields described in the header comment, in any order.
-  // npacked is computed in size_t: in int, n (n + 1) overflows for n above
-  // 46340. The match on 'shape':(npacked,) also rejects a 2-D shape.
-  const size_t npacked = static_cast<size_t>(n)
-                       * (static_cast<size_t>(n) + 1)/2;
+  // n is a positive int. Widen both operands before multiplying and
+  // check the byte count of the packed vector and the three-column table.
+  if (n <= 0) {
+    critical("{}: invalid covariance dimension {}", fname, n);
+    exit(1);
+  }
+  const uint64_t count = static_cast<uint64_t>(n);
+  const uint64_t entries = count*(count + 1)/2;
+  if (entries > std::numeric_limits<std::streamsize>::max()/sizeof(double) ||
+      entries > SIZE_MAX/(3*sizeof(double)) ||
+      entries > std::numeric_limits<arma::uword>::max()/3) {
+    critical("{}: covariance dimension {} is too large", fname, n);
+    exit(1);
+  }
+  const size_t npacked = static_cast<size_t>(entries);
   const std::string shape = fmt::format("'shape':({},)", npacked);
-  if (std::string::npos == compact_header.find("'descr':'<f8'") ||
-      std::string::npos == compact_header.find("'fortran_order':False") ||
-      std::string::npos == compact_header.find(shape)) [[unlikely]] {
+  std::array<std::string_view, 3> fields = {
+    "'descr':'<f8'", "'fortran_order':False", shape
+  };
+  std::string_view rest(compact);
+  bool valid = rest.starts_with("{");
+  for (size_t i = 0; valid && i < fields.size(); ++i) {
+    if (i > 0 && !rest.starts_with(",")) {
+      valid = false;
+      break;
+    }
+    rest.remove_prefix(1);
+    valid = false;
+    for (auto& field : fields) {
+      if (!field.empty() && rest.starts_with(field)) {
+        rest.remove_prefix(field.size());
+        field = {};
+        valid = true;
+        break;
+      }
+    }
+  }
+  if (!valid || (rest != "}" && rest != ",}")) {
     critical("{}: {}: header {} is not a 1-D '<f8' array of {} entries "
       "(the packed upper triangle of the {} x {} covariance)",
       fname, file_name, header, npacked, n, n);
     exit(1);
   }
+
+  // Confirm the available bytes before allocating from the declared shape.
+  const std::streampos payload = input_file.tellg();
+  input_file.seekg(0, std::ios::end);
+  const std::streamoff remaining = input_file.tellg() - payload;
+  if (payload < 0 || !input_file || remaining < 0 ||
+      static_cast<uint64_t>(remaining) != entries*sizeof(double)) {
+    critical("{}: {}: incorrect number of covariance bytes", fname, file_name);
+    exit(1);
+  }
+  input_file.seekg(payload);
 
   // read() takes a char* and a byte count, so the doubles are viewed as
   // npacked * sizeof(double) raw bytes, which land in them unchanged. A
@@ -1593,6 +1672,10 @@ void IP::set_inv_cov(const std::string& cov_filename)
   //   R_ab = C_ab / (sigma_a sigma_b),  sigma_a = sqrt(C_aa),
   // over the retained rows a, b. Check the Cholesky factorization and
   // solve residual with the BLAS team pinned to one.
+  if (!this->cov_masked_.is_finite()) {
+    critical("{}: covariance is not finite after block scaling", fname);
+    exit(1);
+  }
   const matrix kept_covariance = this->get_cov_masked_sqzd();
   set_blas_single_threaded();
   {
@@ -1648,6 +1731,10 @@ void IP::set_inv_cov(const std::string& cov_filename)
       exit(1);
     }
     this->inv_cov_masked_sqzd_ = inv_corr/sigma_pair;
+    if (!this->inv_cov_masked_sqzd_.is_finite()) {
+      critical("{}: inverse covariance is not finite in data units", fname);
+      exit(1);
+    }
   }
 
   // --- 5. EXACT SYMMETRY ---
@@ -1760,6 +1847,13 @@ void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
 {
   const bool real = Space::real == space;
   const int64_t bins = real ? Ntable.Ntheta : like.Ncl;
+  if (!real && like.probe[PROBE_SS]) {
+    if (like.lmax_shear <= 0) {
+      critical("Set a positive shear multipole limit for Fourier shear");
+      exit(1);
+    }
+    layout.shear_band_limit = like.lmax_shear;
+  }
   layout.append("ss", (real ? 2 : 1)*bins*tomo.shear_Npowerspectra,
     like.probe[PROBE_SS]);
   layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[PROBE_GS]);
@@ -2149,6 +2243,7 @@ matrix compute_baryon_pcas(vector (*predict)())
   // The scope closes before the scenario loop below, whose data-vector
   // evaluations keep the full CosmoLike team.
   debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
+  set_blas_single_threaded();
   matrix chol_lower, inv_chol_lower;
   {
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
@@ -2174,21 +2269,30 @@ matrix compute_baryon_pcas(vector (*predict)())
   // (so every table built from P(k) rebuilds), predicts the data vector
   // and stores t_s - t_DM, on the retained rows, in column i.
   matrix scenario_deltas = matrix(ndata_sqzd, nscenarios);
-  for (int i=0; i<nscenarios; i++) {
-    debug("{}: comp. dv w/ scenario {} begins", fname, bs.get_scenario(i));
-    cosmology.random = RandomNumber::get_instance().get();
-    if (bs.is_allsims_file_set()) {
-      init_baryons_contamination(bs.get_scenario(i), bs.get_allsims_file());
+  {
+    // Table reloads or predictions may throw. Always leave the next call
+    // with dark-matter-only power and a new cosmology key.
+    struct RestoreMatterPower {
+      ~RestoreMatterPower() {
+        reset_bary_struct();
+        cosmology.random = RandomNumber::get_instance().get();
+      }
+    } restore;
+
+    for (int i=0; i<nscenarios; i++) {
+      debug("{}: comp. dv w/ scenario {} begins", fname, bs.get_scenario(i));
+      cosmology.random = RandomNumber::get_instance().get();
+      if (bs.is_allsims_file_set()) {
+        init_baryons_contamination(bs.get_scenario(i), bs.get_allsims_file());
+      }
+      else {
+        init_baryons_contamination(bs.get_scenario(i));
+      }
+      vector dv = ip.sqzd_theory_data_vector(predict());
+      scenario_deltas.col(i) = dv - dv_dm;
+      debug("{}: comp. dv w/ scenario {} ends", fname, bs.get_scenario(i));
     }
-    else {
-      init_baryons_contamination(bs.get_scenario(i));
-    }
-    vector dv = ip.sqzd_theory_data_vector(predict());
-    scenario_deltas.col(i) = dv - dv_dm;
-    debug("{}: comp. dv w/ scenario {} ends", fname, bs.get_scenario(i));
   }
-  reset_bary_struct();
-  cosmology.random = RandomNumber::get_instance().get();
 
   // --- 4. WHITENED DIFFERENCES AND THEIR SVD ---
 
@@ -2259,9 +2363,18 @@ double PointMass::get_pm(
              "set_point_mass for every lens bin", fname, zl, this->pm_.n_elem);
     exit(1);
   }
+  if (zs < 0 || zs >= redshift.shear_nbin ||
+      !std::isfinite(theta) || theta <= 0.0) {
+    critical("{}: invalid source bin or angle", fname);
+    exit(1);
+  }
   constexpr double Goverc2 = 1.6e-23;
   const double a_lens = 1.0/(1.0 + zmean(zl));
   const double chi_lens = chi(a_lens);
+  if (!(chi_lens > 0.0) || !std::isfinite(chi_lens)) {
+    critical("{}: lens distance must be finite and positive", fname);
+    exit(1);
+  }
   debug("{}: {}", fname, errends);
   return 4*M_PI*Goverc2*this->pm_[zl]*1.e+13*
     g_tomo(a_lens, zs)/(theta*theta)/(chi_lens*a_lens*a_lens*a_lens);

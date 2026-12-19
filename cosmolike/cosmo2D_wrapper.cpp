@@ -69,24 +69,24 @@ arma::Col<double> get_binning_real_space()
     exit(1);
   }
 
-  constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
   // fill::none skips the zero fill: the loop below writes every entry
   arma::Col<double> result(Ntable.Ntheta, arma::fill::none);
 
   // bin i spans [thetamin, thetamax] on the log grid; its center is the
   // area-weighted mean angle of that annulus
-  const double logdt =
-      (std::log(Ntable.vt[RANGE_MAX]) - std::log(Ntable.vt[RANGE_MIN])) /
+  const double log_theta_min = std::log(Ntable.vt[RANGE_MIN]);
+  const double dlnt =
+      (std::log(Ntable.vt[RANGE_MAX]) - log_theta_min) /
       Ntable.Ntheta;
   for (int i = 0; i < Ntable.Ntheta; i++) {  
     const double thetamin =
-        std::exp(std::log(Ntable.vt[RANGE_MIN]) + (i + 0.0) * logdt);
+        std::exp(log_theta_min + (i + 0.0) * dlnt);
     const double thetamax =
-        std::exp(std::log(Ntable.vt[RANGE_MIN]) + (i + 1.0) * logdt);
+        std::exp(log_theta_min + (i + 1.0) * dlnt);
     const double theta =
         (2. / 3.) * (std::pow(thetamax, 3) - std::pow(thetamin, 3)) /
                                     (thetamax*thetamax    - thetamin*thetamin);
-    result(i) = theta / ARCMIN_TO_RAD;
+    result(i) = theta / 2.90888208665721580e-4;
   }
 
   return result;
@@ -311,6 +311,13 @@ py::tuple C_ss_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  for (arma::uword i = 0; i < l.n_elem; i++) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
+      spdlog::critical("C_ss_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      exit(1);
+    }
+  }
+
   if (!(l.n_elem > 0)) {
     spdlog::critical("{}: l array size = {}", "C_ss_tomo_limber_cpp", l.n_elem);
     exit(1);
@@ -429,6 +436,13 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  for (arma::uword i = 0; i < l.n_elem; i++) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
+      spdlog::critical("C_gs_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      exit(1);
+    }
+  }
+
   if (!(l.n_elem > 0)) {
     spdlog::critical("{}: l array size = {}",
                      "C_gs_tomo_limber_cpp",
@@ -521,6 +535,13 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  for (arma::uword i = 0; i < l.n_elem; i++) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
+      spdlog::critical("C_gg_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      exit(1);
+    }
+  }
+
   if (l.n_elem == 0) {
     spdlog::critical("{}: l array size = {}", 
                      "C_gg_tomo_limber_cpp", 
@@ -625,6 +646,13 @@ arma::Cube<double> C_gg_tomo_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  for (arma::uword i = 0; i < l.n_elem; i++) {
+    if (!std::isfinite(l(i)) || l(i) <= 0.0) {
+      spdlog::critical("C_gg_tomo_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      exit(1);
+    }
+  }
+
   if (l.n_elem == 0) {
     spdlog::critical("{}: l array size = {}",
                      "C_gg_tomo_cpp",

@@ -6,6 +6,7 @@
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/cosmo2D.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -281,8 +282,42 @@ static void validate_redshift_table(
 
   const double* z = table.colptr(0);
   for (arma::uword i=0; i<table.n_rows; i++) {
-    if (!std::isfinite(z[i]) || (i > 0 && z[i] <= z[i-1])) {
+    if (!std::isfinite(z[i]) || z[i] < 0.0 ||
+        (i > 0 && z[i] <= z[i-1])) {
       critical("bad n(z) file (z vector not monotonic)");
+      exit(1);
+    }
+  }
+  for (int bin = 0; bin < nbins; bin++) {
+    double maximum = 0.0;
+    for (arma::uword i = 0; i < table.n_rows; i++) {
+      const double density = table(i, bin + 1);
+      if (!std::isfinite(density)) {
+        critical("{}: n(z) bin {} row {} = {} (must be finite)",
+                 fname, bin, i, density);
+        exit(1);
+      }
+      maximum = std::max(maximum, density);
+    }
+    if (!(maximum > 0.0)) {
+      critical("{}: n(z) bin {} has no positive support", fname, bin);
+      exit(1);
+    }
+    arma::uword first = table.n_rows;
+    arma::uword last = 0;
+    for (arma::uword i = 0; i < table.n_rows; i++) {
+      if (table(i, bin + 1) > 0.999e-8 * maximum) {
+        if (first == table.n_rows) {
+          first = i;
+        }
+        last = i;
+      }
+    }
+    const double zmin = fname == "set_source_sample"
+        ? std::max(z[first], 1.001e-5) : z[first];
+    if (!(zmin < z[last])) {
+      critical("{}: n(z) bin {} support [{}, {}] must have positive width",
+               fname, bin, zmin, z[last]);
       exit(1);
     }
   }
@@ -588,6 +623,10 @@ void init_gg_cross_pairs(arma::Col<int> pairs_flat)
 {
   static constexpr std::string_view fname = "init_gg_cross_pairs"sv;
   debug("{}: {}", fname, errbegins);
+  if (pairs_flat.n_elem > INT_MAX) {
+    critical("{}: too many pair entries ({})", fname, pairs_flat.n_elem);
+    exit(1);
+  }
   if (0 != pairs_flat.n_elem % 2) {
     critical("{}: odd flattened pair list ({} entries)", fname,
              pairs_flat.n_elem);
@@ -1220,11 +1259,13 @@ static void set_n_a(void)
   if (n_a_accuracy_boost > 1.0) {
     const int m = static_cast<int>(
       std::fmin(std::pow(2.0, std::ceil(std::log2(n_a_accuracy_boost))), 16.0));
-    Ntable.N_a = (n_a_base - 1)*m*Ntable.N_a_refinement + 1;
+    Ntable.N_a = checked_grid_nodes(
+        (n_a_base - 1.0)*m*Ntable.N_a_refinement + 1.0, 4);
   }
   else {
-    const int n = static_cast<int>(std::ceil(n_a_base*n_a_accuracy_boost));
-    Ntable.N_a = (n - 1)*Ntable.N_a_refinement + 1;
+    const int n = checked_grid_nodes(n_a_base*n_a_accuracy_boost, 4);
+    Ntable.N_a = checked_grid_nodes(
+        (n - 1.0)*Ntable.N_a_refinement + 1.0, 4);
   }
 }
 
@@ -1304,6 +1345,11 @@ int get_lensing_efficiency_nodes()
 // ---------------------------------------------------------------------------
 void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
 {
+  if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
+    critical("Invalid accuracy boost {}", accuracy_boost);
+    exit(1);
+  }
+
   if (0 == n_a_base) {
     n_a_base = Ntable.N_a;
   }
@@ -1314,7 +1360,7 @@ void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
     nz_fine_base = Ntable.nz_fine_sampling_factor;
   }
   Ntable.nz_fine_sampling_factor =
-      static_cast<int>(std::ceil(nz_fine_base*accuracy_boost));
+      checked_grid_nodes(nz_fine_base*accuracy_boost, 1);
 }
 
 // ---------------------------------------------------------------------------

@@ -223,7 +223,12 @@ static Array notebook_transform_input(
   )
 {
   py::module_ numpy = py::module_::import("numpy");
-  py::object converted = numpy.attr("asarray")(values).attr("astype")(
+  py::array raw = numpy.attr("asarray")(values).cast<py::array>();
+  const char kind = raw.dtype().kind();
+  if (kind == 'c' || kind == 'O' || kind == 'S' || kind == 'U') {
+    throw py::value_error("Notebook transform input must be real numeric.");
+  }
+  py::object converted = raw.attr("astype")(
       numpy.attr("float64"), py::arg("order")="F", py::arg("copy")=true);
   py::array_t<double, py::array::f_style> input(converted);
 
@@ -612,6 +617,7 @@ class transform_owner_3pcf {
       this->theta_.mutable_data()[index] =
           this->theta_full_.data()[indices.data()[index]];
     }
+    finite_transform(this->theta_full_);
   }
 
   transform_owner_3pcf(const transform_owner_3pcf&) = delete;
@@ -899,7 +905,8 @@ class transform_owner_3pcf {
       throw py::value_error("Unknown side representative rule.");
     }
     factor += representative_offset;
-    if (factor < 1.0-1.e-14 || factor > std::exp(dlnt)*(1.0+1.e-14)) {
+    if (!std::isfinite(factor) || factor < 1.0-1.e-14
+        || factor > std::exp(dlnt)*(1.0+1.e-14)) {
       throw py::value_error("Representative side lies outside its bin.");
     }
 
@@ -932,8 +939,8 @@ class transform_owner_3pcf {
       std::array<int,3> triplet;
       std::array<double,3> radius;
       for (int leg=0; leg<3; leg++) {
-        triplet[leg] = bins.data()[3*row+leg];
-        radius[leg] = filters.data()[3*row+leg];
+        triplet[leg] = bins.data()[static_cast<size_t>(row)*3+leg];
+        radius[leg] = filters.data()[static_cast<size_t>(row)*3+leg];
         if (triplet[leg] < 0 || radius[leg] <= 0.0) {
           throw py::value_error(
               "Aperture bins/radii must be nonnegative/positive.");
@@ -954,16 +961,13 @@ class transform_owner_3pcf {
       }
     }
 
-    // Every row passed its checks: install the row tables.
-    this->aperture_bins_.assign(bins.data(), bins.data()+bins.size());
-    this->aperture_triplet_ = row_triplet;
-    this->aperture_filter_ = row_filter;
+    std::vector<int> aperture_bins(bins.data(), bins.data()+bins.size());
+    std::vector<int> aperture_triplets;
 
     // Flatten the unique lists into the [count, 3] buffers the C
     // engines read.
-    this->aperture_triplets_.clear();
     for (const auto& triplet : triplets) {
-      this->aperture_triplets_.insert(this->aperture_triplets_.end(),
+      aperture_triplets.insert(aperture_triplets.end(),
         triplet.begin(), triplet.end());
     }
     std::vector<double> flat_filters;
@@ -976,16 +980,17 @@ class transform_owner_3pcf {
     // filters over every SAS bin, so the later step that turns
     // natural components into aperture moments is a plain weighted
     // sum over triangles.
-    const size_t triangles =
-        static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
-    this->aperture_nfilter_ = radii.size();
-    this->aperture_real_.resize(radii.size()*4*triangles);
-    this->aperture_imag_.resize(this->aperture_real_.size());
+    const size_t triangles = checked_product_3pcf(
+      {static_cast<size_t>(this->ntheta_),
+       static_cast<size_t>(this->ntheta_), static_cast<size_t>(this->nphi_)});
+    const int aperture_nfilter = static_cast<int>(radii.size());
+    const size_t weight_count = checked_product_3pcf(
+      {radii.size(), 4, triangles});
+    std::vector<double> aperture_real(weight_count);
+    std::vector<double> aperture_imag(weight_count);
     aperture_weights_3pcf(this->ntheta_, this->ntheta_, this->nphi_,
-        this->aperture_nfilter_,
-      sides.data(), sides.data(), phi.data(), dlnt, dphi,
-      flat_filters.data(), this->aperture_real_.data(),
-          this->aperture_imag_.data());
+      aperture_nfilter, sides.data(), sides.data(), phi.data(), dlnt, dphi,
+      flat_filters.data(), aperture_real.data(), aperture_imag.data());
 
     // Zero the weights of every triangle that touches a dropped side
     // bin. The weight table carries the mask, not the triangle grid,
@@ -994,18 +999,31 @@ class transform_owner_3pcf {
       for (int i=0; i<this->ntheta_; i++) {
         for (int j=0; j<this->ntheta_; j++) {
           if (!keep[i] || !keep[j]) {
-            const size_t offset = f*triangles+(i*this->ntheta_+j)*this->nphi_;
-            std::fill_n(this->aperture_real_.data()+offset, this->nphi_, 0.0);
-            std::fill_n(this->aperture_imag_.data()+offset, this->nphi_, 0.0);
+            const size_t offset = f*triangles+(static_cast<size_t>(i)*this->ntheta_+j)*this->nphi_;
+            std::fill_n(aperture_real.data()+offset, this->nphi_, 0.0);
+            std::fill_n(aperture_imag.data()+offset, this->nphi_, 0.0);
           }
         }
       }
     }
 
+    if (!std::all_of(aperture_real.begin(), aperture_real.end(),
+                     [](double value) { return std::isfinite(value); })
+        || !std::all_of(aperture_imag.begin(), aperture_imag.end(),
+                        [](double value) { return std::isfinite(value); })) {
+      throw py::value_error("Aperture row weights must be finite.");
+    }
     // Record the resolved controls for aperture_vector and for the
     // read-only diagnostic properties.
-    this->aperture_keep_ = keep;
-    this->aperture_sides_ = sides;
+    this->aperture_bins_.swap(aperture_bins);
+    this->aperture_triplet_.swap(row_triplet);
+    this->aperture_filter_.swap(row_filter);
+    this->aperture_triplets_.swap(aperture_triplets);
+    this->aperture_real_.swap(aperture_real);
+    this->aperture_imag_.swap(aperture_imag);
+    this->aperture_nfilter_ = aperture_nfilter;
+    this->aperture_keep_.swap(keep);
+    this->aperture_sides_.swap(sides);
     this->aperture_settings_ = resolved_settings;
     this->aperture_settings_record_ = settings_record;
     this->aperture_batch_ = batch_size;
@@ -1063,7 +1081,7 @@ class transform_owner_3pcf {
       for (int row=0; row<nrow; row++) {
         double factor = 1.0;
         for (int leg=0; leg<3; leg++) {
-          const int source = this->aperture_bins_[3*row+leg];
+          const int source = this->aperture_bins_[static_cast<size_t>(row)*3+leg];
           if (source >= shear.size()) {
             throw py::value_error("Calibration omits an aperture source bin.");
           }
@@ -1500,6 +1518,9 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   // Resolve the accuracy multipliers first - fft_boost refines the
   // minimum FFT length and angular_boost the reference quadrature
   // count - so every later grid derives from the boosted values.
+  if (!std::isfinite(dphi) || dphi <= 0.0) {
+    throw py::value_error("dphi must be finite and positive.");
+  }
   const py::dict controls = init_accuracy_3pcf(accuracy);
   minimum_size = accuracy_count_3pcf(controls, minimum_size,
     "fft_boost", false, false);
@@ -1531,7 +1552,10 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
 
   // Filled defaults pass by construction; the check catches explicit
   // caller values and an unknown projection_mode.
-  if (py::cast<int>(settings["lmax"]) != lmax
+  if (!std::isfinite(dphi) || dphi <= 0.0
+      || !std::isfinite(py::cast<double>(settings["ell_min"]))
+      || !std::isfinite(py::cast<double>(settings["ell_max"]))
+      || py::cast<int>(settings["lmax"]) != lmax
       || py::cast<int>(settings["prepare_multipoles"]) != 1
       || py::cast<double>(settings["ell_min"]) > ell.data()[0]
       || py::cast<double>(settings["ell_max"]) < ell.data()[ell.size()-1]

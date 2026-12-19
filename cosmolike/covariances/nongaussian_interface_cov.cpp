@@ -1,3 +1,4 @@
+#include "dimensions_cov.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <pybind11/numpy.h>
@@ -284,6 +285,10 @@ static py::tuple covariance_halo_moments(
 
   const py::ssize_t na = a.size();
   const py::ssize_t nk = k.shape(1);
+  if (pair_moments && nk > 65535) {
+    critical("{}: packed mode count exceeds int range", "covariance");
+    exit(1);
+  }
   const py::ssize_t npair = nk*(nk+1)/2;
   cov_array i11({na, nk});
   std::vector<const double*> k_rows = input_rows_cov(k);
@@ -410,6 +415,12 @@ static cov_array covariance_power_logk(
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_logk");
     exit(1);
+  }
+  for (py::ssize_t entry=0; entry<log10k.size(); entry++) {
+    if (!std::isfinite(log10k.data()[entry] + shift)) {
+      critical("{}: shifted log10k must be finite", "covariance_power_logk");
+      exit(1);
+    }
   }
   cov_array output(log10k.request().shape);
   std::vector<const double*> logk_rows = input_rows_cov(log10k);
@@ -591,6 +602,12 @@ static cov_array covariance_tree_averages_logk(
     exit(1);
   }
 
+  for (py::ssize_t entry=0; entry<log10s.size(); entry++) {
+    if (!std::isfinite(log10s.data()[entry] + shift)) {
+      critical("{}: shifted log10s must be finite", "covariance_tree_averages_logk");
+      exit(1);
+    }
+  }
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
@@ -868,24 +885,25 @@ static cov_array connected_matrix_cpp(
     }
   }
 
-  const int nobs = probes.size();           // measured field-pair count
-  const int nnode = measure.size();         // common radial sample count
-  const int ntransform = projected.shape(0); // four probes times bin count
+  const int nobs = checked_count_cov(probes.size(), "probes");           // measured field-pair count
+  const int nnode = checked_count_cov(measure.size(), "measure");         // common radial sample count
+  const int ntransform = checked_count_cov(projected.shape(0), "projected"); // four probes times bin count
   const int nbin = ntransform/4;            // bins within each observable
-  const int ndata = nobs*nbin;              // complete covariance dimension
+  const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
+  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");              // complete covariance dimension
 
   // Borrow radial rows in their original order. Grouping catalogs and
   // assigning blocks to workers belong to C, shared with the notebook API.
   // Row t*ntransform+u of matter is the radial T row of the combined
   // indices (t,u), which is how C addresses projected.
   std::vector<const double*> windows(nobs);
-  std::vector<const double*> matter(ntransform*ntransform);
+  std::vector<const double*> matter(nmatter);
   cov_array output({ndata, ndata});
   std::vector<double*> result(ndata);
   for (int row=0; row<nobs; row++) {
     windows[row] = pair_window.data(row, 0);
   }
-  for (int row=0; row<ntransform*ntransform; row++) {
+  for (int row=0; row<nmatter; row++) {
     // C reads each projected radial row; size_t keeps the flattened
     // row offset in the same unsigned address domain as the allocation.
     matter[row] = projected.data()+(size_t) row*nnode;

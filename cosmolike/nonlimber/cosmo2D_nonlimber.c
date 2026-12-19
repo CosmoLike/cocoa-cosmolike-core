@@ -778,9 +778,9 @@ void cfftlog_ells_p2(
         const double prefactor =
                     sqrtpi / (4.0 * N[j][2] * pow((double)(k + 1), cfg[j].nu));
 
-        double* RESTRICT Fy_ijk = Fy[i][j][k];
-        const double* RESTRICT ob = outbcw[id] + N[j][0];
-        const double* RESTRICT xnu = x_pow_nu[j];
+        double* restrict Fy_ijk = Fy[i][j][k];
+        const double* restrict ob = outbcw[id] + N[j][0];
+        const double* restrict xnu = x_pow_nu[j];
 
         // scalar:
         //   for (int q = 0; q < Nx; q++) {
@@ -1343,9 +1343,9 @@ void cfftlog_ells_p2_lowrank(
       const double prefactor =
                   sqrtpi / (4.0 * N[j][2] * pow((double)(k + 1), cfg[j].nu));
 
-      double* RESTRICT Fy_ijk = Fy[i][j][k];
-      const double* RESTRICT ob = outbcw[id] + N[j][0];
-      const double* RESTRICT xnu = x_pow_nu[j];
+      double* restrict Fy_ijk = Fy[i][j][k];
+      const double* restrict ob = outbcw[id] + N[j][0];
+      const double* restrict xnu = x_pow_nu[j];
 
       v4d vpre = simde_mm256_set1_pd(prefactor); // [pf | pf | pf | pf]
 

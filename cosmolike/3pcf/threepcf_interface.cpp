@@ -1110,7 +1110,7 @@ static void symmetric_covariance_3pcf(
 )
 {
   const arma::vec diagonal = matrix.diag();
-  if (arma::any(diagonal <= 0.0)) {
+  if (!matrix.is_finite() || arma::any(diagonal <= 0.0)) {
     throw py::value_error(std::string(name) + " needs a positive diagonal.");
   }
 
@@ -1118,7 +1118,7 @@ static void symmetric_covariance_3pcf(
   const arma::vec scale = arma::sqrt(diagonal);
   for (arma::uword j=0; j<matrix.n_cols; j++) {
     for (arma::uword i=j+1; i<matrix.n_rows; i++) {
-      if (std::abs(matrix(i,j) - matrix(j,i)) > 1.e-10*scale(i)*scale(j)) {
+      if (!(std::abs(matrix(i,j) - matrix(j,i)) <= 1.e-10*scale(i)*scale(j))) {
         throw py::value_error(std::string(name) + " is not symmetric "
           "in correlation units; check its row ordering.");
       }
@@ -1209,6 +1209,12 @@ public:
       throw py::value_error(
           "Joint data, covariance and selected rows disagree.");
     }
+    aligned_3pcf(data, alignof(double), "data");
+    aligned_3pcf(covariance, alignof(double), "covariance");
+    aligned_3pcf(indices, alignof(int), "indices");
+    if (compression.size() != 0) {
+      aligned_3pcf(compression, alignof(double), "compression");
+    }
     // Row selection. unchecked<N> hands back a raw typed view without
     // per-element bounds checks; the shape guard above already proved
     // the dimensions. Each requested index must name a distinct row of
@@ -1248,13 +1254,17 @@ public:
 
     // Optional compression. A [Ncompressed, Nselected] matrix T
     // replaces the selected vector by T d and its covariance by
-    // T C T^T. An empty array means no compression; the empty
-    // transform_ later tells select() to skip this step.
+    // T C T^T. The likelihood sends a 0 by 0 matrix to keep all
+    // selected rows. A 0 by n transform would discard every mode.
     arma::mat transform;
-    if (compression.size() != 0) {
-      if (compression.ndim() != 2 || compression.shape(0) < 1
-          || compression.shape(1) != indices.size()) {
+    const bool uncompressed = compression.ndim() == 2 &&
+        compression.shape(0) == 0 && compression.shape(1) == 0;
+    if (!uncompressed) {
+      if (compression.ndim() != 2 || compression.shape(1) != indices.size()) {
         throw py::value_error("Compression columns must match selected data.");
+      }
+      if (compression.shape(0) == 0) {
+        throw py::value_error("Compression needs at least one output row.");
       }
       const auto input = compression.unchecked<2>();
       transform.set_size(compression.shape(0), compression.shape(1));
@@ -1268,6 +1278,9 @@ public:
       }
       observed = transform*observed;
       reduced = transform*reduced*transform.t();
+      if (!observed.is_finite() || !reduced.is_finite()) {
+        throw py::value_error("Compressed joint data must be finite.");
+      }
       // T C T^T is symmetric only up to roundoff; a degenerate T can
       // also leave a zero diagonal, refused here before the Cholesky.
       symmetric_covariance_3pcf(reduced, "Compressed joint covariance");
@@ -1795,6 +1808,7 @@ py::dict accuracy_quadrature_3pcf(
 void reset_threepcf_state()
 {
   cached_model_3pcf.reset();
+  reset_threepcf_core_bridge();
   reset_threepcf_joint_data();
 }
 
@@ -1958,7 +1972,6 @@ static py::array_t<double> xi_binding(
     const int* sign_values = sign.data();
     double* result_values = result.mutable_data();
     {
-      py::gil_scoped_release release;
       covariance_xi_from_power_3pcf(nrow, nell, ntheta, ell_values,
         dell_values, theta_values, weight_values, e_values, b_values,
         sign_values, result_values);
@@ -2010,6 +2023,9 @@ py::tuple quadrature_3pcf(
   // A logarithmic rule lives on [ln lower, ln upper] in t = ln(x).
   const double left = logarithmic ? std::log(lower) : lower;
   const double right = logarithmic ? std::log(upper) : upper;
+  if (!std::isfinite(left) || !std::isfinite(right) || !(left < right)) {
+    throw py::value_error("Quadrature transformed bounds must be ordered.");
+  }
 
   // RAII: the unique_ptr frees the GSL workspace on every return path.
   std::unique_ptr<gsl_integration_fixed_workspace,
@@ -2034,6 +2050,12 @@ py::tuple quadrature_3pcf(
     }
     nodes.mutable_data()[i] = x;
     weights.mutable_data()[i] = w;
+  }
+  for (int i=0; i<count; i++) {
+    if (!std::isfinite(nodes.data()[i])
+        || !std::isfinite(weights.data()[i])) {
+      throw py::value_error("Quadrature returned nonfinite nodes or weights.");
+    }
   }
   return py::make_tuple(nodes, weights);
 }
@@ -2120,13 +2142,13 @@ py::tuple xi_bin_weights_3pcf(
     if (kind[row] != "xip" && kind[row] != "xim") {
       throw py::value_error("Unknown measurement row kind.");
     }
-    if (!(edges.data()[3*row] > 0.0)) {
+    if (!(edges.data()[static_cast<size_t>(row)*3] > 0.0)) {
       throw py::value_error("Xi bin lower angle must be positive.");
     }
 
     // Columns 0 and 1 of the edge row bound the xi bin.
-    const py::tuple rule = quadrature_3pcf(edges.data()[3*row],
-      edges.data()[3*row+1], count, false);
+    const py::tuple rule = quadrature_3pcf(edges.data()[static_cast<size_t>(row)*3],
+      edges.data()[static_cast<size_t>(row)*3+1], count, false);
     const py::array_t<double> x = rule[0].cast<py::array_t<double>>();
     const py::array_t<double> w = rule[1].cast<py::array_t<double>>();
     double norm = 0.0;

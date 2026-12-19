@@ -995,7 +995,7 @@ class covariance_arguments {
 // Mean and covariance terms of the gravitational map products.
 //
 // The dictionary becomes a covariance_arguments object, the C engine
-// runs without the GIL, and the six covariance families come back in
+// keeps the GIL during borrowed reads, and the six covariance families come back in
 // one [6,nrow,nrow] array, in the order covariance_3pcf.h
 // documents:
 //
@@ -1070,7 +1070,6 @@ static py::tuple physical_covariance_binding(
     double* mean_data = mean.mutable_data();
     double* terms_data = terms.mutable_data();
     {
-      py::gil_scoped_release release;
       covariance_physical_3pcf(model, &arguments.input, mean_data, terms_data);
     }
   }
@@ -1186,7 +1185,7 @@ static py::tuple halos_binding(
   } else {
     // Production: build the shared NFW table while the GIL is held
     // (covariance_3pcf.h), read every pointer, then let the C engine
-    // write straight into the NumPy outputs without the GIL.
+    // write straight into the NumPy outputs while retaining the GIL.
     covariance_nfw_warmup_3pcf();
 
     const int nz = static_cast<int>(z.size());
@@ -1199,7 +1198,6 @@ static py::tuple halos_binding(
     double* concentration_data = result[3].mutable_data();
     double* profile_data = result[4].mutable_data();
     {
-      py::gil_scoped_release release;
       covariance_halos_3pcf(model, &arguments.input, nz, z_data, nk, k_data,
         sigma2_data, dndm_data, bias_data, concentration_data, profile_data);
     }
@@ -1256,7 +1254,7 @@ static py::array_t<double> shape_noise_3pcf(
 
   // Start from an all-zero matrix: every off-diagonal noise power
   // vanishes, so the loop writes only the diagonal.
-  const int bins = n.size();
+  const py::ssize_t bins = n.size();
   py::array_t<double> noise({bins, bins});
   std::fill_n(noise.mutable_data(), noise.size(), 0.0);
 
@@ -1275,7 +1273,7 @@ static py::array_t<double> shape_noise_3pcf(
     if (!std::isfinite(power)) {
       throw py::value_error("Shape-noise power must be finite.");
     }
-    noise.mutable_data()[i*bins+i] = power;
+    noise.mutable_data()[static_cast<size_t>(i)*bins+i] = power;
   }
   return noise;
 }
@@ -1456,7 +1454,7 @@ static py::dict covariance_inputs_3pcf(
   // The row tables record each row's observable code (1 = Map3,
   // 2 = xi+, 3 = xi-, the codes of covariance_3pcf.h) and the field
   // labels of its legs.
-  result["noise"] = py::array(noise.attr("copy")());
+  result["noise"] = input_array_3pcf<double>(noise, 2, true);
 
   // One pass over the rows sets each observable code and appends the
   // field labels that have not appeared yet.
@@ -1477,8 +1475,8 @@ static py::dict covariance_inputs_3pcf(
     // A map3 row reads three legs at their aperture radii; a xi row
     // reads two legs at radius zero.
     for (int leg=0; leg<(aperture ? 3 : 2); leg++) {
-      const int source = indices.data()[row*3+leg];
-      const double radius = aperture ? radii.data()[row*3+leg] : 0.0;
+      const int source = indices.data()[static_cast<size_t>(row)*3+leg];
+      const double radius = aperture ? radii.data()[static_cast<size_t>(row)*3+leg] : 0.0;
       if (source < 0 || !std::isfinite(radius) || radius < 0.0) {
         throw py::value_error(
             "Covariance fields require nonnegative bins and finite radii.");
@@ -1488,7 +1486,7 @@ static py::dict covariance_inputs_3pcf(
       // offset found-fields.begin() is then the index push_back gives it.
       const std::pair<int,double> field(source, radius);
       const auto found = std::find(fields.begin(), fields.end(), field);
-      row_fields.mutable_data()[row*3+leg] = found-fields.begin();
+      row_fields.mutable_data()[static_cast<size_t>(row)*3+leg] = found-fields.begin();
       if (found == fields.end()) {
         fields.push_back(field);
       }
@@ -1544,8 +1542,8 @@ static py::dict covariance_inputs_3pcf(
     std::fill_n(edges.mutable_data(), edges.size(), 0.0);
     for (int row=0; row<nrow; row++) {
       if (kind[row] != "map3") {
-        edges.mutable_data()[2*row] = radii.data()[3*row];
-        edges.mutable_data()[2*row+1] = radii.data()[3*row+1];
+        edges.mutable_data()[2*row] = radii.data()[static_cast<size_t>(row)*3];
+        edges.mutable_data()[2*row+1] = radii.data()[static_cast<size_t>(row)*3+1];
       }
     }
     result["theta_edges"] = edges;

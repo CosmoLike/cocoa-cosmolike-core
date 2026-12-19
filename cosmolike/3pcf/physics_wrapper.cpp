@@ -51,9 +51,15 @@ physics_grid_owner_3pcf::physics_grid_owner_3pcf(
   const int* bins, // ordered source-bin labels for the requested correlation
   // physical-grid bounds, node counts and angular cutoffs
   const physics_grid_settings_3pcf& settings
-) : grid(physics_grid_create_3pcf(model->get(), &parameters, bins, &settings),
+) : grid(model && model->get() && bins
+      ? physics_grid_create_3pcf(model->get(), &parameters, bins, &settings)
+      : nullptr,
       physics_grid_destroy_3pcf), maximum_order(settings.lmax)
 {
+  if (!this->grid) {
+    spdlog::critical("3pcf physics wrapper: invalid grid model or bins");
+    std::exit(1);
+  }
   // All physical projections are complete at construction. The table
   // owns its values and remains valid even after the model is released.
 }
@@ -420,6 +426,10 @@ arma::Mat<double> physics_points_cpp_3pcf(
     spdlog::critical("3pcf physics wrapper: sides must have shape [point,3]");
     std::exit(1);
   }
+  if (!sides.is_finite() || !redshifts.is_finite()) {
+    spdlog::critical("3pcf physics wrapper: nonfinite point input");
+    std::exit(1);
+  }
   if (!(0 <= operation && 4 >= operation)) {
     spdlog::critical("3pcf physics wrapper: unknown point operation");
     std::exit(1);
@@ -470,9 +480,11 @@ arma::Mat<double> physics_points_cpp_3pcf(
     return result;
   }
 
-  physics_projection_3pcf* projection = 2 == operation
-    ? physics_projector_create_3pcf(owner.get(), &parameters, bins.memptr())
-    : nullptr;
+  std::unique_ptr<physics_projection_3pcf,
+    decltype(&physics_projector_destroy_3pcf)> projection(
+      2 == operation
+        ? physics_projector_create_3pcf(owner.get(), &parameters, bins.memptr())
+        : nullptr, physics_projector_destroy_3pcf);
 
   // Each iteration evaluates one physical triangle through the C
   // function that operation selects and copies its components into one
@@ -493,7 +505,7 @@ arma::Mat<double> physics_points_cpp_3pcf(
       values[0] = physics_feedback_bispectrum_3pcf(owner.get(), triangle,
         redshifts(point), parameters.feedback_amplitude);
     } else { // operation 2: projection through the shared projector
-      values[0] = physics_projected_3pcf(projection, sides(point, 0),
+      values[0] = physics_projected_3pcf(projection.get(), sides(point, 0),
         sides(point, 1), sides(point, 2), component);
     }
 
@@ -508,8 +520,6 @@ arma::Mat<double> physics_points_cpp_3pcf(
       result(point, index) = values[index];
     }
   }
-
-  physics_projector_destroy_3pcf(projection);
 
   return result;
 }

@@ -690,10 +690,17 @@ void set_cluster_zdist(
   }
   if (CLUSTER_ZDIST_ZLOW == zmid_convention) {
     for (int i=0; i<nz-1; i++) {
-      z_in(i) = 0.5*(input_table(i,0) + input_table(i+1,0));
+      z_in(i) = input_table(i,0) +
+                0.5*(input_table(i+1,0) - input_table(i,0));
     }
     z_in(nz-1) = input_table(nz-1,0) +
                  0.5*(input_table(nz-1,0) - input_table(nz-2,0));
+  }
+  for (int i=1; i<nz; i++) {
+    if (!std::isfinite(z_in(i)) || !(z_in(i) > z_in(i-1))) {
+      critical("{}: converted z column not strictly increasing at row {}", fname, i);
+      exit(1);
+    }
   }
 
   // Reject an empty kernel before changing pair maps or replacing the table.
@@ -1078,7 +1085,7 @@ void set_nuisance_cluster_selection(vector SEL)
   // Only a changed value draws a new key (read by the Y1 bias tables).
   int cache_update = 0;
   for (int i=0; i<cluster_nselection; i++) {
-    if (fdiff(cluster.selection[i], SEL(i))) {
+    if (cluster.selection[i] != SEL(i)) {
       cache_update = 1;
       cluster.selection[i] = SEL(i);
     }
@@ -1130,6 +1137,11 @@ void append_cluster_blocks(DataVectorLayout& layout)
   warmup_cluster_pair_maps();
   const int64_t angles = Ntable.Ntheta;
   const int64_t richness = cluster.richness_nbin;
+  if ((cluster.probe[CLUSTER_PROBE_CG] || cluster.probe[CLUSTER_PROBE_CC] ||
+       cluster.probe[CLUSTER_PROBE_CS]) && angles <= 0) {
+    critical("Cluster correlations require angular bins");
+    exit(1);
+  }
 
   // cg and its pairs, which IP::check_layout compares.
   layout.append("cg", angles*richness*cluster.cg_npowerspectra,
@@ -1563,6 +1575,11 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
   check_cluster_state("fill_cluster_blocks");
   cluster_warmup();
 
+  if (Ntable.Ntheta <= 0 && (layout.block("cg").enabled ||
+      layout.block("cc").enabled || layout.block("cs").enabled)) {
+    critical("Cluster correlations require angular bins");
+    exit(1);
+  }
   const DataVectorBlock& cg = layout.block("cg");
   const DataVectorBlock& counts = layout.block("N");
   const DataVectorBlock& cc = layout.block("cc");
@@ -1613,6 +1630,11 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 // ---------------------------------------------------------------------------
 void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 {
+  if (Ntable.Ntheta <= 0 && (layout.block("cg").enabled ||
+      layout.block("cc").enabled || layout.block("cs").enabled)) {
+    critical("Cluster correlations require angular bins");
+    exit(1);
+  }
   const DataVectorBlock& cg = layout.block("cg");
   const DataVectorBlock& cc = layout.block("cc");
   const DataVectorBlock& cs = layout.block("cs");
@@ -1661,6 +1683,10 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
     transform = compute_cluster_ytransform_matrix();
   }
 
+  if (cs.enabled && angles <= 0) {
+    critical("Cluster shear calibration requires angular bins");
+    exit(1);
+  }
   vector sigma(angles);
   for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
     const int ni = ZC_cs(pair);

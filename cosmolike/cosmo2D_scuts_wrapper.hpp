@@ -1,5 +1,5 @@
-#ifndef __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
-#define __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
+#ifndef COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
+#define COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
 
 #include <carma.h>
 #include <armadillo>
@@ -39,33 +39,33 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 
 // dlnxi_pm/dlnk at one k / at many k (real space, all pairs and bins)
-py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const double k);
+pybind11::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const double k);
 
-py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
+pybind11::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
 
 // ---------------------------------------------------------------------------
 
 // RF of xi_pm at one (kmax, theta, pair) / on a kmax grid
-py::tuple RF_xi_tomo_limber_cpp(
+pybind11::tuple RF_xi_tomo_limber_cpp(
     const double k,
     const int nt,
     const int ni,
     const int nj
   );
 
-py::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
+pybind11::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
 
 // ---------------------------------------------------------------------------
 
 // dlnC_ss/dlnk at one (k, l, pair) / on a (k, l) grid (EE, BB tuple)
-py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
+pybind11::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     const double k,
     const double l,
     const int ni,
     const int nj
   );
 
-py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
+pybind11::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     const arma::Col<double> k,
     const arma::Col<double> l
   );
@@ -73,14 +73,14 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 // RF of C_ss at one (kmax, l, pair) / on a (kmax, l) grid (EE, BB)
-py::tuple RF_C_ss_tomo_limber_cpp(
+pybind11::tuple RF_C_ss_tomo_limber_cpp(
     const double k,
     const double l,
     const int ni,
     const int nj
   );
 
-py::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
+pybind11::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
                                   const arma::Col<double> l);
 
 // ---------------------------------------------------------------------------
@@ -89,7 +89,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
 // with the k window of the UV-fraction scale cuts (arXiv:2603.13031):
 // IR (keep_ir = 1) or UV part at kmax (h/Mpc at z = 0), the full
 // spectra for kmax <= 0
-py::tuple C_gg_kwindow_tomo_cpp(
+pybind11::tuple C_gg_kwindow_tomo_cpp(
     const double kmax,
     const int keep_ir
   );
@@ -98,7 +98,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
 // returned alone (a diagnostic; C_gg_kwindow_tomo_cpp applies it; the
 // engine is C_gg_kwindow_white_noise_ells in
 // nonlimber/cosmo2D_nonlimber_svd.c)
-py::tuple C_gg_kwindow_white_noise_cpp(
+pybind11::tuple C_gg_kwindow_white_noise_cpp(
     const double kmax
   );
 
@@ -106,7 +106,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 // (autos, then cross pairs) at the data-vector band centers, on an
 // ascending kmax grid (h/Mpc at z = 0): dict of lmax, mask, UV
 // fractions and spectra
-py::dict gg_scale_cuts_tomo_cpp(
+pybind11::dict gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,
     const double alpha
   );
@@ -114,7 +114,7 @@ py::dict gg_scale_cuts_tomo_cpp(
 // the Fourier gg spectra (autos, pairs) with the k window, as
 // C_gg_kwindow_tomo_cpp, at caller-given multipoles instead of the
 // data-vector band centers (the real-space projects have none)
-py::tuple C_gg_kwindow_tomo_ells_cpp(
+pybind11::tuple C_gg_kwindow_tomo_ells_cpp(
     const double kmax,
     const int keep_ir,
     const arma::Col<double> ells
@@ -140,7 +140,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 // UV-fraction scale cuts (arXiv:2603.13031) of the Fourier cosmic-shear
 // spectra at the data-vector band centers, on an ascending kmax grid
 // (h/Mpc at z = 0): dict of pairs, lmax, mask, UV fractions and spectra
-py::dict ss_scale_cuts_tomo_cpp(
+pybind11::dict ss_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,
     const double alpha
   );
@@ -149,7 +149,7 @@ py::dict ss_scale_cuts_tomo_cpp(
 // galaxy-galaxy lensing spectra at the data-vector band centers, on an
 // ascending kmax grid (h/Mpc at z = 0): dict of pairs, lmax, mask, UV
 // fractions and spectra
-py::dict gs_scale_cuts_tomo_cpp(
+pybind11::dict gs_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,
     const double alpha
   );
@@ -165,7 +165,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
 // UV-fraction scale cuts (arXiv:2603.13031) of w(theta) per lens bin on
 // an ascending kmax grid (h/Mpc at z = 0): dict of theta_min, mask, UV
 // fractions and correlation functions
-py::dict w_gg_scale_cuts_tomo_cpp(
+pybind11::dict w_gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,
     const double alpha
   );

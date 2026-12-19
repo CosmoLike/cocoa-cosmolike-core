@@ -64,19 +64,19 @@ static double nl_accuracy_boost = 1.0;
 // ---------------------------------------------------------------------------
 static void set_nl_nchi(void)
 {
-  const double f = nl_accuracy_boost*Ntable.NL_Nchi_boost;
-  if (f > 1.0) {
-    const double m = std::pow(2.0, std::ceil(std::log2(f)));
+  const double factor = nl_accuracy_boost*Ntable.NL_Nchi_boost;
+  if (factor > 1.0) {
+    const double m = std::pow(2.0, std::ceil(std::log2(factor)));
     if (m > 1024.0) {
       critical("set_nl_nchi: the non-Limber chi-grid factor {} (the "
                "accuracy and non-Limber boosts, rounded up to a power of "
                "two) exceeds the cap 1024", m);
       exit(1);
     }
-    Ntable.NL_Nchi = (nl_nchi_base - 1)*((int) m) + 1;
+    Ntable.NL_Nchi = checked_grid_nodes((nl_nchi_base - 1.0)*m + 1, 32);
   }
   else {
-    Ntable.NL_Nchi = (int) std::ceil(nl_nchi_base*f);
+    Ntable.NL_Nchi = checked_grid_nodes(nl_nchi_base*factor, 32);
   }
 }
 
@@ -150,6 +150,11 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 // ---------------------------------------------------------------------------
 void apply_nonlimber_accuracy_boost(const double accuracy_boost)
 {
+  if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
+    critical("Invalid accuracy boost {}", accuracy_boost);
+    exit(1);
+  }
+
   if (0 == nl_nchi_base) {
     nl_nchi_base = Ntable.NL_Nchi;
   }
@@ -212,8 +217,8 @@ void init_nonlimber_zmax(
   static constexpr std::string_view fname = "init_nonlimber_zmax"sv;
   debug("{}: {}", fname, errbegins);
   if (!std::isfinite(zmax) ||
-      zmax < 4.0) {
-    critical("{}: zmax = {} must be finite and >= 4.0", fname, zmax);
+      zmax < 4.0 || 1.0/(1.0 + zmax) < limits.a_min) {
+    critical("{}: zmax = {} must be >= 4.0 and within the distance grid", fname, zmax);
     exit(1);
   }
   if (Ntable.NL_zmax != zmax) {
@@ -405,6 +410,10 @@ void init_lowrank_nonlimber_gg(const int flag, const int nrank,
 {
   static constexpr std::string_view fname = "init_lowrank_nonlimber_gg"sv;
   debug("{}: {}", fname, errbegins);
+  if (1 == flag && 1 == get_include_HOD_GX()) {
+    critical("{}: low-rank clustering requires include_HOD_GX = 0", fname);
+    exit(1);
+  }
   if (get_use_lowrank_DD_GG() == flag &&
       get_lowrank_DD_GG_nrank() == nrank &&
       get_lowrank_DD_GG_lmax() == lmax) {

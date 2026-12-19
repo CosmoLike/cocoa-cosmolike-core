@@ -1947,7 +1947,7 @@ void mask_pair_area_cov(
   // spectrum, or one computed for a different footprint area, is rejected.
   // The comparison allows a 1e-8 relative difference for rounding.
   const double monopole = area_sr*area_sr/(4.0*M_PI);
-  if (fabs(mask_cl[0]/monopole-1.0) > 1.e-8) {
+  if (!(monopole > 0.0 && fabs(mask_cl[0]/monopole-1.0) <= 1.e-8)) {
     log_fatal("mask_pair_area_cov needs raw C0=area^2/(4pi)");
     exit(1);
   }

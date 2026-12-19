@@ -15,6 +15,10 @@
 
 namespace cosmolike_interface
 {
+// Round the requested node count up before narrowing it to the integer
+// dimensions used by the C grids. Each interpolator sets its own minimum.
+int checked_grid_nodes(const double requested, const int minimum);
+
 inline constexpr std::string_view errbegins = "Begins Execution";
 inline constexpr std::string_view errends = "Ends Execution";
 inline constexpr std::string_view erriiwz =

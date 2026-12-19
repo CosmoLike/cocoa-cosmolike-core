@@ -1,6 +1,10 @@
 #include "cosmolike/cosmo3D_wrapper.hpp"
 
-#include "cosmolike/basics_interface.hpp"
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include "cosmolike/structs.h"
+#include <spdlog/spdlog.h>
 #include "cosmolike/cosmo3D.h"
 
 namespace cosmolike_interface
@@ -60,6 +64,11 @@ double growfac_cpp(
     const double a   // scale factor
   )
 {
+  if (!cosmology.G || !(a > 0.0 && a <= 1.0) ||
+      !std::isfinite(1.0/a)) {
+    spdlog::critical("growfac_cpp requires a growth table and 0 < a <= 1");
+    exit(1);
+  }
   return growfac(a);
 }
 
@@ -85,7 +94,15 @@ double p_lin_cpp(
     const double a    // scale factor
   )
 {
-  check_wavenumber("p_lin_cpp", k);
+  if (!std::isfinite(k) || !(k/cosmology.coverH0 > 0.0) ||
+      !std::isfinite(a) || !(a > 0.0 && a <= 1.0) || !std::isfinite(1.0/a)) {
+    spdlog::critical("p_lin_cpp: invalid k = {} or a = {}", k, a);
+    exit(1);
+  }
+  if (!cosmology.lnPL) {
+    spdlog::critical("p_lin_cpp requires a linear power table");
+    exit(1);
+  }
   return p_lin(k, a);
 }
 
@@ -111,7 +128,16 @@ double Pdelta_cpp(
     const double a    // scale factor
   )
 {
-  check_wavenumber("Pdelta_cpp", k);
+  if (!std::isfinite(k) || !(k/cosmology.coverH0 > 0.0) ||
+      !std::isfinite(a) || !(a > 0.0 && a <= 1.0) || !std::isfinite(1.0/a)) {
+    spdlog::critical("Pdelta_cpp: invalid k = {} or a = {}", k, a);
+    exit(1);
+  }
+  const bool linear = 0 == std::strcmp(pdeltaparams.runmode, "linear");
+  if (linear ? !cosmology.lnPL : !cosmology.lnP) {
+    spdlog::critical("Pdelta_cpp requires a power table for the run mode");
+    exit(1);
+  }
   return Pdelta(k, a);
 }
 

@@ -92,17 +92,21 @@ void set_cosmological_parameters(
   static constexpr std::string_view fname = "set_cosmological_parameters"sv;
   debug("{}: {}", fname, errbegins);
   // the negated comparisons also reject NaN
-  if (!(hubble > 0.0)) [[unlikely]] {
+  if (!std::isfinite(hubble) || !(hubble > 0.0)) [[unlikely]] {
     critical("{}: H0 = {} km/s/Mpc must be > 0", fname, hubble);
     exit(1);
   }
-  if (!(omega_nu_h2 >= 0.0)) [[unlikely]] {
+  if (!std::isfinite(omega_nu_h2) || !(omega_nu_h2 >= 0.0)) [[unlikely]] {
     critical("{}: omega_nu h^2 = {} must be >= 0", fname, omega_nu_h2);
     exit(1);
   }
   if (!std::isfinite(omega_baryon) || omega_baryon < 0.0) [[unlikely]] {
     critical("{}: omega_baryon = {} must be finite and >= 0",
              fname, omega_baryon);
+    exit(1);
+  }
+  if (!std::isfinite(omega_matter) || !(omega_matter > 0.0)) [[unlikely]] {
+    critical("{}: Omega_m = {} must be finite and > 0", fname, omega_matter);
     exit(1);
   }
   // Omega_nu from the physical density omega_nu h^2 and h = H0/100
@@ -284,6 +288,14 @@ void set_growth(vector io_z, vector io_G)
     exit(1);
   }
 
+  for (arma::uword i=0; i<io_z.n_elem; i++) {
+    if (!std::isfinite(io_z(i)) || !std::isfinite(io_G(i)) ||
+        !(io_G(i) > 0.0)) [[unlikely]] {
+      critical("{}: z and G must be finite and G > 0 at row {}", fname, i);
+      exit(1);
+    }
+  }
+
   int cache_update = 0;
   if (cosmology.G_nz != static_cast<int>(io_z.n_elem) || NULL == cosmology.G) {
     cache_update = 1;
@@ -463,7 +475,7 @@ void set_growth(vector io_z, vector io_G)
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_lin, io_lnP(i*nz + j) = ln P(k_i, z_j),
+//   io_lnP    - flattened ln P_lin, io_lnP(static_cast<size_t>(i)*nz+j) = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
 // Returns:
@@ -473,9 +485,18 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz,
-             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
+  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
+      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
+      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+    critical("{}: invalid power grid dimensions or data length", fname);
+    exit(1);
+  }
+
+  if (!io_log10k.is_finite() || !io_z.is_finite() ||
+      !io_lnP.is_finite()) [[unlikely]] {
+    critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
 
@@ -490,7 +511,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   else {
     for (int i=0; i<cosmology.lnPL_nk; i++) {
       for (int j=0; j<cosmology.lnPL_nz; j++) {
-        if (fdiff(cosmology.lnPL[i][j], io_lnP(i*cosmology.lnPL_nz+j))) {
+        if (fdiff(cosmology.lnPL[i][j], io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j))) {
           cache_update = 1;
           goto jump;
         }
@@ -582,10 +603,10 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
-          if (std::isnan(io_lnP(i * cosmology.lnPL_nz + j))) {
+          if (std::isnan(io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j))) {
           invalid_index = std::min(invalid_index, i);
         }
-          cosmology.lnPL[i][j] = io_lnP(i * cosmology.lnPL_nz + j);
+          cosmology.lnPL[i][j] = io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j);
         }
       }
     }
@@ -627,7 +648,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 // Parameters:
 //   io_log10k - log10 k grid (h/Mpc), lnPL's
 //   io_z      - redshift grid, lnPL's
-//   io_lnP    - flattened ln P_cb, io_lnP(i*nz + j) = ln P_cb(k_i, z_j),
+//   io_lnP    - flattened ln P_cb, io_lnP(static_cast<size_t>(i)*nz+j) = ln P_cb(k_i, z_j),
 //               (Mpc/h)^3
 //
 // Returns:
@@ -639,9 +660,17 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
   debug("{}: {}", fname, errbegins);
 
   // --- 1. THE GRID MUST BE lnPL's ---
-  if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz,
-             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
+  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
+      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
+      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+    critical("{}: invalid power grid dimensions or data length", fname);
+    exit(1);
+  }
+  if (!io_log10k.is_finite() || !io_z.is_finite() ||
+      !io_lnP.is_finite()) [[unlikely]] {
+    critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
   if (NULL == cosmology.lnPL) [[unlikely]] {
@@ -683,7 +712,7 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
   else {
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (fdiff(cosmology.lnPL_cb[i][j], io_lnP(i*nz + j))) {
+        if (fdiff(cosmology.lnPL_cb[i][j], io_lnP(static_cast<size_t>(i)*nz+j))) {
           cache_update = 1;
           goto jump;
         }
@@ -705,10 +734,10 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
         reduction(min:invalid_index)
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (std::isnan(io_lnP(i*nz + j))) {
+        if (std::isnan(io_lnP(static_cast<size_t>(i)*nz+j))) {
           invalid_index = std::min(invalid_index, i);
         }
-        cosmology.lnPL_cb[i][j] = io_lnP(i*nz + j);
+        cosmology.lnPL_cb[i][j] = io_lnP(static_cast<size_t>(i)*nz+j);
       }
     }
 
@@ -759,7 +788,7 @@ void clear_linear_power_spectrum_cb()
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_nonlin, io_lnP(i*nz + j) = ln P(k_i, z_j),
+//   io_lnP    - flattened ln P_nonlin, io_lnP(static_cast<size_t>(i)*nz+j) = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
 // Returns:
@@ -769,9 +798,18 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 {
   static constexpr std::string_view fname = "set_non_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz,
-             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
+  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
+      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
+      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
+      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+    critical("{}: invalid power grid dimensions or data length", fname);
+    exit(1);
+  }
+
+  if (!io_log10k.is_finite() || !io_z.is_finite() ||
+      !io_lnP.is_finite()) [[unlikely]] {
+    critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
 
@@ -787,7 +825,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   {
     for (int i=0; i<cosmology.lnP_nk; i++) {
       for (int j=0; j<cosmology.lnP_nz; j++) {
-        if (fdiff(cosmology.lnP[i][j], io_lnP(i*cosmology.lnP_nz+j))) {
+        if (fdiff(cosmology.lnP[i][j], io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j))) {
           cache_update = 1;
           goto jump;
         }
@@ -874,10 +912,10 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
-          if (std::isnan(io_lnP(i * cosmology.lnP_nz + j))) {
+          if (std::isnan(io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j))) {
           invalid_index = std::min(invalid_index, i);
         }
-          cosmology.lnP[i][j] = io_lnP(i * cosmology.lnP_nz + j);
+          cosmology.lnP[i][j] = io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j);
         }
       }
     }
@@ -924,6 +962,11 @@ static struct {
 // ---------------------------------------------------------------------------
 void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
 {
+  if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
+    critical("Invalid accuracy boost {}", accuracy_boost);
+    exit(1);
+  }
+
   // The Gaussian variance tables of cosmo3D.c are interpolation grids
   // with fixed endpoints (the lnR window, [a_min, 1], and each row's
   // ln sigma_G^2 span), so they refine with the N_a nested-doubling
@@ -946,17 +989,20 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
   if (accuracy_boost > 1.0) {
     const int m = static_cast<int>(
       std::fmin(std::pow(2.0, std::ceil(std::log2(accuracy_boost))), 16.0));
-    Ntable.sigma_gauss_nr = (gaussian_base.nr - 1)*m + 1;
-    Ntable.sigma_gauss_na = (gaussian_base.na - 1)*m + 1;
-    Ntable.sigma_gauss_ninv = (gaussian_base.ninv - 1)*m + 1;
+    Ntable.sigma_gauss_nr =
+        checked_grid_nodes((gaussian_base.nr - 1.0)*m + 1.0, 4);
+    Ntable.sigma_gauss_na =
+        checked_grid_nodes((gaussian_base.na - 1.0)*m + 1.0, 4);
+    Ntable.sigma_gauss_ninv =
+        checked_grid_nodes((gaussian_base.ninv - 1.0)*m + 1.0, 4);
   }
   else {
     Ntable.sigma_gauss_nr =
-        static_cast<int>(std::ceil(gaussian_base.nr*accuracy_boost));
+        checked_grid_nodes(gaussian_base.nr*accuracy_boost, 4);
     Ntable.sigma_gauss_na =
-        static_cast<int>(std::ceil(gaussian_base.na*accuracy_boost));
+        checked_grid_nodes(gaussian_base.na*accuracy_boost, 4);
     Ntable.sigma_gauss_ninv =
-        static_cast<int>(std::ceil(gaussian_base.ninv*accuracy_boost));
+        checked_grid_nodes(gaussian_base.ninv*accuracy_boost, 4);
   }
 }
 

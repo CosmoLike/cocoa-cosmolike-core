@@ -1,3 +1,4 @@
+#include "dimensions_cov.hpp"
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include "cosmolike/cluster_data_vector/structs_cluster.h"
 #include "spectra_cov.h"
 #include "spectra_interface_cov.hpp"
+#include "gaussian_interface_cov.hpp"
 
 // Abort on invalid input like the data-vector layer: print through
 // the shared logger, then end the process. No C++ exceptions.
@@ -91,6 +93,10 @@ static py::dict covariance_counts_shell(
     const double area_sr               // survey solid angle
   )
 {
+  storage_cov(distance, "distance");
+  storage_cov(density, "density");
+  storage_cov(derivative, "derivative");
+
   if (distance.ndim() != 1
       || distance.size() < 1
       || density.ndim() != 2
@@ -218,6 +224,16 @@ static py::dict covariance_cluster_spectra(
     const int nlens                     // leading galaxy fields in base
   )
 {
+  storage_cov(ell, "ell");
+  storage_cov(distance, "distance");
+  storage_cov(dchi, "dchi");
+  storage_cov(base, "base");
+  storage_cov(window, "window");
+  storage_cov(bias, "bias");
+  storage_cov(power, "power");
+  storage_cov(profile, "profile");
+  storage_cov(richness, "richness");
+
   if (ell.ndim() != 1
       || ell.size() < 1
       || distance.ndim() != 1
@@ -282,7 +298,7 @@ static py::dict covariance_cluster_spectra(
   // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
   // positive radial weights.
   for (py::ssize_t index=0; index<nell; index++) {
-    if (ell.data()[index] < 2.0) {
+    if (ell.data()[index] < 2.0 || ell.data()[index] >= 1.e77) {
       critical("{}: cluster spectrum ell must be >= 2",
         "covariance_cluster_spectra");
       exit(1);
@@ -435,6 +451,10 @@ static py::dict covariance_cluster_moments(
     const cluster_cov_array& profile  // [state,k,mass], (M/rho)*u(k|M)
   )
 {
+  storage_cov(weight, "weight");
+  storage_cov(bias, "bias");
+  storage_cov(profile, "profile");
+
   if (weight.ndim() != 3
       || bias.ndim() != 2
       || profile.ndim() != 3) {
@@ -500,6 +520,10 @@ static py::dict covariance_cluster_moments(
   // storage and invalidate every plane address. The vectors own these
   // address maps until the synchronous C call ends.
   const py::ssize_t nrow = na*nselection; // flattened populations
+  if (nk > 65535) {
+    critical("{}: packed mode count exceeds int range", "covariance");
+    exit(1);
+  }
   const py::ssize_t npair = nk*(nk+1)/2; // triangular k-pair count
   std::vector<const double*> weight_rows(nrow);
   std::vector<const double* const*> weight_planes(na);
@@ -619,6 +643,11 @@ static py::dict covariance_cluster_halo_samples(
     const cluster_cov_array& dlnm     // positive quadrature measures [mass]
   )
 {
+  storage_cov(a, "a");
+  storage_cov(k, "k");
+  storage_cov(lnm, "lnm");
+  storage_cov(dlnm, "dlnm");
+
   if (a.ndim() != 1
       || a.size() < 1
       || k.ndim() != 2
@@ -637,15 +666,21 @@ static py::dict covariance_cluster_halo_samples(
   // NFW profiles and a lognormal richness relation with positive scatter
   // and pivots, without a further selection model.
   if (cosmology.Omega_nu != 0.0
+      || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0
       || like.halo_model[0] != HMF_TINKER_2010
       || like.halo_model[3] != HALO_PROFILE_NFW
       || cluster.richness_nbin < 1
       || cluster.mor_model != CLUSTER_MOR_LOGNORMAL
       || cluster.selection_model != CLUSTER_SELECTION_NONE
+      || !std::isfinite(cluster.mor[2])
+      || !std::isfinite(cluster.mor_pivot_mass)
+      || !std::isfinite(cluster.mor_pivot_1pz)
       || cluster.mor[2] <= 0.0
       || cluster.mor_pivot_mass <= 0.0
-      || cluster.mor_pivot_1pz <= 0.0) {
+      || cluster.mor_pivot_1pz <= 0.0
+      || cosmology.lnPL == nullptr
+      || cosmology.G == nullptr) {
     critical("{}: initialize massless cosmology, NFW "
       "halos, richness bins and a lognormal MOR with positive "
       "scatter and selection_model=0", "covariance_cluster_halo_samples");
@@ -769,6 +804,8 @@ static void bind_production_catalog_cov(py::module_& module)
   // to cluster redshift bin i. z[node] must be finite and >= 0; the
   // output [node,zbin] is dimensionless.
   module.def("phi_cluster", [](const cluster_cov_array& z) {
+    storage_cov(z, "z");
+
     if (z.ndim() != 1
         || z.size() < 1
         || cluster.zdist_nbin < 1) {
@@ -810,6 +847,7 @@ static void bind_production_catalog_cov(py::module_& module)
   for (const bool bias : {false, true}) {
     const char* name = bias ? "bcl_richness" : "ncl_richness";
     module.def(name, [bias, name](const cluster_cov_array& a) {
+      storage_cov(a, "a");
       if (a.ndim() != 1
           || a.size() < 1
           || cluster.richness_nbin < 1) {
@@ -830,6 +868,11 @@ static void bind_production_catalog_cov(py::module_& module)
       }
 
       // Build the lazy cluster tables on this thread, then read them.
+      if (cosmology.lnPL == nullptr || cosmology.G == nullptr
+          || cosmology.chi == nullptr) {
+        critical("{}: initialize cosmology tables", name);
+        exit(1);
+      }
       cluster_cov_array result({a.size(), py::ssize_t(cluster.richness_nbin)});
       cluster_warmup();
       for (py::ssize_t node=0; node<a.size(); node++) {
@@ -850,6 +893,9 @@ static void bind_production_catalog_cov(py::module_& module)
   // is [k,a,richness].
   module.def("pcm_1h_richness", [](
       const cluster_cov_array& k, const cluster_cov_array& a) {
+    storage_cov(k, "k");
+    storage_cov(a, "a");
+
     if (k.ndim() != 1
         || a.ndim() != 1
         || k.size() < 1
@@ -882,6 +928,11 @@ static void bind_production_catalog_cov(py::module_& module)
 
     // Build the lazy cluster tables on this thread; the three read loops
     // then visit every (k, a, richness) combination once.
+    if (cosmology.lnPL == nullptr || cosmology.G == nullptr
+        || cosmology.chi == nullptr) {
+      critical("{}: initialize cosmology tables", "pcm_1h_richness");
+      exit(1);
+    }
     cluster_cov_array result({k.size(), a.size(),
                               py::ssize_t(cluster.richness_nbin)});
     cluster_warmup();
@@ -1019,6 +1070,7 @@ Model:
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min) {
+    storage_cov(a_edges, "a_edges");
 
         // The panel count a_edges.size()-1 must fit the C int argument.
         if (a_edges.ndim() != 1
@@ -1028,6 +1080,23 @@ Model:
           critical("{}: need at least two a_edges and nwindow >= 2",
             "covariance_cluster_nonlimber");
           exit(1);
+        }
+
+        quadrature_cov(nquad);
+        if (a_edges.size()-1 > INT_MAX/nquad) {
+          critical("{}: radial node count exceeds int range",
+            "covariance_cluster_nonlimber");
+          exit(1);
+        }
+        for (py::ssize_t edge=0; edge<a_edges.size(); edge++) {
+          if (!std::isfinite(a_edges.data()[edge])
+              || a_edges.data()[edge] < limits.a_min
+              || a_edges.data()[edge] >= 1.0
+              || (edge > 0 && a_edges.data()[edge] <= a_edges.data()[edge-1])) {
+            critical("{}: a_edges must increase inside [a_min,1)",
+              "covariance_cluster_nonlimber");
+            exit(1);
+          }
         }
 
         // The correction starts at ell = 2, and FFTLog needs a power-of-two
@@ -1072,9 +1141,9 @@ Model:
         std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
             radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);
-        const int ncount = cluster.zdist_nbin*cluster.richness_nbin;
-        const int nfield = radial->nlens+ncount+radial->nsource;
-        const int npair = nfield*(nfield+1)/2;
+        const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
+        const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
+        const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
         const int nell = nonlimber_lmax-1;
         cluster_cov_array triangular({npair, nell});
         std::vector<double*> rows(npair);

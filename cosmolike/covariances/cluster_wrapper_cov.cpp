@@ -1,3 +1,5 @@
+#include "dimensions_cov.hpp"
+#include <climits>
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
 #include "cluster_interface_cov.hpp"
@@ -273,7 +275,7 @@ py::dict covariance_cluster_spectra_cpp(
   // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
   // positive radial weights.
   for (arma::uword index=0; index<nell; index++) {
-    if (ell(index) < 2.0) {
+    if (ell(index) < 2.0 || ell(index) >= 1.e77) {
       critical("{}: cluster spectrum ell must be >= 2",
         "covariance_cluster_spectra_cpp");
       exit(1);
@@ -423,6 +425,7 @@ py::dict covariance_cluster_nonlimber_cpp(
   // factor, of positive width between the far boundary and a=1.
   for (arma::uword edge=0; edge<a_edges.n_elem; edge++) {
     if (!std::isfinite(a_edges(edge))
+        || (edge == 0 && a_edges(edge) < limits.a_min)
         || a_edges(edge) <= 0.0
         || a_edges(edge) >= 1.0
         || (edge > 0
@@ -434,6 +437,10 @@ py::dict covariance_cluster_nonlimber_cpp(
   }
 
   // Only the supported Gauss-Legendre sizes are accepted.
+  if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
+    critical("{}: radial node count exceeds int range", "radial_inputs_cov");
+    exit(1);
+  }
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -491,9 +498,9 @@ py::dict covariance_cluster_nonlimber_cpp(
                         nwindow, 0), &free_radial_cov);
 
   // Joint fields: lenses, clusters (redshift bin major), sources.
-  const int ncount = cluster.zdist_nbin*cluster.richness_nbin;
-  const int nfield = radial->nlens+ncount+radial->nsource;
-  const int npair = nfield*(nfield+1)/2;
+  const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
+  const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
+  const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = nonlimber_lmax-1;
   arma::Col<double> ell(nell);
   arma::Cube<double> correction(nell, nfield, nfield);
@@ -600,6 +607,10 @@ py::dict covariance_cluster_moments_cpp(
   }
 
   const arma::uword nrow = na*nselection;
+  if (nk > 65535) {
+    critical("{}: packed mode count exceeds int range", "covariance");
+    exit(1);
+  }
   const arma::uword npair = nk*(nk+1)/2;
   arma::Mat<double> density(na, nselection);
   arma::Mat<double> biased_density(na, nselection);
@@ -720,15 +731,21 @@ py::dict covariance_cluster_halo_samples_cpp(
   // neutrinos, the HMF_TINKER_2010 abundance, NFW profiles and a lognormal
   // mass-richness relation with positive scatter and no extra selection.
   if (cosmology.Omega_nu != 0.0
+      || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0
       || like.halo_model[0] != HMF_TINKER_2010
       || like.halo_model[3] != HALO_PROFILE_NFW
       || cluster.richness_nbin < 1
       || cluster.mor_model != CLUSTER_MOR_LOGNORMAL
       || cluster.selection_model != CLUSTER_SELECTION_NONE
+      || !std::isfinite(cluster.mor[2])
+      || !std::isfinite(cluster.mor_pivot_mass)
+      || !std::isfinite(cluster.mor_pivot_1pz)
       || cluster.mor[2] <= 0.0
       || cluster.mor_pivot_mass <= 0.0
-      || cluster.mor_pivot_1pz <= 0.0) {
+      || cluster.mor_pivot_1pz <= 0.0
+      || cosmology.lnPL == nullptr
+      || cosmology.G == nullptr) {
     critical("{}: initialize massless cosmology, NFW "
       "halos, richness bins and a lognormal MOR with positive "
       "scatter and selection_model=0", "covariance_cluster_halo_samples_cpp");

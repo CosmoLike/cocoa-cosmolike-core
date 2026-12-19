@@ -44,7 +44,7 @@ typedef struct
   double* a_bins;
   double* logk_bins;
   double* log_PkR;
-  gsl_interp2d_type* T;
+  const gsl_interp2d_type* T;
   gsl_interp2d* interp2d;
 } barypara;
 

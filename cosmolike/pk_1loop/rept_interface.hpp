@@ -22,7 +22,6 @@ namespace cosmolike_interface {
 //
 // The get_pk_*_size functions return the resolved node count of each grid
 // (rept_interface.cpp); get_pk_mu_order returns the full angular order.
-void reset_pk_accuracy();
 void init_pk_accuracy(double pk_loop_accuracyboost,
                       double integration_accuracy_pk_mu,
                       double pk_input_accuracyboost = 1.0,

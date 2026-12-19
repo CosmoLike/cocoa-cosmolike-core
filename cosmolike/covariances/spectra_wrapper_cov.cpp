@@ -1,3 +1,5 @@
+#include "dimensions_cov.hpp"
+#include <climits>
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
 #include <armadillo>
@@ -161,7 +163,8 @@ py::dict covariance_limber_spectra_cpp(
   // sqrt[(ell-1)ell(ell+1)(ell+2)] is real only for ell >= 1.
   for (arma::uword index=0; index<ell.n_elem; index++) {
     if (!std::isfinite(ell(index))
-        || ell(index) < 1.0) {
+        || ell(index) < 1.0
+        || ell(index) >= 1.e77) {
       critical("{}: ell must contain finite values >= 1",
         "covariance_limber_spectra_cpp");
       exit(1);
@@ -173,6 +176,7 @@ py::dict covariance_limber_spectra_cpp(
   // width between the far boundary and the observer at a=1.
   for (arma::uword edge=0; edge<a_edges.n_elem; edge++) {
     if (!std::isfinite(a_edges(edge))
+        || (edge == 0 && a_edges(edge) < limits.a_min)
         || a_edges(edge) <= 0.0
         || a_edges(edge) >= 1.0
         || (edge > 0
@@ -186,6 +190,10 @@ py::dict covariance_limber_spectra_cpp(
   // Only the supported Gauss-Legendre sizes are accepted (GSL stores
   // the rules through 1024 nodes and generates 2048-8192 when the
   // descriptor is allocated).
+  if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
+    critical("{}: radial node count exceeds int range", "radial_inputs_cov");
+    exit(1);
+  }
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -288,9 +296,9 @@ py::dict covariance_limber_spectra_cpp(
 
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
-  const int nfield = redshift.clustering_nbin+redshift.shear_nbin;
-  const int npair = nfield*(nfield+1)/2;
-  const int nell = ell.n_elem;
+  const int nfield = checked_count_cov(std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
+  const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
+  const int nell = checked_count_cov(ell.n_elem, "ell");
 
   // The C batch returns one contiguous row per unordered field pair.
   // Keep this temporary C workspace separate from the public Armadillo

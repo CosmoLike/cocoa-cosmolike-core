@@ -148,6 +148,10 @@ void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
 // (init_cmb_auto_bandpower) checks that it is finite and > 0.
 void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 {
+  if (!(alpha > 0.0) || !std::isfinite(alpha)) {
+    critical(erroric0, "IPCMB::set_alpha_Hartlap_cov_kkkk", "Hartlap factor");
+    exit(1);
+  }
   this->params_->alpha_Hartlap_cov_kkkk = alpha;
   this->is_alpha_Hartlap_cov_kkkk_set_ = true;
   return;
@@ -496,7 +500,13 @@ void fill_cmb_blocks(
   // Sum in increasing multipole order before subtracting the offset.
   const int low = bands.get_lmin_kk_bandpower();
   const int high = bands.get_lmax_kk_bandpower();
-  for (int ell=low; ell<=high; ell++) {
+  for (int j=0; j<kk.size; j++) {
+    const int index = kk.offset + j;
+    if (survey.get_mask(index)) {
+      dv(index) = 0.0;
+    }
+  }
+  for (int ell=low; ; ell++) {
     const double power = (ell <= limits.LMIN_tab) ?
       C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
     for (int j=0; j<kk.size; j++) {
@@ -504,6 +514,9 @@ void fill_cmb_blocks(
       if (survey.get_mask(index)) {
         dv(index) += power*bands.get_kk_binning_matrix(j, ell-low);
       }
+    }
+    if (ell == high) {
+      break;
     }
   }
   for (int j=0; j<kk.size; j++) {
@@ -536,8 +549,13 @@ void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
   // Validation: the source bin of a ks row is i/Ntheta, so Ntheta must be
   // set.
   const IP& survey = IP::get_instance();
-  if (layout.block("ks").enabled && Ntable.Ntheta <= 0) {
-    critical("CMB shear calibration requires angular bins");
+  const auto& ks = layout.block("ks");
+  const int stride = layout.space == Space::real ? Ntable.Ntheta : like.Ncl;
+  if (ks.enabled && (stride <= 0 || redshift.shear_nbin <= 0 ||
+      redshift.shear_nbin > MAX_SIZE_ARRAYS ||
+      static_cast<int64_t>(ks.size) !=
+        static_cast<int64_t>(stride) * redshift.shear_nbin)) {
+    critical("CMB shear calibration requires a valid source-bin layout");
     exit(1);
   }
 
@@ -554,7 +572,7 @@ void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
         dv(index) = 0.;
       }
       else if (block.name == "ks") {
-        dv(index) *= 1.0 + nuisance.shear_calibration_m[i/Ntable.Ntheta];
+        dv(index) *= 1.0 + nuisance.shear_calibration_m[i/stride];
       }
     }
   }
@@ -676,18 +694,20 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
     exit(1);
   }
   const int nbp = this->get_nbins_kk_bandpower();
-  if (this->params_->theory_offset_kk != NULL) {
-    free(this->params_->theory_offset_kk);
-  }
-  this->params_->theory_offset_kk = (double*) malloc1d(nbp);
-
+  matrix table;
   if (!theory_offset_filename.empty()) {
-    matrix table = read_table(theory_offset_filename);
+    table = read_table(theory_offset_filename);
     if (table.n_cols < 1 || table.n_rows < static_cast<arma::uword>(nbp) ||
         !table.col(0).is_finite()) {
       critical(erroric0, fname, "bandpower offsets");
       exit(1);
     }
+  }
+  if (this->params_->theory_offset_kk != NULL) {
+    free(this->params_->theory_offset_kk);
+  }
+  this->params_->theory_offset_kk = (double*) malloc1d(nbp);
+  if (!theory_offset_filename.empty()) {
     for (int i=0; i<nbp; i++) {
       this->params_->theory_offset_kk[i] = static_cast<double>(table(i,0));
     }
@@ -748,6 +768,17 @@ void IPCMB::set_kk_binning_bandpower (
   debug("{}: {} = {} selected.", fname, "lmin", lmin);
   debug("{}: {} = {} selected.", fname, "lmax", lmax);
   this->kk_bandpower_failed_ = false;
+  this->is_kk_binning_matrix_set_ = false;
+  this->is_kk_offset_set_ = false;
+  this->is_alpha_Hartlap_cov_kkkk_set_ = false;
+  if (this->params_->binning_matrix_kk != NULL) {
+    free(this->params_->binning_matrix_kk);
+    this->params_->binning_matrix_kk = NULL;
+  }
+  if (this->params_->theory_offset_kk != NULL) {
+    free(this->params_->theory_offset_kk);
+    this->params_->theory_offset_kk = NULL;
+  }
   this->is_kk_bandpower_ = true;
   this->params_->nbp_kk  = nb;
   this->params_->lbp_kk[RANGE_MIN] = lmin;
@@ -767,6 +798,7 @@ void reset_cmb()
   reset_cmb_struct();
   IPCMB::get_instance().reset();
   Ntable.random = RandomNumber::get_instance().get();
+  cmb.random = RandomNumber::get_instance().get();
 }
 
 // ---------------------------------------------------------------------------
@@ -823,6 +855,7 @@ void init_accuracy_boost_cmb(double integration_accuracy_gk,
       integration_accuracy_gk, integration_accuracy_ks,
       integration_accuracy_kk);
   Ntable.random = RandomNumber::get_instance().get();
+  cmb.random = RandomNumber::get_instance().get();
 }
 
 // ---------------------------------------------------------------------------

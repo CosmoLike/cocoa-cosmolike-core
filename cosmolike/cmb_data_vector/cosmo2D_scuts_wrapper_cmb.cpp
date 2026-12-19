@@ -1,6 +1,8 @@
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_wrapper_cmb.hpp"
 #include <cstdlib>
 #include <cmath>
+#include <climits>
+#include <memory>
 #include <vector>
 #include <pybind11/stl.h>
 #include <spdlog/spdlog.h>
@@ -87,13 +89,17 @@ static void dlnw_ks_dlnk_mat(
   )
 {
   const int NSIZE = redshift.shear_nbin;
+  if (NSIZE <= 0 || Ntable.Ntheta <= 0 || !std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("dlnw_ks_dlnk_mat: invalid bins or k");
+    exit(1);
+  }
   double* tmp = dlnw_ks_dlnk_tomo_nointerp(k);
+  const std::unique_ptr<void, decltype(&std::free)> tmp_owner(tmp, &std::free);
   for (int nz=0; nz<NSIZE; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
       WK(i, nz) = tmp[nz * Ntable.Ntheta + i];
     }
   }
-  free(tmp);
 }
 
 
@@ -126,6 +132,10 @@ static double*** dlnC_ks_dlnk_grid(
     const int NSIZE     // number of source tomographic bins (= shear_nbin)
   )
 {
+  if (NSIZE <= 0 || nk <= 0 || nl <= 0) {
+    spdlog::critical("dlnC_ks_dlnk_grid: empty grid or source bins");
+    exit(1);
+  }
   double*** dlnC = (double***) malloc3d(NSIZE, nk, nl);
   dC_ks_dlnk_tomo_limber_work(lnkx, nk, lx, nl, NSIZE, 1, dlnC);
   return dlnC;
@@ -155,6 +165,10 @@ static double*** RF_w_ks_grid(
     const int NSIZE        // number of source tomographic bins (= shear_nbin)
   )
 {
+  if (NSIZE <= 0 || nk <= 0 || Ntable.Ntheta <= 0) {
+    spdlog::critical("RF_w_ks_grid: empty grid or bins");
+    exit(1);
+  }
   double*** RF = (double***) malloc3d(NSIZE, nk, Ntable.Ntheta);
   RF_w_ks_tomo_limber_work(lnkmaxx, nk, NSIZE, RF);
   return RF;
@@ -188,6 +202,10 @@ static double*** RF_C_ks_grid(
     const int NSIZE        // number of source tomographic bins (= shear_nbin)
   )
 {
+  if (NSIZE <= 0 || nk <= 0 || nl <= 0) {
+    spdlog::critical("RF_C_ks_grid: empty grid or bins");
+    exit(1);
+  }
   double*** RF = (double***) malloc3d(NSIZE, nk, nl);
   RF_C_ks_tomo_limber_work(lnkmaxx, nk, lx, nl, NSIZE, RF);
   return RF;
@@ -287,7 +305,7 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
   )
 {
   // Validation: k > 0 and ni in range.
-  if (!(k > 0)) {
+  if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnC_ks_dlnk_tomo_limber_cpp", k);
     exit(1);
@@ -298,13 +316,17 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
     exit(1);
   }
 
+  if (!std::isfinite(l) || l < 0.0) {
+    spdlog::critical("CMB response: invalid multipole");
+    exit(1);
+  }
   // One batch at a single (k, l); only the entry of bin ni is kept.
   const int NSIZE = redshift.shear_nbin;
   const double lnkx = std::log(k);
   const double lx = l;
   double*** dlnC = dlnC_ks_dlnk_grid(&lnkx, 1, &lx, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
   const double CKS = dlnC[ni][0][0];
-  free(dlnC);
   return CKS;
 }
 
@@ -344,11 +366,16 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     exit(1);
   }
 
+  if (!l.is_finite() || arma::any(l < 0.0)) {
+    spdlog::critical("CMB response: invalid multipoles");
+    exit(1);
+  }
   // Conversion to C arrays: ln k (each k must be positive) and l.
   const int NSIZE = redshift.shear_nbin;
   double* lnkx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkx_owner(lnkx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "dlnC_ks_dlnk_tomo_limber_cpp", m, k(m));
       exit(1);
@@ -356,12 +383,14 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     lnkx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
+  const std::unique_ptr<void, decltype(&std::free)> lx_owner(lx, &std::free);
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
 
   // Computation: one batch for every source bin, k and l.
   double*** dlnC = dlnC_ks_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per k, stacked by
   // to_np3d after the C arrays are freed.
@@ -375,9 +404,6 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     }
     dlnCKSdlnk(m) = KS;
   }
-  free(dlnC);
-  free(lnkx);
-  free(lx);
   return to_np3d(dlnCKSdlnk);
 }
 
@@ -410,7 +436,7 @@ double RF_w_ks_tomo_cpp(
   )
 {
   // Validation: kmax > 0, nt and ni in range.
-  if (!(k > 0)) {
+  if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_w_ks_tomo_cpp", k);
     exit(1);
@@ -430,8 +456,8 @@ double RF_w_ks_tomo_cpp(
   const int NSIZE = redshift.shear_nbin;
   const double lnkmax = std::log(k);
   double*** RF = RF_w_ks_grid(&lnkmax, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
   const double RFWKS = RF[ni][0][nt];
-  free(RF);
   return RFWKS;
 }
 
@@ -466,8 +492,9 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
   // Conversion to a C array of ln kmax (each kmax must be positive).
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "RF_w_ks_tomo_cpp", m, k(m));
       exit(1);
@@ -477,6 +504,7 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
 
   // Computation: one batch for every source bin, kmax and angular bin.
   double*** RF = RF_w_ks_grid(lnkmaxx, nk, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (Ntheta, shear_nbin) matrix per kmax,
   // stacked by to_np3d after the C arrays are freed.
@@ -491,8 +519,6 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
     }
     RFWKS(m) = WK;
   }
-  free(RF);
-  free(lnkmaxx);
   return to_np3d(RFWKS);
 }
 
@@ -525,7 +551,7 @@ double RF_C_ks_tomo_limber_cpp(
   )
 {
   // Validation: kmax > 0 and ni in range.
-  if (!(k > 0)) {
+  if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_C_ks_tomo_limber_cpp", k);
     exit(1);
@@ -536,13 +562,17 @@ double RF_C_ks_tomo_limber_cpp(
     exit(1);
   }
 
+  if (!std::isfinite(l) || l < 0.0) {
+    spdlog::critical("CMB response: invalid multipole");
+    exit(1);
+  }
   // One batch at a single (kmax, l); only the entry of bin ni is kept.
   const int NSIZE = redshift.shear_nbin;
   const double lnkmax = std::log(k);
   const double lx = l;
   double*** RF = RF_C_ks_grid(&lnkmax, 1, &lx, 1, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
   const double RFKS = RF[ni][0][0];
-  free(RF);
   return RFKS;
 }
 
@@ -581,11 +611,16 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     exit(1);
   }
 
+  if (!l.is_finite() || arma::any(l < 0.0)) {
+    spdlog::critical("CMB response: invalid multipoles");
+    exit(1);
+  }
   // Conversion to C arrays: ln kmax (each kmax must be positive) and l.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
+  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
-    if (!(k(m) > 0)) {
+    if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
                        "RF_C_ks_tomo_limber_cpp", m, k(m));
       exit(1);
@@ -593,12 +628,14 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     lnkmaxx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
+  const std::unique_ptr<void, decltype(&std::free)> lx_owner(lx, &std::free);
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
 
   // Computation: one batch for every source bin, kmax and l.
   double*** RF = RF_C_ks_grid(lnkmaxx, nk, lx, nl, NSIZE);
+  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per kmax, stacked by
   // to_np3d after the C arrays are freed.
@@ -612,9 +649,6 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     }
     RFKS(m) = KS;
   }
-  free(RF);
-  free(lnkmaxx);
-  free(lx);
   return to_np3d(RFKS);
 }
 

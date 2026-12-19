@@ -1508,6 +1508,10 @@ static void hod_tables(void)
 // ---------------------------------------------------------------------------
 double ngal(const int ni, const double a)
 {
+  if (!isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    log_fatal("invalid scale factor a = %g", a);
+    exit(1);
+  }
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -1548,6 +1552,10 @@ double ngal(const int ni, const double a)
 // ---------------------------------------------------------------------------
 double bgal(const int ni, const double a)
 {
+  if (!isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    log_fatal("invalid scale factor a = %g", a);
+    exit(1);
+  }
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -1952,6 +1960,11 @@ double p_gm(
     const int ni
   )
 {
+  if (!isfinite(a) || !(a > 0.0 && a <= 1.0) ||
+      !isfinite(k) || !(k > 0.0)) {
+    log_fatal("p_gm: invalid k = %g or a = %g", k, a);
+    exit(1);
+  }
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table   = NULL;
   static double**  lim     = NULL; // [nbin+1][3]: row l < nbin the a grid
@@ -2502,6 +2515,11 @@ double p_gg(
     const int nj
   )
 {
+  if (!isfinite(a) || !(a > 0.0 && a <= 1.0) ||
+      !isfinite(k) || !(k > 0.0)) {
+    log_fatal("p_gg: invalid k = %g or a = %g", k, a);
+    exit(1);
+  }
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table    = NULL;
   static double**  lim      = NULL; // [nbin+1][3]: row l < nbin the a

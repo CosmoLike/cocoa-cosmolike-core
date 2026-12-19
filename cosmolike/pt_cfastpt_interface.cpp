@@ -16,6 +16,24 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// FAST-PT pads both ends of its even Fourier grid. The FFT lengths
+// and twice the padded length must fit in a signed integer.
+static void validate_fpt_grid(
+    const double fraction, const int boost, const int refinement)
+{
+  const double output = (1100.0 + 200.0*boost)*refinement;
+  const double inner = std::ceil(output*fraction);
+  const double padded = inner + 1.0 +
+      2.0*std::ceil(1500.0*(inner + 1.0)/output);
+  if (output < 4 || output > INT_MAX || !std::isfinite(padded) ||
+      inner < 3 || 3.0*(inner + 1.0) > INT_MAX ||
+      2720.0*(1.0 + boost) > INT_MAX || padded > INT_MAX/2) {
+    critical("Invalid FAST-PT grid with {} output and {} internal nodes",
+             output, inner);
+    exit(1);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Set the C-FAST-PT internal (convolution) grid as a fraction of the output
 // table: Ntable.FPT_internal_accuracy_boost = internal_boost.
@@ -47,6 +65,7 @@ void init_fpt_internal_boost(const double internal_boost)
     critical("{}: invalid internal_boost = {}", fname, internal_boost);
     exit(1);
   }
+  validate_fpt_grid(internal_boost, Ntable.FPTboost, Ntable.FPT_refinement);
   Ntable.FPT_internal_accuracy_boost = internal_boost;
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: {}", fname, errends);
@@ -87,6 +106,8 @@ void init_fastpt_refinement(const int refinement)
              fname, refinement);
     exit(1);
   }
+  validate_fpt_grid(Ntable.FPT_internal_accuracy_boost, Ntable.FPTboost,
+                    refinement);
   Ntable.FPT_refinement = refinement;
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: {}", fname, errends);
@@ -163,6 +184,12 @@ void set_IA_PS(
   // operator[] does not bounds-check in release builds: a sender whose
   // row count disagrees with NIAPS would be read out of bounds silently
   // (see the NBIAS comment in set_bias_PS). Refuse mismatched input.
+  if (!(kmin > 0.0) || !(kmax > kmin) ||
+      !std::isfinite(kmax*coverH0) || !std::isfinite(cutoff*coverH0) ||
+      !PS.is_finite()) {
+    critical("{}: invalid frequency range or nonfinite table", fname);
+    exit(1);
+  }
   if (N <= 0 || N > INT_MAX / NIAPS) [[unlikely]] {
     critical("{}: invalid FAST-PT row length N = {}", fname, N);
     exit(1);
@@ -313,6 +340,12 @@ void set_bias_PS(
 
   // same refusal as set_IA_PS: a row-count mismatch must fail loudly
   // here, not as an out-of-bounds read inside the loops
+  if (!(kmin > 0.0) || !(kmax > kmin) ||
+      !std::isfinite(kmax*coverH0) || !std::isfinite(cutoff*coverH0) ||
+      !PS.is_finite() || !std::isfinite(sigma4)) {
+    critical("{}: invalid frequency range or nonfinite table", fname);
+    exit(1);
+  }
   if (N <= 0 || N > INT_MAX / NBIAS) [[unlikely]] {
     critical("{}: invalid FAST-PT row length N = {}", fname, N);
     exit(1);
@@ -407,6 +440,7 @@ void set_bias_PS(
 // project-specific setter (init_fpt_internal_boost) ran; 0 = not captured.
 // A later explicit init_fpt_internal_boost replaces the boosted fraction.
 static double fpt_boost_base = 0.0;
+static bool fpt_boost_base_set = false;
 
 // ---------------------------------------------------------------------------
 // Scale the C-FAST-PT accuracy with the global accuracy_boost. The
@@ -434,17 +468,25 @@ static double fpt_boost_base = 0.0;
 // ---------------------------------------------------------------------------
 void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
 {
-  if (0 == fpt_boost_base) {
+  if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
+    critical("Invalid accuracy boost {}", accuracy_boost);
+    exit(1);
+  }
+
+  if (!fpt_boost_base_set) {
+    fpt_boost_base_set = true;
     fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
   }
-  Ntable.FPT_internal_accuracy_boost = fpt_boost_base*accuracy_boost;
-
-  if (accuracy_boost > 1.0) {
-    Ntable.FPTboost = static_cast<int>(accuracy_boost-1.0);
+  if (accuracy_boost > INT_MAX) {
+    critical("FAST-PT boost exceeds the supported integer range");
+    exit(1);
   }
-  else {
-    Ntable.FPTboost = 0;
-  }
+  const int extra = accuracy_boost > 1.0 ?
+      static_cast<int>(accuracy_boost - 1.0) : 0;
+  const double fraction = fpt_boost_base*accuracy_boost;
+  validate_fpt_grid(fraction, extra, Ntable.FPT_refinement);
+  Ntable.FPT_internal_accuracy_boost = fraction;
+  Ntable.FPTboost = extra;
 }
 
 // ---------------------------------------------------------------------------
@@ -455,6 +497,7 @@ void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
 // ---------------------------------------------------------------------------
 void reset_pt_cfastpt_accuracy_baseline()
 {
+  fpt_boost_base_set = false;
   fpt_boost_base = 0.0;
 }
 

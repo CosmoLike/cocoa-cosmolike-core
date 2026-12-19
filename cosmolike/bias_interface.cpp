@@ -2,6 +2,7 @@
 #include "cosmolike/bias_interface.hpp"
 
 #include "cosmolike/basics.h"
+#include "cosmolike/bias.h"
 #include "cosmolike/structs.h"
 #include "cosmolike/cosmo2D.h"
 
@@ -102,11 +103,12 @@ void init_bias(vector bias_z_evol_model)
 {
   static constexpr std::string_view fname = "init_bias"sv;
   debug("{}: {}", fname, errbegins);
-  const int nsz = static_cast<int>(bias_z_evol_model.n_elem);
-  if (MAX_SIZE_ARRAYS < nsz) [[unlikely]] {
-    critical("{}: {} = {:d} (>{:d})", fname, erriiwz, nsz, MAX_SIZE_ARRAYS);
+  if (bias_z_evol_model.n_elem > MAX_SIZE_ARRAYS) [[unlikely]] {
+    critical("{}: {} = {} (>{})", fname, erriiwz, bias_z_evol_model.n_elem,
+             MAX_SIZE_ARRAYS);
     exit(1);
   }
+  const int nsz = static_cast<int>(bias_z_evol_model.n_elem);
   // like.galaxy_bias_model slot layout (parallel to rows 0-5 of the
   // GALAXY BIAS table at the top of this file; bias.c dispatches
   // gb1/gb2/gbs2/gb3/gbmag/gbK on these):
@@ -116,16 +118,14 @@ void init_bias(vector bias_z_evol_model)
   //   [3] = b3    third-order bias
   //   [4] = bmag  magnification bias
   //   [5] = bK    nonlocal bias
-  for(int i=0; i<nsz; i++) {
-    if (!std::isfinite(bias_z_evol_model(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
-      exit(1);
-    }
+  const int last_model[MAX_SIZE_ARRAYS] = {
+    B1_POWER_LAW, B2_FROM_B1, BS2_FROM_B1, B3_FROM_B1, BMAG_PER_BIN, BK_PER_BIN
+  };
+  for (int i=0; i<nsz; i++) {
     const double bias = bias_z_evol_model(i);
-    if (bias < static_cast<double>(INT_MIN) ||
-        bias >= static_cast<double>(INT_MAX) + 1.0) [[unlikely]] {
-      critical("{}: bias model code {} is outside the int range", fname,
-               bias);
+    if (!std::isfinite(bias) || bias != std::trunc(bias) ||
+        bias < 0 || bias > last_model[i]) [[unlikely]] {
+      critical("{}: unsupported bias model {} for row {}", fname, bias, i);
       exit(1);
     }
     // every galaxy-bias consumer keys on nuisance.random_galaxy_bias:
@@ -133,7 +133,7 @@ void init_bias(vector bias_z_evol_model)
     if (like.galaxy_bias_model[i] != static_cast<int>(bias)) {
       nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
     }
-    like.galaxy_bias_model[i] = bias;
+    like.galaxy_bias_model[i] = static_cast<int>(bias);
     debug("{}: {}[{}] = {} selected.", fname,
           "like.galaxy_bias_model", i, bias);
   }
@@ -174,7 +174,7 @@ static void set_nuisance_linear_bias(vector B1)
   // store each changed b1 (row 0); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(B1(i))) [[unlikely]] {
+    if (!std::isfinite(B1(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
@@ -230,7 +230,7 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
   // store each changed (b2, bs2) pair, rows 1 and 2; a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(B1(i)) || std::isnan(B2(i))) [[unlikely]] {
+    if (!std::isfinite(B1(i)) || !std::isfinite(B2(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
@@ -286,7 +286,7 @@ void set_nuisance_magnification_bias(vector B_MAG)
   // store each changed coefficient (row 4); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(B_MAG(i))) [[unlikely]] {
+    if (!std::isfinite(B_MAG(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
@@ -339,17 +339,13 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
   // store each changed b3nl (row 3) and bK (row 5); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(B3nl(i))) [[unlikely]] {
+    if (!std::isfinite(B3nl(i)) || !std::isfinite(BK(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
     if(fdiff(nuisance.gb[3][i], B3nl(i))) {
       cache_update = 1;
       nuisance.gb[3][i] = B3nl(i);
-    }
-    if (std::isnan(BK(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
-      exit(1);
     }
     if(fdiff(nuisance.gb[5][i], BK(i))) {
       cache_update = 1;
@@ -440,7 +436,7 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
   int any_b2 = 0;
   int any_bs2 = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(B2(i)) || std::isnan(BS2(i))) [[unlikely]] {
+    if (!std::isfinite(B2(i)) || !std::isfinite(BS2(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
@@ -544,7 +540,7 @@ void set_nuisance_bias_alpha2(vector A2)
   const double coverH0_squared = cosmology.coverH0*cosmology.coverH0;
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(A2(i))) [[unlikely]] {
+    if (!std::isfinite(A2(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
@@ -599,7 +595,7 @@ void set_nuisance_bias_selection(vector ASEL)
   // store each changed A_sel (row 7); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(ASEL(i))) [[unlikely]] {
+    if (!std::isfinite(ASEL(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }

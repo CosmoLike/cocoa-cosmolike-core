@@ -51,14 +51,7 @@ namespace cosmolike_interface
 // Returns:
 //   nothing; an invalid bin aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_lens_bin(const char* fname, const int ni)
-{
-  if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    spdlog::critical("{}: invalid bin input ni = {} (clustering_nbin = {})",
-                     fname, ni, redshift.clustering_nbin);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -338,7 +331,10 @@ double ngal_cpp(
     const double a    // scale factor
   )
 {
-  check_lens_bin("ngal_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("ngal_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   return ngal(ni, a);
 }
 
@@ -364,7 +360,10 @@ double bgal_cpp(
     const double a    // scale factor
   )
 {
-  check_lens_bin("bgal_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("bgal_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   return bgal(ni, a);
 }
 
@@ -419,8 +418,15 @@ double p_gm_cpp(
     const int ni      // lens bin
   )
 {
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("p_gm_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   check_wavenumber("p_gm_cpp", k);
-  check_lens_bin("p_gm_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("p_gm_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   return p_gm(k, a, ni);
 }
 
@@ -446,8 +452,15 @@ arma::Col<double> p_gm_cpp(
     const int ni                 // lens bin
   )
 {
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("p_gm_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   check_wavenumbers("p_gm_cpp", k);
-  check_lens_bin("p_gm_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("p_gm_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   arma::Col<double> res(k.n_elem, arma::fill::zeros);
   for (arma::uword i=0; i<k.n_elem; i++) {
     res(i) = p_gm(k(i), a, ni);
@@ -482,9 +495,19 @@ double p_gg_cpp(
     const int nj      // second lens bin (= ni)
   )
 {
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("p_gg_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   check_wavenumber("p_gg_cpp", k);
-  check_lens_bin("p_gg_cpp", ni);
-  check_lens_bin("p_gg_cpp", nj);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("p_gg_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
+  if (nj < 0 || nj >= redshift.clustering_nbin) {
+    spdlog::critical("p_gg_cpp: invalid bin input nj = {}", nj);
+    exit(1);
+  }
   return p_gg(k, a, ni, nj);
 }
 
@@ -512,9 +535,19 @@ arma::Col<double> p_gg_cpp(
     const int nj                 // second lens bin (= ni)
   )
 {
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("p_gg_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   check_wavenumbers("p_gg_cpp", k);
-  check_lens_bin("p_gg_cpp", ni);
-  check_lens_bin("p_gg_cpp", nj);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("p_gg_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
+  if (nj < 0 || nj >= redshift.clustering_nbin) {
+    spdlog::critical("p_gg_cpp: invalid bin input nj = {}", nj);
+    exit(1);
+  }
   arma::Col<double> res(k.n_elem, arma::fill::zeros);
   for (arma::uword i=0; i<k.n_elem; i++) {
     res(i) = p_gg(k(i), a, ni, nj);
@@ -564,7 +597,10 @@ void set_HOD_cpp(
     const int ni   // lens bin
   )
 {
-  check_lens_bin("set_HOD_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("set_HOD_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   set_HOD(ni);
 }
@@ -607,21 +643,30 @@ void set_nuisance_hod_cpp(
     const double gc                // galaxy concentration factor
   )
 {
-  check_lens_bin("set_nuisance_hod_cpp", ni);
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    spdlog::critical("set_nuisance_hod_cpp: invalid bin input ni = {}", ni);
+    exit(1);
+  }
   if (6 != hod.n_elem) {
     spdlog::critical("{}: hod array size = {} (!= 6)",
                      "set_nuisance_hod_cpp", hod.n_elem);
     exit(1);
   }
 
+  for (arma::uword j=0; j<hod.n_elem; j++) {
+    if (!std::isfinite(hod(j))) {
+      spdlog::critical("set_nuisance_hod_cpp: nonfinite hod at index {}", j);
+      exit(1);
+    }
+  }
+  if (!(hod(1) > 0.0) || !std::isfinite(gc) || !(gc > 0.0)) {
+    spdlog::critical("set_nuisance_hod_cpp: sigma_lgM and gc must be finite and > 0");
+    exit(1);
+  }
+
   // write each changed HOD value and note the change; a NaN aborts
   int cache_update = 0;
   for (int j=0; j<6; j++) {
-    if (std::isnan(hod(j))) {
-      spdlog::critical("{}: NaN found on index {}",
-                       "set_nuisance_hod_cpp", j);
-      exit(1);
-    }
     if (fdiff(nuisance.hod[ni][j], hod(j))) {
       cache_update = 1;
       nuisance.hod[ni][j] = hod(j);
@@ -629,10 +674,6 @@ void set_nuisance_hod_cpp(
   }
 
   // the galaxy concentration factor f_g follows the same rule
-  if (std::isnan(gc)) {
-    spdlog::critical("{}: gc is NaN", "set_nuisance_hod_cpp");
-    exit(1);
-  }
   if (fdiff(nuisance.gc[ni], gc)) {
     cache_update = 1;
     nuisance.gc[ni] = gc;

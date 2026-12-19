@@ -119,15 +119,20 @@ static inline int piecewise_index(
   // Pick the segment: q is in segment s if q is in [xmin[s], xmin[s+1]).
   // Linear scan is fine for nseg <= ~10 (branch-predicted, all in L1).
   int s = 0;
-  while (s < nseg - 1 && q >= xmin[s+1]) s++;
+  while (s < nseg - 1 && q >= xmin[s+1]) {
+    s++;
+  }
 
-  // Direct index within segment s.
-  int j = start[s] + (int)((q - xmin[s]) * inv_dx[s]);
-
-  // Clamp to valid bilinear bracket range.
-  if (j < 0)             j = 0;
-  if (j > n_total - 2)   j = n_total - 2;
-  return j;
+  // Clamp the cell before narrowing to int. A query far outside the
+  // table still extrapolates from the nearest valid pair of nodes.
+  const double offset = (q - xmin[s])*inv_dx[s];
+  if (offset >= n_total - 2 - start[s]) {
+    return n_total - 2;
+  }
+  if (!(offset > 0.0)) {
+    return start[s] < n_total - 2 ? start[s] : n_total - 2;
+  }
+  return start[s] + (int)offset;
 }
 
 // ---------------------------------------------------------------------------
@@ -551,22 +556,6 @@ static inline int fdiff(const double a, const double b)
 }
 
 // ---------------------------------------------------------------------------
-// Return the smaller of two doubles.
-// ---------------------------------------------------------------------------
-double fmin(
-    const double a,  // first value
-    const double b   // second value
-  );
-
-// ---------------------------------------------------------------------------
-// Return the larger of two doubles.
-// ---------------------------------------------------------------------------
-double fmax(
-    const double a,  // first value
-    const double b   // second value
-  );
-
-// ---------------------------------------------------------------------------
 // Return precomputed Legendre polynomial values and derivatives at the
 // angular bin edges for a given angular bin and multipole.
 //
@@ -655,7 +644,7 @@ void zero4d(double**** a, const int nx, const int ny, const int nz,
 // Terminates the program if the file cannot be opened.
 // ---------------------------------------------------------------------------
 int line_count(
-    char* filename  // path to the text file
+    const char* filename  // path to the text file
   );
 
 

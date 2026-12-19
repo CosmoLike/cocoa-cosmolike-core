@@ -41,7 +41,9 @@
 // ---------------------------------------------------------------------------
 double gb1(const double z, const int ni)
 { // g = galaxy, b1 = linear galaxy bias
-  if (ni < -1 || ni > redshift.clustering_nbin - 1)
+  if (ni < -1 || ni >= redshift.clustering_nbin ||
+      (-1 == ni && B1_GROWTH_SCALING != like.galaxy_bias_model[0] &&
+                   B1_POWER_LAW != like.galaxy_bias_model[0]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -115,7 +117,8 @@ double gb1(const double z, const int ni)
 // ---------------------------------------------------------------------------
 double gb2(const double z, const int ni)
 { // g = galaxy, b2 = non-linear galaxy bias
-  if (ni < -1 || ni > redshift.clustering_nbin - 1)
+  if (ni < -1 || ni >= redshift.clustering_nbin ||
+      (-1 == ni && B2_FROM_B1 != like.galaxy_bias_model[1]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -168,7 +171,8 @@ double gb2(const double z, const int ni)
 // ---------------------------------------------------------------------------
 double gbs2(const double z, const int ni)
 {
-  if (ni < -1 || ni > redshift.clustering_nbin - 1)
+  if (ni < -1 || ni >= redshift.clustering_nbin ||
+      (-1 == ni && BS2_FROM_B1 != like.galaxy_bias_model[2]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -224,7 +228,8 @@ double gbs2(const double z, const int ni)
 // ---------------------------------------------------------------------------
 double gb3(const double z, const int ni)
 {
-  if (ni < -1 || ni > redshift.clustering_nbin - 1)
+  if (ni < -1 || ni >= redshift.clustering_nbin ||
+      (-1 == ni && B3_FROM_B1 != like.galaxy_bias_model[3]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -270,7 +275,7 @@ double gb3(const double z, const int ni)
 // ---------------------------------------------------------------------------
 double gbmag(const double z, const int ni)
 {
-  if (ni < -1 || ni > redshift.clustering_nbin - 1) {
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
     log_fatal("error in selecting bin number ni = %d", ni); exit(1);
   }
 
@@ -309,7 +314,7 @@ double gbmag(const double z, const int ni)
 // ---------------------------------------------------------------------------
 double gbK(const double z, const int ni)
 {
-  if (ni < -1 || ni > redshift.clustering_nbin - 1) {
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
     log_fatal("error in selecting bin number ni = %d", ni); exit(1);
   }
 

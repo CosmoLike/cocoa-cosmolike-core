@@ -1,5 +1,7 @@
 #include "physics_grid_3pcf.h"
 #include <climits>
+#include <cfloat>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -52,7 +54,8 @@ namespace cosmolike_interface {
 // Terms this file uses:
 //   GIL   - Python's global interpreter lock: only the thread that
 //           holds it may run Python code or touch a Python object.
-//           The adapters release it around long C calls.
+//           Production calls retain it while reading caller-owned
+//           arrays. Even a read-only view can have a writable parent.
 //   CARMA - the library that converts Armadillo containers into NumPy
 //           arrays; the notebook route returns its results through it.
 //   IA    - intrinsic alignment of galaxy shapes. TATT (tidal
@@ -205,7 +208,8 @@ static arma::Col<Number> copy_column_physics(
   shape_physics(values, 1);
 
   arma::Col<Number> result(values.shape(0));
-  const char* base = static_cast<const char*>(values.request().ptr);
+  const auto info = values.request();
+  const char* base = static_cast<const char*>(info.ptr);
 
   for (py::ssize_t index=0; index<values.shape(0); index++) {
     // std::memcpy copies the bytes of one element without forming a
@@ -238,7 +242,8 @@ static arma::Mat<Number> copy_matrix_physics(
   shape_physics(values, 2);
 
   arma::Mat<Number> result(values.shape(0), values.shape(1));
-  const char* base = static_cast<const char*>(values.request().ptr);
+  const auto info = values.request();
+  const char* base = static_cast<const char*>(info.ptr);
 
   for (py::ssize_t row=0; row<values.shape(0); row++) {
     for (py::ssize_t column=0; column<values.shape(1); column++) {
@@ -366,6 +371,12 @@ physics_ia_3pcf parameters_physics(
   // amplitude follow.
   for (const auto& item : values) {
     const std::string key = py::cast<std::string>(item.first);
+    if ((key == "power_mode" || key == "ct_mode"
+         || key == "suppress_only" || key == "operator_component"
+         || key == "intrinsic_legs")
+        && py::isinstance<py::bool_>(item.second)) {
+      throw py::value_error("IA integer switches cannot be Boolean.");
+    }
     if (key == "a1") {
       parameters.a1 = py::cast<double>(item.second);
     } else if (key == "eta1") {
@@ -403,6 +414,25 @@ physics_ia_3pcf parameters_physics(
     }
   }
 
+  if (!(std::isfinite(parameters.a1) && std::isfinite(parameters.eta1)
+        && std::isfinite(parameters.a2) && std::isfinite(parameters.eta2)
+        && std::isfinite(parameters.bta) && std::isfinite(parameters.ct)
+        && std::isfinite(parameters.zpivot) && parameters.zpivot > -1.0
+        && std::isfinite(parameters.c1rho) && parameters.c1rho > 0.0
+        && std::isfinite(parameters.fb)
+        && std::isfinite(parameters.feedback_amplitude))) {
+    throw py::value_error("IA parameters must be finite and physical.");
+  }
+  if (!(parameters.fb == 0.0 || parameters.feedback_amplitude == 0.0)
+      || !(parameters.power_mode >= 0 && parameters.power_mode <= 2
+           && parameters.ct_mode >= 0 && parameters.ct_mode <= 1
+           && parameters.suppress_only >= 0 && parameters.suppress_only <= 1
+           && parameters.operator_component >= 0
+           && parameters.operator_component <= 4
+           && parameters.intrinsic_legs >= -1
+           && parameters.intrinsic_legs <= 7)) {
+    throw py::value_error("Invalid IA mode or paired feedback settings.");
+  }
   return parameters;
 }
 
@@ -484,7 +514,13 @@ physics_grid_settings_3pcf settings_physics_grid(
           "setting");
         std::exit(1);
       }
-      if (!(py::isinstance<py::int_>(item.second))) {
+      // YAML uses booleans for on/off options, including reference_mode.
+      // Counts and refinement factors require actual integers.
+      const bool toggle = name == "reference_mode" ||
+          name == "prepare_multipoles" || name == "signed_baseline" ||
+          name == "residual_scaling";
+      if (!py::isinstance<py::int_>(item.second) ||
+          (!toggle && py::isinstance<py::bool_>(item.second))) {
         spdlog::critical("3pcf physics interface: interpolation counts must "
           "be integers");
         std::exit(1);
@@ -1406,6 +1442,29 @@ static physics_array points_physics(
     }
   }
 
+  if (!(operation >= 0 && operation <= 4
+        && ((operation == 0 && component >= 0 && component <= 1)
+            || (operation == 2 && component >= 0 && component <= 2)
+            || (operation != 0 && operation != 2)))) {
+    throw py::value_error("Invalid 3pcf operation component.");
+  }
+  for (py::ssize_t row=0; row<sides.shape(0); row++) {
+    const double first = *sides.data(row, 0);
+    const double second = *sides.data(row, 1);
+    const double third = *sides.data(row, 2);
+    const double perimeter = first + second + third;
+    const double largest = std::max(first, std::max(second, third));
+    if (!(first > 0.0 && second > 0.0 && third > 0.0
+          && std::isfinite(perimeter)
+          && 2.0*largest <= perimeter*(1.0 + 32.0*DBL_EPSILON))) {
+      throw py::value_error("3pcf sides must form a finite triangle.");
+    }
+    if (operation != 2 && !(*redshifts.data(row) >= 0.0
+          && *redshifts.data(row) <= physics_model_zmax_3pcf(owner.get()))) {
+      throw py::value_error("3pcf redshifts must be nonnegative.");
+    }
+  }
+
   const int count = static_cast<int>(sides.shape(0));
 
   // Operations 1 and 3 return the nineteen density/E/B leg combinations
@@ -1423,12 +1482,8 @@ static physics_array points_physics(
 
   if (3 == operation) {
     {
-      // py::gil_scoped_release hands back the GIL for this scope:
-      // other Python threads run while the long C evaluation works,
-      // and no OpenMP region starts while the adapter holds the lock.
-      // No Python object may be touched inside the scope, so the
-      // finite check on the output waits until the lock returns.
-      py::gil_scoped_release release;
+      // Keep the GIL while C reads borrowed arrays. OpenMP workers use
+      // only native pointers.
       physics_ia_same_shape_3pcf(owner.get(), &parameters, count, triangles,
         redshift_values, remove_alignment ? 1 : 0, result);
     }
@@ -1452,9 +1507,8 @@ static physics_array points_physics(
         : nullptr,
       physics_projector_destroy_3pcf);
   {
-    // Release the GIL for the C work, as in the operation-3 branch
-    // above; no Python object may be touched until the scope closes.
-    py::gil_scoped_release release;
+    // Keep the GIL while C reads borrowed arrays. OpenMP workers use
+    // only native pointers.
 
     // Each iteration evaluates one physical triangle: three sides plus
     // its redshift, or the shared projector for operation 2. The
@@ -1603,7 +1657,6 @@ static physics_array multipoles_physics(
   double* result_values = result.mutable_data();
   const int ell_count = static_cast<int>(ell.size());
   {
-    py::gil_scoped_release release;
     physics_multipoles_3pcf(owner.get(), &ia, bin_values,
       ell_count, ell_values, lmax, nmu, component, result_values);
   }
@@ -1710,7 +1763,6 @@ static physics_array aperture_full_physics(
   const double* filter_values = filters.data();
   double* output_values = output.mutable_data();
   {
-    py::gil_scoped_release release;
     physics_aperture_full_3pcf(owner.get(), &ia, bin_values,
       ell_count, ell_values, dell_values, phi_count, phi_values, dphi_values,
       filter_count, filter_values, output_values);
@@ -1817,7 +1869,6 @@ static physics_array aperture_grid_physics(
   const double* filter_values = filters.data();
   double* output_values = output.mutable_data();
   {
-    py::gil_scoped_release release;
     physics_grid_aperture_full_3pcf(owner.get(), ell_count, ell_values,
       dell_values, phi_count, phi_values, dphi_values, filter_count,
       filter_values, output_values);
@@ -1855,15 +1906,29 @@ static physics_array projected_grid_physics(
     std::exit(1);
   }
 
+  if (!(component >= 0 && component <= 2)) {
+    throw py::value_error("Projected-grid component must be 0, 1 or 2.");
+  }
+  for (py::ssize_t row=0; row<sides.shape(0); row++) {
+    const double first = *sides.data(row, 0);
+    const double second = *sides.data(row, 1);
+    const double third = *sides.data(row, 2);
+    const double perimeter = first + second + third;
+    const double largest = std::max(first, std::max(second, third));
+    if (!(first > 0.0 && second > 0.0 && third > 0.0
+          && std::isfinite(perimeter)
+          && 2.0*largest <= perimeter*(1.0 + 32.0*DBL_EPSILON))) {
+      throw py::value_error("Projected-grid sides must form a triangle.");
+    }
+  }
   const int count = static_cast<int>(sides.shape(0));
   physics_array output(count);
   const double* triangles = sides.data();
   double* values = output.mutable_data();
 
   {
-    // Release the GIL for the C work (see points_physics); no Python
-    // object may be touched until the scope closes.
-    py::gil_scoped_release release;
+    // Keep the GIL while C reads borrowed arrays. OpenMP workers use
+    // only native pointers.
 
     // Each iteration interpolates the prepared table at one triangle
     // of Fourier sides. The reads are independent because the table is
@@ -1923,7 +1988,6 @@ static physics_array multipoles_grid_physics(
   const double* ell_values = ell.data();
   double* output_values = output.mutable_data();
   {
-    py::gil_scoped_release release;
     physics_grid_multipoles_3pcf(owner.get(), static_cast<int>(nell),
       ell_values, component, output_values);
   }
@@ -2403,7 +2467,6 @@ void bind_threepcf_physics(
     const physics_grid_settings_3pcf configuration
       = settings_physics_grid(settings);
     const int* bin_values = bins.data();
-    py::gil_scoped_release release;
     return std::make_shared<physics_grid_owner_3pcf>(owner, ia, bin_values,
       configuration);
   }, py::arg("bins").noconvert(), py::arg("parameters") = py::dict(),
@@ -2419,7 +2482,7 @@ void bind_threepcf_physics(
     const py::dict& settings
   ) {
     // Validate the [ntriplet,3] bins and read both dictionaries while
-    // the GIL is held: Python objects are off limits once it is released.
+    // the GIL is held. Pass only native data to OpenMP workers.
     shape_physics(bins, 2);
     aligned_physics(bins, alignof(int));
     if (!(3 == bins.shape(1))) {
@@ -2445,13 +2508,12 @@ void bind_threepcf_physics(
     }
 
     // The batch C call shares the triangle and redshift preparation
-    // across all triplets; it runs without the GIL, so the raw pointers
+    // across all triplets; it borrows the input arrays, so the raw pointers
     // are read first.
     const int batch_count = static_cast<int>(bins.shape(0));
     const int* bin_values = bins.data();
     physics_grid_3pcf** prepared_values = prepared.data();
     {
-      py::gil_scoped_release release;
       physics_grid_create_many_3pcf(owner.get(), &ia,
         batch_count, bin_values, &configuration, prepared_values);
     }
@@ -2703,8 +2765,7 @@ void bind_threepcf_physics(
       std::exit(1);
     }
 
-    // Read the dictionary and every raw pointer before the GIL is
-    // released; the batch C call then fills result in place.
+    // Read the dictionary and every raw pointer before the C call; the batch C call then fills result in place.
     const physics_ia_3pcf ia = parameters_physics(parameters);
     physics_array result(ell.size());
     const int* bin_values = bins.data();
@@ -2712,7 +2773,6 @@ void bind_threepcf_physics(
     double* result_values = result.mutable_data();
     const int nell = static_cast<int>(ell.size());
     {
-      py::gil_scoped_release release;
       physics_nla_power_batch_3pcf(owner.get(), &ia, bin_values[0],
         bin_values[1], nell, ell_values, result_values);
     }

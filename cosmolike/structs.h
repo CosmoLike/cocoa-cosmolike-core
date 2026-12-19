@@ -772,7 +772,8 @@ extern FPT FPTkaiser;
 // --------------------------------------------------------------------
 
 void reset_like_struct(void);
-void reset_bary_struct(void);
+void reset_survey_struct(void);
+void reset_pdeltaparams_struct(void);
 void reset_nuisance_struct(void);
 void reset_redshift_struct(void);
 void reset_cosmology_struct(void);

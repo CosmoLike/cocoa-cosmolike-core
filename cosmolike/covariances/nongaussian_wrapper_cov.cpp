@@ -1,3 +1,4 @@
+#include "dimensions_cov.hpp"
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
 #include <armadillo>
@@ -265,6 +266,10 @@ py::tuple covariance_halo_moments_cpp(
 
   const arma::uword na = a.n_elem;
   const arma::uword nk = k.n_cols;
+  if (pair_moments && nk > 65535) {
+    critical("{}: packed mode count exceeds int range", "covariance");
+    exit(1);
+  }
   const arma::uword npair = nk*(nk+1)/2;
   arma::Mat<double> i11(na, nk);
   arma::Cube<double> moments;
@@ -419,6 +424,12 @@ arma::Mat<double> covariance_power_logk_cpp(
     exit(1);
   }
 
+  for (arma::uword entry=0; entry<log10k.n_elem; entry++) {
+    if (!std::isfinite(log10k(entry) + shift)) {
+      critical("{}: shifted log10k must be finite", "covariance_power_logk");
+      exit(1);
+    }
+  }
   // Workspace role 0 holds the log wavenumbers and role 1 receives the
   // power; each row is contiguous, as the C reader requires.
   arma::Mat<double> output(log10k.n_rows, log10k.n_cols);
@@ -520,6 +531,12 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
     exit(1);
   }
 
+  for (arma::uword entry=0; entry<log10s.n_elem; entry++) {
+    if (!std::isfinite(log10s(entry) + shift)) {
+      critical("{}: shifted log10s must be finite", "covariance_tree_averages_logk");
+      exit(1);
+    }
+  }
   // Contiguous copies for the C driver: pair inputs, the log table and
   // the three output rows. The copies are the notebook wrapper's known
   // exploration overhead; the production binding borrows instead.
@@ -870,14 +887,16 @@ arma::Mat<double> covariance_project_connected_cpp(
     exit(1);
   }
 
-  const int nobs = probes.n_elem;   // measured catalog pairs
-  const int nnode = measure.n_elem; // common radial quadrature
-  const int nbin = projected.n_rows/4; // angular bins per statistic
-  arma::Mat<double> output(nobs*nbin, nobs*nbin);
-  const int ntransform = 4*nbin; // combined probe and angular-bin axis
+  const int nobs = checked_count_cov(probes.n_elem, "probes");   // measured catalog pairs
+  const int nnode = checked_count_cov(measure.n_elem, "measure"); // common radial quadrature
+  const int nbin = checked_count_cov(projected.n_rows, "projected")/4; // angular bins per statistic
+  const int ntransform = checked_count_cov(std::uint64_t(4)*nbin, "ntransform");
+  const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
+  arma::Mat<double> output(ndata, ndata);
+  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows"); // combined probe and angular-bin axis
   double** windows = (double**) malloc2d(nobs, nnode);
-  double** matter = (double**) malloc2d(ntransform*ntransform, nnode);
-  double** result = (double**) malloc2d(nobs*nbin, nobs*nbin);
+  double** matter = (double**) malloc2d(nmatter, nnode);
+  double** result = (double**) malloc2d(ndata, ndata);
 
   // Copy by physical indices. C expects the radial node to vary fastest;
   // its assembler supplies probe grouping, integration and parallel work.
@@ -900,8 +919,8 @@ arma::Mat<double> covariance_project_connected_cpp(
       matter, measure.memptr(), result);
 
   // Copy back by (row, column) and release the C workspaces.
-  for (int row=0; row<nobs*nbin; row++) {
-    for (int col=0; col<nobs*nbin; col++) {
+  for (int row=0; row<ndata; row++) {
+    for (int col=0; col<ndata; col++) {
       output(row, col) = result[row][col];
     }
   }

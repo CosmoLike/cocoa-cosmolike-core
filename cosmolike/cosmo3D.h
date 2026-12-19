@@ -72,11 +72,9 @@ void set_chi_bucket_index(void);
 // PkRatio_baryons takes k in (c/H0)^-1 units, like Pdelta, and divides
 // by coverH0 itself; the h/Mpc of the next line's note is its table's k
 // (kintern in cosmo3D.c), not the argument. Declared again below.
-double PkRatio_baryons(double kintern, double a); // k in h/Mpc
 
 // declared only: the core has no definition (init_cosmo_runmode in
 // cosmo3D_interface.cpp selects the run mode)
-void set_run_mode(int ps_mode);
 
 // linear matter power spectrum P_lin(k, a); k in (c/H0)^-1 units,
 // P in (c/H0)^3 units

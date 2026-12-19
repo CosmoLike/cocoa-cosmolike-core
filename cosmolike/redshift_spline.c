@@ -1520,7 +1520,7 @@ double nz_source_photoz(double zz, const int nj)
   // require rebuilding n(z).
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_shear) ||
-      cache[1] != (uint64_t) (1 + Ntable.photoz_interpolation_type
+      cache[1] != (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor) {
     if (NULL == table) {
@@ -1691,7 +1691,7 @@ double nz_source_photoz(double zz, const int nj)
                                        table[ntomo+1], table[i],
                                        z, NULL, &fine[0][i][k]);
         if (status) {
-          printf("gsl_interp_eval_e failed: bin=%d k=%d z=%.10e status=%s\n",
+          log_fatal("gsl_interp_eval_e failed: bin=%d k=%d z=%.10e status=%s",
                  i, k, z, gsl_strerror(status));
           exit(1);
         }
@@ -1708,7 +1708,7 @@ double nz_source_photoz(double zz, const int nj)
     }
     cache[0] = redshift.random_shear;
     // same packed encoding as the rebuild condition above
-    cache[1] = (uint64_t) (1 + Ntable.photoz_interpolation_type
+    cache[1] = (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
   }
@@ -1760,7 +1760,7 @@ double nz_source_photoz(double zz, const int nj)
   // The polynomial is evaluated in Horner form.
   // -----------------------------------------------------------------------
   const double r = (zz - zmin_fine) * inv_dz_fine;
-  const int index = (int) r;
+  const int index = (int) fmin(r, nzbins_fine - 2);
   const double dx = 1.0 / inv_dz_fine;
   const double delx = (r - index) * dx;
   const double dy = fine[0][nj+1][index+1] - fine[0][nj+1][index];
@@ -2070,7 +2070,7 @@ double nz_lens_photoz(double zz, int nj)
   // require rebuilding n(z).
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_clustering) ||
-      cache[1] != (uint64_t) (1 + Ntable.photoz_interpolation_type
+      cache[1] != (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor)
   {
@@ -2153,7 +2153,7 @@ double nz_lens_photoz(double zz, int nj)
         NORM[i] += density * dz_histo;
       }
       if (!(NORM[i] > 0.0)) {
-        log_fatal("zero/negative n(z) normalization for source bin %d", i);
+        log_fatal("zero/negative n(z) normalization for lens bin %d", i);
         exit(1);
       }
       norm += NORM[i];
@@ -2240,7 +2240,7 @@ double nz_lens_photoz(double zz, int nj)
     }
     cache[0] = redshift.random_clustering;
     // same packed encoding as the rebuild condition above
-    cache[1] = (uint64_t) (1 + Ntable.photoz_interpolation_type
+    cache[1] = (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
   }
@@ -2298,7 +2298,7 @@ double nz_lens_photoz(double zz, int nj)
     return 0.0;
   }
   const double r = (zz - zmin_fine) * inv_dz_fine;
-  const int index = (int) r;
+  const int index = (int) fmin(r, nzbins_fine - 2);
   const double dx = 1.0 / inv_dz_fine;
   const double delx = (r - index) * dx;
   const double dy = fine[0][nj+1][index+1] - fine[0][nj+1][index];
@@ -2629,7 +2629,7 @@ double g_tomo(double ainput, const int ni) {
   // cell (z below about dac) returns 0, as does a > amax. The kernels
   // multiply g by f_K(chi(a)), which vanishes as a -> 1.
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); //coarse
-  return (ainput <= amin || ainput > 1.0 - dac) ? 0.0 :
+  return (ainput <= amin || ainput > amax || ainput > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, ainput);
 }
 
@@ -2758,7 +2758,7 @@ double g2_tomo(double a, int ni)
     (void) nz_source_photoz(0.0, 0); // warm cache before threading
 
     // chi at every fine node, serially; Q and R both divide by it
-    double chia[Na];
+    double* chia = (double*) malloc1d(Na);
     for (int i = 0; i < Na; i++) {
       const double c = chi(amin + i * da);
       if (!(c > 0.0)) {
@@ -2800,6 +2800,8 @@ double g2_tomo(double a, int ni)
       }
     }
 
+    free(chia);
+
     cache[0] = Ntable.random;
     cache[1] = cosmology.random;
     cache[2] = nuisance.random_photoz_shear;
@@ -2813,7 +2815,7 @@ double g2_tomo(double a, int ni)
   }
   // Step 3, with the cut at 1 - dac of g_tomo
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
-  return (a <= amin || a > 1.0 - dac) ? 0.0 :
+  return (a <= amin || a > amax || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);
 }
 
@@ -2946,7 +2948,12 @@ double g_lens(double a, int ni)
         const double ap = amin + i * da;
         const double z  = 1.0/ap - 1.0;
         Pint[j][i] = nz_lens_photoz(z, j) / (ap * ap);
-        Qint[j][i] = Pint[j][i] / chi(amin + i * da);
+        const double c = chi(amin + i * da);
+        if (!(c > 0.0)) {
+          log_fatal("g_lens: chi = %g (must be > 0)", c);
+          exit(1);
+        }
+        Qint[j][i] = Pint[j][i] / c;
       }
     }
 
@@ -2981,6 +2988,6 @@ double g_lens(double a, int ni)
 
   // Step 3, with the cut at 1 - dac of g_tomo
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
-  return (a < amin || a > 1.0 - dac) ? 0.0 :
+  return (a <= amin || a > amax || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);
 }

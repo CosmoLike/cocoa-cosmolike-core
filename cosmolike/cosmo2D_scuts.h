@@ -1,5 +1,5 @@
-#ifndef __COSMOLIKE_COSMO2D_SCUTS_H
-#define __COSMOLIKE_COSMO2D_SCUTS_H
+#ifndef COSMOLIKE_COSMO2D_SCUTS_H
+#define COSMOLIKE_COSMO2D_SCUTS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -54,7 +54,7 @@ void limber_krow_blend(
     const double** SCUTS_RESTRICT row0, // left k-row per plane [ntab][nell]
     const double** SCUTS_RESTRICT row1, // right k-row per plane [ntab][nell]
     double** SCUTS_RESTRICT out,        // output rows [ntab][nell]
-    const double t,                     // fixed blend weight
+    const double weight,                // fixed blend weight
     const int nell);                    // row length
 
 // Exact integral of |v| over one interval of width dx, with v linear

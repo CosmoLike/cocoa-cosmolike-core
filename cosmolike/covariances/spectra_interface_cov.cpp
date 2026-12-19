@@ -1,3 +1,5 @@
+#include "dimensions_cov.hpp"
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -154,6 +156,9 @@ static py::dict covariance_limber_spectra(
     const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   )
 {
+  storage_cov(ell, "ell");
+  storage_cov(a_edges, "a_edges");
+
   // Check the inputs and initialized state before any allocation or C
   // call. Both routes stop the process (critical + exit); checking here
   // names the offending argument before any partial C computation.
@@ -199,7 +204,8 @@ static py::dict covariance_limber_spectra(
   // sqrt[(ell-1)ell(ell+1)(ell+2)] is real; check every entry here.
   for (py::ssize_t index=0; index<ell.size(); index++) {
     if (!std::isfinite(ell.data()[index])
-        || ell.data()[index] < 1.0) {
+        || ell.data()[index] < 1.0
+        || ell.data()[index] >= 1.e77) {
       critical("{}: ell must contain finite values >= 1",
         "covariance_limber_spectra");
       exit(1);
@@ -211,6 +217,7 @@ static py::dict covariance_limber_spectra(
   // width between the far boundary and the observer at a=1.
   for (py::ssize_t edge=0; edge<a_edges.size(); edge++) {
     if (!std::isfinite(a_edges.data()[edge])
+        || (edge == 0 && a_edges.data()[edge] < limits.a_min)
         || a_edges.data()[edge] <= 0.0
         || a_edges.data()[edge] >= 1.0
         || (edge > 0
@@ -224,6 +231,10 @@ static py::dict covariance_limber_spectra(
   // Only the supported Gauss-Legendre sizes are accepted (GSL stores
   // the rules through 1024 nodes and generates 2048-8192 when the
   // descriptor is allocated).
+  if (nquad > 0 && a_edges.size()-1 > INT_MAX/nquad) {
+    critical("{}: radial node count exceeds int range", "radial_inputs_cov");
+    exit(1);
+  }
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -322,9 +333,9 @@ static py::dict covariance_limber_spectra(
 
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
-  const int nfield = redshift.clustering_nbin+redshift.shear_nbin;
-  const int npair = nfield*(nfield+1)/2;
-  const int nell = ell.size();
+  const int nfield = checked_count_cov(std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
+  const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
+  const int nell = checked_count_cov(ell.size(), "ell");
 
   // NumPy owns the values; rows only points to their starting addresses
   // for the C interface. The array stays alive throughout the calculation.

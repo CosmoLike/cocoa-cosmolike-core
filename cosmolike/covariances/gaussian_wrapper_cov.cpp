@@ -1,3 +1,5 @@
+#include "dimensions_cov.hpp"
+#include <climits>
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
 #include <armadillo>
@@ -266,6 +268,12 @@ arma::Col<double> covariance_gaussian_wick_cpp(
     const bool include_noise_noise  // retain the pure noise product
   )
 {
+  for (arma::uword index=0; index<cross_noise.n_elem; index++) {
+    if (cross_noise(index) < 0.0) {
+      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick_cpp");
+      exit(1);
+    }
+  }
   matrix_cov(cross_spectra, "cross_spectra");
   vector_cov(cross_noise, "cross_noise");
   if (cross_spectra.n_rows != 4
@@ -325,14 +333,14 @@ arma::Cube<double> covariance_realspace_operator_cpp(
 {
   angles_cov(edges_rad);
   notebook_quadrature_cov(nquad);
-  if (ell_max < 2) {
+  if (ell_max < 2 || ell_max == INT_MAX) {
     critical("{}: ell_max must be at least 2",
       "covariance_realspace_operator_cpp");
     exit(1);
   }
   const arma::uword nbin = edges_rad.n_elem-1;
   arma::Cube<double> output(4, nbin, ell_max+1);
-  double** kernels = (double**) malloc2d(4*nbin, ell_max+1);
+  double** kernels = (double**) malloc2d(checked_count_cov(std::uint64_t(4)*nbin, "malloc2d"), ell_max+1);
   realspace_operator_cov(nbin, edges_rad.memptr(), ell_max, nquad, kernels);
 
   // The C batch combines probe and angular bin into one row index.
@@ -383,7 +391,7 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
   for (arma::uword band=0; band<first.n_elem; band++) {
     if (first(band) < ell_min
         || last(band) < first(band)
-        || last(band) >= ell_min+nell) {
+        || last(band) >= (static_cast<long long>(ell_min)+nell)) {
       critical("{}: band bounds must lie inside the ell grid",
         "covariance_bandpower_operator_cpp");
       exit(1);
@@ -487,7 +495,7 @@ void raw_mask_cov(const arma::Col<double>& mask, const double area)
   }
 
   const double monopole = area*area/(4.0*M_PI);
-  if (std::fabs(mask(0)/monopole-1.0) > 1.e-8) {
+  if (!(monopole > 0.0 && std::fabs(mask(0)/monopole-1.0) <= 1.e-8)) {
     critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
       "raw_mask_cov");
     exit(1);
@@ -630,6 +638,7 @@ static arma::Mat<double> gaussian_matrix_cpp(
   if (ell_min < (realspace ? 2 : 0)
       || !std::isfinite(area_sr)
       || area_sr <= 0.0
+      || !(area_sr/(4.0*M_PI) > 0.0)
       || area_sr > 4.0*M_PI) {
     critical("{}: invalid ell_min or survey area", "gaussian_matrix_cpp");
     exit(1);
@@ -655,11 +664,12 @@ static arma::Mat<double> gaussian_matrix_cpp(
     exit(1);
   }
 
-  const int nell = spectra.n_rows;   // integer multipoles
-  const int nobs = rows.n_rows;      // measured field pairs
-  const int nbin = operators.n_cols; // bins within each observable
+  const int nell = checked_count_cov(spectra.n_rows, "spectra");   // integer multipoles
+  const int nobs = checked_count_cov(rows.n_rows, "rows");      // measured field pairs
+  const int nbin = checked_count_cov(operators.n_cols, "operators"); // bins within each observable
   const int offset = realspace ? 1 : 0; // first field column in rows
-  const int ndata = nobs*nbin;       // dimension of the covariance
+  const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
+  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");       // dimension of the covariance
 
   // Each observable names its probe (real space only) and two fields. An
   // ID outside the field axis would select a spectrum row that is absent.
@@ -701,7 +711,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
   // malloc2d returns one padded block holding its row pointers and rows,
   // so one free releases each workspace.
   arma::Mat<double> output(ndata, ndata);
-  const int nfield = noise.n_elem; // catalogs in each spectrum axis
+  const int nfield = checked_count_cov(noise.n_elem, "noise"); // catalogs in each spectrum axis
+  const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
   const int nprobe = realspace ? 4 : 1; // operator roles
 
   // C reads the observables as one flat int array [nobs,3]. Armadillo
@@ -709,12 +720,12 @@ static arma::Mat<double> gaussian_matrix_cpp(
   // (probe,A,B) triple is contiguous and layout.memptr() is that array.
   arma::Mat<int> layout(3, nobs); // column-major triples, flat (probe,A,B)
 
-  double** power = (double**) malloc2d(nfield*nfield, nell);
+  double** power = (double**) malloc2d(nfield2, nell);
   double** b_power = nullptr;
   if (!b_spectra.is_empty()) {
-    b_power = (double**) malloc2d(nfield*nfield, nell);
+    b_power = (double**) malloc2d(nfield2, nell);
   }
-  double** kernels = (double**) malloc2d(nprobe*nbin, nell);
+  double** kernels = (double**) malloc2d(checked_count_cov(std::uint64_t(nprobe)*nbin, "malloc2d"), nell);
   double** result = (double**) malloc2d(ndata, ndata);
 
   // Row A*nfield+B of power holds C_AB at every multipole; the optional
@@ -975,6 +986,10 @@ void bind_covariance_gaussian_notebook(py::module_& module)
         arma::Cube<double> b_input;
         if (!b_spectra.is_none()) {
           b_input = notebook_input_cov<arma::Cube<double>>(b_spectra, 3);
+          if (b_input.is_empty()) {
+            critical("{}: b_spectra cannot be empty", "gaussian_matrix_cpp");
+            exit(1);
+          }
         }
         return covariance_gaussian_real_cpp(
             spectra_input,

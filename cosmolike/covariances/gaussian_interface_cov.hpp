@@ -19,6 +19,7 @@ using cov_int_array = pybind11::array_t<int, pybind11::array::c_style>;
 // Shared input checks and row-address helpers of the production
 // interfaces, defined in covariances/gaussian_interface_cov.cpp. Every
 // check stops the process (critical + exit) on invalid input.
+void storage_cov(const pybind11::array&, const char*);
 void finite_cov(const cov_array&, const char*);
 void vector_cov(const cov_array&, const char*);
 void matrix_cov(const cov_array&, const char*);

@@ -2053,10 +2053,12 @@ static void sigma2_fields_build(void)
         // g = k^(-bias) Delta^2 = k^(3-bias) P / (2 pi^2).
         const double lnP = left+(source-bracket)*(right-left);
         const double lnk = lnkin+node*dlnk;
-        input[node] = exp(lnP+(3.0-bias)*lnk)/(2.0*M_PI*M_PI);
         if (0 != correct_tail) {
           input[node] = sigma2_tail_residual(lnP, lnk, source, nk,
               bias, &tails);
+        }
+        else {
+          input[node] = exp(lnP+(3.0-bias)*lnk)/(2.0*M_PI*M_PI);
         }
       }
 
@@ -2863,10 +2865,12 @@ static void sigma2_gauss_build(void)
       // g = k^(-bias) Delta^2 = k^(3-bias) P / (2 pi^2)
       const double lnP = left+(source-bracket)*(right-left);
       const double lnk = lnkin+node*dlnk;
-      input[node] = exp(lnP+(3.0-bias)*lnk)/(2.0*M_PI*M_PI);
       if (0 != correct_tail) {
         input[node] = sigma2_tail_residual(lnP, lnk, source, nk,
             bias, &tails);
+      }
+      else {
+        input[node] = exp(lnP+(3.0-bias)*lnk)/(2.0*M_PI*M_PI);
       }
     }
 

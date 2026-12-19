@@ -5,6 +5,7 @@
 #include <spdlog/spdlog.h>
 #include "transform_3pcf.h"
 #include "transform_wrapper.hpp"
+#include "threepcf_interface.hpp"
 
 namespace cosmolike_interface {
 
@@ -70,7 +71,9 @@ arma::Cube<double> coupling_cpp_3pcf(
     std::exit(1);
   }
 
-  const arma::uword count = (arma::uword)(mmax+1)*(lmax+1)*psi.n_elem;
+  const arma::uword count = checked_product_3pcf(
+    {static_cast<size_t>(mmax)+1, static_cast<size_t>(lmax)+1,
+     static_cast<size_t>(psi.n_elem)});
   arma::Col<double> packed(count);
   legendre_coupling_3pcf(lmax, mmax, static_cast<int>(psi.n_elem),
       psi.memptr(), npsi, packed.memptr());
@@ -280,10 +283,13 @@ natural_result_cpp_3pcf natural_cpp_3pcf(
     }
   }
 
-  const arma::uword pairs = (arma::uword)ntheta*ntheta;
-  const arma::uword triangles = pairs*nphi;
-  arma::Col<double> real(4*triangles);
-  arma::Col<double> imag(4*triangles);
+  const arma::uword pairs = checked_product_3pcf(
+    {static_cast<size_t>(ntheta), static_cast<size_t>(ntheta)});
+  const arma::uword triangles = checked_product_3pcf(
+    {static_cast<size_t>(pairs), static_cast<size_t>(nphi)});
+  const arma::uword count = checked_product_3pcf({4, triangles});
+  arma::Col<double> real(count);
+  arma::Col<double> imag(count);
 
   transform_natural_3pcf(plan, packed.memptr(), real.memptr(),
       imag.memptr());

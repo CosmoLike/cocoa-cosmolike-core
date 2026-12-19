@@ -3,6 +3,7 @@
 
 #include "cosmolike/structs.h"
 
+#include <climits>
 #include <cmath>
 #include <utility>
 
@@ -25,8 +26,12 @@ namespace cosmolike_interface
 void init_ntable_lmax(const int lmax) {
   static constexpr std::string_view fname = "init_ntable_lmax"sv;
   debug("{}: {}", fname, errbegins);
-  if (lmax <= 0) {
-    critical("{}: lmax = {} must be > 0", fname, lmax);
+  // Real-space tables store every multipole below the two projection
+  // switches. The Legendre recurrence also needs the endpoint lmax + 1.
+  if (lmax < limits.LMIN_tab || lmax < limits.LMAX_NOLIMBER ||
+      (get_use_lowrank_DD_GG() && lmax < get_lowrank_DD_GG_lmax()) ||
+      lmax == INT_MAX) {
+    critical("{}: lmax = {} outside the active projection range", fname, lmax);
     exit(1);
   }
   Ntable.LMAX = lmax;
@@ -254,6 +259,11 @@ void apply_cosmo2D_accuracy_boost(
     const double integration_accuracy_gg
   )
 {
+  if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
+    critical("Invalid accuracy boost {}", accuracy_boost);
+    exit(1);
+  }
+
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
   // Each probe factor paired with its yaml name, so one loop can check
   // each one and name the bad one in the error message.
@@ -263,7 +273,8 @@ void apply_cosmo2D_accuracy_boost(
     {"integration_accuracy_gg"sv, integration_accuracy_gg},
   };
   for (const auto& [name, factor] : probe_factors) {
-    if (!std::isfinite(factor) || factor <= 0.0) {
+    if (!std::isfinite(factor) || factor <= 0.0 ||
+        factor > INT_MAX / 8192.0) {
       critical("{}: {} = {} must be finite and positive", fname, name, factor);
       exit(1);
     }
@@ -273,27 +284,29 @@ void apply_cosmo2D_accuracy_boost(
     angular_base.ell_dense = Ntable.N_ell[NODES_DENSE];
   }
   Ntable.N_ell[NODES_DENSE] =
-      static_cast<int>(std::ceil(angular_base.ell_dense*accuracy_boost));
+      checked_grid_nodes(angular_base.ell_dense*accuracy_boost, 4);
 
   if (0 == angular_base.dcdlnk_dense) {
     angular_base.dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
   }
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
-      static_cast<int>(std::ceil(angular_base.dcdlnk_dense*accuracy_boost));
+      checked_grid_nodes(angular_base.dcdlnk_dense*accuracy_boost, 4);
 
   if (0 == angular_base.ell_coarse) {
     angular_base.ell_coarse = Ntable.N_ell[NODES_COARSE];
   }
   Ntable.N_ell[NODES_COARSE] =
-      static_cast<int>(std::ceil(angular_base.ell_coarse*accuracy_boost));
+      0 == angular_base.ell_coarse ? 0 :
+      checked_grid_nodes(angular_base.ell_coarse*accuracy_boost, 4);
 
   if (0 == angular_base.dcdlnk_coarse) {
     angular_base.dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
   }
   Ntable.dCX_dlnk_nlnk[NODES_COARSE] =
-      static_cast<int>(std::ceil(angular_base.dcdlnk_coarse*accuracy_boost));
+      0 == angular_base.dcdlnk_coarse ? 0 :
+      checked_grid_nodes(angular_base.dcdlnk_coarse*accuracy_boost, 4);
 
-  Ntable.high_def_integration = int(integration_accuracy);
+  Ntable.high_def_integration = integration_accuracy;
   Ntable.integration_accuracy_ss = integration_accuracy_ss;
   Ntable.integration_accuracy_gs = integration_accuracy_gs;
   Ntable.integration_accuracy_gg = integration_accuracy_gg;

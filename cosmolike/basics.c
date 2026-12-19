@@ -122,7 +122,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
 // ----------------------------------------------------------------------------
   #if defined(__aarch64__) || defined(_M_ARM64)
     #ifndef SIMDE_ARM_NEON_A64V8_NATIVE
-      #warning "SIMDe: NEON is being EMULATED — something is wrong"
+      #warning "SIMDe: NEON is being EMULATED -- something is wrong"
     #endif
   #else
     #ifndef SIMDE_X86_AVX2_NATIVE
@@ -391,6 +391,23 @@ gsl_integration_glfixed_table* malloc_gslint_glfixed_scaled(
 // The caller is responsible for freeing the returned pointer (a single
 // free() releases both the pointer arrays and the data block).
 // ---------------------------------------------------------------------------
+// Keep every allocator product and padded byte count representable. Each
+// dimension is also bounded by the int loop indices used to wire rows.
+static inline void check_allocator_extents(const char* name, long nx,
+    long ny, long nz, long nw)
+{
+  const long extent[4] = {nx, ny, nz, nw};
+  size_t product = 1;
+  for (int i = 0; i < 4; i++) {
+    if (extent[i] < 0 || extent[i] > INT_MAX ||
+        product > SIZE_MAX / 256 / (size_t)(extent[i] ? extent[i] : 1)) {
+      log_fatal("invalid or overflowing array dimensions in %s", name);
+      exit(EXIT_FAILURE);
+    }
+    product *= (size_t)(extent[i] ? extent[i] : 1);
+  }
+}
+
 void**** malloc4d(
     const long nx,  // extent of the 1st dimension
     const long ny,  // extent of the 2nd dimension
@@ -399,28 +416,29 @@ void**** malloc4d(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc4d", nx, ny, nz, nw);
 
-  size_t nxp = nx * sizeof(double***);
+  size_t nxp = (size_t)nx * sizeof(double***);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(double***);
 
-  size_t nxyp = nx * ny * sizeof(double**);
+  size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double**);
   if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
   nxyp = nxyp / sizeof(double**);
 
-  size_t nxyzp = nx * ny * nz * sizeof(double*);
+  size_t nxyzp = (size_t)nx * (size_t)ny * (size_t)nz * sizeof(double*);
   if (nxyzp % align != 0) nxyzp = nxyzp + (align - nxyzp % align);
   nxyzp = nxyzp / sizeof(double*);
 
   // each row of nw doubles, padded
-  size_t nwp = nw * sizeof(double);
+  size_t nwp = (size_t)nw * sizeof(double);
   if (nwp % align != 0) nwp = nwp + (align - nwp % align);
   nwp = nwp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double***) +
                  nxyp * sizeof(double**) +
                  nxyzp * sizeof(double*) +
-                 nx * ny * nz * nwp * sizeof(double);
+                 (size_t)nx * (size_t)ny * nz * nwp * sizeof(double);
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -431,7 +449,7 @@ void**** malloc4d(
   double**** tab = (double****) raw_block;
 
   // Start of each region inside the block, in bytes: the first table
-  // (tab, nx entries), then lvl3 (nx*ny), lvl2 (nx*ny*nz) and the rows
+  // (tab, nx entries), then lvl3 ((size_t)nx*ny), lvl2 ((size_t)nx*(size_t)ny*nz) and the rows
   // of data, each region padded to 64 bytes as computed above.
   double*** lvl3 = (double***) ((char*) raw_block +
                                 nxp * sizeof(double***));
@@ -448,11 +466,11 @@ void**** malloc4d(
   // i writes its own entries, so the iterations run in parallel.
   #pragma omp parallel for
   for (int i = 0; i < nx; ++i) {
-    tab[i] = lvl3 + i * ny;
+    tab[i] = lvl3 + (size_t)i * ny;
     for (int j = 0; j < ny; ++j) {
-      tab[i][j] = lvl2 + (ny * i + j) * nz;
+      tab[i][j] = lvl2 + ((size_t)ny * i + j) * nz;
       for (int k = 0; k < nz; ++k)
-        tab[i][j][k] = data + ((ny * i + j) * nz + k) * nwp;
+        tab[i][j][k] = data + (((size_t)ny * i + j) * nz + k) * nwp;
     }
   }
   return (void****) tab;
@@ -475,25 +493,26 @@ void*** malloc3d(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc3d", nx, ny, nz, 1);
 
   // first pointer table: nx double** pointers
-  size_t nxp = nx * sizeof(double**);
+  size_t nxp = (size_t)nx * sizeof(double**);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(double**);
 
-  // second pointer table: nx*ny double* pointers
-  size_t nxyp = nx * ny * sizeof(double*);
+  // second pointer table: (size_t)nx*ny double* pointers
+  size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double*);
   if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
   nxyp = nxyp / sizeof(double*);
 
   // each row of nz doubles, padded
-  size_t nzp = nz * sizeof(double);
+  size_t nzp = (size_t)nz * sizeof(double);
   if (nzp % align != 0) nzp = nzp + (align - nzp % align);
   nzp = nzp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double**) +
                  nxyp * sizeof(double*) +
-                 nx * ny * nzp * sizeof(double);
+                 (size_t)nx * (size_t)ny * nzp * sizeof(double);
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -504,11 +523,11 @@ void*** malloc3d(
   #pragma omp parallel for
   for (int i = 0; i < nx; ++i) {
     tab[i] = (double**) ((char*) raw_block +
-             nxp * sizeof(double**)) + ny * i;
+             nxp * sizeof(double**)) + (size_t)ny * i;
     for (int j = 0; j < ny; ++j) {
       tab[i][j] = (double*) ((char*) raw_block +
                   nxp * sizeof(double**) +
-                  nxyp * sizeof(double*)) + nzp * (ny * i + j);
+                  nxyp * sizeof(double*)) + nzp * ((size_t)ny * i + j);
     }
   }
   return (void***) tab;
@@ -531,13 +550,14 @@ void** malloc2d_int(
   )
 {
   const size_t align = 64;
-  size_t nxp = nx * sizeof(int*);
+  check_allocator_extents("malloc2d_int", nx, ny, 1, 1);
+  size_t nxp = (size_t)nx * sizeof(int*);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(int*);
-  size_t nyp = ny * sizeof(int);
+  size_t nyp = (size_t)ny * sizeof(int);
   if (nyp % align != 0) nyp = nyp + (align - nyp % align);
   nyp = nyp / sizeof(int);
-  size_t nbytes = sizeof(int*)*nxp + sizeof(int)*nx*nyp;
+  size_t nbytes = sizeof(int*)*nxp + sizeof(int)*(size_t)nx*nyp;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -548,7 +568,7 @@ void** malloc2d_int(
   for (int i = 0; i < nx; ++i) {
     // with padding, the copy needs the byte-level cast
     // (char*) raw_block + nxp*sizeof(int*) to get the exact padded offset
-    tab[i] = (int*) ((char*) raw_block + nxp*sizeof(int*)) + i * nyp;
+    tab[i] = (int*) ((char*) raw_block + nxp*sizeof(int*)) + (size_t)(size_t)i * nyp;
   }
   return (void**) tab;
 }
@@ -570,16 +590,17 @@ void** malloc2d(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc2d", nx, ny, 1, 1);
 
-  size_t nxp = nx * sizeof(double*);
+  size_t nxp = (size_t)nx * sizeof(double*);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp/sizeof(double*);
 
-  size_t nyp = ny * sizeof(double);
+  size_t nyp = (size_t)ny * sizeof(double);
   if (nyp % align != 0) nyp = nyp + (align - nyp % align);
   nyp = nyp/sizeof(double);
 
-  size_t nbytes = sizeof(double*)*nxp+sizeof(double)*nx*nyp;
+  size_t nbytes = sizeof(double*)*nxp+sizeof(double)*(size_t)nx*nyp;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -591,7 +612,7 @@ void** malloc2d(
   for (int i = 0; i < nx; ++i) {
     // with padding, the byte-level cast (char*) raw_block plus
     // nxp*sizeof(double*) bytes gives the exact padded start of the data
-    tab[i] = (double*) ((char*) raw_block + nxp*sizeof(double*)) + i * nyp;
+    tab[i] = (double*) ((char*) raw_block + nxp*sizeof(double*)) + (size_t)(size_t)i * nyp;
   }
   return (void**) tab;
 }
@@ -610,7 +631,8 @@ void* malloc1d_int(
   )
 {
   const size_t align = 64;
-  size_t nxp = nx * sizeof(int);
+  check_allocator_extents("malloc1d_int", nx, 1, 1, 1);
+  size_t nxp = (size_t)nx * sizeof(int);
   if (0 == nxp) nxp = align;
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   void* vec = NULL;
@@ -634,7 +656,8 @@ void* malloc1d(
   )
 {
   const size_t align = 64;
-  size_t nxp = nx * sizeof(double);
+  check_allocator_extents("malloc1d", nx, 1, 1, 1);
+  size_t nxp = (size_t)nx * sizeof(double);
   if (0 == nxp) nxp = align;
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   void* vec = NULL;
@@ -659,6 +682,7 @@ void* calloc1d(
     const int nx   // number of double elements to allocate
   )
 {
+  check_allocator_extents("calloc1d", nx, 1, 1, 1);
   size_t nbytes = sizeof(double) * nx;
   if (0 == nbytes) nbytes = 64;
   void* vec = NULL;
@@ -762,17 +786,18 @@ void** malloc2d_fftwc(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc2d_fftwc", nx, ny, 1, 1);
 
-  size_t nxp = nx * sizeof(fftw_complex*);
+  size_t nxp = (size_t)nx * sizeof(fftw_complex*);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(fftw_complex*);
 
-  size_t nyp = ny * sizeof(fftw_complex);
+  size_t nyp = (size_t)ny * sizeof(fftw_complex);
   if (nyp % align != 0) nyp = nyp + (align - nyp % align);
   nyp = nyp / sizeof(fftw_complex);
 
   size_t nbytes = sizeof(fftw_complex*) * nxp +
-                 sizeof(fftw_complex)  * nx * nyp;
+                 sizeof(fftw_complex)  * (size_t)nx * nyp;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -785,7 +810,7 @@ void** malloc2d_fftwc(
     ((char*) raw_block + sizeof(fftw_complex*) * nxp);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = data + i * nyp;
+    tab[i] = data + (size_t)(size_t)i * nyp;
   }
   return (void**) tab;
 }
@@ -810,13 +835,14 @@ void** malloc2d_fftwp(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc2d_fftwp", nx, ny, 1, 1);
 
-  size_t nxp = nx * sizeof(fftw_plan*);
+  size_t nxp = (size_t)nx * sizeof(fftw_plan*);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(fftw_plan*);
 
   size_t nbytes = sizeof(fftw_plan*) * nxp +
-                 sizeof(fftw_plan)  * nx * ny;
+                 sizeof(fftw_plan)  * (size_t)nx * ny;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -829,7 +855,7 @@ void** malloc2d_fftwp(
     ((char*) raw_block + sizeof(fftw_plan*) * nxp);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = data + i * ny;
+    tab[i] = data + (size_t)i * ny;
   }
   return (void**) tab;
 }
@@ -854,13 +880,14 @@ void*** malloc2d_ptr(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc2d_ptr", nx, ny, 1, 1);
 
-  size_t nxp = nx * sizeof(double**);
+  size_t nxp = (size_t)nx * sizeof(double**);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(double**);
 
   size_t nbytes = sizeof(double**) * nxp +
-                 sizeof(double*)  * nx * ny;
+                 sizeof(double*)  * (size_t)nx * ny;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -873,7 +900,7 @@ void*** malloc2d_ptr(
     ((char*) raw_block + sizeof(double**) * nxp);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = data + i * ny;
+    tab[i] = data + (size_t)i * ny;
   }
   return (void***) tab;
 }
@@ -895,18 +922,19 @@ void**** malloc3d_ptr(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc3d_ptr", nx, ny, nz, 1);
 
-  size_t nxp = nx * sizeof(double***);
+  size_t nxp = (size_t)nx * sizeof(double***);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(double***);
 
-  size_t nxyp = nx * ny * sizeof(double**);
+  size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double**);
   if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
   nxyp = nxyp / sizeof(double**);
 
   size_t nbytes = sizeof(double***) * nxp +
                  sizeof(double**)  * nxyp +
-                 sizeof(double*)   * nx * ny * nz;
+                 sizeof(double*)   * (size_t)nx * (size_t)ny * nz;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -922,9 +950,9 @@ void**** malloc3d_ptr(
                        + sizeof(double**)  * nxyp);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = mid + i * ny;
+    tab[i] = mid + (size_t)i * ny;
     for (int j = 0; j < ny; j++) {
-      tab[i][j] = slots + (i * ny + j) * nz;
+      tab[i][j] = slots + ((size_t)i * ny + j) * nz;
     }
   }
   return (void****) tab;
@@ -951,22 +979,23 @@ void*** malloc3d_complex(
   )
 {
   const size_t align = 64;
+  check_allocator_extents("malloc3d_complex", nx, ny, nz, 1);
 
-  size_t nxp = nx * sizeof(double complex**);
+  size_t nxp = (size_t)nx * sizeof(double complex**);
   if (nxp % align != 0) nxp = nxp + (align - nxp % align);
   nxp = nxp / sizeof(double complex**);
 
-  size_t s2p = nx * ny * sizeof(double complex*);
+  size_t s2p = (size_t)nx * (size_t)ny * sizeof(double complex*);
   if (s2p % align != 0) s2p = s2p + (align - s2p % align);
   s2p = s2p / sizeof(double complex*);
 
-  size_t nzp = nz * sizeof(double complex);
+  size_t nzp = (size_t)nz * sizeof(double complex);
   if (nzp % align != 0) nzp = nzp + (align - nzp % align);
   nzp = nzp / sizeof(double complex);
 
   size_t nbytes = sizeof(double complex**) * nxp +
                  sizeof(double complex*)  * s2p +
-                 sizeof(double complex)   * nx * ny * nzp;
+                 sizeof(double complex)   * (size_t)nx * (size_t)ny * nzp;
   if (0 == nbytes) nbytes = align;
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
@@ -982,34 +1011,12 @@ void*** malloc3d_complex(
                          sizeof(double complex*)  * s2p);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = lvl2 + i * ny;
+    tab[i] = lvl2 + (size_t)i * ny;
     for (int j = 0; j < ny; j++) {
-      tab[i][j] = data + ((long)(ny * i) + j) * nzp;
+      tab[i][j] = data + ((size_t)ny * i + j) * nzp;
     }
   }
   return (void***) tab;
-}
-
-// ---------------------------------------------------------------------------
-// Return the smaller of two doubles.
-// ---------------------------------------------------------------------------
-double fmin(
-    const double a,  // first value
-    const double b   // second value
-  )
-{
-  return a < b ? a : b;
-}
-
-// ---------------------------------------------------------------------------
-// Return the larger of two doubles.
-// ---------------------------------------------------------------------------
-double fmax(
-    const double a,  // first value
-    const double b   // second value
-  )
-{
-  return a > b ? a : b;
 }
 
 // ---------------------------------------------------------------------------
@@ -1038,11 +1045,18 @@ bin_avg set_bin_average(
   static double** xminmax = NULL;
   static int ntheta = 0;
   static uint64_t cache [MAX_SIZE_ARRAYS];
+  static int lmax = -1;
 
+  if (i_theta < 0 || i_theta >= Ntable.Ntheta || j_L < 0 ||
+      j_L > Ntable.LMAX) {
+    log_fatal("set_bin_average: angular bin or multipole index out of range");
+    exit(EXIT_FAILURE);
+  }
   if (Ntable.Ntheta == 0) {
     log_fatal("Ntable.Ntheta not initialized"); exit(EXIT_FAILURE);
   }
-  if (NULL == P || (ntheta != Ntable.Ntheta) || fdiff2(cache[0], Ntable.random))
+  if (NULL == P || (ntheta != Ntable.Ntheta) || (lmax != Ntable.LMAX) ||
+      fdiff2(cache[0], Ntable.random))
   {
     if (NULL != P) {
       free(P);
@@ -1068,31 +1082,39 @@ bin_avg set_bin_average(
     // valid Legendre arguments, then let GSL fill P_l and dP_l/dx at the
     // two edges for every l = 0 .. LMAX. Each iteration writes only the
     // rows of its own bin.
-    #pragma omp parallel for
+    int legendre_error = 0;
+    #pragma omp parallel for reduction(|:legendre_error)
     for (int i=0; i<Ntable.Ntheta; i++) {
       if (fabs(xminmax[0][i]) > 1) {
-        log_fatal("logical error: Legendre argument xmin = %.3e>1", xminmax[0][i]);
-        exit(EXIT_FAILURE);
+        legendre_error = 1;
+        continue;
       }
       if (fabs(xminmax[1][i]) > 1) {
-        log_fatal("logical error: Legendre argument xmax = %.3e>1", xminmax[1][i]);
-        exit(EXIT_FAILURE);
+        legendre_error = 1;
+        continue;
       }
       
       int status = 
       gsl_sf_legendre_Pl_deriv_array(Ntable.LMAX, xminmax[0][i], Pmin[i], dPmin[i]);
       if (status) {
-        log_fatal(gsl_strerror(status)); exit(EXIT_FAILURE);
+        legendre_error = 1;
+        continue;
       }
       status = 
       gsl_sf_legendre_Pl_deriv_array(Ntable.LMAX, xminmax[1][i], Pmax[i], dPmax[i]);
       if (status) {
-        log_fatal(gsl_strerror(status)); exit(EXIT_FAILURE);
+        legendre_error = 1;
       } 
+    }
+
+    if (legendre_error) {
+      log_fatal("set_bin_average: invalid Legendre argument or GSL failure");
+      exit(EXIT_FAILURE);
     }
 
     // the cache keys of the table just built
     ntheta = Ntable.Ntheta;
+    lmax = Ntable.LMAX;
     cache[0] = Ntable.random;
   }
 
@@ -1131,12 +1153,19 @@ double interpol1d(
     const double x          // query point at which to interpolate
   )
 {
+  if (!isfinite(x)) {
+    log_fatal("interpol1d: nonfinite query");
+    exit(EXIT_FAILURE);
+  }
   double ans;
   if (x < a) {  
     ans = f[0]; // constant extrapolation
   }
   else {
     const double r = (x - a) / dx;
+    if (r >= n - 1) {
+      return f[n-1];
+    }
     const int i = (int) floor(r);
     if (i + 1 >= n) {
       ans = f[n-1]; // constant extrapolation
@@ -1228,7 +1257,8 @@ void histogram_upsample_uniform(
   // not make the overlap walk extend beyond the original histogram.
   fine[nfine] = edges[nbins];
 
-  #pragma omp parallel for schedule(static)
+  int invalid_normalization = 0;
+  #pragma omp parallel for schedule(static) reduction(|:invalid_normalization)
   for (int i = 0; i < nhist; i++) {
     const double* restrict h = hist[i];
     double* restrict y = table[i];
@@ -1241,8 +1271,8 @@ void histogram_upsample_uniform(
     }
 
     if (!(norm > 0.0) || !isfinite(norm)) {
-      log_fatal("zero/negative/nonfinite n(z) normalization for bin %d", i);
-      exit(1);
+      invalid_normalization = 1;
+      continue;
     }
 
     // Walk both ordered grids together. Keep k between output cells:
@@ -1269,6 +1299,10 @@ void histogram_upsample_uniform(
       // width makes its integral recover the collected normalized area.
       y[j] = area / ((fine[j + 1] - fine[j]) * norm);
     }
+  }
+  if (invalid_normalization) {
+    log_fatal("zero/negative/nonfinite n(z) normalization");
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -1329,7 +1363,7 @@ void spline_coeffs_uniform(
   // interior row reads c_{i-1} + 4 c_i + c_{i+1} = rhs_i with
   // rhs_i = (3/dx^2)(y_{i-1} - 2 y_i + y_{i+1}), and the natural
   // boundaries pin c_0 = c_{n-1} = 0.
-  double* scratch = (double*) malloc(n * sizeof(double));
+  double* scratch = (double*) malloc1d_generic(n, sizeof(double));
   const double inv_dx2 = 3.0 / (dx * dx); // the right side's scale
 
   c[0] = 0.0;       // natural boundary: S'' = 0 at the first node
@@ -1495,14 +1529,14 @@ void spline2d_upsample_uniform(
   double*** w = (double***) malloc3d(4, nxc, nyf);
   double** tmp = w[0];
   const int ncmax = (nxc > nyc) ? nxc : nyc;
-  double* cbuf = (double*) malloc(ncmax * sizeof(double)); // 1D spline c
+  double* cbuf = (double*) malloc1d_generic(ncmax, sizeof(double)); // 1D spline c
 
   // pass 1 (along y): each coarse row onto the fine columns. Fine
   // column j has the same interval q and offset del in every row
   // (qy, ey), and b, d are per coarse interval (by, dy), so no
   // division runs per fine node.
-  int* qy = (int*) malloc(nyf * sizeof(int));
-  double* ey = (double*) malloc(nyf * sizeof(double));
+  int* qy = (int*) malloc1d_generic(nyf, sizeof(int));
+  double* ey = (double*) malloc1d_generic(nyf, sizeof(double));
   for (int j=0; j<nyf; j++) {
     // position of fine column j in coarse spacings: uniform grids with
     // shared endpoints, so the interval index is a cast - no search
@@ -1514,8 +1548,8 @@ void spline2d_upsample_uniform(
     qy[j] = q;
     ey[j] = (r - q) * dyc; // offset inside the interval
   }
-  double* by = (double*) malloc((nyc - 1) * sizeof(double));
-  double* dy = (double*) malloc((nyc - 1) * sizeof(double));
+  double* by = (double*) malloc1d_generic(nyc - 1, sizeof(double));
+  double* dy = (double*) malloc1d_generic(nyc - 1, sizeof(double));
   for (int i=0; i<nxc; i++) {
     // natural cubic spline through this row: cbuf[q] = S''(y_q)/2
     spline_coeffs_uniform(zc[i], nyc, dyc, cbuf);
@@ -1549,7 +1583,7 @@ void spline2d_upsample_uniform(
   double** cx = w[1];
   double** bx = w[2];
   double** dx3 = w[3];
-  double* mq = (double*) malloc(nxc * sizeof(double));
+  double* mq = (double*) malloc1d_generic(nxc, sizeof(double));
   const double inv_dx2 = 3.0 / (dxc * dxc); // the right side's scale
   mq[0] = 0.0; // row 1 has no subdiagonal term to eliminate
   // natural boundaries: S'' = 0 at the first and last x node
@@ -1755,7 +1789,7 @@ void spline2d_upsample_uniform(
 // Terminates the program if the file cannot be opened.
 // ---------------------------------------------------------------------------
 int line_count(
-    char* filename  // path to the text file
+    const char* filename  // path to the text file
   )
 {  
   FILE* ein = fopen(filename, "r");
@@ -1765,28 +1799,17 @@ int line_count(
     exit(1);
   }
   
-  int ch = 0; 
-  int prev = 0; 
+  int ch = 0;
+  int last = EOF;
   int nlines = 0;
-
-  do 
-  {
-    prev = ch;
-    
-    ch = fgetc(ein);
-    
-    if (ch == '\n')
-    {
+  while ((ch = fgetc(ein)) != EOF) {
+    if (ch == '\n') {
       nlines++;
     }
-  } while (ch != EOF);
-  
+    last = ch;
+  }
   fclose(ein);
-  
-  // last line might not end with "\n". 
-  // However, if previous character does, then the last line is empty
-  if (ch != '\n' && prev != '\n' && nlines != 0) 
-  {
+  if (last != EOF && last != '\n') {
     nlines++;
   }
   return nlines;
@@ -1824,25 +1847,41 @@ double interpol2d(
   double t, dt, s, ds;
   int i, j;
   
-  if (x < ax) 
+  if (!isfinite(x) || !isfinite(y)) {
+    log_fatal("interpol2d: nonfinite query");
+    exit(EXIT_FAILURE);
+  }
+  if (x < ax) {
     return 0.;
-  if (x > bx) 
+  }
+  if (x > bx) {
     return 0.;
+  }
 
   t = (x - ax) / dx;
-  i = (int)(floor(t));
+  if (!isfinite(t)) {
+    log_fatal("interpol2d: invalid x grid coordinate");
+    exit(EXIT_FAILURE);
+  }
+  i = t >= nx - 1 ? nx - 1 : (int)floor(t);
   dt = t - i;
   
   if (y < ay) 
   {
-    return ((1. - dt) * f[i][0] + dt * f[i + 1][0]) + (y - ay);
+    return (i + 1 == nx ? f[i][0] :
+      (1. - dt) * f[i][0] + dt * f[i + 1][0]) + (y - ay);
   } 
   else if (y > by) 
   {
-    return ((1. - dt) * f[i][ny - 1] + dt * f[i + 1][ny - 1]) + (y - by);
+    return (i + 1 == nx ? f[i][ny - 1] :
+      (1. - dt) * f[i][ny - 1] + dt * f[i + 1][ny - 1]) + (y - by);
   }
   s = (y - ay) / dy;
-  j = (int)(floor(s));
+  if (!isfinite(s)) {
+    log_fatal("interpol2d: invalid y grid coordinate");
+    exit(EXIT_FAILURE);
+  }
+  j = s >= ny - 1 ? ny - 1 : (int)floor(s);
   ds = s - j;
   
   if ((i + 1 == nx) && (j + 1 == ny)) 

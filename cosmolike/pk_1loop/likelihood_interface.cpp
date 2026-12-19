@@ -122,7 +122,11 @@ arma::vec IPk::compute_data_vector(
     theory.tail(this->nbao_) = bao;
   }
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-  return this->window_ * theory;
+  arma::vec result = this->window_ * theory;
+  if (!result.is_finite()) {
+    throw std::invalid_argument("IPk: non-finite windowed theory");
+  }
+  return result;
 }
 
 void IPk::set_basis(const arma::mat& raw_basis, const arma::vec& bao)
@@ -172,7 +176,11 @@ arma::vec IPk::compute_data_vector_from_coefficients(
     throw std::invalid_argument("IPk: expected 19 finite REPT coefficients");
   }
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-  return this->windowed_basis_ * coefficients + this->windowed_bao_;
+  arma::vec result = this->windowed_basis_ * coefficients + this->windowed_bao_;
+  if (!result.is_finite()) {
+    throw std::invalid_argument("IPk: non-finite coefficient prediction");
+  }
+  return result;
 }
 
 double IPk::get_chi2(const arma::vec& model) const

@@ -46,10 +46,10 @@ class BaryonScenario
     bool is_scenarios_set() const;
 
     // store the PCs (layout of eigenvectors_ below)
-    void set_pcs(arma::Mat<double> eigenvectors);
+    void set_pcs(const arma::Mat<double>& eigenvectors);
 
     // record the path of the HDF5 scenario library
-    void set_sims_file(std::string data_sims);
+    void set_sims_file(const std::string& data_sims);
 
     // record the library file, then register the scenarios; a token
     // "root-a-b" expands to the tags min(a,b) .. max(a,b) - 1
@@ -67,7 +67,7 @@ class BaryonScenario
     arma::Mat<double> get_pcs() const;
 
     // one entry: ci = data-vector entry (full layout), cj = PC index
-    double get_pcs(const int ci, const int cj) const;
+    double get_pcs(const int row, const int col) const;
 
     // path recorded by set_sims_file
     std::string get_allsims_file() const;

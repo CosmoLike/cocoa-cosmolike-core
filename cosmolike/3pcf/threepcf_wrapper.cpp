@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <spdlog/spdlog.h>
 #include "threepcf_wrapper.hpp"
+#include "threepcf_interface.hpp"
 #include "threepcf.h"
 
 namespace cosmolike_interface {
@@ -94,7 +95,8 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
   const int ntriangle = nd2*nd3*nphi;
 
   const arma::Col<double> packed_filters = pack_matrix_3pcf(filters);
-  const arma::uword nweight = arma::uword(nfilter)*4*ntriangle;
+  const arma::uword nweight = checked_product_3pcf(
+    {static_cast<size_t>(nfilter), 4, static_cast<size_t>(ntriangle)});
   arma::Col<double> weights_real(nweight);
   arma::Col<double> weights_imag(nweight);
 
@@ -160,7 +162,8 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
   const arma::Col<double> packed_wi = pack_cube_3pcf(weights_imag);
   const arma::Col<double> packed_gr = pack_cube_3pcf(gamma_real);
   const arma::Col<double> packed_gi = pack_cube_3pcf(gamma_imag);
-  arma::Col<double> output(arma::uword(nsample)*nfilter);
+  arma::Col<double> output(checked_product_3pcf(
+    {static_cast<size_t>(nsample), static_cast<size_t>(nfilter)}));
 
   aperture_apply_3pcf(nfilter, ntriangle, nsample, packed_wr.memptr(),
       packed_wi.memptr(), packed_gr.memptr(), packed_gi.memptr(),
@@ -207,10 +210,10 @@ arma::Col<double> covariance_xi_cpp_3pcf(
   const size_t ntheta = theta.n_cols;
   const size_t nell = ell.n_elem;
 
-  arma::Col<double> angles(nrow*ntheta);
-  arma::Col<double> weights(nrow*ntheta);
-  arma::Col<double> even(nrow*nell);
-  arma::Col<double> odd(nrow*nell);
+  arma::Col<double> angles(checked_product_3pcf({nrow, ntheta}));
+  arma::Col<double> weights(checked_product_3pcf({nrow, ntheta}));
+  arma::Col<double> even(checked_product_3pcf({nrow, nell}));
+  arma::Col<double> odd(checked_product_3pcf({nrow, nell}));
 
   // Packing changes memory order only. Each physical row keeps its
   // separation weights and E/B spectra together before entering C.

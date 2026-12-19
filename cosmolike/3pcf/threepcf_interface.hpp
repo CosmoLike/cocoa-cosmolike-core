@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <initializer_list>
 #include <type_traits>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -38,6 +39,23 @@ using int_array_3pcf = pybind11::array_t<int, pybind11::array::c_style>;
 // Returns:
 //   the product of the dimensions: the number of array elements
 // ---------------------------------------------------------------------------
+inline size_t checked_product_3pcf(
+  const std::initializer_list<size_t> factors
+)
+{
+  size_t product = 1;
+  for (const size_t factor : factors) {
+    if (factor != 0 && product > SIZE_MAX/factor) {
+      throw pybind11::value_error("3pcf array element count overflows.");
+    }
+    product *= factor;
+  }
+  if (product > SIZE_MAX/sizeof(double)) {
+    throw pybind11::value_error("3pcf array byte count overflows.");
+  }
+  return product;
+}
+
 inline size_t input_count_3pcf(
   // axis lengths of the requested C-order storage
   const std::vector<pybind11::ssize_t>& shape
@@ -275,8 +293,9 @@ inline void lower_bound_3pcf(
   )
 {
   for (py::ssize_t index=0; index<values.size(); index++) {
-    if (0.0 > values.data()[index]
-        || (strict && 0.0 == values.data()[index])) {
+    if (!std::isfinite(values.data()[index])
+        || !(strict ? values.data()[index] > 0.0
+                    : values.data()[index] >= 0.0)) {
       spdlog::critical("3pcf interface: {} violates its lower bound", name);
       std::exit(1);
     }

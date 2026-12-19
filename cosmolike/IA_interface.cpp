@@ -172,17 +172,21 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
     critical(errorns2, fname, "shear_Nbin", 0);
     exit(1);
   }
-  if (redshift.shear_nbin > static_cast<int>(A1.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, A1.n_elem, redshift.shear_nbin);
-    exit(1);
-  }
-  if (redshift.shear_nbin > static_cast<int>(A2.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.shear_nbin);
-    exit(1);
-  }
-  if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin);
-    exit(1);
+  // A power law uses two coefficients per amplitude and one b_TA.
+  // Binned amplitudes instead need one value for each source bin.
+  if (IA_REDSHIFT_EVOLUTION != nuisance.IA) {
+    if (redshift.shear_nbin > static_cast<int>(A1.n_elem)) [[unlikely]] {
+      critical(errorsz1d, fname, erriiwz, A1.n_elem, redshift.shear_nbin);
+      exit(1);
+    }
+    if (redshift.shear_nbin > static_cast<int>(A2.n_elem)) [[unlikely]] {
+      critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.shear_nbin);
+      exit(1);
+    }
+    if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
+      critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin);
+      exit(1);
+    }
   }
 
   // INTRINSIC ALIGNMENT -----------------------------------------
@@ -206,8 +210,8 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
   if (nuisance.IA == IA_REDSHIFT_BINNING)
   {
     for (int i=0; i<redshift.shear_nbin; i++) {
-      if (std::isnan(A1(i)) || std::isnan(A2(i)) ||
-          std::isnan(BTA(i))) [[unlikely]] {
+      if (!std::isfinite(A1(i)) || !std::isfinite(A2(i)) ||
+          !std::isfinite(BTA(i))) [[unlikely]] {
         critical(errnance2, fname, i, errnance);
         exit(1);
       }
@@ -228,16 +232,16 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
   {
     // the power law reads A1(0), A1(1), A2(0), A2(1) and BTA(0)
     if (A1.n_elem < 2 ||
-        A2.n_elem < 2) [[unlikely]] {
+        A2.n_elem < 2 || BTA.n_elem < 1) [[unlikely]] {
       critical("{}: the IA power law needs two entries of A1 and A2 "
-               "(amplitude, redshift exponent)", fname);
+               "(amplitude, redshift exponent) and one b_TA", fname);
       exit(1);
     }
-    if (std::isnan(A1(0)) ||
-        std::isnan(A1(1)) ||
-        std::isnan(A2(0)) ||
-        std::isnan(A2(1)) ||
-        std::isnan(BTA(0))) [[unlikely]] {
+    if (!std::isfinite(A1(0)) ||
+        !std::isfinite(A1(1)) ||
+        !std::isfinite(A2(0)) ||
+        !std::isfinite(A2(1)) ||
+        !std::isfinite(BTA(0))) [[unlikely]] {
       critical(errnance2, fname, 0, errnance);
       exit(1);
     }
@@ -245,13 +249,14 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
     // the pivot 1 + z0 of ((1 + z)/(1 + z0))^eta, then store a changed
     // power law and flag the key
     constexpr double one_plus_ia_reference_redshift = 1.62;
-    nuisance.oneplusz0_ia = one_plus_ia_reference_redshift;
-    if (fdiff(nuisance.ia[0][0],A1(0)) ||
+    if (fdiff(nuisance.oneplusz0_ia, one_plus_ia_reference_redshift) ||
+        fdiff(nuisance.ia[0][0],A1(0)) ||
         fdiff(nuisance.ia[0][1],A1(1)) ||
         fdiff(nuisance.ia[1][0],A2(0)) ||
         fdiff(nuisance.ia[1][1],A2(1)) ||
         fdiff(nuisance.ia[2][0],BTA(0)))
     {
+      nuisance.oneplusz0_ia = one_plus_ia_reference_redshift;
       nuisance.ia[0][0] = A1(0);
       nuisance.ia[0][1] = A1(1);
       nuisance.ia[1][0] = A2(0);

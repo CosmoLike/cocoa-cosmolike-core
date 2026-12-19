@@ -186,6 +186,7 @@ class DataVectorLayout {
     // Every Fourier layout uses the band centers; append_cmb_blocks also
     // sets it in real space when the unbinned kk spectrum is enabled.
     bool uses_band_centers;
+    int shear_band_limit = 0; // highest ell cut of an enabled Fourier ss block
     std::string init_name;           // the Python loader named in errors
     std::vector<DataVectorBlock> blocks; // contiguous slices, file order
     // Different selections can retain the same number of bin pairs.
@@ -296,12 +297,13 @@ class PointMass
     }
     ~PointMass() = default;
 
-    // Store B_zl, one per lens bin (initial_setup stores an empty
-    // vector). pm is a by-value copy of the caller's vector, and
-    // std::move hands that copy to pm_ without a second copy.
-    void set_pm_vector(arma::Col<double> pm)  {
-      this->pm_ = std::move(pm);
-      return;
+    // The caller may lend a NumPy buffer for this call. The singleton
+    // needs its own copy until another likelihood resets the point masses.
+    void set_pm_vector(const arma::Col<double>& pm) {
+      if (!pm.is_finite()) {
+        throw std::invalid_argument("Point masses must be finite");
+      }
+      this->pm_ = pm;
     }
     arma::Col<double> get_pm_vector() const { // a copy of B_zl
       return this->pm_;
@@ -391,7 +393,7 @@ arma::Col<double> compute_binning_real_space();
 
 // dv + sum_i Q_i PC_i at the retained rows (the baryon PCs)
 arma::Col<double> compute_add_baryons_pcs(
-    arma::Col<double> Q, arma::Col<double> dv);
+    const arma::Col<double>& Q, const arma::Col<double>& dv);
 
 
 // The 3x2pt data vector, step by step (headers in generic_interface.cpp):

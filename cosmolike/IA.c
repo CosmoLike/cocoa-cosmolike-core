@@ -57,13 +57,13 @@ static double LF_coefficients[2][5] =
     {-1.,0.,0.,0.,0.}
   }; //{ Phi_star, alpha, Mstar, Q, P} [0][] = red, [1][] = all
 
-static double LF_coefficients_GAMA[2][5] =
+static const double LF_coefficients_GAMA[2][5] =
   {
     {1.11e-3,-0.57,-20.34,1.8,-1.2},
     {0.94e-3,-1.23,-20.70,0.7,1.8}
   }; // GAMA r-band LF, Loveday et al. 2012 (arXiv:1111.0166v2, Tab. 5)
 
-static double LF_coefficients_DEEP2[2][5] =
+static const double LF_coefficients_DEEP2[2][5] =
   {
     {1.11e-3,-0.57,-20.34,1.20,-1.15},
     {0.94e-3,-1.23,-20.70,1.23,-.3}
@@ -74,7 +74,7 @@ static double LF_coefficients_DEEP2[2][5] =
 // z = 0.,0.1,..,3.0; interpolated from
 // http://vizier.u-strasbg.fr/viz-bin/VizieR?-source=J/A%2BAS/122/399
 // ---------------------------------------------------------------------------
-static double KE[31] = 
+static const double KE[31] =
   {
     0. ,   -0.018,  0.013,  0.043,  0.091,  0.236,  0.449,
     0.667,  0.827,  0.907,  0.916,  0.91 ,  0.932,  0.901,
@@ -128,24 +128,8 @@ void set_LF_DEEP2(void)
 // ---------------------------------------------------------------------------
 double M_abs(const double mag, const double a)
 { //in h = 1 units, incl. Poggianti 1997 k+e-corrections
-  static double* table;
-
-  if (table == 0)
-  {
-    // read in + tabulate k+e corrections for early types, restframe r band
-    // interpolated from 
-    // http://vizier.u-strasbg.fr/viz-bin/VizieR?-source=J/A%2BAS/122/399
-    const int size = 31;
-    
-    table = (double*) malloc(sizeof(double)*size);
-    
-    for (int i = 0; i<size; i++) table[i] = KE[i];
-  }
-
-  // the k+e table ends at z = 3, and beyond it there is no meaningful IA
-  // model either: clamp z to 2.99
   const double z = 1./a - 1.0 >= 3.0 ? 2.99 : 1./a - 1.0;
-  const double ke = interpol1d(table, 31, 0., 3.0, 0.1, z);
+  const double ke = interpol1d(KE, 31, 0., 3.0, 0.1, z);
   struct chis chidchi = chi_all(a);
   const double fK = f_K(chidchi.chi);
 
@@ -251,17 +235,14 @@ double A_LF(double mag, double a)
   const double Mstar_red = LF_coefficients[0][2]; //in h = 1 units
   const double Q_red = LF_coefficients[0][3] + LF_red_Q;
 
-  double LF_red[3];
-  LF_red[1] = Mstar_red-Q_red*(1./a-1. -.1);
-  LF_red[2]= alpha_red;
-
+  const double Mstar_z = Mstar_red-Q_red*(1./a-1. -.1);
   const double Mlim = M_abs(mag, a);
-  const double Lstar = pow(10.0, -0.4*LF_red[1]);
-  const double x = pow(10.0, -0.4*(Mlim - LF_red[1])); //Llim/Lstar
-  const double L0 =pow(10.0, -0.4*(-22.)); //all in h = 1 units
-
-  return pow(Lstar/L0, beta_ia)* gsl_sf_gamma_inc(LF_red[2] + beta_ia + 1, x)/
-    gsl_sf_gamma_inc(LF_red[2] + 1, x);
+  const double Lstar = pow(10.0, -0.4*Mstar_z);
+  const double L_ratio = pow(10.0, -0.4*(Mlim - Mstar_z));
+  const double L0 = pow(10.0, -0.4*(-22.)); // all in h = 1 units
+  return pow(Lstar/L0, beta_ia)*
+    gsl_sf_gamma_inc(alpha_red + beta_ia + 1, L_ratio)/
+    gsl_sf_gamma_inc(alpha_red + 1, L_ratio);
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +259,10 @@ double A_LF(double mag, double a)
 // ---------------------------------------------------------------------------
 int check_LF(void)
 {
+  if (LF_coefficients[0][0] < 0) {
+    log_fatal("Missing luminosity function");
+    exit(1);
+  }
   const double LF_Q = nuisance.ia[0][6];
   const double LF_red_Q = nuisance.ia[0][9]; 
 
@@ -291,14 +276,13 @@ int check_LF(void)
   const double x2 = 
     LF_coefficients[0][2] - (LF_coefficients[0][3] + LF_red_Q)*(1./a-1. - 0.1);
 
-  while (a < 1.)
-  {
-    if (MABS < x1 || MABS < x2)
+  if (a < 1. && (MABS < x1 || MABS < x2)) {
+    return 1;
+  }
+  while (a < 1.) {
+    if (f_red_LF(survey.m_lim,a) > 1.0) {
       return 1;
-
-    if (f_red_LF(survey.m_lim,a) > 1.0)
-      return 1;
-
+    }
     a += 0.01;
   }
 
@@ -387,9 +371,8 @@ void IA_A1_Z1Z2(
     double res[2]
   )
 { 
-  if (!(a>0)) 
-  {
-    log_fatal("a>0 not true");
+  if (!isfinite(a) || a <= 0 || !isfinite(growfac_a) || growfac_a <= 0) {
+    log_fatal("Invalid scale factor %g or linear growth %g", a, growfac_a);
     exit(1);
   }
 
@@ -413,7 +396,12 @@ void IA_A1_Z1Z2(
     }
 
     case IA_REDSHIFT_BINNING:
-    { 
+    {
+      if (n1 < 0 || n1 >= redshift.shear_nbin ||
+          n2 < 0 || n2 >= redshift.shear_nbin) {
+        log_fatal("Invalid source bins %d, %d", n1, n2);
+        exit(1);
+      }
       A_Z1 = nuisance.ia[0][n1];
       A_Z2 = nuisance.ia[0][n2];
       break;
@@ -482,9 +470,8 @@ void IA_A2_Z1Z2(
     double res[2]
   )
 {
-  if (!(a>0)) 
-  {
-    log_fatal("a>0 not true");
+  if (!isfinite(a) || a <= 0 || !isfinite(growfac_a) || growfac_a <= 0) {
+    log_fatal("Invalid scale factor %g or linear growth %g", a, growfac_a);
     exit(1);
   }
   
@@ -507,7 +494,12 @@ void IA_A2_Z1Z2(
     }
 
     case IA_REDSHIFT_BINNING:
-    { 
+    {
+      if (n1 < 0 || n1 >= redshift.shear_nbin ||
+          n2 < 0 || n2 >= redshift.shear_nbin) {
+        log_fatal("Invalid source bins %d, %d", n1, n2);
+        exit(1);
+      }
       A2_Z1 = nuisance.ia[1][n1];
       A2_Z2 = nuisance.ia[1][n2];
       break;
@@ -524,7 +516,7 @@ void IA_A2_Z1Z2(
 
     default:
     {
-      log_fatal("nuissance.IA = %d not supported", nuisance.IA);
+      log_fatal("nuisance.IA = %d not supported", nuisance.IA);
       exit(1);  
     }
   }
@@ -579,6 +571,11 @@ void IA_BTA_Z1Z2(
 
     case IA_REDSHIFT_BINNING:
     {
+      if (n1 < 0 || n1 >= redshift.shear_nbin ||
+          n2 < 0 || n2 >= redshift.shear_nbin) {
+        log_fatal("Invalid source bins %d, %d", n1, n2);
+        exit(1);
+      }
       BTA_Z1 = nuisance.ia[2][n1];
       BTA_Z2 = nuisance.ia[2][n2];
       break;

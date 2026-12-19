@@ -150,7 +150,7 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 // Limber C_l^gg at one multipole for the auto pair (ni, ni).
-double C_gg_tomo_limber_cpp(const double l, const int ni);
+double C_gg_tomo_limber_cpp(const double l, const int nz);
 
 // Limber cube (nell, clustering_nbin, clustering_nbin), diagonal only.
 arma::Cube<double> C_gg_tomo_limber_cpp(const arma::Col<double> l);

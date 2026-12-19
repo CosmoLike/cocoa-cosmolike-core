@@ -31,13 +31,7 @@ namespace cosmolike_interface
 // Returns:
 //   nothing; a outside (0, 1) (or NaN) aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_scale_factor(const char* fname, const double a)
-{
-  if (!(a > 0 && a < 1)) {
-    spdlog::critical("{}: a = {} outside (0, 1)", fname, a);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -104,7 +98,10 @@ double ia_f_red_central_cpp(
     const double a   // scale factor
   )
 {
-  check_scale_factor("ia_f_red_central_cpp", a);
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("ia_f_red_central_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   return ia_f_red_central(a);
 }
 
@@ -187,7 +184,10 @@ double ia_p1h_dI_cpp(
   )
 {
   check_wavenumber("ia_p1h_dI_cpp", k);
-  check_scale_factor("ia_p1h_dI_cpp", a);
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("ia_p1h_dI_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   return ia_p1h_dI(k, a);
 }
 
@@ -211,7 +211,10 @@ arma::Col<double> ia_p1h_dI_cpp(
   )
 {
   check_wavenumbers("ia_p1h_dI_cpp", k);
-  check_scale_factor("ia_p1h_dI_cpp", a);
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("ia_p1h_dI_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   arma::Col<double> res(k.n_elem, arma::fill::zeros);
   for (arma::uword i=0; i<k.n_elem; i++) {
     res(i) = ia_p1h_dI(k(i), a);
@@ -250,7 +253,10 @@ double ia_p1h_II_cpp(
   )
 {
   check_wavenumber("ia_p1h_II_cpp", k);
-  check_scale_factor("ia_p1h_II_cpp", a);
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("ia_p1h_II_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   return ia_p1h_II(k, a);
 }
 
@@ -274,7 +280,10 @@ arma::Col<double> ia_p1h_II_cpp(
   )
 {
   check_wavenumbers("ia_p1h_II_cpp", k);
-  check_scale_factor("ia_p1h_II_cpp", a);
+  if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
+    spdlog::critical("ia_p1h_II_cpp: invalid scale factor a = {}", a);
+    exit(1);
+  }
   arma::Col<double> res(k.n_elem, arma::fill::zeros);
   for (arma::uword i=0; i<k.n_elem; i++) {
     res(i) = ia_p1h_II(k(i), a);
@@ -353,15 +362,22 @@ void set_nuisance_ia_halo_cpp(
     exit(1);
   }
 
+  for (const arma::Col<double>* values : {&ia_halo, &ia_red, &ia_hod}) {
+    if (!values->is_finite()) {
+      spdlog::critical("{}: IA nuisance values must be finite", fname);
+      exit(1);
+    }
+  }
+  if (!(ia_halo(2) > -1.0) || !(ia_hod(1) > 0.0)) {
+    spdlog::critical("{}: z_pivot must be > -1 and IA sigma_lgM > 0", fname);
+    exit(1);
+  }
+
   // --- 2. WRITE, NOTING ANY CHANGE ---
 
   int cache_update = 0;
   auto write = [&](const arma::Col<double>& v, double* dst) {
     for (int j=0; j<static_cast<int>(v.n_elem); j++) {
-      if (std::isnan(v(j))) {
-        spdlog::critical("{}: NaN found on index {}", fname, j);
-        exit(1);
-      }
       if (fdiff(dst[j], v(j))) {
         cache_update = 1;
         dst[j] = v(j);

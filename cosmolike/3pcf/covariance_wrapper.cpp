@@ -6,6 +6,7 @@
 #include <limits>
 #include <spdlog/spdlog.h>
 #include "covariance_wrapper.hpp"
+#include "threepcf_interface.hpp"
 
 namespace cosmolike_interface {
 
@@ -92,7 +93,9 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
 
   const arma::Col<double> packed_filters = pack_matrix_3pcf(filters);
   const arma::Col<double> packed_power = pack_cube_3pcf(power);
-  arma::Col<double> output(arma::uword(nfield)*nfield*nr);
+  arma::Col<double> output(checked_product_3pcf(
+    {static_cast<size_t>(nfield), static_cast<size_t>(nfield),
+     static_cast<size_t>(nr)}));
 
   filtered_pair_3pcf(nfield, nell, nr, ell.memptr(), ell_weights.memptr(),
       radius.memptr(), packed_filters.memptr(), packed_power.memptr(),
@@ -135,7 +138,8 @@ arma::Mat<double> connected_gram_cpp_3pcf(
   }
 
   const arma::Col<double> packed_responses = pack_matrix_3pcf(responses);
-  arma::Col<double> output(arma::uword(nrow)*nrow);
+  arma::Col<double> output(checked_product_3pcf(
+    {static_cast<size_t>(nrow), static_cast<size_t>(nrow)}));
 
   connected_gram_3pcf(nrow, nnode, packed_responses.memptr(),
       weights.memptr(), output.memptr());
@@ -210,7 +214,8 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
   const arma::Col<int> packed_triplets = pack_matrix_3pcf(triplets);
   const arma::Col<double> packed_pair = pack_cube_3pcf(pair);
   const arma::Col<double> packed_zero = pack_matrix_3pcf(pair_zero);
-  arma::Col<double> output(arma::uword(nrow)*nrow);
+  arma::Col<double> output(checked_product_3pcf(
+    {static_cast<size_t>(nrow), static_cast<size_t>(nrow)}));
 
   gaussian_aperture_covariance_3pcf(nfield, nr, nrow,
       packed_triplets.memptr(), packed_pair.memptr(), packed_zero.memptr(),
@@ -269,7 +274,8 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   // Exact bin edges are optional in finite-band mode. Preserve absence as
   // a null pointer; do not manufacture an annulus from quadrature nodes.
   if (nullptr != input.theta_edges) {
-    arma::Col<double> edges((size_t)input.nrow*2);
+    arma::Col<double> edges(checked_product_3pcf(
+      {static_cast<size_t>(input.nrow), 2}));
     std::copy_n(input.theta_edges, edges.n_elem, edges.memptr());
     this->real.emplace("theta_edges", std::move(edges));
     this->request.theta_edges = this->real.at("theta_edges").memptr();
@@ -367,7 +373,7 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   const covariance_input_3pcf& request = input.get();
   const size_t n = request.nrow;
   arma::Col<double> mean(n);
-  arma::Col<double> packed(6*n*n);
+  arma::Col<double> packed(checked_product_3pcf({6, n, n}));
 
   // Build the shared table of the NFW (Navarro-Frenk-White) halo
   // profile while the GIL is still held (covariance_3pcf.h), then
@@ -377,7 +383,10 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   double* mean_data = mean.memptr();
   double* packed_data = packed.memptr();
   {
-    pybind11::gil_scoped_release release;
+    std::unique_ptr<pybind11::gil_scoped_release> release;
+    if (PyGILState_Check()) {
+      release = std::make_unique<pybind11::gil_scoped_release>();
+    }
     covariance_physical_3pcf(model, &request, mean_data, packed_data);
   }
 
@@ -419,7 +428,8 @@ covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
 )
 {
   const covariance_input_3pcf& request = input.get();
-  const size_t count = z.n_elem*request.nmass;
+  const size_t count = checked_product_3pcf(
+    {static_cast<size_t>(z.n_elem), static_cast<size_t>(request.nmass)});
 
   covariance_halo_tables_cpp_3pcf result(count, k_profile.n_elem);
 
@@ -435,7 +445,10 @@ covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
   double* concentration_data = result.concentration.memptr();
   double* profile_data = result.profile.memptr();
   {
-    pybind11::gil_scoped_release release;
+    std::unique_ptr<pybind11::gil_scoped_release> release;
+    if (PyGILState_Check()) {
+      release = std::make_unique<pybind11::gil_scoped_release>();
+    }
     covariance_halos_3pcf(model, &request, nz, z_data, nk, k_data,
       sigma2_data, dndm_data, bias_data, concentration_data, profile_data);
   }

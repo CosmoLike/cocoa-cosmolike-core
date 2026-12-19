@@ -1,5 +1,5 @@
-#ifndef __COSMOLIKE_COSMO2D_H
-#define __COSMOLIKE_COSMO2D_H
+#ifndef COSMOLIKE_COSMO2D_H
+#define COSMOLIKE_COSMO2D_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -451,4 +451,6 @@ void C_gg_tomo_limber_fill(
 #ifdef __cplusplus
 }
 #endif
+
+#undef RESTRICT
 #endif // HEADER GUARD

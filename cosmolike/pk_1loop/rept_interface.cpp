@@ -48,12 +48,6 @@ PkAccuracy pk_accuracy;
 
 } // namespace
 
-// Reset the full-shape sampling multipliers to 1; global settings stay.
-void reset_pk_accuracy()
-{
-  pk_accuracy = PkAccuracy{};
-}
-
 // The loop grid includes both endpoints. For a combined factor A b > 1
 // (global boost A, local boost b), doubling the intervals keeps every
 // coarse node:
@@ -211,7 +205,7 @@ int get_pk_mu_order()
 // (an unmangled name).
 extern "C" void reset_pk_1loop(void)
 {
-  cosmolike_interface::reset_pk_accuracy();
+  cosmolike_interface::pk_accuracy = cosmolike_interface::PkAccuracy{};
   reset_pt_rept();
   reset_rept_sigma8();
 }
@@ -281,7 +275,11 @@ static arma::vec log_power(const arma::vec& k,
   arma::vec value(kout.n_elem);
   interpolate_rept_spline(lnk.n_elem, lnk.memptr(), lnp.memptr(),
                           lnk_out.n_elem, lnk_out.memptr(), value.memptr());
-  return arma::exp(value);
+  arma::vec out = arma::exp(value);
+  if (!out.is_finite() || arma::any(out <= 0.0)) {
+    throw std::invalid_argument("REPT interpolated power must be positive and finite");
+  }
+  return out;
 }
 
 // prepare_rept_interface: everything the projection needs at one
@@ -355,6 +353,13 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     throw std::invalid_argument("REPT requires increasing positive k "
                                 "and velocity power [nz,nk_velocity]");
   }
+  const arma::vec observed_lnk = arma::log(k_observed_h);
+  const arma::vec velocity_lnk = arma::log(k_velocity_h);
+  if (!observed_lnk.is_finite() || !velocity_lnk.is_finite() ||
+      !observed_lnk.is_sorted("strictascend") ||
+      !velocity_lnk.is_sorted("strictascend")) {
+    throw std::invalid_argument("REPT requires distinct log k nodes");
+  }
   // Both installed matter spectra share the log10(k) and z axes. Read
   // P_cb through the same core function used by the other Cocoa projects.
   //
@@ -375,6 +380,11 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   arma::vec k_density(density_count);
   for (int i = 0; i < density_count; i++) {
     k_density[i] = std::pow(10., cosmology.lnPL[i][nzgrid]);
+  }
+  const arma::vec density_lnk = arma::log(k_density);
+  if (!k_density.is_finite() || !(k_density[0] > 0.0) ||
+      !density_lnk.is_sorted("strictascend")) {
+    throw std::invalid_argument("REPT density log k nodes must be distinct");
   }
   const int filter_count = get_pk_smooth_size();
   const int norm_count = get_pk_norm_size();
@@ -407,7 +417,7 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
       ? std::ceil(std::log(max_dilation) / step) + 1. : 0.;
   const double right = min_dilation < 1.
       ? std::ceil(-std::log(min_dilation) / step) + 1. : 0.;
-  if (!(left + right <= std::numeric_limits<int>::max() - nobs)) {
+  if (!(left + right <= max_grid - nobs)) {
     throw std::invalid_argument("REPT AP grid exceeds the table size limit");
   }
   data.first_observed = static_cast<int>(left);

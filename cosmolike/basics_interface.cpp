@@ -16,6 +16,20 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// Round the requested node count up before narrowing it to the integer
+// dimensions used by the C grids. Each interpolator sets its own minimum.
+int checked_grid_nodes(const double requested, const int minimum)
+{
+  const double nodes = std::ceil(requested);
+  if (!std::isfinite(nodes) || nodes < minimum ||
+      nodes > std::numeric_limits<int>::max()) {
+    critical("Requested grid size {} outside [{}, {}]", nodes, minimum,
+             std::numeric_limits<int>::max());
+    exit(1);
+  }
+  return static_cast<int>(nodes);
+}
+
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // HELPER FUNCTIONS (declared in basics_interface.hpp, except the
@@ -126,7 +140,7 @@ static double parse_double_or_throw(const std::string& tok) {
   char* end = nullptr;
   const double v = std::strtod(tok.c_str(), &end);
 
-  if (end == tok.c_str()) {
+  if (end == tok.c_str() || *end != '\0') {
     throw std::runtime_error(
       fmt::format("read_table: cannot parse '{}' as double", tok));
   }
@@ -208,11 +222,13 @@ arma::Mat<double> read_table(const std::string file_name)
 
   // Erase comment lines (the token-compressed split above already
   // dropped blank lines)
-  auto check = [](const std::string& mystr) -> bool
+  auto is_comment_or_empty = [](std::string& line) -> bool
   {
-    return boost::starts_with(mystr, "#");
+    boost::trim_if(line, boost::is_any_of("\t \r"));
+    return line.empty() || boost::starts_with(line, "#");
   };
-  lines.erase(std::remove_if(lines.begin(), lines.end(), check), lines.end());
+  lines.erase(std::remove_if(lines.begin(), lines.end(), is_comment_or_empty),
+              lines.end());
   if (lines.empty()) {
     critical("read_table: no data rows in {}", file_name);
     exit(1);
@@ -320,12 +336,20 @@ arma::Mat<double> read_table(const std::string file_name)
 // ---------------------------------------------------------------------------
 bool almost_equal(double x, double y, int ulp)
 {
-  // the machine epsilon has to be scaled to the magnitude of the values used
-  // and multiplied by the desired precision in ULPs (units in the last place)
-  return std::fabs(x-y) <=
-      std::numeric_limits<double>::epsilon() * std::fabs(x+y) * ulp
-      // unless the result is subnormal
-      || std::fabs(x-y) < std::numeric_limits<double>::min();
+  if (!std::isfinite(x) || !std::isfinite(y)) {
+    return false;
+  }
+  // Preserve the original |x-y| <= epsilon |x+y| ulp test. Halve
+  // both arguments only if the sum or difference could overflow.
+  constexpr double half_max = std::numeric_limits<double>::max()/2.0;
+  if (std::fabs(x) > half_max || std::fabs(y) > half_max) {
+    x *= 0.5;
+    y *= 0.5;
+  }
+  const double difference = std::fabs(x - y);
+  return difference <= std::numeric_limits<double>::epsilon()*
+      std::fabs(x + y)*ulp ||
+      difference < std::numeric_limits<double>::min();
 }
 
 } // namespace cosmolike_interface

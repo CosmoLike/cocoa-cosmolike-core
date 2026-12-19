@@ -2023,7 +2023,7 @@ void ssc_mask_variance_cov(
   // rounding in a stored spectrum, not a different normalization.
   const double monopole = area_sr*area_sr/(4.0*M_PI);
   if (!isfinite(mask_cl[0])
-      || fabs(mask_cl[0]/monopole-1.0) > 1.e-8) {
+      || !(monopole > 0.0 && fabs(mask_cl[0]/monopole-1.0) <= 1.e-8)) {
     log_fatal("ssc_mask_variance_cov needs raw C_0 = area^2/(4 pi); "
               "got %g, expected %g", mask_cl[0], monopole);
     exit(1);

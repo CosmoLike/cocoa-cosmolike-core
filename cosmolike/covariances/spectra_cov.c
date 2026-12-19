@@ -340,10 +340,11 @@ void linear_power_logk_rows_cov(
   for (int row=0; row<nrow; row++) {
     for (int m=0; m<ncol; m++) {
       const double lg = log10k[row][m] + total_shift;
-      int i = (int)((lg - cosmology.lnPL_log10k_min)
-                    * cosmology.lnPL_log10k_inv_dx);
-      if (i < 0)                       i = 0;
-      if (i > cosmology.lnPL_nk - 2)   i = cosmology.lnPL_nk - 2;
+      const double index = (lg - cosmology.lnPL_log10k_min)
+                           * cosmology.lnPL_log10k_inv_dx;
+      const int i = index <= 0.0 ? 0
+                  : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
+                  : (int) index;
       // node[0], node[2]: the bracketing axis values; node[1], node[3]:
       // their z-interpolated lnP. The 1D form of the bilinear read.
       const double* node = slice + 2*i;
@@ -1754,17 +1755,9 @@ void oneloop_bias_spectra_cov(
     }
   }
 
-  // get_FPT_bias computes the one-loop tables from p_lin(k, a=1) with the
-  // core C-FAST-PT, or reuses them while the cosmology and settings are
-  // unchanged. It owns static FFTLog state and runs its own OpenMP loops,
-  // so it is called here, on the calling thread, before workers read
-  // FPTbias.tab.
-  if (0 != nuisance.IA_code) {
-    log_info("oneloop_bias_spectra_cov: the covariance rebuilds the bias "
-             "tables with C-FAST-PT; call set_bias_PS again before the next "
-             "data vector");
-  }
-  get_FPT_bias();
+  // Select the same C or Python FAST-PT table as the data vector before
+  // worker threads read FPTbias.tab.
+  FPT_bias_tables();
 
   // The tables sample ln k uniformly: FPTbias.N samples from ln k_min,
   // with lnk_max one step beyond the last sample. lnk_step is the spacing
@@ -3831,17 +3824,9 @@ void tatt_spectra_cov(
 
   // --- 1. SHARE THE AMPLITUDES AND ONE-LOOP POWER AT EACH SHELL ---
 
-  // FAST-PT has persistent core state, including FFTW plans. Build it
-  // outside OpenMP before workers perform read-only interpolation.
-  // get_FPT_IA computes the C-FAST-PT table, or reuses it while cosmology
-  // and settings are unchanged. Unlike cosmo2D.c, this call does not test
-  // nuisance.IA_code: a table installed from Python (IA_code = 1) is
-  // replaced by the C-FAST-PT one.
-  if (0 != nuisance.IA_code) {
-    log_info("tatt_spectra_cov: the covariance rebuilds the TATT table with "
-             "C-FAST-PT; call set_IA_PS again before the next data vector");
-  }
-  get_FPT_IA();
+  // Select the same C or Python FAST-PT table as the data vector before
+  // worker threads read FPTIA.tab.
+  FPT_IA_tables();
 
   // The table samples ln k uniformly: sample i (0 <= i < N) sits at
   // lnk_min + i*(lnk_max-lnk_min)/N, so lnk_max lies one step beyond the
