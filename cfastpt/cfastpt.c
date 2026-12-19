@@ -592,123 +592,65 @@ void J_abJ1J2Jk(
   //   fb2[i] = f_unbias / x^nu2   where nu2 = -2 - beta[i]
   // with c_window applied to each - 2*Nterms forward FFTs in all.
   //
-  // fb1 depends only on alpha (not on J1, J2, Jk, or beta),
-  // and fb2 depends only on beta (not on J1, J2, Jk, or alpha). The J
-  // values only enter later when fb is multiplied by the g_m(J) Gamma
-  // ratios. So if multiple terms share the same alpha, their fb1 arrays
-  // are identical, so one FFT is computed and reused.
-  //
-  // Procedure:
-  //   1. Find unique alpha values -> compute FFT(fb) + c_window once each
-  //   2. Find unique beta values  -> same
-  //   3. Each term looks up its precomputed result by index
+  // Only the exponent enters this forward FFT; equal alpha and beta
+  // values can share its result. J1, J2, and Jk enter later kernels.
+  // Each term looks up the FFT for its two exponents by index.
   // ---------------------------------------------------------------------------
-  int *unique_alpha = checked_malloc(sizeof(int) * (size_t)Nterms);
-  int n_unique_alpha = 0;
+  // Alpha and beta with the same exponent have identical biased inputs.
+  // One list serves both legs without changing their FFT operations.
+  if ((size_t)Nterms > SIZE_MAX / 2 / sizeof(int)) {
+    log_fatal("J_abJ1J2Jk: exponent list exceeds supported range");
+    exit(1);
+  }
+  int *unique_exp = checked_malloc(sizeof(int) * 2 * (size_t)Nterms);
+  size_t *idx_alpha = checked_malloc(sizeof(size_t) * (size_t)Nterms);
+  size_t *idx_beta = checked_malloc(sizeof(size_t) * (size_t)Nterms);
+  size_t n_unique_exp = 0;
   for (int i = 0; i < Nterms; i++) {
-      int found = 0;
-    
-      for (int j = 0; j < n_unique_alpha; j++) {
-        if (unique_alpha[j] == alpha[i]) { 
-          found = 1; 
-          break; 
+    const int exponents[2] = {alpha[i], beta[i]};
+    size_t *indices[2] = {idx_alpha, idx_beta};
+    for (int side = 0; side < 2; side++) {
+      size_t u = 0;
+      for (; u < n_unique_exp; u++) {
+        if (unique_exp[u] == exponents[side]) {
+          break;
         }
       }
-      if (!found) {
-        unique_alpha[n_unique_alpha++] = alpha[i];
+      if (u == n_unique_exp) {
+        unique_exp[n_unique_exp++] = exponents[side];
       }
+      indices[side][i] = u;
+    }
   }
 
-  int *unique_beta = checked_malloc(sizeof(int) * (size_t)Nterms);
-  int n_unique_beta = 0;
-  for (int i = 0; i < Nterms; i++) {
-    int found = 0;
-    
-    for (int j = 0; j < n_unique_beta; j++) {
-      if (unique_beta[j] == beta[i]) { 
-        found = 1; 
-        break; 
-      }
-    }
-    if (!found) { 
-      unique_beta[n_unique_beta++] = beta[i];
-    }
-  }
- 
-  // Allocate storage for precomputed windowed FFT results
   const long fft_small = halfN + 1;
-  fftwc *fft_alpha = checked_fftw_malloc(sizeof(fftwc)*n_unique_alpha*fft_small);
-  fftwc *fft_beta  = checked_fftw_malloc(sizeof(fftwc)*n_unique_beta*fft_small);
- 
-  // Scratch arrays for the forward FFTs, from fftw_malloc and freed at
-  // the end of the call. fftw_execute_dft_r2c applies the cached template
-  // plan s_plan_r2c, which was planned on fftw_malloc buffers; these keep
-  // the same alignment for every grid size.
-  double* fb_tmp = checked_fftw_malloc(sizeof(double)*N);
-  fftwc* fft_tmp = checked_fftw_malloc(sizeof(fftwc)*fft_small);
+  if (n_unique_exp > SIZE_MAX / sizeof(fftwc) / (size_t)fft_small) {
+    log_fatal("J_abJ1J2Jk: FFT list exceeds supported range");
+    exit(1);
+  }
+  fftwc *fft_exp = checked_fftw_malloc(sizeof(fftwc) * n_unique_exp *
+                                       (size_t)fft_small);
+
+  // Both temporary arrays use the alignment class of the cached r2c plan.
+  double *fb_tmp = checked_fftw_malloc(sizeof(double) * N);
+  fftwc *fft_tmp = checked_fftw_malloc(sizeof(fftwc) * fft_small);
   if (s_r2c_real_alignment != fftw_alignment_of(fb_tmp) ||
       s_r2c_complex_alignment != fftw_alignment_of((double *)fft_tmp)) {
     log_fatal("J_abJ1J2Jk: r2c plan alignment mismatch");
     exit(1);
   }
- 
-  // Compute windowed FFT for each unique alpha value:
-  //   1. Bias: fb_tmp[i] = f_unbias[i] / x_full[i]^nu,  where nu = -2 - alpha
-  //   2. Forward r2c FFT (using cached template plan, no plan creation)
-  //   3. Apply c_window tapering to suppress high-frequency ringing
-  //   4. Store result for lookup by all terms sharing this alpha
-  for (int u = 0; u < n_unique_alpha; u++) {
-    double nu = -2. - unique_alpha[u];
-    
-    for (long i = 0; i < N; i++) {
-      // Bias: fb_tmp[i] = f_unbias[i] / x_full[i]^nu,  where nu = -2 - alpha
-      fb_tmp[i] = f_unbias[i] / pow(s_x_full[i], nu);
-    }
-    
-    fftw_execute_dft_r2c(s_plan_r2c, fb_tmp, fft_tmp);  // 2. Forward r2c FFT 
-    
-    // Apply c_window tapering to suppress high-frequency ringing
-    for (long i = 0; s_Ncut > 0 && i <= s_Ncut; i++) {
-      fft_tmp[halfN-i] *= s_c_win[i];
-    }
-    
-    // Copy the windowed FFT result from the temporary buffer into the
-    // fft_alpha storage at the slot for unique alpha index u.
-    // memcpy(dest, src, nbytes) copies fft_small complex values contiguously.
-    memcpy(fft_alpha + u*fft_small, fft_tmp, sizeof(fftwc) * fft_small);
-  }
-  
-  // Same for each unique beta value (fb2 depends only on beta, not alpha or J)
-  for (int u = 0; u < n_unique_beta; u++) {
-    double nu = -2. - unique_beta[u];
+
+  for (size_t u = 0; u < n_unique_exp; u++) {
+    const double nu = -2. - unique_exp[u];
     for (long i = 0; i < N; i++) {
       fb_tmp[i] = f_unbias[i] / pow(s_x_full[i], nu);
     }
-    
     fftw_execute_dft_r2c(s_plan_r2c, fb_tmp, fft_tmp);
-    
     for (long i = 0; s_Ncut > 0 && i <= s_Ncut; i++) {
       fft_tmp[halfN-i] *= s_c_win[i];
     }
-    
-    // Copy the windowed FFT result from the temporary buffer into the
-    // fft_beta storage at the slot for unique beta index u.
-    // memcpy(dest, src, nbytes) copies fft_small complex values contiguously.
-    memcpy(fft_beta + u*fft_small, fft_tmp, sizeof(fftwc) * fft_small);
-  }
- 
-  // Build lookup: for each term, which unique alpha/beta index to use
-  int *idx_alpha = checked_malloc(sizeof(int) * (size_t)Nterms);
-  for (int i = 0; i < Nterms; i++) {
-    for (int u = 0; u < n_unique_alpha; u++) {
-      if (unique_alpha[u] == alpha[i]) idx_alpha[i] = u;
-    }
-  }
-  int *idx_beta = checked_malloc(sizeof(int) * (size_t)Nterms);
-  for (int i = 0; i < Nterms; i++) {
-    for (int u = 0; u < n_unique_beta; u++) {
-      if (unique_beta[u] == beta[i]) idx_beta[i] = u;
-    }
+    memcpy(fft_exp + u * (size_t)fft_small, fft_tmp,
+           sizeof(fftwc) * (size_t)fft_small);
   }
 
   // --------------------------------------------------------------------------
@@ -761,8 +703,25 @@ void J_abJ1J2Jk(
  
   const double pi_factor = pow(M_PI, 1.5) / 8.;
 
+  // An identical ordered row uses the same input FFTs and Gamma kernels.
+  // Keep its first row as the FFT owner for this call's term arrays.
+  int *first_term = checked_malloc(sizeof(int) * (size_t)Nterms);
+  for (int i = 0; i < Nterms; i++) {
+    first_term[i] = i;
+    for (int j = 0; j < i; j++) {
+      if (alpha[i] == alpha[j] && beta[i] == beta[j] &&
+          J1[i] == J1[j] && J2[i] == J2[j] && Jk[i] == Jk[j]) {
+        first_term[i] = first_term[j];
+        break;
+      }
+    }
+  }
+
   #pragma omp parallel for
   for (int i_term = 0; i_term < Nterms; i_term++) {  // MAIN COMPUTATION LOOP
+    if (first_term[i_term] != i_term) {
+      continue;
+    }
     // --- Step 1: Build convolution inputs a and b ---
     //
     // Each term's convolution inputs are constructed by combining two pieces:
@@ -771,9 +730,9 @@ void J_abJ1J2Jk(
     //
     // where:
     //   FFT(fb1) = precomputed windowed FFT of the alpha-biased input
-    //              (looked up from fft_alpha by this term's alpha index)
+    //              (looked up from fft_exp by this term's alpha index)
     //   FFT(fb2) = precomputed windowed FFT of the beta-biased input
-    //              (looked up from fft_beta by this term's beta index)
+    //              (looked up from fft_exp by this term's beta index)
     //   g_m(J1)  = cached Gamma-ratio kernel for angular momentum J1
     //   g_m(J2)  = cached Gamma-ratio kernel for angular momentum J2
     //   1/N      = normalization from the forward FFT
@@ -791,8 +750,8 @@ void J_abJ1J2Jk(
     // touched here.
 
     // Look up precomputed windowed FFT for this term's alpha and beta
-    const fftwc *out_a = fft_alpha + idx_alpha[i_term] * fft_small;
-    const fftwc *out_b = fft_beta  + idx_beta[i_term]  * fft_small;
+    const fftwc *out_a = fft_exp + idx_alpha[i_term] * fft_small;
+    const fftwc *out_b = fft_exp + idx_beta[i_term] * fft_small;
     
     // Look up cached Gamma-ratio kernels for J1 and J2
     const double complex *gl1 = s_gm_eta[J1[i_term]];
@@ -903,16 +862,26 @@ void J_abJ1J2Jk(
       Fy[i_term][i] = out_ifft[i_term][2*(i+N_pad+N_extrap_low)]*pi_factor/x[i];
     }
   }
+
+  // Repeat the original extraction for each duplicate output row.
+  // Reading the owner's FFT buffer avoids assumptions about Fy row aliasing.
+  for (int i_term = 0; i_term < Nterms; i_term++) {
+    if (first_term[i_term] != i_term) {
+      const int owner = first_term[i_term];
+      for (long i = 0; i < N_original; i++) {
+        Fy[i_term][i] = out_ifft[owner][2*(i+N_pad+N_extrap_low)] *
+                        pi_factor / x[i];
+      }
+    }
+  }
  
-  // CLEANUP: the per-call buffers (alpha/beta FFTs, FFT scratch and
+  // CLEANUP: the per-call buffers (exponent FFTs, FFT scratch and
   // f_unbias). The static cache persists for the next call.
-  fftw_free(fft_alpha);
-  fftw_free(fft_beta);
+  fftw_free(fft_exp);
   fftw_free(fft_tmp);
   fftw_free(fb_tmp);
   free(f_unbias);
-  free(unique_alpha);
-  free(unique_beta);
+  free(unique_exp);
   free(idx_alpha);
   free(idx_beta);
   free(out_ifft);
@@ -922,6 +891,7 @@ void J_abJ1J2Jk(
   free(a1);
   free(b1);
   free(cv);
+  free(first_term);
 }
 
 // -----------------------------------------------------------------------------
