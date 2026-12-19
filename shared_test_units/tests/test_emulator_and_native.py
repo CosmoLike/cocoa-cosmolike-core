@@ -344,6 +344,36 @@ def test_hybrid_seed_rejected_before_model_load(tmp_path):
     assert "missing.yaml" not in completed.stderr
 
 
+def test_hybrid_minfile_requires_identity_and_finite_score():
+    """A damaged saved minimum must fail before its point is evaluated."""
+    from cocoa_hybrid_sampling import _validated_minimum_score
+
+    record = {
+        "mode": "minimize",
+        "point": [0.3],
+        "minus2_log_posterior": 4.0,
+        "input_sha256": "source",
+        "parameters": ["om"],
+    }
+    assert 4.0 == _validated_minimum_score(
+        minimum=record, fingerprint="source", names=["om"],
+    )
+    for missing in ("input_sha256", "parameters"):
+        broken = dict(record)
+        del broken[missing]
+        with pytest.raises(ValueError, match=missing):
+            _validated_minimum_score(
+                minimum=broken, fingerprint="source", names=["om"],
+            )
+    for bad_score in (float("nan"), float("inf"), -float("inf"), True, "4"):
+        broken = dict(record)
+        broken["minus2_log_posterior"] = bad_score
+        with pytest.raises(ValueError, match="finite number"):
+            _validated_minimum_score(
+                minimum=broken, fingerprint="source", names=["om"],
+            )
+
+
 def test_hybrid_mpi_world_is_serial_without_launcher():
     """A plain Python process does not initialize mpi4py."""
     core = Path(__file__).resolve().parents[2]
@@ -357,7 +387,7 @@ def test_hybrid_mpi_world_is_serial_without_launcher():
     for key in (
         "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
         "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS",
     ):
         environment.pop(key, None)
     completed = run_worker(
@@ -839,8 +869,15 @@ def test_nautilus_posterior_output(
     if "retained" == sample_case:
         assert 100 == record["posterior_samples"]
         assert np.isclose(record["effective_samples"], 100.0)
-        assert np.isfinite(np.loadtxt(chain)).all()
+        values = np.loadtxt(chain)
+        assert np.isfinite(values).all()
+        assert values.shape[1] == 5  # weight, -log like, x, y, chi2
         assert parameter_names.is_file()
+        assert "chi2*" in parameter_names.read_text()
+        # Two uniform priors of width two give constant -2 log posterior.
+        # GetDist drops constant columns on load. Check this flat case on
+        # disk and test the derived name with a varying score below.
+        np.testing.assert_allclose(values[:, -1], 2.0*np.log(4.0))
     else:
         if "discarded" == sample_case:
             assert np.isfinite(scores).all()
@@ -851,6 +888,68 @@ def test_nautilus_posterior_output(
         assert record["log_evidence"] is None
         assert not chain.exists()
         assert not parameter_names.exists()
+
+
+def test_plain_nautilus_full_posterior_score(tmp_path):
+    """Use Cobaya's Gaussian and external priors in the saved score.
+
+    The independent Gaussian prior belongs to Nautilus's draw measure;
+    the external joint prior is already inside its saved likelihood.
+    GetDist must expose the final score through the derived chi2 name.
+    Undefined zero-weight rows carry no posterior mass and are omitted.
+    """
+    from cobaya.model import get_model
+    from cocoa_hybrid_sampling import _plain_nautilus_rows
+    from getdist import loadMCSamples
+
+    info = {
+        "likelihood": {
+            "analytic": {"external": "lambda x, y: -0.5*(x+y)**2"},
+        },
+        "params": {
+            "x": {"prior": {"dist": "norm", "loc": 0.2, "scale": 0.3}},
+            "y": {"prior": {"min": -1.0, "max": 1.0}},
+        },
+        "prior": {
+            "joint": "lambda x, y: -0.5*((x-y)/0.4)**2",
+        },
+    }
+    model = get_model(info)
+    try:
+        points = np.array([
+            [0.1, 0.2], [-0.3, 0.4], [0.3, -0.4], [-0.1, -0.2],
+            [0.0, 0.0],
+        ])
+        results = [model.logposterior(point, cached=False)
+                   for point in points[:4]]
+        log_like = np.array([
+            result.loglike + sum(result.logpriors[1:])
+            for result in results
+        ] + [-np.inf])
+        log_weight = np.array([np.log(0.1), np.log(0.2),
+                               np.log(0.3), np.log(0.4), -np.inf])
+        rows = _plain_nautilus_rows(model, points, log_weight, log_like)
+        assert rows.shape == (4, 5)
+        assert np.allclose(rows[:, 0], np.array([0.1, 0.2, 0.3, 0.4]))
+        assert np.array_equal(rows[:, 1], -log_like[:4])
+        assert np.array_equal(rows[:, 2:4], points[:4])
+        assert np.allclose(rows[:, 4],
+                           [-2*result.logpost for result in results])
+        assert not np.allclose(rows[:, 4], 2*rows[:, 1])
+        with pytest.raises(ValueError, match="positive-weight"):
+            _plain_nautilus_rows(model, points[:1],
+                                 log_weight[:1], np.array([-np.inf]))
+
+        prefix = tmp_path / "analytic"
+        np.savetxt(str(prefix)+".1.txt", rows,
+                   header="weight neg_log_likelihood x y chi2")
+        (tmp_path / "analytic.paramnames").write_text(
+            "x x\ny y\nchi2* \\chi^2_{\\rm post}\n")
+        samples = loadMCSamples(str(prefix), no_cache=True,
+                                settings={"ignore_rows": 0})
+        assert np.allclose(samples.getParams().chi2, rows[:, 4])
+    finally:
+        model.close()
 
 
 def test_nautilus_resumes_checkpoint(tmp_path):

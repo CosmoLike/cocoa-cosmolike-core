@@ -603,6 +603,32 @@ def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False,
     return model, names, start, fingerprint
 
 
+def _plain_nautilus_rows(model, points, log_weight, log_like):
+    """Append the full posterior score to weighted Nautilus samples.
+
+    Nautilus already sampled the independent prior. Its saved log_like
+    contains the ordinary likelihood plus any external prior, so adding
+    the independent prior once recovers Cobaya's full log posterior.
+    Zero-weight rows with undefined scores carry no posterior mass and
+    cannot enter a finite GetDist table.
+    """
+    rows = []
+    for values, raw_weight, likelihood in zip(
+            points, log_weight, log_like, strict=True):
+        weight = float(np.exp(raw_weight))
+        if not np.isfinite(weight):
+            raise ValueError("Nautilus returned a non-finite sample weight")
+        internal = float(model.prior.logps_internal(values))
+        score = -2.0*(internal + likelihood)
+        if (not np.all(np.isfinite(values)) or not np.isfinite(likelihood)
+                or not np.isfinite(internal) or not np.isfinite(score)):
+            if weight == 0.0:
+                continue
+            raise ValueError("positive-weight Nautilus sample has invalid score")
+        rows.append(np.concatenate(([weight, -likelihood], values, [score])))
+    return np.asarray(rows, dtype=float).reshape(-1, points.shape[1]+3)
+
+
 def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=False):
     """Sample with each exact independent prior and save weighted GetDist rows.
 
@@ -620,7 +646,8 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
     Side effects:
         Writes <prefix>_checkpoint.hdf5. When posterior samples exist, also
         writes <prefix>.1.txt (weight, -log likelihood including any external
-        prior factor, then the sampled parameters) and <prefix>.paramnames.
+        prior factor, sampled parameters, then derived chi2 = -2 log posterior)
+        and <prefix>.paramnames.
     """
     from nautilus import Prior, Sampler
 
@@ -690,13 +717,18 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
             columns = collection.columns[2:]
             labels = _collection_labels(model=model, collection=collection)
     else:
+        if "chi2" in names:
+            raise ValueError("sampled parameter chi2 conflicts with chain score")
         points, log_weight, log_like = sampler.posterior()
-        npoints = len(points)
-        np.savetxt(temporary_chain,
-                   np.column_stack((np.exp(log_weight), -log_like, points)),
-                   header="weight neg_log_likelihood "+" ".join(names))
-        columns = names
-        labels = model.parameterization.labels()
+        plain_rows = _plain_nautilus_rows(
+            model, points, log_weight, log_like)
+        npoints = len(plain_rows)
+        np.savetxt(temporary_chain, plain_rows,
+                   header="weight neg_log_likelihood "
+                          +" ".join(names)+" chi2")
+        columns = names + ["chi2"]
+        labels = model.parameterization.labels().copy()
+        labels["chi2"] = r"\chi^2_{\rm post}"
     temporary_names = parameter_names.with_suffix(".paramnames.tmp")
     with temporary_names.open("w") as output:
         for name in columns:
@@ -834,6 +866,35 @@ def _run_nautilus_record(model, pool, args, prefix, record, hybrid, mcmc_config)
         temporary_record.replace(record_path)
 
 
+def _validated_minimum_score(minimum, fingerprint, names):
+    """Check a saved minimum before evaluating its point in this model."""
+    required = (
+        "point",
+        "minus2_log_posterior",
+        "input_sha256",
+        "parameters",
+    )
+    if not isinstance(minimum, dict) or minimum.get("mode") != "minimize":
+        raise ValueError("--minfile must be a minimize JSON record")
+    for key in required:
+        if key not in minimum:
+            raise ValueError(f"--minfile is missing {key}; use a minimize JSON record")
+    if minimum["input_sha256"] != fingerprint or minimum["parameters"] != names:
+        raise ValueError("minimum was produced with a different YAML or parameter order")
+    score = minimum["minus2_log_posterior"]
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        raise ValueError("--minfile minus2_log_posterior must be a finite number")
+    try:
+        numeric_score = float(score)
+    except OverflowError as error:
+        raise ValueError(
+            "--minfile minus2_log_posterior must be a finite number"
+        ) from error
+    if not np.isfinite(numeric_score):
+        raise ValueError("--minfile minus2_log_posterior must be a finite number")
+    return numeric_score
+
+
 def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_example=None):
     """Run a serial or MPI example, with one initialized model per process.
 
@@ -923,7 +984,7 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
     _MODEL, names, start, fingerprint = load_model(
         filename=args.input, hybrid=hybrid, fiducial=fiducial,
         mcmc_config=mcmc_config, profile=profile,
-        resolve_start=(rank == 0),
+        resolve_start=(rank == 0 and ranks == 1),
     )
     try:
         if mode == "profile":
@@ -937,6 +998,11 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
             if pool is not None and not pool.is_master():
                 pool.wait()
                 return
+            if start is None:
+                start, _ = _MODEL.get_valid_point(
+                    max_tries=50*len(names),
+                    random_state=np.random.default_rng(42),
+                )
             prior, likelihood = evaluate(model=_MODEL, values=start)
             if not np.isfinite(prior+likelihood):
                 raise ValueError("the YAML fiducial has a non-finite prior or likelihood")
@@ -1000,15 +1066,11 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
                         temporary_table.replace(Path(str(prefix)+".txt"))
                     else:
                         minimum = json.loads(args.minfile.read_text())
-                        if (not isinstance(minimum, dict) or
-                                minimum.get("mode") != "minimize" or
-                                "point" not in minimum or
-                                "minus2_log_posterior" not in minimum):
-                            raise ValueError(
-                                "--minfile must be a minimize JSON record"
-                            )
-                        if minimum["input_sha256"] != fingerprint or minimum["parameters"] != names:
-                            raise ValueError("minimum was produced with a different YAML or parameter order")
+                        saved_score = _validated_minimum_score(
+                            minimum=minimum,
+                            fingerprint=fingerprint,
+                            names=names,
+                        )
                         start = np.array(minimum["point"], dtype=float)
                         prior, likelihood = evaluate(model=_MODEL, values=start)
                         # Re-evaluating the saved minimum must reproduce its saved
@@ -1018,7 +1080,10 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
                         # reproduces the saved record. A changed YAML, emulator
                         # networks or sampled-parameter order are the usual causes,
                         # though any change to the evaluation can do it.
-                        if abs(-2*(prior+likelihood)-minimum["minus2_log_posterior"]) > 0.02:
+                        if not np.isfinite(prior) or not np.isfinite(likelihood):
+                            raise ValueError("the saved minimum has a non-finite model score")
+                        score_difference = abs(-2*(prior+likelihood)-saved_score)
+                        if not (score_difference <= 0.02):
                             raise ValueError("the saved minimum score no longer matches this model")
                         # 0.999999 confidence turns an unbounded or very wide prior into
                         # finite grid limits spanning essentially its full support.
