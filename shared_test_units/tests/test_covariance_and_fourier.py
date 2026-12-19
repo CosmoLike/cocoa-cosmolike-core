@@ -1544,6 +1544,17 @@ def test_joint_95_replay_checks_seed_coordinates_and_indices():
     with pytest.raises(AssertionError):
         replay()
 
+    # The first stored coordinate nearly cancels the origin. A small
+    # absolute difference is large relative to that coordinate, yet small
+    # against its Fisher sigma. A larger change must still fail.
+    bank["center"] = -samples[0] + 1.e-4
+    bank["values"] = samples + bank["center"]
+    bank["values"][0, 0] += 2.e-12
+    replay()
+    bank["values"][0, 0] += 2.e-11
+    with pytest.raises(AssertionError):
+        replay()
+
     # Shift the origin so the first draw lands exactly at zero. An absolute
     # tolerance would hide a small, nonzero replacement at this coordinate.
     bank["center"] = -samples[0]

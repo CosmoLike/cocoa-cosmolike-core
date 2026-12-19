@@ -100,6 +100,13 @@ def _replay_focused_archive(
     # If F = L Lᵀ, the offsets solving Lᵀ dx = z for standard Gaussian z
     # have covariance F⁻¹. Draw all cosmology and nuisance parameters jointly.
     lower = np.linalg.cholesky(precision)
+    # A near-zero coordinate can have a large relative error even when its
+    # replay differs by much less than its marginal Fisher uncertainty.
+    # Scale the same replay tolerance by that uncertainty, derived from the
+    # saved metric rather than from a coordinate-independent absolute floor.
+    fisher_sigma = np.linalg.norm(
+        solve_triangular(lower.T, np.eye(len(names)), lower=False), axis=1
+    )
     count = 0
     for index in range(int(accepted[-1]) + 1):
         normal = rng.standard_normal(len(names))
@@ -117,7 +124,24 @@ def _replay_focused_archive(
         # Missing an earlier acceptance would shift all subsequent rows.
         if count >= len(accepted) or index != accepted[count]:
             raise ValueError(f"Unexpected accepted Fisher proposal {index} at row {count}.")
-        np.testing.assert_allclose(row, values[count], rtol=FOCUSED_REPLAY_RTOL, atol=0.)
+        saved = values[count]
+        replay_scale = np.maximum(np.abs(saved), fisher_sigma)
+        # Retain the exact-zero contract: a new nonzero value cannot be
+        # hidden by a Fisher-scale allowance at a stored zero coordinate.
+        replay_scale[saved == 0.] = 0.
+        difference = np.abs(row - saved)
+        allowance = FOCUSED_REPLAY_RTOL * replay_scale
+        mismatch = (
+            ~np.isfinite(row) | ~np.isfinite(allowance)
+            | ((row == 0.) != (saved == 0.)) | (difference > allowance)
+        )
+        if np.any(mismatch):
+            first = int(np.flatnonzero(mismatch)[0])
+            raise AssertionError(
+                f"Archived Fisher proposal {index}, row {count}, {names[first]}: "
+                f"difference {difference[first]:.17g} exceeds "
+                f"allowance {allowance[first]:.17g}."
+            )
         count += 1
     if count != len(values):
         raise ValueError(f"Reproduced {count} of {len(values)} saved Fisher draws.")
