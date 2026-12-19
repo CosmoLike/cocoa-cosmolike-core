@@ -1120,6 +1120,12 @@ matrix IP::get_inv_cov_masked() const
 // ---------------------------------------------------------------------------
 // Binary covariance files are identified by the NumPy magic bytes, even
 // when a survey supplies an extensionless file.
+//
+// The first magic byte, 0x93, lies outside ASCII (above 0x7F). A numeric
+// text table never starts with it, so such a table never passes this test.
+//
+// A file that cannot be opened reads 0 bytes, and the function returns
+// false; read_table then reports that the file cannot be opened.
 static bool is_npy_file(const std::string& file_name)
 {
   std::ifstream input_file(file_name, std::ios::binary);
@@ -1130,23 +1136,64 @@ static bool is_npy_file(const std::string& file_name)
 }
 
 // ---------------------------------------------------------------------------
-// Read a covariance stored as a NumPy .npy file: the packed upper triangle
-// (diagonal included) of the n x n matrix, row by row (row i holds columns
-// j = i ... n-1; numpy: C[np.triu_indices(n)]), as little-endian float64.
+// Read a covariance stored as a NumPy .npy file. The file holds the packed
+// upper triangle (diagonal included) of the n x n matrix, row by row: row i
+// holds columns j = i ... n-1 (numpy: C[np.triu_indices(n)]).
+//
 // Returns the (i, j, cov) table that read_table returns for the 3-column
 // text format, so both formats share every later stage of set_inv_cov.
 //
-// Why: the joint covariance of the cluster data set (n = 2812) is 124 MB as
-// text and 32 MB in this form, and every regeneration of it adds a Git LFS
-// object.
+// Covariance files are usually plain-text tables. set_inv_cov calls this
+// function only when is_npy_file finds the .npy magic bytes; every other
+// file goes to read_table.
 //
-// The doubles are stored exactly (scripts/make_synthetic_data.py writes
-// them), so the inverse and every chi2 are bitwise those of the text file
-// holding the same numbers.
+// Why: each entry takes 8 bytes and only the upper triangle is stored. This
+// keeps a large joint covariance small in Git LFS, where every regeneration
+// adds a new object. For example, n = 2812 gives n(n+1)/2 = 3,955,078
+// packed doubles, 8 bytes each (31,640,624 bytes).
 //
-// Validation: critical() + exit(1) unless the file holds an .npy header of
-// version 1-3 describing a C-ordered 1-D '<f8' array of n(n+1)/2 entries,
-// followed by exactly that many doubles.
+// The doubles are stored as raw bytes, with no decimal rounding, so the
+// inverse and every chi2 are bitwise those of a text file holding the same
+// numbers.
+//
+// NumPy .npy binary layout (L = header length, v = major version):
+//
+//   offset         bytes    content
+//   0              6        magic: the byte 0x93, then the letters NUMPY
+//   6              1        major version v: 1, 2 or 3
+//   7              1        minor version: 0 (not checked here)
+//   8              2        L, unsigned little-endian integer (v = 1)
+//   8              4        L, unsigned little-endian integer (v = 2, 3)
+//   10 or 12       L        header: a Python dict literal (see below)
+//   10+L or 12+L   8 each   payload: npacked doubles, nothing after them
+//
+// np.save pads the header with spaces and ends it with '\n', so the payload
+// starts at a multiple of 64 bytes (at byte 10 + 118 = 128 for n = 2812).
+// This reader reads all L header bytes, padding included, and takes the
+// payload from the next byte; it never relies on the alignment.
+//
+// The header np.save writes for n = 2812 (padding and '\n' follow it):
+//
+//   {'descr': '<f8', 'fortran_order': False, 'shape': (3955078,), }
+//
+//   - 'descr': '<f8' - '<' little-endian byte order, 'f' floating point,
+//     '8' 8 bytes: a C double.
+//   - 'fortran_order': False - C (row-major) order. A 1-D array has the
+//     same bytes in either order; this reader accepts only False, the value
+//     np.save writes for a contiguous 1-D array.
+//   - 'shape': (3955078,) - a 1-D array of npacked = n(n+1)/2 entries. The
+//     trailing comma makes a one-element Python tuple; (3955078) would be a
+//     plain integer.
+//
+// Validation, each failure critical() + exit(1):
+//   - a big-endian host;
+//   - a file that cannot be opened, or that ends before the payload does;
+//   - a major version other than 1, 2 or 3; a header length of 0 or above
+//     1 MiB;
+//   - a header that is not a C-ordered 1-D '<f8' array of n(n+1)/2 entries;
+//   - any byte left after those n(n+1)/2 doubles.
+// The caller checks the magic bytes with is_npy_file; this function does not
+// check them again.
 //
 // Parameters:
 //   file_name - the .npy file
@@ -1161,18 +1208,24 @@ static matrix read_npy_packed_upper_cov(
   )
 {
   static constexpr std::string_view fname = "read_npy_packed_upper_cov"sv;
+
+  // The payload is copied byte for byte into doubles, with no byte swap.
+  // That is correct only on a host that stores doubles little-endian, like
+  // '<f8'; common x86-64 and ARM64 systems are little-endian.
   if (std::endian::native != std::endian::little) {
     critical("{}: {} holds little-endian doubles; this host is big-endian",
       fname, file_name);
     exit(1);
   }
+
   std::ifstream input_file(file_name, std::ios::binary);
   if (!input_file.is_open()) [[unlikely]] {
     critical("{}: file {} cannot be opened", fname, file_name);
     exit(1);
   }
-  // magic (6 bytes), major and minor version, header length: 2 bytes
-  // (version 1) or 4 bytes (versions 2 and 3), little-endian
+
+  // Read bytes 0-7: magic, major and minor version (layout in the header
+  // comment above). lead has room for the 2 length bytes of version 1.
   unsigned char lead[10] = {0};
   input_file.read(reinterpret_cast<char*>(lead), 8);
   if (!input_file) [[unlikely]] {
@@ -1187,6 +1240,9 @@ static matrix read_npy_packed_upper_cov(
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
+    // Little-endian: the first byte is the least significant. Shifting each
+    // byte into place gives the same integer on any host, with no cast of
+    // the buffer to a (possibly unaligned) uint16_t pointer.
     header_length = static_cast<size_t>(lead[8]) |
                     (static_cast<size_t>(lead[9]) << 8);
   }
@@ -1197,6 +1253,9 @@ static matrix read_npy_packed_upper_cov(
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
+    // The same assembly with 4 bytes. Each byte becomes size_t before the
+    // shift: as an int, a byte of 0x80 or more shifted left by 24 does not
+    // fit in a positive int.
     header_length = static_cast<size_t>(length[0])
          | (static_cast<size_t>(length[1]) << 8)
          | (static_cast<size_t>(length[2]) << 16)
@@ -1206,6 +1265,7 @@ static matrix read_npy_packed_upper_cov(
     critical("{}: {}: unsupported .npy version {}", fname, file_name, major);
     exit(1);
   }
+
   // A packed vector header needs a dtype, one length and an order flag.
   // Bound the allocation before trusting the length stored in the file.
   constexpr size_t max_header_bytes = 1024*1024;
@@ -1214,19 +1274,33 @@ static matrix read_npy_packed_upper_cov(
              fname, file_name, header_length);
     exit(1);
   }
+
+  // Read the L header bytes, padding and '\n' included, straight into the
+  // string's buffer. The payload starts at the next byte of the file.
   std::string header(header_length, ' ');
   input_file.read(&header[0], static_cast<std::streamsize>(header_length));
   if (!input_file) [[unlikely]] {
     critical("{}: {}: truncated .npy header", fname, file_name);
     exit(1);
   }
-  // the header is a python dict literal; compare it without whitespace
+
+  // The header is a Python dict literal, and NumPy parses it as one, so its
+  // spacing is free; np.save also adds padding spaces. Removing every
+  // whitespace character lets plain substring searches find each key.
+  //
+  // std::isspace accepts only an unsigned char value or EOF; a negative
+  // value is undefined behavior. A plain char can be negative (char is
+  // signed on x86-64), so the loop casts it to unsigned char first.
   std::string compact_header;
   for (const char c : header) {
     if (!std::isspace(static_cast<unsigned char>(c))) {
       compact_header += c;
     }
   }
+
+  // Check the three fields described in the header comment, in any order.
+  // npacked is computed in size_t: in int, n (n + 1) overflows for n above
+  // 46340. The match on 'shape':(npacked,) also rejects a 2-D shape.
   const size_t npacked = static_cast<size_t>(n)
                        * (static_cast<size_t>(n) + 1)/2;
   const std::string shape = fmt::format("'shape':({},)", npacked);
@@ -1238,6 +1312,10 @@ static matrix read_npy_packed_upper_cov(
       fname, file_name, header, npacked, n, n);
     exit(1);
   }
+
+  // read() takes a char* and a byte count, so the doubles are viewed as
+  // npacked * sizeof(double) raw bytes, which land in them unchanged. A
+  // file that ends early sets the fail flag that !input_file tests.
   std::vector<double> packed(npacked);
   input_file.read(reinterpret_cast<char*>(packed.data()),
                   static_cast<std::streamsize>(npacked*sizeof(double)));
@@ -1246,10 +1324,18 @@ static matrix read_npy_packed_upper_cov(
       fname, file_name, npacked);
     exit(1);
   }
+
+  // peek() returns the next byte without reading it, or eof() at the end
+  // of the file. A byte left means the file is longer than its header
+  // says, for example two files joined.
   if (std::char_traits<char>::eof() != input_file.peek()) [[unlikely]] {
     critical("{}: {}: bytes left after {} doubles", fname, file_name, npacked);
     exit(1);
   }
+
+  // Unpack in file order: row i, columns j = i ... n-1, the order of
+  // C[np.triu_indices(n)]. The rows form the (i, j, cov) table of
+  // read_table, so set_inv_cov treats both formats alike.
   matrix table(npacked, 3);
   size_t packed_index = 0;
   for (int i=0; i<n; i++) {
