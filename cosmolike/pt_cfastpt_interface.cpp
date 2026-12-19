@@ -172,7 +172,7 @@ int get_fastpt_nodes()
 // mark and its owned-table pointer and rebuilds its own grid.
 //
 // Validation, each failure critical() + exit(1): kmin > 0, kmax > kmin,
-// kmax and cutoff finite in code units, every PS entry finite; 0 < N <=
+// kmax and cutoff finite in code units, every PS entry finite; 2 <= N <=
 // INT_MAX/12; PS holding exactly 12 x N elements (out-of-bounds guard,
 // see below).
 //
@@ -209,12 +209,15 @@ void set_IA_PS(
     critical("{}: invalid frequency range or nonfinite table", fname);
     exit(1);
   }
+  // Linear interpolation needs two neighboring nodes. With one node
+  // the upper-end interval starts at N-2, before the first row entry.
   // Both loops below index PS[i*N+j] up to NIAPS*N, and arma's
   // operator[] does not bounds-check in release builds: a sender whose
   // row count disagrees with NIAPS would be read out of bounds silently
   // (see the NBIAS comment in set_bias_PS). Refuse mismatched input.
-  if (N <= 0 || N > INT_MAX / NIAPS) [[unlikely]] {
-    critical("{}: invalid FAST-PT row length N = {}", fname, N);
+  if (N < 2 || N > INT_MAX / NIAPS) [[unlikely]] {
+    critical("{}: invalid FAST-PT row length N = {}. Need 2 to {} nodes",
+             fname, N, INT_MAX / NIAPS);
     exit(1);
   }
   if (PS.n_elem != static_cast<arma::uword>(NIAPS) * N) [[unlikely]] {
@@ -322,7 +325,7 @@ void set_IA_PS(
 //
 // Validation, each failure critical() + exit(1): kmin > 0, kmax > kmin,
 // kmax and cutoff finite in code units, sigma4 and every PS entry
-// finite; 0 < N <= INT_MAX/8; PS holding exactly 8 x N elements (see the
+// finite; 2 <= N <= INT_MAX/8; PS holding exactly 8 x N elements (see the
 // NBIAS comment below).
 //
 // Parameters:
@@ -368,10 +371,10 @@ void set_bias_PS(
     critical("{}: invalid frequency range or nonfinite table", fname);
     exit(1);
   }
-  // same refusal as set_IA_PS: a row-count mismatch must fail loudly
-  // here, not as an out-of-bounds read inside the loops
-  if (N <= 0 || N > INT_MAX / NBIAS) [[unlikely]] {
-    critical("{}: invalid FAST-PT row length N = {}", fname, N);
+  // As in set_IA_PS, reject a row shorter than one interpolation interval.
+  if (N < 2 || N > INT_MAX / NBIAS) [[unlikely]] {
+    critical("{}: invalid FAST-PT row length N = {}. Need 2 to {} nodes",
+             fname, N, INT_MAX / NBIAS);
     exit(1);
   }
   if (PS.n_elem != static_cast<arma::uword>(NBIAS) * N) [[unlikely]] {

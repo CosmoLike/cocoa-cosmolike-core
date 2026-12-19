@@ -352,7 +352,8 @@ def run_sequence(
     Arguments:
         check = the transition to run: data, geometry_vector,
                 geometry_chi2, pca, ia, bias, ia_changed, ia_p13 or
-                bias_changed.
+                bias_changed. ia_length and bias_length exercise the
+                lower bound of the interpolation grid.
     """
     allowed_checks = {
         "data",
@@ -364,6 +365,8 @@ def run_sequence(
         "ia_changed",
         "ia_p13",
         "bias_changed",
+        "ia_length",
+        "bias_length",
     }
     if check not in allowed_checks:
         raise ValueError(
@@ -383,6 +386,23 @@ def run_sequence(
 
     os.environ["OMP_NUM_THREADS"] = str(threads)
     ci.set_omp_threads(n=threads)
+
+    if check in ("ia_length", "bias_length"):
+        # A two-node table is the smallest interval a reader may use.
+        # Verify that it installs before trying one node in this worker.
+        ci.initial_setup()
+        for nodes in (2, 1):
+            if "ia_length" == check:
+                ci.set_IA_PS(
+                    PS=np.ones(12 * nodes), kmin=0.1, kmax=1.0,
+                    cutoff=1.0, N=nodes,
+                )
+            else:
+                ci.set_bias_PS(
+                    PS=np.ones(8 * nodes), kmin=0.1, kmax=1.0,
+                    cutoff=1.0, sigma4=0.0, N=nodes,
+                )
+        raise AssertionError("The native reader accepted a one-node table")
 
     u.verify_frozen()
     info = u.load_frozen_info("example2", tatt=False)
@@ -565,6 +585,8 @@ def build_cache_transition_test(script_path):
             ("ia_changed", ""),
             ("ia_p13", ""),
             ("bias_changed", ""),
+            ("ia_length", "set_IA_PS: invalid FAST-PT row length N = 1"),
+            ("bias_length", "set_bias_PS: invalid FAST-PT row length N = 1"),
         ],
     )
     def test_native_cache_transition(
