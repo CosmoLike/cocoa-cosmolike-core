@@ -1275,6 +1275,7 @@ def nonlimber_tolerance_suite(
                 info = u.load_frozen_info(example, tatt=False)
                 lk_name = u.EXAMPLES[example]["likelihood"]
                 cls.model = u.make_model(info)
+                cls.addClassCleanup(cls.model.close)
                 cls.point = u.build_point(
                     cls.model,
                     example,
@@ -2566,7 +2567,11 @@ def w_gg_scale_cut_suite(
             """Close the retained Cobaya model after the scale-cut checks."""
             if cls._model is not None:
                 cls._model.close()
-                cls._model = None
+            cls._model = None
+            cls._engine = None
+            cls._point = None
+            cls._like = None
+            cls._dv = None
 
         @classmethod
         def _ensure(cls, engine):
@@ -2589,6 +2594,15 @@ def w_gg_scale_cut_suite(
             if cls._engine == engine:
                 return cls._like
 
+            # Release the previous engine before constructing a new model.
+            if cls._model is not None:
+                cls._model.close()
+            cls._engine = None
+            cls._model = None
+            cls._point = None
+            cls._like = None
+            cls._dv = None
+
             # Load the frozen example and set the requested clustering engine.
             lk_name = u.EXAMPLES[example]["likelihood"]
             print(f"  building model ({example}, NLA, {engine}) ...",
@@ -2599,20 +2613,26 @@ def w_gg_scale_cut_suite(
 
             # Evaluate once before reading the masked vector from the native interface.
             model = u.make_model(info)
-            point = u.build_point(
-                model,
-                example,
-                tatt=False,
-            )
-            u.evaluate_chi2(model, point)
-            ci = _interface(u)
+            try:
+                point = u.build_point(
+                    model,
+                    example,
+                    tatt=False,
+                )
+                u.evaluate_chi2(model, point)
+                ci = _interface(u)
+                like = model.likelihood[lk_name]
+                vector = np.array(_masked_vector_fn(u, ci)())
+            except Exception:
+                model.close()
+                raise
 
             # Cache the model and vector together so later calls use matching controls.
             cls._engine = engine
             cls._model = model
             cls._point = point
-            cls._like = model.likelihood[lk_name]
-            cls._dv = np.array(_masked_vector_fn(u, ci)())
+            cls._like = like
+            cls._dv = vector
             return cls._like
 
         def _engine_checks(self, engine):
@@ -3184,6 +3204,17 @@ def fourier_ss_gs_scale_cut_suite(
             """Move to ROOTDIR and verify the frozen state."""
             u.require_cocoa_environment()
             u.verify_frozen()
+
+        @classmethod
+        def tearDownClass(cls):
+            """Close the retained Cobaya model after the scale-cut checks."""
+            if cls._model is not None:
+                cls._model.close()
+            cls._model = None
+            cls._engine = None
+            cls._point = None
+            cls._like = None
+            cls._dv = None
 
         @classmethod
         def _ensure(cls, engine):

@@ -1189,20 +1189,28 @@ def distribute(
         problem = comm.bcast(problem, root=0)
         if problem is not None:
             raise ValueError(f"Survey score distribution failed: {problem}")
+    # Root validates the assembled rows before workers enter another case.
+    problem = None
+    output = None
+    survey_identity = None
+    if 0 == rank:
+        try:
+            identities = {g[1] for g in groups if g[1] is not None}
+            if len(identities) != 1:
+                raise ValueError("MPI ranks used different covariance, mask or data")
+            for index, (_, _, num, secs, _) in enumerate(groups):
+                print(f"MPI work for {mode} rank {index}: {num} rows in {secs:.3f} s")
+            merged = ordered(groups=[g[0] for g in groups], count=len(trials) * n)
+            output = {}
+            for job, name in enumerate(trials):
+                output[name] = merged[job * n:(job + 1) * n]
+            survey_identity = identities.pop()
+        except Exception as error:
+            problem = f"{type(error).__name__}: {error}"
+    check_root_phase(comm=comm, problem=problem)
     if rank:
         return None, None, None
-
-    # Root rejects mixed survey inputs before restoring point order.
-    identities = {g[1] for g in groups if g[1] is not None}
-    if len(identities) != 1:
-        raise ValueError("MPI ranks used different covariance, mask or data")
-    for index, (_, _, num, secs, _) in enumerate(groups):
-        print(f"MPI work for {mode} rank {index}: {num} rows in {secs:.3f} s")
-    merged = ordered(groups=[g[0] for g in groups], count=len(trials) * n)
-    output = {}
-    for job, name in enumerate(trials):
-        output[name] = merged[job * n:(job + 1) * n]
-    return output, identities.pop(), precision
+    return output, survey_identity, precision
 
 
 def grid_choice(
@@ -2033,9 +2041,15 @@ def run_case(
             points=points,
             mode=mode,
         )
-        if rank:
-            return
-        report_projection(rows=rows["ordinary"], folder=folder, identity=identity)
+        problem = None
+        if 0 == rank:
+            try:
+                report_projection(
+                    rows=rows["ordinary"], folder=folder, identity=identity,
+                )
+            except Exception as error:
+                problem = f"{label} projection report failed: {error}"
+        check_root_phase(comm=comm, problem=problem)
         return
     candidates = {k: v for k, v in ladder.items() if k not in ("reference", "finer")}
     fingerprint = digest([label, ladder, points, int(os.environ["OMP_NUM_THREADS"])])
@@ -2058,66 +2072,70 @@ def run_case(
         comm=comm, project=project, case=case, info=info,
         comparison=comparison, recompute=recompute,
     )
-    if rank:
-        return
-    target = rows["finer"]
-    scores = {}
-    for name in (*candidates, "reference"):
-        scores[name] = []
-        for left, right in zip(rows[name], target, strict=True):
-            scores[name].append(distance(
-                left=left["vector"], right=right["vector"], precision=precision,
-            ))
-    distances = {}
-    if "block_layout" in rows["ordinary"][0]:
-        from .survey_points_and_blocks import breakdown
+    problem = None
+    if 0 == rank:
+        try:
+            target = rows["finer"]
+            scores = {}
+            for name in (*candidates, "reference"):
+                scores[name] = []
+                for left, right in zip(rows[name], target, strict=True):
+                    scores[name].append(distance(
+                        left=left["vector"], right=right["vector"], precision=precision,
+                    ))
+            distances = {}
+            if "block_layout" in rows["ordinary"][0]:
+                from .survey_points_and_blocks import breakdown
 
-        distances["blocks"] = breakdown(
-            rows=rows,
-            target="finer",
-            precision=precision,
-            totals=scores,
-            focused_count=COUNT,
-        )
-    stability = scores.pop("reference")
-    distances.update(scores=scores, reference_to_finer=stability)
-    save(folder / "distances.json", distances)
-    _check_reference_stability(label=label, stability=stability)
-    eligible = dict(scores)
-    if "local_grids" in ladder and not case.lcdm:
-        del eligible["ordinary"]
-        del eligible["post_ordinary"]
-    if case.probe == "combo_2x2pt":
-        # This is a masked diagnostic of the 3x2pt choice. An independent
-        # timing fluctuation must never choose controls for this subset.
-        parent = label.replace("2x2pt", "3x2pt")
-        shared = json.loads((out / parent / "results.json").read_text())
-        base, selected, post = _subset_choices(
-            label=label, ladder=ladder, scores=eligible, parent=shared,
-        )
-    else:
-        base, selected, post = select(scores=eligible, times=measurement["times"])
-    result = {
-        "label": label, "survey": identity, "settings": ladder, "base": base,
-        "selected": selected, "postprocessing": post, "scores": scores,
-        "reference_to_finer": stability, "inputs": fingerprint,
-        "threads": int(os.environ["OMP_NUM_THREADS"]),
-        "reference_source": comparison.source,
-        "reference_sha256": reference_checksum,
-    }
-    save(folder / "results.json", result)
-    print("      Largest Δχ² against the finer prediction")
-    print("      Setting                    lAccuracyBoost    Focused    Broad")
-    for name, values in scores.items():
-        level = ladder[name]["camb"]["lAccuracyBoost"]
-        print(f"      {name:<27} {level:>13g} {max(values[:COUNT]):10.3g} "
-              f"{max(values[COUNT:]):8.3g}")
-    print(f"      Reference lAccuracyBoost {CAMB_ANGULAR_FINE:g} to "
-          f"{CAMB_ANGULAR_ULTRA:g}    largest Δχ² {max(stability):.4g}")
-    print(f"      Selected {selected} for MCMC and {post} for postprocessing.")
-    for index, value in enumerate(scores[post][COUNT:], 1):
-        if value >= LIMIT:
-            print(f"      Warning   Broad point {index} has Δχ² = {value:.3g} after reweighting.")
+                distances["blocks"] = breakdown(
+                    rows=rows,
+                    target="finer",
+                    precision=precision,
+                    totals=scores,
+                    focused_count=COUNT,
+                )
+            stability = scores.pop("reference")
+            distances.update(scores=scores, reference_to_finer=stability)
+            save(folder / "distances.json", distances)
+            _check_reference_stability(label=label, stability=stability)
+            eligible = dict(scores)
+            if "local_grids" in ladder and not case.lcdm:
+                del eligible["ordinary"]
+                del eligible["post_ordinary"]
+            if case.probe == "combo_2x2pt":
+                # This is a masked diagnostic of the 3x2pt choice. An independent
+                # timing fluctuation must never choose controls for this subset.
+                parent = label.replace("2x2pt", "3x2pt")
+                shared = json.loads((out / parent / "results.json").read_text())
+                base, selected, post = _subset_choices(
+                    label=label, ladder=ladder, scores=eligible, parent=shared,
+                )
+            else:
+                base, selected, post = select(scores=eligible, times=measurement["times"])
+            result = {
+                "label": label, "survey": identity, "settings": ladder, "base": base,
+                "selected": selected, "postprocessing": post, "scores": scores,
+                "reference_to_finer": stability, "inputs": fingerprint,
+                "threads": int(os.environ["OMP_NUM_THREADS"]),
+                "reference_source": comparison.source,
+                "reference_sha256": reference_checksum,
+            }
+            save(folder / "results.json", result)
+            print("      Largest Δχ² against the finer prediction")
+            print("      Setting                    lAccuracyBoost    Focused    Broad")
+            for name, values in scores.items():
+                level = ladder[name]["camb"]["lAccuracyBoost"]
+                print(f"      {name:<27} {level:>13g} {max(values[:COUNT]):10.3g} "
+                      f"{max(values[COUNT:]):8.3g}")
+            print(f"      Reference lAccuracyBoost {CAMB_ANGULAR_FINE:g} to "
+                  f"{CAMB_ANGULAR_ULTRA:g}    largest Δχ² {max(stability):.4g}")
+            print(f"      Selected {selected} for MCMC and {post} for postprocessing.")
+            for index, value in enumerate(scores[post][COUNT:], 1):
+                if value >= LIMIT:
+                    print(f"      Warning   Broad point {index} has Δχ² = {value:.3g} after reweighting.")
+        except Exception as error:
+            problem = f"{label} score report failed: {error}"
+    check_root_phase(comm=comm, problem=problem)
 
 
 def apply_results(
