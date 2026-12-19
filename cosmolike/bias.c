@@ -216,7 +216,7 @@ double gbs2(const double z, const int ni)
 // consumers in cosmo2D.c multiply b3 by the Pd1p3 row of FPTbias.tab
 // with no such factor.
 //
-// The normalization of that fixed row (tab_d1d3 in pt_cfastpt.h)
+// The normalization of that fixed row (tab_d1d3 in pt_cfastpt.c)
 // therefore decides which of the two conventions the product follows.
 //
 // Parameters:

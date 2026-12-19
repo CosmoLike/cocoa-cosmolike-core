@@ -84,7 +84,7 @@ int has_b2_galaxies(void);
 // xi_+ or xi_- of the source pair (ni, nj) in angular bin nt: the
 // bin-averaged Legendre sum over the cached C_ss (Limber only).
 double xi_pm_tomo(
-    const int pm,     // 1 = xi_+, 0 = xi_-
+    const int pm,     // positive = xi_+, zero or negative = xi_-
     const int nt,     // angular bin index (0..Ntheta-1)
     const int ni,     // first source redshift bin
     const int nj,     // second source redshift bin

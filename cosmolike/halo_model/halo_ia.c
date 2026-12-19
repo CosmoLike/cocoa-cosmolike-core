@@ -220,8 +220,9 @@ static const double IA_SERIES_K1           = 1.2;
 //
 // Origin: the closed form (item 1 of the satellite-kernel header above),
 // worked out for each l and beta by partial fractions and integration
-// by parts of y^beta (1 + y)^-2 j_l(t y). Every entry is a rational number, or in
-// IA_G0_C a rational multiple of pi, written to double precision.
+// by parts of y^beta (1 + y)^-2 j_l(t y). Every entry is a rational
+// number, or a rational multiple of pi in IA_G0_C, written to double
+// precision.
 static const double IA_S_U[IA_NL][2][IA_NHALF] = {
   { // l = 2
     {0.0, -6.0, 0.0, 0.0},  // beta = +1
@@ -560,8 +561,8 @@ double ia_window_2h(
 //
 // Cache invalidation:
 //   the table: nfw_table (its header); the slope rows: built in
-//   ia_tables' rebuild block (nfw_profile_slopes), freed with the
-//   table on every rebuild, so they can never outlive it.
+//   ia_tables' rebuild and refill blocks (nfw_profile_slopes). A table
+//   rebuild frees the old slopes, so they cannot outlive the table.
 //
 // Parameters:
 //   t, lnt - the argument and its log (the caller has ln t)
@@ -1053,7 +1054,8 @@ static inline double ia_gamma_hat_m(
 // Thread safety: the single-threaded halo_warmup call before the
 // threaded loops builds every lazy table the rows read (its header in
 // halo_model/halo.c);
-// the Hermite slopes of the nfw_ table are built in the rebuild block.
+// the Hermite slopes of nfw_ are ensured after halo_warmup in both the
+// rebuild and refill blocks.
 // Every table value is one serial sum over mass nodes; threads only
 // split the table nodes, so no table depends on the thread count.
 //

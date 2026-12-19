@@ -166,9 +166,6 @@ static struct {
 
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cached dC_ks/dlnk (2011.06469 eq 17): interpolates a (ln k, ln l)
 // table filled by dC_ks_dlnk_tomo_limber_work
 // (cmb_data_vector/cosmo2D_cmb.c).
@@ -392,9 +389,6 @@ double dC_ks_dlnk_tomo_limber(
 
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cached dlnC_ks/dlnk = (dC_ks/dlnk)/C_ks (2011.06469 eq 17): interpolates
 // a (ln k, ln l) table filled by the normalized (normalize = 1) mode of
 // dC_ks_dlnk_tomo_limber_work, which computes the C_ks rows with its own
@@ -603,9 +597,6 @@ double dlnC_ks_dlnk_tomo_limber(
 
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Use exactly the endpoints accepted by the response tables. Rebuilding
 // either edge with exp(log(kmin) + i*dx) can round outside the table and
 // turn the endpoint response into zero.
@@ -754,9 +745,6 @@ void RF_C_ks_tomo_limber_work(
   free(kv);
 }
 
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnw_ks/dlnk at one wavenumber, for every source bin and angular bin
@@ -1004,9 +992,6 @@ double* dlnw_ks_dlnk_tomo_nointerp(
 
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cached dlnw_ks/dlnk: interpolates in ln k a table of
 // dlnw_ks_dlnk_tomo_nointerp results (see that header for the quantity
 // and the pipeline). This is what the RF_w_ks integrals read.
@@ -1117,7 +1102,7 @@ double dlnw_ks_dlnk_tomo(
       qidx = (int*) malloc1d_int(nlnk);
       qdel = (double*) malloc1d(nlnk);
       for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
-        // fine node f -> its coarse interval and offset: both grids
+        // Fine node i_lnk maps to its coarse interval and offset. Both grids
         // are uniform in ln k with shared endpoints, so the map is
         // arithmetic and a cast, clamped onto the last interval
         // against a 1-ulp division overshoot near the top endpoint
@@ -1225,9 +1210,6 @@ double dlnw_ks_dlnk_tomo(
                     grid.dlnk, lnk);
 }
 
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // RF of w_ks over kmax, exact from the tabulated response.

@@ -596,8 +596,8 @@ double interpol1d(
 //
 // Inside [ay, by], boundary cases where the query falls on the last grid
 // index in either dimension are handled by dropping the out-of-bounds
-// terms from the bilinear formula. The two y extrapolations always read
-// row i+1, so they need x < bx.
+// terms from the bilinear formula. The y extrapolations use only the
+// last row when x = bx, where row i+1 does not exist.
 // ---------------------------------------------------------------------------
 double interpol2d(
     double** f,   // 2D data array of shape [nx][ny]
@@ -633,9 +633,8 @@ void zero4d(double**** a, const int nx, const int ny, const int nz,
 // ---------------------------------------------------------------------------
 // Count the lines of a text file.
 //
-// Counts the newline characters, empty lines included, and adds one for
-// a last line without a trailing newline, provided the file contains at
-// least one newline (a single line without a newline counts as 0).
+// Counts newline characters, including those after empty lines, and
+// adds one when a nonempty final line has no trailing newline.
 // Terminates the program if the file cannot be opened.
 // ---------------------------------------------------------------------------
 int line_count(

@@ -499,7 +499,8 @@ void set_nuisance_bias_fastpt_tidal(const vector& B1, const vector& B2, const ve
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin redshift-space counterterm alpha_2 = nuisance.gb[GB_ALPHA2][i]
+// Set the per-bin redshift-space counterterm
+// alpha_2 = nuisance.gb[GB_ALPHA2][i]
 // (galpha2 in bias.c states the convention, that of Maus et al. 2024,
 // arXiv:2404.07312; cosmo2D.c projects the term).
 //

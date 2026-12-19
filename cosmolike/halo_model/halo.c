@@ -752,8 +752,8 @@ double conc(
 // In the HMx prescription the missing 1 - bias_norm(a) enters the I11
 // sum as halos of mass M_min; this function measures the shortfall.
 // The compiled galaxy spectra p_gm and p_gg do not read it (their 2-halo
-// term is Pdelta b_gal); the Python binding bias_norm_cpp
-// (halo_model/halo_wrapper.cpp) exposes it.
+// term is Pdelta b_gal). The Python binding exposes bias_norm
+// directly under its C name.
 //
 // At each a, the lower and upper peak heights are read from the cb
 // variance at M_min and M_max. Growth is mass dependent, so these two

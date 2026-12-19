@@ -132,9 +132,6 @@ double prob_richness_bin_given_m_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // P(nl|M, z) of every richness bin on a grid of masses and redshifts:
 // the scalar overload in a serial loop.
 //
@@ -249,9 +246,6 @@ double ncl_richness_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // n_nl(a) of every richness bin at many scale factors: one warm-up,
 // then halo_cluster.c ncl_richness in a serial loop.
 //
@@ -292,9 +286,6 @@ arma::Mat<double> ncl_richness_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Richness-weighted linear bias of the clusters of richness bin nl
 // (with the Y1 mass-dependent selection bias inside the integral when
 // cluster.selection_model = CLUSTER_SELECTION_Y1).
@@ -324,9 +315,6 @@ double bcl_richness_cpp(
   cluster_warmup();
   return bcl_richness(a, nl);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // b_nl(a) of every richness bin at many scale factors: one warm-up,
@@ -367,9 +355,6 @@ arma::Mat<double> bcl_richness_cpp(
   }
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // One-halo cluster-matter power spectrum of richness bin nl: the NFW
@@ -415,9 +400,6 @@ double pcm_1h_richness_cpp(
   cluster_warmup();
   return pcm_1h_richness(k, a, nl);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // P1h_nl(k, a) of every richness bin on a grid of wavenumbers and scale
@@ -544,9 +526,6 @@ double phi_cluster_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // <phi_ni|z> of every cluster bin at many redshifts:
 // redshift_spline_cluster.c phi_cluster in a serial loop.
 //
@@ -586,9 +565,6 @@ arma::Mat<double> phi_cluster_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Normalized true-redshift distribution of the clusters of redshift bin
 // ni (and richness bin nl for the abundance-weighted kernel).
 //
@@ -622,9 +598,6 @@ double nz_cluster_cpp(
   cluster_warmup();
   return nz_cluster(z, ni, nl);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // n(z) of every cluster bin and richness bin at many redshifts: one
@@ -680,9 +653,6 @@ arma::Cube<double> nz_cluster_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Lensing efficiency of the clusters of redshift bin ni (the g_lens
 // convention): the kernel of cluster magnification.
 //
@@ -715,9 +685,6 @@ double g_cluster_cpp(
   cluster_warmup();
   return g_cluster(a, ni, nl);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // g(a) of every cluster bin and richness bin at many scale factors: one
@@ -772,9 +739,6 @@ arma::Cube<double> g_cluster_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Radial density kernel of the clusters of redshift bin ni,
 // W_cluster(a) = n(z(a)) H(a)/H0 (it integrates to 1 over chi).
 //
@@ -808,9 +772,6 @@ double W_cluster_cpp(
   cluster_warmup();
   return W_cluster(a, ni, nl, hoverh0(a));
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // W_cluster(a) of every cluster bin and richness bin at many scale
@@ -875,9 +836,6 @@ arma::Cube<double> W_cluster_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Magnification kernel of the clusters of redshift bin ni,
 // W_mag_cluster(a) = 1.5 Omega_m f_K(chi(a))/a g_cluster(a), without
 // the coefficient cluster.magnification the spectra multiply it by.
@@ -911,9 +869,6 @@ double W_mag_cluster_cpp(
   cluster_warmup();
   return W_mag_cluster(a, f_K(chi(a)), ni, nl);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // W_mag_cluster(a) of every cluster bin and richness bin at many scale

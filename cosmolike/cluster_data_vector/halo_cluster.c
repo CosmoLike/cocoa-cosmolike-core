@@ -912,18 +912,18 @@ static void cluster_mass_tables(void)
     (void) dlognudlogm(cluster.m[RANGE_MIN], cl_.a_first);
     cluster_tinker_check();
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW (the section header)
-       1. per mass node q: M_q, the a-free factor of dn/dlnM, the
-          mass parts of <ln lambda> and S, r_Delta
-       2. per a row: a, z, the redshift parts of <ln lambda> and S,
-          the Tinker 2010 parameters at alpha = 0.368 (fixed mode)
-       3. per (a row, q): nu = delta_c/sigma_cb(M_q,a),
-          dn_q = w (rho_hmf/M) dlnnu/dlnM f(nu) nu, b_q = b_h(nu) S,
-          <ln lambda>, sigma, c(M, a), r_s
-       4. per (nl, a row): P_q = [erf(x_max) - erf(x_min)]/2,
-          n = sum dn_q P_q, b = sum dn_q P_q b_q / n,
-          W_q = dn_q P_q (M_q/rho_m)/(m(c) n)
-       5. natural splines of ln n and b across the padded a rows */
+    // Build the cluster abundance, bias, and profile tables.
+    // 1. Per mass node q, store M_q, the a-free factor of dn/dlnM, the
+    //    mass parts of <ln lambda> and S, r_Delta
+    // 2. Per a row, store a, z, the redshift parts of <ln lambda> and S,
+    //    the Tinker 2010 parameters at alpha = 0.368 (fixed mode)
+    // 3. Per (a row, q), compute nu = delta_c/sigma_cb(M_q,a),
+    //    dn_q = w (rho_hmf/M) dlnnu/dlnM f(nu) nu, b_q = b_h(nu) S,
+    //    <ln lambda>, sigma, c(M, a), r_s
+    // 4. Per (nl, a row), compute P_q = [erf(x_max) - erf(x_min)]/2,
+    //    n = sum dn_q P_q, b = sum dn_q P_q b_q / n,
+    //    W_q = dn_q P_q (M_q/rho_m)/(m(c) n)
+    // 5. natural splines of ln n and b across the padded a rows
 
     // --- 2d. PER MASS NODE: THE FACTORS INDEPENDENT OF a ---
     const double rho_m     = cosmology.rho_crit*cosmology.Omega_m;
@@ -1398,12 +1398,12 @@ static void cluster_p1h_table(void)
       p1h_.k_warned = 1;
     }
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW (the section header)
-       1. per a node: keep the mass nodes that carry weight, with their
-          NFW factors c, ln(1 + c), r_s, ln r_s and W_nl of every bin
-       2. per (a node, k node): um = u m(c)(k r_s) of each kept node,
-          P1h_nl = sum W_nl um for every bin at once
-       3. per (bin, a node): natural spline of ln P1h in ln k */
+    // Build the cluster one-halo power table from mass nodes.
+    // 1. Per a node, keep the mass nodes that carry weight, with their
+    //    NFW factors c, ln(1 + c), r_s, ln r_s and W_nl of every bin
+    // 2. Per (a node, k node), compute um = u m(c)(k r_s),
+    //    P1h_nl = sum W_nl um for every bin at once
+    // 3. Per (bin, a node), make a natural spline of ln P1h in ln k
 
     // --- 2b. PASS A: ACTIVE MASS NODES OF EACH a NODE ---
     #pragma omp parallel for schedule(static)

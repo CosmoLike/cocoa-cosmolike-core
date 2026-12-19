@@ -461,7 +461,7 @@ int has_selection_galaxies(void) {
 // clamping, fractional offset) across all tables.
 //
 // The tables are log-spaced grids: tab[q][i] = C_l at l_i = exp(a + i*dx),
-// where a = grid.log_min, dx = grid.spacing, and n = nell grid points. Given ln(l),
+// where a = grid.log_min, dx = grid.spacing, and n = nell. Given ln(l),
 // the interpolation finds the enclosing grid cell and does linear interp:
 //   r = (ln_ell[l] - a) * inv_dx       (fractional grid position)
 //   ic = clamp(floor(r), 0, n-2)       (grid index, clamped to valid range)
@@ -2150,10 +2150,11 @@ static cosmo_nodes shear_nodes(
 //   zmin = (zdist_zmin[ni] - zmean[ni]) * sigma_ni + zmean[ni]
 //   a_nz = 1 / (1 + max(zmin - 2*|dz_ni|, 0.001))
 //
-// with sigma_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] (stretch) and
-// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni] (shift): the stretched table edge,
-// padded by one |dz_ni| for either sign of the shift and one more as
-// margin.
+// with stretch sigma_ni =
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] and shift
+// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]. The
+// stretched table edge is padded by one |dz_ni| for either sign of
+// the shift and one more as margin.
 //
 // This is the bound amax_lens (redshift_spline.c) returns for a bin
 // without magnification, written with the same operations in the same
@@ -3482,7 +3483,8 @@ void dC_ss_dlnk_tomo_limber_work(
 //             tab[0] = EE, tab[1] = BB (owned by C_ss_tomo_limber's static)
 //   grid.log_min  - log(l_min) of the interpolation grid
 //   grid.log_max  - log(l_max) of the interpolation grid
-//   grid.spacing  - uniform spacing in log(l): (grid.log_max - grid.log_min) / (nell - 1)
+//   grid.spacing  - uniform spacing in log(l), equal to
+//                   (grid.log_max - grid.log_min) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
 static struct {
@@ -5000,7 +5002,8 @@ void C_gs_tomo_limber_nointerp_batch(
 //             (owned by C_gs_tomo_limber's static)
 //   grid.log_min  - log(l_min) of the interpolation grid
 //   grid.log_max  - log(l_max) of the interpolation grid
-//   grid.spacing  - uniform spacing in log(l): (grid.log_max - grid.log_min) / (nell - 1)
+//   grid.spacing  - uniform spacing in log(l), equal to
+//                   (grid.log_max - grid.log_min) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
 static struct {
@@ -6513,7 +6516,8 @@ void C_gg_tomo_limber_nointerp_batch(
 //             (owned by C_gg_tomo_limber's static, auto-correlations only)
 //   grid.log_min  - log(l_min) of the interpolation grid
 //   grid.log_max  - log(l_max) of the interpolation grid
-//   grid.spacing  - uniform spacing in log(l): (grid.log_max - grid.log_min) / (nell - 1)
+//   grid.spacing  - uniform spacing in log(l), equal to
+//                   (grid.log_max - grid.log_min) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
 static struct {

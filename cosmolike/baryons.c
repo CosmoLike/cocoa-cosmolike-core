@@ -9630,11 +9630,9 @@ static double logPkR_BAHAMAS_T80[380][15] = {{-6.576971e-24,-6.576971e-24,0.0000
  2.942500e+00,3.078937e+00,3.403076e+00,3.319451e+00,2.900313e+00,3.088457e+00,
  2.911452e+00,2.603915e+00,2.329567e+00}};
 
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
-// Copy one compiled-in scenario into the bary struct and build its GSL// bilinear interpolator on the (log10 k, a) grid.
+// Copy one compiled-in scenario into the bary struct and build its GSL
+// bilinear interpolator on the (log10 k, a) grid.
 //
 // The caller (init_baryons) has emptied the struct (reset_bary_struct) and
 // set bary.Nk_bins and bary.Na_bins to the table dimensions. Stored, with
@@ -9754,11 +9752,9 @@ static void set_baryon_arrays_generic(
   }
 }
 
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
-// Load a compiled-in scenario into the bary struct and switch the baryonic// contamination on (bary.is_Pk_bary = 1).
+// Load a compiled-in scenario into the bary struct and switch the baryonic
+// contamination on (bary.is_Pk_bary = 1).
 //
 // Unloads any previous scenario (reset_bary_struct), sets Nk_bins and
 // Na_bins to the dimensions of the chosen tables and copies them with
@@ -9914,9 +9910,6 @@ void init_baryons(const char* sim)
   ++cosmology.random;
 }
 
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
 // H5Aread writes every element. Check that the attribute fits one
 // integer before letting HDF5 fill a field of the global baryon table.
@@ -9950,7 +9943,8 @@ static int baryon_shape_matches(hid_t dataset, int rows, int columns)
 }
 
 // ---------------------------------------------------------------------------
-// Load scenario tag of simulation group sim from an HDF5 library file into// the bary struct and switch the baryonic contamination on
+// Load scenario tag of simulation group sim from an HDF5 library file into
+// the bary struct and switch the baryonic contamination on
 // (bary.is_Pk_bary = 1). The conventions are those of the compiled-in
 // tables (top of this file); the datasets are read as float and converted
 // to double:
@@ -9975,7 +9969,8 @@ static int baryon_shape_matches(hid_t dataset, int rows, int columns)
 //
 // Parameters:
 //   sim     - simulation group, e.g. "BAHAMAS"
-//   tag     - scenario number in the group (dataset sim<tag>)//   allsims - path of the HDF5 library file
+//   tag     - scenario number in the group (dataset sim<tag>)
+//   allsims - path of the HDF5 library file
 //
 // Returns:
 //   nothing; stops the program if the file, a dataset or an attribute
@@ -10195,8 +10190,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     // Transpose while converting to double. The file row j holds one
     // wavenumber; gsl_interp2d_set(interp2d, log_PkR, j, i, v) stores v at
     // log_PkR[i*Nk_bins + j], the GSL layout with the k index fastest.
-    // One iteration of i fills the row of snapshot a_bins[i]; every
-    // (i, j) writes its own element, so the threads share no output.
+    // One iteration of i fills the row of snapshot a_bins[i]. Each
+    // (i, j) writes one element of the output in this serial loop.
     for (int i=0; i<bary.Na_bins; i++) {
       for (int j=0; j<bary.Nk_bins; j++) {
         int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i,

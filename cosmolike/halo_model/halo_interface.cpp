@@ -137,6 +137,7 @@ void apply_halo_accuracy_boost(const double accuracy_boost)
       0 == base_mass_coarse ? 0 :
       checked_grid_nodes(base_mass_coarse*accuracy_boost, 4);
 
+  // u_KS is not compiled, so no calculation reads either boosted size.
   Ntable.halo_uks_n[UKS_N_LNC] =
       checked_grid_nodes(base_uks_lnc*accuracy_boost, 4);
 

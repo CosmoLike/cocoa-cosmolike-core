@@ -137,9 +137,6 @@ static void warmup_cluster_state(const char* fname)
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // One zero cube per row (angular bin or multipole): the work layout
 // that to_np4d stacks into a (nrows, n1, n2, n3) numpy array.
 //
@@ -204,9 +201,6 @@ arma::Mat<double> cs_bins()
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // The (cluster, lens) bin indices of every cluster x galaxy pair,
 // stored as doubles: cluster bin ni with the lens bin
 // cluster.cg_lens_bin[ni] set by init_cluster_pairs.
@@ -239,9 +233,6 @@ arma::Mat<double> cg_bins()
   }
   return result;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // The richness bins of every richness pair nl1 <= nl2 of the w_cc block
@@ -337,9 +328,6 @@ py::array_t<double,py::array::f_style> w_gammat_cluster_tomo_cpp()
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster lensing as the cs block of the joint data vector holds it, at
 // every angular bin, richness bin and (cluster, source) pair, without
 // the mask.
@@ -424,9 +412,6 @@ py::array_t<double,py::array::f_style> w_sigma_cluster_tomo_cpp()
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster-cluster angular correlation w_cc at every angular bin,
 // richness pair and cluster redshift bin (auto z bin), before the
 // selection bias (the data vector multiplies by B(theta)^2, eq 23).
@@ -486,9 +471,6 @@ py::array_t<double,py::array::f_style> w_cc_tomo_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster x galaxy angular correlation w_cg at every angular bin,
 // richness bin and (cluster, lens) pair, before the selection bias (the
 // data vector multiplies by B(theta), eq 23).
@@ -545,9 +527,6 @@ py::array_t<double,py::array::f_style> w_cg_tomo_cpp(
   }
   return to_np4d(result);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Expected number of clusters in every richness bin and cluster
@@ -647,9 +626,6 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster-lensing Limber C_l at many multipoles, filled by
 // C_cs_tomo_limber_cubes (one batched C_cs_tomo_limber_nointerp_ells
 // call: the exact Limber quadrature at each multipole, no table
@@ -680,9 +656,6 @@ py::array_t<double,py::array::f_style> C_cs_tomo_limber_cpp(
   }
   return to_np4d(C_cs_tomo_limber_cubes("C_cs_tomo_limber_cpp", l));
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cluster-lensing Limber C_l at one multipole for richness bin nl,
@@ -796,9 +769,6 @@ static arma::field<arma::Cube<double>> C_cc_tomo_limber_cubes(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster-clustering Limber C_l at many multipoles (auto z bin, every
 // richness pair), filled by C_cc_tomo_limber_cubes (one batched
 // C_cc_tomo_limber_nointerp_ells call: the exact Limber quadrature at
@@ -826,9 +796,6 @@ py::array_t<double,py::array::f_style> C_cc_tomo_limber_cpp(
   }
   return to_np4d(C_cc_tomo_limber_cubes("C_cc_tomo_limber_cpp", l));
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cluster-clustering Limber C_l at one multipole for the richness pair
@@ -942,9 +909,6 @@ static arma::field<arma::Cube<double>> C_cg_tomo_limber_cubes(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cluster x galaxy Limber C_l at many multipoles, filled by
 // C_cg_tomo_limber_cubes (one batched C_cg_tomo_limber_nointerp_ells
 // call: the exact Limber quadrature at each multipole, no table
@@ -973,9 +937,6 @@ py::array_t<double,py::array::f_style> C_cg_tomo_limber_cpp(
   }
   return to_np4d(C_cg_tomo_limber_cubes("C_cg_tomo_limber_cpp", l));
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cluster x galaxy Limber C_l at one multipole for richness bin nl,

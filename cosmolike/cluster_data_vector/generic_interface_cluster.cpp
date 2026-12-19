@@ -121,7 +121,7 @@ static int any_cluster_probe()
 // ---------------------------------------------------------------------------
 // Build the pair maps of redshift_spline_cluster.c here, single-threaded,
 // and never inside an OpenMP region of a C function: two threads that
-// trigger the lazy build together would race on the shared ZL/ZS maps.
+// trigger the lazy build together would race on the shared pairs_ maps.
 //
 // The maps own the pair counts: their builder rebuilds on a new
 // cluster.random_pairs or on any bin-count change (cluster, source, lens,

@@ -725,14 +725,15 @@ static void cluster_kernel_tables(void)
       fdiff2(kernel_.cache[3], cluster.random_model) ||
       fdiff2(kernel_.cache[4], mor_key))
   {
-    /* PHYSICAL DERIVATION & LOGIC FLOW
-       2. geometry at the fine z nodes: chi_k, dV/dz_k = chi_k^2/(H/H0)_k
-       3. unnormalized weights u_k = dV/dz_k <phi|z_k> [n_A(a_k)]
-       4. norm = sum_k (z_{k+1} - z_k)(u_k + u_{k+1})/2; n_k = u_k/norm
-       5. running sums from the far edge: P_k = int_{z_k}^{zmax} n dz,
-          Q_k = int_{z_k}^{zmax} n/chi dz (same trapezoid)
-       6. g(a_j) = P(z_j) - chi(a_j) Q(z_j) on the a grid, a_j in
-          [a(zmax), 1] */
+    // Build the cluster source-lensing kernel from redshift weights.
+    // 2. At each fine z node, compute chi_k and dV/dz_k = chi_k^2/(H/H0)_k
+    // 3. unnormalized weights u_k = dV/dz_k <phi|z_k> [n_A(a_k)]
+    // 4. norm = sum_k (z_{k+1} - z_k)(u_k + u_{k+1})/2.
+    //    Then n_k = u_k/norm.
+    // 5. Running sums from the far edge give P_k = int_{z_k}^{zmax} n dz,
+    //    Q_k = int_{z_k}^{zmax} n/chi dz (same trapezoid)
+    // 6. g(a_j) = P(z_j) - chi(a_j) Q(z_j) on the a grid, a_j in
+    //    [a(zmax), 1]
 
     const int nbin      = kernel_.nbin;
     const int nrows     = kernel_.nrows;

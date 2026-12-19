@@ -50,15 +50,10 @@ typedef struct
 
 extern barypara bary;
 
-// Cache invalidation: the scenario multiplies P(k), so every table built
-// from P(k) keys on cosmology.random. The three functions below change
-// that key only in one case:
-//   - reset_bary_struct adds 1 to cosmology.random when it unloads a
-//     loaded scenario;
-//   - the two loaders call reset_bary_struct first and change nothing
-//     else, so loading a first scenario leaves the key unchanged.
-// The caller therefore redraws cosmology.random after a load:
-// init_baryons_contamination (baryons_interface.cpp) does.
+// A scenario multiplies P(k). Tables that use P(k) detect changes
+// through cosmology.random. Removing a loaded scenario increments this
+// key. Both loaders remove any old scenario first and increment the key
+// once more after loading the new one. The first load increments it once.
 
 // unload the scenario: free the tables and set is_Pk_bary = 0
 void reset_bary_struct(void);

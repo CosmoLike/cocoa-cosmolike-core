@@ -13,9 +13,6 @@ namespace cosmolike_interface
 {
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Stack a field of equally shaped cubes into a 4d numpy array:
 //
 //   cubes -> pybind11::list of carma-converted arrays -> np.stack(axis = 0)

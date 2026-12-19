@@ -448,7 +448,8 @@ void**** malloc4d(
   double**** tab = (double****) raw_block;
 
   // Start of each region inside the block, in bytes: the first table
-  // (tab, nx entries), then lvl3 ((size_t)nx*ny), lvl2 ((size_t)nx*(size_t)ny*nz) and the rows
+  // (tab, nx entries), then lvl3 ((size_t)nx*ny), then lvl2
+  // ((size_t)nx*(size_t)ny*nz), and finally the rows
   // of data, each region padded to 64 bytes as computed above.
   double*** lvl3 = (double***) ((char*) raw_block +
                                 nxp * sizeof(double***));
@@ -1835,9 +1836,8 @@ void spline2d_upsample_uniform(
 // ---------------------------------------------------------------------------
 // Count the lines of a text file.
 //
-// Counts the newline characters, empty lines included, and adds one for
-// a last line without a trailing newline, provided the file contains at
-// least one newline (a single line without a newline counts as 0).
+// Counts newline characters, including those after empty lines, and
+// adds one when a nonempty final line has no trailing newline.
 // Terminates the program if the file cannot be opened.
 // ---------------------------------------------------------------------------
 int line_count(
@@ -1879,8 +1879,8 @@ int line_count(
 //
 // Inside [ay, by], boundary cases where the query falls on the last grid
 // index in either dimension are handled by dropping the out-of-bounds
-// terms from the bilinear formula. The two y extrapolations always read
-// row i+1, so they need x < bx.
+// terms from the bilinear formula. The y extrapolations use only the
+// last row when x = bx, where row i+1 does not exist.
 // ---------------------------------------------------------------------------
 double interpol2d(
     double** f,   // 2D data array of shape [nx][ny]

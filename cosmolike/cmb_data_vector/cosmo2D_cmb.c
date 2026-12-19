@@ -1781,7 +1781,7 @@ static void C_ks_tomo_limber_work(
 
   // -----------------------------------------------------------------------
   // Main integration loop.
-  // The row pointers are hoisted before the p-loop, so the p index
+  // The row pointers are hoisted before the node loop, so its index
   // walks each row contiguously (vector loads instead of gathers);
   // restrict separately promises no aliasing between rows written and
   // rows read, so the compiler skips conservative reload checks.
@@ -2324,9 +2324,6 @@ void dC_ks_dlnk_tomo_limber_work(
     gsl_integration_glfixed_table_free(gl_table);
   }
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Shared state between C_ks_tomo_limber (which builds the interpolation table)

@@ -264,8 +264,8 @@ double W_RSD_unit(double l, double a0, double a1, int ni)
 //   W_y(a) = sigma_Th / (m_e c^2 * a^2)      (Eq. D9 of arXiv:2005.00009)
 //
 // evaluated in code units: sigma_Th converted from Mpc^2 to (c/H0)^2 and
-// the electron rest energy from MeV to G*(M_solar/h)^2/(c/H0). No range
-// check is applied to a.
+// the electron rest energy from MeV to G*(M_solar/h)^2/(c/H0).
+// A nonfinite or nonpositive scale factor stops the program.
 //
 // Conversion constants of the body:
 //   - 7.012e-74 Mpc^2 is the Thomson cross section, 6.652e-29 m^2, with

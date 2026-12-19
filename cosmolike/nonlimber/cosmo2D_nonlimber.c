@@ -66,8 +66,8 @@
 // radices FFTW transforms fastest; the call sites take their even
 // lengths from the sibling next_even_fft_size_radix7.
 
-// The FFTLog configuration of one radial component (cosmo2D.h,
-// cfftlog_config); config is this file's short name for it.
+// The FFTLog configuration of one radial component is cfftlog_config,
+// defined in cosmo2D_nonlimber.h. Here config is its short name.
 typedef cfftlog_config config;
 
 // Check the row layout before either transform creates an FFTW plan.
@@ -573,14 +573,16 @@ static void fill_gamma_kernel(
 //      The Bessel-function transform kernel in Fourier space, computed via
 //      the Lanczos approximation to ln(Gamma). Depends on cfg[j].derivative:
 //        case 0: gl = exp(z*ln2) * Gamma((k+z)/2) / Gamma((3+k-z)/2)
-//        case 1: gl = -(z-1) * exp((z-1)*ln2) * Gamma((k+z-1)/2) / Gamma((4+k-z)/2)
-//        case 2: gl = (z-1)(z-2) * exp((z-2)*ln2) * Gamma((k+z-2)/2) / Gamma((5+k-z)/2)
+//        case 1: gl = -(z-1) * exp((z-1)*ln2)
+//                     * Gamma((k+z-1)/2) / Gamma((4+k-z)/2)
+//        case 2: gl = (z-1)(z-2) * exp((z-2)*ln2)
+//                     * Gamma((k+z-2)/2) / Gamma((5+k-z)/2)
 //      where z = nu + i*eta_m[j][q] is the complex biasing parameter.
 //
 //      Optimization: only the first two ells (ks, ks+1) use the full
 //      Lanczos formula; later ells use Gamma(a+1) = a*Gamma(a):
 //        gl[k+2] = gl[k] * (k + z - d) / (k + 3 - z + d)
-//      with d = cfg[j].derivative (the case blocks below spell out each).
+//      with d = cfg[j].derivative, as in fill_gamma_kernel.
 //      This turns O(BLOCK * N/2) Lanczos evaluations into O(2 * N/2) plus
 //      O(BLOCK * N/2) complex multiplies - a major speedup: each lnGamma
 //      costs 8 complex divisions and 2 clog (plus a csin and a clog on the
@@ -599,8 +601,8 @@ static void fill_gamma_kernel(
 //
 //      SIMD optimization for Fy normalization: the y^(-nu) factor is
 //      rewritten using y = (k+1)/x[Nx-1-q], precomputing x^nu once in
-//      x_pow_nu[j][q]. The inner loop then uses AVX2 vector multiply
-//      instead of per-element pow().
+//      x_pow_nu[j][q]. The inner loop multiplies vectors using SIMDe,
+//      avoiding a separate pow() call for every element.
 //
 // Thread safety: each OpenMP thread uses its own outfwd[id] and outbcw[id]
 // buffers with fftw_execute_dft_c2r (new-array interface), avoiding races
@@ -1061,24 +1063,17 @@ void nl_kaiser_templates_block(
 // by both thin-bin gg cores (the low-rank engine and the FKEM twin with
 // cross pairs).
 //
-// The mathematics, the per-(row, slot, multipole) arithmetic and
-// therefore the outputs are identical to the shared engine's. Only the
-// parallel layout differs: the per-row parallel regions become one
-// flattened worklist region per block (the scheduling banner below).
-// With narrow bins the radial rows (nbins in the FKEM twin,
-// nbins*(1+nrank) in the low-rank engine) can reach the hundreds; with
-// the handful of wide bins of a photometric survey the layout matters
-// little either way.
+// Both entry points build the same y grid, apply fill_gamma_kernel
+// and normalize each inverse transform in the same order. They keep
+// separate FFTW plans and arrays because their row counts differ.
 //
-// The separate copy keeps every other project on the shared engine's
-// exact code path. Keep the two bodies in sync when the transform
-// mathematics changes.
+// The ordinary path can reuse Gamma rows for an exact frequency grid
+// and multipole interval. This path computes those rows on each call.
+// It assigns active transforms dynamically so that a worker finishing
+// a short FFT can take another row while longer FFTs are still running.
 //
-// Everything else - the wavenumber grid and its aliased-y fill, the
-// Bessel kernel and its Gamma recurrence, the inverse FFT and its
-// normalization, the thread safety, the cache invalidation, the entry
-// validation and the full parameter list - is documented at
-// cfftlog_ells_p2, which this copy matches argument for argument.
+// See cfftlog_ells_p2 for the parameter list and the rules for sharing
+// rows of y. Each path owns its own buffers and checks their dimensions.
 // ---------------------------------------------------------------------------
 void cfftlog_ells_p2_lowrank(
     double* const x,                        // chi grid, length Nx, from p1
@@ -1239,26 +1234,11 @@ void cfftlog_ells_p2_lowrank(
     }
   }
 
-  // ---- flattened transform scheduling (the lowrank specialization) ----
-  //
-  // The shared engine (cfftlog_ells_p2) opens one parallel region per
-  // radial row. That is fine for its callers' handful of rows.
-  //
-  // The lowrank gg path can bring hundreds of rows per 16-multipole
-  // block when the bins are narrow (many bins times many ranks):
-  // thousands of tiny regions per evaluation, whose static chunks mix
-  // inverse FFTs of two different lengths with skipped slots.
-  // Profiles of that layout show threads parked at each region's
-  // barrier, waiting behind its slowest chunk.
-  //
-  // Here every (row, slot) pair that has transforms to run becomes
-  // one work item first, and one parallel region per block executes
-  // all (item, multipole) pairs under a dynamic schedule: a thread
-  // that finishes early takes the next pair instead of idling.
-  //
-  // Each iteration writes only its own Fy[i][j][k] row through its
-  // own per-thread FFT buffers, so the assignment of items to threads
-  // cannot change a bit of the output.
+  // Both paths group active (row, slot) pairs into a single list.
+  // Low-rank clustering may have hundreds of rows per multipole block,
+  // with different FFT lengths. A second list holds the inactive rows
+  // to zero. Each worker writes only its own Fy[i][j][k] and uses its
+  // own FFT buffers, so changing the schedule preserves the result.
   int nwork = 0; // (row, slot) pairs that run inverse FFTs
   int nzero = 0; // active-mask holes to zero-fill instead
   int* work_ij = (int*) malloc(sizeof(int)*2*SIZE1*SIZE2);
@@ -1298,7 +1278,7 @@ void cfftlog_ells_p2_lowrank(
     }
   }
 
-  // The one transform region of the block (the scheduling banner
+  // The one transform region of the block (the scheduling comment
   // above). An iteration is work item w at multipole k: rotate row
   // w's forward coefficients by the base phase, apply the Bessel
   // kernel gl, inverse-FFT through this thread's own buffers, and

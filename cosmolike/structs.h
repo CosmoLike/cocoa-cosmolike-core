@@ -583,7 +583,8 @@ typedef struct
   // ---------------------------------------------------
   //gas[0] = gas_Gamma_KS; // Gamma in K-S profile
   //gas[1] = gas_beta;     // beta: mass scaling index in bound gas fraction
-  //gas[2] = gas_lgM0;     // critical halo mass, below which gas ejection is significant
+  //gas[2] = gas_lgM0; // critical halo mass below which gas
+  //                    ejection is significant
   //gas[3] = gas_eps1;
   //gas[4] = gas_eps2;
   //gas[5] = gas_alpha;

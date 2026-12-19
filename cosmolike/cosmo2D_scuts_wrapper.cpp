@@ -145,9 +145,6 @@ static void dlnxi_dlnk_cubes(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // dlnxi_pm/dlnk at one wavenumber, every tomographic pair and angular bin
 // (one wavenumber is already a full batch: dlnxi_dlnk_cubes computes all
 // pairs and bins in one call).
@@ -180,9 +177,6 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(
   return py::make_tuple(carma::cube_to_arr(dlnxp_dlnk),
                         carma::cube_to_arr(dlnxm_dlnk));
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnxi_pm/dlnk at many wavenumbers, stacked by to_np4d from one
@@ -277,9 +271,6 @@ static double**** dlnC_ss_dlnk_grid(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // dlnC_ss/dlnk at one (k, l) for the (ni, nj) source pair in either
 // ordering; 0 when the Limber node chi = (l + 1/2)/k falls outside the
 // source support.
@@ -340,9 +331,6 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   const double CBB = dlnC[1][q][0][0];
   return py::make_tuple(CEE, CBB);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnC_ss/dlnk on a (k, l) grid, scattered from one dlnC_ss_dlnk_grid
@@ -486,9 +474,6 @@ static double**** RF_xi_grid(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Real-space response function RF(kmax, theta_nt) (2011.06469 eq 17)
 // for the (ni, nj) source pair in either ordering.
 //
@@ -547,9 +532,6 @@ py::tuple RF_xi_tomo_limber_cpp(
   const double RFXIM = RF[1][q][0][nt];
   return py::make_tuple(RFXIP, RFXIM);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Real-space response function RF(kmax, theta) (2011.06469 eq 17) on a
@@ -668,9 +650,6 @@ static double**** RF_C_ss_grid(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Fourier-space response function RF(kmax, l) (2011.06469 eq 17) for
 // the (ni, nj) source pair in either ordering.
 //
@@ -730,9 +709,6 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   const double RFBB = RF[1][q][0][0];
   return py::make_tuple(RFEE, RFBB);
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Fourier-space response function RF(kmax, l) (2011.06469 eq 17) on a
@@ -978,9 +954,6 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier gg
 // spectra at the data-vector band centers (like.ell): per band power
 // the fraction |C_l^UV|/(|C_l^UV| + |C_l^IR|) of signal above the cut
@@ -1112,9 +1085,6 @@ py::dict gg_scale_cuts_tomo_cpp(
   out["ir"]          = carma::cube_to_arr(ir_spectra);
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // The Fourier gg spectra with the k window at multipoles the caller
@@ -1314,9 +1284,6 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier
 // cosmic-shear EE spectra at the data-vector band centers (like.ell):
 // per band power the fraction |C_l^UV|/(|C_l^UV| + |C_l^IR|) of signal
@@ -1450,9 +1417,6 @@ py::dict ss_scale_cuts_tomo_cpp(
   out["ir"]          = carma::cube_to_arr(ir_spectra);
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier

@@ -22,9 +22,9 @@
 //   sample = 0 (source/shear)   1 (lens/clustering)
 //   param  = 0 (shift dz)       1 (stretch sigma)
 //
-// so e.g. nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][3] is the shift of lens bin 3. This
-// file applies the stretch only to the lens sample; the source model
-// is shift-only.
+// For example, nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][3] is the
+// shift of lens bin 3. Lens bins can shift and stretch. Source bins
+// can only shift.
 //
 // Caching idiom of the functions here whose tables follow changing inputs:
 // each global (cosmology, redshift, nuisance, tomo, Ntable) carries a
@@ -81,8 +81,9 @@ static size_t redshift_moment_gl_order(const int level)
 // Highest true redshift where the shifted source n(z) can be nonzero.
 //
 // nz_source_photoz evaluates the tabulated n(z) at z - dz_j (dz_j =
-// nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j], the photo-z shift of source bin j), so a
-// positive shift moves n(z) mass above the table's upper edge zmax_all:
+// nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j], the photo-z shift
+// of source bin j). A positive shift can move source galaxies past the
+// tabulated upper edge zmax_all.
 //
 //   zmax = zmax_all + max(0, max_j dz_j)
 //
@@ -249,8 +250,9 @@ int shear_cutoffs(const double amin, const double amax, double* edges)
 //
 // nz_lens_photoz evaluates the tabulated n(z) at
 // (z - dz_i - zmean_i)/sigma_i + zmean_i (shift dz_i, stretch sigma_i,
-// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i] and [1][1][i]), so the table's upper edge
-// zmax_all maps to
+// stored in nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i] and
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i]). The table's upper
+// edge zmax_all maps to
 //
 //   z_i = zmean_i + sigma_i (zmax_all - zmean_i) + dz_i,
 //
@@ -358,11 +360,12 @@ double amax_source_IA(int ni)
 //   zmax  = (zdist_zmax[ni] - zmean[ni]) * sigma_ni + zmean[ni]
 //   a_min = 1 / (1 + zmax + 2*|dz_ni|)
 //
-// with sigma_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] (stretch) and
-// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni] (shift), so the bound covers the
-// support of nz_lens_photoz after its shift-and-stretch mapping. The
-// mapping moves the stretched edge by exactly dz_ni: one |dz_ni| of
-// padding covers either sign of the shift, the second is margin.
+// with stretch sigma_ni =
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] and shift
+// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]. The bound
+// covers the shifted and stretched support of nz_lens_photoz.
+// One |dz_ni| covers either sign of the shift. The second provides
+// a margin beyond that edge.
 //
 // Parameters:
 //   ni - lens tomographic bin index (0 .. clustering_nbin-1)
@@ -395,8 +398,9 @@ double amin_lens(int ni)
 //   a_max = 1 / (1 + max(zmin - 2*|dz_ni|, 0.001))
 //
 // with sigma_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] and dz_ni =
-// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]; as in amin_lens, one |dz_ni| of padding
-// covers either sign of the shift and the second is margin.
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]. As in amin_lens,
+// one |dz_ni| covers either sign of the shift. The second provides
+// a margin beyond that edge.
 //
 // When magnification bias is active for the bin (gbmag(0, ni) != 0), the
 // kernel W_mag has support well in front of the lens galaxies, and the
@@ -427,9 +431,6 @@ double amax_lens(int ni)
   }
   return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), 0.001));
 }
-
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Linear-regime scale cut for galaxy clustering.
@@ -499,9 +500,6 @@ int test_kmax(double l, int ni)
   return res;
 }
 
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
 // GGL pair admission test: is (lens bin ni, source bin nj) a usable
 // galaxy-galaxy lensing pair?
@@ -566,9 +564,6 @@ int test_zoverlap(int ni, int nj)
     return 1;
   }
 }
-
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Pair bookkeeping. Every 2-point data vector runs over a flat pair
@@ -1512,7 +1507,8 @@ static double nz_histogram_akima(
 //
 //   At query time, a shift photo-z model is applied:
 //     z -> z - dz_i
-//   where dz_i = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][nj] is the per-bin shift.
+//   where dz_i = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][nj]
+//   is the per-bin shift.
 //   Unlike nz_lens_photoz, there is no stretch factor, only a shift.
 //
 // RECONSTRUCTION CHOICE:
@@ -2075,8 +2071,10 @@ double pf_histo_n(double z, const int ni)
 //   At query time, a shift-and-stretch photo-z model is applied:
 //     z -> (z - dz_i - zmean_i) / sigma_i + zmean_i
 //   where
-//     - dz_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj] is the per-bin shift;
-//     - sigma_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] is the per-bin stretch;
+//     - dz_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj]
+//       is the per-bin shift.
+//     - sigma_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
+//       is the per-bin stretch.
 //     - zmean_i = redshift.clustering_zdist_z[ZDIST_MEAN][nj] is the
 //       fiducial mean redshift (the value zmean returns).
 //
@@ -2425,8 +2423,8 @@ double nz_lens_photoz(double zz, int nj)
   //     -> b = (y_{i+1} - y_i)/dx - dx (c_{i+1} + 2 c_i)/3
   //
   // The polynomial is evaluated in Horner form. The final division by
-  // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] applies the photo-z stretch factor to
-  // the interpolated n(z) value.
+  // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] applies the
+  // inverse stretch to the density so that its integral is unchanged.
   // -----------------------------------------------------------------------
   // out-of-support test; the upper bound rebuilds the grid edge:
   // zmin_fine + (nzbins_fine - 1)*dz_fine = zmax_fine

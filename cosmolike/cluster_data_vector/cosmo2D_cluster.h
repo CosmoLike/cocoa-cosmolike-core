@@ -14,7 +14,7 @@ extern "C" {
 //
 // Limber: k = (l + 1/2)/f_K(chi), batched over every pair and multipole in
 // one work function per statistic (the C_gs_tomo_limber_work design), with
-// cosmo_nodes kept private to cosmo2D_cluster.c (no core export).
+// a private cosmo_nodes_cluster for the two-panel cluster support.
 //
 //   C_cs = int dchi/f_K^2 { [W_kappa_ns - W_IA_ns] (b_nl W_c + C_c W_mag,c)
 //                           P_NL + W_kappa_ns W_c P1h_nl }

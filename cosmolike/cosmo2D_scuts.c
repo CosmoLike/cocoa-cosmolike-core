@@ -520,9 +520,6 @@ double dC_ss_dlnk_tomo_limber(
 }
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Cached dlnC_ss/dlnk = (dC_ss/dlnk)/C_ss (2011.06469 eq 17): interpolates
 // a (ln k, ln l) table filled by the normalized (normalize = 1) mode of
 // dC_ss_dlnk_tomo_limber_work, which computes the C_ss rows with its own
@@ -1286,9 +1283,6 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
   }
   return ans;
 }
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cached dlnxi_pm/dlnk: interpolates in ln k a table of

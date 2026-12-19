@@ -148,6 +148,9 @@ static int gg_svd_lapack(
   lapack_int iwork[8*GG_LOWRANK_NZ];
   lapack_int info;
   double unused;
+  // For M^T (m by n) with job 'O': when m < n, DGESDD overwrites M with
+  // U^T and writes V into left; when m == n, it overwrites M with V and
+  // writes U^T into right, which the swap below moves back into *matrix.
   double* left = m == n ? &unused : (*vectors)->data;
   double* right = m == n ? (*vectors)->data : &unused;
 
@@ -893,9 +896,8 @@ static void C_gg_lowrank_decomp_work(
 //   CLnl, the Limber C_l(P_delta) at the run multipoles, indexed
 //   CLnl[i][l] (static: valid until the next call)
 // ---------------------------------------------------------------------------
-// the cross-pair rule, quadrature nodes and Limber batch live in the
-// cross-bin section further down this file; the core above them needs
-// all three
+// The cross-pair rule, quadrature nodes and Limber batch are defined
+// in cosmo2D.c and declared in cosmo2D.h. This core uses all three.
 
 static double** C_cl_tomo_lowrank_core(
     double* const* const Cl,  // out: non-Limber C_l^gg
@@ -996,7 +998,7 @@ static double** C_cl_tomo_lowrank_core(
   static double* lx = NULL;
   static config cfg[3];
   // the decomposition factor tables (filled by C_gg_lowrank_decomp_work
-  // at every call; statics so the GSL workspaces behind them persist)
+  // at every call; statics so their buffers persist across calls)
   static double*** sqrtPg_kfactor = NULL; // [nbins][nrank][NK]
   static double*** sqrtPg_zfactor = NULL; // [nbins][nrank][GG_LOWRANK_NZ]
   static double** zsupport = NULL;        // [nbins][2]
@@ -2192,10 +2194,10 @@ void C_gg_tomo_lowrank_ells(
 // subtraction makes the raw sum positive in far more cases; it is not
 // a guarantee, and the decomposition's floor guards the remainder
 // (C_gg_lowrank_decomp_work). The engine therefore projects the raw
-// sum non-Limber and restores P_wn through its Limber splice. Without a window, restoring this one
-// k-independent term through Limber is exact, because a constant
-// power projects locally: by the closure relation of the spherical
-// Bessel functions,
+// sum non-Limber and restores P_wn through its Limber splice.
+// Without a window, restoring this k-independent term through Limber
+// is exact, because a constant power projects locally by the closure
+// relation of the spherical Bessel functions,
 //
 //   int_0^inf dk k^2 j_l(k chi1) j_l(k chi2)
 //     = pi/(2 chi1^2) delta(chi1 - chi2),

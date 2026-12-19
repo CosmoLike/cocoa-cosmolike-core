@@ -38,22 +38,28 @@ void C_gg_cross_tomo_ells(
 // ---------------------------------------------------------------------------
 typedef struct cfftlog_config
 {
-  double nu;              // bias parameter: input f(x) is divided by x^nu before FFT
-                          // (must be > 0; nu=1 is the standard Hankel transform;
-                          // slight offsets like 1.01 improve convergence for RSD)
-  double c_window_width;  // fractional width of the Fourier-space tapering window
-                          // (0 < c_window_width < 1; typically 0.25; controls how
-                          // aggressively high-frequency ringing is suppressed)
-  int derivative;         // order of the spherical Bessel derivative in the kernel:
-                          //   0: j_l(kr)   - standard projection (density, magnification)
-                          //   1: j_l'(kr)  - first derivative
-                          //   2: j_l''(kr) - second derivative (RSD, which involves
-                          //                  the second derivative of the velocity field)
-  long N_pad;             // number of zero-padding elements added on each side of the
-                          // input array before FFT (larger N_pad reduces edge effects
-                          // but increases FFT cost; 200 for density, 500 for RSD/mag)
-  long N_extrap_low;      // number of points for low-x power-law extrapolation (unused)
-  long N_extrap_high;     // number of points for high-x power-law extrapolation (unused)
+  // Divide input f(x) by x^nu before the FFT. nu must be positive.
+  // nu = 1 gives the standard Hankel transform. A value such as 1.01
+  // improves convergence for RSD.
+  double nu;
+  // Fractional width of the Fourier-space tapering window.
+  // 0 < c_window_width < 1, typically 0.25. The width controls
+  // suppression of high-frequency ringing.
+  double c_window_width;
+  // Order of the spherical Bessel derivative in the kernel.
+  // 0 uses j_l(kr) for density and magnification.
+  // 1 uses the first derivative j_l'(kr).
+  // 2 uses j_l''(kr) for the velocity-field derivative in RSD.
+  int derivative;
+  // Zero-padding elements added on each side of the input before FFT.
+  // More padding reduces edge effects and increases FFT cost. At 512
+  // radial samples FKEM uses 200 for density and 500 for RSD or
+  // magnification. The counts scale with the number of radial samples.
+  long N_pad;
+  // Points for low-x power-law extrapolation, currently unused.
+  long N_extrap_low;
+  // Points for high-x power-law extrapolation, currently unused.
+  long N_extrap_high;
 } cfftlog_config;
 
 // Phase 1: ell-independent forward FFT of the radial functions
@@ -185,7 +191,8 @@ void ggx_stash_store(
 void cfftlog_ells_p2_lowrank(
     double* const x,                        // chi grid, length Nx, from p1
     int const Nx,                           // number of chi grid points
-    cfftlog_config* const cfg,                      // FFTLog config per component
+    // FFTLog configuration for each radial component.
+    cfftlog_config* const cfg,
     int const LMAX,                         // max multipole; clips ke
     double* const* const* const y,          // out: wavenumber grid
                                             // [SIZE1][LMAX][Nx]

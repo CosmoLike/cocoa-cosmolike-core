@@ -403,8 +403,8 @@ static inline __attribute__((always_inline)) void limber_load_pairs4(
 // The Limber integrals run over Gauss-Legendre nodes in the scale factor.
 // Everything that depends on the node alone (a, weight, f_K, D, H/H0,
 // dchi/da) is computed once per node and reused for every (row, l). This
-// is cosmo2D.c's cosmo_nodes, copied here so the core exports nothing for
-// clusters.
+// extends cosmo2D.c's exported cosmo_nodes with two panels per cluster
+// bin, so the cluster node builder stays private to this file.
 //
 // Two panels per cluster bin ni, concatenated into one node list:
 //

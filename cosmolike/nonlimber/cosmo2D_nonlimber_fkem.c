@@ -129,8 +129,9 @@ static void halo_IA_unsupported(const char* where)
 // Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx, y,
 // Fy, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
 // x, y, Fy or fx is NULL, when Ntable.random changes, or when the number
-// of lens bins (nbins) or of radial rows (SIZE1) changes. Kernels and transforms are
-// recomputed at every call (the caller caches the output instead).
+// of lens bins (nbins) or radial rows (SIZE1) changes.
+// Kernels and transforms are recomputed at every call (the caller
+// caches the output instead).
 //
 // Parameters:
 //   Cl  - output array Cl[nbins][LMAX_NOLIMBER]: non-Limber C_l per lens bin

@@ -427,8 +427,8 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
 //   C_kk_limber above it.
 // - kk, band powers: for every band, the sum over l = lmin..lmax of
 //   C_kk(l) times the band weight, in increasing l, minus the band's
-//   theory offset. The sum adds onto dv, so the kk rows must enter as
-//   zeros (IP::prediction returns zeros).
+//   theory offset. The function zeroes each unmasked kk entry before
+//   accumulating its band sum into dv.
 // - kk after a failed band load: critical() + exit(1) (reload first).
 //
 // Parameters:

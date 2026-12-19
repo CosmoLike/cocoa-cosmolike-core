@@ -485,7 +485,7 @@ void FPT_bias_tables(void)
 // (FPTbias_tab_from_python is set), and when FPTbias.tab is not the table
 // this function allocated.
 //
-// Row 5 comes from the fixed table tab_d1d3 of pt_cfastpt.h: it does not
+// Row 5 comes from the fixed table tab_d1d3 in this file. It does not
 // change with cosmology.
 //
 // Two producers share FPTbias.tab. With nuisance.IA_code = 1, set_bias_PS
@@ -1211,7 +1211,8 @@ void fpt_ia_kernels(
       //
       // Computes
       //
-      //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
+      //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k)
+      //                 * [Pin \ast kernel](k) * dlnk
       //
       // with [Pin \ast kernel] the discrete convolution of Pin with the kernel
       // over the ln k grid (see the slice below).
@@ -1224,9 +1225,10 @@ void fpt_ia_kernels(
       // The leading 2 is its prefactor, which FAST-PT's IA_ta also applies;
       // the 1/(896 pi^2) comes from the angular integration of the kernel.
       //
-      // Array index i of kernel stands for s = dlnk*(i - Nk + 1) and for the ratio
-      // r = exp(-s) = k'/k, so low indices hold r >> 1 and high indices
-      // r << 1. The convolution kernel(r) has three regimes:
+      // Array index i of kernel stands for s = dlnk*(i - Nk + 1)
+      // and ratio r = exp(-s) = k'/k. Low indices hold r >> 1,
+      // while high indices hold r << 1. The convolution kernel(r)
+      // has three regimes:
       //   r >> 1 (index far below the midpoint): asymptotic expansion in
       //          negative powers of r
       //   r ~ 1  (near the midpoint): exact closed form with the
@@ -1287,7 +1289,8 @@ void fpt_ia_kernels(
                   - (256*r12)/1001. - (256*r14)/3003.);
         }
 
-        // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
+        // At the midpoint, r = 1 exactly, the analytic limit of the
+        // closed-form expression.
         kernel[Nk-1] = 96.;
   }
 
@@ -1316,7 +1319,8 @@ void fpt_ia_kernels(
       //   r << 1 (index far above the midpoint): asymptotic expansion in
       //          positive powers of r
       //
-      // The overall /2 factor in each region is part of the kernel normalization.
+      // The overall /2 factor in each region belongs to the kernel
+      // normalization.
       //
       // r = exp(-dlnk*(i - Nk + 1)) maps array index i to the ratio k'/k.
       // Ncut = floor(3/dlnk) switches between the exact and asymptotic forms.
@@ -1366,7 +1370,8 @@ void fpt_ia_kernels(
                   - (16*r16)/415701.) / 2.;
         }
 
-        // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
+        // At the midpoint, r = 1 exactly, the analytic limit of the
+        // closed-form expression.
         kernel[Nk-1] = -1./42.;
   }
 }

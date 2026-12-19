@@ -127,8 +127,6 @@ void set_LF_DEEP2(void)
 // ke is the k+e correction of early types (table KE),
 // interpolated linearly in z and held at z = 2.99 beyond the table end.
 //
-// Side effects: the first call copies KE into a file-scope table, a lazy
-// initialization that is not thread-safe on that first call.
 // ---------------------------------------------------------------------------
 double M_abs(const double mag, const double a)
 { //in h = 1 units, incl. Poggianti 1997 k+e-corrections

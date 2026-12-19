@@ -1541,7 +1541,8 @@ static struct radial_cov* insert_clusters(
 // The caller adds the correction exact - matched to the nonlinear Limber
 // spectra below lmax. This is the FKEM split of Fang, Krause, Eifler &
 // MacCrann (arXiv:1911.11947), as the likelihood does for w_gg, w_cc and
-// w_cg (cosmo2D_nonlimber_fkem.c C_cl_tomo; cosmo2D_cluster.c, section NON-LIMBER).
+// w_cg (cosmo2D_nonlimber_fkem.c C_cl_tomo and the non-Limber section
+// of cosmo2D_cluster.c).
 //
 // Steps:
 //   1. nbar_c = sum_nodes f_K^2 n_c dchi on the quadrature snapshot, the
