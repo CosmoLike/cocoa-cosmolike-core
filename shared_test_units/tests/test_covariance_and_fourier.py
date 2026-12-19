@@ -2733,3 +2733,24 @@ def test_fisher_solve_rejects_nonfinite_unscaled_shift():
     with pytest.raises(ValueError, match="nonfinite"):
         fisher._scaled_fisher_solve(np.array([[1.e-320]]),
                                      np.array([1.0]))
+
+
+def test_table1_cold_power_compatibility():
+    """Only the old full-power convention can omit the newly named option."""
+    key = "skip_unused_cb_power"
+    base = {key: False}
+    angular = {"lAccuracyBoost": 2}
+    post = {"camb": angular, "likelihood": {key: False, "accuracyboost": 3}}
+    archived = {"accuracyboost": 3}
+    expected = {"camb": angular, "likelihood": archived}
+    assert driver._table1_comparison(base, post, archived) == expected
+    assert post["likelihood"][key] is False
+    assert driver._table1_comparison(base, post, {key: False}) == post
+
+    # Neither truthiness nor silently omitted input proves that the
+    # full table was actually requested at both ends of the comparison.
+    for wrong in ({key: True}, {key: 0}, {}):
+        with pytest.raises(ValueError, match="cold-power"):
+            driver._table1_comparison(wrong, post, archived)
+        with pytest.raises(ValueError, match="cold-power"):
+            driver._table1_comparison(base, dict(post, likelihood=wrong), archived)

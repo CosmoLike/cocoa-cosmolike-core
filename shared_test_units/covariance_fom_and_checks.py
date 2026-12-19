@@ -878,7 +878,40 @@ def table1_selection(
     post["camb"]["lAccuracyBoost"] = archived_angular(
         output_root=output_root, probe=probe, table1=True,
     )
-    return info, likelihood, post, label, accuracy.canonical(post)
+    # The archived high row determines which options were recorded.
+    # Keep the full setting for the calculation and shorten only the
+    # copy that is compared with the historical Table 1 record.
+    archive = json.loads((output_root / probe / "results.json").read_text())
+    recorded = archive["candidate_settings"]["high"]["likelihood"]
+    comparison = _table1_comparison(
+        baseline=info["likelihood"][likelihood],
+        post=post,
+        recorded=recorded,
+    )
+    return info, likelihood, post, label, accuracy.canonical(comparison)
+
+
+def _table1_comparison(baseline, post, recorded):
+    """Reproduce the recorded cold-matter convention without changing the run.
+
+    Arguments:
+      baseline = current MCMC likelihood settings.
+      post = postprocessing settings, including CAMB and the likelihood.
+      recorded = likelihood settings of the archived high row.
+
+    Returns:
+      The full setting for current records. A record from before the
+      cold-power switch always included that power table. Only an explicit
+      False at both endpoints can reproduce that convention.
+    """
+    key = "skip_unused_cb_power"
+    if key in recorded:
+        return post
+    if baseline.get(key) is not False or post["likelihood"].get(key) is not False:
+        raise ValueError("The archived Table 1 requires the full cold-power table")
+    native = dict(post["likelihood"])
+    del native[key]
+    return {**post, "likelihood": native}
 
 
 def table1_controls(
