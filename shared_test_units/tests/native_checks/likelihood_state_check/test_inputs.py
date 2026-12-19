@@ -11,12 +11,22 @@ How to read this file:
   verification functions rather than a compiled likelihood.
 """
 
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from check_likelihood_state import copy_inputs, file_hash, verify_snapshot
+# Load the sibling by path under pytest's importlib mode and direct execution.
+helper = Path(__file__).with_name("check_likelihood_state.py")
+specification = importlib.util.spec_from_file_location(
+    "cocoa_likelihood_state_check", helper,
+)
+module = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(module)
+copy_inputs = module.copy_inputs
+file_hash = module.file_hash
+verify_snapshot = module.verify_snapshot
 
 
 class InputSnapshotTests(unittest.TestCase):

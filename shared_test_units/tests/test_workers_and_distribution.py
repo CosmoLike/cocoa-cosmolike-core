@@ -2377,9 +2377,13 @@ def test_shared_survey_drivers(pytestconfig):
         if (project / "tests/survey_test_settings.py").is_file():
             folders.append(project / "tests/data_vector")
             folders.append(project / "tests/covariance")
-    if len(folders) > 2:
-        duplicates = repeated_implementations(folders)
-        assert not duplicates, "Share the copied test logic in shared_test_units\n" + "\n".join(duplicates)
+    if len(folders) <= 2:
+        pytest.skip("Cross-survey comparison needs at least two surveys")
+    duplicates = repeated_implementations(folders)
+    assert not duplicates, (
+        "Share the copied test logic in shared_test_units\n"
+        + "\n".join(duplicates)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2543,10 +2547,6 @@ def test_guard_can_fail(tmp_path):
     ] == lines
 
 
-if "__main__" == __name__:
-    unittest.main()
-
-
 # Select the project sources that belong to a Cocoa launch check.
 
 
@@ -2688,3 +2688,7 @@ def test_launch_detection():
     assert [1] == violations("subprocess.check_output(['python', 'test.py'])")
     assert [1] == violations("code = 'subprocess." + "run(command)'")
     assert [] == violations("os.fork()\nrun_worker(args=command)")
+
+
+if "__main__" == __name__:
+    unittest.main()

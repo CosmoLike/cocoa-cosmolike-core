@@ -12,8 +12,8 @@
 // Only transform_3pcf.c is compiled with the trace_* name substitutions. The
 // counters therefore describe the three-point workspace, without counting
 // unrelated plans or changing production code. Preparation is serialized.
-// During OpenMP execution the recipe map is read-only; no shared counter
-// or lock is added to an FFT execution.
+// A short lock protects each recipe lookup. FFT execution itself remains
+// concurrent; planner creation and destruction share the same lock.
 namespace {
 struct recipe {
   int rows; // first padded FFT dimension
@@ -45,6 +45,7 @@ recipe inspect(
     bool forward // expected transform direction
   )
 {
+  std::lock_guard<std::mutex> lock(trace_mutex);
   const auto found = recipes.find(plan);
   require(found != recipes.end(), "execution uses an unknown plan");
   const recipe value = found->second;
@@ -83,11 +84,13 @@ fftw_plan trace_plan_r2c(
   )
 {
   require(flags == FFTW_ESTIMATE, "planner default changed");
+  std::lock_guard<std::mutex> lock(trace_mutex);
   fftw_plan plan = fftw_plan_dft_r2c_2d(rows, columns, input, output, flags);
   require(plan != nullptr, "forward plan allocation failed");
-  std::lock_guard<std::mutex> lock(trace_mutex);
-  recipes.emplace(plan, recipe{rows, columns, fftw_alignment_of(input),
+  const auto inserted = recipes.emplace(plan, recipe{rows, columns,
+      fftw_alignment_of(input),
       fftw_alignment_of(reinterpret_cast<double*>(output)), true});
+  require(inserted.second, "duplicate active forward plan");
   created++;
   return plan;
 }
@@ -101,12 +104,13 @@ fftw_plan trace_plan_c2r(
   )
 {
   require(flags == FFTW_ESTIMATE, "planner default changed");
+  std::lock_guard<std::mutex> lock(trace_mutex);
   fftw_plan plan = fftw_plan_dft_c2r_2d(rows, columns, input, output, flags);
   require(plan != nullptr, "inverse plan allocation failed");
-  std::lock_guard<std::mutex> lock(trace_mutex);
-  recipes.emplace(plan, recipe{rows, columns,
+  const auto inserted = recipes.emplace(plan, recipe{rows, columns,
       fftw_alignment_of(reinterpret_cast<double*>(input)),
       fftw_alignment_of(output), false});
+  require(inserted.second, "duplicate active inverse plan");
   created++;
   return plan;
 }
@@ -115,11 +119,9 @@ void trace_destroy(
     fftw_plan plan // recipe whose sole workspace owner is being released
   )
 {
-  {
-    std::lock_guard<std::mutex> lock(trace_mutex);
-    require(recipes.erase(plan) == 1, "unknown or double destruction");
-    destroyed++;
-  }
+  std::lock_guard<std::mutex> lock(trace_mutex);
+  require(recipes.erase(plan) == 1, "unknown or double destruction");
+  destroyed++;
   fftw_destroy_plan(plan);
 }
 

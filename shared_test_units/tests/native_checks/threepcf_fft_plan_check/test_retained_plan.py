@@ -19,7 +19,11 @@ import os
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+# The private copy lives under <output>/tests/data_vector, while the source
+# lives under core/shared_test_units/tests/native_checks. The private
+# conftest supplies the core path before this file imports shared modules.
+if not Path(__file__).with_name("test_transform.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from shared_test_units.worker_process import run_worker
 
 import numpy as np

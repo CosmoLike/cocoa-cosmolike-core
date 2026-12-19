@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import importlib
 import importlib.util
+from importlib.machinery import EXTENSION_SUFFIXES
 import json
 import os
 from pathlib import Path
@@ -70,7 +71,15 @@ def capture(
 
     # Confirm the selected binary and controlled fixture exist, then import exactly that
     # binary.
-    binary = interface / (module + ".so")
+    binaries = [interface / (module + suffix)
+                for suffix in EXTENSION_SUFFIXES
+                if (interface / (module + suffix)).is_file()]
+    if len(binaries) != 1:
+        raise FileNotFoundError(
+            f"Expected one selected extension for {module} in {interface}; "
+            f"found {binaries}"
+        )
+    binary = binaries[0]
     fixture = fixtures / "cocoa_test_utils.py"
     for path in (binary, fixture):
         if not path.is_file():
@@ -145,7 +154,7 @@ def capture(
                 component=component,
             )
         for mode in range(3):
-            parameters["power_mode"] = mode
+            mode_parameters = {**parameters, "power_mode": mode}
             results[f"{prefix}_power{mode}"] = model.power(
                 k=sides[:, 0].copy(),
                 z=redshifts,
@@ -154,18 +163,21 @@ def capture(
             results[f"{prefix}_ia{mode}"] = model.ia(
                 sides=sides,
                 redshifts=redshifts,
-                parameters=parameters,
+                parameters=mode_parameters,
             )
+        # Preserve the previous projected route's mode without leaving the
+        # loop's last choice in the shared parameter dictionary.
+        projected_parameters = {**parameters, "power_mode": 2}
         for component in range(3):
             results[f"{prefix}_projected{component}"] = model.projected(
                 sides=angular,
                 bins=bins,
-                parameters=parameters,
+                parameters=projected_parameters,
                 component=component,
             )
         grid = model.projection_grid(
             bins=bins,
-            parameters=parameters,
+            parameters=projected_parameters,
             settings=compact_grid_settings(reference_mode=0),
         )
         for component in range(3):

@@ -79,7 +79,7 @@ static void print_probe_line(const long request)
 
 int main(int argc, char* argv[])
 {
-  if (argc >= 4 && strcmp(argv[1], "range") == 0) {
+  if (4 == argc && 0 == strcmp(argv[1], "range")) {
     long lo = 0;
     long hi = 0;
     if (parse_long(argv[2], &lo) || parse_long(argv[3], &hi)) {

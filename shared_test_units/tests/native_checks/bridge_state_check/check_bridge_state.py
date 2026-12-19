@@ -140,6 +140,10 @@ def run_child(
     # Give each sequence a fresh extension process and a fixed thread setting.
     environment = dict(os.environ)
     environment["OMP_NUM_THREADS"] = str(threads)
+    for key in ("OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS",
+                "MKL_NUM_THREADS", "BLIS_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        environment[key] = "1"
     child = worker_process.run_worker(
         [
             sys.executable,
@@ -744,6 +748,9 @@ def ia_result(
         ),
     )
 
+    if not numpy.all(numpy.isfinite(table)):
+        raise AssertionError("IA multipoles must be finite")
+
     # Report both the IA parameters and the resulting multipoles from the same model
     # state.
     return {
@@ -1051,6 +1058,9 @@ def sequence_consistent(
             1,
         ),
     )
+    for table in (table_a, table_b):
+        if not numpy.all(numpy.isfinite(table)):
+            raise AssertionError("sequence multipoles must be finite")
     return {
         "ia_first": fingerprint(numpy, ia_a),
         "multipoles_first": fingerprint(numpy, table_a),

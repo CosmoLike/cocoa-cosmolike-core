@@ -2188,6 +2188,8 @@ def test_point_stage_uses_bounded_joint_metric(tmp_path):
             covariance.tobytes(),
         ).hexdigest()
     archive = tmp_path / "bounded_samples.npz"
+    old_time = archive.stat().st_mtime_ns - 2_000_000_000
+    os.utime(archive, ns=(old_time, old_time))
     before = archive.stat().st_mtime_ns
     study.contour_stage(output=tmp_path)
     # An unchanged timestamp proves the contour stage reused the checked

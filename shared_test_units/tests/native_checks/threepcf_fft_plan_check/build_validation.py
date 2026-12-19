@@ -60,6 +60,13 @@ def main():
     root = arguments.root.resolve()
     if not arguments.transform_test.is_file() or not arguments.helper.is_file():
         parser.error("Provide existing --transform-test and --helper Python files")
+    compiler = os.environ.get("C_COMPILER") or str(arguments.conda / "bin/clang")
+    cxx_compiler = (os.environ.get("CXX_COMPILER")
+                    or str(arguments.conda / "bin/clang++"))
+    for name, selected in (("C_COMPILER", compiler),
+                           ("CXX_COMPILER", cxx_compiler)):
+        if shutil.which(selected) is None:
+            parser.error(f"{name}={selected} is not an executable compiler")
 
     # The output tree cannot contain the live installation, which must remain untouched.
     if output == root or root in output.parents:
@@ -185,8 +192,8 @@ $(BUILD)/transform_3pcf.o: CPPFLAGS += -Dfftw_execute_dft_c2r=trace_execute_c2r
         "CORE=" + str(source),
         "ROOTDIR=" + str(arguments.root),
         "PYTHON=" + str(arguments.python),
-        "C_COMPILER=" + str(arguments.conda / "bin" / "clang"),
-        "CXX_COMPILER=" + str(arguments.conda / "bin" / "clang++"),
+        "C_COMPILER=" + compiler,
+        "CXX_COMPILER=" + cxx_compiler,
     ]
     if arguments.debug:
         command.append("COSMOLIKE_DEBUG_MODE=1")

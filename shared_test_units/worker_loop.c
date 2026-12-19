@@ -160,10 +160,14 @@ int probe(
 
   // RTLD_NOLOAD refuses a fresh extension load, so this helper cannot
   // initialize a second OpenMP runtime or change its placement policy.
+  // An unsuccessful RTLD_NOLOAD lookup can have no diagnostic.
+  // Clear an older lookup's message before asking about this extension.
+  (void) dlerror();
   handle = dlopen(path, RTLD_NOLOAD | RTLD_LAZY);
-  if (handle == NULL) {
+  if (NULL == handle) {
+    const char* error = dlerror();
     snprintf(runtime, size, "native extension is not already loaded: %s",
-             dlerror());
+             NULL != error ? error : "not loaded");
     goto done;
   }
 

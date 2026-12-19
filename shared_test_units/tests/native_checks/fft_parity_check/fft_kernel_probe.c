@@ -30,6 +30,7 @@
 // 2 on a usage or parse error.
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,6 +138,12 @@ int main(int argc, char* argv[])
     return 2;
   }
 
+  // The largest ceiling operation below forms 1500*size + 1099.
+  if (size > (LONG_MAX - 1099)/1500) {
+    fprintf(stderr, "fft_kernel_probe: padded grid would overflow\n");
+    return 2;
+  }
+
   // The padding rules of the scalar bias tables: pad and
   // extrapolation counts scale with the point count so the padded
   // ln-k spans stay fixed (1500 and 500 points at the default 1100).
@@ -172,6 +179,8 @@ int main(int argc, char* argv[])
   double* power = (double*) malloc(size * sizeof(double));
   if (wavenumber == NULL || power == NULL) {
     fprintf(stderr, "fft_kernel_probe: input allocation failed\n");
+    free(wavenumber);
+    free(power);
     return 1;
   }
   const double log_low = log(1.0e-4);
@@ -191,11 +200,16 @@ int main(int argc, char* argv[])
   int ell[NTERMS] = {0, 2, 1};
   int is_p13[NTERMS] = {0, 0, 0};
 
-  double* rows[NTERMS];
+  double* rows[NTERMS] = {NULL};
   for (int term = 0; term < NTERMS; term++) {
     rows[term] = (double*) malloc(size * sizeof(double));
     if (rows[term] == NULL) {
       fprintf(stderr, "fft_kernel_probe: output allocation failed\n");
+      for (int allocated = 0; allocated < term; allocated++) {
+        free(rows[allocated]);
+      }
+      free(wavenumber);
+      free(power);
       return 1;
     }
   }
@@ -234,10 +248,17 @@ int main(int argc, char* argv[])
     }
   }
   // These calls follow the main probe so its first FFT remains cold.
+  int failed = 0;
   for (int tensor = 0; tensor <= 1; tensor++) {
     if (check_tail(32, tensor) || check_tail(34, tensor)) {
-      return 1;
+      failed = 1;
+      break;
     }
   }
-  return 0;
+  free(wavenumber);
+  free(power);
+  for (int term = 0; term < NTERMS; term++) {
+    free(rows[term]);
+  }
+  return failed;
 }

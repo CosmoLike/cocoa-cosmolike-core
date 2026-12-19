@@ -92,6 +92,7 @@ How to read this file:
 """
 
 import bisect
+import math
 import os
 from pathlib import Path
 import shutil
@@ -303,6 +304,11 @@ def locate_toolchain():
         "(looked for libfftw3.dylib, libfftw3.so, libfftw3.a); the "
         "cocoa environment provides it - activate it first "
         "(conda activate cocoapy311; source start_cocoa.sh)")
+    selected = os.environ.get("C_COMPILER")
+    if selected:
+        compiler = shutil.which(selected)
+        assert compiler is not None, f"C_COMPILER={selected} is unavailable"
+        return {"compiler": compiler, "prefix": prefix}
     compiler = None
     for candidate in (
         os.path.join(
@@ -319,13 +325,9 @@ def locate_toolchain():
         if os.path.isfile(candidate):
             compiler = candidate
             break
-    if compiler is None:
-        # shutil.which returns the absolute path of a command found on
-        # PATH, or None when no such command exists.
-        compiler = shutil.which("cc")
     assert compiler is not None, (
-        "no C compiler found: neither clang nor gcc in the environment "
-        f"at {prefix}/bin, and no cc on PATH")
+        "no OpenMP C compiler found: set C_COMPILER or install clang/gcc "
+        f"in {prefix}/bin")
     return {"compiler": compiler, "prefix": prefix}
 
 
@@ -671,6 +673,10 @@ def check_production_route(
     ) = default["sizes"]
     assert 0 == selected % 2, (
         f"default route selected the odd length {selected}")
+    for call in default["calls"]:
+        assert call["finite"] and math.isfinite(call["peak"]), (
+            "default J_abl returned nonfinite values")
+        assert call["peak"] > 0.0, "default J_abl returned only zeros"
     assert (default["calls"][0]["values"]
             == default["calls"][1]["values"]), (
         "the default route does not reproduce itself bitwise")
@@ -1072,6 +1078,10 @@ def check_refusals(
             f"probe mode {mode} with request {request} must terminate "
             "through log_fatal with exit code 1; the child exited "
             f"{child.returncode} with stdout {child.stdout!r}")
+        assert "fatal" in child.stderr.lower(), (
+            f"{mode} {request} exited without the native fatal diagnostic: "
+            f"{child.stderr!r}")
+        assert "Traceback" not in child.stderr
         print(f"  refusal {mode} {request}: child exited 1 "
               f"(log_fatal, no hang)")
     print("PASS stage 6: domain and exhaustion refusals, both selectors")

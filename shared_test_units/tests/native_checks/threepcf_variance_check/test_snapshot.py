@@ -400,29 +400,19 @@ def test_reset_and_thread_count(spectral_slope):
         mass=mass,
     )
     compiled.set_omp_threads(nthreads=4)
-
-    # The same input must produce identical arrays with more native workers and after a
-    # full reset.
-    parallel = request_snapshot(
-        core=core,
-        z=z,
-        mass=mass,
-    )
-    core = install_power(slope=spectral_slope)
-    reset = request_snapshot(
-        core=core,
-        z=z,
-        mass=mass,
-    )
-    for name in (
-        "rnl",
-        "neff",
-        "sigma8",
-        "halo_sigma2",
-        "halo_dlnsigma_dlnm",
-    ):
-        np.testing.assert_array_equal(parallel[name], first[name])
-        np.testing.assert_array_equal(reset[name], first[name])
+    try:
+        # Compare the four-worker table with the same input after reset.
+        parallel = request_snapshot(core=core, z=z, mass=mass)
+        core = install_power(slope=spectral_slope)
+        reset = request_snapshot(core=core, z=z, mass=mass)
+        for name in (
+            "rnl", "neff", "sigma8", "halo_sigma2",
+            "halo_dlnsigma_dlnm",
+        ):
+            np.testing.assert_array_equal(parallel[name], first[name])
+            np.testing.assert_array_equal(reset[name], first[name])
+    finally:
+        compiled.set_omp_threads(nthreads=1)
 
 
 @pytest.mark.parametrize("step", [
@@ -573,6 +563,7 @@ def test_halo_only_and_fit_only():
         include_fit=False,
     )
     assert 0 == result["rnl"].size
+    assert np.all(np.isfinite(result["halo_sigma2"]))
     assert np.all(0.0 < result["halo_sigma2"])
     core = install_power()
     fit = core.variance_snapshot(z=np.array(object=[0.0]), mass=None)
@@ -755,7 +746,22 @@ def test_refusal(name):
     # An import or setup failure is not evidence that the intended guard
     # rejected its input. The marker is emitted immediately before it.
     assert "VARIANCE_REQUEST_REACHED" in result.stdout
-    assert "variance" in (result.stdout + result.stderr)
+    assert "Traceback" not in result.stderr
+    diagnostics = {
+        "reset_without_power": "installed linear power table",
+        "no_outputs": "variance snapshot requests no output",
+        "negative_density": "finite nonnegative reference_rho",
+        "descending_z": "redshifts must increase",
+        "mass_changed": "variance masses differ",
+        "redshift_changed": "variance redshifts differ",
+        "density_changed": "current halo reference density",
+        "negative_variance": "snapshot variance must be positive",
+        "positive_slope": "logarithmic mass slope negative",
+        "partial": "supply halo_z, halo_mass",
+        "shape": "matrix shape disagrees with physical labels",
+    }
+    output = result.stdout + result.stderr
+    assert diagnostics[name] in output, output
 
 
 if "__main__" == __name__:

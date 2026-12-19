@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build and check the actual core allocators without a survey likelihood.
 
-The reference revision supplies only basics.c. Both builds use the current
-declarations, structs and logging code. Positive-shape output records logical
-row offsets and must match byte for byte. Empty shapes are checked only in
+The reference source uses its matching basics.h. The probe uses current
+declarations, structs and logging code. Candidate-only checks are omitted
+from the reference build. Positive-shape output records logical row
+offsets and must match byte for byte. Empty shapes are checked only in
 the candidate because the reference has no portable non-NULL contract for
 zero-byte requests. No runtime function or module is replaced.
 
@@ -106,18 +107,21 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
 
-    # Extract only the old allocator implementation. All other sources and declarations
-    # come from this checkout.
+    # Compile the old implementation with its own declarations. Other support
+    # sources come from this checkout.
+    def git_output(*args):
+        """Read the pinned version of a source from the local checkout."""
+        return worker_process.run_worker(
+            args=["git", *args], cwd=core, capture_output=True, check=True,
+        ).stdout
+
     reference = output / "reference_basics.c"
-    reference.write_bytes(
-        subprocess.check_output(
-            args=[
-                "git",
-                "show",
-                f"{args.reference}:cosmolike/basics.c",
-            ],
-            cwd=core,
-        ),
+    reference.write_bytes(git_output("show", f"{args.reference}:cosmolike/basics.c"))
+    # A quoted include looks beside the source first. The pinned version
+    # can use declarations that the current header no longer supplies.
+    reference_header = output / "basics.h"
+    reference_header.write_bytes(
+        git_output("show", f"{args.reference}:cosmolike/basics.h"),
     )
 
     # Pin nested BLAS to one thread while the allocator probe compares one and six
@@ -136,7 +140,7 @@ def main():
     environment["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
     environment["ASAN_OPTIONS"] = "halt_on_error=1:detect_leaks=0"
 
-    # Build both versions against identical headers, flags, support sources and
+    # Build both versions with matching flags, support sources and
     # libraries.
     includes = [
         core,
@@ -192,15 +196,7 @@ def main():
     # produced it.
     record = {
         "reference": args.reference,
-        "core_head": subprocess.check_output(
-            args=[
-                "git",
-                "rev-parse",
-                "HEAD",
-            ],
-            cwd=core,
-            text=True,
-        ).strip(),
+        "core_head": git_output("rev-parse", "HEAD").decode().strip(),
         "compiler": compiler,
         "blas_threads": 1,
         "source_hashes": {},
@@ -215,6 +211,7 @@ def main():
         core / "cosmolike/basics.c",
         core / "cosmolike/basics.h",
         reference,
+        reference_header,
     ]
     for source in sources:
         record["source_hashes"][str(source)] = digest(path=source)
@@ -233,6 +230,8 @@ def main():
         ):
             executable = directory / label
             command = [compiler] + flags + mode_flags
+            if label == "candidate":
+                command.append("-DCHECK_CANDIDATE_ONLY")
             command.extend([str(source)] + [str(path) for path in common_sources])
             command.extend(libraries + ["-o", str(executable)])
             log = directory / (label + "_build.log")

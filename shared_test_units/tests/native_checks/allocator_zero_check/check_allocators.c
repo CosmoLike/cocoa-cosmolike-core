@@ -2,9 +2,14 @@
 // Link this file with the actual basics.c, structs.c and log.c objects.
 // No allocation implementation is copied into this test.
 #include "cosmolike/basics.h"
+// The assertions are this standalone probe's numerical checks.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <complex.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -211,21 +216,22 @@ int main(
   char** argv // command-line arguments
 )
 {
-  // At the last x node the y extrapolation must use only the last
-  // row. Reading another row would cross the allocation boundary.
-  double left[2] = {1., 2.};
-  double right[2] = {3., 4.};
-  double* grid[2] = {left, right};
-  assert(2.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., -0.5));
-  assert(4.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., 1.5));
-  volatile double missing = NAN;
-  assert(2. == fmin(2., missing));
-  assert(2. == fmax(2., missing));
-
   assert(1 == argc || 2 == argc);
   const int positive = 2 == argc;
   if (positive) assert(0 == strcmp(argv[1], "--positive"));
+#ifdef CHECK_CANDIDATE_ONLY
   if (!positive) {
+    // At the last x node the y extrapolation must use only the last
+    // row. Reading another row would cross the allocation boundary.
+    double left[2] = {1., 2.};
+    double right[2] = {3., 4.};
+    double* grid[2] = {left, right};
+    assert(2.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., -0.5));
+    assert(4.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., 1.5));
+    volatile double missing = NAN;
+    assert(2. == fmin(2., missing));
+    assert(2. == fmax(2., missing));
+
     // A query just below a grid break must still use the finer cell.
     double axis[57], xmin[2], inv_dx[2];
     int start[2], len[2];
@@ -251,6 +257,7 @@ int main(
     hankel_kernel_FT(500., &kernel, args, 2);
     assert(fabs(hypot(kernel[0], kernel[1]) - 1.) < 1.e-12);
   }
+#endif
   const int dimensions[3] = {0, 1, 9};
   const int first = positive ? 1 : 0;
   for (int a=first; a<3; a++) {
