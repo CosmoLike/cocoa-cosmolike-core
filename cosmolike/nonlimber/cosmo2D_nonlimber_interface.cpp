@@ -216,10 +216,9 @@ void init_nonlimber_zmax(
 // stay non-Limber far past the default, and comparing FKEM fairly with
 // an engine of a higher cap needs both at the same cap.
 //
-// Memory: the FKEM twin with cross pairs stores one block of 16
-// multipoles at a time, so its footprint does not grow with the cap.
-// The standard gg and gs cores hold every multipole below the cap
-// (rows x cap x NL_Nchi doubles): raise it with care elsewhere.
+// FKEM stores at most 16 transformed multipoles per radial component.
+// The shared wavenumber grid and the pointers to each multipole still
+// grow with the cap, even when a Fourier survey requests only a few bands.
 //
 // Cache invalidation:
 // bumps Ntable.random (the non-Limber arrays are sized by the cap).

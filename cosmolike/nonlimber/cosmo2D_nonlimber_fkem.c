@@ -128,8 +128,8 @@ static void halo_IA_unsupported(const char* where)
 //
 // Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx, y,
 // Fy, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
-// x, y, Fy or fx is NULL, when Ntable.random changes, or when the number
-// of lens bins (nbins) or radial rows (SIZE1) changes.
+// a buffer is missing or when Ntable.random, the multipole cap,
+// the lens bin count (nbins) or the radial row count (SIZE1) changes.
 // Kernels and transforms are recomputed at every call (the caller
 // caches the output instead).
 //
@@ -178,7 +178,9 @@ static double** C_cl_tomo_core(
   static double* x = NULL;
   static double*** fx= NULL;
   static double*** y = NULL;
+  static double** y_rows = NULL;
   static double**** Fy = NULL;
+  static double**** Fy_pool = NULL;
   static double** CLnl = NULL;
   static double** CLlin = NULL;
   static double* lx = NULL;
@@ -186,6 +188,7 @@ static double** C_cl_tomo_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
+  const int BLOCK = 16;
   // the log-spaced chi grid divides by nchi - 1
   if (nchi < 2) {
     log_fatal("non-Limber chi grid needs at least two nodes");
@@ -202,24 +205,43 @@ static double** C_cl_tomo_core(
   // (SIZE1): the sizes their allocations use, compared directly
   if (NULL == x ||
       NULL == y ||
+      NULL == y_rows ||
       NULL == Fy ||
+      NULL == Fy_pool ||
       NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
-      cache[2] != (uint64_t) SIZE1)
+      cache[2] != (uint64_t) SIZE1 ||
+      cache[3] != (uint64_t) limits.LMAX_NOLIMBER)
   {
     if (NULL != x) {
       free((void*) x);
     }
     x =  (double*) malloc1d(nchi);
+    // Every radial row has the same reciprocal grid. p2 recognizes the
+    // shared row pointers and fills the table only once.
+    if (NULL != y_rows) {
+      free((void*) y_rows);
+    }
+    y_rows = (double**) malloc2d(limits.LMAX_NOLIMBER, nchi);
     if (NULL != y) {
       free((void*) y);
     }
-    y  = (double***) malloc3d(SIZE1, limits.LMAX_NOLIMBER, nchi);
+    y = (double***) malloc1d_generic(SIZE1, sizeof(*y));
+    for (int i=0; i<SIZE1; i++) {
+      y[i] = y_rows;
+    }
+    // Absolute multipole pointers are rewired to one block of data
+    // before each transform. Only the current run is read afterwards.
+    if (NULL != Fy_pool) {
+      free((void*) Fy_pool);
+    }
+    Fy_pool = (double****) malloc4d(SIZE1, 3, BLOCK, nchi);
     if (NULL != Fy) {
       free((void*) Fy);
     }
-    Fy = (double****) malloc4d(SIZE1, 3, limits.LMAX_NOLIMBER, nchi);
+    Fy = (double****) malloc3d_ptr(SIZE1, 3,
+                                  limits.LMAX_NOLIMBER);
     if (NULL != fx) {
       free((void*) fx);
     }
@@ -266,6 +288,7 @@ static double** C_cl_tomo_core(
     cache[0] = Ntable.random;
     cache[1] = (uint64_t) nbins;
     cache[2] = (uint64_t) SIZE1;
+    cache[3] = (uint64_t) limits.LMAX_NOLIMBER;
   }
   // chi() returns comoving distance in c/H0 units, and real_coverH0 =
   // coverH0/h0 = 2997.92458/h0 is c/H0 in Mpc, so chi_min/chi_max are in
@@ -298,7 +321,6 @@ static double** C_cl_tomo_core(
   }
 
   // the runs, validated before they index lx and the pools
-  const int BLOCK = 16;
   for (int r=0; r<nruns; r++) {
     if (runs[2*r] < 0 || runs[2*r+1] > limits.LMAX_NOLIMBER ||
         runs[2*r+1] <= runs[2*r] || runs[2*r+1] - runs[2*r] > BLOCK ||
@@ -404,7 +426,10 @@ static double** C_cl_tomo_core(
     }
   }
 
-  const int SIZE2 = (0 == is_bmag_zero) ? 3 : 2;
+  // Keep the transform shape stable across gg and gs calls. The activity
+  // mask below skips slot 2 when its contribution is below the existing
+  // threshold, while retaining the three-slot stride of toutfwd.
+  const int SIZE2 = 3;
   int Nmax = 0;
   int N[SIZE2][3];
   for(int j=0; j<SIZE2; j++) {
@@ -454,17 +479,16 @@ static double** C_cl_tomo_core(
     invgf2piv[i] = 1.0/(gfp*gfp);
   }
 
-  // the loop rows have no magnification slot; without them every slot
-  // is active (SIZE2 already drops the mag slot when bmag = 0)
-  int** active = NULL;
+  // The loop rows have no magnification slot. Inactive slot 2 must also
+  // be marked for ordinary rows, since SIZE2 always includes it.
+  int** active = (int**) malloc2d_int(SIZE1, SIZE2);
+  for (int i=0; i<SIZE1; i++) {
+    active[i][0] = 1;
+    active[i][1] = 1;
+    active[i][2] = i < nbins && 0 == is_bmag_zero;
+  }
   double*** tmpl = NULL; // the loop templates of a block [4][BLOCK][nchi]
   if (1 == nlk) {
-    active = (int**) malloc2d_int(SIZE1, SIZE2);
-    for (int i=0; i<SIZE1; i++) {
-      for (int jj=0; jj<SIZE2; jj++) {
-        active[i][jj] = (i < nbins || jj < 2) ? 1 : 0;
-      }
-    }
     tmpl = (double***) malloc3d(4, BLOCK, nchi);
   }
 
@@ -503,6 +527,13 @@ static double** C_cl_tomo_core(
     for (int i=0; i<SIZE1; i++) {
       row_done[i] = converged[i % nbins];
     }
+    for (int i=0; i<SIZE1; i++) {
+      for (int j=0; j<3; j++) {
+        for (int k=ks; k<ke; k++) {
+          Fy[i][j][k] = Fy_pool[i][j][k - ks];
+        }
+      }
+    }
     cfftlog_ells_p2((double* const) x,
                      nchi,
                      cfg,
@@ -522,11 +553,9 @@ static double** C_cl_tomo_core(
     if (1 == nlk) {
       nl_kaiser_templates_block(y[0], ks, ke, nchi, real_coverH0, tmpl);
     }
-    // With SIZE2 = 2 (every |gbmag| below the 1e-12 threshold) p2 never
-    // writes the magnification slot, so the static Fy[i][2] holds a
-    // previous SIZE2 = 3 call's values or fresh-allocation garbage. The
-    // assembly below reads Fy[i][2] unconditionally, and bmag can be tiny
-    // but nonzero, so the slot is zeroed explicitly.
+    // A coefficient below the magnification threshold may still be
+    // nonzero. Keep the zero supplied by p2 explicit at the assembly
+    // boundary because the next loop reads this slot unconditionally.
     if (0 != is_bmag_zero) {
       for (int i=0; i<nbins; i++) {
         const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
@@ -614,9 +643,7 @@ static double** C_cl_tomo_core(
   free(rowbuf);
   free((void*) toutfwd);
   free((void*) eta_m);
-  if (NULL != active) {
-    free((void*) active);
-  }
+  free(active);
   if (NULL != tmpl) {
     free((void*) tmpl);
   }
@@ -884,18 +911,17 @@ void C_gg_tomo_ells(
 //     z in [1/amax_lens - 1, 1/amin_lens - 1], as in C_cl_tomo (its step 2:
 //     with bmag != 0 the magnification row needs the foreground to cancel).
 //   - Convergence is tested per lens-source pair, not per bin.
-//   - SIZE2 = 3 always: the broad source kernel uses slot 2, which has the
-//     wide N_pad guard band. When C_cl_tomo runs in the same evaluation with
-//     SIZE2 = 2 (all bmag = 0), the FFTW plans cached inside
-//     cfftlog_ells_p1/p2 are rebuilt at each switch between the two calls.
+//   - SIZE2 = 3 in both gg and gs: the broad source kernel uses slot 2,
+//     which has the wide N_pad guard band. The gg activity mask skips
+//     that slot when its magnification contribution is inactive.
 //
 // The projects' data-vector tests (tests/data_vector/test_nonlimber_ggl.py;
 // test_nonlimber.py in des_y6) compare the data vectors with and without
 // this function.
 //
 // Cache invalidation: the chi grid, work arrays and FFT configuration are
-// static and rebuilt when Ntable.random, the number of radial rows
-// (nlens + nsrc), or tomo.ggl_Npowerspectra change. Kernels and transforms
+// static and rebuilt when Ntable.random, the multipole cap, the radial
+// row count or tomo.ggl_Npowerspectra changes. Kernels and transforms
 // are recomputed at every call (the caller, w_gammat_tomo, caches output).
 //
 // Parameters:
@@ -948,7 +974,9 @@ static double** C_gs_tomo_core(
   static double* x = NULL;
   static double*** fx = NULL;
   static double*** y = NULL;
+  static double** y_rows = NULL;
   static double**** Fy = NULL;
+  static double**** Fy_pool = NULL;
   static double** CLnl = NULL;
   static double** CLlin = NULL;
   static double* lx = NULL;
@@ -966,6 +994,7 @@ static double** C_gs_tomo_core(
     exit(1);
   }
   const int LNL   = limits.LMAX_NOLIMBER;
+  const int BLOCK = 16;
 
   if (NSIZE <= 0) {
     log_fatal("ggl requested but tomo.ggl_Npowerspectra == %d", NSIZE);
@@ -973,24 +1002,41 @@ static double** C_gs_tomo_core(
   }
   if (NULL == x ||
       NULL == y ||
+      NULL == y_rows ||
       NULL == Fy ||
+      NULL == Fy_pool ||
       NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) SIZE1 ||
-      cache[2] != (uint64_t) NSIZE)
+      cache[2] != (uint64_t) NSIZE ||
+      cache[3] != (uint64_t) LNL)
   {
     if (NULL != x) {
       free((void*) x);
     }
     x = (double*) malloc1d(nchi);
+    // The reciprocal grid is shared by every lens and source row.
+    if (NULL != y_rows) {
+      free((void*) y_rows);
+    }
+    y_rows = (double**) malloc2d(LNL, nchi);
     if (NULL != y) {
       free((void*) y);
     }
-    y = (double***) malloc3d(SIZE1, LNL, nchi);
+    y = (double***) malloc1d_generic(SIZE1, sizeof(*y));
+    for (int i=0; i<SIZE1; i++) {
+      y[i] = y_rows;
+    }
+    // The pointer view keeps absolute multipole indexing while its data
+    // storage holds only the current run of up to BLOCK multipoles.
+    if (NULL != Fy_pool) {
+      free((void*) Fy_pool);
+    }
+    Fy_pool = (double****) malloc4d(SIZE1, SIZE2, BLOCK, nchi);
     if (NULL != Fy) {
       free((void*) Fy);
     }
-    Fy = (double****) malloc4d(SIZE1, SIZE2, LNL, nchi);
+    Fy = (double****) malloc3d_ptr(SIZE1, SIZE2, LNL);
     if (NULL != fx) {
       free((void*) fx);
     }
@@ -1028,6 +1074,7 @@ static double** C_gs_tomo_core(
     cache[0] = Ntable.random;
     cache[1] = (uint64_t) SIZE1;
     cache[2] = (uint64_t) NSIZE;
+    cache[3] = (uint64_t) LNL;
   }
   // The FFTLog chi grid of C_cl_tomo (z = 0.002..NL_zmax; chi in c/H0
   // units times real_coverH0 = c/H0 in Mpc; the units note lives there).
@@ -1061,7 +1108,6 @@ static double** C_gs_tomo_core(
   }
 
   // the runs, validated before they index lx and the pools
-  const int BLOCK = 16;
   for (int r=0; r<nruns; r++) {
     if (runs[2*r] < 0 || runs[2*r+1] > LNL || runs[2*r+1] <= runs[2*r] ||
         runs[2*r+1] - runs[2*r] > BLOCK ||
@@ -1243,6 +1289,14 @@ static double** C_gs_tomo_core(
       if (!converged[nz]) {
         row_done[ZL(nz)] = 0;
         row_done[nlens + ZS(nz)] = 0;
+      }
+    }
+
+    for (int i=0; i<SIZE1; i++) {
+      for (int j=0; j<SIZE2; j++) {
+        for (int k=ks; k<ke; k++) {
+          Fy[i][j][k] = Fy_pool[i][j][k - ks];
+        }
       }
     }
 
@@ -1688,11 +1742,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     if (NULL != y) {
       free((void*) y);
     }
-    y = (double***) malloc(sizeof(double**) * SIZE1);
-    if (NULL == y) {
-      log_fatal("array allocation failed");
-      exit(1);
-    }
+    y = (double***) malloc1d_generic(SIZE1, sizeof(*y));
     for (int i=0; i<SIZE1; i++) {
       y[i] = y_rows;
     }
@@ -1908,8 +1958,10 @@ static double** C_cl_tomo_fkem_pairs_core(
   }
 
   // FFT sizes per slot as in C_cl_tomo_core (even, prime factors 2, 3, 5
-  // and 7 only; a length beyond INT_MAX is rejected, not truncated)
-  const int SIZE2 = (0 == is_bmag_zero) ? 3 : 2;
+  // and 7 only; a length beyond INT_MAX is rejected, not truncated).
+  // The activity mask below skips unused magnification rows while the
+  // three-slot stride remains stable across gg and gs calls.
+  const int SIZE2 = 3;
   int Nmax = 0;
   int N[SIZE2][3];
   for(int j=0; j<SIZE2; j++) {
@@ -1957,17 +2009,16 @@ static double** C_cl_tomo_fkem_pairs_core(
     invgf2x[n] = 1.0/(gfp*gfp);
   }
 
-  // the loop rows have no magnification slot; without them every slot
-  // is active (SIZE2 already drops the mag slot when bmag = 0)
-  int** active = NULL;
+  // The loop rows have no magnification slot. Ordinary rows skip it when
+  // the existing bmag threshold declares the contribution inactive.
+  int** active = (int**) malloc2d_int(SIZE1, SIZE2);
+  for (int i=0; i<SIZE1; i++) {
+    active[i][0] = 1;
+    active[i][1] = 1;
+    active[i][2] = i < nbins && 0 == is_bmag_zero;
+  }
   double*** tmpl = NULL; // the loop templates of a block [4][BLOCK][nchi]
   if (1 == nlk) {
-    active = (int**) malloc2d_int(SIZE1, SIZE2);
-    for (int i=0; i<SIZE1; i++) {
-      for (int jj=0; jj<SIZE2; jj++) {
-        active[i][jj] = (i < nbins || jj < 2) ? 1 : 0;
-      }
-    }
     tmpl = (double***) malloc3d(4, BLOCK, nchi);
   }
 
@@ -2025,9 +2076,8 @@ static double** C_cl_tomo_fkem_pairs_core(
     if (1 == nlk) {
       nl_kaiser_templates_block(y_rows, ks, ke, nchi, real_coverH0, tmpl);
     }
-    // with SIZE2 = 2 the transform never writes the magnification slot,
-    // and its pool rows hold an earlier block's numbers: zero them, as
-    // C_cl_tomo_core does (the assembly reads the slot unconditionally)
+    // The transform skips inactive magnification slots. Clear their pool
+    // rows so a later assembly cannot read an earlier block's numbers.
     if (0 != is_bmag_zero) {
       for (int i=0; i<nbins; i++) {
         for (int k=ks; k<ke; k++) {
@@ -2145,9 +2195,7 @@ static double** C_cl_tomo_fkem_pairs_core(
 
   free((void*) toutfwd);
   free((void*) eta_m);
-  if (NULL != active) {
-    free((void*) active);
-  }
+  free(active);
   if (NULL != tmpl) {
     free((void*) tmpl);
   }
