@@ -227,8 +227,8 @@ typedef struct {
   int model;    // like.halo_model[1]: selects which fields below apply
   // HALO_BIAS_TINKER_2010 (Eq. 6 of 1001.3162):
   double ALPHA; // A of Eq. 6 (1001.3162)
-  double pa;    // exponent a = 0.44 y - 0.88, y = log10(Delta)
-  double dca;   // delta_c^a
+  double exp_a;    // exponent a = 0.44 y - 0.88, y = log10(Delta)
+  double delta_c_pow_a;   // delta_c^a
   double BETA;  // B = 0.183
   double GAMMA; // C
   // HALO_BIAS_SHETH_MO_TORMEN_2001 (Eq. 8 of astro-ph/9907024):
@@ -247,19 +247,19 @@ static inline hb1nu_params hb1nu_params_at(
                                            // Delta = 200 fit is z-free)
   )
 {
-  hb1nu_params p;
+  hb1nu_params pars;
   switch(like.halo_model[1])
   {
     case HALO_BIAS_TINKER_2010:
     {
       // A, a, delta_c^a, B, C of the header (Table 2 of 1001.3162 at
       // y = log10(200)), as literals so nothing is recomputed per call.
-      p.model = HALO_BIAS_TINKER_2010;
-      p.ALPHA = 1.00005974393421592059;
-      p.pa    = 0.132453198092151725894;
-      p.dca   = 1.07163776686581864305;
-      p.BETA  = 0.183;
-      p.GAMMA = 0.265230764366423426079;
+      pars.model = HALO_BIAS_TINKER_2010;
+      pars.ALPHA = 1.00005974393421592059;
+      pars.exp_a    = 0.132453198092151725894;
+      pars.delta_c_pow_a   = 1.07163776686581864305;
+      pars.BETA  = 0.183;
+      pars.GAMMA = 0.265230764366423426079;
       break;
     }
     case HALO_BIAS_SHETH_MO_TORMEN_2001:
@@ -267,12 +267,12 @@ static inline hb1nu_params hb1nu_params_at(
       // a, sqrt(a), sqrt(a) b, b(1-c)(1-c/2) and 1/(sqrt(a) delta_c)
       // of the header, as literals (mpmath, 21 digits) so nothing is
       // recomputed per call; delta_c = 1.686 as everywhere in this file.
-      p.model   = HALO_BIAS_SHETH_MO_TORMEN_2001;
-      p.SMT_A   = 0.707;
-      p.SMT_SA  = 0.840832920383116303209;
-      p.SMT_SAB = 0.420416460191558151604;
-      p.SMT_BC  = 0.14;
-      p.SMT_INV = 0.705395561738249015697;
+      pars.model   = HALO_BIAS_SHETH_MO_TORMEN_2001;
+      pars.SMT_A   = 0.707;
+      pars.SMT_SA  = 0.840832920383116303209;
+      pars.SMT_SAB = 0.420416460191558151604;
+      pars.SMT_BC  = 0.14;
+      pars.SMT_INV = 0.705395561738249015697;
       break;
     }
     default:
@@ -281,31 +281,31 @@ static inline hb1nu_params hb1nu_params_at(
       exit(1);
     }
   }
-  return p;
+  return pars;
 }
 
 
 static inline double hb1nu_core(
     const double nu,        // peak height delta_c/sigma_cb(M,a)
-    const hb1nu_params* p   // coefficients from hb1nu_params_at
+    const hb1nu_params* pars   // coefficients from hb1nu_params_at
   )
 {
-  if (p->model == HALO_BIAS_SHETH_MO_TORMEN_2001)
+  if (pars->model == HALO_BIAS_SHETH_MO_TORMEN_2001)
   {
     // Eq. 8 of the header with x = a nu^2; 0.6 and 0.4 = 1 - c are the
     // fit's own exponents, independent of the halo-mass definition.
-    const double x  = p->SMT_A*nu*nu;
+    const double x  = pars->SMT_A*nu*nu;
     const double xc = pow(x, 0.6);
-    return 1.0 + p->SMT_INV*(p->SMT_SA*x + p->SMT_SAB*pow(x, 0.4)
-                             - xc/(xc + p->SMT_BC));
+    return 1.0 + pars->SMT_INV*(pars->SMT_SA*x + pars->SMT_SAB*pow(x, 0.4)
+                             - xc/(xc + pars->SMT_BC));
   }
   // Eq. 6 with nu_alpha = nu^a, nu_beta = nu^b (b = 1.5) and
   // nu_gamma = nu^c (c = 2.4).
-  const double nu_alpha = pow(nu, p->pa);
+  const double nu_alpha = pow(nu, pars->exp_a);
   const double nu_beta  = pow(nu, 1.5);
   const double nu_gamma = pow(nu, 2.4);
-  return 1.0 - p->ALPHA * nu_alpha / (nu_alpha + p->dca)
-             + p->BETA * nu_beta + p->GAMMA * nu_gamma;
+  return 1.0 - pars->ALPHA * nu_alpha / (nu_alpha + pars->delta_c_pow_a)
+             + pars->BETA * nu_beta + pars->GAMMA * nu_gamma;
 }
 
 
@@ -314,8 +314,8 @@ double hb1nu(
     const double a   // scale factor (unused by the Tinker bias fit)
   )
 {
-  const hb1nu_params p = hb1nu_params_at(a);
-  return hb1nu_core(nu, &p);
+  const hb1nu_params pars = hb1nu_params_at(a);
+  return hb1nu_core(nu, &pars);
 }
 
 
@@ -471,9 +471,9 @@ double tinker_alpha(
   // the first call build.
   static int key[2] = {-1, -1};  // like.halo_model[0..1] of the table
   static uint64_t ntable_key = 0; // Ntable.random of the table (sizes)
-  static double* table = NULL;   // [ND] alpha on the dense aa grid
+  static double* table = NULL;   // [n_dense] alpha on the dense aa grid
   static double lim[3];          // aa_min, aa_max, dense spacing
-  static int ND = 0;             // dense lookup nodes on [0.25, 1]
+  static int n_dense = 0;             // dense lookup nodes on [0.25, 1]
 
   // Build block: the first call, or a change of the fits in use.
   if (NULL == table ||
@@ -481,7 +481,7 @@ double tinker_alpha(
       key[1] != like.halo_model[1] ||
       fdiff2(ntable_key, Ntable.random))
   {
-    ND = Ntable.halo_hmf_n[NODES_DENSE][like.halo_model[0]];
+    n_dense = Ntable.halo_hmf_n[NODES_DENSE][like.halo_model[0]];
 
     /* PHYSICAL DERIVATION & LOGIC FLOW
        1. trapezoid in s = ln nu: bias_weight[q] = w_q nu_q b(nu_q)
@@ -490,16 +490,17 @@ double tinker_alpha(
           dense aa grid (full derivation: the header above) */
 
     // --- 1. COARSE PADDED aa NODES ---
-    // aa_i = aa0 + i hc: NC exact nodes on [0.25, 1] plus PAD beyond
+    // aa_i = aa0 + i hc: n_coarse exact nodes on [0.25, 1] plus PAD beyond
     // each end; 0.75 below is the width of the [0.25, 1] range.
-    const int NC  = Ntable.halo_hmf_n[NODES_COARSE][like.halo_model[0]]; // exact nodes
+    // exact nodes
+    const int n_coarse  = Ntable.halo_hmf_n[NODES_COARSE][like.halo_model[0]];
     const int PAD = Ntable.halo_spline_pad; // exact nodes beyond each end
-    const int NE  = NC + 2*PAD;
-    const double hc  = 0.75/((double) NC - 1.0);
+    const int n_ext  = n_coarse + 2*PAD;
+    const double hc  = 0.75/((double) n_coarse - 1.0);
     const double aa0 = 0.25 - PAD*hc;
 
     // --- 2. TRAPEZOID RULE IN s = ln nu ---
-    // Nodes s_q = SMIN + q DS (NS = 936). bias_weight[q] folds the
+    // Nodes s_q = SMIN + q DS (n_s = 936). bias_weight[q] folds the
     // trapezoid weight w_q, the Jacobian of dnu = nu ds and the bias
     // b(nu_q) of hb1nu_core: only ftilde still depends on aa. The bias
     // fit does not evolve, so hb1nu_params_at takes any a; 1.0 is a
@@ -507,18 +508,18 @@ double tinker_alpha(
     const double SMIN = -90.0;  // trapezoid range in s = ln nu
     const double SMAX = 3.5;
     const double DS   = 0.1;    // trapezoid step
-    const int NS = (int) lround((SMAX - SMIN)/DS) + 1;
+    const int n_s = (int) lround((SMAX - SMIN)/DS) + 1;
 
-    double* nu_node     = (double*) malloc(sizeof(double)*NS);
-    double* bias_weight = (double*) malloc(sizeof(double)*NS);
+    double* nu_node     = (double*) malloc(sizeof(double)*n_s);
+    double* bias_weight = (double*) malloc(sizeof(double)*n_s);
     const hb1nu_params bias_par = hb1nu_params_at(1.0);
 
-    for (int q=0; q<NS; q++) {
+    for (int q=0; q<n_s; q++) {
       nu_node[q] = exp(SMIN + q*DS);
 
       // trapezoid weight: DS inside the range, DS/2 at the two ends
       double wtrap = DS;
-      if (0 == q || NS - 1 == q) {
+      if (0 == q || n_s - 1 == q) {
         wtrap = 0.5*DS;
       }
       bias_weight[q] = wtrap*nu_node[q]*hb1nu_core(nu_node[q], &bias_par);
@@ -526,18 +527,18 @@ double tinker_alpha(
 
     // --- 3. EXACT ALPHA AT EACH COARSE NODE ---
     // alpha_coarse[i] = 1/I(aa_i), I = sum_q bias_weight[q] ftilde(nu_q)
-    double* alpha_coarse = (double*) malloc(sizeof(double)*NE);
-    double* spline_curv  = (double*) malloc(sizeof(double)*NE);
+    double* alpha_coarse = (double*) malloc(sizeof(double)*n_ext);
+    double* spline_curv  = (double*) malloc(sizeof(double)*n_ext);
 
     const double* restrict nu_q = nu_node;
     const double* restrict bw_q = bias_weight;
 
     #pragma omp parallel for schedule(static)
-    for (int i=0; i<NE; i++) {
+    for (int i=0; i<n_ext; i++) {
       const fnu_params shape_par = fnu_shape(aa0 + i*hc);
 
       double sum = 0.0;
-      for (int q=0; q<NS; q++) {
+      for (int q=0; q<n_s; q++) {
         sum += bw_q[q]*fnu_core(nu_q[q], &shape_par);
       }
       alpha_coarse[i] = 1.0/sum;
@@ -545,17 +546,17 @@ double tinker_alpha(
 
     // --- 4. NATURAL CUBIC SPLINE THROUGH THE COARSE VALUES ---
     // spline_curv[j] = S''(aa_j)/2, zero at the two padding ends
-    spline_coeffs_uniform(alpha_coarse, NE, hc, spline_curv);
+    spline_coeffs_uniform(alpha_coarse, n_ext, hc, spline_curv);
 
     // --- 5. DENSE LOOKUP TABLE ---
-    // ND nodes uniform on [0.25, 1], both ends included.
+    // n_dense nodes uniform on [0.25, 1], both ends included.
     if (table != NULL) {
       free(table);
     }
-    table = (double*) malloc(sizeof(double)*ND);
+    table = (double*) malloc(sizeof(double)*n_dense);
     lim[0] = 0.25;
     lim[1] = 1.0;
-    lim[2] = (lim[1] - lim[0])/((double) ND - 1.0);
+    lim[2] = (lim[1] - lim[0])/((double) n_dense - 1.0);
 
     // table[i] = S(aa) at dense node aa = 0.25 + i lim[2], which lies
     // r coarse spacings from aa0: coarse interval j, offset t (in aa)
@@ -566,21 +567,21 @@ double tinker_alpha(
     //   d = (c_{j+1} - c_j)/(3 hc),
     //
     // with y = alpha_coarse and c = spline_curv. (The clamp on j is a
-    // guard only: the last dense node, aa = 1, has r = (NC - 1) + PAD,
+    // guard only: the last dense node, aa = 1, has r = (n_coarse - 1) + PAD,
     // inside the coarse range.)
-    for (int i=0; i<ND; i++) {
+    for (int i=0; i<n_dense; i++) {
       const double r = (lim[0] + i*lim[2] - aa0)/hc;
 
       int j = (int) r;
-      if (j > NE - 2) {
-        j = NE - 2;
+      if (j > n_ext - 2) {
+        j = n_ext - 2;
       }
 
-      const double t = (r - j)*hc;
+      const double dt_aa = (r - j)*hc;
       const double b = (alpha_coarse[j+1] - alpha_coarse[j])/hc
                        - hc*(spline_curv[j+1] + 2.0*spline_curv[j])/3.0;
       const double d = (spline_curv[j+1] - spline_curv[j])/(3.0*hc);
-      table[i] = alpha_coarse[j] + t*(b + t*(spline_curv[j] + t*d));
+      table[i] = alpha_coarse[j] + dt_aa*(b + dt_aa*(spline_curv[j] + dt_aa*d));
     }
 
     free(nu_node);
@@ -594,7 +595,7 @@ double tinker_alpha(
     ntable_key = Ntable.random;
   }
 
-  return interpol1d(table, ND, lim[0], lim[1], lim[2], aa);
+  return interpol1d(table, n_dense, lim[0], lim[1], lim[2], aa);
 }
 
 
@@ -603,8 +604,8 @@ double fnu(
     const double a   // scale factor, 0 < a < 1 (aborts otherwise)
   )
 {
-  const fnu_params p = fnu_params_at(a);
-  return fnu_core(nu, &p);
+  const fnu_params pars = fnu_params_at(a);
+  return fnu_core(nu, &pars);
 }
 
 
@@ -790,14 +791,16 @@ double bias_norm(
     (void) sigma2(limits.halo_m[RANGE_MIN], agrid[0]);
 
     const double* restrict x = gl_node;
-    const double* restrict w = gl_weight;
+    const double* restrict gl_w = gl_weight;
     const int n = n_gauss;
 
     #pragma omp parallel for schedule(static)
     for (int i=0; i<Ntable.N_a; i++) {
       // Peak-height endpoints and nu-independent coefficients at a_i
-      const double numin = delta_c/sqrt(sigma2(limits.halo_m[RANGE_MIN], agrid[i]));
-      const double numax = delta_c/sqrt(sigma2(limits.halo_m[RANGE_MAX], agrid[i]));
+      const double numin =
+          delta_c/sqrt(sigma2(limits.halo_m[RANGE_MIN], agrid[i]));
+      const double numax =
+          delta_c/sqrt(sigma2(limits.halo_m[RANGE_MAX], agrid[i]));
       const double numid = 0.5*(numax+numin);
       const double nuhalf = 0.5*(numax-numin);
       const hb1nu_params bias_par = hb1nu_params_at(agrid[i]);
@@ -807,7 +810,7 @@ double bias_norm(
       double sum = 0.0;
       for (int q=0; q<n; q++) {
         const double nu = numid + nuhalf*x[q];
-        sum += w[q]*hb1nu_core(nu, &bias_par)*fnu_core(nu, &fnu_par);
+        sum += gl_w[q]*hb1nu_core(nu, &bias_par)*fnu_core(nu, &fnu_par);
       }
 
       // bias_norm(a_i): multiply by nuhalf because dnu = nuhalf dx
@@ -1315,8 +1318,10 @@ static void hod_tables(void)
     // a 1e-12 relative margin: the last row amin + (na - 1) step of p_gm
     // and p_gg can round a few ulps past amax_lens (the first row is amin
     // exactly, so the bottom needs none).
-    const double a_table_min = 1.0/(redshift.clustering_zdist_zall[RANGE_MAX] + 1.0);
-    const double a_table_max = 1.0/(redshift.clustering_zdist_zall[RANGE_MIN] + 1.0);
+    const double a_table_min =
+        1.0/(redshift.clustering_zdist_zall[RANGE_MAX] + 1.0);
+    const double a_table_max =
+        1.0/(redshift.clustering_zdist_zall[RANGE_MIN] + 1.0);
     double a_lower = a_table_min;
     double a_upper = a_table_max;
     for (int l=0; l<redshift.clustering_nbin; l++) {
@@ -1371,7 +1376,8 @@ static void hod_tables(void)
 
         hod_.node_data[0][b][q] = m; // mass, read at every a node
         hod_.node_data[1][b][q] = half_width*hod_.gauss_legendre[1][q]
-                                  *(rho_hmf/m)*occupation; // a-independent weight
+                                  // a-independent weight
+                                  *(rho_hmf/m)*occupation;
       }
     }
 
@@ -1396,19 +1402,21 @@ static void hod_tables(void)
     for (int b=0; b<nbin; b++) {
       for (int j=0; j<n_a; j++) {
         const double* restrict mass = hod_.node_data[0][b]; // M_q
-        const double* restrict Pq  = hod_.node_data[1][b]; // P_q
+        const double* restrict mass_weight  = hod_.node_data[1][b]; // P_q
 
         const double a               = hod_.a_nodes[j];
         const hb1nu_params* tinker_b = &hod_.bias_pars[j];
         const fnu_params* tinker_f   = &hod_.mult_pars[j];
 
         double n_gal  = 0.0; // sum_q P_q dlnnu/dlnM nu f(nu)       -> ngal(a_j)
-        double bn_gal = 0.0; // sum_q P_q dlnnu/dlnM nu f(nu) b(nu) -> bgal x ngal
+        // sum_q P_q dlnnu/dlnM nu f(nu) b(nu) -> bgal x ngal
+        double bn_gal = 0.0;
 
         for (int q=0; q<n_nodes; q++) {
           const double nu = delta_c/sqrt(sigma2(mass[q], a));
           // dn_gal = half_width w_q (dn/dlnM) <N|M>: node q's share
-          const double dn_gal = Pq[q]*dlognudlogm(mass[q], a)*fnu_core(nu, tinker_f)*nu;
+          const double dn_gal = mass_weight[q]*dlognudlogm(mass[q], a)
+              *fnu_core(nu, tinker_f)*nu;
           n_gal  += dn_gal;
           bn_gal += dn_gal*hb1nu_core(nu, tinker_b); // times b(nu)
         }
@@ -1657,7 +1665,8 @@ void halo_warmup(
   }
 
   if (1 == gas) {
-    log_fatal("halo_warmup: gas = 1 requests unsupported thermal-SZ gas profiles");
+    log_fatal("halo_warmup: gas = 1 requests unsupported "
+              "thermal-SZ gas profiles");
     exit(1);
   }
 }
@@ -1762,8 +1771,8 @@ void ln_k_spline_upsample(
     const double d = (curv[q+1] - c)*inv_3h;
 
     for (int r=0; r<k_step && j<n_dense; r++) {
-      const double t = r*dlnk;
-      ln_dense[j] = y + t*(b + t*(c + t*d));
+      const double dlnk_off = r*dlnk;
+      ln_dense[j] = y + dlnk_off*(b + dlnk_off*(c + dlnk_off*d));
       j++;
     }
   }
@@ -1947,11 +1956,12 @@ double p_gm(
 
     // gsl_integration_glfixed_point(lo, hi, q, &x, &w, t): node q of the
     // rule t mapped onto [lo, hi], and its weight; kept on [-1, 1] here
-    gsl_integration_glfixed_table* t = malloc_gslint_glfixed(nnode);
+    gsl_integration_glfixed_table* gl_table = malloc_gslint_glfixed(nnode);
     for (int q=0; q<nnode; q++) {
-      gsl_integration_glfixed_point(-1.0, 1.0, q, &gl[0][q], &gl[1][q], t);
+      gsl_integration_glfixed_point(-1.0, 1.0, q, &gl[0][q], &gl[1][q],
+          gl_table);
     }
-    gsl_integration_glfixed_table_free(t);
+    gsl_integration_glfixed_table_free(gl_table);
 
     // ln k grid, shared by all bins
     lim[nbin][0] = log(limits.k_cH0[RANGE_MIN]);
@@ -2092,7 +2102,8 @@ double p_gm(
 
           // dn_halo = quadrature weight x dn/dlnM (Tinker);
           // w_matter carries the matter leg's (M/rho_m) and 1/m(c)
-          const double dn_halo  = bin_tab[l][1][q]*dlognudlogm(m, ai)*fnu_core(nu, &fnu_pars)*nu;
+          const double dn_halo  = bin_tab[l][1][q]*dlognudlogm(m, ai)
+              *fnu_core(nu, &fnu_pars)*nu;
           const double w_matter = dn_halo*(m/rho_m)/mc;
 
           conc_halo[q] = c;
@@ -2118,8 +2129,8 @@ double p_gm(
         const double dlnk      = lim[nbin][2];
         const double lnk_first = lim[nbin][0] - K_PAD*k_step*dlnk;
 
-        for (int c=0; c<n_coarse; c++) {
-          const double lnk = lnk_first + c*k_step*dlnk;
+        for (int ck=0; ck<n_coarse; ck++) {
+          const double lnk = lnk_first + ck*k_step*dlnk;
           const double kj  = exp(lnk);
 
           double gm02 = 0.0;
@@ -2270,7 +2281,7 @@ double p_gm(
             log_fatal("non-positive 1-halo sum at ln k = %g", lnk);
             exit(1);
           }
-          ln_coarse[c] = log(gm02);
+          ln_coarse[ck] = log(gm02);
         }
 
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
@@ -2486,14 +2497,14 @@ double p_gg(
 
     // gsl_integration_glfixed_point(lo, hi, q, &x, &w, t): node q of the
     // rule t mapped onto [lo, hi], and its weight
-    gsl_integration_glfixed_table* t = malloc_gslint_glfixed(nnode);
+    gsl_integration_glfixed_table* gl_table = malloc_gslint_glfixed(nnode);
     for (int q=0; q<nnode; q++) {
       double lnM;
       gsl_integration_glfixed_point(lnMmin, lnMmax, q,
-                                    &lnM, &mass_tab[1][q], t);
+                                    &lnM, &mass_tab[1][q], gl_table);
       mass_tab[0][q] = exp(lnM);
     }
-    gsl_integration_glfixed_table_free(t);
+    gsl_integration_glfixed_table_free(gl_table);
 
     // ln k grid, shared by all bins
     lim[nbin][0] = log(limits.k_cH0[RANGE_MIN]);
@@ -2622,7 +2633,8 @@ double p_gg(
           const double mcg   = ln1cg - cg/(1.0 + cg);
 
           // dn_halo = quadrature weight x dn/dlnM (Tinker); n_sat = N_s
-          const double dn_halo = mass_tab[3][q]*dlognudlogm(m, ai)*fnu_core(nu, &fnu_pars)*nu;
+          const double dn_halo = mass_tab[3][q]*dlognudlogm(m, ai)
+              *fnu_core(nu, &fnu_pars)*nu;
           const double n_sat   = occ_tab[l][0][q];
 
           conc_gal[q] = cg;
@@ -2644,8 +2656,8 @@ double p_gg(
         const double dlnk      = lim[nbin][2];
         const double lnk_first = lim[nbin][0] - K_PAD*k_step*dlnk;
 
-        for (int c=0; c<n_coarse; c++) {
-          const double lnk = lnk_first + c*k_step*dlnk;
+        for (int ck=0; ck<n_coarse; ck++) {
+          const double lnk = lnk_first + ck*k_step*dlnk;
           const double kj  = exp(lnk);
 
           double g02 = 0.0;
@@ -2719,7 +2731,7 @@ double p_gg(
             log_fatal("non-positive 1-halo sum at ln k = %g", lnk);
             exit(1);
           }
-          ln_coarse[c] = log(g02);
+          ln_coarse[ck] = log(g02);
         }
 
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
@@ -2835,7 +2847,7 @@ static double hod_bgal_direct(
 
   // --- 3. GAUSS-LEGENDRE SUM OVER MASS NODES ---
 
-  gsl_integration_glfixed_table* t = malloc_gslint_glfixed(nnode);
+  gsl_integration_glfixed_table* gl_table = malloc_gslint_glfixed(nnode);
 
   double n_gal  = 0.0; // sum of dn_gal: the galaxy number density
   double bn_gal = 0.0; // sum of b(nu) dn_gal: the bias-weighted density
@@ -2844,7 +2856,7 @@ static double hod_bgal_direct(
     // node q of the rule mapped onto [lnMmin, lnMmax], and its weight
     double lnM;
     double weight;
-    gsl_integration_glfixed_point(lnMmin, lnMmax, q, &lnM, &weight, t);
+    gsl_integration_glfixed_point(lnMmin, lnMmax, q, &lnM, &weight, gl_table);
 
     // peak height and mean occupation <N|M> at this node's mass
     const double m          = exp(lnM);
@@ -2854,13 +2866,14 @@ static double hod_bgal_direct(
     // the node's share of the galaxy number density:
     // dn_gal = weight x dn/dlnM x <N|M>
     const double dn_gal =
-        weight*(rho_hmf/m)*dlognudlogm(m, a)*occupation*fnu_core(nu, &fnu_pars)*nu;
+        weight*(rho_hmf/m)*dlognudlogm(m, a)*occupation
+            *fnu_core(nu, &fnu_pars)*nu;
 
     n_gal  += dn_gal;
     bn_gal += dn_gal*hb1nu_core(nu, &hb1nu_pars);
   }
 
-  gsl_integration_glfixed_table_free(t);
+  gsl_integration_glfixed_table_free(gl_table);
 
   // --- 4. MEAN BIAS: WEIGHTED SUM OVER NUMBER SUM ---
 

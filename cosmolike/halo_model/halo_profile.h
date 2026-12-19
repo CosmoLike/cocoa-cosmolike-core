@@ -253,9 +253,12 @@ static inline double nfw_um(
   //   g(t) ~ (1 - 3!/t^2 + 5!/t^4 - 7!/t^6 + 9!/t^8)/t^2
   // (2, 12, 30, 56 and 6, 20, 42, 72 are the ratios of consecutive
   // coefficients). x < xu, so x may sit in the table when xu does not.
-  double fu, Gx, Gu;
+  double fu;
+  double Gx;
+  double Gu;
   if (xu <= NFW_TASY) {
-    double frac_u, frac_x;
+    double frac_u;
+    double frac_x;
     // f and G share the grid
     const int iu = nfw_pos(prof, lnxu, &frac_u);
     const int ix = nfw_pos(prof, lnx, &frac_x);
@@ -264,17 +267,23 @@ static inline double nfw_um(
     Gx = frac_x*(tab_G[ix + 1] - tab_G[ix]) + tab_G[ix];
   }
   else {
-    const double v = 1.0/(xu*xu); // series variable v = 1/xu^2
-    fu = (1.0 - 2.0*v*(1.0 - 12.0*v*(1.0 - 30.0*v*(1.0 - 56.0*v))))/xu;
-    Gu = v*(1.0 - 6.0*v*(1.0 - 20.0*v*(1.0 - 42.0*v*(1.0 - 72.0*v)))) + lnxu;
+    const double inv_xu2 = 1.0/(xu*xu); // series variable inv_xu2 = 1/xu^2
+    fu =
+        (1.0 - 2.0*inv_xu2*(1.0 - 12.0*inv_xu2
+            *(1.0 - 30.0*inv_xu2*(1.0 - 56.0*inv_xu2))))/xu;
+    Gu =
+        inv_xu2*(1.0 - 6.0*inv_xu2*(1.0 - 20.0*inv_xu2
+            *(1.0 - 42.0*inv_xu2*(1.0 - 72.0*inv_xu2)))) + lnxu;
     if (x <= NFW_TASY) {
       double frac_x;
       const int ix = nfw_pos(prof, lnx, &frac_x);
       Gx = frac_x*(tab_G[ix + 1] - tab_G[ix]) + tab_G[ix];
     }
     else {
-      const double w = 1.0/(x*x); // series variable w = 1/x^2
-      Gx = w*(1.0 - 6.0*w*(1.0 - 20.0*w*(1.0 - 42.0*w*(1.0 - 72.0*w)))) + lnx;
+      const double inv_x2 = 1.0/(x*x); // series variable inv_x2 = 1/x^2
+      Gx =
+          inv_x2*(1.0 - 6.0*inv_x2*(1.0 - 20.0*inv_x2
+            *(1.0 - 42.0*inv_x2*(1.0 - 72.0*inv_x2)))) + lnx;
     }
   }
 
@@ -314,13 +323,15 @@ static inline double nfw_u(
   if (0.0 == q) {
     return 1.0;
   }
-  const double t = 1.0 + c;
+  const double one_plus_c = 1.0 + c;
   const double ln1c = log1p(c);
-  const double normalization = ln1c - c/t;
+  const double normalization = ln1c - c/one_plus_c;
   const double x = q/c;
 
   if (1.0e-4 > q) {
-    const double moment = 0.5*t*t - 3.0*t + 3.0*log(t) + 1.0/t + 1.5;
+    const double moment =
+        0.5*one_plus_c*one_plus_c - 3.0*one_plus_c
+        + 3.0*log(one_plus_c) + 1.0/one_plus_c + 1.5;
     return 1.0 - x*x*moment/(6.0*normalization);
   }
 
@@ -707,21 +718,22 @@ static inline __attribute__((always_inline)) v4d nfw_sin4(
 //   1 - k v poly on each lane, rounded as nfw_fnmadd4 rounds it
 // ---------------------------------------------------------------------------
 static inline __attribute__((always_inline)) v4d nfw_series_step4(
-    const double k,   // coefficient ratio of this bracket
+    const double coeff_ratio,   // coefficient ratio of this bracket
     const v4d vv,     // series variable v = 1/t^2 on four lanes
     const v4d vpoly   // the nested bracket built so far
   )
 {
-  // the coefficient ratio k in all four lanes
-  const v4d vratio = simde_mm256_set1_pd(k);
+  // the coefficient ratio coeff_ratio in all four lanes
+  const v4d vratio = simde_mm256_set1_pd(coeff_ratio);
 
-  // k v on each lane
+  // coeff_ratio v on each lane
   const v4d vkv = simde_mm256_mul_pd(vratio, vv);
 
   // 1 in all four lanes
   const v4d vone = simde_mm256_set1_pd(1.0);
 
-  // 1 - (k v) poly, one rounding, as the scalar 1.0 - k*v*(...)
+  // 1 - (coeff_ratio v) poly, one rounding, as the scalar 1.0 -
+  // coeff_ratio*v*(...)
   return nfw_fnmadd4(vkv, vpoly, vone);
 }
 
@@ -1113,13 +1125,17 @@ static inline void nfw_fg_read(
     *g = G - lnt;  // g = G - ln t
   }
   else {
-    const double v = 1.0/(t*t);  // series variable v = 1/t^2
+    const double inv_t2 = 1.0/(t*t);  // series variable inv_t2 = 1/t^2
 
-    *f = (1.0 - 2.0*v*(1.0 - 12.0*v*(1.0 - 30.0*v*(1.0 - 56.0*v
-         *(1.0 - 90.0*v*(1.0 - 132.0*v*(1.0 - 182.0*v)))))))/t;
+    *f =
+        (1.0 - 2.0*inv_t2*(1.0 - 12.0*inv_t2
+            *(1.0 - 30.0*inv_t2*(1.0 - 56.0*inv_t2
+         *(1.0 - 90.0*inv_t2*(1.0 - 132.0*inv_t2*(1.0 - 182.0*inv_t2)))))))/t;
 
-    *g = v*(1.0 - 6.0*v*(1.0 - 20.0*v*(1.0 - 42.0*v*(1.0 - 72.0*v
-         *(1.0 - 110.0*v*(1.0 - 156.0*v*(1.0 - 210.0*v)))))));
+    *g =
+        inv_t2*(1.0 - 6.0*inv_t2*(1.0 - 20.0*inv_t2
+            *(1.0 - 42.0*inv_t2*(1.0 - 72.0*inv_t2
+         *(1.0 - 110.0*inv_t2*(1.0 - 156.0*inv_t2*(1.0 - 210.0*inv_t2)))))));
   }
 }
 

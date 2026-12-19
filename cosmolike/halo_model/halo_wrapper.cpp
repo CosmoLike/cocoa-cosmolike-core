@@ -1,41 +1,11 @@
-#include <string>
-#include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
 #include <cmath>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
-#include <cmath>
-
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
+#include <cstdlib>
 #include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
 
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
-
-// cosmolike
 #include "cosmolike/basics.h"
-#include "cosmolike/cosmo3D.h"
+#include "cosmolike/basics_interface.hpp"
 #include "cosmolike/halo_model/halo.h"
-#include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
-#include "cosmolike/generic_interface.hpp"
 #include "cosmolike/halo_model/halo_wrapper.hpp"
 
 // ---------------------------------------------------------------------------

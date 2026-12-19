@@ -8,6 +8,26 @@ extern "C" {
 #define SCUTS_RESTRICT __restrict__
 #else
 #define SCUTS_RESTRICT restrict
+
+// Shear and CMB lensing use the same logarithmic axes and zero limits.
+#define SCUTS_MIN_RESPONSE_NORM 1e-300
+#define SCUTS_MIN_SIGNAL_ABS 1.e-50
+#define SCUTS_MIN_CUBIC_NODES 4
+
+typedef struct {
+  double lnl_min;
+  double lnl_max;
+  double dlnl;
+  double lnk_min;
+  double lnk_max;
+  double dlnk;
+} scuts_log_grid;
+
+typedef struct {
+  double lnk_min;
+  double lnk_max;
+  double dlnk;
+} scuts_lnk_grid;
 #endif
 void limber_krow_blend(
     const int ntab,

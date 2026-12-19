@@ -1,27 +1,16 @@
 #define _GNU_SOURCE
 #include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
-#include <assert.h>
 #include <complex.h>
-#include <fftw3.h>
-#include <gsl/gsl_sum.h>
 #include <gsl/gsl_integration.h>
-#include <gsl/gsl_linalg.h>
-#include <gsl/gsl_spline.h>
 #include <gsl/gsl_math.h>
-#include <gsl/gsl_sf.h>
-#include <limits.h>
 #include <math.h>
 #include <omp.h>
-#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
-#include <time.h>
 
 #include "cosmolike/bias.h"
 #include "cosmolike/basics.h"
-#include "cfastpt/cfastpt.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/halo_model/halo.h"
@@ -267,8 +256,9 @@ double w_gk_tomo(
       lnell[l] = log((double) l);
     }
 
-    double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX+1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
+    double*** P_edges = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX+1);
+    double** Pmin  = P_edges[0];
+    double** Pmax  = P_edges[1];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -351,7 +341,7 @@ double w_gk_tomo(
                         Pmin[i][l - 1] + Pmax[i][l - 1]);
       }
     }
-    free(P);
+    free(P_edges);
 
     if (Cl != NULL) {
       free(Cl);
@@ -521,8 +511,9 @@ double w_ks_tomo(
       lnell[l] = log((double) l);
     }
 
-    double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
+    double*** P_edges = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
+    double** Pmin  = P_edges[0];
+    double** Pmax  = P_edges[1];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -607,7 +598,7 @@ double w_ks_tomo(
           -2./(2*l+1.)*(Pmin[i][l+1]-Pmax[i][l+1]));
       }
     }
-    free(P);
+    free(P_edges);
     if (Cl != NULL) {
       free(Cl);
     }
@@ -823,24 +814,24 @@ static void C_gk_tomo_limber_work(
     // ---------------------------------------------------------------------
     #pragma omp for collapse(2) schedule(static) nowait
     for (int zl=0; zl<nbin; zl++) {
-      for (int p=0; p<npts_max; p++) {
+      for (int node=0; node<npts_max; node++) {
         const cosmo_nodes* cn = &cn_all[zl];
-        if (p >= cn->npts) {
+        if (node >= cn->npts) {
           continue; // padding node: bin zl has fewer nodes
         }
-        const double a  = cn->data[CN_A][p];
-        const double fK = cn->data[CN_FK][p];
+        const double a  = cn->data[CN_A][node];
+        const double fK = cn->data[CN_FK][node];
         const double z  = 1.0/a - 1.0;
-        WB[0][zl][p] = W_gal(a, zl, cn->data[CN_HOVERH0][p]);
-        WB[1][zl][p] = W_mag(a, fK, zl);
-        WB[2][zl][p] = gb1(z, zl);
-        WB[3][zl][p] = gbmag(z, zl);
-        WB[4][zl][p] = W_k(a, fK);
+        WB[0][zl][node] = W_gal(a, zl, cn->data[CN_HOVERH0][node]);
+        WB[1][zl][node] = W_mag(a, fK, zl);
+        WB[2][zl][node] = gb1(z, zl);
+        WB[3][zl][node] = gbmag(z, zl);
+        WB[4][zl][node] = W_k(a, fK);
         if (1 == nonlinear_bias) {
-          WO[0][zl][p] = gb2(z, zl);
-          WO[1][zl][p] = gbs2(z, zl);
-          WO[2][zl][p] = gb3(z, zl);
-          WO[3][zl][p] = gbK(z, zl);
+          WO[0][zl][node] = gb2(z, zl);
+          WO[1][zl][node] = gbs2(z, zl);
+          WO[2][zl][node] = gb3(z, zl);
+          WO[3][zl][node] = gbK(z, zl);
         }
       }
     }
@@ -852,19 +843,19 @@ static void C_gk_tomo_limber_work(
     // ---------------------------------------------------------------------
     #pragma omp for collapse(2) schedule(static) nowait
     for (int zl=0; zl<nbin; zl++) {
-      for (int p=0; p<npts_max; p++) {
+      for (int node=0; node<npts_max; node++) {
         const cosmo_nodes* cn = &cn_all[zl];
-        if (p >= cn->npts) {
+        if (node >= cn->npts) {
           continue; // padding node: bin zl has fewer nodes
         }
         double* restrict kn = KPN[2*omp_get_thread_num()];
         double* restrict pn = KPN[2*omp_get_thread_num() + 1];
         for (int i=0; i<nell; i++) {
-          kn[i] = (lx[i] + 0.5)/cn->data[CN_FK][p];
+          kn[i] = (lx[i] + 0.5)/cn->data[CN_FK][node];
         }
-        Pdelta_at_a(cn->data[CN_A][p], kn, nell, pn);
+        Pdelta_at_a(cn->data[CN_A][node], kn, nell, pn);
         for (int i=0; i<nell; i++) {
-          KG[0][zl][i][p] = pn[i];
+          KG[0][zl][i][node] = pn[i];
         }
       }
     }
@@ -874,26 +865,26 @@ static void C_gk_tomo_limber_work(
     #pragma omp for collapse(3) schedule(static)
     for (int zl=0; zl<nbin; zl++) {
       for (int i=0; i<nell; i++) {
-        for (int p=0; p<npts_max; p++) {
+        for (int node=0; node<npts_max; node++) {
           const cosmo_nodes* cn = &cn_all[zl];
-          if (p >= cn->npts) {
+          if (node >= cn->npts) {
             continue; // padding node: bin zl has fewer nodes
           }
-          const double fK  = cn->data[CN_FK][p];
+          const double fK  = cn->data[CN_FK][node];
           const double ell = lx[i] + 0.5;
           const double k   = ell/fK;
-          KG[1][zl][i][p] = 0.0;
-          KG[2][zl][i][p] = 1.0;
+          KG[1][zl][i][node] = 0.0;
+          KG[2][zl][i][node] = 1.0;
           if (1 == include_RSD_GK) {
             const double chi_0 = ell/k;
             const double chi_1 = (ell + 1.0)/k;
             if (chi_1 > chi_a_min) {
-              KG[2][zl][i][p] = 0.0;
+              KG[2][zl][i][node] = 0.0;
             }
             else {
               const double a_0 = a_chi(chi_0);
               const double a_1 = a_chi(chi_1);
-              KG[1][zl][i][p] = W_RSD(ell, a_0, a_1, zl);
+              KG[1][zl][i][node] = W_RSD(ell, a_0, a_1, zl);
             }
           }
           if (1 == nonlinear_bias) {
@@ -901,13 +892,13 @@ static void C_gk_tomo_limber_work(
             const int in = (lnk >= limbias[0] && lnk <= limbias[1]);
             const double* lb = limbias;
             const int N = FPTbias.N;
-            KB[0][zl][i][p] = in ?
+            KB[0][zl][i][node] = in ?
               interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
                          lb[0], lb[1], lb[2], lnk) : 0.0;
-            KB[1][zl][i][p] = in ?
+            KB[1][zl][i][node] = in ?
               interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
                          lb[0], lb[1], lb[2], lnk) : 0.0;
-            KB[2][zl][i][p] = in ?
+            KB[2][zl][i][node] = in ?
               interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
                          lb[0], lb[1], lb[2], lnk) : 0.0;
           }
@@ -952,22 +943,28 @@ static void C_gk_tomo_limber_work(
         const double* restrict d1s2 = KB[1][zl][i];
         const double* restrict d1p3 = KB[2][zl][i];
         #pragma omp simd reduction(+:sum)
-        for (int p=0; p<npts; p++) {
-          const double W = WGAL[p]*b1[p] + WMAG[p]*ep*bmag[p] + WRSD[p];
-          const double k = ell/fK[p];
-          const double g4 = growfac[p]*growfac[p]*growfac[p]*growfac[p];
-          const double oneloop = WGAL[p]*
-            (g4*(0.5*b2[p]*d1d2[p] + 0.5*bs2[p]*d1s2[p] + 0.5*b3[p]*d1p3[p]) +
-             (bk[p]*k*k*PK[p]));
-          sum += mask[p]*WKC[p]*
-            ((W*PK[p] + oneloop)*dchida[p]/(fK[p]*fK[p]))*wt[p];
+        for (int node=0; node<npts; node++) {
+          const double W_tot = WGAL[node]*b1[node]
+              + WMAG[node]*ep*bmag[node] + WRSD[node];
+          const double k = ell/fK[node];
+          const double g4 = growfac[node]*growfac[node]
+                          *growfac[node]*growfac[node];
+          const double oneloop = WGAL[node]*
+            (g4*(0.5*b2[node]*d1d2[node]
+               + 0.5*bs2[node]*d1s2[node] + 0.5*b3[node]*d1p3[node]) +
+             (bk[node]*k*k*PK[node]));
+          sum += mask[node]*WKC[node]*
+            ((W_tot*PK[node] + oneloop)
+              *dchida[node]/(fK[node]*fK[node]))*wt[node];
         }
       }
       else {
         #pragma omp simd reduction(+:sum)
-        for (int p=0; p<npts; p++) {
-          const double W = WGAL[p]*b1[p] + WMAG[p]*ep*bmag[p] + WRSD[p];
-          sum += mask[p]*WKC[p]*((W*PK[p])*dchida[p]/(fK[p]*fK[p]))*wt[p];
+        for (int node=0; node<npts; node++) {
+          const double W_tot = WGAL[node]*b1[node]
+              + WMAG[node]*ep*bmag[node] + WRSD[node];
+          sum += mask[node]*WKC[node]*((W_tot*PK[node])
+              *dchida[node]/(fK[node]*fK[node]))*wt[node];
         }
       }
       table[zl][i] = sum*ep;
@@ -1019,9 +1016,9 @@ void C_gk_tomo_limber_nointerp_ells(
     double** out         // output [NSIZE][nell], indexed as out[nz][i]
   )
 {
-  static gsl_integration_glfixed_table* w = NULL;
+  static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  if (NULL == w || fdiff2(cache[0], Ntable.random)) {
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1030,8 +1027,8 @@ void C_gk_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
-    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
+    if (gl_table != NULL) gsl_integration_glfixed_table_free(gl_table);
+    gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
   }
@@ -1047,14 +1044,14 @@ void C_gk_tomo_limber_nointerp_ells(
   }
 
   cosmo_nodes cn_all[redshift.clustering_nbin];
-  for (int b = 0; b < redshift.clustering_nbin; b++) {
-    const double amin = amin_lens(b);
-    const double amax = amax_lens(b);
+  for (int bin = 0; bin < redshift.clustering_nbin; bin++) {
+    const double amin = amin_lens(bin);
+    const double amax = amax_lens(bin);
     if (!(amin>0) || !(amin<1) || !(amax>0) || !(amax<1)) {
       log_fatal("0 < amin/amax < 1 not true");
       exit(1);
     }
-    cn_all[b] = create_cosmo_nodes_lens(b, w);
+    cn_all[bin] = create_cosmo_nodes_lens(bin, gl_table);
   }
 
   double* epf = (double*) malloc1d(nell);
@@ -1067,8 +1064,8 @@ void C_gk_tomo_limber_nointerp_ells(
   C_gk_tomo_limber_work(cn_all, ells, epf, nell, out);
 
   free(epf);
-  for (int b = 0; b < redshift.clustering_nbin; b++) {
-    free_cosmo_nodes(&cn_all[b]);
+  for (int bin = 0; bin < redshift.clustering_nbin; bin++) {
+    free_cosmo_nodes(&cn_all[bin]);
   }
 }
 
@@ -1447,7 +1444,7 @@ double C_gk_tomo_limber(const double l, const int ni)
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
   }
-  if (l == 0.0) {
+  if (0.0 == l) {
     return C_gk_tomo_limber_nointerp(l, ni);
   }
   if (!isfinite(l) || l < 0.0) {
@@ -1528,7 +1525,7 @@ void C_gk_tomo_limber_fill(
 //
 // Parameters:
 //   PK  - P_delta(k, a): nonlinear matter power spectrum
-//   WK1 - W_kappa(a, fK, ni): lensing convergence kernel, source bin
+//   WK1 - W_kappa(a, fK, ni), convergence kernel
 //   WKC - W_k(a, fK): CMB lensing convergence kernel
 //   WS1 - W_source(a, ni, h/h0) * IA_A1(a, D, ni): IA-weighted source
 //         distribution
@@ -1539,9 +1536,9 @@ void C_gk_tomo_limber_fill(
 // ---------------------------------------------------------------------------
 static inline double int_for_C_ks_tomo_limber_core(
     const double PK,   // P_delta(k, a): nonlinear matter power spectrum
-    const double WK1,  // W_kappa(a, fK, ni): lensing convergence kernel, source bin
+    const double WK1,  // W_kappa(a, fK, ni), convergence kernel
     const double WKC,  // W_k(a, fK): CMB lensing convergence kernel
-    const double WS1   // W_source(a, ni, h/h0) * IA_A1(a, D, ni): IA-weighted source distribution
+    const double WS1   // W_source times IA_A1 for this source bin
   ) // inline necessary for vectorization
 {
   return (WK1 - WS1)*WKC*PK;
@@ -1670,16 +1667,16 @@ static void C_ks_tomo_limber_work(
     // Precompute: radial weights and IA amplitude per (bin, quadrature point)
     // -----------------------------------------------------------------------
     #pragma omp for collapse(2) schedule(static) nowait
-    for (int b = 0; b < redshift.shear_nbin; b++) {
-      for (int p = 0; p < npts; p++) {
-        const cosmo_nodes* cn = &cn_all[b];
-        const double a    = cn->data[CN_A][p];
-        const double fK   = cn->data[CN_FK][p];
-        const double hoh0 = cn->data[CN_HOVERH0][p];
-        const double gf   = cn->data[CN_GROWFAC][p];
-        WC[0][b][p] = W_kappa(a, fK, b);
-        WC[1][b][p] = W_source(a, b, hoh0)*IA_A1_Z1(a, gf, b);
-        WC[2][b][p] = W_k(a, fK);
+    for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+      for (int node = 0; node < npts; node++) {
+        const cosmo_nodes* cn = &cn_all[bin];
+        const double a    = cn->data[CN_A][node];
+        const double fK   = cn->data[CN_FK][node];
+        const double hoh0 = cn->data[CN_HOVERH0][node];
+        const double gf   = cn->data[CN_GROWFAC][node];
+        WC[0][bin][node] = W_kappa(a, fK, bin);
+        WC[1][bin][node] = W_source(a, bin, hoh0)*IA_A1_Z1(a, gf, bin);
+        WC[2][bin][node] = W_k(a, fK);
       }
     }
     // -----------------------------------------------------------------------
@@ -1687,14 +1684,14 @@ static void C_ks_tomo_limber_work(
     // matters because each bin has its own quadrature nodes.
     // -----------------------------------------------------------------------
     #pragma omp for collapse(3) schedule(static)
-    for (int b = 0; b < redshift.shear_nbin; b++) {
+    for (int bin = 0; bin < redshift.shear_nbin; bin++) {
       for (int i = 0; i < nell; i++) {
-        for (int p = 0; p < npts; p++) {
-          const cosmo_nodes* cn = &cn_all[b];
-          const double a   = cn->data[CN_A][p];
-          const double fK  = cn->data[CN_FK][p];
+        for (int node = 0; node < npts; node++) {
+          const cosmo_nodes* cn = &cn_all[bin];
+          const double a   = cn->data[CN_A][node];
+          const double fK  = cn->data[CN_FK][node];
           const double ell = lx[i] + 0.5;
-          KP[b][i][p] = Pdelta(ell/fK, a);
+          KP[bin][i][node] = Pdelta(ell/fK, a);
         }
       }
     }
@@ -1709,14 +1706,14 @@ static void C_ks_tomo_limber_work(
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i = 0; i < nell; i++) {
-    for (int b = 0; b < redshift.shear_nbin; b++) {
-      const double* restrict fK     = cn_all[b].data[CN_FK];
-      const double* restrict dchida = cn_all[b].data[CN_DCHIDA];
-      const double* restrict wt     = cn_all[b].data[CN_WT];
-      const double* restrict PK     = KP[b][i];
-      const double* restrict WK1    = WC[0][b];
-      const double* restrict WS1    = WC[1][b];
-      const double* restrict WKC    = WC[2][b];
+    for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+      const double* restrict fK     = cn_all[bin].data[CN_FK];
+      const double* restrict dchida = cn_all[bin].data[CN_DCHIDA];
+      const double* restrict wt     = cn_all[bin].data[CN_WT];
+      const double* restrict PK     = KP[bin][i];
+      const double* restrict WK1    = WC[0][bin];
+      const double* restrict WS1    = WC[1][bin];
+      const double* restrict WKC    = WC[2][bin];
       const double l = lx[i];
       const double ell = l + 0.5;
       const double ell2 = ell*ell;
@@ -1726,14 +1723,14 @@ static void C_ks_tomo_limber_work(
       const double ell_pf = ell_pf1*ell_pf2;
       double sum = 0.0;
       #pragma omp simd reduction(+:sum)
-      for (int p = 0; p < npts; p++) {
-        const double amp = (dchida[p]/(fK[p]*fK[p]))*ell_pf;
-        sum += int_for_C_ks_tomo_limber_core(PK[p],
-                                             WK1[p],
-                                             WKC[p],
-                                             WS1[p]) * amp * wt[p];
+      for (int node = 0; node < npts; node++) {
+        const double amp = (dchida[node]/(fK[node]*fK[node]))*ell_pf;
+        sum += int_for_C_ks_tomo_limber_core(PK[node],
+                                             WK1[node],
+                                             WKC[node],
+                                             WS1[node]) * amp * wt[node];
       }
-      table[b][i] = sum;
+      table[bin][i] = sum;
     }
   }
   free(WC);
@@ -1769,9 +1766,9 @@ void C_ks_tomo_limber_nointerp_ells(
     double** out         // output [NSIZE][nell], indexed as out[nz][i]
   )
 {
-  static gsl_integration_glfixed_table* w = NULL;
+  static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  if (NULL == w || fdiff2(cache[0], Ntable.random)) {
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1780,8 +1777,8 @@ void C_ks_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
-    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
+    if (gl_table != NULL) gsl_integration_glfixed_table_free(gl_table);
+    gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
   }
@@ -1796,14 +1793,14 @@ void C_ks_tomo_limber_nointerp_ells(
   }
 
   cosmo_nodes cn_all[redshift.shear_nbin];
-  for (int b = 0; b < redshift.shear_nbin; b++) {
-    const double amin = amin_source(b);
-    const double amax = amax_source(b);
+  for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+    const double amin = amin_source(bin);
+    const double amax = amax_source(bin);
     if (!(amin>0) || !(amin<1) || !(amax>0) || !(amax<1)) {
       log_fatal("0 < amin/amax < 1 not true");
       exit(1);
     }
-    cn_all[b] = create_cosmo_nodes(amin, amax, w);
+    cn_all[bin] = create_cosmo_nodes(amin, amax, gl_table);
   }
   for (int q = 1; q < redshift.shear_nbin; q++) {
     if (cn_all[q].npts != cn_all[0].npts) {
@@ -1814,8 +1811,8 @@ void C_ks_tomo_limber_nointerp_ells(
 
   C_ks_tomo_limber_work(cn_all, ells, nell, out);
 
-  for (int b = 0; b < redshift.shear_nbin; b++) {
-    free_cosmo_nodes(&cn_all[b]);
+  for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+    free_cosmo_nodes(&cn_all[bin]);
   }
 }
 
@@ -1942,15 +1939,16 @@ void dC_ks_dlnk_tomo_limber_work(
   double amaxb[redshift.shear_nbin];
   double aminw = 1.0;
   double amaxw = 0.0;
-  for (int b = 0; b < redshift.shear_nbin; b++) {
-    aminb[b] = amin_source(b);
-    amaxb[b] = amax_source(b);
-    if (!(aminb[b]>0) || !(aminb[b]<1) || !(amaxb[b]>0) || !(amaxb[b]<1)) {
+  for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+    aminb[bin] = amin_source(bin);
+    amaxb[bin] = amax_source(bin);
+    if (!(aminb[bin]>0) || !(aminb[bin]<1) ||
+        !(amaxb[bin]>0) || !(amaxb[bin]<1)) {
       log_fatal("0 < amin/amax < 1 not true");
       exit(1);
     }
-    aminw = fmin(aminw, aminb[b]);
-    amaxw = fmax(amaxw, amaxb[b]);
+    aminw = fmin(aminw, aminb[bin]);
+    amaxw = fmax(amaxw, amaxb[bin]);
   }
 
   // -----------------------------------------------------------------------
@@ -1993,7 +1991,7 @@ void dC_ks_dlnk_tomo_limber_work(
   // (there k = (l + 1/2)/chi varies with ell at fixed node, so KPq keeps
   // the ell dimension the grid-side PKn does not need)
   // -----------------------------------------------------------------------
-  gsl_integration_glfixed_table* w = NULL;
+  gsl_integration_glfixed_table* gl_table = NULL;
   cosmo_nodes cn_all[redshift.shear_nbin];
   int cnpts = 0;
   double*** WCq = NULL;
@@ -2010,10 +2008,10 @@ void dC_ks_dlnk_tomo_limber_work(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
+    gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
-    for (int b = 0; b < redshift.shear_nbin; b++) {
-      cn_all[b] = create_cosmo_nodes(aminb[b], amaxb[b], w);
+    for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+      cn_all[bin] = create_cosmo_nodes(aminb[bin], amaxb[bin], gl_table);
     }
     for (int q = 1; q < redshift.shear_nbin; q++) {
       if (cn_all[q].npts != cn_all[0].npts) {
@@ -2028,27 +2026,27 @@ void dC_ks_dlnk_tomo_limber_work(
     #pragma omp parallel
     {
       #pragma omp for collapse(2) schedule(static) nowait
-      for (int b = 0; b < redshift.shear_nbin; b++) {
-        for (int p = 0; p < cnpts; p++) {
-          const cosmo_nodes* cn = &cn_all[b];
-          const double a    = cn->data[CN_A][p];
-          const double fK   = cn->data[CN_FK][p];
-          const double hoh0 = cn->data[CN_HOVERH0][p];
-          const double gf   = cn->data[CN_GROWFAC][p];
-          WCq[0][b][p] = W_kappa(a, fK, b);
-          WCq[1][b][p] = W_source(a, b, hoh0)*IA_A1_Z1(a, gf, b);
-          WCq[2][b][p] = W_k(a, fK);
+      for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+        for (int node = 0; node < cnpts; node++) {
+          const cosmo_nodes* cn = &cn_all[bin];
+          const double a    = cn->data[CN_A][node];
+          const double fK   = cn->data[CN_FK][node];
+          const double hoh0 = cn->data[CN_HOVERH0][node];
+          const double gf   = cn->data[CN_GROWFAC][node];
+          WCq[0][bin][node] = W_kappa(a, fK, bin);
+          WCq[1][bin][node] = W_source(a, bin, hoh0)*IA_A1_Z1(a, gf, bin);
+          WCq[2][bin][node] = W_k(a, fK);
         }
       }
       #pragma omp for collapse(3) schedule(static)
-      for (int b = 0; b < redshift.shear_nbin; b++) {
+      for (int bin = 0; bin < redshift.shear_nbin; bin++) {
         for (int i = 0; i < nell; i++) {
-          for (int p = 0; p < cnpts; p++) {
-            const cosmo_nodes* cn = &cn_all[b];
-            const double a   = cn->data[CN_A][p];
-            const double fK  = cn->data[CN_FK][p];
+          for (int node = 0; node < cnpts; node++) {
+            const cosmo_nodes* cn = &cn_all[bin];
+            const double a   = cn->data[CN_A][node];
+            const double fK  = cn->data[CN_FK][node];
             const double ell = lx[i] + 0.5;
-            KPq[b][i][p] = Pdelta(ell/fK, a);
+            KPq[bin][i][node] = Pdelta(ell/fK, a);
           }
         }
       }
@@ -2087,13 +2085,13 @@ void dC_ks_dlnk_tomo_limber_work(
       const double tmp = (l - 1.)*l*(l + 1.)*(l + 2.);
       const double ell_pf2 = (tmp > 0) ? sqrt(tmp)/ell2 : 0.0;
       AMP[p] = (ell_pf1*ell_pf2)/fK;
-      for (int b = 0; b < redshift.shear_nbin; b++) {
-        if (!(a > aminb[b] && a < amaxb[b])) {
+      for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+        if (!(a > aminb[bin] && a < amaxb[bin])) {
           continue; // outside bin b's source support: kernels stay 0
         }
-        WC[0][b][p] = W_kappa(a, fK, b);
-        WC[1][b][p] = W_source(a, b, hoverh0)*IA_A1_Z1(a, growfac_a, b);
-        WC[2][b][p] = W_k(a, fK);
+        WC[0][bin][p] = W_kappa(a, fK, bin);
+        WC[1][bin][p] = W_source(a, bin, hoverh0)*IA_A1_Z1(a, growfac_a, bin);
+        WC[2][bin][p] = W_k(a, fK);
       }
       PKn[p] = Pdelta(k, a);
     }
@@ -2138,15 +2136,15 @@ void dC_ks_dlnk_tomo_limber_work(
   {
   if (1 == normalize) { // C_ks rows first: the division below reads them
     #pragma omp for collapse(2) schedule(static)
-    for (int b = 0; b < NSIZE; b++) {
+    for (int bin = 0; bin < NSIZE; bin++) {
       for (int i = 0; i < nell; i++) {
-        const double* restrict fKq    = cn_all[b].data[CN_FK];
-        const double* restrict dchida = cn_all[b].data[CN_DCHIDA];
-        const double* restrict wtq    = cn_all[b].data[CN_WT];
-        const double* restrict PKq    = KPq[b][i];
-        const double* restrict WK1q   = WCq[0][b];
-        const double* restrict WS1q   = WCq[1][b];
-        const double* restrict WKCq   = WCq[2][b];
+        const double* restrict fKq    = cn_all[bin].data[CN_FK];
+        const double* restrict dchida = cn_all[bin].data[CN_DCHIDA];
+        const double* restrict wtq    = cn_all[bin].data[CN_WT];
+        const double* restrict PKq    = KPq[bin][i];
+        const double* restrict WK1q   = WCq[0][bin];
+        const double* restrict WS1q   = WCq[1][bin];
+        const double* restrict WKCq   = WCq[2][bin];
         const double l = lx[i];
         const double ell = l + 0.5;
         const double ell2 = ell*ell;
@@ -2156,26 +2154,26 @@ void dC_ks_dlnk_tomo_limber_work(
         const double ell_pf = ell_pf1*ell_pf2;
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
-        for (int p = 0; p < cnpts; p++) {
-          const double ampq = (dchida[p]/(fKq[p]*fKq[p]))*ell_pf;
-          sum += int_for_C_ks_tomo_limber_core(PKq[p],
-                                               WK1q[p],
-                                               WKCq[p],
-                                               WS1q[p]) * ampq * wtq[p];
+        for (int node = 0; node < cnpts; node++) {
+          const double ampq = (dchida[node]/(fKq[node]*fKq[node]))*ell_pf;
+          sum += int_for_C_ks_tomo_limber_core(PKq[node],
+                                               WK1q[node],
+                                               WKCq[node],
+                                               WS1q[node]) * ampq * wtq[node];
         }
-        CKS[b][i] = sum;
+        CKS[bin][i] = sum;
       }
     } // implicit barrier: C_ks rows complete before any division below
   }
   #pragma omp for collapse(2) schedule(static)
-  for (int b = 0; b < NSIZE; b++) {
+  for (int bin = 0; bin < NSIZE; bin++) {
     for (int f = 0; f < nlnk; f++) {
       const double* restrict amp = &AMP[f*nell];
       const double* restrict PK  = &PKn[f*nell];
-      const double* restrict WK1 = &WC[0][b][f*nell];
-      const double* restrict WS1 = &WC[1][b][f*nell];
-      const double* restrict WKC = &WC[2][b][f*nell];
-      double* restrict out = table[b][f];
+      const double* restrict WK1 = &WC[0][bin][f*nell];
+      const double* restrict WS1 = &WC[1][bin][f*nell];
+      const double* restrict WKC = &WC[2][bin][f*nell];
+      double* restrict out = table[bin][f];
       #pragma omp simd
       for (int i = 0; i < nell; i++) {
         out[i] = int_for_C_ks_tomo_limber_core(PK[i],
@@ -2186,7 +2184,7 @@ void dC_ks_dlnk_tomo_limber_work(
       if (1 == normalize) { // dlnC = dC/C, dividing while the row is
         // cache-hot; a near-zero dC passes through and a near-zero C gives
         // 0, so the ratio never blows up where the spectrum vanishes
-        const double* restrict cks = CKS[b];
+        const double* restrict cks = CKS[bin];
         #pragma omp simd
         for (int i = 0; i < nell; i++) {
           const double dCKS = out[i];
@@ -2204,10 +2202,10 @@ void dC_ks_dlnk_tomo_limber_work(
     free(CKS);
     free(WCq);
     free(KPq);
-    for (int b = 0; b < redshift.shear_nbin; b++) {
-      free_cosmo_nodes(&cn_all[b]);
+    for (int bin = 0; bin < redshift.shear_nbin; bin++) {
+      free_cosmo_nodes(&cn_all[bin]);
     }
-    gsl_integration_glfixed_table_free(w);
+    gsl_integration_glfixed_table_free(gl_table);
   }
 }
 
@@ -2492,7 +2490,7 @@ double C_ks_tomo_limber(
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
   }
-  if (l == 0.0) {
+  if (0.0 == l) {
     return C_ks_tomo_limber_nointerp(l, ni);
   }
   if (!isfinite(l) || l < 0.0) {
@@ -2629,9 +2627,9 @@ double int_for_C_kk_limber(double a, void* params)
 double C_kk_limber_nointerp(const double l, const int init)
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  static gsl_integration_glfixed_table* w = NULL;
+  static gsl_integration_glfixed_table* gl_table = NULL;
 
-  if (NULL == w || fdiff2(cache[0], Ntable.random)) {
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -2640,10 +2638,10 @@ double C_kk_limber_nointerp(const double l, const int init)
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) {
-      gsl_integration_glfixed_table_free(w);
+    if (gl_table != NULL) {
+      gsl_integration_glfixed_table_free(gl_table);
     }
-    w = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_kk,
+    gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_kk,
         1, "integration_accuracy_kk");
     cache[0] = Ntable.random;
   }
@@ -2662,10 +2660,10 @@ double C_kk_limber_nointerp(const double l, const int init)
     res = int_for_C_kk_limber(amin, (void*) ar);
   }
   else {
-    gsl_function F;
-    F.params = (void*) ar;
-    F.function = int_for_C_kk_limber;
-    res = gsl_integration_glfixed(&F, amin, amax, w);
+    gsl_function integrand;
+    integrand.params = (void*) ar;
+    integrand.function = int_for_C_kk_limber;
+    res = gsl_integration_glfixed(&integrand, amin, amax, gl_table);
   }
   return res;
 }
@@ -2717,7 +2715,7 @@ double C_kk_limber(const double l)
     cache[1] = Ntable.random;
   }
 
-  if (l == 0.0) {
+  if (0.0 == l) {
     return C_kk_limber_nointerp(l, 0);
   }
   if (!isfinite(l) || l < 0.0) {

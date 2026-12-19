@@ -786,21 +786,24 @@ py::tuple C_gg_kwindow_tomo_cpp(
   double** ca = (double**) malloc2d(nautos, nell);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
   C_gg_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, ca, cx);
-  matrix A(nautos, nell);
-  matrix X(npairs, nell);
+
+  matrix auto_spectra(nautos, nell);
+  matrix cross_spectra(npairs, nell);
   for (int i=0; i<nell; i++) {
     for (int s=0; s<nautos; s++) {
-      A(s, i) = ca[s][i];
+      auto_spectra(s, i) = ca[s][i];
     }
     for (int n=0; n<npairs; n++) {
-      X(n, i) = cx[n][i];
+      cross_spectra(n, i) = cx[n][i];
     }
   }
+
   free(ca);
   if (cx != NULL) {
     free(cx);
   }
-  return py::make_tuple(carma::mat_to_arr(A), carma::mat_to_arr(X));
+  return py::make_tuple(carma::mat_to_arr(auto_spectra),
+                        carma::mat_to_arr(cross_spectra));
 }
 
 // ---------------------------------------------------------------------------
@@ -848,21 +851,23 @@ py::tuple C_gg_kwindow_white_noise_cpp(
     C_gg_kwindow_white_noise_ells(like.ell, nell, ca, cx);
   }
   unset_gg_kwindow();
-  matrix A(nautos, nell);
-  matrix X(npairs, nell);
+  matrix auto_correction(nautos, nell);
+  matrix cross_correction(npairs, nell);
   for (int i=0; i<nell; i++) {
     for (int s=0; s<nautos; s++) {
-      A(s, i) = ca[s][i];
+      auto_correction(s, i) = ca[s][i];
     }
     for (int n=0; n<npairs; n++) {
-      X(n, i) = cx[n][i];
+      cross_correction(n, i) = cx[n][i];
     }
   }
+
   free(ca);
   if (cx != NULL) {
     free(cx);
   }
-  return py::make_tuple(carma::mat_to_arr(A), carma::mat_to_arr(X));
+  return py::make_tuple(carma::mat_to_arr(auto_correction),
+                        carma::mat_to_arr(cross_correction));
 }
 
 // ---------------------------------------------------------------------------
@@ -908,7 +913,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 // ---------------------------------------------------------------------------
 py::dict gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed UV fraction
+    const double alpha              // allowed uv_fraction fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -929,6 +934,7 @@ py::dict gg_scale_cuts_tomo_cpp(
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
+
   double** full    = (double**) malloc2d(nspec, nell);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
@@ -941,23 +947,24 @@ py::dict gg_scale_cuts_tomo_cpp(
   for (int i=0; i<nell; i++) {
     ell(i) = like.ell[i];
   }
-  matrix F(nspec, nell);
-  matrix L(nspec, nk);
-  cube IR(nspec, nell, nk);
-  cube UV(nspec, nell, nk);
-  cube M(nspec, nell, nk);
+
+  matrix full_spectra(nspec, nell);
+  matrix last_kept_ell(nspec, nk);
+  cube ir_spectra(nspec, nell, nk);
+  cube uv_fraction(nspec, nell, nk);
+  cube keep_mask(nspec, nell, nk);
   for (int s=0; s<nspec; s++) {
     for (int i=0; i<nell; i++) {
-      F(s, i) = full[s][i];
+      full_spectra(s, i) = full[s][i];
     }
   }
   for (int m=0; m<nk; m++) {
     for (int s=0; s<nspec; s++) {
-      L(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
+      last_kept_ell(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
       for (int i=0; i<nell; i++) {
-        IR(s, i, m) = ir[m][s][i];
-        UV(s, i, m) = uvfrac[m][s][i];
-        M(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
+        ir_spectra(s, i, m) = ir[m][s][i];
+        uv_fraction(s, i, m) = uvfrac[m][s][i];
+        keep_mask(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
       }
     }
   }
@@ -967,17 +974,17 @@ py::dict gg_scale_cuts_tomo_cpp(
   free(uvfrac);
   free(nkeep);
 
-  vector K = kmax;
+  vector cut_wavenumbers = kmax;
   py::dict out;
-  out["kmax"]        = carma::col_to_arr(K);
+  out["kmax"]        = carma::col_to_arr(cut_wavenumbers);
   out["alpha"]       = alpha;
   out["ell"]         = carma::col_to_arr(ell);
   out["nautos"]      = nautos;
-  out["lmax"]        = carma::mat_to_arr(L);
-  out["mask"]        = carma::cube_to_arr(M);
-  out["uv_fraction"] = carma::cube_to_arr(UV);
-  out["full"]        = carma::mat_to_arr(F);
-  out["ir"]          = carma::cube_to_arr(IR);
+  out["lmax"]        = carma::mat_to_arr(last_kept_ell);
+  out["mask"]        = carma::cube_to_arr(keep_mask);
+  out["uv_fraction"] = carma::cube_to_arr(uv_fraction);
+  out["full"]        = carma::mat_to_arr(full_spectra);
+  out["ir"]          = carma::cube_to_arr(ir_spectra);
   return out;
 }
 
@@ -1026,14 +1033,15 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
   double** ca = (double**) malloc2d(nautos, nell);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
   C_gg_kwindow_tomo_ells(kmax, keep_ir, lv, nell, ca, cx);
-  matrix A(nautos, nell);
-  matrix X(npairs, nell);
+
+  matrix auto_spectra(nautos, nell);
+  matrix cross_spectra(npairs, nell);
   for (int i=0; i<nell; i++) {
     for (int s=0; s<nautos; s++) {
-      A(s, i) = ca[s][i];
+      auto_spectra(s, i) = ca[s][i];
     }
     for (int n=0; n<npairs; n++) {
-      X(n, i) = cx[n][i];
+      cross_spectra(n, i) = cx[n][i];
     }
   }
   free(lv);
@@ -1041,7 +1049,8 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
   if (cx != NULL) {
     free(cx);
   }
-  return py::make_tuple(carma::mat_to_arr(A), carma::mat_to_arr(X));
+  return py::make_tuple(carma::mat_to_arr(auto_spectra),
+                        carma::mat_to_arr(cross_spectra));
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,14 +1099,14 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
   const int nspec = tomo.shear_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
   C_ss_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
-  matrix C(nspec, nell);
+  matrix shear_spectra(nspec, nell);
   for (int s=0; s<nspec; s++) {
     for (int i=0; i<nell; i++) {
-      C(s, i) = cs[s][i];
+      shear_spectra(s, i) = cs[s][i];
     }
   }
   free(cs);
-  return C;
+  return shear_spectra;
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,14 +1147,14 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
   const int nspec = tomo.ggl_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
   C_gs_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
-  matrix C(nspec, nell);
+  matrix ggl_spectra(nspec, nell);
   for (int s=0; s<nspec; s++) {
     for (int i=0; i<nell; i++) {
-      C(s, i) = cs[s][i];
+      ggl_spectra(s, i) = cs[s][i];
     }
   }
   free(cs);
-  return C;
+  return ggl_spectra;
 }
 
 // ---------------------------------------------------------------------------
@@ -1192,7 +1201,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict ss_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed UV fraction
+    const double alpha              // allowed uv_fraction fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1212,6 +1221,7 @@ py::dict ss_scale_cuts_tomo_cpp(
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
+
   double** full    = (double**) malloc2d(nspec, nell);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
@@ -1225,25 +1235,25 @@ py::dict ss_scale_cuts_tomo_cpp(
     ell(i) = like.ell[i];
   }
   arma::Mat<int> P(nspec, 2);
-  matrix F(nspec, nell);
-  matrix L(nspec, nk);
-  cube IR(nspec, nell, nk);
-  cube UV(nspec, nell, nk);
-  cube M(nspec, nell, nk);
+  matrix full_spectra(nspec, nell);
+  matrix last_kept_ell(nspec, nk);
+  cube ir_spectra(nspec, nell, nk);
+  cube uv_fraction(nspec, nell, nk);
+  cube keep_mask(nspec, nell, nk);
   for (int s=0; s<nspec; s++) {
     P(s, 0) = Z1(s);
     P(s, 1) = Z2(s);
     for (int i=0; i<nell; i++) {
-      F(s, i) = full[s][i];
+      full_spectra(s, i) = full[s][i];
     }
   }
   for (int m=0; m<nk; m++) {
     for (int s=0; s<nspec; s++) {
-      L(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
+      last_kept_ell(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
       for (int i=0; i<nell; i++) {
-        IR(s, i, m) = ir[m][s][i];
-        UV(s, i, m) = uvfrac[m][s][i];
-        M(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
+        ir_spectra(s, i, m) = ir[m][s][i];
+        uv_fraction(s, i, m) = uvfrac[m][s][i];
+        keep_mask(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
       }
     }
   }
@@ -1253,17 +1263,17 @@ py::dict ss_scale_cuts_tomo_cpp(
   free(uvfrac);
   free(nkeep);
 
-  vector K = kmax;
+  vector cut_wavenumbers = kmax;
   py::dict out;
-  out["kmax"]        = carma::col_to_arr(K);
+  out["kmax"]        = carma::col_to_arr(cut_wavenumbers);
   out["alpha"]       = alpha;
   out["ell"]         = carma::col_to_arr(ell);
   out["pairs"]       = carma::mat_to_arr(P);
-  out["lmax"]        = carma::mat_to_arr(L);
-  out["mask"]        = carma::cube_to_arr(M);
-  out["uv_fraction"] = carma::cube_to_arr(UV);
-  out["full"]        = carma::mat_to_arr(F);
-  out["ir"]          = carma::cube_to_arr(IR);
+  out["lmax"]        = carma::mat_to_arr(last_kept_ell);
+  out["mask"]        = carma::cube_to_arr(keep_mask);
+  out["uv_fraction"] = carma::cube_to_arr(uv_fraction);
+  out["full"]        = carma::mat_to_arr(full_spectra);
+  out["ir"]          = carma::cube_to_arr(ir_spectra);
   return out;
 }
 
@@ -1306,7 +1316,7 @@ py::dict ss_scale_cuts_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict gs_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed UV fraction
+    const double alpha              // allowed uv_fraction fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1326,6 +1336,7 @@ py::dict gs_scale_cuts_tomo_cpp(
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
+
   double** full    = (double**) malloc2d(nspec, nell);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
@@ -1339,25 +1350,25 @@ py::dict gs_scale_cuts_tomo_cpp(
     ell(i) = like.ell[i];
   }
   arma::Mat<int> P(nspec, 2);
-  matrix F(nspec, nell);
-  matrix L(nspec, nk);
-  cube IR(nspec, nell, nk);
-  cube UV(nspec, nell, nk);
-  cube M(nspec, nell, nk);
+  matrix full_spectra(nspec, nell);
+  matrix last_kept_ell(nspec, nk);
+  cube ir_spectra(nspec, nell, nk);
+  cube uv_fraction(nspec, nell, nk);
+  cube keep_mask(nspec, nell, nk);
   for (int s=0; s<nspec; s++) {
     P(s, 0) = ZL(s);
     P(s, 1) = ZS(s);
     for (int i=0; i<nell; i++) {
-      F(s, i) = full[s][i];
+      full_spectra(s, i) = full[s][i];
     }
   }
   for (int m=0; m<nk; m++) {
     for (int s=0; s<nspec; s++) {
-      L(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
+      last_kept_ell(s, m) = (nkeep[m][s] > 0) ? like.ell[nkeep[m][s] - 1] : 0.0;
       for (int i=0; i<nell; i++) {
-        IR(s, i, m) = ir[m][s][i];
-        UV(s, i, m) = uvfrac[m][s][i];
-        M(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
+        ir_spectra(s, i, m) = ir[m][s][i];
+        uv_fraction(s, i, m) = uvfrac[m][s][i];
+        keep_mask(s, i, m)  = (i < nkeep[m][s]) ? 1.0 : 0.0;
       }
     }
   }
@@ -1367,17 +1378,17 @@ py::dict gs_scale_cuts_tomo_cpp(
   free(uvfrac);
   free(nkeep);
 
-  vector K = kmax;
+  vector cut_wavenumbers = kmax;
   py::dict out;
-  out["kmax"]        = carma::col_to_arr(K);
+  out["kmax"]        = carma::col_to_arr(cut_wavenumbers);
   out["alpha"]       = alpha;
   out["ell"]         = carma::col_to_arr(ell);
   out["pairs"]       = carma::mat_to_arr(P);
-  out["lmax"]        = carma::mat_to_arr(L);
-  out["mask"]        = carma::cube_to_arr(M);
-  out["uv_fraction"] = carma::cube_to_arr(UV);
-  out["full"]        = carma::mat_to_arr(F);
-  out["ir"]          = carma::cube_to_arr(IR);
+  out["lmax"]        = carma::mat_to_arr(last_kept_ell);
+  out["mask"]        = carma::cube_to_arr(keep_mask);
+  out["uv_fraction"] = carma::cube_to_arr(uv_fraction);
+  out["full"]        = carma::mat_to_arr(full_spectra);
+  out["ir"]          = carma::cube_to_arr(ir_spectra);
   return out;
 }
 
@@ -1431,14 +1442,14 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
   const int ntheta = Ntable.Ntheta;
   double* wv = (double*) malloc1d(nbins*ntheta);
   w_gg_kwindow_tomo(kmax, keep_ir, wv);
-  matrix W(nbins, ntheta);
+  matrix window_correlation(nbins, ntheta);
   for (int s=0; s<nbins; s++) {
     for (int i=0; i<ntheta; i++) {
-      W(s, i) = wv[s*ntheta + i];
+      window_correlation(s, i) = wv[s*ntheta + i];
     }
   }
   free(wv);
-  return W;
+  return window_correlation;
 }
 
 // ---------------------------------------------------------------------------
@@ -1487,7 +1498,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict w_gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed UV fraction
+    const double alpha              // allowed uv_fraction fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1507,6 +1518,7 @@ py::dict w_gg_scale_cuts_tomo_cpp(
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
+
   double** full    = (double**) malloc2d(nbins, ntheta);
   double*** ir     = (double***) malloc3d(nk, nbins, ntheta);
   double*** uvfrac = (double***) malloc3d(nk, nbins, ntheta);
@@ -1520,25 +1532,26 @@ py::dict w_gg_scale_cuts_tomo_cpp(
   const double theta_edge = Ntable.vt[RANGE_MAX]/arcmin;
   vector theta = get_binning_real_space();
 
-  matrix F(nbins, ntheta);
-  matrix T(nbins, nk);
-  cube IR(nbins, ntheta, nk);
-  cube UV(nbins, ntheta, nk);
-  cube M(nbins, ntheta, nk);
+  matrix full_correlation(nbins, ntheta);
+  matrix first_kept_theta(nbins, nk);
+  cube ir_correlation(nbins, ntheta, nk);
+  cube uv_fraction(nbins, ntheta, nk);
+  cube keep_mask(nbins, ntheta, nk);
   for (int s=0; s<nbins; s++) {
     for (int i=0; i<ntheta; i++) {
-      F(s, i) = full[s][i];
+      full_correlation(s, i) = full[s][i];
     }
   }
   for (int m=0; m<nk; m++) {
     for (int s=0; s<nbins; s++) {
       // the kept bins are ntheta - nkeep .. ntheta - 1
       const int first_kept = ntheta - nkeep[m][s];
-      T(s, m) = (nkeep[m][s] > 0) ? theta(first_kept) : theta_edge;
+      first_kept_theta(s, m) = (nkeep[m][s] > 0) ?
+                               theta(first_kept) : theta_edge;
       for (int i=0; i<ntheta; i++) {
-        IR(s, i, m) = ir[m][s][i];
-        UV(s, i, m) = uvfrac[m][s][i];
-        M(s, i, m)  = (i >= first_kept) ? 1.0 : 0.0;
+        ir_correlation(s, i, m) = ir[m][s][i];
+        uv_fraction(s, i, m) = uvfrac[m][s][i];
+        keep_mask(s, i, m)  = (i >= first_kept) ? 1.0 : 0.0;
       }
     }
   }
@@ -1548,17 +1561,17 @@ py::dict w_gg_scale_cuts_tomo_cpp(
   free(uvfrac);
   free(nkeep);
 
-  vector K = kmax;
+  vector cut_wavenumbers = kmax;
   py::dict out;
-  out["kmax"]        = carma::col_to_arr(K);
+  out["kmax"]        = carma::col_to_arr(cut_wavenumbers);
   out["alpha"]       = alpha;
   out["theta"]       = carma::col_to_arr(theta);
   out["nbins"]       = nbins;
-  out["theta_min"]   = carma::mat_to_arr(T);
-  out["mask"]        = carma::cube_to_arr(M);
-  out["uv_fraction"] = carma::cube_to_arr(UV);
-  out["full"]        = carma::mat_to_arr(F);
-  out["ir"]          = carma::cube_to_arr(IR);
+  out["theta_min"]   = carma::mat_to_arr(first_kept_theta);
+  out["mask"]        = carma::cube_to_arr(keep_mask);
+  out["uv_fraction"] = carma::cube_to_arr(uv_fraction);
+  out["full"]        = carma::mat_to_arr(full_correlation);
+  out["ir"]          = carma::cube_to_arr(ir_correlation);
   return out;
 }
 

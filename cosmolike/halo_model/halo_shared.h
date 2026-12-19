@@ -56,14 +56,14 @@ static inline fnu_params fnu_shape(
     const double aa  // scale factor of the Tinker evolution (no clamp)
   )
 {
-  fnu_params p;
-  p.model = HMF_TINKER_2010; // fnu_shape is the Tinker 2010 shape
-  p.alpha = 1.0;
-  p.beta  = 0.589 * pow(aa, -0.2);    // Eq. 9:  beta_0  (1+z)^0.20
-  p.gamma = 0.864 * pow(aa, 0.01);    // Eq. 12: gamma_0 (1+z)^-0.01
-  p.phi   = -0.729 * pow(aa, .08);    // Eq. 10: phi_0   (1+z)^-0.08
-  p.eta   = -0.243 * pow(aa, -0.27);  // Eq. 11: eta_0   (1+z)^0.27
-  return p;
+  fnu_params pars;
+  pars.model = HMF_TINKER_2010; // fnu_shape is the Tinker 2010 shape
+  pars.alpha = 1.0;
+  pars.beta  = 0.589 * pow(aa, -0.2);    // Eq. 9:  beta_0  (1+z)^0.20
+  pars.gamma = 0.864 * pow(aa, 0.01);    // Eq. 12: gamma_0 (1+z)^-0.01
+  pars.phi   = -0.729 * pow(aa, .08);    // Eq. 10: phi_0   (1+z)^-0.08
+  pars.eta   = -0.243 * pow(aa, -0.27);  // Eq. 11: eta_0   (1+z)^0.27
+  return pars;
 }
 
 
@@ -72,19 +72,19 @@ static inline fnu_params fnu_shape(
 //   f(nu) = alpha [1 + (beta nu)^(-2 phi)] nu^(2 eta) exp(-gamma nu^2/2)
 static inline double fnu_core(
     const double nu,      // peak height delta_c/sigma_cb(M,a)
-    const fnu_params* p   // parameters from fnu_params_at or fnu_shape
+    const fnu_params* pars   // parameters from fnu_params_at or fnu_shape
   )
 {
-  if (p->model == HMF_TINKER_2008)
+  if (pars->model == HMF_TINKER_2008)
   {
     // The header's convention bridge: evaluate the sigma-form fit at
     // sigma = delta_c/nu and divide by nu, so nu f(nu) = f_T08(sigma).
     const double sigma = delta_c/nu;
-    return p->t08_amp*(pow(sigma/p->t08_b, -p->t08_q) + 1.0)*
-           exp(-p->t08_c/(sigma*sigma))/nu;
+    return pars->t08_amp*(pow(sigma/pars->t08_b, -pars->t08_q) + 1.0)*
+           exp(-pars->t08_c/(sigma*sigma))/nu;
   }
-  return p->alpha*(1. + pow(p->beta*nu,-2*p->phi))*pow(nu,2*p->eta)*
-         exp(-p->gamma*nu*nu/2.);
+  return pars->alpha*(1. + pow(pars->beta*nu,-2*pars->phi))*pow(nu,2*pars->eta)*
+         exp(-pars->gamma*nu*nu/2.);
 }
 
 static inline fnu_params fnu_params_at(
@@ -96,7 +96,7 @@ static inline fnu_params fnu_params_at(
     exit(1);
   }
 
-  fnu_params p;
+  fnu_params pars;
   switch(like.halo_model[0])
   {
     case HMF_TINKER_2010:
@@ -105,8 +105,8 @@ static inline fnu_params fnu_params_at(
       // evolution is frozen at z = 3, as the paper recommends, and shape
       // and amplitude are both taken at aa, so Eq. 7 keeps holding.
       const double aa = fmax(0.25, a);
-      p = fnu_shape(aa);          // beta, gamma, phi, eta; alpha = 1
-      p.alpha = tinker_alpha(aa); // alpha from Eq. 7 (a table read)
+      pars = fnu_shape(aa);          // beta, gamma, phi, eta; alpha = 1
+      pars.alpha = tinker_alpha(aa); // alpha from Eq. 7 (a table read)
       break;
     }
     case HMF_TINKER_2008:
@@ -115,11 +115,11 @@ static inline fnu_params fnu_params_at(
       // the Delta = 200 exponent alpha = 0.0106756286522959060767
       // (its log10 is -1.97160654139105438701; mpmath, 21 digits).
       // The paper's own amplitude: nothing reads tinker_alpha here.
-      p.model   = HMF_TINKER_2008;
-      p.t08_amp = 0.186*pow(a, 0.14);
-      p.t08_q   = 1.47*pow(a, 0.06);
-      p.t08_b   = 2.57*pow(a, 0.0106756286522959060767);
-      p.t08_c   = 1.19;
+      pars.model   = HMF_TINKER_2008;
+      pars.t08_amp = 0.186*pow(a, 0.14);
+      pars.t08_q   = 1.47*pow(a, 0.06);
+      pars.t08_b   = 2.57*pow(a, 0.0106756286522959060767);
+      pars.t08_c   = 1.19;
       break;
     }
     default:
@@ -128,6 +128,6 @@ static inline fnu_params fnu_params_at(
       exit(1);
     }
   }
-  return p;
+  return pars;
 }
 #endif

@@ -824,7 +824,7 @@ void legendre_sums_xipm(
 // simd with one reduction accumulator per (pair, theta bin, +/-).
 //
 // Cache invalidation:
-// recomputes when cosmology, shear photo-z, IA, shear
+// recomputes when cosmology, shear photo-z, IA (including halo IA),
 // redshift distribution, or Ntable settings change. The Gl_pm kernels only
 // depend on angular binning (Ntable.Ntheta, Ntable.LMAX) and are rebuilt
 // when Ntable.random changes.
@@ -860,7 +860,8 @@ double xi_pm_tomo(
 
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
-    log_fatal("cosmic shear requested but tomo.shear_Npowerspectra = %d", NSIZE);
+    log_fatal("cosmic shear requested but tomo.shear_Npowerspectra = %d",
+              NSIZE);
     exit(1);
   }
 
@@ -913,8 +914,10 @@ double xi_pm_tomo(
     xipm = (double**) malloc2d(2, NSIZE*Ntable.Ntheta);
     
     double*** P = (double***) malloc3d(4, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
-    double** dPmin = P[2]; double** dPmax = P[3];
+    double** Pmin  = P[0];
+    double** Pmax  = P[1];
+    double** dPmin = P[2];
+    double** dPmax = P[3];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -951,20 +954,24 @@ double xi_pm_tomo(
     //     xi_+(theta) = sum_l (2l+1)/(4pi) * C_l * d^l_{2,2}(cos(theta))
     //     xi_-(theta) = sum_l (2l+1)/(4pi) * C_l * d^l_{2,-2}(cos(theta))
     //   where d^l_{2,m'} are reduced Wigner d-matrix elements for spin-2
-    //   fields. In practice, data is binned in angular bins [theta_min, theta_max].
+    //   fields. In practice, data is binned in angular bins [theta_min,
+    //   theta_max].
     //   Using a point evaluation at the bin center introduces discretization
-    //   error. The bin-averaged kernel integrates the exact kernel over the bin:
+    //   error. The bin-averaged kernel integrates the exact kernel over the
+    //   bin:
     //
-    //     Gl_pm(i,l) = integral_{theta_min}^{theta_max} kernel_l_pm(theta) sin(theta) dtheta
-    //                  ---------------------------------------------------------------
-    //                  integral_{theta_min}^{theta_max} sin(theta) dtheta
+    //     Gl_pm(i,l) = integral K(theta) sin(theta) dtheta
+    //                  -----------------------------------
+    //                     integral sin(theta) dtheta
+    //
+    //   Both integrals span bin i. Here K(theta) = kernel_l_pm(theta).
     //
     //   Substituting x = cos(theta), dx = -sin(theta) dtheta, and noting
     //   xmin = cos(theta_min), xmax = cos(theta_max) (set_bin_average's
     //   convention: the names track the theta edges, and cosine reverses
     //   order, so xmin > xmax numerically):
     //
-    //     Gl_pm(i,l) = 1/(xmin - xmax) * integral_{xmax}^{xmin} kernel_l_pm(x) dx
+    //     Gl_pm(i,l) = integral_{xmax}^{xmin} K(x) dx / (xmin - xmax)
     //
     // THE KERNEL:
     //   The Wigner d-matrices for spin-2 fields can be decomposed into
@@ -1043,8 +1050,10 @@ double xi_pm_tomo(
           -l*(l-1.)*(2.-l)/2 * (xmin[i]*Pmin[i][l]-xmax[i]*Pmax[i][l])
           +l*(l-1.)/(2.*l+1) * (Pmin[i][l+1]-Pmax[i][l+1])
           +(4-l)*(dPmin[i][l]-dPmax[i][l])
-          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1] - Pmin[i][l-1] + Pmax[i][l-1])
-          +2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l] - Pmin[i][l] + Pmax[i][l])
+          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1]
+                   - Pmin[i][l-1] + Pmax[i][l-1])
+          +2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l]
+                   - Pmin[i][l] + Pmax[i][l])
           -2*(l+2)*(dPmin[i][l-1]-dPmax[i][l-1])
         )/(xmin[i]-xmax[i]);
 
@@ -1053,8 +1062,10 @@ double xi_pm_tomo(
           -l*(l-1.)*(2.-l)/2 * (xmin[i]*Pmin[i][l]-xmax[i]*Pmax[i][l])
           +l*(l-1.)/(2.*l+1)* (Pmin[i][l+1]-Pmax[i][l+1])
           +(4-l)*(dPmin[i][l]-dPmax[i][l])
-          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1] - Pmin[i][l-1] + Pmax[i][l-1])
-          -2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l] - Pmin[i][l] + Pmax[i][l])
+          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1]
+                   - Pmin[i][l-1] + Pmax[i][l-1])
+          -2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l]
+                   - Pmin[i][l] + Pmax[i][l])
           +2*(l+2)*(dPmin[i][l-1]-dPmax[i][l-1])
           )/(xmin[i]-xmax[i]);
       }
@@ -1064,7 +1075,8 @@ double xi_pm_tomo(
     if (Cl != NULL) {
       free(Cl);
     }
-    Cl = (double***) malloc3d(2, NSIZE, Ntable.LMAX); // Cl_EE=Cl[0], Cl_BB=Cl[1]
+    // Cl_EE=Cl[0], Cl_BB=Cl[1]
+    Cl = (double***) malloc3d(2, NSIZE, Ntable.LMAX);
   }
 
   if (fdiff2(cache[0], cosmology.random) ||
@@ -1163,8 +1175,8 @@ double xi_pm_tomo(
 //
 // Cache invalidation:
 // recomputes when cosmology, photo-z (shear or clustering),
-// IA, redshift distributions, Ntable, galaxy bias parameters, the limber
-// flag or the early-exit tolerance nonlimber_tolerance_gs() change. The
+// IA (including halo IA), redshift distributions, Ntable, galaxy bias,
+// HOD, the Limber flag or nonlimber_tolerance_gs() change. The
 // flag and the tolerance are part of the cache key so that one process
 // can switch between the two paths and between tolerances (the
 // projects' tests/data_vector/test_nonlimber_ggl.py and
@@ -1236,7 +1248,8 @@ double w_gammat_tomo(
     w_vec = (double*) calloc1d(NSIZE*Ntable.Ntheta);
 
     double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
+    double** Pmin  = P[0];
+    double** Pmax  = P[1];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -1384,7 +1397,8 @@ double w_gammat_tomo(
       C_gs_tomo(Cl, tolerance);
       #pragma omp parallel for schedule(static)
       for (int nz = 0; nz < NSIZE; nz++) { // LIMBER PART
-        C_gs_tomo_limber_fill(nz, limits.LMAX_NOLIMBER, Ntable.LMAX, lnell, Cl[nz]);
+        C_gs_tomo_limber_fill(nz, limits.LMAX_NOLIMBER, Ntable.LMAX, lnell,
+            Cl[nz]);
       }
     }
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
@@ -1406,7 +1420,8 @@ double w_gammat_tomo(
   }
   // ---------------------------------------------------------------------------
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)", nt, Ntable.Ntheta);
+    log_fatal("error in selecting bin number nt = %d (max %d)",
+              nt, Ntable.Ntheta);
     exit(1); 
   }
   if (ni < 0 || 
@@ -1459,7 +1474,7 @@ double w_gammat_tomo(
 //
 // Cache invalidation:
 // recomputes when cosmology, clustering photo-z,
-// clustering redshift distribution, Ntable, galaxy bias, the source
+// clustering redshift distribution, Ntable, galaxy bias, HOD, the source
 // n(z) (with magnification it sets the lens range), the limber
 // flag, the low-rank DD settings (flag, nrank, lmax), the nonlinear
 // Kaiser flag or the early-exit tolerance nonlimber_tolerance_gg()
@@ -1547,7 +1562,8 @@ double w_gg_tomo(
     w_vec = (double*) calloc1d(NSIZE*Ntable.Ntheta);
 
     double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
+    double** Pmin  = P[0];
+    double** Pmax  = P[1];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -1668,7 +1684,8 @@ double w_gg_tomo(
         Cl[i][l] = 0.0;
       }
     }               
-    (void) C_gg_tomo_limber((double) limits.LMIN_tab + 1, 0, 0); // init static vars
+    // init static vars
+    (void) C_gg_tomo_limber((double) limits.LMIN_tab + 1, 0, 0);
     if (1 == limber) {
       C_gg_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
@@ -1736,7 +1753,8 @@ double w_gg_tomo(
   }
 
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)", nt, Ntable.Ntheta);
+    log_fatal("error in selecting bin number nt = %d (max %d)",
+              nt, Ntable.Ntheta);
     exit(1); 
   }
   if (ni < 0 || 
@@ -1820,9 +1838,10 @@ double w_gg_tomo(
 //   the caller releases it with free_cosmo_nodes
 // ---------------------------------------------------------------------------
 cosmo_nodes create_cosmo_nodes(
-    const double amin,                      // minimum scale factor (integration lower bound)
-    const double amax,                      // maximum scale factor (integration upper bound)
-    const gsl_integration_glfixed_table* w  // GSL Gauss-Legendre table (provides nodes and weights)
+    const double amin, // minimum scale factor (integration lower bound)
+    const double amax, // maximum scale factor (integration upper bound)
+    // GSL Gauss-Legendre table (provides nodes and weights)
+    const gsl_integration_glfixed_table* w
   )
 {
   cosmo_nodes cn;
@@ -2067,16 +2086,22 @@ cosmo_nodes create_cosmo_nodes_lens(
 // ---------------------------------------------------------------------------
 static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
     const double PK,     // P_delta(k, a): nonlinear matter power spectrum
-    const double WK1,    // W_kappa(a, fK, n1): lensing convergence kernel, bin 1
-    const double WK2,    // W_kappa(a, fK, n2): lensing convergence kernel, bin 2
+    const double WK1, // W_kappa(a, fK, n1): lensing convergence kernel, bin 1
+    const double WK2, // W_kappa(a, fK, n2): lensing convergence kernel, bin 2
     const double WS1,    // W_source(a, n1, h/h0): source distribution, bin 1
     const double WS2,    // W_source(a, n2, h/h0): source distribution, bin 2
-    const double C11,    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
-    const double C12,    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
-    const double C21,    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
-    const double C22,    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
-    const double bta1,   // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
-    const double bta2,   // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
+    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
+    const double C11,
+    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
+    const double C12,
+    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
+    const double C21,
+    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
+    const double C22,
+    // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
+    const double bta1,
+    // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
+    const double bta2,
     const double tt,     // g4 * P_tt(k) (FPTIA_TT_E)
     const double ta_dE1, // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
     const double ta_dE2, // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
@@ -2133,17 +2158,26 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
 //   amplitude and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
 static inline double int_for_C_ss_tomo_limber_tatt_BB_core(
-    const double PK,   // P_delta(k, a): NL MPS (unused but kept for API consistency)
-    const double WK1,  // W_kappa(a, fK, n1): convergence kernel (unused, BB has no tree level)
-    const double WK2,  // W_kappa(a, fK, n2): convergence kernel (unused, BB has no tree level)
+    // P_delta(k, a): NL MPS (unused but kept for API consistency)
+    const double PK,
+    // W_kappa(a, fK, n1): convergence kernel (unused, BB has no tree level)
+    const double WK1,
+    // W_kappa(a, fK, n2): convergence kernel (unused, BB has no tree level)
+    const double WK2,
     const double WS1,  // W_source(a, n1, h/h0): source distribution, bin 1
     const double WS2,  // W_source(a, n2, h/h0): source distribution, bin 2
-    const double C11,  // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
-    const double C12,  // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
-    const double C21,  // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
-    const double C22,  // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
-    const double bta1, // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
-    const double bta2, // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
+    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
+    const double C11,
+    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
+    const double C12,
+    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
+    const double C21,
+    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
+    const double C22,
+    // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
+    const double bta1,
+    // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
+    const double bta2,
     const double tt,   // g4 * P_tt_BB(k) (FPTIA_TT_B)
     const double ta,   // g4 * P_ta_BB(k) (FPTIA_TA_0B0B)
     const double mix   // g4 * P_mix_BB(k) (FPTIA_MIX_DBB)
@@ -2208,7 +2242,8 @@ double C_ss_tomo_limber_nointerp(
 
 // ---------------------------------------------------------------------------
 // Core workhorse for all shear-shear C_l computations (both the interp table
-// in C_ss_tomo_limber and the low-ell batch in C_ss_tomo_limber_nointerp_batch).
+// in C_ss_tomo_limber and the low-ell batch in
+// C_ss_tomo_limber_nointerp_batch).
 //
 // Precomputes all expensive quantities (radial weights, IA amplitudes, matter
 // power spectrum, TATT one-loop kernels) on a fixed grid of quadrature points,
@@ -2243,14 +2278,15 @@ double C_ss_tomo_limber_nointerp(
 //   lx     - array of multipole values, length nell
 //            (log-spaced for C_ss_tomo_limber, integer-spaced for batch)
 //   nell   - number of multipole values
-//   NSIZE  - number of tomographic shear power spectra (= shear_nbin*(shear_nbin+1)/2)
+//   NSIZE  - number of tomographic shear power spectra (=
+//   shear_nbin*(shear_nbin+1)/2)
 //   table  - output array [2][NSIZE][nell]: table[0] = EE, table[1] = BB
 //
 // Returns:
 //   nothing; the result is written into table
 // ---------------------------------------------------------------------------
 static void C_ss_tomo_limber_work(
-    const cosmo_nodes* cn,  // quadrature nodes with precomputed cosmo quantities
+    const cosmo_nodes* cn, // quadrature nodes with precomputed cosmo quantities
     const double* lx,       // multipole values (length nell)
     const int nell,         // number of multipole values
     const int NSIZE,        // number of tomo shear power spectra
@@ -2279,7 +2315,7 @@ static void C_ss_tomo_limber_work(
   {
     const double a    = cn->data[CN_A][0];
     const double fK   = cn->data[CN_FK][0];
-    const double hoh0 = cn->data[CN_HOVERH0][0];
+    const double hoverh0 = cn->data[CN_HOVERH0][0];
     const double gf   = cn->data[CN_GROWFAC][0];
     const double ell  = lx[0] + 0.5;
     if (1 == halo_ia) {
@@ -2290,7 +2326,7 @@ static void C_ss_tomo_limber_work(
       (void) ia_p1h_II(ell/fK, a);
     }
     (void) W_kappa(a, fK, 0);
-    (void) W_source(a, 0, hoh0);
+    (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
     (void) IA_A2_Z1(a, gf, 0);
     (void) IA_BTA_Z1(a, gf, 0);
@@ -2336,12 +2372,12 @@ static void C_ss_tomo_limber_work(
   for (int p = 0; p < cn->npts; p++) {
     const double a    = cn->data[CN_A][p];
     const double fK   = cn->data[CN_FK][p];
-    const double hoh0 = cn->data[CN_HOVERH0][p];
+    const double hoverh0 = cn->data[CN_HOVERH0][p];
     const double gf   = cn->data[CN_GROWFAC][p];
     const double g4   = gf*gf*gf*gf;
     for (int b = 0; b < redshift.shear_nbin; b++) {
       WC[0][b][p] = W_kappa(a, fK, b);
-      WC[1][b][p] = W_source(a, b, hoh0);
+      WC[1][b][p] = W_source(a, b, hoverh0);
       WC[2][b][p] = IA_A1_Z1(a, gf, b);
       WC[3][b][p] = IA_A2_Z1(a, gf, b);
       WC[4][b][p] = IA_BTA_Z1(a, gf, b);
@@ -2368,9 +2404,9 @@ static void C_ss_tomo_limber_work(
         // indexing out of bounds.
         if (lnk >= limTATT[0] && lnk <= limTATT[1]) {
           const double r = (lnk - limTATT[0]) / limTATT[2];
-          const int b = (int) floor(r);
-          const double dr = (b+1 >= FPTIA.N) ? 0.0 : r - b;
-          const int idx = (b+1 >= FPTIA.N) ? FPTIA.N - 2 : b;
+          const int cell_idx = (int) floor(r);
+          const double dr = (cell_idx+1 >= FPTIA.N) ? 0.0 : r - cell_idx;
+          const int idx = (cell_idx+1 >= FPTIA.N) ? FPTIA.N - 2 : cell_idx;
           for (int m = 0; m < 10; m++) {
             KIA[m][i][p] = g4*LERP(FPTIA.tab[SS_IA_SRC[m]], idx, dr);
           }
@@ -2585,24 +2621,24 @@ void C_ss_tomo_limber_nointerp_ells(
     // read - here and in every other ladder of this form.
     //
     // The probe multiplier then refines that order for this probe alone:
-    // malloc_gslint_glfixed_scaled allocates ceil(szint*factor) nodes,
-    // with factor = Ntable.integration_accuracy_ss (1 keeps szint). Its
+    // malloc_gslint_glfixed_scaled allocates ceil(gl_order*factor) nodes,
+    // with factor = Ntable.integration_accuracy_ss (1 keeps gl_order). Its
     // third argument is the number of panels that share the rule in one
     // integral, here 1: shear integrates each source range with a single
     // rule. Every other ladder of this form calls it the same way, with
     // its own probe's factor and panel count.
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 96 :
-                         (1 == hdi) ? 128 :
-                         (2 == hdi) ? 256 :
-                         (3 == hdi) ? 512 :
-                         (4 == hdi) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 96 :
+                         (1 == hdi_level) ? 128 :
+                         (2 == hdi_level) ? 256 :
+                         (3 == hdi_level) ? 512 :
+                         (4 == hdi_level) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
     cache[0] = Ntable.random;
   }
@@ -2745,7 +2781,8 @@ void dC_ss_dlnk_tomo_limber_work(
 {
   halo_IA_unsupported("dC_ss_dlnk_tomo_limber_work");
   const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
-  const double amax = 1./(1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6));
+  const double amax =
+      1./(1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6));
 
   // -----------------------------------------------------------------------
   // Warm up all functions that lazily initialize internal static tables.
@@ -2755,13 +2792,13 @@ void dC_ss_dlnk_tomo_limber_work(
     const double a = 0.5*(amin + amax); // inside the source support
     struct chis chidchi = chi_all(a);
     const double fK   = chidchi.chi;
-    const double hoh0 = hoverh0v2(a, chidchi.dchida);
+    const double hoverh0 = hoverh0v2(a, chidchi.dchida);
     const double gf   = growfac(a);
     const double ell  = lx[0] + 0.5;
     (void) a_chi(fK);
     (void) f_K(fK);
     (void) W_kappa(a, fK, 0);
-    (void) W_source(a, 0, hoh0);
+    (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
     (void) IA_A2_Z1(a, gf, 0);
     (void) IA_BTA_Z1(a, gf, 0);
@@ -2814,15 +2851,15 @@ void dC_ss_dlnk_tomo_limber_work(
   if (1 == normalize) {
     // the rule of C_ss_tomo_limber_work: the shear ladder times
     // integration_accuracy_ss, one panel
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 96 :
-                         (1 == hdi) ? 128 :
-                         (2 == hdi) ? 256 :
-                         (3 == hdi) ? 512 :
-                         (4 == hdi) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 96 :
+                         (1 == hdi_level) ? 128 :
+                         (2 == hdi_level) ? 256 :
+                         (3 == hdi_level) ? 512 :
+                         (4 == hdi_level) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
     // Only the normalizing C_ss uses the aligned quadrature. Keep the
     // full source range for the individual (k, ell) samples below.
@@ -2837,12 +2874,12 @@ void dC_ss_dlnk_tomo_limber_work(
     for (int p = 0; p < cn.npts; p++) {
       const double a    = cn.data[CN_A][p];
       const double fK   = cn.data[CN_FK][p];
-      const double hoh0 = cn.data[CN_HOVERH0][p];
+      const double hoverh0 = cn.data[CN_HOVERH0][p];
       const double gf   = cn.data[CN_GROWFAC][p];
       const double g4   = gf*gf*gf*gf;
       for (int b = 0; b < redshift.shear_nbin; b++) {
         WCq[0][b][p] = W_kappa(a, fK, b);
-        WCq[1][b][p] = W_source(a, b, hoh0);
+        WCq[1][b][p] = W_source(a, b, hoverh0);
         WCq[2][b][p] = IA_A1_Z1(a, gf, b);
         WCq[3][b][p] = IA_A2_Z1(a, gf, b);
         WCq[4][b][p] = IA_BTA_Z1(a, gf, b);
@@ -2855,9 +2892,9 @@ void dC_ss_dlnk_tomo_limber_work(
         if (nuisance.IA_MODEL == IA_MODEL_TATT) {
           if (lnk >= limTATT[0] && lnk <= limTATT[1]) {
             const double r = (lnk - limTATT[0]) / limTATT[2];
-            const int b = (int) floor(r);
-            const double dr = (b+1 >= FPTIA.N) ? 0.0 : r - b;
-            const int idx = (b+1 >= FPTIA.N) ? FPTIA.N - 2 : b;
+            const int cell_idx = (int) floor(r);
+            const double dr = (cell_idx+1 >= FPTIA.N) ? 0.0 : r - cell_idx;
+            const int idx = (cell_idx+1 >= FPTIA.N) ? FPTIA.N - 2 : cell_idx;
             for (int m = 0; m < 10; m++) {
               KIAq[m][i][p] = g4*LERP(FPTIA.tab[SS_IA_SRC[m]], idx, dr);
             }
@@ -2874,15 +2911,15 @@ void dC_ss_dlnk_tomo_limber_work(
   // single k, so KIA needs no separate ell dimension here)
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
-  for (int f = 0; f < nlnk; f++) {
+  for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
     for (int i = 0; i < nell; i++) {
-      const int p = f*nell + i;
+      const int p = i_lnk*nell + i;
       const double l = lx[i];
       const double ell = l + 0.5;
       // the (k, ell) pair selects one Limber node: chi(a) = ell/k, with k
       // converted from h/Mpc to the code's units of H0/c (times
       // cosmology.coverH0 = c/H0 in Mpc/h)
-      const double a = a_chi(f_K(ell/(exp(lnkx[f])*cosmology.coverH0)));
+      const double a = a_chi(f_K(ell/(exp(lnkx[i_lnk])*cosmology.coverH0)));
       if (!(a > amin && a < amax)) {
         AMP[p] = 0.0;
         continue;
@@ -2909,9 +2946,9 @@ void dC_ss_dlnk_tomo_limber_work(
         const double lnk = log(k);
         if (lnk >= limTATT[0] && lnk <= limTATT[1]) {
           const double r = (lnk - limTATT[0]) / limTATT[2];
-          const int b = (int) floor(r);
-          const double dr = (b+1 >= FPTIA.N) ? 0.0 : r - b;
-          const int idx = (b+1 >= FPTIA.N) ? FPTIA.N - 2 : b;
+          const int cell_idx = (int) floor(r);
+          const double dr = (cell_idx+1 >= FPTIA.N) ? 0.0 : r - cell_idx;
+          const int idx = (cell_idx+1 >= FPTIA.N) ? FPTIA.N - 2 : cell_idx;
           for (int m = 0; m < 10; m++) {
             KIA[m][p] = g4*LERP(FPTIA.tab[SS_IA_SRC[m]], idx, dr);
           }
@@ -3019,33 +3056,33 @@ void dC_ss_dlnk_tomo_limber_work(
   }
   #pragma omp for collapse(2) schedule(static)
   for (int nz = 0; nz < NSIZE; nz++) {
-    for (int f = 0; f < nlnk; f++) {
+    for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
       const int Z1NZ = Z1(nz);
       const int Z2NZ = Z2(nz);
-      const double* restrict amp    = &AMP[f*nell];
-      const double* restrict PK     = &KIA[10][f*nell];
-      const double* restrict tt     = &KIA[0][f*nell];
-      const double* restrict ta_dE1 = &KIA[1][f*nell];
-      const double* restrict ta_dE2 = &KIA[2][f*nell];
-      const double* restrict ta     = &KIA[3][f*nell];
-      const double* restrict mixA   = &KIA[4][f*nell];
-      const double* restrict mixB   = &KIA[5][f*nell];
-      const double* restrict mixEE  = &KIA[6][f*nell];
-      const double* restrict ttbb   = &KIA[7][f*nell];
-      const double* restrict tabb   = &KIA[8][f*nell];
-      const double* restrict mixbb  = &KIA[9][f*nell];
-      const double* restrict WK1    = &WC[0][Z1NZ][f*nell];
-      const double* restrict WK2    = &WC[0][Z2NZ][f*nell];
-      const double* restrict WS1    = &WC[1][Z1NZ][f*nell];
-      const double* restrict WS2    = &WC[1][Z2NZ][f*nell];
-      const double* restrict C11    = &WC[2][Z1NZ][f*nell];
-      const double* restrict C12    = &WC[2][Z2NZ][f*nell];
-      const double* restrict C21    = &WC[3][Z1NZ][f*nell];
-      const double* restrict C22    = &WC[3][Z2NZ][f*nell];
-      const double* restrict bta1   = &WC[4][Z1NZ][f*nell];
-      const double* restrict bta2   = &WC[4][Z2NZ][f*nell];
-      double* restrict outEE = table[0][nz][f];
-      double* restrict outBB = table[1][nz][f];
+      const double* restrict amp    = &AMP[i_lnk*nell];
+      const double* restrict PK     = &KIA[10][i_lnk*nell];
+      const double* restrict tt     = &KIA[0][i_lnk*nell];
+      const double* restrict ta_dE1 = &KIA[1][i_lnk*nell];
+      const double* restrict ta_dE2 = &KIA[2][i_lnk*nell];
+      const double* restrict ta     = &KIA[3][i_lnk*nell];
+      const double* restrict mixA   = &KIA[4][i_lnk*nell];
+      const double* restrict mixB   = &KIA[5][i_lnk*nell];
+      const double* restrict mixEE  = &KIA[6][i_lnk*nell];
+      const double* restrict ttbb   = &KIA[7][i_lnk*nell];
+      const double* restrict tabb   = &KIA[8][i_lnk*nell];
+      const double* restrict mixbb  = &KIA[9][i_lnk*nell];
+      const double* restrict WK1    = &WC[0][Z1NZ][i_lnk*nell];
+      const double* restrict WK2    = &WC[0][Z2NZ][i_lnk*nell];
+      const double* restrict WS1    = &WC[1][Z1NZ][i_lnk*nell];
+      const double* restrict WS2    = &WC[1][Z2NZ][i_lnk*nell];
+      const double* restrict C11    = &WC[2][Z1NZ][i_lnk*nell];
+      const double* restrict C12    = &WC[2][Z2NZ][i_lnk*nell];
+      const double* restrict C21    = &WC[3][Z1NZ][i_lnk*nell];
+      const double* restrict C22    = &WC[3][Z2NZ][i_lnk*nell];
+      const double* restrict bta1   = &WC[4][Z1NZ][i_lnk*nell];
+      const double* restrict bta2   = &WC[4][Z2NZ][i_lnk*nell];
+      double* restrict outEE = table[0][nz][i_lnk];
+      double* restrict outBB = table[1][nz][i_lnk];
       #pragma omp simd
       for (int i = 0; i < nell; i++) {
         outEE[i] = int_for_C_ss_tomo_limber_tatt_EE_core(
@@ -3105,7 +3142,11 @@ void dC_ss_dlnk_tomo_limber_work(
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
-static struct { double*** tab; double lim[3]; int nell; } ss_ = {0};
+static struct {
+  double*** tab;
+  double lim[3];
+  int nell;
+} ss_ = {0};
 
 // ---------------------------------------------------------------------------
 // Shear-shear angular power spectrum C_l^EE or C_l^BB with interpolation.
@@ -3170,10 +3211,10 @@ double C_ss_tomo_limber(
   static int ncoarse = 0;  // active internal coarse grid size (0 = off)
   static double dlnc = 0.; // coarse grid spacing in ln(ell)
   static double* lxc = NULL;    // coarse ell nodes
-  static int* qidx = NULL;      // fine node -> coarse interval (uniform
-  static double* qdel = NULL;   //   grids: precomputed, no search)
-  static double*** tabc = NULL; // coarse C_ell values
-  static double*** cspl = NULL; // natural-cubic-spline c coefficients
+  static int* coarse_idx = NULL;      // fine node -> coarse interval (uniform
+  static double* coarse_offset = NULL;   //   grids: precomputed, no search)
+  static double*** coarse_tab = NULL; // coarse C_ell values
+  static double*** coarse_curv = NULL; // natural-cubic-spline c coefficients
   // the k window serves the Fourier scale cuts only; this cached table
   // feeds every real-space xi_pm and must never store windowed spectra
   if (1 == gg_kwin.active) {
@@ -3205,18 +3246,18 @@ double C_ss_tomo_limber(
 
     // the shear rule: ladder order times integration_accuracy_ss, one
     // panel (as in C_ss_tomo_limber_nointerp_ells)
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 96 :
-                         (1 == hdi) ? 128 :
-                         (2 == hdi) ? 256 :
-                         (3 == hdi) ? 512 :
-                         (4 == hdi) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 96 :
+                         (1 == hdi_level) ? 128 :
+                         (2 == hdi_level) ? 256 :
+                         (3 == hdi_level) ? 512 :
+                         (4 == hdi_level) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
 
     if (lx != NULL) {
@@ -3233,9 +3274,11 @@ double C_ss_tomo_limber(
     // fills. The pieces are:
     //   lxc        - the ncoarse ell nodes, log-spaced over the same
     //                [lim[0], lim[1]] range as the fine table
-    //   tabc, cspl - the coarse C_ell values and their cubic-spline
+    //   coarse_tab, coarse_curv - the coarse C_ell values and their
+    //   cubic-spline
     //                coefficients, one row per (EE/BB, bin pair)
-    //   qidx, qdel - for each fine node, the coarse interval it falls
+    //   coarse_idx, coarse_offset - for each fine node, the coarse interval it
+    //   falls
     //                in and its ln(ell) offset from that interval's
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
@@ -3244,21 +3287,21 @@ double C_ss_tomo_limber(
       free(lxc);
       lxc = NULL;
     }
-    if (qidx != NULL) {
-      free(qidx);
-      qidx = NULL;
+    if (coarse_idx != NULL) {
+      free(coarse_idx);
+      coarse_idx = NULL;
     }
-    if (qdel != NULL) {
-      free(qdel);
-      qdel = NULL;
+    if (coarse_offset != NULL) {
+      free(coarse_offset);
+      coarse_offset = NULL;
     }
-    if (tabc != NULL) {
-      free(tabc);
-      tabc = NULL;
+    if (coarse_tab != NULL) {
+      free(coarse_tab);
+      coarse_tab = NULL;
     }
-    if (cspl != NULL) {
-      free(cspl);
-      cspl = NULL;
+    if (coarse_curv != NULL) {
+      free(coarse_curv);
+      coarse_curv = NULL;
     }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
@@ -3268,12 +3311,12 @@ double C_ss_tomo_limber(
       for (int i=0; i<ncoarse; i++) {
         lxc[i] = exp(lim[0] + i*dlnc);
       }
-      qidx = (int*) malloc(sizeof(int) * nell);
-      if (NULL == qidx) {
+      coarse_idx = (int*) malloc(sizeof(int) * nell);
+      if (NULL == coarse_idx) {
         log_fatal("coarse multipole index allocation failed");
         exit(1);
       }
-      qdel = (double*) malloc1d(nell);
+      coarse_offset = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // Where does fine node i sit on the coarse grid? Both grids
         // run over the same [lim[0], lim[1]] in ln(ell), so the map
@@ -3282,7 +3325,7 @@ double C_ss_tomo_limber(
         //   fine node i -> ln(ell) = lim[0] + i*lim[2]
         //               -> r = i*lim[2]/dlnc   (coarse spacings in)
         //               -> j = (int) r         (interval's left node)
-        //               -> qdel = (r - j)*dlnc (offset inside it)
+        //               -> coarse_offset = (r - j)*dlnc (offset inside it)
         //
         // The spline evaluates on interval [j, j+1], so the largest
         // legal j is ncoarse-2, the left node of the last interval.
@@ -3299,11 +3342,11 @@ double C_ss_tomo_limber(
         if (j > ncoarse - 2) {
           j = ncoarse - 2;
         }
-        qidx[i] = j;
-        qdel[i] = (r - j) * dlnc; // offset from node j, in ln(ell)
+        coarse_idx[i] = j;
+        coarse_offset[i] = (r - j) * dlnc; // offset from node j, in ln(ell)
       }
-      tabc = (double***) malloc3d(2, tomo.shear_Npowerspectra, ncoarse);
-      cspl = (double***) malloc3d(2, tomo.shear_Npowerspectra, ncoarse);
+      coarse_tab = (double***) malloc3d(2, tomo.shear_Npowerspectra, ncoarse);
+      coarse_curv = (double***) malloc3d(2, tomo.shear_Npowerspectra, ncoarse);
     }
   }
 
@@ -3351,17 +3394,18 @@ double C_ss_tomo_limber(
       // C_ss is smooth in ln(ell); C_gg keeps the exact grid - its
       // BAO wiggles would be undersampled (see its header).
       // ---------------------------------------------------------------
-      zero3d(tabc, 2, tomo.shear_Npowerspectra, ncoarse);
+      zero3d(coarse_tab, 2, tomo.shear_Npowerspectra, ncoarse);
 
       C_ss_tomo_limber_work(&cn, lxc, ncoarse, tomo.shear_Npowerspectra,
-                            tabc);
+                            coarse_tab);
 
-      const double hc = dlnc;
-      const double inv_hc = 1.0/dlnc;
+      const double coarse_step = dlnc;
+      const double inv_coarse_step = 1.0/dlnc;
       #pragma omp parallel for collapse(2) schedule(static)
       for (int c=0; c<2; c++) {
         for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
-          spline_coeffs_uniform(tabc[c][nz], ncoarse, hc, cspl[c][nz]);
+          spline_coeffs_uniform(coarse_tab[c][nz], ncoarse, coarse_step,
+              coarse_curv[c][nz]);
         }
       }
       // Upsampling. On interval [x_j, x_j + h] the house spline
@@ -3381,20 +3425,22 @@ double C_ss_tomo_limber(
       //   S(x_{j+1}) = y_{j+1}, interpolate the right node
       //     -> b = (y_{j+1} - y_j)/h - h (c_{j+1} + 2 c_j)/3
       //
-      // The polynomial is evaluated in Horner form; qidx/qdel hold
+      // The polynomial is evaluated in Horner form; coarse_idx/coarse_offset
+      // hold
       // each fine node's precomputed interval j and offset dx.
       #pragma omp parallel for collapse(3) schedule(static)
       for (int c=0; c<2; c++) {
         for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
           for (int i=0; i<nell; i++) {
-            const double* restrict y = tabc[c][nz];
-            const double* restrict cc = cspl[c][nz];
-            const int j = qidx[i];
-            const double b = (y[j+1] - y[j])*inv_hc
-                             - hc*(cc[j+1] + 2.0*cc[j])/3.0;
-            const double d = (cc[j+1] - cc[j])/(3.0*hc);
+            const double* restrict y = coarse_tab[c][nz];
+            const double* restrict cc = coarse_curv[c][nz];
+            const int j = coarse_idx[i];
+            const double b = (y[j+1] - y[j])*inv_coarse_step
+                             - coarse_step*(cc[j+1] + 2.0*cc[j])/3.0;
+            const double d = (cc[j+1] - cc[j])/(3.0*coarse_step);
             table[c][nz][i] =
-                y[j] + qdel[i]*(b + qdel[i]*(cc[j] + qdel[i]*d));
+                y[j] + coarse_offset[i]*(b
+                    + coarse_offset[i]*(cc[j] + coarse_offset[i]*d));
           }
         }
       }
@@ -3432,7 +3478,8 @@ double C_ss_tomo_limber(
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
-  return interpol1d((1==EE)?table[0][q]:table[1][q],nell,lim[0],lim[1],lim[2],lnl);
+  return interpol1d((1==EE)?table[0][q]:table[1][q], nell,
+                    lim[0],lim[1],lim[2],lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -3461,10 +3508,10 @@ double C_ss_tomo_limber(
 //   indices lmin..lmax-1
 // ---------------------------------------------------------------------------
 void C_ss_tomo_limber_fill(
-    const int nz,                       // tomographic pair index (0..shear_Npowerspectra-1)
+    const int nz, // tomographic pair index (0..shear_Npowerspectra-1)
     const int lmin,                     // first multipole to fill (inclusive)
     const int lmax,                     // last multipole to fill (exclusive)
-    const double* restrict ln_ell,      // precomputed log(l) array, indexed by l
+    const double* restrict ln_ell, // precomputed log(l) array, indexed by l
     double* restrict out_EE,            // output EE C_l array, indexed by l
     double* restrict out_BB             // output BB C_l array, indexed by l
   )
@@ -3568,7 +3615,7 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 //   - One-loop galaxy (oneloop) multiplies only linear IA (WK - WS*C1)
 //   - RSD and magnification are tree-level, so they get the full IA
 //
-// Reduces to the NLA product (WGAL*b1 + WMAG*ep*bmag + WRSD) *
+// Reduces to the NLA product (WGAL*b1 + WMAG*ell_pf_mag*bmag + WRSD) *
 // (WK - WS*C1) * PK when the TATT kernels (ta_dE1, ta_dE2, mixA, mixB)
 // and oneloop are zero: every C2 and BTA term multiplies a kernel, and
 // the caller's kernel table keeps its zero4d initialization unless the
@@ -3598,23 +3645,25 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 //   and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
 static inline double int_for_C_gs_tomo_limber_tatt_core(
-    const double PK,                // P_delta(k, a): nonlinear matter power spectrum
-    const double WK,                // W_kappa(a, fK, ns): lensing convergence kernel
-    const double WS,                // W_source(a, ns, h/h0): source galaxy distribution
-    const double WGAL,              // W_gal(a, nl, h/h0): lens galaxy distribution
-    const double WMAG,              // W_mag(a, fK, nl): magnification lensing kernel
-    const double WRSD,              // W_RSD(ell, a0, a1, nl): RSD kernel (0 if disabled)
-    const double C1,                // IA_A1(a, D, ns): linear tidal alignment amplitude
-    const double C2,                // IA_A2(a, D, ns): quadratic tidal alignment amplitude
-    const double BTA,               // IA_BTA(a, D, ns): density weighting of tidal field
+    const double PK, // P_delta(k, a): nonlinear matter power spectrum
+    const double WK, // W_kappa(a, fK, ns): lensing convergence kernel
+    const double WS, // W_source(a, ns, h/h0): source galaxy distribution
+    const double WGAL, // W_gal(a, nl, h/h0): lens galaxy distribution
+    const double WMAG, // W_mag(a, fK, nl): magnification lensing kernel
+    const double WRSD, // W_RSD(ell, a0, a1, nl): RSD kernel (0 if disabled)
+    const double C1, // IA_A1(a, D, ns): linear tidal alignment amplitude
+    const double C2, // IA_A2(a, D, ns): quadratic tidal alignment amplitude
+    const double BTA, // IA_BTA(a, D, ns): density weighting of tidal field
     const double ta_dE1,            // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
     const double ta_dE2,            // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
     const double mixA,              // g4 * P_mixA(k) (FPTIA_MIX_A)
     const double mixB,              // g4 * P_mixB(k) (FPTIA_MIX_B)
     const double b1,                // gb1(z, nl): linear galaxy bias
-    const double bmag,              // gbmag(z, nl): magnification bias coefficient
-    const double oneloop,           // one-loop galaxy bias correction (from bias_oneloop_core)
-    const double bmag_ell_prefactor // l*(l+1)/(l+0.5)^2: magnification ell prefactor
+    const double bmag, // gbmag(z, nl): magnification bias coefficient
+    // one-loop galaxy bias correction (from bias_oneloop_core)
+    const double oneloop,
+    // l*(l+1)/(l+0.5)^2: magnification ell prefactor
+    const double bmag_ell_prefactor
   ) // inline necessary for vectorization
 {
   // First term: delta_g_D x (delta_kappa + delta_IA)
@@ -3627,10 +3676,10 @@ static inline double int_for_C_gs_tomo_limber_tatt_core(
   // For delta_mu - magnification depends on matter
   const double IATATT = C1*BTA*(ta_dE1 + ta_dE2) - 5.0*C2*(mixA + mixB);
   const double IA = C1*PK + IATATT;
-  const double ft = WGAL*b1*(WK*PK - WS*IA) + WGAL*oneloop*(WK - WS*C1);
-  const double st = WRSD*(WK*PK - WS*IA);
-  const double tt = (WMAG*bmag_ell_prefactor*bmag)*(WK*PK - WS*IA);
-  return ft + st + tt;
+  const double term_gal = WGAL*b1*(WK*PK - WS*IA) + WGAL*oneloop*(WK - WS*C1);
+  const double term_rsd = WRSD*(WK*PK - WS*IA);
+  const double term_mag = (WMAG*bmag_ell_prefactor*bmag)*(WK*PK - WS*IA);
+  return term_gal + term_rsd + term_mag;
 }
 
 // ---------------------------------------------------------------------------
@@ -3689,11 +3738,13 @@ double C_gs_tomo_limber_nointerp(
 
 // ---------------------------------------------------------------------------
 // Core workhorse for all galaxy-shear C_l computations (both the interpolation
-// table in C_gs_tomo_limber and the low-ell batch in C_gs_tomo_limber_nointerp_batch).
+// table in C_gs_tomo_limber and the low-ell batch in
+// C_gs_tomo_limber_nointerp_batch).
 //
 // Same design philosophy as C_ss_tomo_limber_work: precomputes all expensive
 // quantities on a fixed grid of quadrature points, then evaluates the Limber
-// integral for every (ell, tomo-pair) combination with SIMD-vectorized inner loops.
+// integral for every (ell, tomo-pair) combination with SIMD-vectorized inner
+// loops.
 //
 // Key difference from SS: galaxy-shear has different integration limits per
 // lens bin (amin_lens, amax_lens vary with nl), so cosmo_nodes are created
@@ -3720,16 +3771,20 @@ double C_gs_tomo_limber_nointerp(
 //     WC[2] = IA_A1       (linear tidal alignment, C1)
 //     WC[3] = IA_A2       (quadratic tidal alignment, C2)
 //     WC[4] = IA_BTA      (density weighting of tidal field)
-//   KIA[10][clustering_nbin][nell][npts]: power spectrum, RSD, IA and bias kernels
-//     KIA[0]   = P_delta(k, a)
-//     KIA[1]   = W_RSD(ell, a0, a1, nl) (0 if RSD disabled)
-//     KIA[2..5] = TATT IA kernels (mixA, mixB, ta_dE1, ta_dE2), via GS_IA_SRC
-//     KIA[6..8] = one-loop bias kernels (d1d2, d1s2, d1p3), via GS_BIAS_SRC
-//     KIA[9]   = the separable P_lin of the linear term (table_lin)
+//   gs_kernel[10][clustering_nbin][nell][npts]: power spectrum, RSD, IA and
+//   bias kernels
+//     gs_kernel[0]   = P_delta(k, a)
+//     gs_kernel[1]   = W_RSD(ell, a0, a1, nl) (0 if RSD disabled)
+//     gs_kernel[2..5] = TATT IA kernels (mixA, mixB, ta_dE1, ta_dE2), via
+//     GS_IA_SRC
+//     gs_kernel[6..8] = one-loop bias kernels (d1d2, d1s2, d1p3), via
+//     GS_BIAS_SRC
+//     gs_kernel[9]   = the separable P_lin of the linear term (table_lin)
 //
 // One-loop consistency: the inner loop calls _tatt_core which ensures
 //   - tree-level galaxy (b1*PK) multiplies the full IA (C1*PK + TATT terms)
-//   - one-loop galaxy (b1l from _bias_oneloop_core) multiplies only linear IA
+//   - one-loop galaxy (bias_oneloop from _bias_oneloop_core) multiplies only
+//   linear IA
 //   (the TATT kernels and the one-loop bias are each already one-loop
 //   order, so their cross terms would be two-loop and are dropped)
 //
@@ -3762,13 +3817,15 @@ double C_gs_tomo_limber_nointerp(
 //   nothing; the results are written into table and table_lin
 // ---------------------------------------------------------------------------
 static void C_gs_tomo_limber_work(
-    const cosmo_nodes* cn_all,  // quadrature nodes per lens bin [clustering_nbin]
+    // quadrature nodes per lens bin [clustering_nbin]
+    const cosmo_nodes* cn_all,
     const double* lx,           // multipole values (length nell)
     const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
     const double* ell_prefactor2, // sqrt(l*(l-1)*(l+1)*(l+2))/(l+0.5)^2 per ell
     const int nell,             // number of multipole values
-    double** table,             // output [ggl_Npowerspectra][nell], full model (or NULL)
-    double** table_lin          // output [ggl_Npowerspectra][nell], linear term (or NULL)
+    double** table, // output [ggl_Npowerspectra][nell], full model (or NULL)
+    // output [ggl_Npowerspectra][nell], linear term (or NULL)
+    double** table_lin
   )
 {
   // the lens kernel has no selection term (has_selection_galaxies)
@@ -3788,7 +3845,7 @@ static void C_gs_tomo_limber_work(
   // delta_m>); magnification traces matter and keeps the standard
   // term. Per quadrature node:
   //
-  //   [ W_gal p_gm(k, a, zl) + W_mag ep b_mag P_delta ] (W_K - W_S C1)
+  //   [ W_gal p_gm(k, a, zl) + W_mag ell_pf_mag b_mag P_delta ] (W_K - W_S C1)
   //
   // TATT crosses the density with one-loop tidal operators, which has
   // no HOD counterpart: TATT + HOD aborts (NLA only). RSD and the
@@ -3837,13 +3894,13 @@ static void C_gs_tomo_limber_work(
     const cosmo_nodes* cn = &cn_all[0];
     const double a    = cn->data[CN_A][0];
     const double fK   = cn->data[CN_FK][0];
-    const double hoh0 = cn->data[CN_HOVERH0][0];
+    const double hoverh0 = cn->data[CN_HOVERH0][0];
     const double gf   = cn->data[CN_GROWFAC][0];
     const double ell  = lx[0] + 0.5;
-    (void) W_gal(a, 0, hoh0);
+    (void) W_gal(a, 0, hoverh0);
     (void) W_mag(a, fK, 0);
     (void) W_kappa(a, fK, 0);
-    (void) W_source(a, 0, hoh0);
+    (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
     (void) IA_A2_Z1(a, gf, 0);
     (void) IA_BTA_Z1(a, gf, 0);
@@ -3902,11 +3959,11 @@ static void C_gs_tomo_limber_work(
                                         npts_max);
   zero4d(WC, 5, redshift.clustering_nbin, redshift.shear_nbin, npts_max);
 
-  double**** KIA = (double****) malloc4d(10,
+  double**** gs_kernel = (double****) malloc4d(10,
                                          redshift.clustering_nbin,
                                          nell,
                                          npts_max);
-  zero4d(KIA, 10, redshift.clustering_nbin, nell, npts_max);
+  zero4d(gs_kernel, 10, redshift.clustering_nbin, nell, npts_max);
 
   // HOD galaxy-matter spectrum at the nodes: KH[0] = p_gm(k, a, zl)
   double**** KH = NULL;
@@ -4000,7 +4057,8 @@ static void C_gs_tomo_limber_work(
         }
         for (int zs = 0; zs < redshift.shear_nbin; zs++) {
           WC[0][zl][zs][p] = W_kappa(cn->data[CN_A][p], cn->data[CN_FK][p], zs);
-          WC[1][zl][zs][p] = W_source(cn->data[CN_A][p], zs, cn->data[CN_HOVERH0][p]);
+          WC[1][zl][zs][p] =
+              W_source(cn->data[CN_A][p], zs, cn->data[CN_HOVERH0][p]);
           WC[2][zl][zs][p] = IA_A1_Z1(a, growfac_a, zs);
           WC[3][zl][zs][p] = IA_A2_Z1(a, growfac_a, zs);
           WC[4][zl][zs][p] = IA_BTA_Z1(a, growfac_a, zs);
@@ -4054,10 +4112,10 @@ static void C_gs_tomo_limber_work(
           // where the FKEM split puts it.
           const double gf = cn->data[CN_GROWFAC][p];
           if (NULL != table) {
-            KIA[0][zl][i][p] = pn[i];
+            gs_kernel[0][zl][i][p] = pn[i];
           }
           if (NULL != table_lin) {
-            KIA[9][zl][i][p] = gf*gf*invgf2w[zl]*pl[i];
+            gs_kernel[9][zl][i][p] = gf*gf*invgf2w[zl]*pl[i];
           }
           if (1 == hod) {
             KH[0][zl][i][p] = p_gm(k, a, zl);
@@ -4074,27 +4132,30 @@ static void C_gs_tomo_limber_work(
             const double chi_1 = (ell + 1.0)/k;
             const double a_0 = a_chi(chi_0);
             const double a_1 = a_chi(chi_1);
-            KIA[1][zl][i][p] = W_RSD(ell, a_0, a_1, zl);
+            gs_kernel[1][zl][i][p] = W_RSD(ell, a_0, a_1, zl);
           }
           if (tatt) {
             if (lnk >= limTATT[0] && lnk <= limTATT[1]) {
               const double r = (lnk - limTATT[0]) / limTATT[2];
-              const int b = (int) floor(r);
-              const double dr = (b+1 >= FPTIA.N) ? 0.0 : r - b;
-              const int idx = (b+1 >= FPTIA.N) ? FPTIA.N - 2 : b;
+              const int cell_idx = (int) floor(r);
+              const double dr = (cell_idx+1 >= FPTIA.N) ? 0.0 : r - cell_idx;
+              const int idx = (cell_idx+1 >= FPTIA.N) ? FPTIA.N - 2 : cell_idx;
               for (int m = 0; m < 4; m++) {
-                KIA[2+m][zl][i][p] = LERP(FPTIA.tab[GS_IA_SRC[m]], idx, dr);
+                gs_kernel[2+m][zl][i][p] =
+                    LERP(FPTIA.tab[GS_IA_SRC[m]], idx, dr);
               }
             }
           }
           if (1 == nonlinear_bias) {
             if (lnk >= limbias[0] && lnk <= limbias[1]) {
               const double r = (lnk - limbias[0]) / limbias[2];
-              const int b = (int) floor(r);
-              const double dr = (b+1 >= FPTbias.N) ? 0.0 : r - b;
-              const int idx = (b+1 >= FPTbias.N) ? FPTbias.N - 2 : b;
+              const int cell_idx = (int) floor(r);
+              const double dr = (cell_idx+1 >= FPTbias.N) ? 0.0 : r - cell_idx;
+              const int idx =
+                  (cell_idx+1 >= FPTbias.N) ? FPTbias.N - 2 : cell_idx;
               for (int m = 0; m < 3; m++) {
-                KIA[6+m][zl][i][p] = LERP(FPTbias.tab[GS_BIAS_SRC[m]], idx, dr);
+                gs_kernel[6+m][zl][i][p] =
+                    LERP(FPTbias.tab[GS_BIAS_SRC[m]], idx, dr);
               }
             }
           }
@@ -4105,12 +4166,14 @@ static void C_gs_tomo_limber_work(
 
   // -----------------------------------------------------------------------
   // The k window of the scale cuts (see gg_kwin): one step per (lens bin,
-  // ell, node) on every 3D spectrum of the integrand - P_delta (KIA[0]),
-  // the TATT kernels (KIA[2..5]), the one-loop bias kernels (KIA[6..8])
-  // and the separable P_lin of the linear term (KIA[9]). Every term of the
+  // ell, node) on every 3D spectrum of the integrand - P_delta (gs_kernel[0]),
+  // the TATT kernels (gs_kernel[2..5]), the one-loop bias kernels
+  // (gs_kernel[6..8])
+  // and the separable P_lin of the linear term (gs_kernel[9]). Every term of
+  // the
   // cores (linear bias, RSD, magnification, IA, one-loop bias, the b_K
   // k^2 P term) multiplies one of these, so the step masks the whole
-  // node; the RSD kernel KIA[1] is a radial weight and keeps its value.
+  // node; the RSD kernel gs_kernel[1] is a radial weight and keeps its value.
   // The threshold is the node's own k_max/D(a), or the lens bin's
   // (gg_kwin.Kbin) when C_gs_tomo_core asks for the Limber terms that
   // must cancel its FFTLog sum (per_bin = 1). In its own loop, so the
@@ -4130,9 +4193,9 @@ static void C_gs_tomo_limber_work(
                            gg_kwin.Kbin[zl] :
                            gg_kwin.kmax/cn->data[CN_GROWFAC][p];
           const double pass = gg_kwin_pass(k, K);
-          KIA[0][zl][i][p] *= pass;
+          gs_kernel[0][zl][i][p] *= pass;
           for (int m = 2; m < 10; m++) {
-            KIA[m][zl][i][p] *= pass;
+            gs_kernel[m][zl][i][p] *= pass;
           }
         }
       }
@@ -4164,7 +4227,7 @@ static void C_gs_tomo_limber_work(
           const double a = cn_all[zl].data[CN_A][p];
           const double k = (lx[i] + 0.5)/cn_all[zl].data[CN_FK][p];
 
-          KHI[0][zl][i][p] = KIA[0][zl][i][p]*ia_window_2h(k); // P f_2h
+          KHI[0][zl][i][p] = gs_kernel[0][zl][i][p]*ia_window_2h(k); // P f_2h
           KHI[1][zl][i][p] = ia_p1h_dI(k, a);                  // sats' dI
         }
       }
@@ -4174,7 +4237,7 @@ static void C_gs_tomo_limber_work(
   // -----------------------------------------------------------------------
   // Main integration loop.
   // Always calls _tatt_core (it reduces to NLA when the TATT kernels
-  // KIA[2..5] keep their zero4d initialization, i.e. without TATT).
+  // gs_kernel[2..5] keep their zero4d initialization, i.e. without TATT).
   // Row pointers hoisted so loads are contiguous; restrict promises
   // no aliasing, which removes conservative reload checks.
   //
@@ -4193,8 +4256,8 @@ static void C_gs_tomo_limber_work(
       const int npts = cn->npts; // the nodes of this pair's lens bin
 
       const double ell = lx[i] + 0.5;
-      const double ep  = ell_prefactor[i];
-      const double ep2 = ell_prefactor2[i];
+      const double ell_pf_mag  = ell_prefactor[i];
+      const double ell_pf_shear = ell_prefactor2[i];
 
       const double* restrict fK      = cn->data[CN_FK];
       const double* restrict growfac = cn->data[CN_GROWFAC];
@@ -4207,56 +4270,61 @@ static void C_gs_tomo_limber_work(
       const double* restrict C2      = WC[3][ZLNZ][ZSNZ];
       const double* restrict BTA     = WC[4][ZLNZ][ZSNZ];
 
-      const double* restrict WRSD    = KIA[1][ZLNZ][i];
+      const double* restrict WRSD    = gs_kernel[1][ZLNZ][i];
       const double* restrict WGAL    = WB[0][ZLNZ];
       const double* restrict WMAG    = WB[1][ZLNZ];
       const double* restrict b1      = WB[2][ZLNZ];
       const double* restrict bmag    = WB[3][ZLNZ];
 
-      // o = 0: the full model into table; o = 1: the linear term into
+      // out_idx = 0: the full model into table; out_idx = 1: the linear term
+      // into
       // table_lin (PK = the separable P_lin, the one-loop bias and TATT
       // inputs at zero; no HOD and no halo IA, so always the plain sum)
-      for (int o=0; o<2; o++) {
-        double** out = (0 == o) ? table : table_lin;
+      for (int out_idx=0; out_idx<2; out_idx++) {
+        double** out = (0 == out_idx) ? table : table_lin;
         if (NULL == out) {
           continue;
         }
-        const double* restrict b2      = (0 == o) ? WB[4][ZLNZ] : ZERO;
-        const double* restrict bs2     = (0 == o) ? WB[5][ZLNZ] : ZERO;
-        const double* restrict b3      = (0 == o) ? WB[6][ZLNZ] : ZERO;
-        const double* restrict bk      = (0 == o) ? WB[7][ZLNZ] : ZERO;
+        const int full = (0 == out_idx);
+        const double* restrict b2      = full ? WB[4][ZLNZ] : ZERO;
+        const double* restrict bs2     = full ? WB[5][ZLNZ] : ZERO;
+        const double* restrict b3      = full ? WB[6][ZLNZ] : ZERO;
+        const double* restrict bk      = full ? WB[7][ZLNZ] : ZERO;
 
-        const double* restrict PK      = (0 == o) ? KIA[0][ZLNZ][i] : KIA[9][ZLNZ][i];
-        const double* restrict mixA    = (0 == o) ? KIA[2][ZLNZ][i] : ZERO;
-        const double* restrict mixB    = (0 == o) ? KIA[3][ZLNZ][i] : ZERO;
-        const double* restrict ta_dE1  = (0 == o) ? KIA[4][ZLNZ][i] : ZERO;
-        const double* restrict ta_dE2  = (0 == o) ? KIA[5][ZLNZ][i] : ZERO;
-        const double* restrict d1d2    = (0 == o) ? KIA[6][ZLNZ][i] : ZERO;
-        const double* restrict d1s2    = (0 == o) ? KIA[7][ZLNZ][i] : ZERO;
-        const double* restrict d1p3    = (0 == o) ? KIA[8][ZLNZ][i] : ZERO;
+        const double* restrict PK      = gs_kernel[full ? 0 : 9][ZLNZ][i];
+        const double* restrict mixA    = full ? gs_kernel[2][ZLNZ][i] : ZERO;
+        const double* restrict mixB    = full ? gs_kernel[3][ZLNZ][i] : ZERO;
+        const double* restrict ta_dE1  = full ? gs_kernel[4][ZLNZ][i] : ZERO;
+        const double* restrict ta_dE2  = full ? gs_kernel[5][ZLNZ][i] : ZERO;
+        const double* restrict d1d2    = full ? gs_kernel[6][ZLNZ][i] : ZERO;
+        const double* restrict d1s2    = full ? gs_kernel[7][ZLNZ][i] : ZERO;
+        const double* restrict d1p3    = full ? gs_kernel[8][ZLNZ][i] : ZERO;
 
         double sum = 0.0;
-        if (0 == o && 1 == hod) {
+        if (0 == out_idx && 1 == hod) {
           /* PHYSICAL DERIVATION & LOGIC FLOW
              1. lens leg = W_gal p_gm + W_mag ell_prefactor b_mag P_delta
                 (bias inside p_gm; magnification traces matter)
              2. source leg = W_kappa - W_source C1           (NLA only)
-             3. C_l^gs = sum_p lens x source x (dchi/da) ep2 w_p / f_K^2 */
+             3. C_l^gs = sum_p lens x source x (dchi/da) ell_pf_shear w_p /
+                f_K^2 */
           const double* restrict PGM = KH[0][ZLNZ][i];
           #pragma omp simd reduction(+:sum)
           for (int p = 0; p < npts; p++) {
-            const double amp  = (dchida[p]/(fK[p]*fK[p]))*ep2;
-            const double lens = WGAL[p]*PGM[p] + WMAG[p]*ep*bmag[p]*PK[p];
+            const double amp  = (dchida[p]/(fK[p]*fK[p]))*ell_pf_shear;
+            const double lens = WGAL[p]*PGM[p]
+                + WMAG[p]*ell_pf_mag*bmag[p]*PK[p];
             const double ans  = lens*(WK[p] - WS[p]*C1[p]);
             sum += ans*amp*wt[p];
           }
         }
-        else if (0 == o && 1 == halo_ia) {
+        else if (0 == out_idx && 1 == halo_ia) {
           /* PHYSICAL DERIVATION & LOGIC FLOW (Fortuna et al. 2021)
-             1. lens leg = WGAL b1 + WMAG ep bmag + WRSD (perturbative)
+             1. lens leg = WGAL b1 + WMAG ell_pf_mag bmag + WRSD (perturbative)
              2. source leg = WK P - WS (f_rc C1 P f_2h + P_1h,dI)
              3. C_l^gs = sum_p [lens x source + WGAL oneloop (WK - WS f_rc
-                C1)] (dchi/da) ep2 w_p / f_K^2 - the one-loop bias meets
+                C1)] (dchi/da) ell_pf_shear w_p / f_K^2 - the one-loop bias
+                   meets
                 the tree-level IA only, as in the NLA case               */
           const double* restrict PKT  = KHI[0][ZLNZ][i];
           const double* restrict P1DI = KHI[1][ZLNZ][i];
@@ -4265,15 +4333,17 @@ static void C_gs_tomo_limber_work(
           for (int p = 0; p < npts; p++) {
             const double g4  = growfac[p]*growfac[p]*growfac[p]*growfac[p];
             const double k   = ell / fK[p];
-            const double amp = (dchida[p]/(fK[p]*fK[p]))*ep2;
-            const double b1l =
+            const double amp = (dchida[p]/(fK[p]*fK[p]))*ell_pf_shear;
+            const double bias_oneloop =
                 int_for_C_gs_tomo_limber_bias_oneloop_core(k,PK[p],g4,
                   b2[p],bs2[p],b3[p],bk[p],d1d2[p],d1s2[p],d1p3[p]);
             const double ia     = frc[p]*C1[p]*PKT[p] + P1DI[p];
-            const double lens   = WGAL[p]*b1[p] + WMAG[p]*ep*bmag[p] + WRSD[p];
+            const double lens   = WGAL[p]*b1[p]
+                + WMAG[p]*ell_pf_mag*bmag[p] + WRSD[p];
             const double source = WK[p]*PK[p] - WS[p]*ia;
             const double ans    = lens*source
-                                  + WGAL[p]*b1l*(WK[p] - WS[p]*frc[p]*C1[p]);
+                                  + WGAL[p]*bias_oneloop
+                                      *(WK[p] - WS[p]*frc[p]*C1[p]);
             sum += ans*amp*wt[p];
           }
         }
@@ -4282,15 +4352,15 @@ static void C_gs_tomo_limber_work(
           for (int p = 0; p < npts; p++) {
             const double g4 = growfac[p]*growfac[p]*growfac[p]*growfac[p];
             const double k = ell / fK[p];
-            const double amp = (dchida[p]/(fK[p]*fK[p]))*ep2;
-            const double b1l =
+            const double amp = (dchida[p]/(fK[p]*fK[p]))*ell_pf_shear;
+            const double bias_oneloop =
                 int_for_C_gs_tomo_limber_bias_oneloop_core(k,PK[p],g4,
                   b2[p],bs2[p],b3[p],bk[p],d1d2[p],d1s2[p],d1p3[p]);
             const double ans =
                 int_for_C_gs_tomo_limber_tatt_core(PK[p],WK[p],WS[p],
                   WGAL[p],WMAG[p],WRSD[p],C1[p],C2[p],BTA[p],
                   g4*ta_dE1[p],g4*ta_dE2[p],g4*mixA[p],g4*mixB[p],
-                  b1[p],bmag[p],b1l,ep);
+                  b1[p],bmag[p],bias_oneloop,ell_pf_mag);
             sum += ans*amp*wt[p];
           }
         }
@@ -4300,7 +4370,7 @@ static void C_gs_tomo_limber_work(
   }
   free(WB);
   free(WC);
-  free(KIA);
+  free(gs_kernel);
   free(KPN);
   free(ZERO);
   if (KH != NULL) {
@@ -4373,18 +4443,18 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
     // ladder order times integration_accuracy_gs; up to two panels per
     // lens bin, the n(z) panel and the magnification foreground
     // (create_cosmo_nodes_lens)
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 64 :
-                         (1 == hdi) ? 128 :
-                         (2 == hdi) ? 256 :
-                         (3 == hdi) ? 512 :
-                         (4 == hdi) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 64 :
+                         (1 == hdi_level) ? 128 :
+                         (2 == hdi_level) ? 256 :
+                         (3 == hdi_level) ? 512 :
+                         (4 == hdi_level) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gs,
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gs,
         2, "integration_accuracy_gs");
     cache[0] = Ntable.random;
   }
@@ -4413,16 +4483,18 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
     zero2d(tmp_lin, NSIZE, nell);
   }
 
-  double* ep1  = (double*) malloc1d(nell);
-  double* ep2 = (double*) malloc1d(nell);
+  double* ell_pf_mag  = (double*) malloc1d(nell);
+  double* ell_pf_shear = (double*) malloc1d(nell);
   for (int i=0; i<nell; i++) {
-    ep1[i] = ells[i]*(ells[i] + 1.)/((ells[i] + 0.5)*(ells[i] + 0.5));
+    ell_pf_mag[i] = ells[i]*(ells[i] + 1.)/((ells[i] + 0.5)*(ells[i] + 0.5));
 
     const double tmp = (ells[i] - 1.)*ells[i]*(ells[i] + 1.)*(ells[i] + 2.);
-    ep2[i] = (tmp > 0) ? sqrt(tmp)/((ells[i] + 0.5)*(ells[i] + 0.5)) : 0.0;
+    ell_pf_shear[i] =
+        (tmp > 0) ? sqrt(tmp)/((ells[i] + 0.5)*(ells[i] + 0.5)) : 0.0;
   }
 
-  C_gs_tomo_limber_work(cn_all, ells, ep1, ep2, nell, tmp_table, tmp_lin);
+  C_gs_tomo_limber_work(cn_all, ells, ell_pf_mag, ell_pf_shear, nell,
+      tmp_table, tmp_lin);
 
   for (int k = 0; k < NSIZE; k++) {
     for (int i = 0; i < nell; i++) {
@@ -4441,8 +4513,8 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
   if (NULL != tmp_lin) {
     free(tmp_lin);
   }
-  free(ep1);
-  free(ep2);
+  free(ell_pf_mag);
+  free(ell_pf_shear);
 
   for (int zl = 0; zl < redshift.clustering_nbin; zl++) {
     free_cosmo_nodes(&cn_all[zl]);
@@ -4568,7 +4640,11 @@ void C_gs_tomo_limber_nointerp_batch(
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
-static struct { double** tab; double lim[3]; int nell; } gs_ = {0};
+static struct {
+  double** tab;
+  double lim[3];
+  int nell;
+} gs_ = {0};
 
 // ---------------------------------------------------------------------------
 // Galaxy-shear angular power spectrum C_l^gs with interpolation.
@@ -4638,17 +4714,18 @@ double C_gs_tomo_limber(
   static double lim[3];
   static gsl_integration_glfixed_table* w = NULL;
   static double* lx = NULL;
-  static double* ep = NULL;
-  static double* ep2 = NULL;
+  static double* ell_pf_mag = NULL;
+  static double* ell_pf_shear = NULL;
   static int ncoarse = 0;  // active internal coarse grid size (0 = off)
   static double dlnc = 0.; // coarse grid spacing in ln(ell)
   static double* lxc = NULL;   // coarse ell nodes
-  static double* epc = NULL;   // coarse ell prefactors (as ep/ep2)
-  static double* ep2c = NULL;
-  static int* qidx = NULL;     // fine node -> coarse interval (uniform
-  static double* qdel = NULL;  //   grids: precomputed, no search)
-  static double** tabc = NULL; // coarse C_ell values
-  static double** cspl = NULL; // natural-cubic-spline c coefficients
+  // coarse ell prefactors (as ell_pf_mag/ell_pf_shear)
+  static double* coarse_pf_mag = NULL;
+  static double* coarse_pf_shear = NULL;
+  static int* coarse_idx = NULL;     // fine node -> coarse interval (uniform
+  static double* coarse_offset = NULL;  //   grids: precomputed, no search)
+  static double** coarse_tab = NULL; // coarse C_ell values
+  static double** coarse_curv = NULL; // natural-cubic-spline c coefficients
   // the k window serves the Fourier scale cuts only; this cached table
   // feeds every real-space gamma_t and must never store windowed spectra
   if (1 == gg_kwin.active) {
@@ -4679,70 +4756,73 @@ double C_gs_tomo_limber(
 
     // the gs rule: ladder order times integration_accuracy_gs, up to two
     // panels per lens bin (create_cosmo_nodes_lens)
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 64 :
-                         (1 == hdi) ? 128 :
-                         (2 == hdi) ? 256 :
-                         (3 == hdi) ? 512 :
-                         (4 == hdi) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 64 :
+                         (1 == hdi_level) ? 128 :
+                         (2 == hdi_level) ? 256 :
+                         (3 == hdi_level) ? 512 :
+                         (4 == hdi_level) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gs,
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gs,
         2, "integration_accuracy_gs");
 
     if (lx != NULL) {
       free(lx);
     }
     lx = (double*) malloc1d(nell);
-    if (ep != NULL) {
-      free(ep);
+    if (ell_pf_mag != NULL) {
+      free(ell_pf_mag);
     }
-    ep = (double*) malloc1d(nell);
-    if (ep2 != NULL) {
-      free(ep2);
+    ell_pf_mag = (double*) malloc1d(nell);
+    if (ell_pf_shear != NULL) {
+      free(ell_pf_shear);
     }
-    ep2 = (double*) malloc1d(nell);
+    ell_pf_shear = (double*) malloc1d(nell);
 
     // Curved-sky (extended Limber) ell prefactors, tabulated per node
     // (1812.05995 eqs 74-79). The Limber kernel is evaluated at
     // k = (l + 1/2)/chi, and each projected field carries the
     // prefactor of its spin:
     //
-    //   ep  = l(l+1)/(l+1/2)^2                  magnification (the
+    //   ell_pf_mag  = l(l+1)/(l+1/2)^2                  magnification (the
     //         angular Laplacian eigenvalue l(l+1) over the flat-sky
     //         (l+1/2)^2)
     //
-    //   ep2 = sqrt((l-1)l(l+1)(l+2))/(l+1/2)^2  shear (the spin-2
+    //   ell_pf_shear = sqrt((l-1)l(l+1)(l+2))/(l+1/2)^2  shear (the spin-2
     //         factor sqrt((l+2)!/(l-2)!) from two covariant
     //         derivatives acting on the lensing potential)
     //
     // Both approach 1 for l >> 1 (the flat-sky limit). At l = 1 the
-    // (l-1) factor makes ep2 exactly zero - a spin-2 field has no
+    // (l-1) factor makes ell_pf_shear exactly zero - a spin-2 field has no
     // l < 2 multipoles - which the (tmp > 0) guard implements without
     // taking the sqrt of a negative rounding.
     for (int i = 0; i < nell; i++) {
       lx[i] = exp(lim[0] + i * lim[2]);
       const double ell = lx[i] + 0.5;
-      ep[i] = lx[i]*(lx[i]+1.)/(ell*ell);
+      ell_pf_mag[i] = lx[i]*(lx[i]+1.)/(ell*ell);
       const double tmp = (lx[i]-1.)*lx[i]*(lx[i]+1.)*(lx[i]+2.);
-      ep2[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
+      ell_pf_shear[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
     }
 
     // Coarse-grid workspace (the strategy is explained where the grid
     // is used, in the refill block below): every allocation lives
     // here, in the Ntable rebuild block; the per-cosmology refill only
     // fills. The pieces are:
-    //   lxc, epc, ep2c - the ncoarse ell nodes, log-spaced over the
+    //   lxc, coarse_pf_mag, coarse_pf_shear - the ncoarse ell nodes, log-spaced
+    //   over the
     //                same [lim[0], lim[1]] range as the fine table,
     //                and their curved-sky prefactors: the same
     //                formulas tabulated for the fine grid above,
     //                evaluated on the coarse nodes
-    //   tabc, cspl - the coarse C_ell values and their cubic-spline
+    //   coarse_tab, coarse_curv - the coarse C_ell values and their
+    //   cubic-spline
     //                coefficients, one row per (lens, source) pair
-    //   qidx, qdel - for each fine node, the coarse interval it falls
+    //   coarse_idx, coarse_offset - for each fine node, the coarse interval it
+    //   falls
     //                in and its ln(ell) offset from that interval's
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
@@ -4751,50 +4831,50 @@ double C_gs_tomo_limber(
       free(lxc);
       lxc = NULL;
     }
-    if (epc != NULL) {
-      free(epc);
-      epc = NULL;
+    if (coarse_pf_mag != NULL) {
+      free(coarse_pf_mag);
+      coarse_pf_mag = NULL;
     }
-    if (ep2c != NULL) {
-      free(ep2c);
-      ep2c = NULL;
+    if (coarse_pf_shear != NULL) {
+      free(coarse_pf_shear);
+      coarse_pf_shear = NULL;
     }
-    if (qidx != NULL) {
-      free(qidx);
-      qidx = NULL;
+    if (coarse_idx != NULL) {
+      free(coarse_idx);
+      coarse_idx = NULL;
     }
-    if (qdel != NULL) {
-      free(qdel);
-      qdel = NULL;
+    if (coarse_offset != NULL) {
+      free(coarse_offset);
+      coarse_offset = NULL;
     }
-    if (tabc != NULL) {
-      free(tabc);
-      tabc = NULL;
+    if (coarse_tab != NULL) {
+      free(coarse_tab);
+      coarse_tab = NULL;
     }
-    if (cspl != NULL) {
-      free(cspl);
-      cspl = NULL;
+    if (coarse_curv != NULL) {
+      free(coarse_curv);
+      coarse_curv = NULL;
     }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
       dlnc = (lim[1] - lim[0]) / ((double) ncoarse - 1.0);
       lxc  = (double*) malloc1d(ncoarse);
-      epc  = (double*) malloc1d(ncoarse);
-      ep2c = (double*) malloc1d(ncoarse);
+      coarse_pf_mag  = (double*) malloc1d(ncoarse);
+      coarse_pf_shear = (double*) malloc1d(ncoarse);
       for (int i=0; i<ncoarse; i++) {
         lxc[i] = exp(lim[0] + i*dlnc);
         const double ell = lxc[i] + 0.5;
-        epc[i] = lxc[i]*(lxc[i]+1.)/(ell*ell);
+        coarse_pf_mag[i] = lxc[i]*(lxc[i]+1.)/(ell*ell);
         const double tmp = (lxc[i]-1.)*lxc[i]*(lxc[i]+1.)*(lxc[i]+2.);
-        ep2c[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
+        coarse_pf_shear[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
       }
-      qidx = (int*) malloc(sizeof(int) * nell);
-      if (NULL == qidx) {
+      coarse_idx = (int*) malloc(sizeof(int) * nell);
+      if (NULL == coarse_idx) {
         log_fatal("coarse multipole index allocation failed");
         exit(1);
       }
-      qdel = (double*) malloc1d(nell);
+      coarse_offset = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // Where does fine node i sit on the coarse grid? Both grids
         // run over the same [lim[0], lim[1]] in ln(ell), so the map
@@ -4803,7 +4883,7 @@ double C_gs_tomo_limber(
         //   fine node i -> ln(ell) = lim[0] + i*lim[2]
         //               -> r = i*lim[2]/dlnc   (coarse spacings in)
         //               -> j = (int) r         (interval's left node)
-        //               -> qdel = (r - j)*dlnc (offset inside it)
+        //               -> coarse_offset = (r - j)*dlnc (offset inside it)
         //
         // The spline evaluates on interval [j, j+1], so the largest
         // legal j is ncoarse-2, the left node of the last interval.
@@ -4820,11 +4900,11 @@ double C_gs_tomo_limber(
         if (j > ncoarse - 2) {
           j = ncoarse - 2;
         }
-        qidx[i] = j;
-        qdel[i] = (r - j) * dlnc; // offset from node j, in ln(ell)
+        coarse_idx[i] = j;
+        coarse_offset[i] = (r - j) * dlnc; // offset from node j, in ln(ell)
       }
-      tabc = (double**) malloc2d(tomo.ggl_Npowerspectra, ncoarse);
-      cspl = (double**) malloc2d(tomo.ggl_Npowerspectra, ncoarse);
+      coarse_tab = (double**) malloc2d(tomo.ggl_Npowerspectra, ncoarse);
+      coarse_curv = (double**) malloc2d(tomo.ggl_Npowerspectra, ncoarse);
     }
   }
 
@@ -4881,15 +4961,17 @@ double C_gs_tomo_limber(
       // C_gs is smooth in ln(ell); C_gg keeps the exact grid - its
       // BAO wiggles would be undersampled (see its header).
       // ---------------------------------------------------------------
-      zero2d(tabc, tomo.ggl_Npowerspectra, ncoarse);
+      zero2d(coarse_tab, tomo.ggl_Npowerspectra, ncoarse);
 
-      C_gs_tomo_limber_work(cn_all, lxc, epc, ep2c, ncoarse, tabc, NULL);
+      C_gs_tomo_limber_work(cn_all, lxc, coarse_pf_mag, coarse_pf_shear,
+          ncoarse, coarse_tab, NULL);
 
-      const double hc = dlnc;
-      const double inv_hc = 1.0/dlnc;
+      const double coarse_step = dlnc;
+      const double inv_coarse_step = 1.0/dlnc;
       #pragma omp parallel for schedule(static)
       for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
-        spline_coeffs_uniform(tabc[nz], ncoarse, hc, cspl[nz]);
+        spline_coeffs_uniform(coarse_tab[nz], ncoarse, coarse_step,
+            coarse_curv[nz]);
       }
       // Upsampling. On interval [x_j, x_j + h] the house spline
       // (spline_coeffs_uniform) is the cubic
@@ -4908,23 +4990,26 @@ double C_gs_tomo_limber(
       //   S(x_{j+1}) = y_{j+1}, interpolate the right node
       //     -> b = (y_{j+1} - y_j)/h - h (c_{j+1} + 2 c_j)/3
       //
-      // The polynomial is evaluated in Horner form; qidx/qdel hold
+      // The polynomial is evaluated in Horner form; coarse_idx/coarse_offset
+      // hold
       // each fine node's precomputed interval j and offset dx.
       #pragma omp parallel for collapse(2) schedule(static)
       for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
         for (int i=0; i<nell; i++) {
-          const double* restrict y = tabc[nz];
-          const double* restrict cc = cspl[nz];
-          const int j = qidx[i];
-          const double b = (y[j+1] - y[j])*inv_hc
-                           - hc*(cc[j+1] + 2.0*cc[j])/3.0;
-          const double d = (cc[j+1] - cc[j])/(3.0*hc);
-          table[nz][i] = y[j] + qdel[i]*(b + qdel[i]*(cc[j] + qdel[i]*d));
+          const double* restrict y = coarse_tab[nz];
+          const double* restrict cc = coarse_curv[nz];
+          const int j = coarse_idx[i];
+          const double b = (y[j+1] - y[j])*inv_coarse_step
+                           - coarse_step*(cc[j+1] + 2.0*cc[j])/3.0;
+          const double d = (cc[j+1] - cc[j])/(3.0*coarse_step);
+          table[nz][i] = y[j] + coarse_offset[i]*(b
+              + coarse_offset[i]*(cc[j] + coarse_offset[i]*d));
         }
       }
     }
     else {
-      C_gs_tomo_limber_work(cn_all, lx, ep, ep2, nell, table, NULL);
+      C_gs_tomo_limber_work(cn_all, lx, ell_pf_mag, ell_pf_shear, nell,
+          table, NULL);
     }
 
     for (int zl = 0; zl < redshift.clustering_nbin; zl++) {
@@ -4991,7 +5076,7 @@ double C_gs_tomo_limber(
 //   lmin..lmax-1
 // ---------------------------------------------------------------------------
 void C_gs_tomo_limber_fill(
-    const int nz,                    // tomographic pair index (0..ggl_Npowerspectra-1)
+    const int nz, // tomographic pair index (0..ggl_Npowerspectra-1)
     const int lmin,                  // first multipole to fill (inclusive)
     const int lmax,                  // last multipole to fill (exclusive)
     const double* restrict ln_ell,   // precomputed log(l) array, indexed by l
@@ -5111,7 +5196,8 @@ double C_gg_tomo_limber_nointerp(
 //
 // Computes, for every lens bin and every multipole in lx,
 //
-//   C_l = SUM_p wt_p * mask_p * [ (WGAL*b1 + WMAG*ep*bmag + WRSD)^2 * PK
+//   C_l = SUM_p wt_p * mask_p * [ (WGAL*b1 + WMAG*ell_pf_mag*bmag + WRSD)^2 *
+//   PK
 //                                 + oneloop + ct ] * (dchi/da) / fK^2
 //
 // over the Gauss-Legendre nodes p of the bin (cn_all[bin], cn_all[bin].npts
@@ -5119,7 +5205,8 @@ double C_gg_tomo_limber_nointerp(
 //   WGAL    = W_gal(a, bin) = n_i(z) dz/dchi = n_i(z) H/H0, the radial
 //             density kernel, and WMAG = W_mag the magnification kernel
 //             (radial_weights.c; chi in c/H0 units)
-//   ep      = l (l+1) / (l + 1/2)^2           (magnification ell prefactor)
+//   ell_pf_mag      = l (l+1) / (l + 1/2)^2           (magnification ell
+//   prefactor)
 //   PK      = P_delta(k, a) for table, or (D(a)/D(a_piv))^2 *
 //             P_lin(k, a_piv) per lens bin for the linear term table_lin,
 //             at the Limber wavenumber k = (l + 1/2)/fK
@@ -5209,7 +5296,8 @@ double C_gg_tomo_limber_nointerp(
 // bitwise the separate calls.
 //
 // Why the DD outputs live here and not in a separate quadrature: the
-// integrand squares the summed kernel (W_gal*b1 + W_mag*ep*bmag + W_RSD),
+// integrand squares the summed kernel (W_gal*b1 + W_mag*ell_pf_mag*bmag +
+// W_RSD),
 // so the rows mix - the density-density part of C_l cannot be read off
 // the full output after the fact. The low-rank non-Limber split
 // (C_cl_tomo_lowrank) replaces only that DD part and must subtract it
@@ -5222,12 +5310,13 @@ double C_gg_tomo_limber_nointerp(
 //   nothing; the results are written into the non-NULL outputs
 // ---------------------------------------------------------------------------
 static void C_gg_tomo_limber_work(
-    const cosmo_nodes* cn_all,    // quadrature nodes per lens bin [clustering_nbin]
+    // quadrature nodes per lens bin [clustering_nbin]
+    const cosmo_nodes* cn_all,
     const double* lx,             // multipole values (length nell)
     const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
     const int nell,               // number of multipole values
-    double** table,               // output [clustering_nbin][nell], full model (or NULL)
-    double** table_lin,           // output [clustering_nbin][nell], linear term (or NULL)
+    double** table, // output [clustering_nbin][nell], full model (or NULL)
+    double** table_lin, // output [clustering_nbin][nell], linear term (or NULL)
     double** table_dd,            // DD part of the full model (or NULL)
     double** table_dd_lin         // DD part of the linear term (or NULL)
   )
@@ -5239,8 +5328,8 @@ static void C_gg_tomo_limber_work(
   // the HOD spectra) and the power comes from halo.c:
   //
   //   density-density         W_gal^2                  p_gg(k, a, zl, zl)
-  //   density-magnification   2 W_gal W_mag ep b_mag   p_gm(k, a, zl)
-  //   magnification-magnif.   (W_mag ep b_mag)^2       P_delta(k, a)
+  //   density-magnification   2 W_gal W_mag ell_pf_mag b_mag   p_gm(k, a, zl)
+  //   magnification-magnif.   (W_mag ell_pf_mag b_mag)^2       P_delta(k, a)
   //
   // The one-loop bias expansion and the RSD term have no HOD
   // counterpart; both are off in this mode. HOD C_l^gg is Limber-only,
@@ -5307,9 +5396,9 @@ static void C_gg_tomo_limber_work(
     const cosmo_nodes* cn = &cn_all[0];
     const double a    = cn->data[CN_A][0];
     const double fK   = cn->data[CN_FK][0];
-    const double hoh0 = cn->data[CN_HOVERH0][0];
+    const double hoverh0 = cn->data[CN_HOVERH0][0];
     const double ell  = lx[0] + 0.5;
-    (void) W_gal(a, 0, hoh0);
+    (void) W_gal(a, 0, hoverh0);
     (void) W_mag(a, fK, 0);
     (void) Pdelta(ell/fK, a);
     if (NULL != table_lin || NULL != table_dd_lin || 1 == alpha2) {
@@ -5606,7 +5695,7 @@ static void C_gg_tomo_limber_work(
       const cosmo_nodes* cn = &cn_all[zl];
       const int npts = cn->npts; // the nodes of bin zl
       const double ell = lx[i] + 0.5;
-      const double ep  = ell_prefactor[i];
+      const double ell_pf_mag  = ell_prefactor[i];
 
       const double* restrict fK     = cn->data[CN_FK];
       const double* restrict dchida = cn->data[CN_DCHIDA];
@@ -5620,34 +5709,34 @@ static void C_gg_tomo_limber_work(
       // the density coefficient of the linear rows: b1 - A_sel/3 with the
       // selection term on, b1 itself otherwise (the one-loop terms keep
       // b1 either way)
-      const double* restrict b1e    = (1 == sel) ? WB[4][zl] : WB[2][zl];
+      const double* restrict b1_eff    = (1 == sel) ? WB[4][zl] : WB[2][zl];
 
-      // o = 0: the full model into table (PK = P_delta);
-      // o = 1: the linear term into table_lin (PK = the separable P_lin;
+      // out_idx = 0: the full model into table (PK = P_delta);
+      // out_idx = 1: the linear term into table_lin (PK = the separable P_lin;
       //        no HOD and no one-loop galaxy bias, so its base is the
       //        plain sum - the enabled counterterm and velocity-loop
       //        additions follow in their own sums below);
-      // o = 2: the DD part of the full model into table_dd (PK =
+      // out_idx = 2: the DD part of the full model into table_dd (PK =
       //        P_delta, kernel W_gal*b1 alone, one-loop terms kept);
-      // o = 3: the DD part of the linear term into table_dd_lin (PK =
+      // out_idx = 3: the DD part of the linear term into table_dd_lin (PK =
       //        the separable P_lin, kernel W_gal*b1 alone).
       // The DD sums keep the RSD reach mask of the full sums: the pair
       // (full - DD) must recover the magnification and RSD rows plus
       // the intended density residual (the constant of the DD branch
       // below) and nothing else, so both sides drop the same masked
       // nodes.
-      for (int o=0; o<4; o++) {
-        double** out = (0 == o) ? table :
-                       (1 == o) ? table_lin :
-                       (2 == o) ? table_dd : table_dd_lin;
+      for (int out_idx=0; out_idx<4; out_idx++) {
+        double** out = (0 == out_idx) ? table :
+                       (1 == out_idx) ? table_lin :
+                       (2 == out_idx) ? table_dd : table_dd_lin;
         if (NULL == out) {
           continue;
         }
         const double* restrict PK =
-            (0 == o || 2 == o) ? KG[0][zl][i] : KG[3][zl][i];
+            (0 == out_idx || 2 == out_idx) ? KG[0][zl][i] : KG[3][zl][i];
 
         double sum = 0.0;
-        if (0 == o && 1 == hod) {
+        if (0 == out_idx && 1 == hod) {
           /* PHYSICAL DERIVATION & LOGIC FLOW
              1. galaxy density weight  W_d = W_gal    (no bias factor)
              2. magnification weight   W_m = W_mag ell_prefactor b_mag
@@ -5659,12 +5748,12 @@ static void C_gg_tomo_limber_work(
           #pragma omp simd reduction(+:sum)
           for (int p=0; p<npts; p++) {
             const double Wd = WGAL[p];
-            const double Wm = WMAG[p]*ep*bmag[p];
+            const double Wm = WMAG[p]*ell_pf_mag*bmag[p];
             const double P2 = Wd*Wd*PGG[p] + 2.0*Wd*Wm*PGM[p] + Wm*Wm*PK[p];
             sum += (P2*dchida[p]/(fK[p]*fK[p]))*wt[p];
           }
         }
-        else if (0 == o && 1 == nonlinear_bias) {
+        else if (0 == out_idx && 1 == nonlinear_bias) {
           const double* restrict growfac = cn->data[CN_GROWFAC];
           const double* restrict b2   = WO[0][zl];
           const double* restrict bs2  = WO[1][zl];
@@ -5682,7 +5771,8 @@ static void C_gg_tomo_limber_work(
           // 2*(1/2)*(1/2) = 1/2, operator-b1 crosses get 2*(1/2) = 1.
           #pragma omp simd reduction(+:sum)
           for (int p=0; p<npts; p++) {
-            const double W = WGAL[p]*b1e[p] + WMAG[p]*ep*bmag[p] + WRSD[p];
+            const double W = WGAL[p]*b1_eff[p]
+                + WMAG[p]*ell_pf_mag*bmag[p] + WRSD[p];
             const double k = ell/fK[p];
             const double g4 = growfac[p]*growfac[p]*growfac[p]*growfac[p];
             const double oneloop = (WGAL[p]*WGAL[p])*
@@ -5690,10 +5780,11 @@ static void C_gg_tomo_limber_work(
                    b1[p]*bs2[p]*d1s2[p] + 0.5*b2[p]*bs2[p]*d2s2[p] +
                    0.25*bs2[p]*bs2[p]*s2s2[p] + b1[p]*b3[p]*d1p3[p]) +
                (2*b1[p]*bk[p]*k*k*PK[p]));
-            sum += mask[p]*((W*W*PK[p] + oneloop)*dchida[p]/(fK[p]*fK[p]))*wt[p];
+            sum += mask[p]*((W*W*PK[p] + oneloop)
+                *dchida[p]/(fK[p]*fK[p]))*wt[p];
           }
         }
-        else if (2 == o && 1 == nonlinear_bias) {
+        else if (2 == out_idx && 1 == nonlinear_bias) {
           // The DD twin of the one-loop body above: the squared kernel
           // keeps the density row W_gal*b1 alone (no magnification, no
           // RSD), while the one-loop terms stay - they are density
@@ -5738,7 +5829,7 @@ static void C_gg_tomo_limber_work(
           const double* restrict inr  = KB[6][zl][i];
           #pragma omp simd reduction(+:sum)
           for (int p=0; p<npts; p++) {
-            const double Wdd = WGAL[p]*b1e[p];
+            const double Wdd = WGAL[p]*b1_eff[p];
             const double k = ell/fK[p];
             const double g4 = growfac[p]*growfac[p]*growfac[p]*growfac[p];
             const double c2 = b2[p] + (2.0/3.0)*bs2[p];
@@ -5752,31 +5843,32 @@ static void C_gg_tomo_limber_work(
               ((Wdd*Wdd*PK[p] + oneloop)*dchida[p]/(fK[p]*fK[p]))*wt[p];
           }
         }
-        else if (o < 2) {
+        else if (out_idx < 2) {
           #pragma omp simd reduction(+:sum)
           for (int p=0; p<npts; p++) {
-            const double W = WGAL[p]*b1e[p] + WMAG[p]*ep*bmag[p] + WRSD[p];
+            const double W = WGAL[p]*b1_eff[p]
+                + WMAG[p]*ell_pf_mag*bmag[p] + WRSD[p];
             sum += mask[p]*((W*W*PK[p])*dchida[p]/(fK[p]*fK[p]))*wt[p];
           }
         }
         else {
-          // DD part without one-loop bias (o = 2 with linear-only
-          // galaxies, and always o = 3): the density row alone against
+          // DD part without one-loop bias (out_idx = 2 with linear-only
+          // galaxies, and always out_idx = 3): the density row alone against
           // this output's PK, under the same mask.
           #pragma omp simd reduction(+:sum)
           for (int p=0; p<npts; p++) {
-            const double Wdd = WGAL[p]*b1e[p];
+            const double Wdd = WGAL[p]*b1_eff[p];
             sum += mask[p]*((Wdd*Wdd*PK[p])*dchida[p]/(fK[p]*fK[p]))*wt[p];
           }
         }
-        // The redshift-space counterterm of the full model (o = 0) and
-        // of the linear term (o = 1), see has_alpha2_galaxies: the
+        // The redshift-space counterterm of the full model (out_idx = 0) and
+        // of the linear term (out_idx = 1), see has_alpha2_galaxies: the
         // linear kernel W_gal*b1 + W_RSD times the RSD kernel, against
         // k^2 P_lin, with the bin's alpha_2 applied to the finished sum.
         // A separate sum, so the terms above keep their exact order.
-        if (1 == alpha2 && o < 2) {
+        if (1 == alpha2 && out_idx < 2) {
           const double* restrict PL =
-              (0 == o) ? KG[4][zl][i] : KG[3][zl][i];
+              (0 == out_idx) ? KG[4][zl][i] : KG[3][zl][i];
           double sum_ct = 0.0;
           #pragma omp simd reduction(+:sum_ct)
           for (int p=0; p<npts; p++) {
@@ -5787,10 +5879,10 @@ static void C_gg_tomo_limber_work(
           }
           sum += galpha2(zl)*sum_ct;
         }
-        // The nonlinear Kaiser loops of the linear term (o = 1): the
+        // The nonlinear Kaiser loops of the linear term (out_idx = 1): the
         // density x RSD and RSD x RSD rows against the loop spectra, in a
         // separate sum so the terms above keep their exact order
-        if (1 == nlk && 1 == o) {
+        if (1 == nlk && 1 == out_idx) {
           const double* restrict ldt = KN[0][zl][i];
           const double* restrict ltt = KN[1][zl][i];
           double sum_nlk = 0.0;
@@ -5890,17 +5982,17 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
   if (NULL == w || fdiff2(cache[0], Ntable.random)) {
     // ladder order times integration_accuracy_gg; up to two panels per
     // lens bin (create_cosmo_nodes_lens)
-    const int hdi = abs(Ntable.high_def_integration);
-    const int szint = (0 == hdi) ? 128 :
-                         (1 == hdi) ? 256 :
-                         (2 == hdi) ? 512 :
-                         (hdi <= 4) ? 1024 :
-                         (5 == hdi) ? 2048 :
-                         (6 == hdi) ? 4096 : 8192;
+    const int hdi_level = abs(Ntable.high_def_integration);
+    const int gl_order = (0 == hdi_level) ? 128 :
+                         (1 == hdi_level) ? 256 :
+                         (2 == hdi_level) ? 512 :
+                         (hdi_level <= 4) ? 1024 :
+                         (5 == hdi_level) ? 2048 :
+                         (6 == hdi_level) ? 4096 : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
-    w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gg,
+    w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gg,
         2, "integration_accuracy_gg");
     cache[0] = Ntable.random;
   }
@@ -5934,15 +6026,15 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
     cn_all[zl] = create_cosmo_nodes_lens(zl, w);
   }
 
-  double* ep = (double*) malloc1d(nell);
+  double* ell_pf_mag = (double*) malloc1d(nell);
   for (int i=0; i<nell; i++) {
-    ep[i] = ells[i]*(ells[i] + 1.)/((ells[i] + 0.5)*(ells[i] + 0.5));
+    ell_pf_mag[i] = ells[i]*(ells[i] + 1.)/((ells[i] + 0.5)*(ells[i] + 0.5));
   }
 
-  C_gg_tomo_limber_work(cn_all, ells, ep, nell,
+  C_gg_tomo_limber_work(cn_all, ells, ell_pf_mag, nell,
                         out, out_lin, out_dd, out_dd_lin);
 
-  free(ep);
+  free(ell_pf_mag);
   for (int zl=0; zl<redshift.clustering_nbin; zl++) {
     free_cosmo_nodes(&cn_all[zl]);
   }
@@ -6027,7 +6119,8 @@ void C_gg_tomo_limber_nointerp_ells(
 // l = lmin, ..., lmax-1, written at their own index: Cl[nz][l].
 // Thin wrapper around C_gg_tomo_limber_nointerp_ells.
 //
-// Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with lmin = 1 and
+// Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with lmin = 1
+// and
 // lmax = limits.LMIN_tab = 20 for the multipoles below the interpolation
 // table; Cl[nz][0] is left untouched.
 //
@@ -6081,7 +6174,11 @@ void C_gg_tomo_limber_nointerp_batch(
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
-static struct { double** tab; double lim[3]; int nell; } gg_ = {0};
+static struct {
+  double** tab;
+  double lim[3];
+  int nell;
+} gg_ = {0};
 
 // ---------------------------------------------------------------------------
 // Galaxy clustering angular power spectrum C_l^gg with interpolation
@@ -6451,13 +6548,13 @@ const gsl_integration_glfixed_table* gg_pair_glrule(void)
   static gsl_integration_glfixed_table* w = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
   if (NULL == w || fdiff2(cache[0], Ntable.random)) {
-    const int hdi = abs(Ntable.high_def_integration);
+    const int hdi_level = abs(Ntable.high_def_integration);
     // The base ladder reaches 8192 nodes per panel at level 126.
     // integration_accuracy_gg then scales it (ceil(order*factor)). A
     // pair has up to four panels (three support panels and the
     // magnification foreground, create_cosmo_nodes_lens_pair), so the
     // scaled order times four must fit an int.
-    const int nsize_integration = (hdi < 126) ? 128 + 64*hdi : 8192;
+    const int nsize_integration = (hdi_level < 126) ? 128 + 64*hdi_level : 8192;
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
@@ -6815,9 +6912,9 @@ void C_gg_cross_tomo_limber_work(
     const cosmo_nodes* cn = &cn_all[0];
     const double a    = cn->data[CN_A][0];
     const double fK   = cn->data[CN_FK][0];
-    const double hoh0 = cn->data[CN_HOVERH0][0];
+    const double hoverh0 = cn->data[CN_HOVERH0][0];
     const double ell  = lx[0] + 0.5;
-    (void) W_gal(a, gg_cross_i[0], hoh0);
+    (void) W_gal(a, gg_cross_i[0], hoverh0);
     (void) Pdelta(ell/fK, a);
     if (NULL != table_lin || NULL != table_dd_lin || 1 == alpha2) {
       (void) p_lin(ell/fK, a);
@@ -6936,10 +7033,10 @@ void C_gg_cross_tomo_limber_work(
         }
         const double a = cn->data[CN_A][p];
         const double z = 1.0/a - 1.0;
-        const double hoh0 = cn->data[CN_HOVERH0][p];
+        const double hoverh0 = cn->data[CN_HOVERH0][p];
         const int bins[2] = {gg_cross_i[n], gg_cross_j[n]};
         for (int side=0; side<2; side++) {
-          WB[0][side][n][p] = W_gal(a, bins[side], hoh0);
+          WB[0][side][n][p] = W_gal(a, bins[side], hoverh0);
           WB[1][side][n][p] = gb1(z, bins[side]);
           if (1 == mag) {
             WB[2][side][n][p] = W_mag(a, cn->data[CN_FK][p], bins[side]);
@@ -7036,7 +7133,7 @@ void C_gg_cross_tomo_limber_work(
         // the multipole factor of the convergence, l(l+1)/(l+1/2)^2:
         // the angular Laplacian's l(l+1) over the Limber (l+1/2)^2,
         // built per ell as the auto work's callers build it
-        const double ep = lx[i]*(lx[i] + 1.)/(ell*ell);
+        const double ell_pf_mag = lx[i]*(lx[i] + 1.)/(ell*ell);
         // the four requested integrals of this (pair, multipole); an
         // output passed as NULL is never accumulated or stored
         double sum    = 0.0; // full kernels     x nonlinear P_delta
@@ -7087,14 +7184,14 @@ void C_gg_cross_tomo_limber_work(
           // such kernel, a pair multiplies two different ones
           const double K_i = dd_i + rsd_i;
           const double K_j = dd_j + rsd_j;
-          // each side's magnification row W_mag*ep*b_mag (WB rows 2 and
+          // each side's magnification row W_mag*ell_pf_mag*b_mag (WB rows 2 and
           // 3), added to its kernel for the full and linear sums only.
           // With mag = 0 the kernels stay K_i, K_j as they were, so the
           // sums below are the build without magnification bit for bit.
           const double KM_i = (1 == mag) ?
-            K_i + WB[2][0][n][p]*ep*WB[3][0][n][p] : K_i;
+            K_i + WB[2][0][n][p]*ell_pf_mag*WB[3][0][n][p] : K_i;
           const double KM_j = (1 == mag) ?
-            K_j + WB[2][1][n][p]*ep*WB[3][1][n][p] : K_j;
+            K_j + WB[2][1][n][p]*ell_pf_mag*WB[3][1][n][p] : K_j;
           // the redshift-space counterterm (has_alpha2_galaxies): each
           // bin's RSD kernel against the other bin's linear kernel
           // K = W_gal*b1 + W_RSD, half from each side, times k^2

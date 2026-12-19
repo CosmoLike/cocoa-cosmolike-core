@@ -1,44 +1,10 @@
 #include "cosmolike/cmb_data_vector/cosmo2D_wrapper_cmb.hpp"
-#include <string>
-#include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
-#include <cmath>
-
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
+#include <cstdlib>
 #include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
 
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
-
-#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
-
-// cosmolike
 #include "cosmolike/basics.h"
-#include "cosmolike/bias.h"
-#include "cosmolike/IA.h"
-#include "cosmolike/cosmo2D_scuts.h"
-#include "cosmolike/cosmo2D.h"
-#include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 
 namespace cosmolike_interface
 {

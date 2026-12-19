@@ -1,53 +1,16 @@
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_wrapper_cmb.hpp"
-#include <string>
+#include <cstdlib>
+#include <cmath>
 #include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
-#include <cmath>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
-#include <cmath>
-
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
-#include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
-
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
+#include <spdlog/spdlog.h>
 
-#include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
-#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
-
-// cosmolike
 #include "cosmolike/basics.h"
-#include "cosmolike/bias.h"
-#include "cosmolike/IA.h"
-#include "cosmolike/cosmo2D_wrapper.hpp"
-#include "cosmolike/cosmo2D_scuts.h"
-#include "cosmolike/cosmo2D.h"
-#include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
 
-using vector = arma::Col<double>;
-using matrix = arma::Mat<double>;
-using cube = arma::Cube<double>;
-
-
+namespace py = pybind11;
 
 namespace cosmolike_interface
 {
@@ -379,11 +342,13 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
-    spdlog::critical("{}: l array size = {}", "dlnC_ks_dlnk_tomo_limber_cpp", nl);
+    spdlog::critical("{}: l array size = {}",
+                     "dlnC_ks_dlnk_tomo_limber_cpp", nl);
     exit(1);
   }
   if (!(nk > 0)) {
-    spdlog::critical("{}: k array size = {}", "dlnC_ks_dlnk_tomo_limber_cpp", nk);
+    spdlog::critical("{}: k array size = {}",
+                     "dlnC_ks_dlnk_tomo_limber_cpp", nk);
     exit(1);
   }
   const int NSIZE = redshift.shear_nbin;

@@ -109,13 +109,12 @@
 //
 //   tab        - the cached table ([2][pairs][nlnk][nell] for ss,
 //                [nbin][nlnk][nell] for ks), owned by the builder
-//   lim        - its grid: [0..2] = ln l (min, max, step),
-//                [3..5] = ln k (min, max, step)
+//   grid       - named ln l and ln k bounds and steps
 //   nlnk, nell - node counts along ln k and ln l
 // ---------------------------------------------------------------------------
 static struct {
   double**** tab;
-  double lim[6];
+  scuts_log_grid grid;
   int nlnk;
   int nell;
 } dCss_ = {0};
@@ -295,8 +294,8 @@ double dC_ss_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double**** table;
-  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
-  static double lim[6];
+  // cached ln l and ln k grid bounds and steps
+  static scuts_log_grid grid;
   static int nell;
   static int nlnk;
   static double* lnkx = NULL; // fine ln k nodes
@@ -314,14 +313,14 @@ double dC_ss_dlnk_tomo_limber(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) tomo.shear_Npowerspectra) {
     nell = Ntable.N_ell[NODES_DENSE];
-    lim[0] = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
-    lim[1] = log(Ntable.LMAX + 1.);
-    lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.);
+    grid.lnl_min = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
+    grid.lnl_max = log(Ntable.LMAX + 1.);
+    grid.dlnl = (grid.lnl_max - grid.lnl_min) / ((double) nell - 1.);
 
     nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-    lim[3] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
-    lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
-    lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
+    grid.lnk_min = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
 
     if (table != NULL) {
       free(table);
@@ -329,9 +328,7 @@ double dC_ss_dlnk_tomo_limber(
     table = (double****) malloc4d(2, tomo.shear_Npowerspectra, nlnk, nell);
 
     dCss_.tab = table;
-    for (int j=0; j<6; j++) {
-      dCss_.lim[j] = lim[j];
-    }
+    dCss_.grid = grid;
     dCss_.nlnk = nlnk;
     dCss_.nell = nell;
   
@@ -339,15 +336,15 @@ double dC_ss_dlnk_tomo_limber(
       free(lnkx);
     }
     lnkx = (double*) malloc1d(nlnk);
-    for (int f=0; f<nlnk; f++) {
-      lnkx[f] = lim[3] + f*lim[5];
+    for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
+      lnkx[i_lnk] = grid.lnk_min + i_lnk*grid.dlnk;
     }
     if (lxv != NULL) {
       free(lxv);
     }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
-      lxv[i] = exp(lim[0] + i*lim[2]);
+      lxv[i] = exp(grid.lnl_min + i*grid.dlnl);
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
@@ -372,18 +369,18 @@ double dC_ss_dlnk_tomo_limber(
     }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
-    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
-    nlc = (nl_int > 3 && nl_int < nell) ? nl_int : nell;
-    dkc = (lim[4] - lim[3]) / ((double) nkc - 1.0);
-    dlc = (lim[1] - lim[0]) / ((double) nlc - 1.0);
+    nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
+    nlc = (nl_int >= SCUTS_MIN_CUBIC_NODES && nl_int < nell) ? nl_int : nell;
+    dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
+    dlc = (grid.lnl_max - grid.lnl_min) / ((double) nlc - 1.0);
     if (nkc < nlnk || nlc < nell) {
       lnkc = (double*) malloc1d(nkc);
-      for (int f=0; f<nkc; f++) {
-        lnkc[f] = lim[3] + f*dkc;
+      for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
+        lnkc[i_lnk] = grid.lnk_min + i_lnk*dkc;
       }
       lxc = (double*) malloc1d(nlc);
       for (int i=0; i<nlc; i++) {
-        lxc[i] = exp(lim[0] + i*dlc);
+        lxc[i] = exp(grid.lnl_min + i*dlc);
       }
       tabc = (double****) malloc4d(2, tomo.shear_Npowerspectra, nkc, nlc);
     }
@@ -432,9 +429,9 @@ double dC_ss_dlnk_tomo_limber(
       // (near-)unchanged
       #pragma omp parallel for collapse(2) schedule(static)
       for (int c=0; c<2; c++) {
-        for (int q=0; q<tomo.shear_Npowerspectra; q++) {
-          spline2d_upsample_uniform(tabc[c][q], nkc, nlc, dkc, dlc,
-                                    table[c][q], nlnk, nell);
+        for (int pair_idx=0; pair_idx<tomo.shear_Npowerspectra; pair_idx++) {
+          spline2d_upsample_uniform(tabc[c][pair_idx], nkc, nlc, dkc, dlc,
+                                    table[c][pair_idx], nlnk, nell);
         }
       }
     }
@@ -456,8 +453,8 @@ double dC_ss_dlnk_tomo_limber(
     log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
     exit(1);
   }
-  const int q = N_shear(ni, nj);
-  if (q < 0 || q > tomo.shear_Npowerspectra - 1) {
+  const int pair_idx = N_shear(ni, nj);
+  if (pair_idx < 0 || pair_idx > tomo.shear_Npowerspectra - 1) {
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
@@ -466,13 +463,13 @@ double dC_ss_dlnk_tomo_limber(
   }
   const double lnl = log(l);
   const double lnk = log(k);
-  if (lnk < lim[3] || lnk > lim[4] ||
-      lnl < lim[0] || lnl > lim[1]) {
+  if (lnk < grid.lnk_min || lnk > grid.lnk_max ||
+      lnl < grid.lnl_min || lnl > grid.lnl_max) {
     return 0.0;
   }
-  return interpol2d((1 == EE) ? table[0][q] : table[1][q],
-                    nlnk, lim[3], lim[4], lim[5], lnk,
-                    nell, lim[0], lim[1], lim[2], lnl);
+  return interpol2d((1 == EE) ? table[0][pair_idx] : table[1][pair_idx],
+                    nlnk, grid.lnk_min, grid.lnk_max, grid.dlnk, lnk,
+                    nell, grid.lnl_min, grid.lnl_max, grid.dlnl, lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -538,8 +535,8 @@ double dlnC_ss_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double**** table;
-  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
-  static double lim[6];
+  // cached ln l and ln k grid bounds and steps
+  static scuts_log_grid grid;
   static int nell;
   static int nlnk;
   static double* lnkx = NULL; // fine ln k nodes
@@ -557,14 +554,14 @@ double dlnC_ss_dlnk_tomo_limber(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) tomo.shear_Npowerspectra) {
     nell = Ntable.N_ell[NODES_DENSE];
-    lim[0] = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
-    lim[1] = log(Ntable.LMAX + 1.);
-    lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.);
+    grid.lnl_min = 0.0; // ln(l = 1): the grid covers every multipole l >= 1
+    grid.lnl_max = log(Ntable.LMAX + 1.);
+    grid.dlnl = (grid.lnl_max - grid.lnl_min) / ((double) nell - 1.);
 
     nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-    lim[3] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
-    lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
-    lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
+    grid.lnk_min = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
 
     if (table != NULL) {
       free(table);
@@ -575,15 +572,15 @@ double dlnC_ss_dlnk_tomo_limber(
       free(lnkx);
     }
     lnkx = (double*) malloc1d(nlnk);
-    for (int f=0; f<nlnk; f++) {
-      lnkx[f] = lim[3] + f*lim[5];
+    for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
+      lnkx[i_lnk] = grid.lnk_min + i_lnk*grid.dlnk;
     }
     if (lxv != NULL) {
       free(lxv);
     }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
-      lxv[i] = exp(lim[0] + i*lim[2]);
+      lxv[i] = exp(grid.lnl_min + i*grid.dlnl);
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
@@ -608,18 +605,18 @@ double dlnC_ss_dlnk_tomo_limber(
     }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
-    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
-    nlc = (nl_int > 3 && nl_int < nell) ? nl_int : nell;
-    dkc = (lim[4] - lim[3]) / ((double) nkc - 1.0);
-    dlc = (lim[1] - lim[0]) / ((double) nlc - 1.0);
+    nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
+    nlc = (nl_int >= SCUTS_MIN_CUBIC_NODES && nl_int < nell) ? nl_int : nell;
+    dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
+    dlc = (grid.lnl_max - grid.lnl_min) / ((double) nlc - 1.0);
     if (nkc < nlnk || nlc < nell) {
       lnkc = (double*) malloc1d(nkc);
-      for (int f=0; f<nkc; f++) {
-        lnkc[f] = lim[3] + f*dkc;
+      for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
+        lnkc[i_lnk] = grid.lnk_min + i_lnk*dkc;
       }
       lxc = (double*) malloc1d(nlc);
       for (int i=0; i<nlc; i++) {
-        lxc[i] = exp(lim[0] + i*dlc);
+        lxc[i] = exp(grid.lnl_min + i*dlc);
       }
       tabc = (double****) malloc4d(2, tomo.shear_Npowerspectra, nkc, nlc);
     }
@@ -648,9 +645,9 @@ double dlnC_ss_dlnk_tomo_limber(
       // (near-)unchanged
       #pragma omp parallel for collapse(2) schedule(static)
       for (int c=0; c<2; c++) {
-        for (int q=0; q<tomo.shear_Npowerspectra; q++) {
-          spline2d_upsample_uniform(tabc[c][q], nkc, nlc, dkc, dlc,
-                                    table[c][q], nlnk, nell);
+        for (int pair_idx=0; pair_idx<tomo.shear_Npowerspectra; pair_idx++) {
+          spline2d_upsample_uniform(tabc[c][pair_idx], nkc, nlc, dkc, dlc,
+                                    table[c][pair_idx], nlnk, nell);
         }
       }
     }
@@ -672,8 +669,8 @@ double dlnC_ss_dlnk_tomo_limber(
     log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
     exit(1);
   }
-  const int q = N_shear(ni, nj);
-  if (q < 0 || q > tomo.shear_Npowerspectra - 1) {
+  const int pair_idx = N_shear(ni, nj);
+  if (pair_idx < 0 || pair_idx > tomo.shear_Npowerspectra - 1) {
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
@@ -682,13 +679,13 @@ double dlnC_ss_dlnk_tomo_limber(
   }
   const double lnl = log(l);
   const double lnk = log(k);
-  if (lnk < lim[3] || lnk > lim[4] ||
-      lnl < lim[0] || lnl > lim[1]) {
+  if (lnk < grid.lnk_min || lnk > grid.lnk_max ||
+      lnl < grid.lnl_min || lnl > grid.lnl_max) {
     return 0.0;
   }
-  return interpol2d((1 == EE) ? table[0][q] : table[1][q],
-                    nlnk, lim[3], lim[4], lim[5], lnk,
-                    nell, lim[0], lim[1], lim[2], lnl);
+  return interpol2d((1 == EE) ? table[0][pair_idx] : table[1][pair_idx],
+                    nlnk, grid.lnk_min, grid.lnk_max, grid.dlnk, lnk,
+                    nell, grid.lnl_min, grid.lnl_max, grid.dlnl, lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -842,11 +839,14 @@ void RF_C_ss_tomo_limber_work(
                     / ((double) nlnk - 1.0);
   const double lnk1 = lnk0 + (nlnk - 1)*dx;
   double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
-  for (int f = 0; f < nlnk; f++) {
-    kv[f] = exp(lnk0 + f*dx);
+
+  for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
+    kv[i_lnk] = exp(lnk0 + i_lnk*dx);
   }
+
   // build the cached dlnC table (and the statics it warms) single-threaded
   (void) dlnC_ss_dlnk_tomo_limber(1.0, lx[0], Z1(0), Z2(0), 1);
+
   #pragma omp parallel
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
@@ -859,12 +859,14 @@ void RF_C_ss_tomo_limber_work(
           const int Z2NZ = Z2(nz);
           const double l = lx[i];
           const int EEflag = (0 == ee) ? 1 : 0;
-          for (int f = 0; f < nlnk; f++) {
-            prof[f] = dlnC_ss_dlnk_tomo_limber(kv[f], l, Z1NZ, Z2NZ, EEflag);
+          for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
+            prof[i_lnk] = dlnC_ss_dlnk_tomo_limber(
+                kv[i_lnk], l, Z1NZ, Z2NZ, EEflag);
           }
           cum[0] = 0.0;
-          for (int f = 1; f < nlnk; f++) {
-            cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
+          for (int i_lnk = 1; i_lnk < nlnk; i_lnk++) {
+            cum[i_lnk] = cum[i_lnk-1] +
+                         scuts_abs_lin_full(prof[i_lnk-1], prof[i_lnk], dx);
           }
           const double total_abs_int = cum[nlnk-1];
           for (int m = 0; m < nkmax; m++) {
@@ -886,8 +888,9 @@ void RF_C_ss_tomo_limber_work(
                     scuts_abs_lin_part(prof[j], prof[j+1], dx,
                                        (grid_pos - j)*dx);
             }
-            table[ee][nz][m][i] = (fabs(total_abs_int) > 1e-300) ?
-                                  num/total_abs_int : 0.0;
+            table[ee][nz][m][i] =
+                (fabs(total_abs_int) > SCUTS_MIN_RESPONSE_NORM) ?
+                num/total_abs_int : 0.0;
           }
         }
       }
@@ -991,18 +994,18 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     for (int i=0; i<Ntable.Ntheta; i++)
     { // Cocoa: do not thread (static variables inside set_bin_average
       // are initialized on first call)
-      bin_avg r = set_bin_average(i, 0);
-      xmin[i] = r.xmin;
-      xmax[i] = r.xmax;
+      bin_avg avg = set_bin_average(i, 0);
+      xmin[i] = avg.xmin;
+      xmax[i] = avg.xmax;
     }
     #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<Ntable.Ntheta; i++) {
       for (int l=0; l<(Ntable.LMAX+1); l++) {
-        bin_avg r   = set_bin_average(i, l);
-        Pmin[i][l]  = r.Pmin;
-        Pmax[i][l]  = r.Pmax;
-        dPmin[i][l] = r.dPmin;
-        dPmax[i][l] = r.dPmax;
+        bin_avg avg   = set_bin_average(i, l);
+        Pmin[i][l]  = avg.Pmin;
+        Pmax[i][l]  = avg.Pmax;
+        dPmin[i][l] = avg.dPmin;
+        dPmax[i][l] = avg.dPmax;
       }
     }
     for (int i=0; i<Ntable.Ntheta; i++) {
@@ -1084,8 +1087,8 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
   for (int p=0; p<2; p++) {
     for (int nz=0; nz<NSIZE; nz++) {
       for (int i=0; i<Ntable.Ntheta; i++) {
-        const int q = nz * Ntable.Ntheta + i;
-        ans[p][q] = 0.0;
+        const int flat_idx = nz * Ntable.Ntheta + i;
+        ans[p][flat_idx] = 0.0;
       }
     }
   }
@@ -1097,7 +1100,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     (void) dC_ss_dlnk_tomo_limber(k, (double) limits.LMIN_tab,
                                   Z1(0), Z2(0), 1);
     // dC_ss/dlnk at this k on the dC table's own multipole log-grid.
-    // lnl_min/dlnl must reproduce the dC table's ln l grid (lim[0], lim[2])
+    // lnl_min/dlnl must reproduce the dC table's ln l grid
     // exactly: the exact-node read here, and limber_fill_interp's
     // inverse map below, rely on the two grids being the same
     const int nell = Ntable.N_ell[NODES_DENSE];
@@ -1110,7 +1113,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     // through the dCss_ struct instead of one scalar lookup per
     // entry (cache-key checks, bin mapping, bilinear read, nell x
     // pairs times per k)
-    const double k_pos = (log(k) - dCss_.lim[3])/dCss_.lim[5];
+    const double k_pos = (log(k) - dCss_.grid.lnk_min)/dCss_.grid.dlnk;
     int k_idx = (int) k_pos;
     if (k_idx > dCss_.nlnk - 2) { // 1-ulp division overshoot near kmax
       k_idx = dCss_.nlnk - 2;
@@ -1145,7 +1148,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     for (int p=0; p<2; p++) {
       for (int nz=0; nz<NSIZE; nz++) {
         for (int i=0; i<Ntable.Ntheta; i++) {
-          const int q = nz * Ntable.Ntheta + i;
+          const int flat_idx = nz * Ntable.Ntheta + i;
           // ans rows are p = 0 -> xi+, p = 1 -> xi-, while xi_pm_tomo
           // takes 1 = xi+, 0 = xi-: hence the 1 - p index flip (its
           // last argument is the limber flag, 1 = Limber). Double
@@ -1153,13 +1156,14 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
           // stays 0 without reading xi, and a ~0 xi denominator maps
           // to 0, so the ratio never blows up where the signal
           // vanishes
-          const double dxipmdlnk = ans[p][q];
-          if (fabs(ans[p][q])>1.e-50) {
+          const double dxipmdlnk = ans[p][flat_idx];
+          if (fabs(ans[p][flat_idx])>SCUTS_MIN_SIGNAL_ABS) {
             const double xipm = xi_pm_tomo(1 - p, i, Z1(nz), Z2(nz), 1);
-            ans[p][q] = (fabs(xipm) > 1.e-50) ? dxipmdlnk/xipm : 0.0;
+            ans[p][flat_idx] = (fabs(xipm) > SCUTS_MIN_SIGNAL_ABS) ?
+                        dxipmdlnk/xipm : 0.0;
           }
           else {
-            ans[p][q] = 0.0;
+            ans[p][flat_idx] = 0.0;
           }
         }
       }
@@ -1225,8 +1229,8 @@ double dlnxi_dlnk_pm_tomo(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table = NULL;
-  // lim = ln k grid: [0..2] = (min, max, step); [3..5] unused here
-  static double lim[6];
+  // cached ln k grid bounds and step
+  static scuts_lnk_grid grid;
   static int nlnk;
   static int nkc = 0;     // used coarse ln k count (= nlnk when exact)
   static double dkc = 0.; // coarse grid spacing in ln k
@@ -1244,9 +1248,9 @@ double dlnxi_dlnk_pm_tomo(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) NSIZE) {
     nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-    lim[0] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
-    lim[1] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
-    lim[2] = (lim[1] - lim[0]) / ((double) nlnk - 1.);
+    grid.lnk_min = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
+    grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
+    grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
     if (table != NULL) {
       free(table);
     }
@@ -1277,23 +1281,23 @@ double dlnxi_dlnk_pm_tomo(
       cspl = NULL;
     }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
-    nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
-    dkc = (lim[1] - lim[0]) / ((double) nkc - 1.0);
+    nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
+    dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
     if (nkc < nlnk) {
       qidx = (int*) malloc(sizeof(int)*nlnk);
       qdel = (double*) malloc1d(nlnk);
-      for (int f=0; f<nlnk; f++) {
-        // fine node f -> its coarse interval and offset: both grids
+      for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
+        // fine node i_lnk -> its coarse interval and offset: both grids
         // are uniform in ln k with shared endpoints, so the map is
         // arithmetic and a cast, clamped onto the last interval
         // against a 1-ulp division overshoot near the top endpoint
-        const double r = (double) f * lim[2] / dkc;
-        int j = (int) r;
+        const double grid_pos = (double) i_lnk * grid.dlnk / dkc;
+        int j = (int) grid_pos;
         if (j > nkc - 2) {
           j = nkc - 2;
         }
-        qidx[f] = j;
-        qdel[f] = (r - j) * dkc;
+        qidx[i_lnk] = j;
+        qdel[i_lnk] = (grid_pos - j) * dkc;
       }
       tabc = (double***) malloc3d(2, NSIZE*Ntable.Ntheta, nkc);
       cspl = (double***) malloc3d(2, NSIZE*Ntable.Ntheta, nkc);
@@ -1313,16 +1317,17 @@ double dlnxi_dlnk_pm_tomo(
       // unchanged dense ln k grid (spline_coeffs_uniform + Horner at
       // the offsets precomputed in the rebuild block above)
       //
-      // the f loop stays serial: every nointerp call runs its own
+      // the i_lnk loop stays serial: every nointerp call runs its own
       // OpenMP-parallel fills inside, so threading it here would
       // only nest parallel regions
-      for (int f=0; f<nkc; f++) {
-        double** tmp = dlnxi_dlnk_pm_tomo_nointerp(exp(lim[0] + f*dkc));
+      for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
+        double** tmp =
+            dlnxi_dlnk_pm_tomo_nointerp(exp(grid.lnk_min + i_lnk*dkc));
         for (int p=0; p<2; p++) {
           for (int nz=0; nz<NSIZE; nz++) {
             for (int i=0; i<Ntable.Ntheta; i++) {
-              const int q = nz * Ntable.Ntheta + i;
-              tabc[p][q][f] = tmp[p][q];
+              const int flat_idx = nz * Ntable.Ntheta + i;
+              tabc[p][flat_idx][i_lnk] = tmp[p][flat_idx];
             }
           }
         }
@@ -1331,8 +1336,8 @@ double dlnxi_dlnk_pm_tomo(
       const int nrows = NSIZE*Ntable.Ntheta;
       #pragma omp parallel for collapse(2) schedule(static)
       for (int p=0; p<2; p++) {
-        for (int q=0; q<nrows; q++) {
-          spline_coeffs_uniform(tabc[p][q], nkc, dkc, cspl[p][q]);
+        for (int flat_idx=0; flat_idx<nrows; flat_idx++) {
+          spline_coeffs_uniform(tabc[p][flat_idx], nkc, dkc, cspl[p][flat_idx]);
         }
       }
       // Evaluate each row's spline at every fine ln k node, in
@@ -1351,31 +1356,32 @@ double dlnxi_dlnk_pm_tomo(
       // j and offset u, precomputed once in the rebuild block.
       #pragma omp parallel for collapse(3) schedule(static)
       for (int p=0; p<2; p++) {
-        for (int q=0; q<nrows; q++) {
-          for (int f=0; f<nlnk; f++) {
-            const double* restrict y = tabc[p][q];
-            const double* restrict cc = cspl[p][q];
-            const int j = qidx[f];
+        for (int flat_idx=0; flat_idx<nrows; flat_idx++) {
+          for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
+            const double* restrict y = tabc[p][flat_idx];
+            const double* restrict cc = cspl[p][flat_idx];
+            const int j = qidx[i_lnk];
             const double b = (y[j+1] - y[j])/dkc
                              - dkc*(cc[j+1] + 2.0*cc[j])/3.0;
             const double d = (cc[j+1] - cc[j])/(3.0*dkc);
-            table[p][q][f] =
-                y[j] + qdel[f]*(b + qdel[f]*(cc[j] + qdel[f]*d));
+            table[p][flat_idx][i_lnk] =
+                y[j] + qdel[i_lnk]*(b + qdel[i_lnk]*(cc[j] + qdel[i_lnk]*d));
           }
         }
       }
     }
     else {
-      // exact build: one nointerp call per dense ln k node (the f
+      // exact build: one nointerp call per dense ln k node (the i_lnk
       // loop stays serial - each call parallelizes internally - and
       // each call returns every row at that node)
-      for (int f=0; f<nlnk; f++) {
-        double** tmp = dlnxi_dlnk_pm_tomo_nointerp(exp(lim[0] + f*lim[2]));
+      for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
+        double** tmp =
+            dlnxi_dlnk_pm_tomo_nointerp(exp(grid.lnk_min + i_lnk*grid.dlnk));
         for (int p=0; p<2; p++) {
           for (int nz=0; nz<NSIZE; nz++) {
             for (int i=0; i<Ntable.Ntheta; i++) {
-              const int q = nz * Ntable.Ntheta + i;
-              table[p][q][f] = tmp[p][q];
+              const int flat_idx = nz * Ntable.Ntheta + i;
+              table[p][flat_idx][i_lnk] = tmp[p][flat_idx];
             }
           }
         }
@@ -1399,8 +1405,8 @@ double dlnxi_dlnk_pm_tomo(
     exit(1);
   }
   const int ntomo = N_shear(ni, nj);
-  const int q = ntomo*Ntable.Ntheta + nt;
-  if (q < 0 || q > NSIZE*Ntable.Ntheta - 1) {
+  const int flat_idx = ntomo*Ntable.Ntheta + nt;
+  if (flat_idx < 0 || flat_idx > NSIZE*Ntable.Ntheta - 1) {
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
@@ -1408,11 +1414,11 @@ double dlnxi_dlnk_pm_tomo(
     return 0.0;
   }
   const double lnk = log(k);
-  if (lnk < lim[0] || lnk > lim[1]) {
+  if (lnk < grid.lnk_min || lnk > grid.lnk_max) {
     return 0.0;
   }
-  return interpol1d((pm > 0) ? table[0][q] : table[1][q],
-                    nlnk, lim[0], lim[1], lim[2], lnk);
+  return interpol1d((pm > 0) ? table[0][flat_idx] : table[1][flat_idx],
+                    nlnk, grid.lnk_min, grid.lnk_max, grid.dlnk, lnk);
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,12 +1506,15 @@ void RF_xi_tomo_limber_work(
                     / ((double) nlnk - 1.0);
   const double lnk1 = lnk0 + (nlnk - 1)*dx;
   double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
-  for (int f = 0; f < nlnk; f++) {
-    kv[f] = exp(lnk0 + f*dx);
+
+  for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
+    kv[i_lnk] = exp(lnk0 + i_lnk*dx);
   }
+
   // build the k-cached dlnxi table single-threaded before the parallel
   // region below reads it
   (void) dlnxi_dlnk_pm_tomo(1.0, 1, 0, Z1(0), Z2(0));
+
   #pragma omp parallel
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
@@ -1517,12 +1526,13 @@ void RF_xi_tomo_limber_work(
           const int Z1NZ = Z1(nz);
           const int Z2NZ = Z2(nz);
           const int pm = 1 - sp; // the lookup's flag: 1 = xi_+
-          for (int f = 0; f < nlnk; f++) {
-            prof[f] = dlnxi_dlnk_pm_tomo(kv[f], pm, nt, Z1NZ, Z2NZ);
+          for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
+            prof[i_lnk] = dlnxi_dlnk_pm_tomo(kv[i_lnk], pm, nt, Z1NZ, Z2NZ);
           }
           cum[0] = 0.0;
-          for (int f = 1; f < nlnk; f++) {
-            cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
+          for (int i_lnk = 1; i_lnk < nlnk; i_lnk++) {
+            cum[i_lnk] = cum[i_lnk-1] +
+                         scuts_abs_lin_full(prof[i_lnk-1], prof[i_lnk], dx);
           }
           const double total_abs_int = cum[nlnk-1];
           for (int m = 0; m < nkmax; m++) {
@@ -1544,8 +1554,9 @@ void RF_xi_tomo_limber_work(
                     scuts_abs_lin_part(prof[j], prof[j+1], dx,
                                        (grid_pos - j)*dx);
             }
-            table[sp][nz][m][nt] = (fabs(total_abs_int) > 1e-300) ?
-                                  num/total_abs_int : 0.0;
+            table[sp][nz][m][nt] =
+                (fabs(total_abs_int) > SCUTS_MIN_RESPONSE_NORM) ?
+                num/total_abs_int : 0.0;
           }
         }
       }
@@ -2389,17 +2400,17 @@ void w_gg_kwindow_tomo(
   // serial, as in w_gg_tomo: the first call of set_bin_average fills its
   // own static Legendre tables
   for (int i=0; i<Ntable.Ntheta; i++) {
-    bin_avg r = set_bin_average(i, 0);
-    xmin[i] = r.xmin;
-    xmax[i] = r.xmax;
+    bin_avg avg = set_bin_average(i, 0);
+    xmin[i] = avg.xmin;
+    xmax[i] = avg.xmax;
   }
 
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i=0; i<Ntable.Ntheta; i++) {
     for (int l=0; l<(Ntable.LMAX+1); l++) {
-      bin_avg r = set_bin_average(i, l);
-      Pmin[i][l] = r.Pmin;
-      Pmax[i][l] = r.Pmax;
+      bin_avg avg = set_bin_average(i, l);
+      Pmin[i][l] = avg.Pmin;
+      Pmax[i][l] = avg.Pmax;
     }
   }
 
@@ -2427,17 +2438,19 @@ void w_gg_kwindow_tomo(
   // nodes are those of the shared table bit for bit; window on, they
   // carry the step. Either way the shared table is never written.
   //
-  //   lim[0] = ln of the first node, lim[1] = ln of the last node,
-  //   lim[2] = the node spacing in ln l
+  //   lnl_min = ln of the first node, lnl_max = ln of the last node,
+  //   dlnl = the node spacing in ln l
   const int nell = Ntable.N_ell[NODES_DENSE];
-  double lim[3];
-  lim[0] = log(fmax(limits.LMIN_tab, 1.0));
-  lim[1] = log(Ntable.LMAX + 1);
-  lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.0);
+  double lnl_min;
+  double lnl_max;
+  double dlnl;
+  lnl_min = log(fmax(limits.LMIN_tab, 1.0));
+  lnl_max = log(Ntable.LMAX + 1);
+  dlnl = (lnl_max - lnl_min) / ((double) nell - 1.0);
 
   double* lx = (double*) malloc1d(nell);
   for (int i=0; i<nell; i++) {
-    lx[i] = exp(lim[0] + i*lim[2]);
+    lx[i] = exp(lnl_min + i*dlnl);
   }
   double** table = (double**) malloc2d(NSIZE, nell);  // [lens bin][node]
   double** Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -2507,7 +2520,7 @@ void w_gg_kwindow_tomo(
     const double* tab[1] = { table[nz] };
     double* dst[1] = { Cl[nz] };
     limber_fill_interp(1, tab, dst, lfill, Ntable.LMAX, lnell,
-                       lim[0], 1.0/lim[2], nell);
+                       lnl_min, 1.0/dlnl, nell);
   }
 
   // --- 3. THE LEGENDRE SUMS ---

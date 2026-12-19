@@ -28,7 +28,8 @@ enum {
   CN_FK,        // comoving distance chi(a) (= f_K for flat cosmology)
   CN_GROWFAC,   // linear growth factor D(a) = growfac(a)
   CN_HOVERH0,   // H(a)/H0 computed via hoverh0v2(a, dchi/da)
-  CN_DCHIDA,    // dchi/da from chi_all(a) - used in the Limber prefactor dchi/da / fK^2
+  // dchi/da from chi_all(a) - used in the Limber prefactor dchi/da / fK^2
+  CN_DCHIDA,
   CN_NPARAMS    // total number of columns (auto-set by enum)
 };
 
@@ -65,7 +66,8 @@ double xi_pm_tomo(
   );
 
 // gs in real space
-double w_gammat_tomo(const int nt, const int ni, const int nj, const int limber);
+double w_gammat_tomo(const int nt, const int ni, const int nj,
+    const int limber);
 
 double w_gg_tomo(const int nt, const int ni, const int nj, const int limber);
 
@@ -352,19 +354,19 @@ void C_gg_cross_tomo_limber_nointerp_ells(
   );
 // Read the cached spectra at every integer multipole in [lmin, lmax).
 void C_ss_tomo_limber_fill(
-    const int nz,                       // tomographic pair index (0..shear_Npowerspectra-1)
+    const int nz,                       // shear pair index
     const int lmin,                     // first multipole to fill (inclusive)
     const int lmax,                     // last multipole to fill (exclusive)
-    const double* RESTRICT ln_ell,      // precomputed log(l) array, indexed by l
+    const double* RESTRICT ln_ell, // precomputed log(l) array, indexed by l
     double* RESTRICT out_EE,            // output EE C_l array, indexed by l
     double* RESTRICT out_BB             // output BB C_l array, indexed by l
   );
 void C_gs_tomo_limber_fill(
-    const int nz,                    // tomographic pair index (0..ggl_Npowerspectra-1)
+    const int nz,                    // lens-source pair index
     const int lmin,                  // first multipole to fill (inclusive)
     const int lmax,                  // last multipole to fill (exclusive)
     const double* RESTRICT ln_ell,   // precomputed log(l) array, indexed by l
-    double* RESTRICT out            // output C_l array, indexed by l
+    double* RESTRICT out             // output C_l array, indexed by l
   );
 void C_gg_tomo_limber_fill(
     const int nz,

@@ -1,3 +1,5 @@
+#pragma once
+
 #include <climits>
 #include <cstdint>
 #include <string>
@@ -11,13 +13,12 @@
 #include <array>
 #include <random>
 #include <variant>
-#include <cmath> 
 #include <string_view>
 #include <optional>
 #include <tuple>
+#include <utility>
 
 // SPDLOG
-//#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/cfg/env.h>
@@ -51,9 +52,6 @@
 #include <pybind11/stl.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pytypes.h>
-
-#ifndef __COSMOLIKE_GENERIC_INTERFACE_HPP
-#define __COSMOLIKE_GENERIC_INTERFACE_HPP
 
 namespace cosmolike_interface
 {
@@ -184,7 +182,7 @@ class PointMass
     ~PointMass() = default;
 
     void set_pm_vector(arma::Col<double> pm)  {
-      this->pm_ = pm;
+      this->pm_ = std::move(pm);
       return;
     }
     arma::Col<double> get_pm_vector() const {
@@ -195,6 +193,7 @@ class PointMass
     arma::Col<double> pm_;
     PointMass() = default;
     PointMass(PointMass const&) = delete;
+    PointMass& operator=(const PointMass&) = delete;
 };
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -237,7 +236,7 @@ void init_accuracy_boost(
   );
 
 void init_binning_fourier(
-    const int Ncl,
+    const int nells,
     const int lmin,
     const int lmax,
     const int lmax_shear
@@ -273,23 +272,24 @@ void init_survey(
   
 
 void set_nuisance_clustering_photoz(
-    arma::Col<double> CP
+    arma::Col<double> photoz_shift_l
   );
 
-void set_nuisance_clustering_photoz_stretch(arma::Col<double> CPS);
+void set_nuisance_clustering_photoz_stretch(arma::Col<double> photoz_stretch_l);
 
 
 void set_nuisance_shear_calib(
-    arma::Col<double> M
+    arma::Col<double> shear_m
   );
 
 void set_nuisance_shear_photoz(
-    arma::Col<double> SP
+    arma::Col<double> photoz_shift_s
   );
 
 arma::Col<double> compute_binning_real_space();
 
-arma::Col<double> compute_add_baryons_pcs(arma::Col<double> Q, arma::Col<double> dv);
+arma::Col<double> compute_add_baryons_pcs(
+    arma::Col<double> Q, arma::Col<double> dv);
 
 
 // Physical blocks are assembled in file order. The mask is read only
@@ -318,4 +318,3 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 #include "cosmolike/baryons_interface.hpp"
 #include "cosmolike/redshift_spline_interface.hpp"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_interface.hpp"
-#endif

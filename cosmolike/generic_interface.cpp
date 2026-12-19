@@ -8,12 +8,9 @@
 using namespace std::literals; // enables "sv" literal
 
 // Python Binding
-namespace py = pybind11;
 
 // boost library
 #include <boost/algorithm/string.hpp>
-#include <boost/algorithm/string/replace.hpp>
-#include <boost/lexical_cast.hpp>
 
 // std::isnan: -ffast-math (through -ffinite-math-only) optimizes the
 // check away at run time, so the NaN guards below need builds without
@@ -21,8 +18,6 @@ namespace py = pybind11;
 
 using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
-using cube = arma::Cube<double>;
-using spdlog::info;
 using spdlog::debug;
 using spdlog::critical;
 // Interface functions take and return arma types (arma::Col, arma::Mat,
@@ -186,7 +181,24 @@ void initial_setup()
 // setter such as init_fpt_internal_boost wrote before the boost call;
 // baselines kept for the whole process would silently hand it the first
 // build's values instead.
-static int boost_base[MAX_SIZE_ARRAYS*MAX_SIZE_ARRAYS];
+struct BoostBaselines {
+  int n_a = 0;
+  int ell_dense = 0;
+  int dcdlnk_dense = 0;
+  int nz_fine_factor = 0;
+  int ell_coarse = 0;
+  int dcdlnk_coarse = 0;
+  int halo_mass_coarse = 0;
+  int halo_uks_lnc = 0;
+  int halo_uks_lnz = 0;
+  int halo_nfw = 0;
+  int halo_na_lens = 0;
+  int halo_ia_na = 0;
+  int sigma_gauss_nr = 0;
+  int sigma_gauss_na = 0;
+  int sigma_gauss_ninv = 0;
+};
+static BoostBaselines boost_base;
 static double fpt_boost_base = 0.0;
 // the last accuracy boost, which N_a reads together with
 // Ntable.N_a_refinement (set_n_a below)
@@ -194,9 +206,7 @@ static double n_a_accuracy_boost = 1.0;
 
 static void reset_boost_baselines(void)
 {
-  for (int i=0; i<MAX_SIZE_ARRAYS*MAX_SIZE_ARRAYS; i++) {
-    boost_base[i] = 0;
-  }
+  boost_base = {};
   fpt_boost_base = 0.0;
   reset_nonlimber_accuracy_baseline();
   n_a_accuracy_boost = 1.0;
@@ -204,7 +214,7 @@ static void reset_boost_baselines(void)
 
 // ---------------------------------------------------------------------------
 // The size of the scale-factor grid of the lensing-efficiency tables,
-// Ntable.N_a, from its unboosted value boost_base[0], the last accuracy
+// Ntable.N_a, from its unboosted value boost_base.n_a, the last accuracy
 // boost and Ntable.N_a_refinement. init_accuracy_boost and
 // init_lensing_efficiency_refinement both call it, so the same rule holds
 // whichever of the two runs last.
@@ -221,10 +231,10 @@ static void set_n_a(void)
   if (n_a_accuracy_boost > 1.0) {
     const int m = static_cast<int>(
       fmin(pow(2.0, ceil(log2(n_a_accuracy_boost))), 16.0));
-    Ntable.N_a = (boost_base[0] - 1)*m*Ntable.N_a_refinement + 1;
+    Ntable.N_a = (boost_base.n_a - 1)*m*Ntable.N_a_refinement + 1;
   }
   else {
-    const int n = static_cast<int>(ceil(boost_base[0]*n_a_accuracy_boost));
+    const int n = static_cast<int>(ceil(boost_base.n_a*n_a_accuracy_boost));
     Ntable.N_a = (n - 1)*Ntable.N_a_refinement + 1;
   }
 }
@@ -264,8 +274,8 @@ void init_lensing_efficiency_refinement(const int refinement)
   }
   // capture the unboosted size, as init_accuracy_boost does, when this
   // setter runs first in the setup
-  if (0 == boost_base[0]) {
-    boost_base[0] = Ntable.N_a;
+  if (0 == boost_base.n_a) {
+    boost_base.n_a = Ntable.N_a;
   }
   Ntable.N_a_refinement = refinement;
   set_n_a();
@@ -418,17 +428,23 @@ void init_accuracy_boost(
   // data-vector changes of delta^T C^-1 delta <= 1e-4.
   // Boost <= 1 (the emulator path asks for 0.35) keeps ceil(baseline*boost).
   // set_n_a applies the rule, with the lensing-efficiency refinement on top.
-  if (0 == boost_base[0]) boost_base[0] = Ntable.N_a;
+  if (0 == boost_base.n_a) {
+    boost_base.n_a = Ntable.N_a;
+  }
   n_a_accuracy_boost = accuracy_boost;
   set_n_a();
 
-  if (0 == boost_base[1]) boost_base[1] = Ntable.N_ell[NODES_DENSE];
+  if (0 == boost_base.ell_dense) {
+    boost_base.ell_dense = Ntable.N_ell[NODES_DENSE];
+  }
   Ntable.N_ell[NODES_DENSE] =
-      static_cast<int>(ceil(boost_base[1]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.ell_dense*accuracy_boost));
 
-  if (0 == boost_base[2]) boost_base[2] = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  if (0 == boost_base.dcdlnk_dense) {
+    boost_base.dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  }
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
-      static_cast<int>(ceil(boost_base[2]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.dcdlnk_dense*accuracy_boost));
 
   apply_nonlimber_accuracy_boost(accuracy_boost);
   // Above one, this boost also tightens the early-exit tolerances in
@@ -437,38 +453,59 @@ void init_accuracy_boost(
   Ntable.accuracy_boost = accuracy_boost;
   debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
 
-  if (0 == boost_base[4]) boost_base[4] = Ntable.nz_fine_sampling_factor;
+  if (0 == boost_base.nz_fine_factor) {
+    boost_base.nz_fine_factor = Ntable.nz_fine_sampling_factor;
+  }
   Ntable.nz_fine_sampling_factor =
-      static_cast<int>(ceil(boost_base[4]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.nz_fine_factor*accuracy_boost));
 
-  if (0 == boost_base[5]) boost_base[5] = Ntable.N_ell[NODES_COARSE];
+  if (0 == boost_base.ell_coarse) {
+    boost_base.ell_coarse = Ntable.N_ell[NODES_COARSE];
+  }
   Ntable.N_ell[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base[5]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.ell_coarse*accuracy_boost));
 
-  if (0 == boost_base[6]) boost_base[6] = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+  if (0 == boost_base.dcdlnk_coarse) {
+    boost_base.dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+  }
   Ntable.dCX_dlnk_nlnk[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base[6]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.dcdlnk_coarse*accuracy_boost));
 
-  if (0 == boost_base[7]) boost_base[7] = Ntable.N_M[NODES_COARSE];
+  if (0 == boost_base.halo_mass_coarse) {
+    boost_base.halo_mass_coarse = Ntable.N_M[NODES_COARSE];
+  }
   Ntable.N_M[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base[7]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.halo_mass_coarse*accuracy_boost));
 
-  if (0 == boost_base[8]) boost_base[8] = Ntable.halo_uks_n[UKS_N_LNC];
+  if (0 == boost_base.halo_uks_lnc) {
+    boost_base.halo_uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
+  }
   Ntable.halo_uks_n[UKS_N_LNC] =
-      static_cast<int>(ceil(boost_base[8]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.halo_uks_lnc*accuracy_boost));
 
-  if (0 == boost_base[9]) boost_base[9] = Ntable.halo_uks_n[UKS_N_LNZ];
+  if (0 == boost_base.halo_uks_lnz) {
+    boost_base.halo_uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
+  }
   Ntable.halo_uks_n[UKS_N_LNZ] =
-      static_cast<int>(ceil(boost_base[9]*accuracy_boost));
+      static_cast<int>(ceil(boost_base.halo_uks_lnz*accuracy_boost));
 
-  if (0 == boost_base[10]) boost_base[10] = Ntable.halo_nfw_n;
-  Ntable.halo_nfw_n = static_cast<int>(ceil(boost_base[10]*accuracy_boost));
+  if (0 == boost_base.halo_nfw) {
+    boost_base.halo_nfw = Ntable.halo_nfw_n;
+  }
+  Ntable.halo_nfw_n =
+      static_cast<int>(ceil(boost_base.halo_nfw*accuracy_boost));
 
-  if (0 == boost_base[11]) boost_base[11] = Ntable.halo_na_lens;
-  Ntable.halo_na_lens = static_cast<int>(ceil(boost_base[11]*accuracy_boost));
+  if (0 == boost_base.halo_na_lens) {
+    boost_base.halo_na_lens = Ntable.halo_na_lens;
+  }
+  Ntable.halo_na_lens =
+      static_cast<int>(ceil(boost_base.halo_na_lens*accuracy_boost));
 
-  if (0 == boost_base[12]) boost_base[12] = Ntable.halo_ia_na;
-  Ntable.halo_ia_na = static_cast<int>(ceil(boost_base[12]*accuracy_boost));
+  if (0 == boost_base.halo_ia_na) {
+    boost_base.halo_ia_na = Ntable.halo_ia_na;
+  }
+  Ntable.halo_ia_na =
+      static_cast<int>(ceil(boost_base.halo_ia_na*accuracy_boost));
 
   // The Gaussian variance tables of cosmo3D.c are interpolation grids
   // with fixed endpoints (the lnR window, [a_min, 1], and each row's
@@ -476,33 +513,41 @@ void init_accuracy_boost(
   // scheme: node counts (baseline - 1)*m + 1 keep every coarser grid's
   // nodes a subset of every finer grid's, and a boost comparison sees
   // only added resolution, never re-placed nodes.
-  if (0 == boost_base[13]) boost_base[13] = Ntable.sigma_gauss_nr;
-  if (0 == boost_base[14]) boost_base[14] = Ntable.sigma_gauss_na;
-  if (0 == boost_base[15]) boost_base[15] = Ntable.sigma_gauss_ninv;
+  if (0 == boost_base.sigma_gauss_nr) {
+    boost_base.sigma_gauss_nr = Ntable.sigma_gauss_nr;
+  }
+  if (0 == boost_base.sigma_gauss_na) {
+    boost_base.sigma_gauss_na = Ntable.sigma_gauss_na;
+  }
+  if (0 == boost_base.sigma_gauss_ninv) {
+    boost_base.sigma_gauss_ninv = Ntable.sigma_gauss_ninv;
+  }
   if (accuracy_boost > 1.0) {
     const int m = static_cast<int>(
       fmin(pow(2.0, ceil(log2(accuracy_boost))), 16.0));
-    Ntable.sigma_gauss_nr = (boost_base[13] - 1)*m + 1;
-    Ntable.sigma_gauss_na = (boost_base[14] - 1)*m + 1;
-    Ntable.sigma_gauss_ninv = (boost_base[15] - 1)*m + 1;
+    Ntable.sigma_gauss_nr = (boost_base.sigma_gauss_nr - 1)*m + 1;
+    Ntable.sigma_gauss_na = (boost_base.sigma_gauss_na - 1)*m + 1;
+    Ntable.sigma_gauss_ninv = (boost_base.sigma_gauss_ninv - 1)*m + 1;
   }
   else {
     Ntable.sigma_gauss_nr =
-        static_cast<int>(ceil(boost_base[13]*accuracy_boost));
+        static_cast<int>(ceil(boost_base.sigma_gauss_nr*accuracy_boost));
     Ntable.sigma_gauss_na =
-        static_cast<int>(ceil(boost_base[14]*accuracy_boost));
+        static_cast<int>(ceil(boost_base.sigma_gauss_na*accuracy_boost));
     Ntable.sigma_gauss_ninv =
-        static_cast<int>(ceil(boost_base[15]*accuracy_boost));
+        static_cast<int>(ceil(boost_base.sigma_gauss_ninv*accuracy_boost));
   }
 
-  if (0 == fpt_boost_base) fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
+  if (0 == fpt_boost_base) {
+    fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
+  }
   Ntable.FPT_internal_accuracy_boost = fpt_boost_base*accuracy_boost;
 
   if (accuracy_boost>1) {
     Ntable.FPTboost = static_cast<int>(accuracy_boost-1.0);
   }
   else {
-    Ntable.FPTboost = 0.0;
+    Ntable.FPTboost = 0;
   }
 
   Ntable.high_def_integration = int(integration_accuracy);
@@ -820,11 +865,13 @@ void init_survey(
   boost::trim_if(surveyname, boost::is_any_of("\t "));
   surveyname = boost::algorithm::to_lower_copy(surveyname);
   if (surveyname.size() > CHAR_MAX_SIZE - 1) {
-    critical("{}: survey name too large for Cosmolike (C char overflow)", fname);
+    critical("{}: survey name too large for Cosmolike (C char overflow)",
+             fname);
     exit(1);
   }
   if (!(surveyname.size()>0)) {
-    critical(erroric0, fname, "surveyname.size()"); exit(1);
+    critical(erroric0, fname, "surveyname.size()");
+    exit(1);
   }
   memcpy(survey.name, surveyname.c_str(), surveyname.size() + 1);
   survey.area = area;
@@ -979,11 +1026,12 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
 // bumps nuisance.random_photoz_clustering when any
 // value changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set and equal to the input size, no NaN
-// entries, else critical() + exit(1).
+// The input must contain one finite positive width per lens bin.
+// An invalid width raises an exception so a sampler can reject the
+// proposal without losing the previous set of widths.
 //
 // Parameters:
-//   CPS - per-bin lens photo-z stretch factors (length clustering_nbin)
+//   photoz_stretch_l - stretch factors in lens-bin order
 //
 // Returns:
 //   void
@@ -1051,24 +1099,27 @@ vector compute_binning_real_space()
   static constexpr std::string_view fname = "compute_binning_real_space"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == Ntable.Ntheta)  [[unlikely]] {
-    critical(errornset, fname, "Ntable.Ntheta"); exit(1);
+    critical(errornset, fname, "Ntable.Ntheta");
+    exit(1);
   }
   if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]))  [[unlikely]] {
-    critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]"); exit(1);
+    critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
+    exit(1);
   }
-  const double logvtmin = std::log(Ntable.vt[RANGE_MIN]);
-  const double logvtmax = std::log(Ntable.vt[RANGE_MAX]);
-  const double logdt=(logvtmax - logvtmin)/Ntable.Ntheta;
-  constexpr double fac = (2./3.);
+  const double ln_theta_min = std::log(Ntable.vt[RANGE_MIN]);
+  const double ln_theta_max = std::log(Ntable.vt[RANGE_MAX]);
+  const double dln_theta=(ln_theta_max - ln_theta_min)/Ntable.Ntheta;
+  constexpr double angular_bin_weight = (2./3.);
 
   vector theta(Ntable.Ntheta, arma::fill::zeros);
   for (int i=0; i<Ntable.Ntheta; i++) {
-    const double thetamin = std::exp(logvtmin + (i + 0.)*logdt);
-    const double thetamax = std::exp(logvtmin + (i + 1.)*logdt);
-    theta(i) = fac * (std::pow(thetamax,3) - std::pow(thetamin,3)) /
+    const double thetamin = std::exp(ln_theta_min + (i + 0.)*dln_theta);
+    const double thetamax = std::exp(ln_theta_min + (i + 1.)*dln_theta);
+    theta(i) = angular_bin_weight *
+               (std::pow(thetamax,3) - std::pow(thetamin,3)) /
                      (thetamax*thetamax    - thetamin*thetamin);
     debug("{}: Bin {:d} - {} = {:.4e}, {} = {:.4e} and {} = {:.4e}",
-        fname, i, "theta_min [rad]", thetamin, "theta [rad]", 
+        fname, i, "theta_min [rad]", thetamin, "theta [rad]",
         theta(i), "theta_max [rad]", thetamax);
   }
   debug("{}: {}", fname, errends);
@@ -1244,7 +1295,8 @@ void IP::check_layout(const DataVectorLayout& current) const
     (like.Ncl > 0 && like.ell != nullptr &&
      band_centers_.size() == static_cast<size_t>(like.Ncl) &&
      std::equal(band_centers_.begin(), band_centers_.end(), like.ell));
-  if (!same_angles || !same_bands || layout_ != current || kept_.empty()) [[unlikely]] {
+  if (!same_angles || !same_bands || layout_ != current ||
+      kept_.empty()) [[unlikely]] {
     critical("IP: the measurement binning changed, the layout changed or "
              "no mask is loaded: re-run init_data (call {} again)",
              current.init_name);
@@ -1444,14 +1496,15 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
   const int major = lead[6];
-  size_t hlen = 0;
+  size_t header_length = 0;
   if (1 == major) {
     input_file.read(reinterpret_cast<char*>(lead + 8), 2);
     if (!input_file) [[unlikely]] {
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
-    hlen = static_cast<size_t>(lead[8]) | (static_cast<size_t>(lead[9]) << 8);
+    header_length = static_cast<size_t>(lead[8]) |
+                    (static_cast<size_t>(lead[9]) << 8);
   }
   else if (2 == major || 3 == major) {
     unsigned char length[4] = {0};
@@ -1460,7 +1513,7 @@ static matrix read_npy_packed_upper_cov(
       critical("{}: {}: truncated .npy header length", fname, file_name);
       exit(1);
     }
-    hlen = static_cast<size_t>(length[0])
+    header_length = static_cast<size_t>(length[0])
          | (static_cast<size_t>(length[1]) << 8)
          | (static_cast<size_t>(length[2]) << 16)
          | (static_cast<size_t>(length[3]) << 24);
@@ -1472,29 +1525,30 @@ static matrix read_npy_packed_upper_cov(
   // A packed vector header needs a dtype, one length and an order flag.
   // Bound the allocation before trusting the length stored in the file.
   constexpr size_t max_header_bytes = 1024*1024;
-  if (hlen == 0 || hlen > max_header_bytes) [[unlikely]] {
-    critical("{}: {}: invalid .npy header length {}", fname, file_name, hlen);
+  if (header_length == 0 || header_length > max_header_bytes) [[unlikely]] {
+    critical("{}: {}: invalid .npy header length {}",
+             fname, file_name, header_length);
     exit(1);
   }
-  std::string header(hlen, ' ');
-  input_file.read(&header[0], static_cast<std::streamsize>(hlen));
+  std::string header(header_length, ' ');
+  input_file.read(&header[0], static_cast<std::streamsize>(header_length));
   if (!input_file) [[unlikely]] {
     critical("{}: {}: truncated .npy header", fname, file_name);
     exit(1);
   }
   // the header is a python dict literal; compare it without whitespace
-  std::string h;
+  std::string compact_header;
   for (const char c : header) {
     if (!std::isspace(static_cast<unsigned char>(c))) {
-      h += c;
+      compact_header += c;
     }
   }
   const size_t npacked = static_cast<size_t>(n)
                        * (static_cast<size_t>(n) + 1)/2;
   const std::string shape = fmt::format("'shape':({},)", npacked);
-  if (std::string::npos == h.find("'descr':'<f8'") ||
-      std::string::npos == h.find("'fortran_order':False") ||
-      std::string::npos == h.find(shape)) [[unlikely]] {
+  if (std::string::npos == compact_header.find("'descr':'<f8'") ||
+      std::string::npos == compact_header.find("'fortran_order':False") ||
+      std::string::npos == compact_header.find(shape)) [[unlikely]] {
     critical("{}: {}: header {} is not a 1-D '<f8' array of {} entries "
       "(the packed upper triangle of the {} x {} covariance)",
       fname, file_name, header, npacked, n, n);
@@ -1513,13 +1567,13 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
   matrix table(npacked, 3);
-  size_t r = 0;
+  size_t packed_index = 0;
   for (int i=0; i<n; i++) {
     for (int j=i; j<n; j++) {
-      table(r,0) = i;
-      table(r,1) = j;
-      table(r,2) = packed[r];
-      r++;
+      table(packed_index,0) = i;
+      table(packed_index,1) = j;
+      table(packed_index,2) = packed[packed_index];
+      packed_index++;
     }
   }
   return table;
@@ -1548,7 +1602,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
   // --- 1. COLUMNS OF THE FILE FORMAT ---
 
   const int ncols = static_cast<int>(table.n_cols);
-  int col_a = -1;  // covariance = table(r, col_a) [+ table(r, col_b)]
+  // covariance = table(cov_row, col_a) [+ table(cov_row, col_b)]
+  int col_a = -1;
   int col_b = -1;
   switch (ncols)
   {
@@ -1579,32 +1634,32 @@ void IP::set_inv_cov(const std::string& cov_filename)
   // --- 2. FULL MASKED MATRIX ---
 
   this->cov_masked_.zeros(ndata, ndata);
-  for (arma::uword r=0; r<table.n_rows; r++) {
-    const double raw_j = table(r,0);
-    const double raw_k = table(r,1);
+  for (arma::uword cov_row=0; cov_row<table.n_rows; cov_row++) {
+    const double raw_j = table(cov_row,0);
+    const double raw_k = table(cov_row,1);
     if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
         raw_j < 0.0 || raw_k < 0.0 ||
         raw_j >= ndata || raw_k >= ndata ||
         std::trunc(raw_j) != raw_j || std::trunc(raw_k) != raw_k) [[unlikely]] {
       critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
-        fname, cov_filename, r, raw_j, raw_k, ndata);
+        fname, cov_filename, cov_row, raw_j, raw_k, ndata);
       exit(1);
     }
     const int j = static_cast<int>(raw_j);
     const int k = static_cast<int>(raw_k);
-    double value = table(r, col_a);
+    double value = table(cov_row, col_a);
     if (!std::isfinite(value) ||
-        (col_b >= 0 && !std::isfinite(table(r, col_b)))) [[unlikely]] {
+        (col_b >= 0 && !std::isfinite(table(cov_row, col_b)))) [[unlikely]] {
       critical("{}: cov file {} row {} has non-finite entry",
-        fname, cov_filename, r);
+        fname, cov_filename, cov_row);
       exit(1);
     }
     if (col_b >= 0) {
-      value += table(r, col_b);
+      value += table(cov_row, col_b);
     }
     if (!std::isfinite(value)) [[unlikely]] {
       critical("{}: cov file {} row {} has non-finite sum",
-        fname, cov_filename, r);
+        fname, cov_filename, cov_row);
       exit(1);
     }
     if (j == k) {
@@ -1634,7 +1689,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
       }
       const auto& zeros = block.forced_zero_indices;
       if (variance == 0.0 &&
-          std::find(zeros.begin(), zeros.end(), i - block.offset) != zeros.end()) {
+          std::find(zeros.begin(), zeros.end(), i - block.offset) !=
+              zeros.end()) {
         continue;
       }
       critical("{}: non-positive variance {} at entry {} of {}",
@@ -1648,56 +1704,56 @@ void IP::set_inv_cov(const std::string& cov_filename)
   const matrix kept_covariance = get_cov_masked_sqzd();
   set_blas_single_threaded();
   {
-  [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-  for (int a=0; a<retained; a++) {
-    if (!(kept_covariance(a,a) > 0.0)) [[unlikely]] {
-      critical("{}: non-positive variance {} at kept (squeezed) entry {}",
-        fname, kept_covariance(a,a), a);
+    [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
+    for (int a=0; a<retained; a++) {
+      if (!(kept_covariance(a,a) > 0.0)) [[unlikely]] {
+        critical("{}: non-positive variance {} at kept (squeezed) entry {}",
+          fname, kept_covariance(a,a), a);
+        exit(1);
+      }
+    }
+
+    // The positivity check also runs on the correlation matrix: on the raw
+    // covariance, round-off of order 1e-16 times its largest scale can make
+    // a positive-definite matrix look indefinite when the scales are mixed.
+    //
+    // The check is a Cholesky factorization R = L L^T, with L lower
+    // triangular. The factorization divides by a sequence of pivots, and
+    // every pivot is positive exactly when R is positive definite, so a
+    // successful factorization proves positivity and a failed one stops the
+    // run. Only this yes/no answer is needed: a full eigenvalue
+    // decomposition would give the same answer at several times the cost.
+    // L itself is not used, and it is as large as R, so it is released at
+    // once. The inverse below still comes from solve(R, I).
+    const vector sigma = arma::sqrt(kept_covariance.diag());
+    const matrix sigma_pair = sigma*sigma.t();
+    const matrix corr = kept_covariance/sigma_pair;
+    matrix chol_factor;
+    if (!arma::chol(chol_factor, corr, "lower")) [[unlikely]] {
+      critical("{}: masked correlation matrix not positive definite",
+        fname);
       exit(1);
     }
-  }
+    chol_factor.reset();
 
-  // The positivity check also runs on the correlation matrix: on the raw
-  // covariance, round-off of order 1e-16 times its largest scale can make
-  // a positive-definite matrix look indefinite when the scales are mixed.
-  //
-  // The check is a Cholesky factorization R = L L^T, with L lower
-  // triangular. The factorization divides by a sequence of pivots, and
-  // every pivot is positive exactly when R is positive definite, so a
-  // successful factorization proves positivity and a failed one stops the
-  // run. Only this yes/no answer is needed: a full eigenvalue
-  // decomposition would give the same answer at several times the cost.
-  // L itself is not used, and it is as large as R, so it is released at
-  // once. The inverse below still comes from solve(R, I).
-  const vector sigma = arma::sqrt(kept_covariance.diag());
-  const matrix sigma_pair = sigma*sigma.t();
-  const matrix corr = kept_covariance/sigma_pair;
-  matrix chol_factor;
-  if (!arma::chol(chol_factor, corr, "lower")) [[unlikely]] {
-    critical("{}: masked correlation matrix not positive definite",
-      fname);
-    exit(1);
-  }
-  chol_factor.reset();
-
-  // Solve R X = I: each column of X is the solution for one unit
-  // vector on the right-hand side, so X is R^-1. A wrong inverse would
-  // change every chi2; stop here if the residual exceeds tolerance.
-  const matrix ident =
-      arma::eye<matrix>(retained, retained);
-  matrix inv_corr;
-  if (!arma::solve(inv_corr, corr, ident)) [[unlikely]] {
-    critical("{}: inversion of the masked correlation matrix failed",
-      fname);
-    exit(1);
-  }
-  const double residual = arma::abs(corr*inv_corr - ident).max();
-  if (!(residual < 1.0e-8)) [[unlikely]] {
-    critical("{}: the inverse of the masked correlation matrix is wrong "
-      "(max |R R^-1 - I| = {})", fname, residual);
-    exit(1);
-  }
-  this->inv_cov_masked_sqzd_ = inv_corr/sigma_pair;
+    // Solve R X = I: each column of X is the solution for one unit
+    // vector on the right-hand side, so X is R^-1. A wrong inverse would
+    // change every chi2; stop here if the residual exceeds tolerance.
+    const matrix ident =
+        arma::eye<matrix>(retained, retained);
+    matrix inv_corr;
+    if (!arma::solve(inv_corr, corr, ident)) [[unlikely]] {
+      critical("{}: inversion of the masked correlation matrix failed",
+        fname);
+      exit(1);
+    }
+    const double residual = arma::abs(corr*inv_corr - ident).max();
+    if (!(residual < 1.0e-8)) [[unlikely]] {
+      critical("{}: the inverse of the masked correlation matrix is wrong "
+        "(max |R R^-1 - I| = {})", fname, residual);
+      exit(1);
+    }
+    this->inv_cov_masked_sqzd_ = inv_corr/sigma_pair;
   }
 
   // solve(R, I) is symmetric only to round-off. Copying the lower
@@ -2084,7 +2140,7 @@ double PointMass::get_pm(
   debug("{}: {}", fname, errends);
   return 4*M_PI*Goverc2*this->pm_[zl]*1.e+13*
     g_tomo(a_lens, zs)/(theta*theta)/(chi_lens*a_lens*a_lens*a_lens);
-  
+
 }
 
 } // end namespace cosmolike_interface

@@ -624,14 +624,14 @@ static void ia_moments(
   }
 
   // --- TOP TWO MOMENTS FROM THE SERIES ABOUT y = x ---
-  const double w = x/(1.0 + x);
+  const double ratio_x = x/(1.0 + x);
   const double inv_one_plus_x2 = 1.0/((1.0 + x)*(1.0 + x));
 
   for (int p=IA_PMAX-1; p<=IA_PMAX; p++) {
     double term = 1.0/(p + 1);
     double sum  = term;
     for (int j=0; term > series_tol*sum; j++) {
-      term *= w*(j + 2)/(p + j + 2);
+      term *= ratio_x*(j + 2)/(p + j + 2);
       sum  += term;
     }
     moment[p] = x_pow[p + 1]*inv_one_plus_x2*sum;
@@ -695,17 +695,17 @@ static void ia_edge_setup(
   }
   const double one_plus_x = 1.0 + x;
 
-  for (int li=0; li<n_l; li++) {
-    const int l      = 2*li + 2;
-    const int n_half = li + 2;  // coefficients of one parity, (l + 2)/2
+  for (int l_idx=0; l_idx<n_l; l_idx++) {
+    const int l      = 2*l_idx + 2;
+    const int n_half = l_idx + 2;  // coefficients of one parity, (l + 2)/2
 
     // --- 1. SWITCH AND SERIES LENGTH ---
-    const double switch_u = fmin(fmax(IA_SWITCH_U_MIN[li],
-                                      IA_SWITCH_T_MIN[li]*x),
+    const double switch_u = fmin(fmax(IA_SWITCH_U_MIN[l_idx],
+                                      IA_SWITCH_T_MIN[l_idx]*x),
                                  IA_SWITCH_U_MAX);
     const int n_terms = (int) ceil(IA_SERIES_K0 + IA_SERIES_K1*switch_u);
-    edge->switch_u[li] = switch_u;
-    edge->n_series[li] = n_terms;
+    edge->switch_u[l_idx] = switch_u;
+    edge->n_series[l_idx] = n_terms;
 
     // --- 2. SERIES COEFFICIENTS a_k M_(beta+l+2k)(x) ---
     // a_0 = 1/(2l + 1)!!, a_k = -a_(k-1)/(2k (2l + 2k + 1))
@@ -717,19 +717,23 @@ static void ia_edge_setup(
       if (k > 0) {
         a_k *= -1.0/(2.0*k*(2*l + 2*k + 1));
       }
-      edge->series[li][0][k] = a_k*moment[1 + l + 2*k];   // beta = +1
-      edge->series[li][1][k] = a_k*moment[-1 + l + 2*k];  // beta = -1
+      edge->series[l_idx][0][k] = a_k*moment[1 + l + 2*k];   // beta = +1
+      edge->series[l_idx][1][k] = a_k*moment[-1 + l + 2*k];  // beta = -1
     }
 
     // --- 3. CLOSED-FORM COEFFICIENTS r_s,j(x), r_c,j(x) ---
-    for (int bi=0; bi<2; bi++) {
+    for (int beta_idx=0; beta_idx<2; beta_idx++) {
       for (int j=0; j<n_half; j++) {
-        const double num_sin = ia_horner(IA_R_S_NUM[li][bi][j], IA_NCOEF, x);
-        const double num_cos = ia_horner(IA_R_C_NUM[li][bi][j], IA_NCOEF, x);
-        const double den_sin = x_pow[IA_R_S_XPOW[li][bi][j]]*one_plus_x;
-        const double den_cos = x_pow[IA_R_C_XPOW[li][bi][j]]*one_plus_x;
-        edge->r_sin[li][bi][j] = num_sin/den_sin;
-        edge->r_cos[li][bi][j] = num_cos/den_cos;
+        const double num_sin =
+            ia_horner(IA_R_S_NUM[l_idx][beta_idx][j], IA_NCOEF, x);
+        const double num_cos =
+            ia_horner(IA_R_C_NUM[l_idx][beta_idx][j], IA_NCOEF, x);
+        const double den_sin =
+            x_pow[IA_R_S_XPOW[l_idx][beta_idx][j]]*one_plus_x;
+        const double den_cos =
+            x_pow[IA_R_C_XPOW[l_idx][beta_idx][j]]*one_plus_x;
+        edge->r_sin[l_idx][beta_idx][j] = num_sin/den_sin;
+        edge->r_cos[l_idx][beta_idx][j] = num_cos/den_cos;
       }
     }
   }
@@ -758,21 +762,22 @@ typedef struct {
 
 
 // The closed-form antiderivative G(x) at one edge (kernel header,
-// item 1), for multipole index li and slope index bi (0: beta = +1,
+// item 1), for multipole index l_idx and slope index beta_idx (0: beta = +1,
 // 1: beta = -1); R_s, R_c from the edge's coefficients, Horner in 1/t^2
 static inline double ia_closed_G(
     const ia_edge* edge,   // per-halo constants of the edge
     const ia_phase* phase, // per-k phase and f, g combinations
     const ia_poly* poly,   // per-k polynomials of (l, beta)
-    const int li,          // l/2 - 1
-    const int bi,          // 0: beta = +1, 1: beta = -1
+    const int l_idx,          // l/2 - 1
+    const int beta_idx,          // 0: beta = +1, 1: beta = -1
     const double inv_t,    // 1/t
     const double inv_t2    // 1/t^2
   )
 {
-  const int n_half = li + 2;
-  const double R_s = inv_t*ia_horner(edge->r_sin[li][bi], n_half, inv_t2);
-  const double R_c = ia_horner(edge->r_cos[li][bi], n_half, inv_t2);
+  const int n_half = l_idx + 2;
+  const double R_s =
+      inv_t*ia_horner(edge->r_sin[l_idx][beta_idx], n_half, inv_t2);
+  const double R_c = ia_horner(edge->r_cos[l_idx][beta_idx], n_half, inv_t2);
 
   return R_s*phase->sin_u + R_c*phase->cos_u
          - poly->S_u*phase->comb_u
@@ -785,13 +790,14 @@ static inline double ia_closed_G(
 // (kernel header, item 2), Horner in t^2
 static inline double ia_series_E(
     const ia_edge* edge,   // per-halo constants of the edge
-    const int li,          // l/2 - 1
-    const int bi,          // 0: beta = +1, 1: beta = -1
+    const int l_idx,          // l/2 - 1
+    const int beta_idx,          // 0: beta = +1, 1: beta = -1
     const double t2,       // t^2
     const double t_pow_l   // t^l
   )
 {
-  const double sum = ia_horner(edge->series[li][bi], edge->n_series[li], t2);
+  const double sum =
+      ia_horner(edge->series[l_idx][beta_idx], edge->n_series[l_idx], t2);
   return t_pow_l*sum;
 }
 
@@ -884,40 +890,43 @@ static inline double ia_gamma_hat_m(
   double gamma_m = 0.0;  // m(c) gamma_hat
   double t_pow_l = 1.0;  // t^l
 
-  for (int li=0; li<n_l; li++) {
-    const int l      = 2*li + 2;
-    const int n_half = li + 2;
+  for (int l_idx=0; l_idx<n_l; l_idx++) {
+    const int l      = 2*l_idx + 2;
+    const int n_half = l_idx + 2;
     t_pow_l *= t2;
 
-    const int inner_closed = (u_edge[0] >= inner->switch_u[li]);
+    const int inner_closed = (u_edge[0] >= inner->switch_u[l_idx]);
     int outer_closed = 0;
     if (halo->has_power) {
-      outer_closed = (u_edge[1] >= outer->switch_u[li]);
+      outer_closed = (u_edge[1] >= outer->switch_u[l_idx]);
     }
 
     // the polynomials in 1/t of this l, both slopes (closed form only)
     ia_poly poly[2] = {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}};
     if (inner_closed || outer_closed) {
-      for (int bi=0; bi<2; bi++) {
-        poly[bi].S_u = inv_t*ia_horner(IA_S_U[li][bi], n_half, inv_t2);
-        poly[bi].S_z = inv_t*ia_horner(IA_S_Z[li][bi], n_half, inv_t2);
-        poly[bi].C_z = ia_horner(IA_C_Z[li][bi], n_half, inv_t2);
+      for (int beta_idx=0; beta_idx<2; beta_idx++) {
+        poly[beta_idx].S_u =
+            inv_t*ia_horner(IA_S_U[l_idx][beta_idx], n_half, inv_t2);
+        poly[beta_idx].S_z =
+            inv_t*ia_horner(IA_S_Z[l_idx][beta_idx], n_half, inv_t2);
+        poly[beta_idx].C_z = ia_horner(IA_C_Z[l_idx][beta_idx], n_half, inv_t2);
 
-        const double G0_f = inv_t*ia_horner(IA_G0_F[li][bi], n_half, inv_t2);
-        const double G0_g = ia_horner(IA_G0_G[li][bi], n_half, inv_t2);
-        const double G0_c = ia_horner(IA_G0_C[li][bi], l + 2, inv_t);
-        poly[bi].G_zero = f_t*G0_f + g_t*G0_g + G0_c;
+        const double G0_f =
+            inv_t*ia_horner(IA_G0_F[l_idx][beta_idx], n_half, inv_t2);
+        const double G0_g = ia_horner(IA_G0_G[l_idx][beta_idx], n_half, inv_t2);
+        const double G0_c = ia_horner(IA_G0_C[l_idx][beta_idx], l + 2, inv_t);
+        poly[beta_idx].G_zero = f_t*G0_f + g_t*G0_g + G0_c;
       }
     }
 
     // inner piece: g = (c/x_e)^2 flat, beta = +1 on [0, x_in]
     double E_inner;
     if (inner_closed) {
-      E_inner = ia_closed_G(inner, &phase[0], &poly[0], li, 0, inv_t, inv_t2)
+      E_inner = ia_closed_G(inner, &phase[0], &poly[0], l_idx, 0, inv_t, inv_t2)
                 - poly[0].G_zero;
     }
     else {
-      E_inner = ia_series_E(inner, li, 0, t2, t_pow_l);
+      E_inner = ia_series_E(inner, l_idx, 0, t2, t_pow_l);
     }
     double K_l = halo->w_inner*E_inner;
 
@@ -926,9 +935,9 @@ static inline double ia_gamma_hat_m(
       double K_power;
       if (inner_closed && outer_closed) {
         // G(c) - G(x_in): G(0) cancels
-        const double G_hi = ia_closed_G(outer, &phase[1], &poly[1], li, 1,
+        const double G_hi = ia_closed_G(outer, &phase[1], &poly[1], l_idx, 1,
                                         inv_t, inv_t2);
-        const double G_lo = ia_closed_G(inner, &phase[0], &poly[1], li, 1,
+        const double G_lo = ia_closed_G(inner, &phase[0], &poly[1], l_idx, 1,
                                         inv_t, inv_t2);
         K_power = G_hi - G_lo;
       }
@@ -937,25 +946,27 @@ static inline double ia_gamma_hat_m(
         double E_hi;
         double E_lo;
         if (outer_closed) {
-          E_hi = ia_closed_G(outer, &phase[1], &poly[1], li, 1, inv_t, inv_t2)
+          E_hi =
+              ia_closed_G(outer, &phase[1], &poly[1], l_idx, 1, inv_t, inv_t2)
                  - poly[1].G_zero;
         }
         else {
-          E_hi = ia_series_E(outer, li, 1, t2, t_pow_l);
+          E_hi = ia_series_E(outer, l_idx, 1, t2, t_pow_l);
         }
         if (inner_closed) {
-          E_lo = ia_closed_G(inner, &phase[0], &poly[1], li, 1, inv_t, inv_t2)
+          E_lo =
+              ia_closed_G(inner, &phase[0], &poly[1], l_idx, 1, inv_t, inv_t2)
                  - poly[1].G_zero;
         }
         else {
-          E_lo = ia_series_E(inner, li, 1, t2, t_pow_l);
+          E_lo = ia_series_E(inner, l_idx, 1, t2, t_pow_l);
         }
         K_power = E_hi - E_lo;
       }
       K_l += halo->conc2*K_power;
     }
 
-    gamma_m += IA_MULTIPOLE_WEIGHT[li]*K_l;
+    gamma_m += IA_MULTIPOLE_WEIGHT[l_idx]*K_l;
   }
 
   return gamma_m;
@@ -1301,7 +1312,8 @@ static void ia_tables(void)
       for (int q=0; q<n_nodes; q++) {
         const double m = mass_node[0][q];
         const double nu = delta_c/sqrt(sigma2(m, ai));
-        const double dn = mass_node[2][q]*dlognudlogm(m, ai)*fnu_core(nu, &ia_.fnu_pars[i])*nu;
+        const double dn = mass_node[2][q]*dlognudlogm(m, ai)
+            *fnu_core(nu, &ia_.fnu_pars[i])*nu;
         dn_row[q] = dn;
         n_gal     += dn*mass_node[5][q];
         n_red_cen += dn*mass_node[6][q];
@@ -1331,10 +1343,10 @@ static void ia_tables(void)
       // (row, active node): the kernel's per-halo constants
       #pragma omp parallel for collapse(2) schedule(static)
       for (int b=0; b<n_rows; b++) {
-        for (int p=0; p<n_active; p++) {
+        for (int active_idx=0; active_idx<n_active; active_idx++) {
           const int i = i0 + b;
-          const int q = ia_.active[p];
-          ia_halo* halo = &ia_.halo[b*n_nodes + p];
+          const int q = ia_.active[active_idx];
+          ia_halo* halo = &ia_.halo[b*n_nodes + active_idx];
 
           const double m       = mass_node[0][q];
           const double ai      = ia_.lim[0][0] + i*ia_.lim[0][2];
@@ -1388,8 +1400,8 @@ static void ia_tables(void)
           double sum_dI = 0.0;  // sum_q w_dI um |gamma_m|
           double sum_II = 0.0;  // sum_q w_II gamma_m^2
 
-          for (int p=0; p<n_active; p++) {
-            const ia_halo* halo = &row_halo[p];
+          for (int active_idx=0; active_idx<n_active; active_idx++) {
+            const ia_halo* halo = &row_halo[active_idx];
             const double t   = k_coarse*halo->r_s; // k r_s
             const double lnt = lnk + halo->lnrs; // ln(k r_s)
 
@@ -1414,10 +1426,10 @@ static void ia_tables(void)
     // --- 2e. PER a ROW, THREADED: SPLINE TO THE DENSE ln k GRID ---
     #pragma omp parallel for schedule(static)
     for (int i=0; i<n_a; i++) {
-      for (int s=0; s<2; s++) {
-        ln_k_spline_upsample(ia_.ln_coarse[s][i], n_coarse, ia_.k_step,
+      for (int spectrum=0; spectrum<2; spectrum++) {
+        ln_k_spline_upsample(ia_.ln_coarse[spectrum][i], n_coarse, ia_.k_step,
                              K_PAD, dlnk, Ntable.N_k_nlin, ia_.k_mult,
-                             ia_.curv[i], ia_.tab[s][i]);
+                             ia_.curv[i], ia_.tab[spectrum][i]);
       }
     }
 
