@@ -47,10 +47,10 @@ pybind11::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
 
 // RF of xi_pm at one (kmax, theta, pair) / on a kmax grid
 pybind11::tuple RF_xi_tomo_limber_cpp(
-    const double k,
-    const int nt,
-    const int ni,
-    const int nj
+    const double k, // upper wavenumber [h/Mpc]
+    const int nt,   // angular-bin index
+    const int ni,   // first source-bin index
+    const int nj    // second source-bin index
   );
 
 pybind11::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
@@ -59,29 +59,31 @@ pybind11::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
 
 // dlnC_ss/dlnk at one (k, l, pair) / on a (k, l) grid (EE, BB tuple)
 pybind11::tuple dlnC_ss_dlnk_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni,
-    const int nj
+    const double k, // wavenumber [h/Mpc]
+    const double l, // angular multipole
+    const int ni,   // first source-bin index
+    const int nj    // second source-bin index
   );
 
 pybind11::tuple dlnC_ss_dlnk_tomo_limber_cpp(
-    const arma::Col<double> k,
-    const arma::Col<double> l
+    const arma::Col<double> k, // wavenumber grid [h/Mpc]
+    const arma::Col<double> l  // angular multipole grid
   );
 
 // ---------------------------------------------------------------------------
 
 // RF of C_ss at one (kmax, l, pair) / on a (kmax, l) grid (EE, BB)
 pybind11::tuple RF_C_ss_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni,
-    const int nj
+    const double k, // wavenumber [h/Mpc]
+    const double l, // angular multipole
+    const int ni,   // first source-bin index
+    const int nj    // second source-bin index
   );
 
-pybind11::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
-                                  const arma::Col<double> l);
+pybind11::tuple RF_C_ss_tomo_limber_cpp(
+    const arma::Col<double> k, // wavenumber [h/Mpc]
+    const arma::Col<double> l  // angular multipole
+  );
 
 // ---------------------------------------------------------------------------
 
@@ -90,8 +92,8 @@ pybind11::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
 // IR (keep_ir = 1) or UV part at kmax (h/Mpc at z = 0), the full
 // spectra for kmax <= 0
 pybind11::tuple C_gg_kwindow_tomo_cpp(
-    const double kmax,
-    const int keep_ir
+    const double kmax, // window boundary [h/Mpc] at z = 0
+    const int keep_ir  // 1: below kmax; 0: above kmax
   );
 
 // the white-noise correction the low-rank IR spectra receive at kmax,
@@ -107,17 +109,17 @@ pybind11::tuple C_gg_kwindow_white_noise_cpp(
 // ascending kmax grid (h/Mpc at z = 0): dict of lmax, mask, UV
 // fractions and spectra
 pybind11::dict gg_scale_cuts_tomo_cpp(
-    const arma::Col<double> kmax,
-    const double alpha
+    const arma::Col<double> kmax, // ascending boundaries [h/Mpc] at z = 0
+    const double alpha            // largest allowed UV response fraction
   );
 
 // the Fourier gg spectra (autos, pairs) with the k window, as
 // C_gg_kwindow_tomo_cpp, at caller-given multipoles instead of the
 // data-vector band centers (the real-space projects have none)
 pybind11::tuple C_gg_kwindow_tomo_ells_cpp(
-    const double kmax,
-    const int keep_ir,
-    const arma::Col<double> ells
+    const double kmax,            // window boundary [h/Mpc] at z = 0
+    const int keep_ir,            // select power below the boundary
+    const arma::Col<double> ells  // requested angular multipoles
   );
 
 // the Fourier cosmic-shear EE spectra at the data-vector band centers
@@ -125,24 +127,24 @@ pybind11::tuple C_gg_kwindow_tomo_ells_cpp(
 // UV part at kmax (h/Mpc at z = 0), the full spectra for kmax <= 0;
 // (shear_Npowerspectra, nell)
 arma::Mat<double> C_ss_kwindow_tomo_cpp(
-    const double kmax,
-    const int keep_ir
+    const double kmax, // window boundary [h/Mpc] at z = 0
+    const int keep_ir  // 1: below kmax; 0: above kmax
   );
 
 // the Fourier galaxy-galaxy lensing spectra at the data-vector band
 // centers with the k window (Limber or FKEM, as
 // like.adopt_limber[LIMBER_GS] selects); (ggl_Npowerspectra, nell)
 arma::Mat<double> C_gs_kwindow_tomo_cpp(
-    const double kmax,
-    const int keep_ir
+    const double kmax, // window boundary [h/Mpc] at z = 0
+    const int keep_ir  // 1: below kmax; 0: above kmax
   );
 
 // UV-fraction scale cuts (arXiv:2603.13031) of the Fourier cosmic-shear
 // spectra at the data-vector band centers, on an ascending kmax grid
 // (h/Mpc at z = 0): dict of pairs, lmax, mask, UV fractions and spectra
 pybind11::dict ss_scale_cuts_tomo_cpp(
-    const arma::Col<double> kmax,
-    const double alpha
+    const arma::Col<double> kmax, // ascending boundaries [h/Mpc] at z = 0
+    const double alpha            // largest allowed UV response fraction
   );
 
 // UV-fraction scale cuts (arXiv:2603.13031) of the Fourier
@@ -150,24 +152,24 @@ pybind11::dict ss_scale_cuts_tomo_cpp(
 // ascending kmax grid (h/Mpc at z = 0): dict of pairs, lmax, mask, UV
 // fractions and spectra
 pybind11::dict gs_scale_cuts_tomo_cpp(
-    const arma::Col<double> kmax,
-    const double alpha
+    const arma::Col<double> kmax, // ascending boundaries [h/Mpc] at z = 0
+    const double alpha            // largest allowed UV response fraction
   );
 
 // w(theta) of every lens bin with the k window of the UV-fraction scale
 // cuts: IR (keep_ir = 1) or UV part at kmax (h/Mpc at z = 0), the full
 // w(theta) for kmax <= 0; (clustering_nbin, Ntheta)
 arma::Mat<double> w_gg_kwindow_tomo_cpp(
-    const double kmax,
-    const int keep_ir
+    const double kmax, // window boundary [h/Mpc] at z = 0
+    const int keep_ir  // 1: below kmax; 0: above kmax
   );
 
 // UV-fraction scale cuts (arXiv:2603.13031) of w(theta) per lens bin on
 // an ascending kmax grid (h/Mpc at z = 0): dict of theta_min, mask, UV
 // fractions and correlation functions
 pybind11::dict w_gg_scale_cuts_tomo_cpp(
-    const arma::Col<double> kmax,
-    const double alpha
+    const arma::Col<double> kmax, // ascending boundaries [h/Mpc] at z = 0
+    const double alpha            // largest allowed UV response fraction
   );
 
 // ---------------------------------------------------------------------------

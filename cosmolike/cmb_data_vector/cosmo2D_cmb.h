@@ -13,8 +13,16 @@ double beam_cmb(const int l);
 // Precomputed HEALPix pixel window function at multipole l; zero for
 // l < 0 and l >= cmb.healpixwin_ncls; exits when no window is loaded.
 double w_pixel(const int l);
-double w_gk_tomo(const int nt, const int ni, const int limber);
-double w_ks_tomo(const int nt, const int ni, const int limber);
+double w_gk_tomo(
+    const int nt,     // angular bin index (0..Ntheta-1)
+    const int ni,     // lens redshift bin
+    const int limber  // 1 = Limber (required), 0 = not implemented
+  );
+double w_ks_tomo(
+    const int nt,     // angular bin index (0..Ntheta-1)
+    const int ni,     // source redshift bin
+    const int limber  // 1 = Limber (required), 0 = not implemented
+  );
 void C_gk_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
@@ -22,16 +30,19 @@ void C_gk_tomo_limber_nointerp_ells(
     double** out         // out: C_l^gk [NSIZE][nell], out[nz][i]
   );
 void C_gk_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double** Cl
+    const int lmin,   // first multipole (inclusive)
+    const int lmax,   // last multipole (exclusive)
+    const int NSIZE,  // lens bins (clustering_nbin)
+    double** Cl       // out: C_l^gk [NSIZE][>=lmax], Cl[nz][l]
   );
 double C_gk_tomo_limber_nointerp(
     const double l,   // multipole moment
     const int ni      // lens redshift bin index
   );
-double C_gk_tomo_limber(const double l, const int ni);
+double C_gk_tomo_limber(
+    const double l,  // angular multipole
+    const int ni     // lens redshift bin
+  );
 void C_ks_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
@@ -68,16 +79,33 @@ void dC_ks_dlnk_tomo_limber_work(
     double*** table      // out: dC_l^ks/dln k (or dln C_l^ks/dln k)
                          // [NSIZE][nlnk][nell]
   );
-double C_ks_tomo_limber(const double l, const int ni);
-double C_kk_limber_nointerp(const double l, const int init);
+double C_ks_tomo_limber(
+    const double l,  // multipole moment (continuous)
+    const int ni     // source redshift bin
+  );
+double C_kk_limber_nointerp(
+    const double l,  // angular multipole
+    const int init   // 1 warms the kernel, 0 integrates
+  );
 double C_kk_limber(const double l);
-double int_for_C_kk_limber(double a, void* params);
-void C_gk_tomo_limber_fill(const int nz, const int lmin, const int lmax,
-                           const double* ln_ell,
-                           double* out);
-void C_ks_tomo_limber_fill(const int nz, const int lmin, const int lmax,
-                           const double* ln_ell,
-                           double* out);
+double int_for_C_kk_limber(
+    double a,     // scale factor, 0 < a < 1
+    void* params  // GSL input, first double is the multipole
+  );
+void C_gk_tomo_limber_fill(
+    const int nz,          // lens redshift bin
+    const int lmin,        // first multipole, included
+    const int lmax,        // upper multipole bound, excluded
+    const double* ln_ell,  // ln(ell) at each integer multipole
+    double* out            // spectrum indexed by multipole
+  );
+void C_ks_tomo_limber_fill(
+    const int nz,          // source redshift bin
+    const int lmin,        // first multipole, included
+    const int lmax,        // upper multipole bound, excluded
+    const double* ln_ell,  // ln(ell) at each integer multipole
+    double* out            // spectrum indexed by multipole
+  );
 #ifdef __cplusplus
 }
 #endif

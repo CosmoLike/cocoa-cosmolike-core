@@ -39,13 +39,13 @@
 // input, so a typo in the driver cannot silently probe the wrong
 // request.
 //
-// Parameters:
-//   text  = the command-line argument to parse
-//   value = out: the parsed number
 // Returns:
 //   0 on success, 2 when text is not exactly one in-range number
 // ---------------------------------------------------------------------------
-static int parse_long(const char* text, long* value)
+static int parse_long(
+    const char* text,  // integer written on the command line
+    long* value        // parsed value on success
+  )
 {
   char* end = NULL;
   errno = 0;
@@ -77,7 +77,10 @@ static void print_probe_line(const long request)
   printf("%ld %ld %ld\n", request, direct, even);
 }
 
-int main(int argc, char* argv[])
+int main(
+    int argc,     // number of command-line arguments
+    char* argv[]  // test mode and its arguments
+  )
 {
   if (4 == argc && 0 == strcmp(argv[1], "range")) {
     long lo = 0;

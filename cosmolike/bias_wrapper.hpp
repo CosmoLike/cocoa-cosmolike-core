@@ -19,8 +19,10 @@ namespace cosmolike_interface
 //
 // Units: k in (c/H0)^-1 and 0 < a <= 1; the templates and sigma4 are
 // returned in (c/H0)^3, scaled from a = 1 to a by D(a)^4.
-pybind11::dict FPT_bias_templates_cpp(const arma::Col<double> k,
-                                      const double a);
+pybind11::dict FPT_bias_templates_cpp(
+    const arma::Col<double> k, // wavenumbers [(c/H0)^-1]
+    const double a             // scale factor, 0 < a <= 1
+  );
 
 }  // namespace cosmolike_interface
 #endif

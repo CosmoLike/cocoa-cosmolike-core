@@ -14,17 +14,17 @@ void init_include_halo_IA(
 // IA_NLA_LF, IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION of IA.h) and
 // FAST-PT code (0 = C-FAST-PT, 1 = Python FAST-PT through set_IA_PS)
 void init_IA_fastpt(
-    const int IA_MODEL,
-    const int IA_REDSHIFT_EVOL,
-    const int IA_code
+    const int IA_MODEL,         // NLA or TATT intrinsic-alignment model
+    const int IA_REDSHIFT_EVOL, // intrinsic-alignment redshift law
+    const int IA_code           // C or Python FAST-PT backend
   );
 
 // Dimensionless IA amplitudes A1, A2 and b_TA: one per source bin, or the
 // power-law parameters (layout in IA_interface.cpp)
 void set_nuisance_IA(
-    const arma::Col<double>& A1,
-    const arma::Col<double>& A2,
-    const arma::Col<double>& BTA
+    const arma::Col<double>& A1,  // tidal alignment per bin or (A_ia, eta_ia)
+    const arma::Col<double>& A2,  // tidal torque per bin or (A2_ia, eta_ia_tt)
+    const arma::Col<double>& BTA  // density weighting per bin or slot 0
   );
 
 } // namespace cosmolike_interface

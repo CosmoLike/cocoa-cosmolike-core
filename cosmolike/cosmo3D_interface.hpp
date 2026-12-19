@@ -20,10 +20,10 @@ void init_cosmo_runmode(const bool is_linear);
 // omega_nu_h2 = omega_nu h^2 of the massive neutrinos (CAMB's omnuh2);
 // the default 0 keeps a three-argument caller compiling
 void set_cosmological_parameters(
-    const double omega_matter, // Omega_m today, massive neutrinos included
-    const double omega_baryon, // Omega_b today (0 = not provided)
-    const double hubble,       // H0 in km/s/Mpc
-    const double omega_nu_h2 = 0.0
+    const double omega_matter,      // present total matter fraction
+    const double omega_baryon,      // present baryon fraction
+    const double hubble,            // H0 [km/s/Mpc]
+    const double omega_nu_h2 = 0.0  // massive-neutrino density times h^2
   );
 
 // comoving distance table chi(z): both columns have the same length
@@ -43,7 +43,7 @@ void set_growth(
 // log10 k axis must be uniform
 void set_linear_power_spectrum(
     std::span<const double> io_log10k, // log10 of k in h/Mpc, nk nodes
-    std::span<const double> io_z,      // redshift nodes, nz nodes
+    std::span<const double> io_z,      // redshift grid [nz]
     std::span<const double> io_lnP     // nk*nz values, z index fastest
   );
 
@@ -51,16 +51,16 @@ void set_linear_power_spectrum(
 // call after set_linear_power_spectrum. Same layout and units. An empty
 // io_lnP removes the P_cb table.
 void set_linear_power_spectrum_cb(
-    std::span<const double> io_log10k,
-    std::span<const double> io_z,
-    std::span<const double> io_lnP
+    std::span<const double> io_log10k, // log10 wavenumber [h/Mpc], nk nodes
+    std::span<const double> io_z,      // redshift grid [nz]
+    std::span<const double> io_lnP     // ln P [(Mpc/h)^3], z varies fastest
   );
 
 // nonlinear P(k, z): same layout and units as set_linear_power_spectrum
 void set_non_linear_power_spectrum(
-    std::span<const double> io_log10k,
-    std::span<const double> io_z,
-    std::span<const double> io_lnP
+    std::span<const double> io_log10k, // log10 wavenumber [h/Mpc], nk nodes
+    std::span<const double> io_z,      // redshift grid [nz]
+    std::span<const double> io_lnP     // ln P [(Mpc/h)^3], z varies fastest
   );
 
 // Rescale the Gaussian variance and inverse-variance grids from their

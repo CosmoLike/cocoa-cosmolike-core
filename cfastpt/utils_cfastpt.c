@@ -32,7 +32,12 @@
 // Returns:
 //   The Wigner 3-j symbol value, or 0.0 if selection rules are violated
 // ---------------------------------------------------------------------------
-static inline double wigner_3j_jjj_000(int j1, int j2, int j3) {
+static inline double wigner_3j_jjj_000(
+    int j1, // first angular momentum, nonnegative
+    int j2, // second angular momentum, nonnegative
+    int j3  // third angular momentum, nonnegative
+  )
+{
   // Selection rule 1: J = j1 + j2 + j3 must be even
   int J = j1 + j2 + j3;
   if (0 != J % 2) {
@@ -112,7 +117,15 @@ static inline double wigner_3j_jjj_000(int j1, int j2, int j3) {
 // Returns:
 //   The Wigner 6-j symbol value, or 0.0 if selection rules are violated
 // ---------------------------------------------------------------------------
-static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
+static inline double wigner_6j(
+    int j1, // first angular momentum
+    int j2, // second angular momentum
+    int j3, // third angular momentum
+    int j4, // fourth angular momentum
+    int j5, // fifth angular momentum
+    int j6  // sixth angular momentum
+  )
+{
   // Remap to Racah variables: W(a, b, c, d; e, f) = W(j1, j2, j5, j4; j3, j6)
   int a = j1, b = j2, c = j5, d = j4, e = j3, f = j6;
 
@@ -138,7 +151,8 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
     0.5 * (lgamma(a+b-e+1) + lgamma(a+e-b+1) + lgamma(b+e-a+1) - lgamma(a+b+e+2)
          + lgamma(c+d-e+1) + lgamma(c+e-d+1) + lgamma(d+e-c+1) - lgamma(c+d+e+2)
          + lgamma(a+c-f+1) + lgamma(a+f-c+1) + lgamma(c+f-a+1) - lgamma(a+c+f+2)
-         + lgamma(b+d-f+1) + lgamma(b+f-d+1) + lgamma(d+f-b+1) - lgamma(b+d+f+2));
+         + lgamma(b+d-f+1) + lgamma(b+f-d+1) + lgamma(d+f-b+1)
+         - lgamma(b+d+f+2));
 
   // Racah sum bounds:
   //   imin = max(a+b+e, c+d+e, a+c+f, b+d+f)
@@ -228,9 +242,16 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 // Returns:
 //   Number of output rows written (always > 0, exits on error if 0)
 // ---------------------------------------------------------------------------
-int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
-                    const double *coeff_A, int capacity,
-                    int (*out)[Ncols], double *coeff_out) {
+int J_table_checked(
+    int Ncols,                 // number of columns per row (always NCOLS = 5)
+    int Nterms,                // input term rows
+    const int (*terms)[Ncols], // input array of shape [Nterms][Ncols]
+    const double *coeff_A,     // input coefficients, length Nterms
+    int capacity,              // maximum output rows
+    int (*out)[Ncols],         // output terms [capacity][Ncols]
+    double *coeff_out          // output coefficients [capacity]
+  )
+{
   if (Ncols < 5 || Nterms <= 0 || capacity <= 0 ||
       !terms || !coeff_A || !out || !coeff_out) {
     log_fatal("J_table_checked: invalid shape, capacity, or pointer");
@@ -342,8 +363,15 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
 
 // J_table: J_table_checked with capacity INT_MAX, so no row bound is
 // enforced; the caller sizes out and coeff_out for every expanded row.
-int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
-            const double *coeff_A, int (*out)[Ncols], double *coeff_out) {
+int J_table(
+    int Ncols,                 // columns per FAST-PT term
+    int Nterms,                // number of FAST-PT terms
+    const int (*terms)[Ncols], // FAST-PT term indices
+    const double *coeff_A,     // input term coefficients
+    int (*out)[Ncols],         // output array
+    double *coeff_out          // output term coefficients
+  )
+{
   return J_table_checked(Ncols, Nterms, terms, coeff_A,
                          INT_MAX, out, coeff_out);
 }

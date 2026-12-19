@@ -460,7 +460,8 @@ static double** C_cl_tomo_core(
     }
   }
 
-  fftw_complex** toutfwd = (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2, Nmax/2+1);
+  fftw_complex** toutfwd =
+      (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2, Nmax/2+1);
 
   double** eta_m = (double**) malloc2d(SIZE2, Nmax/2+1);
 
@@ -692,8 +693,12 @@ void C_cl_tomo(
 }
 
 
-static void C_gg_tomo_fkem_pairs_ells(const double* ells, const int nell,
-                                      const int NSIZE, double** out);
+static void C_gg_tomo_fkem_pairs_ells(
+    const double* ells,  // array of multipole values (length nell)
+    const int nell,      // number of multipole values
+    const int NSIZE,     // number of gg power spectra (= clustering_nbin)
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
+  );
 
 // ---------------------------------------------------------------------------
 // Galaxy clustering C_l^gg (auto spectra) at arbitrary multipoles, with
@@ -745,7 +750,9 @@ void C_gg_tomo_ells(
 {
   // Validation: one auto spectrum per lens bin.
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
-    log_fatal("C_gg_tomo_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
+    log_fatal(
+        "C_gg_tomo_ells: NSIZE = %d, expected %d",
+        NSIZE, redshift.clustering_nbin);
     exit(1);
   }
   // the low-rank DD path, with its own cap (twin in cosmo2D_nonlimber_svd.c)
@@ -1248,7 +1255,8 @@ static double** C_gs_tomo_core(
     active[nlens + js][2] = 1;
   }
 
-  fftw_complex** toutfwd = (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2, Nmax/2+1);
+  fftw_complex** toutfwd =
+      (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2, Nmax/2+1);
 
   double** eta_m = (double**) malloc2d(SIZE2, Nmax/2+1);
 
@@ -1453,16 +1461,12 @@ static double** C_gs_tomo_core(
 // C_gs_tomo_limber_fill) is static and rebuilt when LMAX_NOLIMBER
 // changes.
 //
-// Parameters:
-//   Cl  - output [ggl_Npowerspectra][>= LMAX_NOLIMBER], indexed Cl[nz][l]
-//   tol - early-exit tolerance; tol <= 0 disables the exit
-//
 // Returns:
 //   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
 void C_gs_tomo(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl,  // Cl[pair][ell] up to LMAX_NOLIMBER
+    double tol                // relative tolerance, <= 0 disables exit
   )
 {
   // the k window serves the Fourier scale cuts only; the real-space
@@ -1562,7 +1566,9 @@ void C_gs_tomo_ells(
 {
   // Validation: one spectrum per lens-source pair.
   if (NSIZE <= 0 || NSIZE != tomo.ggl_Npowerspectra) {
-    log_fatal("C_gs_tomo_ells: NSIZE = %d, expected %d", NSIZE, tomo.ggl_Npowerspectra);
+    log_fatal(
+        "C_gs_tomo_ells: NSIZE = %d, expected %d",
+        NSIZE, tomo.ggl_Npowerspectra);
     exit(1);
   }
   const int LNL   = limits.LMAX_NOLIMBER;

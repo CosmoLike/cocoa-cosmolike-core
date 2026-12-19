@@ -270,7 +270,9 @@ py::tuple C_ss_tomo_limber_cpp(
 {
   for (arma::uword i = 0; i < l.n_elem; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
-      spdlog::critical("C_ss_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      spdlog::critical(
+          "C_ss_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)",
+          i, l(i));
       exit(1);
     }
   }
@@ -319,7 +321,8 @@ py::tuple C_ss_tomo_limber_cpp(
   )
 {
   if (!std::isfinite(l) || l <= 0.0) {
-    spdlog::critical("C_ss_tomo_limber_cpp: l = {} must be finite and > 0",
+    spdlog::critical(
+        "C_ss_tomo_limber_cpp: l = {} must be finite and > 0",
                      l);
     exit(1);
   }
@@ -391,7 +394,9 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
 {
   for (arma::uword i = 0; i < l.n_elem; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
-      spdlog::critical("C_gs_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      spdlog::critical(
+          "C_gs_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)",
+          i, l(i));
       exit(1);
     }
   }
@@ -484,7 +489,9 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
 {
   for (arma::uword i = 0; i < l.n_elem; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
-      spdlog::critical("C_gg_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      spdlog::critical(
+          "C_gg_tomo_limber_cpp: l[{}] = {} (must be finite and > 0)",
+          i, l(i));
       exit(1);
     }
   }
@@ -589,7 +596,9 @@ arma::Cube<double> C_gg_tomo_cpp(
 {
   for (arma::uword i = 0; i < l.n_elem; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
-      spdlog::critical("C_gg_tomo_cpp: l[{}] = {} (must be finite and > 0)", i, l(i));
+      spdlog::critical(
+          "C_gg_tomo_cpp: l[{}] = {} (must be finite and > 0)",
+                     i, l(i));
       exit(1);
     }
   }

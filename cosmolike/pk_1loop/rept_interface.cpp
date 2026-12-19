@@ -60,7 +60,10 @@ PkAccuracy pk_accuracy;
 // Counts are resolved from the current global and local values, so their
 // setters can be called in either order. The node bounds apply only when
 // the full-shape (PK) component is used.
-static int resolve_pk_loop_size(double global_boost, double local_boost)
+static int resolve_pk_loop_size(
+    double global_boost, // global loop-grid accuracy multiplier
+    double local_boost   // local grid accuracy multiplier
+  )
 {
   const double factor = global_boost * local_boost;
   if (!std::isfinite(factor) || factor <= 0.0) {
@@ -85,7 +88,10 @@ static int resolve_pk_loop_size(double global_boost, double local_boost)
 // The order is even, so the rule is symmetric and the projection needs
 // one hemisphere. An order outside [8, 8192] is rejected
 // (std::invalid_argument), not capped.
-static int resolve_pk_mu_order(int level, double local_factor)
+static int resolve_pk_mu_order(
+    int level,          // angular quadrature accuracy level
+    double local_factor // local angular quadrature multiplier
+  )
 {
   if (level < -126 || level > 126 ||
       !std::isfinite(local_factor) || local_factor <= 0.0) {
@@ -109,8 +115,11 @@ static int resolve_pk_mu_order(int level, double local_factor)
 //   power of two and multiplies the baseline - 1 intervals;
 // - periodic normalization FFT (any factor): ceil(baseline * factor)
 //   samples, rounded up to a power of two.
-static int resolve_pk_grid_size(int baseline, double local_boost,
-                                bool periodic)
+static int resolve_pk_grid_size(
+    int baseline,       // base number of grid nodes
+    double local_boost, // local grid accuracy multiplier
+    bool periodic       // require a power-of-two periodic grid
+  )
 {
   const double factor = Ntable.accuracy_boost * local_boost;
   if (!std::isfinite(factor) || factor <= 0.0) {
@@ -131,12 +140,14 @@ static int resolve_pk_grid_size(int baseline, double local_boost,
 
 // Validate all controls before changing any: a rejected setup preserves
 // the previous calculation. The project reset restores each factor to 1.
-void init_pk_accuracy(double pk_loop_accuracyboost,
-                      double integration_accuracy_pk_mu,
-                      double pk_input_accuracyboost,
-                      double pk_smooth_accuracyboost,
-                      double pk_norm_accuracyboost,
-                      double pk_table_accuracyboost)
+void init_pk_accuracy(
+    double pk_loop_accuracyboost,      // REPT loop-grid accuracy multiplier
+    double integration_accuracy_pk_mu, // REPT angular quadrature multiplier
+    double pk_input_accuracyboost,     // REPT input-grid accuracy multiplier
+    double pk_smooth_accuracyboost,    // REPT smoothing-grid multiplier
+    double pk_norm_accuracyboost,      // REPT normalization-grid multiplier
+    double pk_table_accuracyboost      // REPT output-table multiplier
+  )
 {
   if (!std::isfinite(Ntable.accuracy_boost)
       || Ntable.accuracy_boost <= 0.0) {
@@ -215,7 +226,11 @@ extern "C" void reset_pk_1loop(void)
 namespace cosmolike_interface {
 
 // n log-spaced nodes from lo to hi, with both endpoints set exactly.
-static arma::vec log_grid(double lo, double hi, int n)
+static arma::vec log_grid(
+    double lo, // lower grid bound
+    double hi, // upper grid bound
+    int n      // number of grid nodes
+  )
 {
   // [[maybe_unused]] (C++17) silences the unused-variable warning: the
   // guard acts only through its constructor and destructor.
@@ -235,10 +250,12 @@ static arma::vec log_grid(double lo, double hi, int n)
 // range [1e-7, 100] h/Mpc; they follow the secant through the endpoint
 // pair (a power law). Smooth spectra cloned on the filter grid use the
 // same padding rule.
-static arma::vec log_power(const arma::vec& k,
-                           const arma::vec& p,
-                           const arma::vec& kout,
-                           bool pad)
+static arma::vec log_power(
+    const arma::vec& k,    // input wavenumber grid [h/Mpc]
+    const arma::vec& p,    // positive input power [(Mpc/h)^3]
+    const arma::vec& kout, // output wavenumber grid [h/Mpc]
+    bool pad               // extend log-power slopes beyond input edges
+  )
 {
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
   if (!p.is_finite() || arma::any(p <= 0.)) {
@@ -284,7 +301,8 @@ static arma::vec log_power(const arma::vec& k,
                           lnk_out.n_elem, lnk_out.memptr(), value.memptr());
   arma::vec out = arma::exp(value);
   if (!out.is_finite() || arma::any(out <= 0.0)) {
-    throw std::invalid_argument("REPT interpolated power must be positive and finite");
+    throw std::invalid_argument(
+        "REPT interpolated power must be positive and finite");
   }
   return out;
 }
@@ -313,14 +331,16 @@ static arma::vec log_power(const arma::vec& k,
 //
 // At the first (anchor) redshift only: continue both spectra to kloop and
 // data.k, then run pt_rept_moments.
-ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
-                                  const arma::vec& k_velocity_h,
-                                  const arma::mat& p_velocity,
-                                  const arma::vec& k_observed_h,
-                                  double spectral_index,
-                                  double rdrag_mpc,
-                                  double min_dilation,
-                                  double max_dilation)
+ReptAnchor prepare_rept_interface(
+    const arma::vec& redshifts,    // tracer redshifts; first anchors the loop calculation
+    const arma::vec& k_velocity_h, // velocity-power k grid [h/Mpc]
+    const arma::mat& p_velocity,   // velocity power [redshift,k], (Mpc/h)^3
+    const arma::vec& k_observed_h, // observed survey k grid [h/Mpc]
+    double spectral_index,         // scalar spectral index n_s
+    double rdrag_mpc,              // drag sound horizon [Mpc]
+    double min_dilation,           // smallest tracer Alcock-Paczynski dilation
+    double max_dilation            // largest tracer Alcock-Paczynski dilation
+  )
 {
   // Validation of the inputs; each failure throws.
   if (!cosmology.lnPL || !cosmology.lnPL_cb || cosmology.lnPL_nk < 4
@@ -459,7 +479,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   }
   // A Bessel order can shift the FFTLog output by up to two cells.
   // Keep those last two nodes available for the interpolation back to k.
-  if (data.k[0] < kloop[0] || data.k[true_count - 1] > kloop[loop_count - 3]) {
+  if (data.k[0] < kloop[0] ||
+      data.k[true_count - 1] > kloop[loop_count - 3]) {
     throw std::invalid_argument("REPT AP grid exceeds the FFTLog domain");
   }
   // std::min({...}) and std::max({...}) take an initializer list and

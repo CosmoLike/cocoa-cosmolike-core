@@ -440,7 +440,8 @@ arma::Mat<double> covariance_power_logk_cpp(
 
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10k + shift must itself be finite.
-  require_finite_shift_cov(log10k.memptr(), log10k.n_elem, shift, "covariance_power_logk_cpp");
+  require_finite_shift_cov(
+      log10k.memptr(), log10k.n_elem, shift, "covariance_power_logk_cpp");
   checked_count_cov(log10k.n_rows, "log10k rows");
   checked_count_cov(log10k.n_cols, "log10k columns");
 
@@ -920,7 +921,8 @@ arma::Mat<double> covariance_project_connected_cpp(
   const int ntransform = checked_count_cov(std::uint64_t(4)*nbin, "ntransform");
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
   arma::Mat<double> output(ndata, ndata);
-  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
+  const int nmatter =
+      checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
   double** windows = (double**) malloc2d(nobs, nnode);
   double** matter = (double**) malloc2d(nmatter, nnode);
   double** result = (double**) malloc2d(ndata, ndata);
@@ -1059,11 +1061,13 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
   module.def("covariance_power",
       [](const double a, const py::object& k,
          const bool linear) -> py::object {
-        if (py::isinstance(k, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+        if (py::isinstance(
+            k, py::module_::import("numpy.ma").attr("MaskedArray"))) {
           critical("notebook_input_cov: masked values are not supported");
           exit(1);
         }
-        const py::object array = py::module_::import("numpy").attr("asarray")(k);
+        const py::object array =
+            py::module_::import("numpy").attr("asarray")(k);
         if (1 == py::cast<int>(array.attr("ndim"))) {
           const arma::Col<double> grid =
               notebook_input_cov<arma::Col<double>>(array, 1);

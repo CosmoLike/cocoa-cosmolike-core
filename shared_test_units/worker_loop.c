@@ -36,8 +36,9 @@ typedef struct {
 
 // Elapsed seconds between two readings of one clock. No side effects.
 static double seconds_between(
-    const struct timespec *end,    // later clock reading
-    const struct timespec *start)  // earlier clock reading
+    const struct timespec *end,   // later clock reading
+    const struct timespec *start  // earlier clock reading
+  )
 {
   return (double)(end->tv_sec - start->tv_sec)
        + 1.0e-9 * (double)(end->tv_nsec - start->tv_nsec);
@@ -111,13 +112,14 @@ static void run_member(void *argument)
 // own core). Returns 1 on failure, with the reason written into
 // `runtime`. Side effects: only those two output buffers are written.
 int probe(
-    const char *path,       // path of the already loaded native extension
-    int expected,           // required OpenMP team size
-    const int *rank_cpus,   // logical CPU IDs assigned to this MPI rank
-    int ncpus,              // number of IDs in rank_cpus
-    double *cpu_wall,       // useful summed member CPU time / parallel wall
-    char *runtime,          // loaded OpenMP library path or failure reason
-    size_t size)            // bytes available in runtime
+    const char *path,      // path of the already loaded native extension
+    int expected,          // required OpenMP team size
+    const int *rank_cpus,  // logical CPU IDs assigned to this MPI rank
+    int ncpus,             // number of IDs in rank_cpus
+    double *cpu_wall,      // useful summed member CPU time / parallel wall
+    char *runtime,         // loaded OpenMP library path or failure reason
+    size_t size            // bytes available in runtime
+  )
 {
   void *handle = NULL;
   worker_result *workers = NULL;

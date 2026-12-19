@@ -152,10 +152,10 @@ void init_cosmo_runmode(const bool is_linear)
 //
 // ---------------------------------------------------------------------------
 void set_cosmological_parameters(
-    const double omega_matter,
-    const double omega_baryon,
-    const double hubble,
-    const double omega_nu_h2
+    const double omega_matter, // present total matter fraction
+    const double omega_baryon, // present baryon fraction
+    const double hubble,       // H0 [km/s/Mpc]
+    const double omega_nu_h2   // massive-neutrino density times h^2
   )
 {
   static constexpr std::string_view fname = "set_cosmological_parameters"sv;
@@ -238,8 +238,8 @@ void set_cosmological_parameters(
 //
 // ---------------------------------------------------------------------------
 void set_distances(
-    std::span<const double> io_z,
-    std::span<const double> io_chi
+    std::span<const double> io_z,   // redshift nodes
+    std::span<const double> io_chi  // comoving distances [Mpc/h]
   )
 {
   static constexpr std::string_view fname = "set_distances"sv;
@@ -325,8 +325,8 @@ void set_distances(
 //
 // ---------------------------------------------------------------------------
 void set_growth(
-    std::span<const double> io_z,
-    std::span<const double> io_G
+    std::span<const double> io_z, // redshift nodes
+    std::span<const double> io_G  // growth G(z) = D(z)/a
   )
 {
   static constexpr std::string_view fname = "set_growth"sv;
@@ -355,7 +355,8 @@ void set_growth(
   }
 
   int cache_update = 0;
-  if (cosmology.G_nz != static_cast<int>(io_z.size()) || NULL == cosmology.G) {
+  if (cosmology.G_nz != static_cast<int>(io_z.size()) ||
+      NULL == cosmology.G) {
     cache_update = 1;
   }
   else {
@@ -399,7 +400,8 @@ void set_growth(
     }
 
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite,
+               invalid_index);
       exit(1);
     }
     // -----------------------------------------------------------------
@@ -535,9 +537,9 @@ void set_growth(
 //
 // ---------------------------------------------------------------------------
 void set_linear_power_spectrum(
-    std::span<const double> io_log10k,
-    std::span<const double> io_z,
-    std::span<const double> io_lnP
+    std::span<const double> io_log10k, // log10 wavenumber [h/Mpc], nk nodes
+    std::span<const double> io_z,      // redshift grid [nz]
+    std::span<const double> io_lnP     // ln P [(Mpc/h)^3], z varies fastest
   )
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum"sv;
@@ -664,9 +666,9 @@ void set_linear_power_spectrum(
 //
 // ---------------------------------------------------------------------------
 void set_linear_power_spectrum_cb(
-    std::span<const double> io_log10k,
-    std::span<const double> io_z,
-    std::span<const double> io_lnP
+    std::span<const double> io_log10k, // log10 wavenumber [h/Mpc], nk nodes
+    std::span<const double> io_z,      // redshift grid [nz]
+    std::span<const double> io_lnP     // ln P [(Mpc/h)^3], z varies fastest
   )
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum_cb"sv;
@@ -767,9 +769,9 @@ void set_linear_power_spectrum_cb(
 //
 // ---------------------------------------------------------------------------
 void set_non_linear_power_spectrum(
-    std::span<const double> io_log10k,
-    std::span<const double> io_z,
-    std::span<const double> io_lnP
+    std::span<const double> io_log10k, // log10 wavenumber [h/Mpc], nk nodes
+    std::span<const double> io_z,      // redshift grid [nz]
+    std::span<const double> io_lnP     // ln P [(Mpc/h)^3], z varies fastest
   )
 {
   static constexpr std::string_view fname = "set_non_linear_power_spectrum"sv;

@@ -799,7 +799,9 @@ void gaussian_matrix_cov(
     }
   }
   for (int bin=0; bin<nbin; bin++) {
-    if (realspace && (!isfinite(pair_area[bin]) || pair_area[bin] <= 0.0)) {
+    if (realspace &&
+        (!isfinite(pair_area[bin]) ||
+        pair_area[bin] <= 0.0)) {
       log_fatal("gaussian_matrix_cov needs positive finite pair areas");
       exit(1);
     }

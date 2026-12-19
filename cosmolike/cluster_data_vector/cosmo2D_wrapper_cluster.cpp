@@ -148,10 +148,10 @@ static void warmup_cluster_state(const char* fname)
 //   field of nrows cubes of shape (n1, n2, n3), all zeros
 // ---------------------------------------------------------------------------
 static arma::field<arma::Cube<double>> zero_cubes(
-    const int nrows,
-    const int n1,
-    const int n2,
-    const int n3
+    const int nrows, // number of angular bins or multipoles
+    const int n1,    // first trailing bin count
+    const int n2,    // second trailing bin count
+    const int n3     // third trailing bin count
   )
 {
   arma::field<arma::Cube<double>> result(nrows);

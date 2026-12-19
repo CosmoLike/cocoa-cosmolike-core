@@ -110,17 +110,17 @@ void reset_cluster();
 // Ntable.random once, at the end of the binding. The standalone
 // init_accuracy_boost_cluster also draws Ntable.random itself.
 void apply_cluster_accuracy_boost(
-    const double integration_accuracy_cg,
-    const double integration_accuracy_cc,
-    const double integration_accuracy_cs,
-    const double integration_accuracy_n
+    const double integration_accuracy_cg, // cluster-galaxy quadrature factor
+    const double integration_accuracy_cc, // cluster-cluster quadrature factor
+    const double integration_accuracy_cs, // cluster-shear quadrature factor
+    const double integration_accuracy_n   // cluster-count quadrature factor
   );
 
 void init_accuracy_boost_cluster(
-    const double integration_accuracy_cg = 1.0,
-    const double integration_accuracy_cc = 1.0,
-    const double integration_accuracy_cs = 1.0,
-    const double integration_accuracy_n = 1.0
+    const double integration_accuracy_cg = 1.0, // cluster-galaxy quadrature factor
+    const double integration_accuracy_cc = 1.0, // cluster-cluster quadrature factor
+    const double integration_accuracy_cs = 1.0, // cluster-shear quadrature factor
+    const double integration_accuracy_n = 1.0   // cluster-count quadrature factor
   );
 
 
@@ -131,10 +131,10 @@ void init_probes_cluster(std::string possible_probes);
 
 // the four cluster probe flags (0 or 1) one by one
 void init_cluster_probes(
-    const int N,
-    const int cs,
-    const int cc,
-    const int cg
+    const int N,  // cluster-count probe switch (0 or 1)
+    const int cs, // cluster-shear probe switch (0 or 1)
+    const int cc, // cluster-cluster probe switch (0 or 1)
+    const int cg  // cluster-galaxy probe switch (0 or 1)
   );
 
 void init_cluster_model(
@@ -159,13 +159,13 @@ void init_cluster_hmf_alpha_mode(const int hmf_alpha_mode);
 // LMAX_NOLIMBER by the non-Limber spectra with RSD (cc_nonlimber_rows /
 // cg_nonlimber_rows).
 void init_cluster_adopt_limber(
-    const int adopt_limber_cc,
-    const int adopt_limber_cg
+    const int adopt_limber_cc, // cluster-cluster Limber switch
+    const int adopt_limber_cg  // cluster-galaxy Limber switch
   );
 
 void init_cluster_richness_bins(
-    arma::Col<double> lambda_min,
-    arma::Col<double> lambda_max
+    arma::Col<double> lambda_min, // lower richness edge of each bin
+    arma::Col<double> lambda_max  // upper richness edge of each bin
   );
 
 // selection kernels: table column 0 = z, column i+1 = <phi_i|z>; nominal
@@ -173,10 +173,10 @@ void init_cluster_richness_bins(
 // what the z column means (CLUSTER_ZDIST_ZMID: sample points, the default;
 // CLUSTER_ZDIST_ZLOW: left cell edges)
 void set_cluster_zdist(
-    arma::Mat<double> input_table,
-    arma::Col<double> zbin_min,
-    arma::Col<double> zbin_max,
-    const int zmid_convention = CLUSTER_ZDIST_ZMID
+    arma::Mat<double> input_table,                 // redshift plus per-bin n(z) columns
+    arma::Col<double> zbin_min,                    // lower redshift edge of each cluster bin
+    arma::Col<double> zbin_max,                    // upper redshift edge of each cluster bin
+    const int zmid_convention = CLUSTER_ZDIST_ZMID // cluster bin midpoint convention
   );
 
 // survey area of the cluster sample: column 0 = z, column 1 = deg^2; a
@@ -205,16 +205,16 @@ void append_cluster_blocks(DataVectorLayout& layout);
 // Stage 2: fill the enabled cluster blocks with raw theory on the unmasked
 // rows (no selection bias, Y transform or shear calibration yet).
 void fill_cluster_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout
+    arma::Col<double>& dv,         // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
   );
 
 // Stage 3: the Y transform, the selection bias and the shear calibration.
 // Only the masked cs rows are set to 0 here; the comment in the .cpp
 // gives the order of the steps.
 void calibrate_cluster_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout
+    arma::Col<double>& dv,         // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
   );
 
 // Park et al. 2021 matrix T = 2S + SD of the current theta binning

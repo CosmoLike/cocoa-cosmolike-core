@@ -34,49 +34,49 @@ enum { IA_ROW_A1, IA_ROW_A2, IA_ROW_BTA };
 // IA_A1_*: A1 Omega_m c1rhocrit_ia / D(a), positive for A1 > 0. It leaves
 // out the minus sign of C1 in Blazek et al. 2019; the callers apply it.
 void IA_A1_Z1Z2(
-    const double a, 
-    const double growfac_a, 
-    const int n1, 
-    const int n2, 
-    double res[2]
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1,           // first source bin
+    const int n2,           // second source bin
+    double res[2]           // two alignment amplitudes
   );
 
 double IA_A1_Z1(
-    const double a, 
-    const double growfac_a, 
-    const int n1
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
   );
 
 // IA_A2_*: A2 Omega_m c1rhocrit_ia / D(a)^2. It leaves out the factor 5
 // of C2 in Blazek et al. 2019; the callers apply it.
 void IA_A2_Z1Z2(
-    const double a, 
-    const double growfac_a, 
-    const int n1, 
-    const int n2, 
-    double res[2]
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1,           // first source bin
+    const int n2,           // second source bin
+    double res[2]           // two alignment amplitudes
   );
 
 double IA_A2_Z1(
-    const double a, 
-    const double growfac_a, 
-    const int n1
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
   );
 
 // IA_BTA_*: the density-weighting coefficient b_TA (C1delta = b_TA C1);
 // a and growfac_a are unused.
 void IA_BTA_Z1Z2(
-    const double a, 
-    const double growfac_a, 
-    const int n1, 
-    const int n2, 
-    double res[2]
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1,           // first source bin
+    const int n2,           // second source bin
+    double res[2]           // two alignment amplitudes
   );
 
 double IA_BTA_Z1(
-    const double a, 
-    const double growfac_a, 
-    const int n1
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
   );
 
 #ifdef __cplusplus

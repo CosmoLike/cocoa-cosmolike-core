@@ -95,10 +95,10 @@ arma::Mat<double> N_cluster_tomo_cpp();
 // ---------------------------------------------------------------------------
 
 double C_cs_tomo_limber_cpp(
-    const double l,
-    const int nl,
-    const int ni,
-    const int ns
+    const double l, // angular multipole
+    const int nl,   // richness-bin index
+    const int ni,   // cluster redshift bin
+    const int ns    // source redshift-bin index
   );
 
 // (nell, richness_nbin, zdist_nbin, shear_nbin)
@@ -111,10 +111,10 @@ pybind11::array_t<double,pybind11::array::f_style> C_cs_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 double C_cc_tomo_limber_cpp(
-    const double l,
-    const int nl1,
-    const int nl2,
-    const int ni
+    const double l, // angular multipole
+    const int nl1,  // first richness-bin index
+    const int nl2,  // second richness-bin index
+    const int ni    // cluster redshift bin
   );
 
 // (nell, richness_nbin, richness_nbin, zdist_nbin)
@@ -127,10 +127,10 @@ pybind11::array_t<double,pybind11::array::f_style> C_cc_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 double C_cg_tomo_limber_cpp(
-    const double l,
-    const int nl,
-    const int ni,
-    const int ng
+    const double l, // angular multipole
+    const int nl,   // richness-bin index
+    const int ni,   // cluster redshift bin
+    const int ng    // galaxy redshift-bin index
   );
 
 // (nell, richness_nbin, zdist_nbin, clustering_nbin)

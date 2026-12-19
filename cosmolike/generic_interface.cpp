@@ -72,22 +72,21 @@ namespace cosmolike_interface
 // Validation: one dimension, and data aligned for double; else
 // pybind11::value_error, a Python ValueError naming the argument.
 //
-// Parameters:
-//   array - the converted NumPy argument
-//   name  - the argument name used in the error message
-//
 // Returns:
 //   a read-only span over the array.size() values of the array
 // ---------------------------------------------------------------------------
 std::span<const double> cosmology_column(
-    const CosmologyArray& array, const char* name)
+    const CosmologyArray& array, // NumPy cosmology input
+    const char* name             // column name for validation errors
+  )
 {
   if (1 != array.ndim()) {
     throw pybind11::value_error(std::string(name) + " must be one-dimensional");
   }
   // uintptr_t holds a pointer address for the alignment remainder.
   if (0 != reinterpret_cast<uintptr_t>(array.data()) % alignof(double)) {
-    throw pybind11::value_error(std::string(name) + " needs aligned float64 data");
+    throw pybind11::value_error(
+        std::string(name) + " needs aligned float64 data");
   }
   const double* data = array.data();
   const size_t count = static_cast<size_t>(array.size());
@@ -286,8 +285,8 @@ void initial_setup()
 //   void
 // ---------------------------------------------------------------------------
 void validate_accuracy_boost(
-    const double accuracy_boost,
-    const int integration_accuracy
+    const double accuracy_boost,    // global grid-size multiplier
+    const int integration_accuracy  // global quadrature control
   )
 {
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
@@ -346,10 +345,10 @@ void validate_accuracy_boost(
 //   void
 // ---------------------------------------------------------------------------
 void init_binning_fourier(
-    const int nells,
-    const int lmin,
-    const int lmax,
-    const int lmax_shear
+    const int nells,      // number of multipole band centers
+    const int lmin,       // smallest band-center multipole
+    const int lmax,       // largest band-center multipole
+    const int lmax_shear  // shear multipole cap
   )
 {
   static constexpr std::string_view fname = "init_binning_fourier"sv;
@@ -433,7 +432,10 @@ void init_binning_fourier(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
+void init_binning_fourier_ells(
+    arma::Col<double> ells, // explicit multipole band centers
+    const int lmax_shear    // shear multipole cap
+  )
 {
   static constexpr std::string_view fname = "init_binning_fourier_ells"sv;
   debug("{}: {}", fname, errbegins);
@@ -530,9 +532,9 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
 //   void
 // ---------------------------------------------------------------------------
 void init_binning_real_space(
-    const int Ntheta,
-    const double theta_min_arcmin,
-    const double theta_max_arcmin
+    const int Ntheta,              // number of angular bins
+    const double theta_min_arcmin, // smallest angle [arcmin]
+    const double theta_max_arcmin  // largest angle [arcmin]
   )
 {
   static constexpr std::string_view fname = "init_binning_real_space"sv;
@@ -676,9 +678,10 @@ void init_probes(std::string possible_probes)
 //   void
 // ---------------------------------------------------------------------------
 void init_survey(
-    std::string surveyname,
-    double area,
-    double sigma_e)
+    std::string surveyname, // survey label
+    double area,            // survey area [deg^2]
+    double sigma_e          // intrinsic shape dispersion per component
+  )
 {
   static constexpr std::string_view fname = "init_survey"sv;
   debug("{}: {}", fname, errbegins);
@@ -732,7 +735,8 @@ void set_nuisance_shear_calib(const vector& shear_m)
     exit(1);
   }
   if (redshift.shear_nbin != static_cast<int>(shear_m.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, shear_m.n_elem, redshift.shear_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             shear_m.n_elem, redshift.shear_nbin);
     exit(1);
   }
   for (int i=0; i<redshift.shear_nbin; i++) {
@@ -775,7 +779,8 @@ vector compute_binning_real_space()
   if (!(Ntable.vt[RANGE_MIN] > 0.0) ||
       !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
       !std::isfinite(Ntable.vt[RANGE_MAX])) [[unlikely]] {
-    critical(missing_initialization, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
+    critical(missing_initialization, fname,
+             "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
   const double ln_theta_min = std::log(Ntable.vt[RANGE_MIN]);
@@ -817,14 +822,13 @@ vector compute_binning_real_space()
 //   - every entry of Q, dv and the PCs finite, else
 //     std::invalid_argument (a Python ValueError).
 //
-// Parameters:
-//   Q  - PC amplitudes (one per principal component used)
-//   dv - data vector to contaminate (full length)
-//
 // Returns:
 //   the contaminated data vector, a new vector (dv is unchanged)
 // ---------------------------------------------------------------------------
-vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
+vector compute_add_baryons_pcs(
+    const vector& Q,  // baryon PC amplitudes
+    const vector& dv  // input data vector in full row order
+  )
 {
   static constexpr std::string_view fname = "compute_add_baryons_pcs"sv;
   debug("{}: {}", fname, errbegins);
@@ -889,7 +893,10 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
 //
 // The constructor receives name by value. std::move selects the string
 // move constructor for init_name. A short name can still be copied.
-DataVectorLayout::DataVectorLayout(Space mode, std::string name)
+DataVectorLayout::DataVectorLayout(
+    Space mode,       // real-space or Fourier-space layout
+    std::string name  // initializer named in reload errors
+  )
     : space(mode),
       uses_band_centers(Space::fourier == mode),
       init_name(std::move(name)) {}
@@ -924,11 +931,11 @@ int DataVectorLayout::size() const
 //   void
 // ---------------------------------------------------------------------------
 void DataVectorLayout::append(
-    std::string name,
-    int64_t count,
-    bool enabled,
-    std::vector<int> forced_zero_indices,
-    double divisor
+    std::string name,                     // unique block label
+    int64_t count,                        // full-file row count
+    bool enabled,                         // false masks its rows
+    std::vector<int> forced_zero_indices, // block rows always masked
+    double divisor                        // divides block covariance
   )
 {
   // Size and divisor: start + count must fit in int.
@@ -1123,10 +1130,10 @@ vector IP::prediction(const DataVectorLayout& current) const
 //   void
 // ---------------------------------------------------------------------------
 void IP::set(
-    const DataVectorLayout& layout,
-    const std::string& mask_file,
-    const std::string& data_file,
-    const std::string& cov_file
+    const DataVectorLayout& layout, // layout of the loaded measurement
+    const std::string& mask_file,   // path to row-selection mask
+    const std::string& data_file,   // path to measured data vector
+    const std::string& cov_file     // path to covariance matrix
   )
 {
   this->reset();
@@ -1181,7 +1188,8 @@ void IP::set_mask(const std::string& filename)
   // File checks: one row per layout row and at least two columns.
   const matrix table = read_table(filename);
   const int ndata = this->get_ndata();
-  if (table.n_rows != static_cast<arma::uword>(ndata) || table.n_cols < 2) {
+  if (table.n_rows != static_cast<arma::uword>(ndata) ||
+      table.n_cols < 2) {
     critical("{}: inconsistent mask {}", this->layout_.init_name, filename);
     exit(1);
   }
@@ -1524,7 +1532,8 @@ static std::vector<double> read_npy_packed_upper_cov(
     rest.remove_prefix(1);
     valid = false;
     for (size_t field_index = 0; field_index < fields.size(); ++field_index) {
-      if (!matched[field_index] && rest.starts_with(fields[field_index])) {
+      if (!matched[field_index] &&
+          rest.starts_with(fields[field_index])) {
         rest.remove_prefix(fields[field_index].size());
         matched[field_index] = true;
         valid = true;
@@ -1864,8 +1873,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
 //   chi2
 // ---------------------------------------------------------------------------
 double IP::get_chi2(
-    const vector& datavector,
-    const DataVectorLayout& current
+    const vector& datavector,        // theory prediction in full row order
+    const DataVectorLayout& current  // current model layout
   ) const
 {
   this->check_layout(current);
@@ -1941,7 +1950,10 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
+void append_3x2pt_blocks(
+    DataVectorLayout& layout, // data-vector block layout to extend
+    Space space               // real or Fourier observation space
+  )
 {
   const bool real = Space::real == space;
   const int64_t bins = real ? Ntable.Ntheta : like.Ncl;
@@ -2018,18 +2030,13 @@ DataVectorLayout layout_3x2pt(Space space)
 // cluster blocks included, with the loaded one; dv must have the layout's
 // length and space; else critical() + exit(1).
 //
-// Parameters:
-//   dv     - full-length data vector, filled in place
-//   layout - the layout used to build dv
-//   space  - Space::real or Space::fourier (equal to layout.space)
-//
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
 void fill_3x2pt_blocks(
-    vector& dv,
-    const DataVectorLayout& layout,
-    Space space
+    vector& dv,                     // prediction vector in full row order
+    const DataVectorLayout& layout, // matching data-vector block layout
+    Space space                     // real or Fourier observation space
   )
 {
   // Validation: the layout against the loaded measurement, then the
@@ -2177,9 +2184,9 @@ void fill_3x2pt_blocks(
 //   void
 // ---------------------------------------------------------------------------
 void calibrate_3x2pt_blocks(
-    vector& dv,
-    const DataVectorLayout& layout,
-    bool point_mass
+    vector& dv,                     // prediction vector in full row order
+    const DataVectorLayout& layout, // matching data-vector block layout
+    bool point_mass                 // whether to add lens point-mass terms
   )
 {
   // Validation: the layout against the loaded one, then the length of dv.
@@ -2449,18 +2456,13 @@ matrix compute_baryon_pcas(vector (*predict)())
 // lens bin zl; zs in [0, shear_nbin); theta finite and > 0; a finite,
 // positive lens distance chi_l.
 //
-// Parameters:
-//   zl    - lens tomographic bin
-//   zs    - source tomographic bin
-//   theta - angular scale (rad)
-//
 // Returns:
 //   the point-mass gamma_t contribution for the (zl, zs) pair at theta
 // ---------------------------------------------------------------------------
 double PointMass::get_pm(
-    const int zl,
-    const int zs,
-    const double theta
+    const int zl,       // lens-bin index
+    const int zs,       // source-bin index
+    const double theta  // angular separation [rad]
   ) const
 {
   static constexpr std::string_view fname = "PointMass::get_pm"sv;

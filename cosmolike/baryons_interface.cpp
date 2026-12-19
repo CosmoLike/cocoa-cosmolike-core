@@ -109,7 +109,10 @@ arma::Mat<double> BaryonScenario::get_pcs() const
 }
 
 // One PC entry: row = data-vector entry, col = PC index.
-double BaryonScenario::get_pcs(const int row, const int col) const
+double BaryonScenario::get_pcs(
+    const int row, // full data-vector row
+    const int col  // baryon principal-component index
+  ) const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
   if (!this->is_pcs_set_) [[unlikely]] {
@@ -258,7 +261,10 @@ void init_baryons_contamination(std::string sim)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_baryons_contamination(std::string sim, std::string all_sims_file)
+void init_baryons_contamination(
+    std::string sim,           // simulation label or path
+    std::string all_sims_file  // HDF5 simulation library path
+  )
 {
   static constexpr std::string_view fname = "init_baryons_contamination"sv;
   debug("{}: {}", fname, errbegins);
@@ -366,7 +372,10 @@ void BaryonScenario::set_scenarios(std::string scenarios)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
+void BaryonScenario::set_scenarios(
+    std::string data_sims, // HDF5 simulation library path
+    std::string scenarios  // scenario labels to register
+  )
 {
   static constexpr std::string_view fname = "BaryonScenario::set_scenarios"sv;
   debug("{}: {}", fname, errbegins);

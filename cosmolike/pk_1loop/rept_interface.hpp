@@ -22,12 +22,14 @@ namespace cosmolike_interface {
 //
 // The get_pk_*_size functions return the resolved node count of each grid
 // (rept_interface.cpp); get_pk_mu_order returns the full angular order.
-void init_pk_accuracy(double pk_loop_accuracyboost,
-                      double integration_accuracy_pk_mu,
-                      double pk_input_accuracyboost = 1.0,
-                      double pk_smooth_accuracyboost = 1.0,
-                      double pk_norm_accuracyboost = 1.0,
-                      double pk_table_accuracyboost = 1.0);
+void init_pk_accuracy(
+    double pk_loop_accuracyboost,         // REPT loop-grid accuracy multiplier
+    double integration_accuracy_pk_mu,    // REPT angular quadrature multiplier
+    double pk_input_accuracyboost = 1.0,  // REPT input-grid accuracy multiplier
+    double pk_smooth_accuracyboost = 1.0, // REPT smoothing-grid multiplier
+    double pk_norm_accuracyboost = 1.0,   // REPT normalization-grid multiplier
+    double pk_table_accuracyboost = 1.0   // REPT output-table multiplier
+  );
 int get_pk_input_size();
 int get_pk_smooth_size();
 int get_pk_norm_size();
@@ -72,14 +74,16 @@ struct ReptAnchor {
 // Throws std::invalid_argument on invalid input and std::logic_error when
 // the linear spectra are not installed. The FFT state of sigma8_rept and
 // pt_rept_moments persists.
-ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
-                                  const arma::vec& k_velocity_h,
-                                  const arma::mat& p_velocity,
-                                  const arma::vec& k_observed_h,
-                                  double spectral_index,
-                                  double rdrag_mpc,
-                                  double min_dilation = 1.,
-                                  double max_dilation = 1.);
+ReptAnchor prepare_rept_interface(
+    const arma::vec& redshifts,    // tracer redshifts; first anchors the loop calculation
+    const arma::vec& k_velocity_h, // velocity-power k grid [h/Mpc]
+    const arma::mat& p_velocity,   // velocity power [redshift,k], (Mpc/h)^3
+    const arma::vec& k_observed_h, // observed survey k grid [h/Mpc]
+    double spectral_index,         // scalar spectral index n_s
+    double rdrag_mpc,              // drag sound horizon [Mpc]
+    double min_dilation = 1.,      // smallest tracer Alcock-Paczynski dilation
+    double max_dilation = 1.       // largest tracer Alcock-Paczynski dilation
+  );
 
 // Production call: the projected REPT basis for every tracer, with one AP
 // pair (qparallel[iz], qperp[iz]) per tracer. Other inputs as above.

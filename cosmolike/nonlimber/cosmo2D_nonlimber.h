@@ -191,8 +191,7 @@ void ggx_stash_store(
 void cfftlog_ells_p2_lowrank(
     double* const x,                        // chi grid, length Nx, from p1
     int const Nx,                           // number of chi grid points
-    // FFTLog configuration for each radial component.
-    cfftlog_config* const cfg,
+    cfftlog_config* const cfg,             // FFTLog settings per component
     int const LMAX,                         // max multipole; clips ke
     double* const* const* const y,          // out: wavenumber grid
                                             // [SIZE1][LMAX][Nx]

@@ -1084,7 +1084,9 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     exit(1);
   }
   const int NSIZE = tomo.shear_Npowerspectra;
-  if (NULL == Glpm || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
+  if (NULL == Glpm ||
+      NSIZE != NSIZE_alloc ||
+      fdiff2(cache[4], Ntable.random))
   {
     if (NULL != Glpm) {
       free(Glpm);

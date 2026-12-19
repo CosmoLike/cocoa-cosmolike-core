@@ -25,7 +25,8 @@ pybind11::array_t<T, pybind11::array::c_style> original_array_cov(
 {
   using Array = pybind11::array_t<T, pybind11::array::c_style>;
   if (!Array::check_(supplied)) {
-    throw pybind11::type_error("Expected a C-contiguous NumPy array of the required dtype");
+    throw pybind11::type_error(
+        "Expected a C-contiguous NumPy array of the required dtype");
   }
   return pybind11::reinterpret_borrow<Array>(supplied);
 }
@@ -33,14 +34,29 @@ pybind11::array_t<T, pybind11::array::c_style> original_array_cov(
 // Shared input checks and row-address helpers of the production
 // interfaces, defined in covariances/gaussian_interface_cov.cpp. Every
 // check stops the process (critical + exit) on invalid input.
-void storage_cov(const pybind11::array&, const char*);
-void finite_cov(const cov_array&, const char*);
-void vector_cov(const cov_array&, const char*);
-void matrix_cov(const cov_array&, const char*);
+void storage_cov(
+    const pybind11::array&, // NumPy input array
+    const char*             // name for error messages
+  );
+void finite_cov(
+    const cov_array&, // input values to check
+    const char*       // name for error messages
+  );
+void vector_cov(
+    const cov_array&, // input vector to check
+    const char*       // name for error messages
+  );
+void matrix_cov(
+    const cov_array&, // input matrix to check
+    const char*       // name for error messages
+  );
 std::vector<const double*> input_rows_cov(const cov_array&);
 std::vector<double*> output_rows_cov(cov_array&);
 void quadrature_cov(int);
-void raw_mask_cov(const cov_array&, double);
+void raw_mask_cov(
+    const cov_array&, // raw mask spectrum
+    double            // footprint area [sr]
+  );
 
 }
 #endif

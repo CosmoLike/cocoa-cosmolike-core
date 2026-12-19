@@ -17,7 +17,10 @@ namespace cosmolike_interface
 {
 // Round the requested node count up before narrowing it to the integer
 // dimensions used by the C grids. Each interpolator sets its own minimum.
-int checked_grid_nodes(const double requested, const int minimum);
+int checked_grid_nodes(
+    const double requested, // requested grid size before rounding
+    const int minimum       // smallest allowed node count
+  );
 
 // Message texts shared by the interfaces. inline (C++17) makes each one a
 // single object for the whole program, not a copy per .cpp; each view
@@ -26,17 +29,22 @@ inline constexpr std::string_view errbegins = "Begins Execution";
 inline constexpr std::string_view errends = "Ends Execution";
 inline constexpr std::string_view incompatible_size =
     "incompatible input vector with size = ";
-inline constexpr std::string_view interpolation_nonfinite = "NaN found on interpolation table";
+inline constexpr std::string_view interpolation_nonfinite =
+    "NaN found on interpolation table";
 inline constexpr std::string_view missing_parameter_hint =
     "common error if `params_values.get(p, None)` return None";
-inline constexpr std::string_view nonfinite_element = "{}: Nonfinite value at index {} ({}).";
-inline constexpr std::string_view unsupported_count = "{}: {}={} not supported (max={})";
-inline constexpr std::string_view unsupported_option = "{}: {} = {} not supported";
+inline constexpr std::string_view nonfinite_element =
+    "{}: Nonfinite value at index {} ({}).";
+inline constexpr std::string_view unsupported_count =
+    "{}: {}={} not supported (max={})";
+inline constexpr std::string_view unsupported_option =
+    "{}: {} = {} not supported";
 inline constexpr std::string_view debugsel = "{}: {} = {} selected.";
 inline constexpr std::string_view missing_initialization =
     "{}: {} not set (?ill-defined) prior to this function call";
 inline constexpr std::string_view size_mismatch = "{}: {} {} (!= {})";
-inline constexpr std::string_view incompatible_input = "{}: {} incompatible input";
+inline constexpr std::string_view incompatible_input =
+    "{}: {} incompatible input";
 
 // Test switch, 0 in every build that ships. The setters skip their
 // update branch when the inputs are unchanged unless this constant is 1:
@@ -158,6 +166,10 @@ arma::Mat<double> read_table(const std::string& file_name);
 // true when x and y agree to about ulp units in the last place:
 // |x - y| <= DBL_EPSILON |x + y| ulp, or |x - y| < DBL_MIN (a subnormal
 // difference, where the right side of the relative test underflows)
-bool almost_equal(double x, double y, int ulp = 100);
+bool almost_equal(
+    double x,      // first floating-point value
+    double y,      // second floating-point value
+    int ulp = 100  // allowed units in the last place
+  );
 
 } // namespace cosmolike_interface

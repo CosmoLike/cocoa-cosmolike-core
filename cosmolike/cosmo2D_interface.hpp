@@ -39,11 +39,11 @@ void init_adopt_limber_gg(
 // probe factors, then scale the angular grids from the sizes of this
 // setup and store the quadrature settings.
 void apply_cosmo2D_accuracy_boost(
-    const double accuracy_boost,
-    const int integration_accuracy,
-    const double integration_accuracy_ss,
-    const double integration_accuracy_gs,
-    const double integration_accuracy_gg
+    const double accuracy_boost,          // global grid-size multiplier
+    const int integration_accuracy,       // global quadrature order
+    const double integration_accuracy_ss, // shear quadrature factor
+    const double integration_accuracy_gs, // galaxy-shear quadrature factor
+    const double integration_accuracy_gg  // galaxy-clustering quadrature factor
   );
 
 } // namespace cosmolike_interface

@@ -345,11 +345,15 @@ void halo_moments_cov(
   // rules 64 and 96 pair with 32 tail nodes, larger ones with half.
   const int tail_nquad = nquad <= 96 ? 32 : nquad/2;
   const int tail_nodes = ntail*tail_nquad;
-  const int64_t mass_count = (int64_t) tail_nodes+(int64_t) (npanel-ntail)*nquad;
+  const int64_t mass_count =
+      (int64_t) tail_nodes+(int64_t) (npanel-ntail)*nquad;
   const int64_t pair_count = (int64_t) nk*(nk+1LL)/2;
   const int64_t profile_count = (int64_t) na*nk;
-  if (mass_count >= INT_MAX || pair_count > INT_MAX || profile_count > INT_MAX) {
-    log_fatal("halo_moments_cov: mass, pair or profile count exceeds int range");
+  if (mass_count >= INT_MAX ||
+      pair_count > INT_MAX ||
+      profile_count > INT_MAX) {
+    log_fatal(
+        "halo_moments_cov: mass, pair or profile count exceeds int range");
     exit(1);
   }
   const int nmass = (int) mass_count;
@@ -2047,7 +2051,8 @@ void ssc_mask_variance_cov(
       || !isfinite(area_sr)
       || area_sr <= 0.0
       || area_sr > 4.0*M_PI) {
-    log_fatal("ssc_mask_variance_cov needs positive sizes and 0 < area <= 4 pi");
+    log_fatal(
+        "ssc_mask_variance_cov needs positive sizes and 0 < area <= 4 pi");
     exit(1);
   }
   // The monopole checks the mask convention before any background sum.

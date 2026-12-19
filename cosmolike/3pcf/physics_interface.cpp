@@ -153,8 +153,7 @@ static void shape_physics(
 //   alignment - alignof the C element type
 // ---------------------------------------------------------------------------
 static void aligned_physics(
-  // input buffer whose starting address must satisfy alignment
-  const py::array& values,
+  const py::array& values,  // input buffer whose starting address must satisfy alignment
   const size_t alignment // required byte alignment for typed C reads
 )
 {
@@ -180,8 +179,7 @@ static void aligned_physics(
 // data through a double pointer.
 // ---------------------------------------------------------------------------
 static void finite_physics(
-  // double array scanned for NaN or infinite entries
-  const physics_array& values
+  const physics_array& values  // double array scanned for NaN or infinite entries
 )
 {
   aligned_physics(values, alignof(double));
@@ -286,8 +284,7 @@ static arma::Mat<Number> copy_matrix_physics(
 //   the same data as an int32 array, ready for copy_column/matrix
 // ---------------------------------------------------------------------------
 static py::array_t<int, py::array::forcecast> integer_notebook_physics(
-  // integer labels checked before conversion to C int
-  const py::array& values,
+  const py::array& values,  // integer labels checked before conversion to C int
   const int rank // required number of array axes
 )
 {
@@ -615,8 +612,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   const physics_array& chi, // comoving distances at each z, in Mpc/h
   const physics_array& dz_dchi, // background Jacobian at each z, in h/Mpc
   const physics_array& growth, // linear growth D(z), normalized to D(0)=1
-  // source densities per unit z, [bin,source node]
-  const physics_array& sources,
+  const physics_array& sources,  // source densities per unit z, [bin,source node]
   const double omega_m, // matter density parameter today
   const double omega_de, // compatibility scalar; never read (the
                          // supplied flat background owns the expansion)
@@ -627,15 +623,11 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   const double los_zmin, // lower redshift end of the line of sight
   const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
-  // retain cubic input readers for source comparisons
-  const bool source_readers,
-  // dense intervals per coarse interval; zero uses default
-  const int table_boost,
+  const bool source_readers,  // retain cubic input readers for source comparisons
+  const int table_boost,  // dense intervals per coarse interval; zero uses default
   const py::object& source_z, // optional redshift axis of the source densities
-  // optional paired hydro/DMO power and bispectrum responses
-  const py::dict& feedback,
-  // optional W(ell) samples at integer multipoles
-  const py::object& pixel_window,
+  const py::dict& feedback,  // optional paired hydro/DMO power and bispectrum responses
+  const py::object& pixel_window,  // optional W(ell) samples at integer multipoles
   const py::dict& baseline, // required theory-supplied absolute B
   const py::object& omega_m_z, // required provider matter fraction
   const py::dict& variance, // compatibility snapshots; never read by C
@@ -1175,16 +1167,12 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
 static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const physics_notebook_array& k, // wavenumbers in h/Mpc
   const physics_notebook_array& p_linear0, // linear P(k,0), in (Mpc/h)^3
-  // redshift coordinates of the supplied values
-  const physics_notebook_array& z,
+  const physics_notebook_array& z,  // redshift coordinates of the supplied values
   const physics_notebook_array& p_nonlinear, // nonlinear P [z,k], in (Mpc/h)^3
   const physics_notebook_array& chi, // comoving distances at each z, in Mpc/h
-  // background Jacobian at each z, in h/Mpc
-  const physics_notebook_array& dz_dchi,
-  // linear growth D(z), normalized to D(0)=1
-  const physics_notebook_array& growth,
-  // source densities per unit z, [bin,source node]
-  const physics_notebook_array& sources,
+  const physics_notebook_array& dz_dchi,  // background Jacobian at each z, in h/Mpc
+  const physics_notebook_array& growth,  // linear growth D(z), normalized to D(0)=1
+  const physics_notebook_array& sources,  // source densities per unit z, [bin,source node]
   const double omega_m, // matter density parameter today
   const double omega_de, // compatibility scalar; never read (the
                          // supplied flat background owns the expansion)
@@ -1195,15 +1183,11 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const double los_zmin, // lower redshift end of the line of sight
   const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
-  // retain cubic input readers for source comparisons
-  const bool source_readers,
-  // dense intervals per coarse interval; zero uses default
-  const int table_boost,
+  const bool source_readers,  // retain cubic input readers for source comparisons
+  const int table_boost,  // dense intervals per coarse interval; zero uses default
   const py::object& source_z, // optional redshift axis of the source densities
-  // optional paired hydro/DMO power and bispectrum responses
-  const py::dict& feedback,
-  // optional W(ell) samples at integer multipoles
-  const py::object& pixel_window,
+  const py::dict& feedback,  // optional paired hydro/DMO power and bispectrum responses
+  const py::object& pixel_window,  // optional W(ell) samples at integer multipoles
   const py::dict& baseline, // required theory-supplied absolute B
   const py::object& omega_m_z, // required provider matter fraction
   const py::dict& variance, // compatibility snapshots; never read by C
@@ -1513,20 +1497,14 @@ model_notebook_physics_with_bispectrum(
 // ---------------------------------------------------------------------------
 static physics_array points_physics(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
-  // triangles [point,3], in h/Mpc or angular multipoles
-  const physics_array& sides,
-  // redshift for each physical query; empty after projection
-  const physics_array& redshifts,
-  // ordered source-bin labels for the requested correlation
-  const physics_int_array& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
-  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
-  const int operation,
+  const physics_array& sides,  // triangles [point,3], in h/Mpc or angular multipoles
+  const physics_array& redshifts,  // redshift for each physical query; empty after projection
+  const physics_int_array& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
+  const int operation,  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int component, // matter term (0 supplied B, 1 tree) or
                        // projected split, selected by operation
-  // omit the linear-alignment baseline from IA outputs
-  const bool remove_alignment
+  const bool remove_alignment  // omit the linear-alignment baseline from IA outputs
 )
 {
   shape_physics(sides, 2);
@@ -1562,7 +1540,9 @@ static physics_array points_physics(
             || (0 != operation && 2 != operation)))) {
     throw py::value_error("Invalid 3pcf operation component.");
   }
-  if ((0 == operation || 2 == operation) && !std::isfinite(parameters.fb)) {
+  if ((0 == operation ||
+      2 == operation) &&
+      !std::isfinite(parameters.fb)) {
     throw py::value_error("Matter feedback amplitude must be finite.");
   }
   if (4 == operation && !std::isfinite(parameters.feedback_amplitude)) {
@@ -1693,20 +1673,14 @@ static physics_array points_physics(
 // ---------------------------------------------------------------------------
 static physics_array points_notebook_physics(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
-  // triangles [point,3], in h/Mpc or angular multipoles
-  const physics_notebook_array& sides,
-  // redshift for each physical query; empty after projection
-  const physics_notebook_array& redshifts,
-  // ordered source-bin labels for the requested correlation
-  const physics_notebook_int& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
-  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
-  const int operation,
+  const physics_notebook_array& sides,  // triangles [point,3], in h/Mpc or angular multipoles
+  const physics_notebook_array& redshifts,  // z per query, empty for projections
+  const physics_notebook_int& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
+  const int operation,  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int component, // matter term (0 supplied B, 1 tree) or
                        // projected split, selected by operation
-  // omit the linear-alignment baseline from IA outputs
-  const bool remove_alignment
+  const bool remove_alignment  // omit the linear-alignment baseline from IA outputs
 )
 {
   const arma::Mat<double> triangles = copy_matrix_physics(sides);
@@ -1754,8 +1728,7 @@ static physics_array points_notebook_physics(
 static physics_array multipoles_physics(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
   const physics_array& ell, // angular-multipole nodes
-  // ordered source-bin labels for the requested correlation
-  const physics_int_array& bins,
+  const physics_int_array& bins,  // ordered source-bin labels for the requested correlation
   const py::dict& parameters, // intrinsic-alignment and feedback parameters
   const int lmax, // largest retained Legendre degree L
   const int nmu, // angular quadrature nodes per Legendre integral
@@ -1817,8 +1790,7 @@ static physics_array multipoles_physics(
 static physics_array multipoles_notebook_physics(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
   const physics_notebook_array& ell, // angular-multipole nodes
-  // ordered source-bin labels for the requested correlation
-  const physics_notebook_int& bins,
+  const physics_notebook_int& bins,  // ordered source-bin labels for the requested correlation
   const py::dict& parameters, // intrinsic-alignment and feedback parameters
   const int lmax, // largest retained Legendre degree L
   const int nmu, // angular quadrature nodes per Legendre integral
@@ -1867,8 +1839,7 @@ static physics_array aperture_full_physics(
   const physics_array& phi, // triangle opening-angle nodes, in radians
   const physics_array& dphi, // opening-angle integration weights, in radians
   const physics_array& filters, // aperture radii [filter,3], in radians
-  // ordered source-bin labels for the requested correlation
-  const physics_int_array& bins,
+  const physics_int_array& bins,  // ordered source-bin labels for the requested correlation
   const py::dict& parameters // intrinsic-alignment and feedback parameters
 )
 {
@@ -1930,12 +1901,9 @@ static physics_array aperture_full_notebook_physics(
   const physics_notebook_array& ell, // angular-multipole nodes
   const physics_notebook_array& dell, // weights for integration over ell
   const physics_notebook_array& phi, // triangle opening-angle nodes, in radians
-  // opening-angle integration weights, in radians
-  const physics_notebook_array& dphi,
-  // aperture radii [filter,3], in radians
-  const physics_notebook_array& filters,
-  // ordered source-bin labels for the requested correlation
-  const physics_notebook_int& bins,
+  const physics_notebook_array& dphi,  // opening-angle integration weights, in radians
+  const physics_notebook_array& filters,  // aperture radii [filter,3], in radians
+  const physics_notebook_int& bins,  // ordered source-bin labels for the requested correlation
   const py::dict& parameters // intrinsic-alignment and feedback parameters
 )
 {
@@ -1975,8 +1943,7 @@ static physics_array aperture_full_notebook_physics(
 //   NumPy array [nfilter], checked finite
 // ---------------------------------------------------------------------------
 static physics_array aperture_grid_physics(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const py::object& raw_ell, // angular-multipole nodes
   const py::object& raw_dell, // weights for integration over ell
   const py::object& raw_phi, // triangle opening-angle nodes, in radians
@@ -2044,8 +2011,7 @@ static physics_array aperture_grid_physics(
 //   NumPy array [point], checked finite
 // ---------------------------------------------------------------------------
 static physics_array projected_grid_physics(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const py::object& raw_sides, // multipole triangles [point,3]
   const int component // 0=total, 1=NLA baseline, 2=residual IA
 )
@@ -2116,8 +2082,7 @@ static physics_array projected_grid_physics(
 //   NumPy array [lmax+1,nell,nell], checked finite
 // ---------------------------------------------------------------------------
 static physics_array multipoles_grid_physics(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const py::object& raw_ell, // angular-multipole nodes
   const int component // 0=total, 1=NLA baseline, 2=residual IA
 )
@@ -2234,8 +2199,7 @@ void bind_threepcf_physics(
   // The [](...) {...} argument is a lambda, an unnamed function; def makes
   // it a method, and its first parameter receives the Python object.
   grid.def("projected_notebook", [](
-    // owner of the immutable projected-bispectrum grid
-    const physics_grid_owner_3pcf& owner,
+    const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
     const physics_notebook_array& sides, // multipole triangles [point,3]
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
@@ -2252,8 +2216,7 @@ void bind_threepcf_physics(
     "smoothing, copied through the notebook adapter.");
 
   grid.def("multipoles_notebook", [](
-    // owner of the immutable projected-bispectrum grid
-    const physics_grid_owner_3pcf& owner,
+    const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
     const physics_notebook_array& ell, // angular-multipole nodes
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
@@ -2278,16 +2241,12 @@ void bind_threepcf_physics(
     "three legs.");
 
   grid.def("aperture_full_notebook", [](
-    // owner of the immutable projected-bispectrum grid
-    const physics_grid_owner_3pcf& owner,
+    const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
     const physics_notebook_array& ell, // angular-multipole nodes
     const physics_notebook_array& dell, // weights for integration over ell
-    // triangle opening-angle nodes, in radians
-    const physics_notebook_array& phi,
-    // opening-angle integration weights, in radians
-    const physics_notebook_array& dphi,
-    // aperture radii [filter,3], in radians
-    const physics_notebook_array& filters
+    const physics_notebook_array& phi,  // triangle opening-angle nodes, in radians
+    const physics_notebook_array& dphi,  // opening-angle integration weights, in radians
+    const physics_notebook_array& filters  // aperture radii [filter,3], in radians
   ) {
     arma::Col<double> values = physics_grid_aperture_cpp_3pcf(owner,
       copy_column_physics(ell), copy_column_physics(dell),
@@ -2304,8 +2263,7 @@ void bind_threepcf_physics(
     "the model's pixel window multiplies all three legs.");
 
   grid.def("axes", [](
-    // owner of the immutable projected-bispectrum grid
-    const physics_grid_owner_3pcf& owner
+    const physics_grid_owner_3pcf& owner  // owner of the immutable projected-bispectrum grid
   ) {
     py::dict result;
     // The eight axis codes follow physics_grid_axis_3pcf in
@@ -2498,8 +2456,7 @@ void bind_threepcf_physics(
   model.def("matter", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // Fourier triangles [point,3], in h/Mpc
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     int component, // 0 = supplied full B, 1 = tree level; 2, 3 abort
     double fb // bispectrum-only feedback amplitude
   ) {
@@ -2520,8 +2477,7 @@ void bind_threepcf_physics(
   model.def("ia", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // Fourier triangles [point,3], in h/Mpc
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     bool remove_alignment // omit the linear-alignment baseline from IA outputs
   ) {
@@ -2537,8 +2493,7 @@ void bind_threepcf_physics(
   model.def("ia_same_shape", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // Fourier triangles [point,3], in h/Mpc
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     bool remove_alignment // omit the linear-alignment baseline from IA outputs
   ) {
@@ -2554,10 +2509,8 @@ void bind_threepcf_physics(
 
   model.def("ia_same_shape_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // Fourier triangles [point,3], in h/Mpc
-    const py::object& raw_sides,
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_sides,  // Fourier triangles [point,3], in h/Mpc
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     bool remove_alignment // omit the linear-alignment baseline from IA outputs
   ) {
@@ -2575,8 +2528,7 @@ void bind_threepcf_physics(
   model.def("projected", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // multipole triangles [point,3]
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
@@ -2623,13 +2575,10 @@ void bind_threepcf_physics(
   // settings fixed at construction. The batch factory shares the
   // triangle and redshift preparation across all triplets.
   model.def("projection_grid", [](
-      // owner of the immutable physical model
-      const std::shared_ptr<physics_owner_3pcf>& owner,
-      // ordered source-bin labels for the requested correlation
-      const py::object& raw_bins,
+      const std::shared_ptr<physics_owner_3pcf>& owner,  // owner of the immutable physical model
+      const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
       const py::dict& parameters, // intrinsic-alignment and feedback parameters
-      // physical-grid bounds, node counts and angular cutoffs
-      const py::dict& settings
+      const py::dict& settings  // physical-grid bounds, node counts and angular cutoffs
   ) {
     const physics_int_array bins = original_physics_int_array(raw_bins);
     shape_physics(bins, 1);
@@ -2651,11 +2600,9 @@ void bind_threepcf_physics(
 
   model.def("projection_grids", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
-    // physical-grid bounds, node counts and angular cutoffs
-    const py::dict& settings
+    const py::dict& settings  // physical-grid bounds, node counts and angular cutoffs
   ) {
     const physics_int_array bins = original_physics_int_array(raw_bins);
     // Validate the [ntriplet,3] bins and read both dictionaries while
@@ -2715,11 +2662,9 @@ void bind_threepcf_physics(
 
   model.def("projection_grids_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
-    // physical-grid bounds, node counts and angular cutoffs
-    const py::dict& settings
+    const py::dict& settings  // physical-grid bounds, node counts and angular cutoffs
   ) {
     const physics_notebook_int bins = notebook_physics_int(raw_bins);
     const arma::Mat<int> sources = copy_matrix_physics(bins);
@@ -2736,13 +2681,10 @@ void bind_threepcf_physics(
     "Build ordered-triplet projection grids from copied notebook arrays.");
 
   model.def("projection_grid_notebook", [](
-      // owner of the immutable physical model
-      const std::shared_ptr<physics_owner_3pcf>& owner,
-      // ordered source-bin labels for the requested correlation
-      const py::object& raw_bins,
+      const std::shared_ptr<physics_owner_3pcf>& owner,  // owner of the immutable physical model
+      const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
       const py::dict& parameters, // intrinsic-alignment and feedback parameters
-      // physical-grid bounds, node counts and angular cutoffs
-      const py::dict& settings
+      const py::dict& settings  // physical-grid bounds, node counts and angular cutoffs
   ) {
     const physics_notebook_int bins = notebook_physics_int(raw_bins);
     const arma::Col<int> source = copy_column_physics(bins);
@@ -2765,10 +2707,8 @@ void bind_threepcf_physics(
   // Fortran-order inputs work.
   model.def("matter_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // Fourier triangles [point,3], in h/Mpc
-    const py::object& raw_sides,
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_sides,  // Fourier triangles [point,3], in h/Mpc
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     int component, // 0 = supplied full B, 1 = tree level; 2, 3 abort
     double fb // bispectrum-only feedback amplitude
   ) {
@@ -2786,10 +2726,8 @@ void bind_threepcf_physics(
 
   model.def("ia_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // Fourier triangles [point,3], in h/Mpc
-    const py::object& raw_sides,
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_sides,  // Fourier triangles [point,3], in h/Mpc
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     bool remove_alignment // omit the linear-alignment baseline from IA outputs
   ) {
@@ -2806,8 +2744,7 @@ void bind_threepcf_physics(
   model.def("projected_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // multipole triangles [point,3]
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters, // intrinsic-alignment and feedback parameters
     int component // 0=total, 1=NLA baseline, 2=residual IA
   ) {
@@ -2893,8 +2830,7 @@ void bind_threepcf_physics(
   model.def("power_response_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_k, // wavenumbers in h/Mpc
-    // evaluation redshift of each entry of k
-    const py::object& raw_z,
+    const py::object& raw_z,  // evaluation redshift of each entry of k
     double amplitude // shared logarithmic feedback response; zero is DMO
   ) {
     const physics_notebook_array k = notebook_physics_array(raw_k);
@@ -2912,8 +2848,7 @@ void bind_threepcf_physics(
   model.def("bispectrum_response", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_sides, // Fourier triangles [point,3], in h/Mpc
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts,
+    const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
     double amplitude // shared logarithmic feedback response; zero is DMO
   ) {
     const physics_array sides = original_physics_array(raw_sides);
@@ -2929,10 +2864,8 @@ void bind_threepcf_physics(
 
   model.def("bispectrum_response_notebook", [](
       const physics_owner_3pcf& owner, // owner of the immutable physical model
-      // Fourier triangles [point,3], in h/Mpc
-      const py::object& raw_sides,
-      // redshift at which each physical query is evaluated
-      const py::object& raw_redshifts,
+      const py::object& raw_sides,  // Fourier triangles [point,3], in h/Mpc
+      const py::object& raw_redshifts,  // redshift at which each physical query is evaluated
       double amplitude // shared logarithmic feedback response; zero is DMO
   ) {
     const physics_notebook_array sides = notebook_physics_array(raw_sides);
@@ -2949,8 +2882,7 @@ void bind_threepcf_physics(
   model.def("nla_power", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_ell, // angular-multipole nodes
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters // intrinsic-alignment and feedback parameters
   ) {
     const physics_array ell = original_physics_array(raw_ell);
@@ -2985,8 +2917,7 @@ void bind_threepcf_physics(
   model.def("nla_power_notebook", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
     const py::object& raw_ell, // angular-multipole nodes
-    // ordered source-bin labels for the requested correlation
-    const py::object& raw_bins,
+    const py::object& raw_bins,  // ordered source-bin labels for the requested correlation
     const py::dict& parameters // intrinsic-alignment and feedback parameters
   ) {
     const physics_notebook_array ell = notebook_physics_array(raw_ell);
@@ -3004,8 +2935,7 @@ void bind_threepcf_physics(
 
   model.def("background_matter_fraction", [](
     const physics_owner_3pcf& owner, // owner of the immutable physical model
-    // redshift at which each physical query is evaluated
-    const py::object& raw_redshifts
+    const py::object& raw_redshifts  // redshift at which each physical query is evaluated
   ) {
     const physics_array redshifts = original_physics_array(raw_redshifts);
     shape_physics(redshifts, 1);

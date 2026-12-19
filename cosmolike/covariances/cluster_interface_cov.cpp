@@ -857,16 +857,17 @@ static py::dict covariance_cluster_halo_samples(
 // Retain zero-window nodes: their model outputs are still checked for
 // finiteness, as in the original Python preparation path.
 static void covariance_cluster_all_pairs(
-    const py::object& raw_ell,
-    const py::object& raw_a,
-    const py::object& raw_distance,
-    const py::object& raw_dchi,
-    const py::object& raw_base,
-    const py::object& raw_window,
-    const py::object& raw_bias,
-    const py::object& raw_richness,
-    const int nlens,
-    const py::object& raw_result)
+    const py::object& raw_ell,      // multipole nodes [nell]
+    const py::object& raw_a,        // scale-factor integration nodes [nnode]
+    const py::object& raw_distance, // transverse distances f_K [nnode]
+    const py::object& raw_dchi,     // radial integration weights [nnode]
+    const py::object& raw_base,     // galaxy then lensing kernels [nbase,nnode]
+    const py::object& raw_window,   // cluster windows [ncluster,nnode]
+    const py::object& raw_bias,     // cluster bias [ncluster,nnode]
+    const py::object& raw_richness, // profile richness index per cluster field
+    const int nlens,                // leading galaxy fields in base
+    const py::object& raw_result    // output spectra [nell,nfield,nfield]
+  )
 {
   const auto ell = original_array_cov<double>(raw_ell);
   const auto a = original_array_cov<double>(raw_a);

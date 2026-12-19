@@ -91,7 +91,10 @@ namespace cosmolike_interface {
 // copy is an accepted notebook cost.
 // ---------------------------------------------------------------------------
 template <typename Array>
-Array notebook_input_cov(const pybind11::object& value, const int rank)
+Array notebook_input_cov(
+    const pybind11::object& value, // notebook array to validate and convert
+    const int rank                 // required number of array dimensions
+  )
 {
   namespace py = pybind11;
 
@@ -138,7 +141,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
         throw py::error_already_set();
       }
       if (below || above) {
-        spdlog::critical("notebook_input_cov: integer index exceeds int32 range");
+        spdlog::critical(
+            "notebook_input_cov: integer index exceeds int32 range");
         std::exit(1);
       }
     }
@@ -159,7 +163,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
   const pybind11::buffer_info buffer =
       pybind11::reinterpret_borrow<pybind11::buffer>(owned).request();
 
-  if (buffer.ndim != rank || buffer.itemsize != sizeof(typename Array::elem_type)
+  if (buffer.ndim != rank ||
+      buffer.itemsize != sizeof(typename Array::elem_type)
       || (buffer.size > 0 && nullptr == buffer.ptr)) {
     spdlog::critical("notebook_input_cov: invalid converted buffer");
     std::exit(1);

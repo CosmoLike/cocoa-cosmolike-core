@@ -25,8 +25,8 @@ double amax_cluster(const int ni);
 // read from a uniform fine-z table (the nz_lens_photoz design).
 // ---------------------------------------------------------------------------
 double phi_cluster(
-    const double z,
-    const int ni
+    const double z,  // true cluster redshift
+    const int ni     // observed redshift bin
   );
 
 // ---------------------------------------------------------------------------
@@ -39,9 +39,9 @@ double phi_cluster(
 // so its cache keys include cosmology.random.
 // ---------------------------------------------------------------------------
 double nz_cluster(
-    const double z,
-    const int ni,
-    const int nl
+    const double z,  // true redshift
+    const int ni,    // cluster redshift bin
+    const int nl     // richness bin below cluster.richness_nbin
   );
 
 // nominal midpoint of the z_lambda bin, (zbin_min + zbin_max)/2: the zbar
@@ -55,9 +55,9 @@ double zmid_cluster(const int ni);
 // Nonzero at every a in front of the bin's far edge.
 // ---------------------------------------------------------------------------
 double g_cluster(
-    const double a,
-    const int ni,
-    const int nl
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni,    // cluster redshift bin
+    const int nl     // richness bin below cluster.richness_nbin
   );
 
 // ============================================================================
@@ -75,20 +75,23 @@ void cluster_pair_maps_update(void);
 
 // cluster lensing: every (cluster bin, source bin) pair, cluster-major
 //   (lighthouse order); unwanted pairs are masked, not removed
-int N_cs(const int ni, const int ns); // pair index, -1 if not a pair
+int N_cs(
+    const int ni,  // cluster redshift bin
+    const int ns   // source redshift bin
+  ); // pair index, -1 if not a pair
 int ZC_cs(const int n);               // cluster bin of pair n
 int ZS_cs(const int n);               // source bin of pair n
 // cluster-galaxy clustering: cluster bin ni x lens bin cluster.cg_lens_bin[ni]
 int N_cg(
-    const int ni,
-    const int ng
+    const int ni,  // cluster redshift bin
+    const int ng   // galaxy redshift bin
   );
 int ZC_cg(const int n);
 int ZG_cg(const int n);
 // cluster-cluster clustering: auto z bin, all richness pairs nl1 <= nl2
 int N_cc_richness(
-    const int nl1,
-    const int nl2
+    const int nl1,  // first richness bin
+    const int nl2   // second richness bin
   );
 int NL1_cc(const int n);
 int NL2_cc(const int n);

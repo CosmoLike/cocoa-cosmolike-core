@@ -69,13 +69,13 @@ typedef cfftlog_config config;
 // Each component contains Nx samples after its left guard, followed by
 // zero padding up to the component's transform length.
 static void validate_fftlog_shape(
-    const int nx,
-    const config* cfg,
-    const int lengths[][3],
-    const int maximum,
-    const int rows,
-    const int components,
-    const char* caller
+    const int nx,            // samples on the distance grid
+    const config* cfg,       // FFTLog settings by component
+    const int lengths[][3],  // left pad, input and FFT lengths
+    const int maximum,       // largest padded transform
+    const int rows,          // number of radial rows
+    const int components,    // components per radial row
+    const char* caller       // routine name for diagnostics
   )
 {
 #ifdef _OPENMP
@@ -433,9 +433,9 @@ static gamma_run* gamma_slot(
 // At argument 1-a, (a-1) becomes -a and t becomes -a + 7.5.
 // The caller computes clogpi = ln(pi) and ln2pio2 = ln(sqrt(2 pi)) once.
 static inline double complex lanczos_lngamma(
-    const double complex a,
-    const double complex clogpi,
-    const double ln2pio2
+    const double complex a,       // complex argument of log Gamma
+    const double complex clogpi,  // complex log of pi
+    const double ln2pio2          // ln(sqrt(2 pi))
   )
 {
   static const double pfac[] = {
@@ -473,15 +473,15 @@ static inline double complex lanczos_lngamma(
 // frequency eta[q]. The remaining rows follow by stepping two multipoles
 // at a time. Each OpenMP worker owns a frequency during that recurrence.
 static void fill_gamma_kernel(
-    double complex** gl_j,
-    const config* cfg_j,
-    const double* eta,
-    const int fft_size,
-    const int ks,
-    const int ke,
-    const double ln2,
-    const double complex clogpi,
-    const double ln2pio2
+    double complex** gl_j,        // output by multipole and frequency
+    const config* cfg_j,          // tilt and derivative for this kernel
+    const double* eta,            // logarithmic Fourier frequencies
+    const int fft_size,           // length of the padded FFT
+    const int ks,                 // first multipole, included
+    const int ke,                 // upper multipole bound, excluded
+    const double ln2,             // ln(2)
+    const double complex clogpi,  // complex log of pi
+    const double ln2pio2          // ln(sqrt(2 pi))
   )
 {
   const double nu = cfg_j->nu;

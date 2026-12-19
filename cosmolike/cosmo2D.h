@@ -47,8 +47,11 @@ enum {
 // The nodes of the Gauss-Legendre rule w on [amin, amax], with every
 // CN_* column filled. Call outside parallel regions (lazy chi, growth
 // and H/H0 tables); release with free_cosmo_nodes.
-cosmo_nodes create_cosmo_nodes(const double amin, const double amax,
-                               const gsl_integration_glfixed_table* w);
+cosmo_nodes create_cosmo_nodes(
+    const double amin,                      // minimum scale factor
+    const double amax,                      // maximum scale factor
+    const gsl_integration_glfixed_table* w  // quadrature rule on [amin, amax]
+  );
 
 // Release the data block of a cosmo_nodes.
 void free_cosmo_nodes(cosmo_nodes* cn);
@@ -60,8 +63,10 @@ int get_shear_quadrature_nodes(void);
 // magnification and a nonempty foreground the range splits into the
 // n(z) panel and the foreground, one rule w each (2 w->n nodes). Call
 // outside parallel regions; release with free_cosmo_nodes.
-cosmo_nodes create_cosmo_nodes_lens(const int ni,
-                                   const gsl_integration_glfixed_table* w);
+cosmo_nodes create_cosmo_nodes_lens(
+    const int ni,                           // lens bin index
+    const gsl_integration_glfixed_table* w  // quadrature rule
+  );
 
 // 1 if any lens bin has a nonzero b2 (one-loop bias kernels needed), else 0.
 int has_b2_galaxies(void);
@@ -94,12 +99,21 @@ double xi_pm_tomo(
 // gamma_t of lens bin ni and source bin nj in angular bin nt (0 for a
 // pair without redshift overlap). limber = 1: full Limber; 0: the
 // non-Limber C_gs_tomo below LMAX_NOLIMBER.
-double w_gammat_tomo(const int nt, const int ni, const int nj,
-    const int limber);
+double w_gammat_tomo(
+    const int nt,     // angular bin index
+    const int ni,     // lens bin
+    const int nj,     // source bin
+    const int limber  // Limber mode selector
+  );
 
 // w(theta) of lens bin ni in angular bin nt (auto spectra: nj = ni).
 // limber = 1: full Limber; 0: the non-Limber gg engines below their cap.
-double w_gg_tomo(const int nt, const int ni, const int nj, const int limber);
+double w_gg_tomo(
+    const int nt,     // angular bin index
+    const int ni,     // first lens bin
+    const int nj,     // second lens bin
+    const int limber  // Limber mode selector
+  );
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
@@ -118,10 +132,18 @@ double C_ss_tomo_limber(
 
 // C_l^gs of lens bin ni and source bin nj from the cached table (0 for a
 // pair without redshift overlap).
-double C_gs_tomo_limber(const double l, const int ni, const int nj);
+double C_gs_tomo_limber(
+    const double l, // angular multipole
+    const int ni,   // lens bin
+    const int nj    // source bin
+  );
 
 // C_l^gg of lens bin ni from the cached table (auto spectra: nj = ni).
-double C_gg_tomo_limber(const double l, const int ni, const int nj);
+double C_gg_tomo_limber(
+    const double l, // angular multipole
+    const int ni,   // first lens bin
+    const int nj    // second lens bin
+  );
 
 // Set the HOD gate. Its reader lives in structs.c.
 void set_include_HOD_GX(const int flag);
@@ -133,7 +155,11 @@ void set_include_halo_IA(const int flag);
 // end of cosmo2D.c): the measured pair list, each pair one spectrum of
 // the data vector's appended gg-cross block; npairs = 0 (the default)
 // keeps every pre-existing project on its exact auto-only path
-void set_gg_cross_pairs(const int* bi, const int* bj, const int npairs);
+void set_gg_cross_pairs(
+    const int* bi,    // first bin per pair [npairs]
+    const int* bj,    // second bin per pair [npairs]
+    const int npairs  // number of lens-bin pairs
+  );
 
 // k window of the gg engines (gg_kwin, declared in structs.h): every
 // Fourier gg engine multiplies the 3D power spectrum by a step at
@@ -142,7 +168,10 @@ void set_gg_cross_pairs(const int* bi, const int* bj, const int npairs);
 // The UV-fraction scale cuts of cosmo2D_scuts.c (arXiv:2603.13031) set
 // it around one evaluation; unset_gg_kwindow restores the production
 // state
-void set_gg_kwindow(const double kmax, const int keep_ir);
+void set_gg_kwindow(
+    const double kmax, // cut at z = 0 [h/Mpc]
+    const int keep_ir  // retain modes below cut
+  );
 
 // Turn the k window off: free the per-pair thresholds, clear active and
 // per_bin, and change the nonce that keys the cross-pair stash.
@@ -176,10 +205,10 @@ void C_ss_tomo_limber_nointerp_ells(
 // Batch computation at integer multipoles lmin..lmax-1.
 // Thin wrapper around C_ss_tomo_limber_nointerp_ells.
 void C_ss_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double*** Cl
+    const int lmin,  // first multipole (inclusive)
+    const int lmax,  // last multipole (exclusive)
+    const int NSIZE, // number of shear power spectra
+    double*** Cl     // output spectra [NSIZE][lmax]
   );
 
 // Interpolate ntab log-spaced C_l tables at the integer multipoles
@@ -289,18 +318,26 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
 // Batch computation at integer multipoles lmin..lmax-1.
 // Thin wrapper around C_gs_tomo_limber_nointerp_ells.
 void C_gs_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double** Cl
+    const int lmin,  // first multipole (inclusive)
+    const int lmax,  // last multipole (exclusive)
+    const int NSIZE, // number of lens-source spectra
+    double** Cl      // output spectra [NSIZE][lmax]
   );
 
 // Single-ell point diagnostics on the gg batch engine; nj must equal ni
 // (auto spectra only). Slow: whole-tomography batch cost per call.
-double C_gg_tomo_limber_linpsopt_nointerp(const double l, const int ni,
-  const int nj, const int use_linear_ps);
+double C_gg_tomo_limber_linpsopt_nointerp(
+    const double l,          // angular multipole
+    const int ni,            // first tomographic bin
+    const int nj,            // second tomographic bin
+    const int use_linear_ps  // use linear matter power
+  );
 
-double C_gg_tomo_limber_nointerp(const double l, const int ni, const int nj);
+double C_gg_tomo_limber_nointerp(
+    const double l, // angular multipole
+    const int ni,   // first tomographic bin
+    const int nj    // second tomographic bin
+  );
 
 // Batch galaxy-clustering C_l (auto spectra) at arbitrary multipole values.
 // use_linear_ps = 1: the linear Limber term C_cl_tomo subtracts; 0: the

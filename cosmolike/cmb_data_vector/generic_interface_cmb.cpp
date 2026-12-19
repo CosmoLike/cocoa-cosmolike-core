@@ -136,7 +136,10 @@ void IPCMB::set_wxk_beam_size(const double fwhm)
 // Validation: 0 <= lmin <= lmax, else critical() + exit(1). lmin = 0 is
 // valid because the beam and the pixel window both cover the monopole.
 // ---------------------------------------------------------------------------
-void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
+void IPCMB::set_wxk_lminmax(
+    const int lmin, // first multipole in the selected range
+    const int lmax  // last CMB cross multipole (inclusive)
+  )
 {
   if (lmin < 0 || lmax < lmin) {
     critical(incompatible_input, "IPCMB::set_wxk_lminmax", "multipole range");
@@ -153,7 +156,8 @@ void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
 void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 {
   if (!(alpha > 0.0) || !std::isfinite(alpha)) {
-    critical(incompatible_input, "IPCMB::set_alpha_Hartlap_cov_kkkk", "Hartlap factor");
+    critical(incompatible_input, "IPCMB::set_alpha_Hartlap_cov_kkkk",
+        "Hartlap factor");
     exit(1);
   }
   this->params_->alpha_Hartlap_cov_kkkk = alpha;
@@ -166,11 +170,15 @@ void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 // when no matrix is loaded or when (ci, cj) is outside
 // [0, nbp_kk) x [0, lmax - lmin + 1).
 // ---------------------------------------------------------------------------
-double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
+double IPCMB::get_kk_binning_matrix(
+    const int ci, // bandpower row index
+    const int cj  // multipole column index
+  ) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
   if (!this->is_kk_binning_matrix_set_) [[unlikely]] {
-    spdlog::critical(IPCMB::missing_initialization, fn, "is_kk_binning_matrix_set_");
+    spdlog::critical(
+        IPCMB::missing_initialization, fn, "is_kk_binning_matrix_set_");
     exit(1);
   }
   const int nbp  = this->get_nbins_kk_bandpower();
@@ -210,7 +218,8 @@ double IPCMB::get_alpha_Hartlap_cov_kkkk() const
 {
   static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
   if (!this->is_alpha_Hartlap_cov_kkkk_set_) [[unlikely]] {
-    spdlog::critical(IPCMB::missing_initialization , fn,"is_alpha_Hartlap_cov_kkkk_set_");
+    spdlog::critical(
+        IPCMB::missing_initialization , fn,"is_alpha_Hartlap_cov_kkkk_set_");
     exit(1);
   }
   return this->params_->alpha_Hartlap_cov_kkkk;
@@ -270,10 +279,10 @@ int IPCMB::get_lmax_kk_bandpower() const
 //   void
 // ---------------------------------------------------------------------------
 void init_cmb_cross_correlation (
-    const int lmin,
-    const int lmax,
-    const double fwhm, // fwhm = beam size in arcmin
-    std::string healpixwin_filename
+    const int lmin,                 // first multipole in the selected range
+    const int lmax,                 // last multipole in the selected range
+    const double fwhm,              // CMB beam full width at half maximum [arcmin]
+    std::string healpixwin_filename // HealPix window table path
   )
 {
   static constexpr std::string_view fname = "init_cmb_cross_correlation"sv;
@@ -331,12 +340,12 @@ void init_cmb_cross_correlation (
 //   void
 // ---------------------------------------------------------------------------
 void init_cmb_auto_bandpower (
-    const int nbins,
-    const int lmin,
-    const int lmax,
-    std::string binning_matrix,
-    std::string theory_offset,
-    const double alpha
+    const int nbins,            // number of CMB lensing bandpowers
+    const int lmin,             // first multipole in the selected range
+    const int lmax,             // last multipole in the selected range
+    std::string binning_matrix, // bandpower binning-matrix path
+    std::string theory_offset,  // per-band theory-offset path; empty means zero
+    const double alpha          // Hartlap inverse-covariance correction factor
   )
 {
   static constexpr std::string_view fname = "init_cmb_auto_bandpower"sv;
@@ -382,12 +391,11 @@ void init_cmb_auto_bandpower (
 // - After a failed band load, kk has zero rows and is disabled.
 // - Unbinned kk reads C_kk at the like.ell bin centers, so the layout
 //   sets uses_band_centers (IP then also checks the multipole bins).
-//
-// Parameters:
-//   layout - the layout to extend
-//   space  - Space::real or Space::fourier
 // ---------------------------------------------------------------------------
-void append_cmb_blocks(DataVectorLayout& layout, Space space)
+void append_cmb_blocks(
+    DataVectorLayout& layout, // probe blocks and offsets in the data vector
+    Space space               // Fourier or real-space layout selection
+  )
 {
   const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
   const auto& bands = IPCMB::get_instance();
@@ -430,16 +438,11 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
 //   theory offset. The function zeroes each unmasked kk entry before
 //   accumulating its band sum into dv.
 // - kk after a failed band load: critical() + exit(1) (reload first).
-//
-// Parameters:
-//   dv     - theory vector of the full layout length (written in place)
-//   layout - the layout from append_cmb_blocks
-//   space  - Space::real or Space::fourier
 // ---------------------------------------------------------------------------
 void fill_cmb_blocks(
-    vector& dv,
-    const DataVectorLayout& layout,
-    Space space
+    vector& dv,                     // full theory data vector, written in place
+    const DataVectorLayout& layout, // probe blocks and offsets in the data vector
+    Space space                     // Fourier or real-space layout selection
   )
 {
   // Validation: gk and ks are angular correlations, so they need real
@@ -554,12 +557,11 @@ void fill_cmb_blocks(
 // An enabled ks block requires stride > 0, 0 < shear_nbin <=
 // MAX_SIZE_ARRAYS and exactly stride x shear_nbin entries, else
 // critical() + exit(1).
-//
-// Parameters:
-//   dv     - theory vector of the full layout length (modified in place)
-//   layout - the layout from append_cmb_blocks
 // ---------------------------------------------------------------------------
-void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
+void calibrate_cmb_blocks(
+    vector& dv,                    // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
+  )
 {
   // Validation: the source bin of ks entry i is i/stride, so the block
   // must hold stride entries for each of the shear_nbin source bins.
@@ -768,9 +770,9 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
 //   void
 // ---------------------------------------------------------------------------
 void IPCMB::set_kk_binning_bandpower (
-    const int nb,
-    const int lmin,
-    const int lmax
+    const int nb,   // number of bands
+    const int lmin, // first multipole
+    const int lmax  // last multipole, inclusive
   )
 {
   static constexpr std::string_view fname = "IPCMB::set_kk_binning_bandpower"sv;
@@ -849,9 +851,11 @@ void reset_cmb()
 //   integration_accuracy_ks - factor of the ks rule (default 1)
 //   integration_accuracy_kk - factor of the kk rule (default 1)
 // ---------------------------------------------------------------------------
-void apply_cmb_accuracy_boost(double integration_accuracy_gk,
-                             double integration_accuracy_ks,
-                             double integration_accuracy_kk)
+void apply_cmb_accuracy_boost(
+    double integration_accuracy_gk, // galaxy-CMB lensing quadrature factor
+    double integration_accuracy_ks, // CMB lensing-shear quadrature factor
+    double integration_accuracy_kk  // CMB lensing auto quadrature factor
+  )
 {
   static constexpr std::string_view fname = "init_accuracy_boost_cmb"sv;
   const std::pair<std::string_view, double> factors[] = {
@@ -879,9 +883,11 @@ void apply_cmb_accuracy_boost(double integration_accuracy_gk,
 // quadrature rules and the tables keyed on cmb.random rebuild.
 // Parameters as in apply_cmb_accuracy_boost.
 // ---------------------------------------------------------------------------
-void init_accuracy_boost_cmb(double integration_accuracy_gk,
-                             double integration_accuracy_ks,
-                             double integration_accuracy_kk)
+void init_accuracy_boost_cmb(
+    double integration_accuracy_gk, // galaxy-CMB lensing quadrature factor
+    double integration_accuracy_ks, // CMB lensing-shear quadrature factor
+    double integration_accuracy_kk  // CMB lensing auto quadrature factor
+  )
 {
   apply_cmb_accuracy_boost(
       integration_accuracy_gk, integration_accuracy_ks,

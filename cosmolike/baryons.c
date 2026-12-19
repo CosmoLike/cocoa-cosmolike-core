@@ -9667,10 +9667,10 @@ static double logPkR_BAHAMAS_T80[380][15] = {{-6.576971e-24,-6.576971e-24,0.0000
 //   stops the program if an allocation or a GSL call fails.
 // ---------------------------------------------------------------------------
 static void set_baryon_arrays_generic(
-    double zbins[],
-    double logkBins[],
-    int nzbins,
-    double logPkR[][nzbins]
+    double zbins[],          // snapshot redshifts [Na_bins], decreasing
+    double logkBins[],       // log10(k / (h/Mpc)) [Nk_bins], increasing
+    int nzbins,              // redshift nodes per logPkR row
+    double logPkR[][nzbins]  // log10 S, [Nk_bins][nzbins]
   )
 {
   bary.a_bins = (double*) malloc(sizeof(double)*bary.Na_bins);
@@ -9914,7 +9914,10 @@ void init_baryons(const char* sim)
 // H5Aread writes every element. Check that the attribute fits one
 // integer before letting HDF5 fill a field of the global baryon table.
 // ---------------------------------------------------------------------------
-static herr_t read_baryon_count(hid_t attribute, int* count)
+static herr_t read_baryon_count(
+    hid_t attribute, // HDF5 count attribute
+    int* count       // output count
+  )
 {
   const hid_t space = H5Aget_space(attribute);
   if (space < 0) {
@@ -9927,7 +9930,11 @@ static herr_t read_baryon_count(hid_t attribute, int* count)
 
 // H5S_ALL reads the actual dataset, independently of its attributes.
 // The two axes have rank one. The ratio has k rows and a columns.
-static int baryon_shape_matches(hid_t dataset, int rows, int columns)
+static int baryon_shape_matches(
+    hid_t dataset, // HDF5 dataset
+    int rows,      // expected first-axis size
+    int columns    // expected second-axis size
+  )
 {
   const hid_t space = H5Dget_space(dataset);
   if (space < 0) {
@@ -9977,7 +9984,11 @@ static int baryon_shape_matches(hid_t dataset, int rows, int columns)
 //   nothing; stops the program if the file, a dataset or an attribute
 //   cannot be read, or an allocation fails.
 // ---------------------------------------------------------------------------
-void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
+void init_baryons_from_hdf5_file(
+    const char* sim,     // simulation group name
+    int tag,             // scenario number in group
+    const char* allsims  // path to HDF5 library file
+  )
 {
   char ch[1000]; 
   float* tmp;
@@ -10143,7 +10154,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   }
   { // read logPkR/sim<tag>: log10 of the ratio
     // S = P_hydro(k, z) / P_DMO(k, z), not the power spectrum itself
-    if ((size_t) snprintf(ch, sizeof(ch), "/%s/logPkR/sim%d", sim, tag) >= sizeof(ch))  {
+    if ((size_t) snprintf(ch, sizeof(ch), "/%s/logPkR/sim%d", sim, tag) >=
+        sizeof(ch))  {
       log_fatal("array allocation failed");
       exit(1);
     }
@@ -10159,7 +10171,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     // closes after it
     if (bary.Nk_bins < 2 || bary.Na_bins < 2 ||
         (size_t) bary.Nk_bins > SIZE_MAX / (size_t) bary.Na_bins ||
-        (size_t) bary.Nk_bins * (size_t) bary.Na_bins > SIZE_MAX / sizeof(double) ||
+        (size_t) bary.Nk_bins * (size_t) bary.Na_bins >
+            SIZE_MAX / sizeof(double) ||
         !baryon_shape_matches(dtset, bary.Nk_bins, bary.Na_bins)) {
       log_fatal("invalid grid size in dataset %s", ch);
       H5Dclose(dtset);

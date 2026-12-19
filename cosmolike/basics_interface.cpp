@@ -18,7 +18,10 @@ namespace cosmolike_interface
 {
 // Round the requested node count up before narrowing it to the integer
 // dimensions used by the C grids. Each interpolator sets its own minimum.
-int checked_grid_nodes(const double requested, const int minimum)
+int checked_grid_nodes(
+    const double requested, // requested grid size before rounding
+    const int minimum       // smallest allowed node count
+  )
 {
   const double nodes = std::ceil(requested);
   if (!std::isfinite(nodes) || nodes < minimum ||
@@ -332,15 +335,14 @@ arma::Mat<double> read_table(const std::string& file_name)
 // recipe follows the epsilon example of cppreference:
 // https://en.cppreference.com/w/cpp/types/numeric_limits/epsilon
 //
-// Parameters:
-//   x, y - the values to compare
-//   ulp  - tolerance in units in the last place (default 100, in the
-//          declaration)
-//
 // Returns:
 //   true when |x - y| <= DBL_EPSILON |x + y| ulp or |x - y| < DBL_MIN
 // ---------------------------------------------------------------------------
-bool almost_equal(double x, double y, int ulp)
+bool almost_equal(
+    double x, // first floating-point value
+    double y, // second floating-point value
+    int ulp   // allowed units in last place (default 100)
+  )
 {
   if (!std::isfinite(x) || !std::isfinite(y)) {
     return false;

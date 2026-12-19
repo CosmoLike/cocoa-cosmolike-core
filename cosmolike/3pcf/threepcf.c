@@ -534,7 +534,8 @@ void threepcf_bridge_set_los(
     exit(1);
   }
   bridge_require_finite(&zmin, 1, "los_zmin");
-  if (supplied.nlos != n || bridge_differs(&supplied.los_zmin, &zmin, 1)) {
+  if (supplied.nlos != n ||
+      bridge_differs(&supplied.los_zmin, &zmin, 1)) {
     supplied.los_zmin = zmin;
     supplied.nlos = n;
     supplied.nonce = bridge_draw();
@@ -642,7 +643,8 @@ void threepcf_bridge_set_pixel_window(
     exit(1);
   }
   bridge_require_finite(window, n, "pixel window");
-  if (supplied.nwindow != n || bridge_differs(supplied.window, window, n)) {
+  if (supplied.nwindow != n ||
+      bridge_differs(supplied.window, window, n)) {
     // The incoming array may alias the stored copy, so the
     // replacement is built before the old storage is freed.
     double* replacement = bridge_copy(window, n);
@@ -677,7 +679,8 @@ void threepcf_bridge_set_feedback(
 {
   if (NULL == z && NULL == logk && NULL == logu && NULL == v &&
       0 == nz && 0 == nk && 0 == nu && 0 == nv) {
-    if (0 != supplied.feedback.nz || 0.0 != supplied.feedback.amplitude) {
+    if (0 != supplied.feedback.nz ||
+        0.0 != supplied.feedback.amplitude) {
       free(supplied.feedback.z);
       free(supplied.feedback.logk);
       free(supplied.feedback.logu);
@@ -1217,7 +1220,8 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   const int nk = cosmology.lnP_nk;
   const int nz = cosmology.lnP_nz;
   if (0 >= nz || 0 >= nk || nz > INT_MAX/nk) {
-    log_fatal("threepcf bridge: power table dimensions overflow the core allocator count");
+    log_fatal(
+        "threepcf bridge: power table dimensions overflow the core allocator count");
     exit(1);
   }
 
@@ -2554,7 +2558,8 @@ void aperture_weights_3pcf(
   for (int filter=0; filter<nfilter; filter++) {
     if (!(isfinite(filters[3*(size_t)filter])
           && filters[3*(size_t)filter] > 0.0)) {
-      log_fatal("aperture_weights_3pcf: first aperture radius must be positive and finite");
+      log_fatal(
+          "aperture_weights_3pcf: first aperture radius must be positive and finite");
       exit(1);
     }
   }
@@ -2818,11 +2823,15 @@ struct xi_kernel_plan_3pcf {
 // Own both the full quadrature key and its distinct Bessel kernels. The
 // equality grouping and kernel arithmetic are the same as the direct path.
 xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
-  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
-  const double* ell, const double* dell, // [nell] nodes and widths
-  const double* theta, const double* theta_weight, // [nrow,ntheta]
-  const int* sign // [nrow], +1 for xi+ or -1 for xi-
-)
+    int nrow,                    // number of shear rows
+    int nell,                    // multipole nodes per row
+    int ntheta,                  // angle samples per bin
+    const double* ell,           // multipoles [nell]
+    const double* dell,          // multipole weights [nell]
+    const double* theta,         // angular separations in radians [nrow,ntheta]
+    const double* theta_weight,  // angle weights [nrow,ntheta]
+    const int* sign              // +1 for xi+, -1 for xi- [nrow]
+  )
 {
   // Rows for different source pairs often share identical separation
   // bins. Find one representative row for each distinct (bins, sign)
@@ -2926,12 +2935,16 @@ xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
 
 
 int xi_kernel_plan_matches_3pcf(
-  const xi_kernel_plan_3pcf* plan, // stored quadrature
-  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
-  const double* ell, const double* dell, // [nell] nodes and widths
-  const double* theta, const double* theta_weight, // [nrow,ntheta]
-  const int* sign // [nrow], +1 for xi+ or -1 for xi-
-)
+    const xi_kernel_plan_3pcf* plan,  // stored quadrature and kernels
+    int nrow,                         // number of shear rows
+    int nell,                         // multipole nodes per row
+    int ntheta,                       // angle samples per bin
+    const double* ell,                // multipoles [nell]
+    const double* dell,               // multipole weights [nell]
+    const double* theta,              // angular separations in radians [nrow,ntheta]
+    const double* theta_weight,       // angle weights [nrow,ntheta]
+    const int* sign                   // +1 for xi+, -1 for xi- [nrow]
+  )
 {
   if (!(plan && ell && dell && theta && theta_weight && sign
         && nrow == plan->nrow && nell == plan->nell
@@ -2949,10 +2962,11 @@ int xi_kernel_plan_matches_3pcf(
 
 
 void xi_kernel_plan_evaluate_3pcf(
-  const xi_kernel_plan_3pcf* plan, // prepared quadrature
-  const double* spectra_e, const double* spectra_b, // [nrow,nell]
-  double* out // [nrow], bin-averaged xi values
-)
+    const xi_kernel_plan_3pcf* plan,  // prepared quadrature
+    const double* spectra_e,          // E-mode spectra [nrow,nell]
+    const double* spectra_b,          // B-mode spectra [nrow,nell]
+    double* out                       // [nrow], bin-averaged xi values
+  )
 {
   if (!(plan && spectra_e && spectra_b && out)) {
     log_fatal("3pcf xi: plan, spectra and output required");
@@ -3056,12 +3070,18 @@ void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan)
 // ---------------------------------------------------------------------------
 // The C and notebook callers retain the original one-shot entry point.
 void covariance_xi_from_power_3pcf(
-  int nrow, int nell, int ntheta,
-  const double* ell, const double* dell,
-  const double* theta, const double* theta_weight,
-  const double* spectra_e, const double* spectra_b,
-  const int* sign, double* out
-)
+    int nrow,                    // number of xi rows
+    int nell,                    // Fourier quadrature nodes
+    int ntheta,                  // separation samples per row
+    const double* ell,           // multipoles [nell]
+    const double* dell,          // dell weights [nell]
+    const double* theta,         // radians [nrow,ntheta]
+    const double* theta_weight,  // normalized weights [nrow,ntheta]
+    const double* spectra_e,     // E angular spectra [nrow,nell]
+    const double* spectra_b,     // B angular spectra [nrow,nell]
+    const int* sign,             // +1 or -1 [nrow]
+    double* out                  // bin-averaged xi [nrow]
+  )
 {
   if (!(nrow > 0 && nell > 0 && ntheta > 0
         && ell && dell && theta && theta_weight

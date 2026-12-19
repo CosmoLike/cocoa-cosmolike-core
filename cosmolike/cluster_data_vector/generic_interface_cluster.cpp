@@ -150,11 +150,13 @@ void check_cluster_state(std::string_view fname)
 
   // The bins that size every cluster block.
   if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) [[unlikely]] {
-    critical(missing_initialization, fname, "cluster selection kernels (set_cluster_zdist)");
+    critical(missing_initialization, fname,
+        "cluster selection kernels (set_cluster_zdist)");
     exit(1);
   }
   if (!(cluster.richness_nbin > 0)) [[unlikely]] {
-    critical(missing_initialization, fname, "richness bins (init_cluster_richness_bins)");
+    critical(missing_initialization, fname,
+        "richness bins (init_cluster_richness_bins)");
     exit(1);
   }
 
@@ -186,10 +188,10 @@ void check_cluster_state(std::string_view fname)
 // Validation: every factor finite and positive, else critical() + exit(1).
 // ---------------------------------------------------------------------------
 void apply_cluster_accuracy_boost(
-    const double integration_accuracy_cg,
-    const double integration_accuracy_cc,
-    const double integration_accuracy_cs,
-    const double integration_accuracy_n
+    const double integration_accuracy_cg, // cluster-galaxy quadrature factor
+    const double integration_accuracy_cc, // cluster-cluster quadrature factor
+    const double integration_accuracy_cs, // cluster-shear quadrature factor
+    const double integration_accuracy_n   // cluster-count quadrature factor
   )
 {
   static constexpr std::string_view fname = "init_accuracy_boost_cluster"sv;
@@ -217,10 +219,10 @@ void apply_cluster_accuracy_boost(
 // Standalone form: the same factors, then a new Ntable.random, so every
 // table keyed on it refills.
 void init_accuracy_boost_cluster(
-    const double integration_accuracy_cg,
-    const double integration_accuracy_cc,
-    const double integration_accuracy_cs,
-    const double integration_accuracy_n
+    const double integration_accuracy_cg, // cluster-galaxy quadrature factor
+    const double integration_accuracy_cc, // cluster-cluster quadrature factor
+    const double integration_accuracy_cs, // cluster-shear quadrature factor
+    const double integration_accuracy_n   // cluster-count quadrature factor
   )
 {
   apply_cluster_accuracy_boost(
@@ -324,10 +326,10 @@ void init_probes_cluster(std::string possible_probes)
 // The four cluster probe flags one by one (0 or 1); like.* is untouched.
 // ---------------------------------------------------------------------------
 void init_cluster_probes(
-    const int N,
-    const int cs,
-    const int cc,
-    const int cg
+    const int N,  // cluster-count probe switch (0 or 1)
+    const int cs, // cluster-shear probe switch (0 or 1)
+    const int cc, // cluster-cluster probe switch (0 or 1)
+    const int cg  // cluster-galaxy probe switch (0 or 1)
   )
 {
   static constexpr std::string_view fname = "init_cluster_probes"sv;
@@ -361,12 +363,12 @@ void init_cluster_probes(
 // else critical() + exit(1).
 // ---------------------------------------------------------------------------
 void init_cluster_model(
-    const int mor_model,
-    const int kernel_mode,
-    const int selection_model,
-    const int ytransform,
-    const int include_ia,
-    const double magnification
+    const int mor_model,       // mass-observable relation choice
+    const int kernel_mode,     // volume or abundance kernel choice
+    const int selection_model, // cluster selection model choice
+    const int ytransform,      // cluster y-transform switch
+    const int include_ia,      // intrinsic-alignment switch
+    const double magnification // cluster magnification amplitude
   )
 {
   static constexpr std::string_view fname = "init_cluster_model"sv;
@@ -470,8 +472,8 @@ void init_cluster_hmf_alpha_mode(const int hmf_alpha_mode)
 // Limber (1) or non-Limber (0) for the w_cc and w_cg blocks.
 // ---------------------------------------------------------------------------
 void init_cluster_adopt_limber(
-    const int adopt_limber_cc,
-    const int adopt_limber_cg
+    const int adopt_limber_cc, // cluster-cluster Limber switch
+    const int adopt_limber_cg  // cluster-galaxy Limber switch
   )
 {
   static constexpr std::string_view fname = "init_cluster_adopt_limber"sv;
@@ -499,8 +501,8 @@ void init_cluster_adopt_limber(
 // 0 < lambda_min < lambda_max (the MOR works in ln lambda).
 // ---------------------------------------------------------------------------
 void init_cluster_richness_bins(
-    vector lambda_min,
-    vector lambda_max
+    vector lambda_min, // lower richness edge of each bin
+    vector lambda_max  // upper richness edge of each bin
   )
 {
   static constexpr std::string_view fname = "init_cluster_richness_bins"sv;
@@ -615,10 +617,10 @@ void init_cluster_richness_bins(
 // increasing.
 // ---------------------------------------------------------------------------
 void set_cluster_zdist(
-    matrix input_table,
-    vector zbin_min,
-    vector zbin_max,
-    const int zmid_convention
+    matrix input_table,       // redshift plus per-bin n(z) columns
+    vector zbin_min,          // lower redshift edge of each cluster bin
+    vector zbin_max,          // upper redshift edge of each cluster bin
+    const int zmid_convention // cluster bin midpoint convention
   )
 {
   static constexpr std::string_view fname = "set_cluster_zdist"sv;
@@ -708,7 +710,8 @@ void set_cluster_zdist(
   // the cell-centre conversion must not merge two neighbouring rows.
   for (int i=1; i<nz; i++) {
     if (!std::isfinite(z_in(i)) || !(z_in(i) > z_in(i-1))) {
-      critical("{}: converted z column not strictly increasing at row {}", fname, i);
+      critical(
+          "{}: converted z column not strictly increasing at row {}", fname, i);
       exit(1);
     }
   }
@@ -979,11 +982,13 @@ void init_cluster_pairs(arma::Col<int> cg_lens_bin)
     exit(1);
   }
   if (!(cluster.richness_nbin > 0)) [[unlikely]] {
-    critical(missing_initialization, fname, "richness bins (init_cluster_richness_bins)");
+    critical(missing_initialization, fname,
+        "richness bins (init_cluster_richness_bins)");
     exit(1);
   }
   if (cluster.zdist_nbin != static_cast<int>(cg_lens_bin.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, cg_lens_bin.n_elem, cluster.zdist_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             cg_lens_bin.n_elem, cluster.zdist_nbin);
     exit(1);
   }
 
@@ -1085,7 +1090,8 @@ void set_nuisance_cluster_selection(vector SEL)
   debug("{}: {}", fname, errbegins);
 
   if (cluster_nselection != static_cast<int>(SEL.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, SEL.n_elem, cluster_nselection);
+    critical(size_mismatch, fname, incompatible_size,
+             SEL.n_elem, cluster_nselection);
     exit(1);
   }
   for (int i=0; i<cluster_nselection; i++) {
@@ -1272,7 +1278,8 @@ matrix compute_cluster_ytransform_matrix()
   }
   if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
       !(Ntable.vt[RANGE_MIN] > 0.0)) [[unlikely]] {
-    critical(missing_initialization, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
+    critical(missing_initialization, fname,
+        "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
   const double Delta = std::log(Ntable.vt[RANGE_MAX]/Ntable.vt[RANGE_MIN])/N;
@@ -1416,14 +1423,10 @@ matrix compute_cluster_selection_factor()
 //
 // Value: w_cg_tomo(i, nl, ZC_cg(n), ZG_cg(n), cluster_adopt_limber_cg).
 // Masked rows keep their value.
-//
-// Parameters:
-//   dv    - theory vector of the full layout length (written in place)
-//   start - offset of the cg block in dv
 // ---------------------------------------------------------------------------
 static void compute_cg_block_masked(
-    vector& dv,
-    const int start
+    vector& dv,     // full theory data vector, written in place
+    const int start // first cluster-galaxy row in data vector
   )
 {
   IP& ipc = IP::get_instance();
@@ -1455,14 +1458,10 @@ static void compute_cg_block_masked(
 //
 // No selection bias and no calibration: eq (16) as it is. Masked rows
 // keep their value.
-//
-// Parameters:
-//   dv    - theory vector of the full layout length (written in place)
-//   start - offset of the N block in dv
 // ---------------------------------------------------------------------------
 static void compute_N_block_masked(
-    vector& dv,
-    const int start
+    vector& dv,     // full theory data vector, written in place
+    const int start // first cluster-count row in data vector
   )
 {
   IP& ipc = IP::get_instance();
@@ -1492,14 +1491,10 @@ static void compute_N_block_masked(
 //
 // Value: w_cc_tomo(i, NL1_cc(n), NL2_cc(n), ni, cluster_adopt_limber_cc).
 // Masked rows keep their value.
-//
-// Parameters:
-//   dv    - theory vector of the full layout length (written in place)
-//   start - offset of the cc block in dv
 // ---------------------------------------------------------------------------
 static void compute_cc_block_masked(
-    vector& dv,
-    const int start
+    vector& dv,     // full theory data vector, written in place
+    const int start // first cluster-cluster row in data vector
   )
 {
   IP& ipc = IP::get_instance();
@@ -1539,12 +1534,11 @@ static void compute_cc_block_masked(
 //   - cluster.ytransform != 0: every angle, masked or not. Sigma = T
 //     gamma_t at angle i reads gamma_t down to angle i - 4 and up to
 //     Ntheta - 1, so a masked input still feeds an unmasked output.
-//
-// Parameters:
-//   dv - theory vector of the full layout length (written in place)
-//   cs - the cs block of the layout
 // ---------------------------------------------------------------------------
-static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
+static void fill_cluster_shear(
+    vector& dv,               // full theory data vector, written in place
+    const DataVectorBlock& cs // cluster-shear block with offset and size
+  )
 {
   const IP& ip = IP::get_instance();
   const int angles = Ntable.Ntheta;
@@ -1588,12 +1582,11 @@ static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
 // - cg, N, cc and cs are found by name (layout.block aborts on a missing
 //   name). Each enabled block gets its raw prediction: no selection bias,
 //   no Y transform and no shear calibration (1 + m) yet.
-//
-// Parameters:
-//   dv     - theory vector of the full layout length (written in place)
-//   layout - the layout from append_cluster_blocks
 // ---------------------------------------------------------------------------
-void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
+void fill_cluster_blocks(
+    vector& dv,                    // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
+  )
 {
   if (!any_cluster_probe()) {
     return;
@@ -1654,12 +1647,11 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 //
 // Validation: an enabled cg, cc or cs block without angular bins
 // (Ntable.Ntheta <= 0) aborts.
-//
-// Parameters:
-//   dv     - theory vector of the full layout length (modified in place)
-//   layout - the layout from append_cluster_blocks
 // ---------------------------------------------------------------------------
-void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
+void calibrate_cluster_blocks(
+    vector& dv,                    // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
+  )
 {
   if (Ntable.Ntheta <= 0 && (layout.block("cg").enabled ||
       layout.block("cc").enabled || layout.block("cs").enabled)) {

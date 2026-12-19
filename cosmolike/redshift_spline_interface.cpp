@@ -187,8 +187,8 @@ void init_photoz_histogram_akima(
 //   void
 // ---------------------------------------------------------------------------
 void init_photoz_conventions(
-    const int interpolation_type,
-    const int zmid_convention
+    const int interpolation_type, // n(z) interpolation selector
+    const int zmid_convention     // histogram redshift-column convention
   )
 {
   if (interpolation_type < 0) {
@@ -243,9 +243,9 @@ void init_photoz_conventions(
 //   void
 // ---------------------------------------------------------------------------
 static void validate_redshift_table(
-    const arma::Mat<double>& table,
-    const int nbins,
-    const std::string_view fname
+    const arma::Mat<double>& table, // redshift and n(z) columns
+    const int nbins,                // expected tomographic-bin count
+    const std::string_view fname    // caller name for diagnostic errors
   )
 {
   if (table.n_rows < 2 || table.n_rows > INT_MAX ||
@@ -305,15 +305,13 @@ static void validate_redshift_table(
 // Validation: non-empty filename, 0 < Ntomo <= MAX_SIZE_ARRAYS and a
 // monotonically increasing z column, else critical() + exit(1).
 //
-// Parameters:
-//   multihisto_file - path of the n(z) file
-//   Ntomo           - number of tomographic bins (columns after z)
-//
 // Returns:
 //   the parsed (nz x (Ntomo+1)) table
 // ---------------------------------------------------------------------------
 static arma::Mat<double> read_nz_sample(
-    std::string multihisto_file, const int Ntomo)
+    std::string multihisto_file, // path to tomographic n(z) table
+    const int Ntomo              // number of tomographic bins
+  )
 {
   static constexpr std::string_view fname = "read_nz_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -338,14 +336,13 @@ static arma::Mat<double> read_nz_sample(
 // Lens n(z) from file: set_lens_sample_size(Ntomo), then set_lens_sample on
 // the table returned by read_nz_sample.
 //
-// Parameters:
-//   multihisto_file - path of the lens n(z) file
-//   Ntomo           - number of lens tomographic bins
-//
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-static void init_lens_sample(std::string multihisto_file, const int Ntomo)
+static void init_lens_sample(
+    std::string multihisto_file, // path to tomographic n(z) table
+    const int Ntomo              // number of tomographic bins
+  )
 {
   static constexpr std::string_view fname = "init_lens_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -359,14 +356,13 @@ static void init_lens_sample(std::string multihisto_file, const int Ntomo)
 // Source n(z) from file: set_source_sample_size(Ntomo), then
 // set_source_sample on the table returned by read_nz_sample.
 //
-// Parameters:
-//   multihisto_file - path of the source n(z) file
-//   Ntomo           - number of source tomographic bins
-//
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-static void init_source_sample(std::string multihisto_file, const int Ntomo)
+static void init_source_sample(
+    std::string multihisto_file, // path to tomographic n(z) table
+    const int Ntomo              // number of tomographic bins
+  )
 {
   static constexpr std::string_view fname = "init_source_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -462,42 +458,37 @@ void init_ntomo_powerspectra()
 // of numpy arrays. No C global is written; the init_ companion below
 // installs the tables instead.
 //
-// Parameters:
-//   lens_multihisto_file   - path of the lens n(z) file
-//   lens_ntomo             - number of lens bins
-//   source_multihisto_file - path of the source n(z) file
-//   source_ntomo           - number of source bins
-//
 // Returns:
 //   py::tuple(lens table, source table) as numpy arrays
 // ---------------------------------------------------------------------------
 py::tuple read_redshift_distributions_from_files(
-  std::string lens_multihisto_file, const int lens_ntomo,
-  std::string source_multihisto_file, const int source_ntomo)
+    std::string lens_multihisto_file,   // lens n(z) table path
+    const int lens_ntomo,               // number of lens bins
+    std::string source_multihisto_file, // source n(z) table path
+    const int source_ntomo              // number of source bins
+  )
 {
   matrix lens_table = read_nz_sample(lens_multihisto_file,lens_ntomo);
   matrix source_table = read_nz_sample(source_multihisto_file,source_ntomo);
   // mat_to_arr on a non-const local matrix moves its buffer (up to 16
   // entries are copied) into a heap Mat the numpy array owns and frees
-  return py::make_tuple(carma::mat_to_arr(lens_table), carma::mat_to_arr(source_table));
+  return py::make_tuple(carma::mat_to_arr(lens_table),
+                        carma::mat_to_arr(source_table));
 }
 
 // ---------------------------------------------------------------------------
 // One-call n(z) setup: init_lens_sample, init_source_sample, then
 // init_ntomo_powerspectra (pair counts + pair-map warm-up).
 //
-// Parameters:
-//   lens_multihisto_file   - path of the lens n(z) file
-//   lens_ntomo             - number of lens bins
-//   source_multihisto_file - path of the source n(z) file
-//   source_ntomo           - number of source bins
-//
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
 void init_redshift_distributions_from_files(
-  std::string lens_multihisto_file, const int lens_ntomo,
-  std::string source_multihisto_file, const int source_ntomo)
+    std::string lens_multihisto_file,   // lens n(z) table path
+    const int lens_ntomo,               // number of lens bins
+    std::string source_multihisto_file, // source n(z) table path
+    const int source_ntomo              // number of source bins
+  )
 {
   init_lens_sample(lens_multihisto_file, lens_ntomo);
   init_source_sample(source_multihisto_file, source_ntomo);
@@ -1102,7 +1093,8 @@ void set_nuisance_shear_photoz(const vector& photoz_shift_s)
       critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i], photoz_shift_s(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i],
+        photoz_shift_s(i))) {
       cache_update = 1;
       nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i] = photoz_shift_s(i);
     }
@@ -1154,7 +1146,8 @@ void set_nuisance_clustering_photoz(const vector& photoz_shift_l)
       critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i], photoz_shift_l(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i],
+        photoz_shift_l(i))) {
       cache_update = 1;
       nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i] = photoz_shift_l(i);
     }
@@ -1221,7 +1214,8 @@ void set_nuisance_clustering_photoz_stretch(const vector& photoz_stretch_l)
 
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i], photoz_stretch_l(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i],
+        photoz_stretch_l(i))) {
       cache_update = 1;
       nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i] = photoz_stretch_l(i);
     }

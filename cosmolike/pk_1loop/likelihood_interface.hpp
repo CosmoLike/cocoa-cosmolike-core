@@ -19,21 +19,30 @@ class IPk
   public:
     // Install all inputs together. A failed replacement leaves the previous
     // measurement usable. k is the common theory grid in h/Mpc.
-    void set_data(const arma::vec& data, const arma::mat& window,
-                  const arma::mat& covariance, const arma::vec& k,
-                  unsigned int nbao);
+    void set_data(
+    const arma::vec& data,       // observed power-spectrum data vector
+    const arma::mat& window,     // survey window matrix mapping theory to data
+    const arma::mat& covariance, // observed data covariance matrix
+    const arma::vec& k,          // wavenumber [h/Mpc]
+    unsigned int nbao            // number of BAO ratios appended to theory
+  );
     void reset();
     arma::vec get_k() const;
 
     // Columns of poles are P0, P2 and P4 in (Mpc/h)^3 on get_k().
     // bao contains the distance ratios in the order of the measurement.
     // For a BAO-only block pass an empty matrix and the distance ratios.
-    arma::vec compute_data_vector(const arma::mat& poles,
-                                  const arma::vec& bao) const;
+    arma::vec compute_data_vector(
+    const arma::mat& poles, // P0, P2, P4 columns on the survey k grid
+    const arma::vec& bao    // BAO ratios appended after the multipoles
+  ) const;
     // For a fixed cosmology, project each of the 19 REPT basis columns once.
     // Each column has the same [P0(k), P2(k), P4(k)] ordering as the window.
     // Reinstall the basis and BAO ratios whenever the cosmology changes.
-    void set_basis(const arma::mat& raw_basis, const arma::vec& bao);
+    void set_basis(
+    const arma::mat& raw_basis, // unwindowed power-spectrum basis columns
+    const arma::vec& bao        // BAO ratios appended after the multipoles
+  );
     arma::vec compute_data_vector_from_coefficients(
       const arma::vec& coefficients) const;
     double get_chi2(const arma::vec& model) const;

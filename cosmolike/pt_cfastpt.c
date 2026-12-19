@@ -778,7 +778,10 @@ void get_FPT_bias(void)
 // The branches are a numerical reformulation only - the same B(r), with
 // nothing physical changed.
 // ---------------------------------------------------------------------------
-static double fpt_kaiser_bracket(const double r, const int which)
+static double fpt_kaiser_bracket(
+    const double r,  // wavenumber ratio k_j/k_i
+    const int which  // 0: density; 1: velocity
+  )
 {
   // Row which = 0 holds the density bracket, which = 1 the velocity one:
   // cpoly[which] = {c_0, c_1, c_2, c_3} and epoly[which] = {e_0, ..., e_4},
@@ -903,14 +906,14 @@ static double fpt_kaiser_bracket(const double r, const int which)
 //   out           - output [4][N]
 // ---------------------------------------------------------------------------
 static void fpt_kaiser_compute(
-    const int N,
-    const double lnk0,
-    const double dlnk,
-    const double* P,
-    const int NX,
-    const double* xg,
-    const double* wg,
-    double** out
+    const int N,       // number of wavenumber nodes
+    const double lnk0, // ln k at first node
+    const double dlnk, // spacing in ln k
+    const double* P,   // linear power at nodes [N]
+    const int NX,      // number of quadrature nodes
+    const double* xg,  // Gauss-Legendre nodes [NX]
+    const double* wg,  // Gauss-Legendre weights [NX]
+    double** out       // four output spectra [4][N]
   )
 {
   // ln P and its spline coefficients, for the off-node reads P(k y)
@@ -1113,7 +1116,8 @@ void get_FPT_kaiser(void)
     }
 
     // the quadrature: the four templates on the internal grid
-    fpt_kaiser_compute((int) Nk, lnkmin, dlnk, tab_int[FPTKAISER_PLIN], NX, xg, wg,
+    fpt_kaiser_compute(
+        (int) Nk, lnkmin, dlnk, tab_int[FPTKAISER_PLIN], NX, xg, wg,
                        tab_int);
 
     // the output grid: k and P_lin on N nodes; fpt_regrid then fills the
@@ -1121,7 +1125,8 @@ void get_FPT_kaiser(void)
     #pragma omp parallel for schedule(static)
     for (long i=0; i<Nout; i++) {
       FPTkaiser.tab[FPTKAISER_K][i] = exp(lnkmin + i*lnspan/Nout);
-      FPTkaiser.tab[FPTKAISER_PLIN][i] = p_lin(FPTkaiser.tab[FPTKAISER_K][i], 1.0);
+      FPTkaiser.tab[FPTKAISER_PLIN][i] =
+          p_lin(FPTkaiser.tab[FPTKAISER_K][i], 1.0);
     }
     const int rows[4] = {0, 1, 2, 3};
     fpt_regrid(tab_int, Nk, FPTkaiser.tab, Nout, rows, NTEMPL, regrid_coeff,
@@ -1161,7 +1166,11 @@ enum {
 // bounds how many (J1, J2, Jk) combinations each term can produce.
 // Summing over all input terms gives the total upper bound.
 // ---------------------------------------------------------------------------
-static int Nmax_from_terms(int N, const int (*terms)[NCOLS]) {
+static int Nmax_from_terms(
+    int N,                     // number of samples
+    const int (*terms)[NCOLS]  // FAST-PT term indices
+  )
+{
   int Nmax = 0;
   for (int i = 0; i < N; i++) {
     // assumed terms layout: {alpha, beta, l1, l2, l} -> columns 0..4
@@ -1344,7 +1353,8 @@ void fpt_ia_kernels(
           const double r8 = r4*r4;
           const double r10 = r8*r2;
           const double r12 = r6*r6;
-          kernel[i] = r * (-16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
+          kernel[i] = r * (
+              -16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
                   - 64/(63063.*r6) - 16/(1617.*r4) + 32/(441.*r2)) / 2.;
         }
 

@@ -7,9 +7,15 @@ extern "C" {
 // population over the source redshift range; k in (c/H0)^-1
 double ia_f_red_central(const double a);
 
-double ia_p1h_dI(const double k, const double a);
+double ia_p1h_dI(
+    const double k,  // wavenumber in (c/H0)^-1
+    const double a   // scale factor
+  );
 
-double ia_p1h_II(const double k, const double a);
+double ia_p1h_II(
+    const double k,  // wavenumber in (c/H0)^-1
+    const double a   // scale factor
+  );
 
 double ia_window_2h(const double k);
 

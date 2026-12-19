@@ -109,9 +109,9 @@ arma::Cube<double> w_gg_tomo_cpp();
 
 // (EE, BB) doubles at one multipole for source pair (ni, nj), either order.
 pybind11::tuple C_ss_tomo_limber_cpp(
-    const double l, 
-    const int ni, 
-    const int nj
+    const double l, // angular multipole
+    const int ni,   // first source-bin index
+    const int nj    // second source-bin index
   );
 
 // (EE, BB) arrays of shape (nell, shear_nbin, shear_nbin); only the
@@ -130,9 +130,9 @@ arma::Mat<double> gs_bins();
 // C_l^gs at one multipole for lens bin ni and source bin nj; 0 for a
 // pair outside the ggl list.
 double C_gs_tomo_limber_cpp(
-    const double l, 
-    const int ni, 
-    const int nj
+    const double l, // angular multipole
+    const int ni,   // lens-bin index
+    const int nj    // source-bin index
   );
 
 // Cube (nell, clustering_nbin, shear_nbin); only enumerated ggl pairs filled.
@@ -146,7 +146,10 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
 // ---------------------------------------------------------------------------
 
 // Limber C_l^gg at one multipole for the auto pair (ni, ni).
-double C_gg_tomo_limber_cpp(const double l, const int nz);
+double C_gg_tomo_limber_cpp(
+    const double l, // angular multipole
+    const int nz    // lens-bin index
+  );
 
 // Limber cube (nell, clustering_nbin, clustering_nbin), diagonal only.
 arma::Cube<double> C_gg_tomo_limber_cpp(const arma::Col<double> l);

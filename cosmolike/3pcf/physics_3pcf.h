@@ -232,38 +232,42 @@ void physics_default_ia_3pcf(physics_ia_3pcf* parameters);
 // integer ell, a read interpolates linearly between neighboring
 // integers, and every ell above the last sample returns zero rather
 // than a taper.
-double physics_window_value_3pcf(int count, const double* window, double ell);
+double physics_window_value_3pcf(
+    int count,             // number of integer-ell samples; zero disables
+    const double* window,  // samples at ell = 0..count-1
+    double ell             // real multipole to read
+  );
 const double* physics_window_samples_3pcf(
-  const physics_model_3pcf* model,
-  int* count
-);
+    const physics_model_3pcf* model,  // owner of the samples
+    int* count                        // sample count, output
+  );
 
 // Matter power P(k, z) in (Mpc/h)^3 at k in h/Mpc. mode selects the
 // convention: 0 = linear P(k, 0) D^2(z), 1 = nonlinear P(k, 0) D^2(z),
 // 2 = nonlinear power interpolated in redshift.
 double physics_power_3pcf(
-  const physics_model_3pcf* model,
-  double k,
-  double z,
-  int mode
-);
+    const physics_model_3pcf* model,  // immutable physical tables
+    double k,                         // wave number, h/Mpc
+    double z,                         // redshift within the tabulated range
+    int mode                          // power convention of prepare_power_row
+  );
 
 // Return the positive paired power response. The model's ordinary
 // power reader keeps the DMO spectra, which the perturbative IA and
 // halo calculations require.
 double physics_feedback_power_3pcf(
-  const physics_model_3pcf* model,
-  double k,
-  double z,
-  double amplitude
-);
+    const physics_model_3pcf* model,  // owner of the paired response
+    double k,                         // wave number, h/Mpc
+    double z,                         // redshift, nonnegative
+    double amplitude                  // shared log-response amplitude; zero is DMO
+  );
 
 double physics_feedback_bispectrum_3pcf(
-  const physics_model_3pcf* model,
-  const double* sides,
-  double z,
-  double amplitude
-);
+    const physics_model_3pcf* model,  // owner of the paired response
+    const double* sides,              // three wavevector lengths closing a triangle
+    double z,                         // redshift, nonnegative
+    double amplitude                  // shared log-response amplitude; zero is DMO
+  );
 
 // component selects the matter bispectrum:
 //
@@ -278,14 +282,14 @@ double physics_feedback_bispectrum_3pcf(
 // Optional fb still multiplies the selected B; a caller whose table
 // already contains that feedback keeps fb at zero.
 double physics_matter_3pcf(
-  const physics_model_3pcf* model,
-  double k1,
-  double k2,
-  double k3,
-  double z,
-  int component,
-  double fb
-);
+    const physics_model_3pcf* model,  // immutable physical tables
+    double k1,                        // first wavevector length, h/Mpc
+    double k2,                        // second wavevector length, h/Mpc
+    double k3,                        // third wavevector length, h/Mpc
+    double z,                         // redshift within the tabulated range
+    int component,                    // 0 supplied full B, 1 tree level
+    double fb                         // baryon-ratio fraction; zero keeps DMO
+  );
 
 // The 19 entries of out follow fastnc's active tensor calculation. Each
 // label names the fields on legs 1, 2 and 3 in order: d is the matter
@@ -303,48 +307,48 @@ double physics_matter_3pcf(
 // templates. It enters the projected NLA baseline, while the signed
 // quadratic residuals keep their power-spectrum prescription.
 void physics_ia_bispectra_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  double k1,
-  double k2,
-  double k3,
-  double z,
-  int remove_alignment,
-  double* out
-);
+    const physics_model_3pcf* model,    // immutable physical tables
+    const physics_ia_3pcf* parameters,  // public IA settings
+    double k1,                          // first wavevector length, h/Mpc
+    double k2,                          // second wavevector length, h/Mpc
+    double k3,                          // third wavevector length, h/Mpc
+    double z,                           // redshift within the tabulated range
+    int remove_alignment,               // 1 removes C_1^p B_tree, all-E entries
+    double* out                         // the 19 ordered components
+  );
 
 // Evaluate physical triangles that differ only by a positive common
 // side scaling. All 19 IA components share one orientation and F2
 // preparation. sides is [npoint,3]; z is [npoint]; out is
 // [npoint,19].
 void physics_ia_same_shape_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  int npoint,
-  const double* sides,
-  const double* z,
-  int remove_alignment,
-  double* out
-);
+    const physics_model_3pcf* model,    // immutable physical tables
+    const physics_ia_3pcf* parameters,  // public IA settings
+    int npoint,                         // number of commonly scaled triangles
+    const double* sides,                // [npoint,3] sides sharing one shape
+    const double* z,                    // redshift per triangle [npoint]
+    int remove_alignment,               // 1 removes the linear-alignment part
+    double* out                         // [npoint,19] components
+  );
 
 // A projection owns radial weights for one ordered source-bin
 // triplet and one IA parameter choice. It borrows its immutable
 // model, which must outlive it. Both objects support simultaneous
 // read-only calls from OpenMP workers.
 physics_projection_3pcf* physics_projector_create_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  const int* bins
-);
+    const physics_model_3pcf* model,    // borrowed; must outlive the projection
+    const physics_ia_3pcf* parameters,  // copied IA parameter set
+    const int* bins                     // ordered source bins of the three legs [3]
+  );
 void physics_projector_destroy_3pcf(physics_projection_3pcf* projection);
 
 double physics_projected_3pcf(
-  const physics_projection_3pcf* projection,
-  double ell1,
-  double ell2,
-  double ell3,
-  int component // 0=total E, 1=matter with NLA kernels, 2=TATT residual
-);
+    const physics_projection_3pcf* projection,  // prepared radial weights
+    double ell1,                                // first angular Fourier side
+    double ell2,                                // second angular Fourier side
+    double ell3,                                // closing side
+    int component                               // 0 total E, 1 NLA baseline, 2 TATT residual
+  );
 
 // Evaluation at corners of fastnc's rectangular PUV interpolation grid.
 // That grid is the triangle-coordinate table over the perimeter
@@ -357,26 +361,26 @@ double physics_projected_3pcf(
 // side returns zero. Physical direct queries keep the strict triangle
 // guard of physics_projected_3pcf.
 double physics_projected_puv_extension_3pcf(
-  const physics_projection_3pcf* projection,
-  double ell1,
-  double ell2,
-  double ell3
-);
+    const physics_projection_3pcf* projection,  // prepared radial weights
+    double ell1,                                // first side of the rectangular corner
+    double ell2,                                // second side of the rectangular corner
+    double ell3                                 // closing side; zero returns zero
+  );
 
 // Batch projection requires the same immutable model and IA
 // parameters for every projector; only the ordered source triplets
 // differ. The function contracts one set of physical vertices with
 // all radial weights at each redshift.
 void physics_projected_batch_3pcf(
-  int nprojection,
-  physics_projection_3pcf* const* projections,
-  double ell1,
-  double ell2,
-  double ell3,
-  int component,
-  int puv_extension,
-  double* out
-);
+    int nprojection,                              // ordered source triplets
+    physics_projection_3pcf* const* projections,  // shared model and IA
+    double ell1,                                  // first Fourier side
+    double ell2,                                  // second Fourier side
+    double ell3,                                  // closing side
+    int component,                                // 0 total, 1 baseline, 2 IA
+    int puv_extension,                            // nonzero: PUV corner rules
+    double* out                                   // [nprojection]
+  );
 
 // Prepare one immutable batch before launching triangle workers. The
 // batch owns packed radial weights [node, 8 terms, triplet] and
@@ -396,7 +400,7 @@ void physics_projection_batch_evaluate_3pcf(
   const physics_projection_batch_3pcf* batch, // shared immutable preparation
   double ell1, // first angular Fourier side
   double ell2, // second angular Fourier side
-  double ell3, // closing side; puv_extension below governs its corners
+  double ell3, // closing side with PUV corner handling
   int component, // total=0, NLA baseline=1, residual IA=2
   int puv_extension, // nonzero keeps fastnc's PUV corner continuation
   double* out // [nprojection], one private buffer per caller
@@ -409,21 +413,21 @@ int physics_radial_count_3pcf(const physics_model_3pcf* model);
 // A PUV perimeter slice may borrow one [npu,nlos] power table.
 // The caller allocates it per worker and frees it after the slice.
 void physics_projection_batch_prepare_puv_legs_3pcf(
-  const physics_projection_batch_3pcf* batch,
-  double perimeter,
-  const double* pu,
-  int npu,
-  double* table
-);
+    const physics_projection_batch_3pcf* batch,  // shared line-of-sight weights
+    double perimeter,                            // angular triangle perimeter
+    const double* pu,                            // PU grid for this perimeter
+    int npu,                                     // number of PU samples
+    double* table                                // output power by leg and distance
+  );
 void physics_projection_batch_evaluate_puv_legs_3pcf(
-  const physics_projection_batch_3pcf* batch,
-  double ell1,
-  double ell2,
-  double ell3,
-  const double* first_power,
-  const double* second_power,
-  double* out
-);
+    const physics_projection_batch_3pcf* batch,  // shared line-of-sight weights
+    double ell1,                                 // first angular side
+    double ell2,                                 // second angular side
+    double ell3,                                 // closing angular side
+    const double* first_power,                   // first leg power at each radial node
+    const double* second_power,                  // second leg power at each radial node
+    double* out                                  // one prediction per source triplet
+  );
 
 void physics_projection_batch_destroy_3pcf(
   physics_projection_batch_3pcf* batch // releases owned weights; NULL allowed
@@ -441,18 +445,18 @@ typedef double (*physics_projection_reader_3pcf)(
 );
 
 void physics_aperture_integrate_3pcf(
-  const void* context,
-  physics_projection_reader_3pcf reader,
-  int nell,
-  const double* ell,
-  const double* dell,
-  int nphi,
-  const double* phi,
-  const double* dphi,
-  int nfilter,
-  const double* filters,
-  double* out
-);
+    const void* context,                    // opaque reader state
+    physics_projection_reader_3pcf reader,  // total E-mode projected B
+    int nell,                               // radial quadrature nodes
+    const double* ell,                      // increasing ell nodes [nell]
+    const double* dell,                     // quadrature widths [nell]
+    int nphi,                               // angular quadrature nodes
+    const double* phi,                      // angles in [0, 2 pi] [nphi]
+    const double* dphi,                     // angular widths, sum 2 pi [nphi]
+    int nfilter,                            // aperture-radius triplets
+    const double* filters,                  // radii [nfilter,3], ordered legs
+    double* out                             // one moment per triplet [nfilter]
+  );
 
 // b_L: the Legendre coefficients of the projected E-mode bispectrum
 // in mu, the cosine of the angle between the two Fourier multipole
@@ -465,35 +469,35 @@ void physics_aperture_integrate_3pcf(
 // [lmax+1,nell,nell], and the function imposes no leg-sorting
 // symmetry.
 void physics_multipoles_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  const int* bins,
-  int nell,
-  const double* ell,
-  int lmax,
-  int nmu,
-  int component,
-  double* out
-);
+    const physics_model_3pcf* model,    // immutable physical tables
+    const physics_ia_3pcf* parameters,  // IA and baryon settings
+    const int* bins,                    // ordered source bins of the legs
+    int nell,                           // multipole nodes per leg
+    const double* ell,                  // positive multipole values [nell]
+    int lmax,                           // highest Legendre order L
+    int nmu,                            // Gauss nodes in mu; nmu > lmax
+    int component,                      // 0 total, 1 baseline, 2 residual
+    double* out                         // b_L [lmax+1, nell, nell]
+  );
 
 // Full compensated-Gaussian aperture mean, with the Fourier filter
 // U(ell R) = (ell R)^2 exp[-(ell R)^2/2]/2. filters is [nfilter,3]
 // and keeps the ordered source legs. Explicit positive quadratures
 // integrate dell1, dell2 and dphi.
 void physics_aperture_full_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  const int* bins,
-  int nell,
-  const double* ell,
-  const double* dell,
-  int nphi,
-  const double* phi,
-  const double* dphi,
-  int nfilter,
-  const double* filters,
-  double* out
-);
+    const physics_model_3pcf* model,    // immutable physical tables
+    const physics_ia_3pcf* parameters,  // IA and baryon settings
+    const int* bins,                    // ordered source bins of the legs
+    int nell,                           // radial quadrature nodes
+    const double* ell,                  // increasing ell nodes [nell]
+    const double* dell,                 // quadrature widths [nell]
+    int nphi,                           // angular quadrature nodes
+    const double* phi,                  // angles in [0, 2 pi] [nphi]
+    const double* dphi,                 // angular widths, sum 2 pi [nphi]
+    int nfilter,                        // aperture-radius triplets
+    const double* filters,              // radii [nfilter,3], ordered legs
+    double* out                         // one moment per triplet [nfilter]
+  );
 
 // The covariance shares the same physical tables through these
 // borrowed arrays, valid for the model's lifetime. z holds the LOS
@@ -502,28 +506,28 @@ void physics_aperture_full_3pcf(
 // g and the source kernel W_g of the fastnc convention, each
 // [nbin,nlos].
 void physics_radial_3pcf(
-  const physics_model_3pcf* model,
-  int* nbin,
-  int* nlos,
-  const double** z,
-  const double** chi,
-  const double** dchi,
-  const double** lens,
-  const double** shape
-);
+    const physics_model_3pcf* model,  // owner of every exposed array
+    int* nbin,                        // source-bin count, output
+    int* nlos,                        // LOS node count, output
+    const double** z,                 // borrowed LOS redshifts [nlos]
+    const double** chi,               // borrowed LOS distances [nlos]
+    const double** dchi,              // borrowed Gauss-Legendre weights in chi [nlos]
+    const double** lens,              // borrowed lensing kernel rows [nbin,nlos]
+    const double** shape              // borrowed shape kernel rows [nbin,nlos]
+  );
 
 double physics_omega_m_3pcf(const physics_model_3pcf* model);
 double physics_omega_m_z_3pcf(
-  const physics_model_3pcf* model,
-  double z
-);
+    const physics_model_3pcf* model,  // owner of the tabulated fraction
+    double z                          // redshift within the supplied background
+  );
 
 void physics_nla_kernel_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  int bin,
-  double* out // physical W(chi), [nlos], includes chi*(1+z)
-);
+    const physics_model_3pcf* model,    // immutable physical tables
+    const physics_ia_3pcf* parameters,  // supplies C_1(z)
+    int bin,                            // source bin
+    double* out                         // physical W(chi), [nlos], includes chi*(1+z)
+  );
 
 // The Limber angular power of the combined lensing + NLA intrinsic
 // kernel G + C_1 W at k = ell/chi, using the nonlinear power

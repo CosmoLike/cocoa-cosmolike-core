@@ -46,7 +46,8 @@ static void check_grid(
   if (!isfinite(width) || width < 0. || width > 1. ||
       !isfinite(x[0]) || !isfinite(x[1]) || !(x[0] > 0.) ||
       !(x[1] > x[0]) || !isfinite(x[1]/x[0]) || !(x[1]/x[0] > 1.)) {
-    log_fatal("C-FAST-PT: expected a positive increasing grid and a window in [0,1]");
+    log_fatal(
+        "C-FAST-PT: expected a positive increasing grid and a window in [0,1]");
     exit(1);
   }
   for (long i = 0; i < n; i++) {
@@ -77,7 +78,11 @@ static void *checked_fftw_malloc(size_t bytes) {
 }
 
 // Keep every FFTW runtime pointer in the plan template's SIMD class.
-static void check_alignment(const void *sample, const void *actual) {
+static void check_alignment(
+    const void *sample, // sample pointer
+    const void *actual  // actual aligned pointer
+  )
+{
   if (fftw_alignment_of((double *)sample) !=
       fftw_alignment_of((double *)actual)) {
     log_fatal("C-FAST-PT: FFTW plan alignment mismatch");
@@ -136,18 +141,19 @@ static long real_stride(long length) {
 // ---------------------------------------------------------------------------
 
 void J_abJ1J2Jk(
-    const double *restrict x,      // input k grid, length N (log-spaced wavenumbers)
-    const double *restrict fx,     // input power spectrum P(k), length N (changes each call)
+    const double *restrict x,      // log-spaced wavenumbers [N]
+    const double *restrict fx,     // input power spectrum P(k) [N]
     long N,                        // number of input k points (before padding)
-    const int *restrict alpha,     // biasing exponent 1 per term: nu1 = -2 - alpha[i]
-    const int *restrict beta,      // biasing exponent 2 per term: nu2 = -2 - beta[i]
-    const int *restrict J1,        // angular momentum coupling 1 per term (indexes g_m cache)
-    const int *restrict J2,        // angular momentum coupling 2 per term (indexes g_m cache)
-    const int *restrict Jk,        // angular momentum coupling 3 per term (indexes g_m cache)
+    const int *restrict alpha,     // first FFTLog exponent per term
+    const int *restrict beta,      // second FFTLog exponent per term
+    const int *restrict J1,        // first angular coupling per term
+    const int *restrict J2,        // second angular coupling per term
+    const int *restrict Jk,        // third angular coupling per term
     int Nterms,                    // number of terms to compute
-    const fastpt_config *restrict config, // padding/windowing config (N_pad, c_window_width, etc.)
-    double **restrict Fy           // output: Fy[i][j] = result for term i at k-point j
-  ) {
+    const fastpt_config *restrict config, // padding and window configuration
+    double **restrict Fy           // output convolution [Nterms][N]
+  )
+{
  
   typedef fftw_complex fftwc;
   // ---------------------------------------------------------------------------
@@ -212,7 +218,15 @@ void J_abJ1J2Jk(
   // ---------------------------------------------------------------------------
   // PARAMETER SETUP
   // ---------------------------------------------------------------------------
-  if (!x || !fx || !config || !Fy || !alpha || !beta || !J1 || !J2 || !Jk) {
+  if (!x ||
+      !fx ||
+      !config ||
+      !Fy ||
+      !alpha ||
+      !beta ||
+      !J1 ||
+      !J2 ||
+      !Jk) {
     log_fatal("J_abJ1J2Jk: null input pointer");
     exit(1);
   }
@@ -383,7 +397,8 @@ void J_abJ1J2Jk(
     if (s_Ncut > 0) {
       s_c_win = checked_malloc(sizeof(double) * (s_Ncut + 1));
       for (long i = 0; i <= s_Ncut; i++) {
-        s_c_win[i] = (double)i / s_Ncut - 1./(2.*M_PI) * sin(2.*i*M_PI / s_Ncut);
+        s_c_win[i] =
+            (double)i / s_Ncut - 1./(2.*M_PI) * sin(2.*i*M_PI / s_Ncut);
       }
     }
  
@@ -406,7 +421,8 @@ void J_abJ1J2Jk(
       }
     }
 
-    for (long i = N_pad + N_extrap_low; i < N_pad + N_extrap_low + N_original; i++) {
+    for (long i = N_pad + N_extrap_low;
+         i < N_pad + N_extrap_low + N_original; i++) {
       s_x_full[i] = x[i - N_pad - N_extrap_low];
     }
 
@@ -476,7 +492,8 @@ void J_abJ1J2Jk(
     s_plan_pc = fftw_plan_dft_1d(s_Ntotal, base0 + 2*s_complex_slot,
                     base0 + 4*s_complex_slot, FFTW_BACKWARD, FFTW_ESTIMATE);
     
-    s_plan_back = fftw_plan_dft_c2r_1d(s_c2r_size, s_fft_block2, s_dbl_block, FFTW_ESTIMATE);
+    s_plan_back = fftw_plan_dft_c2r_1d(
+        s_c2r_size, s_fft_block2, s_dbl_block, FFTW_ESTIMATE);
     if (NULL == s_plan_pa || NULL == s_plan_pb || NULL == s_plan_pc ||
         NULL == s_plan_back) {
       log_fatal("J_abJ1J2Jk: convolution plan failed");
@@ -558,7 +575,9 @@ void J_abJ1J2Jk(
   }
  
   // Copy original data into the middle
-  for (long i = N_pad + N_extrap_low; i < N_pad + N_extrap_low + N_original; i++) {
+  for (long i = N_pad + N_extrap_low;
+       i < N_pad + N_extrap_low + N_original;
+       i++) {
     f_unbias[i] = fx[i - N_pad - N_extrap_low];
   }
   
@@ -969,10 +988,11 @@ static double complex *s_abl_gm_data[GM_ABL_MAX]; // each [halfN+1]
 // g_m_vals and stores the result. Returns a pointer to the cached array.
 // ---------------------------------------------------------------------------
 static double complex* get_cached_gm_abl(
-    const double ell_val,
-    const double nu_param,
-    const double *restrict eta_m,
-    const long len)
+    const double ell_val,         // Bessel angular order
+    const double nu_param,        // FFTLog bias exponent
+    const double *restrict eta_m, // Fourier frequencies [len]
+    const long len                // number of frequency modes
+  )
 {
   for (int i = 0; i < s_abl_gm_count; i++)
   {
@@ -999,16 +1019,16 @@ static double complex* get_cached_gm_abl(
 }
 
 void J_abl(
-    const double *restrict x,      // input k grid, length N (log-spaced wavenumbers)
+    const double *restrict x,      // log-spaced wavenumbers [N]
     const double *restrict fx,     // input power spectrum P(k), length N
     long N,                        // number of input k points (before padding)
-    const int *restrict alpha,     // biasing exponent per term: nu1 = 1.5 + nu + alpha[i]
-    const int *restrict beta,      // biasing exponent per term: nu2 = 1.5 + nu + beta[i]
-    const int *restrict ell,       // angular momentum per term (half-integer ell+0.5 in g_m)
+    const int *restrict alpha,     // first FFTLog exponent per term
+    const int *restrict beta,      // second FFTLog exponent per term
+    const int *restrict ell,       // angular momentum per term
     const int *restrict isP13type, // unused, kept for API compatibility
     int Nterms,                    // number of terms to compute
     const fastpt_config *restrict config, // padding/windowing config
-    double **restrict Fy           // output: Fy[i][j] = result for term i at k-point j
+    double **restrict Fy           // output convolution [Nterms][N]
   )
 {
   (void)isP13type;
@@ -1251,10 +1271,14 @@ void J_abl(
     // Padded term strides below preserve the plan's alignment class.
     // -----------------------------------------------------------------------
     s_abl_fb_template = checked_fftw_malloc(sizeof(double) * N);
-    s_abl_r2c_template = checked_fftw_malloc(sizeof(fftw_complex) * (halfN + 1));
-    s_abl_fwd_template = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
-    s_abl_fwd_out      = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
-    s_abl_bwd_template = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
+    s_abl_r2c_template =
+        checked_fftw_malloc(sizeof(fftw_complex) * (halfN + 1));
+    s_abl_fwd_template =
+        checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
+    s_abl_fwd_out =
+        checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
+    s_abl_bwd_template =
+        checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
     s_abl_c2r_in       = checked_fftw_malloc(sizeof(fftw_complex) * (N + 1));
     s_abl_c2r_out = checked_fftw_malloc(sizeof(double) * (2 * N));
  
@@ -1373,8 +1397,11 @@ void J_abl(
   }
  
   // main data
-  for (long i = N_pad + N_extrap_low; i < N_pad + N_extrap_low + N_original; i++) {
-    fb[i] = fx[i - N_pad - N_extrap_low] / pow(x[i - N_pad - N_extrap_low], config->nu);
+  for (long i = N_pad + N_extrap_low;
+       i < N_pad + N_extrap_low + N_original;
+       i++) {
+    fb[i] = fx[i - N_pad - N_extrap_low] / pow(
+        x[i - N_pad - N_extrap_low], config->nu);
   }
  
   // high-side extrapolation
@@ -1385,7 +1412,8 @@ void J_abl(
     }
 
     const int sign = (fx[N_original - 1] > 0) ? 1 : -1;
-    if (0. == fx[N_original - 2] || !(fx[N_original-1] / fx[N_original-2] > 0) ||
+    if (0. == fx[N_original - 2] ||
+        !(fx[N_original-1] / fx[N_original-2] > 0) ||
         !isfinite(fx[N_original-1] / fx[N_original-2])) {
       log_fatal("J_abl: Log-extrapolation on the high side fails "
         "due to sign change!");
@@ -1543,8 +1571,10 @@ void J_abl(
   }
   double complex *factors = checked_malloc(sizeof(double complex) *
                                             workers * (N + 1));
-  fftw_complex *pad_block  = checked_fftw_malloc(sizeof(fftw_complex)*Nterms * pad_stride);
-  fftw_complex *conv_block = checked_fftw_malloc(sizeof(fftw_complex)*Nterms * conv_stride);
+  fftw_complex *pad_block =
+      checked_fftw_malloc(sizeof(fftw_complex)*Nterms * pad_stride);
+  fftw_complex *conv_block =
+      checked_fftw_malloc(sizeof(fftw_complex)*Nterms * conv_stride);
   fftw_complex *vary_block = checked_fftw_malloc(sizeof(fftw_complex) *
                                                  Nterms * vary_stride);
   double *ifft_block = checked_fftw_malloc(sizeof(double) * Nterms *
@@ -1596,7 +1626,8 @@ void J_abl(
     // -------------------------------------------------------------------------
     const double ell_val = ell[i_term] + 0.5;
     const double nu1 = 1.5 + config->nu + alpha[i_term];
-    const double complex *gl1 = get_cached_gm_abl(ell_val,nu1,s_abl_eta_m,halfN+1);
+    const double complex *gl1 =
+        get_cached_gm_abl(ell_val,nu1,s_abl_eta_m,halfN+1);
  
     for (long i = 0; i <= halfN; i++) {
       pad1_buf[i + halfN] = out[i] * s_abl_inv_N * gl1[i];
@@ -1615,7 +1646,8 @@ void J_abl(
     fftw_complex *pad2_ptr;
     if (alpha[i_term] != beta[i_term]) {
       const double nu2 = 1.5 + config->nu + beta[i_term];
-      const double complex *gl2 = get_cached_gm_abl(ell_val,nu2,s_abl_eta_m, halfN+1);
+      const double complex *gl2 =
+          get_cached_gm_abl(ell_val,nu2,s_abl_eta_m, halfN+1);
  
       for (long i = 0; i <= halfN; i++) {
         pad2_buf[i + halfN] = out[i] * s_abl_inv_N * gl2[i];

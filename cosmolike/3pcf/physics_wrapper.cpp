@@ -25,8 +25,7 @@ namespace cosmolike_interface {
 
 // The C model copies the tables it needs during construction.
 physics_owner_3pcf::physics_owner_3pcf(
-  // validated arrays and scalars copied into this owner
-  const physics_input_3pcf& input
+  const physics_input_3pcf& input  // validated arrays and scalars copied into this owner
 )
   : model(physics_create_3pcf(&input), physics_destroy_3pcf)
 {
@@ -45,13 +44,10 @@ const physics_model_3pcf* physics_owner_3pcf::get() const
 // settings.lmax for the multipole readers. A missing model or bins
 // pointer leaves grid empty, and the body then stops the process.
 physics_grid_owner_3pcf::physics_grid_owner_3pcf(
-  // physical model retained while the grid is prepared
-  const std::shared_ptr<physics_owner_3pcf>& model,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
+  const std::shared_ptr<physics_owner_3pcf>& model,  // retained during setup
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
   const int* bins, // ordered source-bin labels for the requested correlation
-  // physical-grid bounds, node counts and angular cutoffs
-  const physics_grid_settings_3pcf& settings
+  const physics_grid_settings_3pcf& settings  // grid bounds, sizes and cutoffs
 ) : grid(model && model->get() && bins
       ? physics_grid_create_3pcf(model->get(), &parameters, bins, &settings)
       : nullptr,
@@ -69,8 +65,7 @@ physics_grid_owner_3pcf::physics_grid_owner_3pcf(
 // Adopt a table the batch factory already built; physics_wrapper.hpp
 // explains why lmax travels alongside it.
 physics_grid_owner_3pcf::physics_grid_owner_3pcf(
-  // prepared C grid whose ownership is transferred here
-  physics_grid_3pcf* prepared,
+  physics_grid_3pcf* prepared,  // prepared C grid whose ownership is transferred here
   const int lmax // largest retained Legendre degree L
 ) : grid(prepared, physics_grid_destroy_3pcf), maximum_order(lmax)
 {
@@ -113,8 +108,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const arma::Col<double>& chi, // comoving distances at each z, in Mpc/h
   const arma::Col<double>& dz_dchi, // background Jacobian at each z, in h/Mpc
   const arma::Col<double>& growth, // linear growth D(z), normalized to D(0)=1
-  // source densities per unit z, [bin,source node]
-  const arma::Mat<double>& sources,
+  const arma::Mat<double>& sources, // densities per z [bin,source node]
   const double omega_m, // matter density parameter today
   const double omega_de, // compatibility scalar; never read (the
                          // supplied flat background owns the expansion)
@@ -125,22 +119,14 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   const double los_zmin, // lower redshift end of the line of sight
   const int nlos, // Gauss-Legendre order of the line-of-sight integral
   const int kernel_nz, // number of radial-kernel preparation nodes
-  // retain cubic input readers for source comparisons
-  const bool source_readers,
-  // dense intervals per coarse interval; zero uses default
-  const int table_boost,
-  // optional redshift axis of the source densities
-  const arma::Col<double>& source_z,
-  // optional paired hydro/DMO power and bispectrum responses
-  const physics_feedback_tables_cpp_3pcf* feedback,
-  // optional W(ell) samples at integer multipoles
-  const arma::Col<double>* pixel_window,
-  // absolute matter-bispectrum table; required (nullptr aborts in C)
-  const physics_baseline_table_cpp_3pcf* baseline,
-  // exact matter fraction on z; required (nullptr aborts in C)
-  const arma::Col<double>* omega_m_z,
-  // compatibility snapshots; validated, never read by the C model
-  const physics_variance_tables_cpp_3pcf* variance,
+  const bool source_readers, // retain cubic source reads for comparisons
+  const int table_boost, // dense intervals; zero uses the default
+  const arma::Col<double>& source_z, // optional source redshift axis
+  const physics_feedback_tables_cpp_3pcf* feedback, // hydro/DMO responses
+  const arma::Col<double>* pixel_window, // optional W(ell) samples
+  const physics_baseline_table_cpp_3pcf* baseline, // required matter B table
+  const arma::Col<double>* omega_m_z, // required matter fraction on z
+  const physics_variance_tables_cpp_3pcf* variance, // validated; never read
   const arma::Col<double>* omega_m_redshift // optional fraction axis
 )
 {
@@ -405,20 +391,15 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
 // ---------------------------------------------------------------------------
 arma::Mat<double> physics_points_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
-  // triangles [point,3], in h/Mpc or angular multipoles
-  const arma::Mat<double>& sides,
+  const arma::Mat<double>& sides,  // triangles [point,3], in h/Mpc or angular multipoles
   // redshift for each physical query; empty after projection
   const arma::Col<double>& redshifts,
-  // ordered source-bin labels for the requested correlation
-  const arma::Col<int>& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
-  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
-  const int operation,
+  const arma::Col<int>& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
+  const int operation,  // 0=matter, 1=IA, 2=projected, 3=shared-shape IA, 4=response
   const int component, // matter term (0 supplied B, 1 tree) or
                        // projected split, selected by operation
-  // omit the linear-alignment baseline from IA outputs
-  const bool remove_alignment
+  const bool remove_alignment  // omit the linear-alignment baseline from IA outputs
 )
 {
   if (!(0 < sides.n_rows && INT_MAX >= sides.n_rows
@@ -585,10 +566,8 @@ arma::Col<double> physics_feedback_power_cpp_3pcf(
 arma::Cube<double> physics_multipoles_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
   const arma::Col<double>& ell, // angular-multipole nodes
-  // ordered source-bin labels for the requested correlation
-  const arma::Col<int>& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
+  const arma::Col<int>& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
   const int lmax, // largest retained Legendre degree L
   const int nmu, // angular quadrature nodes per Legendre integral
   const int component // 0=total, 1=NLA baseline, 2=residual IA
@@ -662,13 +641,10 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
   const arma::Col<double>& ell, // angular-multipole nodes
   const arma::Col<double>& dell, // weights for integration over ell
   const arma::Col<double>& phi, // triangle opening-angle nodes, in radians
-  // opening-angle integration weights, in radians
-  const arma::Col<double>& dphi,
+  const arma::Col<double>& dphi,  // opening-angle integration weights, in radians
   const arma::Mat<double>& filters, // aperture radii [filter,3], in radians
-  // ordered source-bin labels for the requested correlation
-  const arma::Col<int>& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters
+  const arma::Col<int>& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters  // intrinsic-alignment and feedback parameters
 )
 {
   if (!(0 < ell.n_elem && INT_MAX >= ell.n_elem
@@ -718,8 +694,7 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
 //   [point] interpolated values, checked finite
 // ---------------------------------------------------------------------------
 arma::Col<double> physics_grid_projected_cpp_3pcf(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const arma::Mat<double>& sides, // multipole triangles [point,3]
   const int component // 0=total, 1=NLA baseline, 2=residual IA
 )
@@ -757,8 +732,7 @@ arma::Col<double> physics_grid_projected_cpp_3pcf(
 //   cube [lmax+1,nell,nell], checked finite
 // ---------------------------------------------------------------------------
 arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const arma::Col<double>& ell, // angular-multipole nodes
   const int component // 0=total, 1=NLA baseline, 2=residual IA
 )
@@ -822,12 +796,9 @@ arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
 std::vector<std::shared_ptr<physics_grid_owner_3pcf>>
 physics_grids_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
-  // ordered source-bin labels for the requested correlation
-  const arma::Mat<int>& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters,
-  // physical-grid bounds, node counts and angular cutoffs
-  const physics_grid_settings_3pcf& settings
+  const arma::Mat<int>& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters,  // intrinsic-alignment and feedback parameters
+  const physics_grid_settings_3pcf& settings  // grid bounds, sizes and cutoffs
 )
 {
   if (!(0 < bins.n_rows && INT_MAX >= bins.n_rows
@@ -893,13 +864,11 @@ physics_grids_cpp_3pcf(
 //   [nfilter] aperture means, checked finite
 // ---------------------------------------------------------------------------
 arma::Col<double> physics_grid_aperture_cpp_3pcf(
-  // owner of the immutable projected-bispectrum grid
-  const physics_grid_owner_3pcf& owner,
+  const physics_grid_owner_3pcf& owner,  // owner of the immutable projected-bispectrum grid
   const arma::Col<double>& ell, // angular-multipole nodes
   const arma::Col<double>& dell, // weights for integration over ell
   const arma::Col<double>& phi, // triangle opening-angle nodes, in radians
-  // opening-angle integration weights, in radians
-  const arma::Col<double>& dphi,
+  const arma::Col<double>& dphi,  // opening-angle integration weights, in radians
   const arma::Mat<double>& filters // aperture radii [filter,3], in radians
 )
 {
@@ -955,10 +924,8 @@ arma::Col<double> physics_grid_aperture_cpp_3pcf(
 arma::Col<double> physics_nla_power_cpp_3pcf(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
   const arma::Col<double>& ell, // angular-multipole nodes
-  // ordered source-bin labels for the requested correlation
-  const arma::Col<int>& bins,
-  // intrinsic-alignment and feedback parameters
-  const physics_ia_3pcf& parameters
+  const arma::Col<int>& bins,  // ordered source-bin labels for the requested correlation
+  const physics_ia_3pcf& parameters  // intrinsic-alignment and feedback parameters
 )
 {
   if (!(0 < ell.n_elem && INT_MAX >= ell.n_elem

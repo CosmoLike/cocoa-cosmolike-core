@@ -72,15 +72,12 @@ void init_include_halo_IA(const int include_halo_IA)
 //
 // Validation: values outside these sets are critical() + exit(1).
 //
-// Parameters:
-//   IA_MODEL         - 0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT
-//   IA_REDSHIFT_EVOL - NO_IA, IA_NLA_LF, IA_REDSHIFT_BINNING or
-//                      IA_REDSHIFT_EVOLUTION
-//   IA_code          - 0 = CFASTPT, 1 = python FAST-PT via set_IA_PS
-//
 // ---------------------------------------------------------------------------
 void init_IA_fastpt(
-    const int IA_MODEL, const int IA_REDSHIFT_EVOL, const int IA_code)
+    const int IA_MODEL,         // NLA or TATT intrinsic-alignment model
+    const int IA_REDSHIFT_EVOL, // intrinsic-alignment redshift law
+    const int IA_code           // C or Python FAST-PT backend
+  )
 {
   static constexpr std::string_view fname = "init_IA_fastpt"sv;
   debug("{}: {}", fname, errbegins);
@@ -152,14 +149,12 @@ void init_IA_fastpt(
 // IA_REDSHIFT_EVOLUTION two entries of A1 and A2 and one of BTA; every
 // value read finite. Else critical() + exit(1).
 //
-// Parameters:
-//   A1  - tidal-alignment amplitudes: per bin, or (A_ia, eta_ia) in
-//         slots 0-1 for IA_REDSHIFT_EVOLUTION
-//   A2  - tidal-torque amplitudes: per bin, or (A2_ia, eta_ia_tt)
-//   BTA - b_TA amplitudes: per bin, or slot 0 only
-//
 // ---------------------------------------------------------------------------
-void set_nuisance_IA(const vector& A1, const vector& A2, const vector& BTA)
+void set_nuisance_IA(
+    const vector& A1,  // tidal alignment per bin or (A_ia, eta_ia)
+    const vector& A2,  // tidal torque per bin or (A2_ia, eta_ia_tt)
+    const vector& BTA  // density weighting per bin or slot 0
+  )
 {
   static constexpr std::string_view fname = "set_nuisance_IA"sv;
   debug("{}: {}", fname, errbegins);
@@ -173,15 +168,18 @@ void set_nuisance_IA(const vector& A1, const vector& A2, const vector& BTA)
   // Binned amplitudes instead need one value for each source bin.
   if (IA_REDSHIFT_EVOLUTION != nuisance.IA) {
     if (redshift.shear_nbin > static_cast<int>(A1.n_elem)) [[unlikely]] {
-      critical(size_mismatch, fname, incompatible_size, A1.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size,
+             A1.n_elem, redshift.shear_nbin);
       exit(1);
     }
     if (redshift.shear_nbin > static_cast<int>(A2.n_elem)) [[unlikely]] {
-      critical(size_mismatch, fname, incompatible_size, A2.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size,
+             A2.n_elem, redshift.shear_nbin);
       exit(1);
     }
     if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
-      critical(size_mismatch, fname, incompatible_size, BTA.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size,
+             BTA.n_elem, redshift.shear_nbin);
       exit(1);
     }
   }

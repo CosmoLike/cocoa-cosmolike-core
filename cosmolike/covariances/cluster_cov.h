@@ -135,13 +135,21 @@ void limber_cluster_cov(
 // It reuses limber_cluster_cov, preserving its pair and radial sum order.
 // The caller owns result; base-base entries are left untouched.
 void cluster_all_pairs_cov(
-    int nell, const double* ell, // multipoles >= 2
-    int nnode, const double* a, // shared radial scale factors
-    const double* distance, const double* dchi, // radial geometry
-    int nbase, int nlens, const double* base, // [nbase][nnode]
-    int ncluster, const double* window, const double* bias,
-    int nrichness, const int* richness, // selected profile per cluster
-    double* result // [nell][nbase+ncluster][nbase+ncluster]
+    int nell,                // number of multipoles
+    const double* ell,       // multipoles [nell], each at least 2
+    int nnode,               // radial quadrature nodes
+    const double* a,         // scale factors [nnode]
+    const double* distance,  // comoving distances [nnode] in c/H0
+    const double* dchi,      // radial weights [nnode] in c/H0
+    int nbase,               // galaxy and shear fields together
+    int nlens,               // galaxy fields at the start of base
+    const double* base,      // galaxy and shear windows [nbase,nnode]
+    int ncluster,            // cluster fields across all bins
+    const double* window,    // cluster windows [ncluster,nnode]
+    const double* bias,      // cluster biases [ncluster,nnode]
+    int nrichness,           // available richness profiles
+    const int* richness,     // profile index for each cluster field
+    double* result           // joint spectra [nell,nfield,nfield]
   );
 
 // The non-Limber correction of the joint cluster forecast, for every pair

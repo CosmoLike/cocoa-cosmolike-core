@@ -34,7 +34,10 @@ namespace cosmolike_interface {
 // through 1024 nodes and generates 2048-8192 when the descriptor is
 // allocated. 64 serves low-level tests; the others form the public
 // accuracy ladder.
-inline void require_quadrature_cov(const int nquad, const char* context)
+inline void require_quadrature_cov(
+    const int nquad,    // quadrature node count
+    const char* context // diagnostic context for invalid input
+  )
 {
   if (64 != nquad && 96 != nquad && 128 != nquad && 256 != nquad &&
       512 != nquad && 1024 != nquad && 2048 != nquad &&
@@ -47,7 +50,10 @@ inline void require_quadrature_cov(const int nquad, const char* context)
 // Angular-bin edges in radians: at least two, the first >= 0 and the
 // last <= pi (the separations possible on the sphere), strictly
 // increasing so that every bin has positive width.
-inline void require_angle_edges_cov(const double* edges, const std::size_t count)
+inline void require_angle_edges_cov(
+    const double* edges,    // angular-bin boundaries [radians]
+    const std::size_t count // number of entries in the input array
+  )
 {
   if (count < 2 || edges[0] < 0.0 || edges[count-1] > M_PI) {
     spdlog::critical("angles_cov: need at least two angle edges inside [0,pi]");
@@ -66,10 +72,12 @@ inline void require_angle_edges_cov(const double* edges, const std::size_t count
 // at or above a_min, the earliest scale factor of the core tables.
 // Each pair of neighbors is one panel of positive width between the far
 // boundary and the observer at a = 1.
-inline void require_scale_edges_cov(const double* edges,
-                                    const std::size_t count,
-                                    const double a_min,
-                                    const char* context)
+inline void require_scale_edges_cov(
+    const double* edges,     // radial-panel scale-factor boundaries
+    const std::size_t count, // number of entries in the input array
+    const double a_min,      // earliest scale factor in core tables
+    const char* context      // diagnostic context for invalid input
+  )
 {
   if (count < 2) {
     spdlog::critical("{}: a_edges needs at least two nodes", context);
@@ -79,7 +87,8 @@ inline void require_scale_edges_cov(const double* edges,
     if (!std::isfinite(edges[edge]) || edges[edge] <= 0.0 ||
         edges[edge] >= 1.0 || (0 == edge && edges[edge] < a_min) ||
         (edge > 0 && edges[edge] <= edges[edge-1])) {
-      spdlog::critical("{}: a_edges must increase strictly inside (0,1)", context);
+      spdlog::critical(
+          "{}: a_edges must increase strictly inside (0,1)", context);
       std::exit(1);
     }
   }
@@ -88,10 +97,12 @@ inline void require_scale_edges_cov(const double* edges,
 // Base-10 log wavenumbers before a common shift: every shifted value
 // log10k + shift must be finite. Two finite addends can still overflow
 // to infinity, so the sum itself is tested.
-inline void require_finite_shift_cov(const double* logk,
-                                     const std::size_t count,
-                                     const double shift,
-                                     const char* context)
+inline void require_finite_shift_cov(
+    const double* logk,      // base-10 log wavenumber nodes
+    const std::size_t count, // number of entries in the input array
+    const double shift,      // additive shift in log10 wavenumber
+    const char* context      // diagnostic context for invalid input
+  )
 {
   for (std::size_t entry=0; entry<count; entry++) {
     if (!std::isfinite(logk[entry] + shift)) {
@@ -113,10 +124,16 @@ inline void require_finite_shift_cov(const double* logk,
 // The negated test !(monopole > 0 && ...) also fails for a NaN ratio,
 // and the monopole > 0 term rejects an area so small that area^2
 // underflows to zero.
-inline void require_raw_mask_cov(const double* mask, const std::size_t count,
-                                 const double area)
+inline void require_raw_mask_cov(
+    const double* mask,      // raw survey-mask angular power spectrum
+    const std::size_t count, // number of entries in the input array
+    const double area        // survey solid angle [sr]
+  )
 {
-  if (0 == count || !std::isfinite(area) || area <= 0.0 || area > 4.0*M_PI) {
+  if (0 == count ||
+      !std::isfinite(area) ||
+      area <= 0.0 ||
+      area > 4.0*M_PI) {
     spdlog::critical("raw_mask_cov: area_sr must lie in (0,4*pi]");
     std::exit(1);
   }
@@ -136,7 +153,10 @@ inline void require_raw_mask_cov(const double* mask, const std::size_t count,
 // Convert a NumPy or Armadillo count, or a product of counts formed in
 // 64 bits, into the int that the C routines take. A value above INT_MAX
 // would wrap to a wrong (often negative) size, so it stops the process.
-inline int checked_count_cov(const std::uint64_t count, const char* name)
+inline int checked_count_cov(
+    const std::uint64_t count, // count to narrow to a C int
+    const char* name           // input name used in validation errors
+  )
 {
   if (count > INT_MAX) {
     spdlog::critical("{}: dimension exceeds int range", name);

@@ -106,7 +106,9 @@ using CosmologyArray = pybind11::array_t<
 // a view of a one-dimensional, double-aligned array for one call; any
 // other array throws pybind11::value_error (a Python ValueError)
 std::span<const double> cosmology_column(
-    const CosmologyArray& array, const char* name);
+    const CosmologyArray& array, // NumPy cosmology input
+    const char* name             // column name for validation errors
+  );
 
 // ---------------------------------------------------------------------------
 // Struct DataVectorBlock and Class DataVectorLayout
@@ -246,14 +248,17 @@ struct DataVectorBlock {
 class DataVectorLayout {
   public:
     // no blocks; uses_band_centers = (space == Space::fourier)
-    DataVectorLayout(Space space, std::string init_name);
+    DataVectorLayout(
+        Space space,           // real-space or Fourier-space layout
+        std::string init_name  // initializer named in reload errors
+      );
     // reserve the next contiguous slice (exits on an invalid block)
     void append(
-        std::string name,
-        int64_t size,
-        bool enabled,
-        std::vector<int> forced_zero_indices = {},
-        double cov_divisor = 1.0
+        std::string name,                          // unique block label
+        int64_t size,                              // full-file row count
+        bool enabled,                              // false masks its rows
+        std::vector<int> forced_zero_indices = {}, // block rows always masked
+        double cov_divisor = 1.0                   // divides block covariance
       );
     // the block of this name (exits when missing); the reference points
     // into blocks, valid until the next append or the end of the layout
@@ -327,10 +332,10 @@ class IP {
     void reset();               // forget layout, binning and files
     // load mask, data and covariance for this layout (all or nothing)
     void set(
-        const DataVectorLayout& layout,
-        const std::string& mask_file,
-        const std::string& data_file,
-        const std::string& cov_file
+        const DataVectorLayout& layout, // layout of the loaded measurement
+        const std::string& mask_file,   // path to row-selection mask
+        const std::string& data_file,   // path to measured data vector
+        const std::string& cov_file     // path to covariance matrix
       );
     // exit unless current matches the loaded layout and binning
     void check_layout(const DataVectorLayout& current) const;
@@ -339,8 +344,8 @@ class IP {
     arma::Col<double> prediction(const DataVectorLayout& current) const;
     // chi2 = (t - d)^T C^-1 (t - d) over the retained rows
     double get_chi2(
-        const arma::Col<double>& datavector,
-        const DataVectorLayout& current
+        const arma::Col<double>& datavector, // full-length theory vector
+        const DataVectorLayout& current      // current model layout
       ) const;
     // retained rows -> full length, zeros at the masked rows
     arma::Col<double> expand_theory_data_vector_from_sqzd(
@@ -415,7 +420,11 @@ class PointMass
     arma::Col<double> get_pm_vector() const { // a copy of B_zl
       return this->pm_;
     }
-    double get_pm(const int zl, const int zs, const double theta) const;
+    double get_pm(
+        const int zl,       // lens-bin index
+        const int zs,       // source-bin index
+        const double theta  // angular separation [rad]
+      ) const;
   private:
     arma::Col<double> pm_; // B_zl per lens bin, in units of 10^13 Msun/h
     // one instance only: the constructor is private, and copy
@@ -454,32 +463,32 @@ class PointMass
 // accuracy_boost finite and > 0; integration_accuracy in [-126, 126]
 // (headers in generic_interface.cpp)
 void validate_accuracy_boost(
-    const double accuracy_boost,
-    const int integration_accuracy
+    const double accuracy_boost,    // global grid-size multiplier
+    const int integration_accuracy  // global quadrature control
   );
 
 // Ncl log-spaced band centers between lmin and lmax (like.ell);
 // lmax_shear caps the shear-shear bands (-1 when no shear block uses it)
 void init_binning_fourier(
-    const int nells,
-    const int lmin,
-    const int lmax,
-    const int lmax_shear
+    const int nells,      // number of multipole band centers
+    const int lmin,       // smallest band-center multipole
+    const int lmax,       // largest band-center multipole
+    const int lmax_shear  // shear multipole cap
   );
 
 // explicit band-power centers (not log-spaced; need not be integers):
 // like.ell takes the list verbatim, so a covariance built per band
 // elsewhere applies band by band with no remapping
 void init_binning_fourier_ells(
-    arma::Col<double> ells,
-    const int lmax_shear
+    arma::Col<double> ells, // explicit multipole band centers
+    const int lmax_shear    // shear multipole cap
   );
 
 // Ntheta log-spaced angular bins between theta_min and theta_max (arcmin)
 void init_binning_real_space(
-    const int Ntheta, 
-    const double theta_min_arcmin, 
-    const double theta_max_arcmin
+    const int Ntheta,              // number of angular bins
+    const double theta_min_arcmin, // smallest angle [arcmin]
+    const double theta_max_arcmin  // largest angle [arcmin]
   );
 
 // switch ss, gs and gg on or off by name ("xi", "3x2pt", ...; the list
@@ -493,9 +502,9 @@ void initial_setup();
 
 // survey name, area (deg^2, > 0) and shape-noise dispersion sigma_e (>= 0)
 void init_survey(
-    std::string surveyname, 
-    double area, 
-    double sigma_e
+    std::string surveyname, // survey label
+    double area,            // survey area [deg^2]
+    double sigma_e          // intrinsic shape dispersion per component
   );
 
 // multiplicative shear bias m, one per source bin
@@ -509,7 +518,9 @@ arma::Col<double> compute_binning_real_space();
 // dv + sum_i Q_i PC_i at the retained rows (the baryon PCs), as a new
 // vector; dv is unchanged
 arma::Col<double> compute_add_baryons_pcs(
-    const arma::Col<double>& Q, const arma::Col<double>& dv);
+    const arma::Col<double>& Q,  // baryon PC amplitudes
+    const arma::Col<double>& dv  // input data vector in full row order
+  );
 
 // The 3x2pt data vector, step by step (headers in generic_interface.cpp):
 //   - append_3x2pt_blocks adds the ss, gs and gg blocks to a layout;
@@ -519,17 +530,20 @@ arma::Col<double> compute_add_baryons_pcs(
 //   - compute_3x2pt runs these steps in order.
 // Physical blocks are assembled in file order. The mask is read only
 // after the current survey layout has been checked against the loaded one.
-void append_3x2pt_blocks(DataVectorLayout& layout, Space space);
+void append_3x2pt_blocks(
+    DataVectorLayout& layout, // data-vector block layout to extend
+    Space space               // real or Fourier observation space
+  );
 DataVectorLayout layout_3x2pt(Space space);
 void fill_3x2pt_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout,
-    Space space
+    arma::Col<double>& dv,          // prediction vector in full row order
+    const DataVectorLayout& layout, // matching data-vector block layout
+    Space space                     // real or Fourier observation space
   );
 void calibrate_3x2pt_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout,
-    bool point_mass = true
+    arma::Col<double>& dv,          // prediction vector in full row order
+    const DataVectorLayout& layout, // matching data-vector block layout
+    bool point_mass = true          // whether to add lens point-mass terms
   );
 arma::Col<double> compute_3x2pt(Space space);
 // baryon principal components, one column per scenario (full length)

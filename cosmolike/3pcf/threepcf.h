@@ -509,25 +509,34 @@ void covariance_xi_from_power_3pcf(
 typedef struct xi_kernel_plan_3pcf xi_kernel_plan_3pcf;
 
 xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
-  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
-  const double* ell, const double* dell, // [nell] nodes and widths
-  const double* theta, const double* theta_weight, // [nrow,ntheta]
-  const int* sign // [nrow], +1 for xi+ or -1 for xi-
-);
+    int nrow,                    // number of shear rows
+    int nell,                    // multipole nodes per row
+    int ntheta,                  // angle samples per bin
+    const double* ell,           // multipoles [nell]
+    const double* dell,          // multipole weights [nell]
+    const double* theta,         // angular separations in radians [nrow,ntheta]
+    const double* theta_weight,  // angle weights [nrow,ntheta]
+    const int* sign              // +1 for xi+, -1 for xi- [nrow]
+  );
 
 int xi_kernel_plan_matches_3pcf(
-  const xi_kernel_plan_3pcf* plan, // stored quadrature and kernels
-  int nrow, int nell, int ntheta, // dimensions to compare
-  const double* ell, const double* dell, // [nell] exact key values
-  const double* theta, const double* theta_weight, // [nrow,ntheta]
-  const int* sign // [nrow], parity in the key
-);
+    const xi_kernel_plan_3pcf* plan,  // stored quadrature and kernels
+    int nrow,                         // number of shear rows
+    int nell,                         // multipole nodes per row
+    int ntheta,                       // angle samples per bin
+    const double* ell,                // multipoles [nell]
+    const double* dell,               // multipole weights [nell]
+    const double* theta,              // angular separations in radians [nrow,ntheta]
+    const double* theta_weight,       // angle weights [nrow,ntheta]
+    const int* sign                   // +1 for xi+, -1 for xi- [nrow]
+  );
 
 void xi_kernel_plan_evaluate_3pcf(
-  const xi_kernel_plan_3pcf* plan, // prepared quadrature
-  const double* spectra_e, const double* spectra_b, // [nrow,nell]
-  double* out // [nrow], bin-averaged xi values
-);
+    const xi_kernel_plan_3pcf* plan,  // prepared quadrature
+    const double* spectra_e,          // E-mode spectra [nrow,nell]
+    const double* spectra_b,          // B-mode spectra [nrow,nell]
+    double* out                       // [nrow], bin-averaged xi values
+  );
 
 void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan);
 

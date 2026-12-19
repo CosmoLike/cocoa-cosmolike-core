@@ -101,7 +101,8 @@ double zmax_source_photoz(void)
 {
   double max_shift = 0.0;
   for (int j=0; j<redshift.shear_nbin; j++) {
-    max_shift = fmax(max_shift, nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j]);
+    max_shift =
+        fmax(max_shift, nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j]);
   }
   return redshift.shear_zdist_zall[RANGE_MAX] + max_shift;
 }
@@ -133,8 +134,12 @@ static double source_tail_end[MAX_SIZE_ARRAYS];
 //   the index k of the last interval [k-1, k] whose bound is resolved;
 //   0 when no interval is.
 // ---------------------------------------------------------------------------
-static int last_source_interval(const double* y, const double* c,
-                                const int n, const double dz)
+static int last_source_interval(
+    const double* y, // spline values at the n uniform nodes
+    const double* c, // half the spline second derivative [n]
+    const int n,     // number of nodes
+    const double dz  // node spacing in redshift
+  )
 {
   double peak = 0.;
   for (int k = 0; k < n; k++) {
@@ -210,7 +215,11 @@ double zmax_ss_limber(void)
 //
 // Call after zmax_ss_limber has prepared the spline, outside OpenMP.
 // The shifts can change between calls even when the spline is reused.
-int shear_cutoffs(const double amin, const double amax, double* edges)
+int shear_cutoffs(
+    const double amin, // minimum scale factor
+    const double amax, // maximum scale factor
+    double* edges      // source redshift cutoffs
+  )
 {
   if (Ntable.photoz_histogram_akima || redshift.shear_nbin < 2) {
     return 0;
@@ -396,7 +405,8 @@ double amin_lens(int ni)
       - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
       *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
-  return 1. / (1 + zmax + 2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]));
+  return 1. / (
+      1 + zmax + 2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]));
 }
 
 // ---------------------------------------------------------------------------
@@ -441,7 +451,9 @@ double amax_lens(int ni)
   if (0 != gbmag(0.0, ni)) {
     return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
   }
-  return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), 0.001));
+  return 1. / (
+      1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]),
+               0.001));
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +488,10 @@ double amax_lens(int ni)
 // Returns:
 //   1 when (l, ni) passes the cut, 0 otherwise.
 // ---------------------------------------------------------------------------
-int test_kmax(double l, int ni)
+int test_kmax(
+    double l, // angular multipole
+    int ni    // lens bin index
+  )
 {
   static double chiref[MAX_SIZE_ARRAYS];
   static uint64_t epoch, sample;
@@ -489,8 +504,10 @@ int test_kmax(double l, int ni)
   if (bins != redshift.clustering_nbin || epoch != ntable_reset_epoch ||
       sample != redshift.random_clustering) {
     for (int i=0; i<redshift.clustering_nbin; i++) {
-      chiref[i] = chi(1.0/(1. + 0.5 * (redshift.clustering_zdist_z[RANGE_MIN][i] + 
-                                       redshift.clustering_zdist_z[RANGE_MAX][i])));
+      chiref[i] =
+          chi(1.0/(1. + 0.5 * (
+              redshift.clustering_zdist_z[RANGE_MIN][i] +
+              redshift.clustering_zdist_z[RANGE_MAX][i])));
     }
     epoch = ntable_reset_epoch;
     sample = redshift.random_clustering;
@@ -538,7 +555,10 @@ int test_kmax(double l, int ni)
 // Returns:
 //   1 when the pair enters the GGL data vector, 0 when excluded.
 // ---------------------------------------------------------------------------
-int test_zoverlap(int ni, int nj) 
+int test_zoverlap(
+    int ni, // lens bin
+    int nj  // source bin
+  )
 {
   if (ni < 0 || ni > redshift.clustering_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
@@ -716,7 +736,10 @@ int ZS(int nj)
 //   pair index (0 .. ggl_Npowerspectra-1), or -1 when the pair is
 //   excluded.
 // ---------------------------------------------------------------------------
-int N_ggl(int ni, int nj)
+int N_ggl(
+    int ni, // lens bin
+    int nj  // source bin
+  )
 {
   static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
   static uint64_t cache = 0; // tomo.random_ggl the map was built with
@@ -853,7 +876,10 @@ int Z2(int nj)
 // Returns:
 //   shear power spectrum index (0 .. shear_Npowerspectra-1).
 // ---------------------------------------------------------------------------
-int N_shear(int ni, int nj)
+int N_shear(
+    int ni, // first source bin
+    int nj  // second source bin
+  )
 {
   static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
   static int nbin = -1; // the source bin count of the map
@@ -876,7 +902,8 @@ int N_shear(int ni, int nj)
   const int ntomo = redshift.shear_nbin;
   if (ni < 0 || ni > ntomo - 1 || nj < 0 || nj > ntomo - 1)
   {
-    log_fatal("invalid bin input (ni, nj) = (%d, %d) (max = %d)", ni, nj, ntomo);
+    log_fatal(
+        "invalid bin input (ni, nj) = (%d, %d) (max = %d)", ni, nj, ntomo);
     exit(1);
   }
   return N[ni][nj];
@@ -993,7 +1020,10 @@ int ZCL2(int nj)
 // Returns:
 //   pair index in the zcl1 <= zcl2 enumeration.
 // ---------------------------------------------------------------------------
-int N_CL(int ni, int nj)
+int N_CL(
+    int ni, // first lens bin
+    int nj  // second lens bin
+  )
 {
   static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
   static int nbin = -1; // the lens bin count of the map
@@ -1016,7 +1046,8 @@ int N_CL(int ni, int nj)
   const int ntomo = redshift.clustering_nbin;
   if (ni < 0 || ni > ntomo - 1 ||  nj < 0 || nj > ntomo - 1)
   {
-    log_fatal("invalid bin input (ni, nj) = (%d, %d) (max = %d)", ni, nj, ntomo);
+    log_fatal(
+        "invalid bin input (ni, nj) = (%d, %d) (max = %d)", ni, nj, ntomo);
     exit(1);
   }
   return N[ni][nj];
@@ -1039,17 +1070,16 @@ int N_CL(int ni, int nj)
 //   nj = floor((z - z_v[0]) / dz),  dz = (z_v[nzbins-1] - z_v[0])
 //                                        / (nzbins - 1)
 //
-// Parameters:
-//   z  - redshift
-//   ni - source tomographic bin index (0 .. shear_nbin-1)
-//
 // Validation: a table installed, with the declared bin count
 // (shear_zdist_table_nbin == shear_nbin), else log_fatal + exit(1).
 //
 // Returns:
 //   tabulated n(z) value; 0 outside [zmin_all, zmax_all).
 // ---------------------------------------------------------------------------
-double zdistr_histo_n(double z, const int ni)
+double zdistr_histo_n(
+    double z,     // redshift
+    const int ni  // source tomographic bin index (0 .. shear_nbin-1)
+  )
 {
   if (NULL == redshift.shear_zdist_table) {
     log_fatal("redshift n(z) not loaded");
@@ -1066,7 +1096,8 @@ double zdistr_histo_n(double z, const int ni)
     exit(1);
   }
   double res = 0.0;
-  if ((z >= redshift.shear_zdist_zall[RANGE_MIN]) && (z<redshift.shear_zdist_zall[RANGE_MAX])) 
+  if ((z >= redshift.shear_zdist_zall[RANGE_MIN]) &&
+      (z<redshift.shear_zdist_zall[RANGE_MAX]))
   {
     const int ntomo = redshift.shear_nbin;
     const int nzbins = redshift.shear_nzbins;
@@ -1457,7 +1488,8 @@ static double nz_histogram_akima(
 
   // Only lenses have a stretch. Skipping the identity transform avoids
   // rounding a point across an endpoint by subtracting/restoring its mean.
-  const double stretch = (0 == sample) ? 1.0 : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
+  const double stretch =
+      (0 == sample) ? 1.0 : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
   if (!isfinite(stretch) || stretch <= 0.0) {
     log_fatal("Invalid lens photo-z stretch");
     exit(1);
@@ -1577,7 +1609,10 @@ static double nz_histogram_akima(
 //   redshift (normalized-histogram input; the reconstructed area is not
 //   renormalized). Returns 0 outside the tabulated range.
 // ---------------------------------------------------------------------------
-double nz_source_photoz(double zz, const int nj)
+double nz_source_photoz(
+    double zz,    // redshift at which to evaluate (before photo-z shift)
+    const int nj  // source tomographic bin index
+  )
 {
   if (!isfinite(zz)) {
     log_fatal("The redshift must be finite");
@@ -1820,7 +1855,9 @@ double nz_source_photoz(double zz, const int nj)
       }
     }
     if (bad_bin <= ntomo) {
-      log_fatal("failed to interpolate the shear redshift distribution in row %d", bad_bin);
+      log_fatal(
+          "failed to interpolate the shear redshift distribution in row %d",
+          bad_bin);
       exit(1);
     }
     cache[0] = redshift.random_shear;
@@ -1895,14 +1932,13 @@ double nz_source_photoz(double zz, const int nj)
 //
 // GSL quadrature callback used by zmean_source, with n_j = nz_source_photoz.
 //
-// Parameters:
-//   z      - redshift
-//   params - double[1]; params[0] = source bin index (cast to double)
-//
 // Returns:
 //   z * nz_source_photoz(z, bin).
 // ---------------------------------------------------------------------------
-double int_for_zmean_source(double z, void* params)
+double int_for_zmean_source(
+    double z,     // redshift
+    void* params  // double[1]; params[0] = source bin index (cast to double)
+  )
 {
   double* ar = (double*) params;
   const int ni = (int) ar[0];
@@ -1980,7 +2016,8 @@ double zmean_source(int ni)
       const double dz = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i];
       const double lower = fmax(0.0, redshift.shear_zdist_z[RANGE_MIN][i] + dz);
       const double upper = redshift.shear_zdist_z[RANGE_MAX][i] + dz;
-      table[i] = upper > lower ? gsl_integration_glfixed(&F, lower, upper, w) : 0.0;
+      table[i] =
+          upper > lower ? gsl_integration_glfixed(&F, lower, upper, w) : 0.0;
     }
     cache[0] = Ntable.random;
     cache[1] = redshift.random_shear;
@@ -2011,10 +2048,6 @@ double zmean_source(int ni)
 //   nj = floor((z - z_v[0]) / dz),  dz = (z_v[nzbins-1] - z_v[0])
 //                                        / (nzbins - 1)
 //
-// Parameters:
-//   z  - redshift
-//   ni - lens tomographic bin index (0 .. clustering_nbin-1)
-//
 // Validation: a table installed, with the declared bin count
 // (clustering_zdist_table_nbin == clustering_nbin), else log_fatal +
 // exit(1).
@@ -2022,7 +2055,10 @@ double zmean_source(int ni)
 // Returns:
 //   tabulated n(z) value; 0 outside [zmin_all, zmax_all).
 // ---------------------------------------------------------------------------
-double pf_histo_n(double z, const int ni)
+double pf_histo_n(
+    double z,     // redshift
+    const int ni  // lens tomographic bin index (0 .. clustering_nbin-1)
+  )
 {
 
   if (NULL == redshift.clustering_zdist_table)
@@ -2148,16 +2184,15 @@ double pf_histo_n(double z, const int ni)
 //   described above the rebuild condition, and when
 //   Ntable.nz_fine_sampling_factor changes (as in nz_source_photoz).
 //
-// Parameters:
-//   zz - redshift at which to evaluate (before photo-z transformation)
-//   nj - lens tomographic bin index (0 .. clustering_nbin - 1)
-//
 // Returns:
 //   n(z_transformed, nj) / sigma_nj, the stretch-corrected interpolated
 //   distribution (normalized-histogram input; the reconstructed area is
 //   not renormalized). Returns 0 outside the tabulated range.
 // ---------------------------------------------------------------------------
-double nz_lens_photoz(double zz, int nj)
+double nz_lens_photoz(
+    double zz, // redshift at which to evaluate (before photo-z transformation)
+    int nj     // lens tomographic bin index (0 .. clustering_nbin - 1)
+  )
 {
   if (!isfinite(zz)) {
     log_fatal("The redshift must be finite");
@@ -2386,7 +2421,9 @@ double nz_lens_photoz(double zz, int nj)
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
     }
     if (bad_bin <= ntomo) {
-      log_fatal("failed to interpolate the clustering redshift distribution in row %d", bad_bin);
+      log_fatal(
+          "failed to interpolate the clustering redshift distribution in row %d",
+          bad_bin);
       exit(1);
     }
     cache[0] = redshift.random_clustering;
@@ -2453,7 +2490,8 @@ double nz_lens_photoz(double zz, int nj)
   // -----------------------------------------------------------------------
   // out-of-support test; the upper bound rebuilds the grid edge:
   // zmin_fine + (nzbins_fine - 1)*dz_fine = zmax_fine
-  if (zz <= zmin_fine || zz >= zmin_fine + (nzbins_fine - 1) / inv_dz_fine) {
+  if (zz <= zmin_fine ||
+      zz >= zmin_fine + (nzbins_fine - 1) / inv_dz_fine) {
     return 0.0;
   }
   const double r = (zz - zmin_fine) * inv_dz_fine;
@@ -2475,14 +2513,13 @@ double nz_lens_photoz(double zz, int nj)
 //
 // GSL quadrature callback used by zmean_all, with n_j = nz_lens_photoz.
 //
-// Parameters:
-//   z      - redshift
-//   params - double[1]; params[0] = lens bin index (cast to double)
-//
 // Returns:
 //   z * nz_lens_photoz(z, bin).
 // ---------------------------------------------------------------------------
-double int_for_zmean(double z, void* params)
+double int_for_zmean(
+    double z,     // redshift
+    void* params  // double[1]; params[0] = lens bin index (cast to double)
+  )
 {
   double* ar = (double*) params;
   const int ni = (int) ar[0];
@@ -2501,14 +2538,13 @@ double int_for_zmean(double z, void* params)
 // GSL quadrature callback used by zmean_all to compute the denominator
 // int n_j(z) dz, with n_j = nz_lens_photoz.
 //
-// Parameters:
-//   z      - redshift
-//   params - double[1]; params[0] = lens bin index (cast to double)
-//
 // Returns:
 //   nz_lens_photoz(z, bin).
 // ---------------------------------------------------------------------------
-double norm_for_zmean(double z, void* params)
+double norm_for_zmean(
+    double z,     // redshift
+    void* params  // double[1]; params[0] = lens bin index (cast to double)
+  )
 {
   double* ar = (double*) params;
   const int ni = (int) ar[0];
@@ -2567,12 +2603,12 @@ void zmean_all(double* out)
 
     F.function = int_for_zmean;
     const double num = gsl_integration_glfixed(&F,
-                                        redshift.clustering_zdist_z[RANGE_MIN][i],
-                                        redshift.clustering_zdist_z[RANGE_MAX][i], w);
+                redshift.clustering_zdist_z[RANGE_MIN][i],
+                redshift.clustering_zdist_z[RANGE_MAX][i], w);
     F.function = norm_for_zmean;
     const double den = gsl_integration_glfixed(&F,
-                                        redshift.clustering_zdist_z[RANGE_MIN][i],
-                                        redshift.clustering_zdist_z[RANGE_MAX][i], w);
+                redshift.clustering_zdist_z[RANGE_MIN][i],
+                redshift.clustering_zdist_z[RANGE_MAX][i], w);
     if (!(den > 0.0)) {
       if (i < bad_bin) {
         bad_bin = i;
@@ -2693,7 +2729,11 @@ double zmean(const int ni)
 //   Returns 0 if a <= a_min or a > 1 - dac (outside the tabulated range;
 //   the body explains the cut at 1 - dac).
 // ---------------------------------------------------------------------------
-double g_tomo(double ainput, const int ni) {
+double g_tomo(
+    double ainput, // scale factor at which to evaluate the lensing efficiency
+    const int ni   // source tomographic bin index
+  )
+{
   static uint64_t cache[MAX_SIZE_ARRAYS]; 
   static double** table = NULL;
   static double** Pint = NULL; // P integrand samples on fine grid
@@ -2766,7 +2806,8 @@ double g_tomo(double ainput, const int ni) {
     }
 
     if (bad_node < Na) {
-      log_fatal("nonpositive distance in shear efficiency at node %d", bad_node);
+      log_fatal(
+          "nonpositive distance in shear efficiency at node %d", bad_node);
       exit(1);
     }
 
@@ -2883,7 +2924,10 @@ double g_tomo(double ainput, const int ni) {
 //   Returns 0 if a <= a_min or a > 1 - dac (outside the tabulated range;
 //   the cut at 1 - dac is explained in g_tomo).
 // ---------------------------------------------------------------------------
-double g2_tomo(double a, int ni)
+double g2_tomo(
+    double a, // scale factor at which to evaluate
+    int ni    // source tomographic bin index
+  )
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
@@ -3078,7 +3122,10 @@ double g2_tomo(double a, int ni)
 //   Returns 0 if a < a_min or a > 1 - dac (outside the tabulated range;
 //   the cut at 1 - dac is explained in g_tomo).
 // ---------------------------------------------------------------------------
-double g_lens(double a, int ni)
+double g_lens(
+    double a, // scale factor at which to evaluate the lensing efficiency
+    int ni    // lens tomographic bin index
+  )
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
@@ -3153,7 +3200,8 @@ double g_lens(double a, int ni)
     }
 
     if (bad_node < Na) {
-      log_fatal("nonpositive distance in clustering efficiency at node %d", bad_node);
+      log_fatal(
+          "nonpositive distance in clustering efficiency at node %d", bad_node);
       exit(1);
     }
 

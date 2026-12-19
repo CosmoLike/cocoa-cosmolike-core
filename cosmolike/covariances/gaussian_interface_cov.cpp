@@ -56,16 +56,21 @@ namespace cosmolike_interface {
 //   C, even when the array is contiguous.
 // - A masked array passes the dtype and layout tests of noconvert(), but
 //   C would read the hidden values under its mask.
-void storage_cov(const py::array& values, const char* name)
+void storage_cov(
+    const py::array& values, // NumPy input array
+    const char* name         // name for error messages
+  )
 {
   if (!(values.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)) {
-    critical("{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
+    critical(
+        "{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
     exit(1);
   }
   const py::object masked_array =
       py::module_::import("numpy.ma").attr("MaskedArray");
   if (py::isinstance(values, masked_array)) {
-    critical("{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
+    critical(
+        "{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
     exit(1);
   }
 }
@@ -73,7 +78,10 @@ void storage_cov(const py::array& values, const char* name)
 // Reject NaN and infinity anywhere in an array. C arithmetic would carry
 // them silently into every covariance entry that reads the value. The
 // storage rule runs first, so the scan itself reads aligned memory.
-void finite_cov(const cov_array& values, const char* name)
+void finite_cov(
+    const cov_array& values, // input values to check
+    const char* name         // name for error messages
+  )
 {
   storage_cov(values, name);
   // size() multiplies the array dimensions; do it once before the scan.
@@ -89,7 +97,10 @@ void finite_cov(const cov_array& values, const char* name)
 }
 
 // A nonempty, finite 1D input.
-void vector_cov(const cov_array& values, const char* name)
+void vector_cov(
+    const cov_array& values, // input vector to check
+    const char* name         // name for error messages
+  )
 {
   if (1 != values.ndim()
       || values.size() < 1) {
@@ -100,7 +111,10 @@ void vector_cov(const cov_array& values, const char* name)
 }
 
 // A finite 2D input with at least one row and one column.
-void matrix_cov(const cov_array& values, const char* name)
+void matrix_cov(
+    const cov_array& values, // input matrix to check
+    const char* name         // name for error messages
+  )
 {
   if (2 != values.ndim()
       || values.shape(0) < 1
@@ -301,7 +315,8 @@ static cov_array covariance_gaussian_wick(
   vector_cov(cross_noise, "cross_noise");
   for (size_t index=0; index<4 && index<cross_noise.size(); index++) {
     if (cross_noise.data()[index] < 0.0) {
-      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick");
+      critical(
+          "{}: cross_noise must be nonnegative", "covariance_gaussian_wick");
       exit(1);
     }
   }
@@ -505,7 +520,10 @@ static double covariance_noise_pair(
 
 // A raw mask power is nonnegative and keeps C0=area^2/(4*pi). Checking
 // that convention here prevents interpreting a normalized mask as raw.
-void raw_mask_cov(const cov_array& mask, const double area)
+void raw_mask_cov(
+    const cov_array& mask, // raw mask spectrum
+    const double area      // footprint area [sr]
+  )
 {
   vector_cov(mask, "mask_cl");
   require_raw_mask_cov(mask.data(), mask.size(), area);
@@ -744,11 +762,13 @@ static cov_array gaussian_matrix_cpp(
   const int nell = checked_count_cov(spectra.shape(0), "spectra");
   const int nfield = checked_count_cov(noise.size(), "noise");
   const int nobs = checked_count_cov(rows.shape(0), "rows");
-  const int nbin = checked_count_cov(operators.shape(realspace ? 1 : 0), "operators");
+  const int nbin =
+      checked_count_cov(operators.shape(realspace ? 1 : 0), "operators");
   storage_cov(rows, "rows");
   const int offset = realspace ? 1 : 0; // first field column in the row map
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
-  const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
+  const int nfield2 =
+      checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
   checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
@@ -912,7 +932,8 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
         const auto noise = original_array_cov<double>(raw_noise);
         const auto rows = original_array_cov<int>(raw_rows);
         const auto operators = original_array_cov<double>(raw_operators);
-        const auto pair_area_sr2 = original_array_cov<double>(raw_pair_area_sr2);
+        const auto pair_area_sr2 =
+      original_array_cov<double>(raw_pair_area_sr2);
         storage_cov(spectra, "spectra");
         storage_cov(noise, "noise");
         storage_cov(rows, "rows");

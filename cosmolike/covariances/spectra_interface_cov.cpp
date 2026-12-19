@@ -303,7 +303,10 @@ static py::dict covariance_limber_spectra(
     exit(1);
   }
   if (nonlimber_lowrank_rank > 0) {
-    if (linear || 0 == nonlimber_lmax || include_oneloop || include_rsd) {
+    if (linear ||
+        0 == nonlimber_lmax ||
+        include_oneloop ||
+        include_rsd) {
       critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
         "include_oneloop=false and include_rsd=false",
         "covariance_limber_spectra");
@@ -326,7 +329,8 @@ static py::dict covariance_limber_spectra(
   // (checked_count_cov, covariances/dimensions_cov.hpp).
   const int nfield = checked_count_cov(
     std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
-  const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
+  const int npair = checked_count_cov(
+      std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = checked_count_cov(ell.size(), "ell");
 
   // NumPy owns the values; rows only points to their starting addresses

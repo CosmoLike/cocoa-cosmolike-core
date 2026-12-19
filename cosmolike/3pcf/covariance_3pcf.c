@@ -128,17 +128,16 @@ static const double critical_density_3pcf = 2.77536627e11;
 // Calling within an existing OpenMP region does not create another team.
 // ---------------------------------------------------------------------------
 void filtered_pair_3pcf(
-  const int nfield,            // number of field/filter labels
-  const int nell,              // number of multipole quadrature nodes
-  const int nradial,                // number of separation samples
-  const double* ell,           // nonnegative multipoles [nell]
-  const double* ell_weights,   // quadrature weights for dell [nell]
-  // nonnegative separations, radians [nradial]
-  const double* separations,
-  const double* filters,       // real Fourier filters [nfield,nell]
-  const double* power,         // total angular power [nfield,nfield,nell]
-  double* out                  // pair functions [nfield,nfield,nradial]
-)
+    const int nfield,           // number of field/filter labels
+    const int nell,             // number of multipole quadrature nodes
+    const int nradial,          // number of separation samples
+    const double* ell,          // nonnegative multipoles [nell]
+    const double* ell_weights,  // quadrature weights for dell [nell]
+    const double* separations,  // separations in radians [nradial]
+    const double* filters,      // real Fourier filters [nfield,nell]
+    const double* power,        // total angular power [nfield,nfield,nell]
+    double* out                 // pair functions [nfield,nfield,nradial]
+  )
 {
   if (nfield <= 0
       || nell <= 0

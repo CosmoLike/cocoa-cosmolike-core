@@ -1223,7 +1223,8 @@ class transform_owner_3pcf {
       if (this->aperture_prepared_) {
         // Only the total prepared aperture route consumes b_L directly.
         // Components and notebook grids retain their projected tables.
-        if (0 == component && this->aperture_settings_.prepare_multipoles) {
+        if (0 == component &&
+            this->aperture_settings_.prepare_multipoles) {
           physics_grid_create_many_aperture_3pcf(physical, &parameters,
             count, this->aperture_triplets_.data()+static_cast<size_t>(3)*start,
             &this->aperture_settings_, grids.data());

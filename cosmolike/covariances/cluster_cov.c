@@ -1474,12 +1474,21 @@ void limber_cluster_cov(
 // scatter; the base-base block was filled before this call and is not read.
 // ---------------------------------------------------------------------------
 void cluster_all_pairs_cov(
-    const int nell, const double* ell,
-    const int nnode, const double* a,
-    const double* distance, const double* dchi,
-    const int nbase, const int nlens, const double* base,
-    const int ncluster, const double* window, const double* bias,
-    const int nrichness, const int* richness, double* result
+    const int nell,          // number of multipoles
+    const double* ell,       // multipoles [nell], each at least 2
+    const int nnode,         // radial quadrature nodes
+    const double* a,         // scale factors [nnode]
+    const double* distance,  // comoving distances [nnode] in c/H0
+    const double* dchi,      // radial weights [nnode] in c/H0
+    const int nbase,         // galaxy and shear fields together
+    const int nlens,         // galaxy fields at the start of base
+    const double* base,      // galaxy and shear windows [nbase,nnode]
+    const int ncluster,      // cluster fields across all bins
+    const double* window,    // cluster windows [ncluster,nnode]
+    const double* bias,      // cluster biases [ncluster,nnode]
+    const int nrichness,     // available richness profiles
+    const int* richness,     // profile index for each cluster field
+    double* result           // joint spectra [nell,nfield,nfield]
   )
 {
   if (nell < 1 || nnode < 1 || nbase < 1 || ncluster < 1
@@ -1657,7 +1666,10 @@ void cluster_all_pairs_cov(
 // with category = i*nrichness+A. Units (c/H0)^-3; zero outside the
 // selection support and the cluster scale-factor tables.
 // -----------------------------------------------------------------------
-static double selected_density(const double a, const int category)
+static double selected_density(
+    const double a,     // scale factor
+    const int category  // cluster redshift and richness index
+  )
 {
   const int nrichness = cluster.richness_nbin;
   return phi_cluster(1.0/a-1.0, category/nrichness)

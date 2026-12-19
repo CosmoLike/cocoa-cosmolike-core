@@ -64,7 +64,11 @@ void init_baryons(const char* sim);
 
 // load scenario tag of simulation group sim (e.g. "BAHAMAS", 2) from the
 // HDF5 library file allsims
-void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims);
+void init_baryons_from_hdf5_file(
+    const char* sim,     // simulation group name
+    int tag,             // scenario number in group
+    const char* allsims  // path to HDF5 library file
+  );
 
 #ifdef __cplusplus
 }

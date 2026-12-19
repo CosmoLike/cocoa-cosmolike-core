@@ -14,14 +14,25 @@ extern "C" {
 // Capacity: this legacy entry point has no capacity argument. New
 // callers use J_table_checked, which stops before writing past capacity.
 // get_FPT_IA allocates the triangle-inequality bound from Nmax_from_terms.
-int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
-            const double *coeff_A,
-                int (*out)[Ncols], double *coeff_out);
+int J_table(
+    int Ncols,                 // columns per FAST-PT term
+    int Nterms,                // number of FAST-PT terms
+    const int (*terms)[Ncols], // FAST-PT term indices
+    const double *coeff_A,     // input term coefficients
+    int (*out)[Ncols],         // output array
+    double *coeff_out          // output term coefficients
+  );
 // Same expansion with an explicit output-row capacity. It exits on a bad
 // shape, capacity or pointer, and before it would write a row past capacity.
-int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
-                    const double *coeff_A, int capacity,
-                    int (*out)[Ncols], double *coeff_out);
+int J_table_checked(
+    int Ncols,                 // columns per FAST-PT term
+    int Nterms,                // number of FAST-PT terms
+    const int (*terms)[Ncols], // FAST-PT term indices
+    const double *coeff_A,     // input term coefficients
+    int capacity,              // output capacity
+    int (*out)[Ncols],         // output array
+    double *coeff_out          // output term coefficients
+  );
 
 #ifdef __cplusplus
 }

@@ -39,20 +39,14 @@
 // over z, so W_cluster integrates to 1 over chi. Zero outside the support
 // of the bin's selection kernel.
 //
-// Parameters:
-//   a       - scale factor, 0 < a < 1
-//   ni      - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   nl      - richness bin (unused by the volume kernel)
-//   hoverh0 - H(a)/H0, supplied by the caller (cosmo_nodes holds it)
-//
 // Returns:
 //   cluster density per unit comoving distance
 // ---------------------------------------------------------------------------
 double W_cluster(
-    const double a,
-    const int ni,
-    const int nl,
-    const double hoverh0
+    const double a,       // scale factor, 0 < a < 1
+    const int ni,         // cluster redshift bin
+    const int nl,         // richness bin below cluster.richness_nbin
+    const double hoverh0  // expansion rate H(a)/H0
   )
 {
   if (!(a > 0) || !(a < 1)) {
@@ -82,20 +76,14 @@ double W_cluster(
 // below a = 1; it falls to 0 there only through f_K -> 0. The callers
 // multiply it by cluster.magnification (C_c = -2 in eq 28).
 //
-// Parameters:
-//   a  - scale factor, 0 < a < 1
-//   fK - comoving angular diameter distance f_K(chi(a)), c/H0 units
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   nl - richness bin (unused by the volume kernel)
-//
 // Returns:
 //   magnification kernel at a
 // ---------------------------------------------------------------------------
 double W_mag_cluster(
-    const double a,
-    const double fK,
-    const int ni,
-    const int nl
+    const double a,   // scale factor, 0 < a < 1
+    const double fK,  // comoving distance in c/H0
+    const int ni,     // cluster redshift bin
+    const int nl      // richness bin below cluster.richness_nbin
   )
 {
   if (!(a > 0) || !(a < 1)) {

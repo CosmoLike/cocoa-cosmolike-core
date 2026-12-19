@@ -1808,11 +1808,11 @@ void transform_destroy_3pcf(
 // Couple one signed Fourier mode to the Legendre bispectrum at each
 // ordered pair of Fourier legs, then apply both radial plane measures.
 static void transform_mode_input_3pcf(
-  transform_plan_3pcf* plan,
-  const double* multipoles,
-  const int mode,
-  double* input
-)
+    transform_plan_3pcf* plan,  // prepared grids and coupling weights
+    const double* multipoles,   // Legendre coefficients of the bispectrum
+    const int mode,             // signed Fourier mode
+    double* input               // weighted input on Fourier leg pairs
+  )
 {
   const int nell = plan->nell;
   const size_t nratio = 2*(size_t)nell-1;
@@ -1972,12 +1972,12 @@ static void transform_mode_input_3pcf(
 // integer orders into a sign and reuse identical order pairs before
 // storing the independently normalized radial modes.
 static void transform_mode_bessel_3pcf(
-  transform_plan_3pcf* plan,
-  const int mode,
-  const int mode_slot,
-  const int worker,
-  const double normalization
-)
+    transform_plan_3pcf* plan,  // prepared angular and radial grids
+    const int mode,             // signed Fourier mode
+    const int mode_slot,        // storage row for this mode
+    const int worker,           // owner of the transform workspace
+    const double normalization  // prefactor for the radial transform
+  )
 {
   const size_t radial_pairs = (size_t)plan->ntheta*plan->ntheta;
 
@@ -2079,9 +2079,9 @@ static void transform_mode_bessel_3pcf(
 // fixed Fourier legs, weight both plane measures, and transform the
 // four Bessel-order pairs into disjoint mode blocks.
 static void transform_modes_3pcf(
-  transform_plan_3pcf* plan,
-  const double* multipoles
-)
+    transform_plan_3pcf* plan,  // prepared transforms and output modes
+    const double* multipoles    // Legendre coefficients of the bispectrum
+  )
 {
   // Each Fourier leg contributes d^2(ell)/(2*pi)^2. The stored
   // modes carry their combined (2*pi)^-4 factor, so the angle sum
@@ -2154,10 +2154,10 @@ static void transform_modes_3pcf(
 // Restore the opening angle from the signed modes, then rotate each
 // triangle's four components into the requested shear convention.
 static void transform_angles_3pcf(
-  transform_plan_3pcf* plan,
-  double* gamma_real,
-  double* gamma_imag
-)
+    transform_plan_3pcf* plan,  // prepared modes and rotation phases
+    double* gamma_real,         // real parts of the shear components
+    double* gamma_imag          // imaginary parts of the shear components
+  )
 {
   const int ntheta = plan->ntheta;
   const int nphi = plan->nphi;

@@ -41,21 +41,21 @@ extern "C" {
 //   cg: out[cg pair n][nl][ell]        (ZC_cg(n), ZG_cg(n))
 // ---------------------------------------------------------------------------
 void C_cs_tomo_limber_nointerp_ells(
-    const double* ells,
-    const int nell,
-    double*** out
+    const double* ells,  // multipoles (length nell)
+    const int nell,      // number of multipoles
+    double*** out        // out: cluster-lensing C_cs(ells[i])
   );
 
 void C_cc_tomo_limber_nointerp_ells(
-    const double* ells,
-    const int nell,
-    double*** out
+    const double* ells,  // multipoles (length nell)
+    const int nell,      // number of multipoles
+    double*** out        // out: cluster-clustering C_cc(ells[i])
   );
 
 void C_cg_tomo_limber_nointerp_ells(
-    const double* ells,
-    const int nell,
-    double*** out
+    const double* ells,  // multipoles (length nell)
+    const int nell,      // number of multipoles
+    double*** out        // out: cluster-galaxy C_cg(ells[i])
   );
 
 // ---------------------------------------------------------------------------
@@ -63,24 +63,24 @@ void C_cg_tomo_limber_nointerp_ells(
 // at one multipole: wrappers and diagnostics.
 // ---------------------------------------------------------------------------
 double C_cs_tomo_limber(
-    const double l,
-    const int nl,
-    const int ni,
-    const int ns
+    const double l,  // multipole
+    const int nl,    // richness bin
+    const int ni,    // cluster redshift bin
+    const int ns     // source redshift bin
   );
 
 double C_cc_tomo_limber(
-    const double l,
-    const int nl1,
-    const int nl2,
-    const int ni
+    const double l,  // multipole
+    const int nl1,   // first richness bin
+    const int nl2,   // second richness bin
+    const int ni     // cluster redshift bin (0 .. cc_npowerspectra-1)
   );
 
 double C_cg_tomo_limber(
-    const double l,
-    const int nl,
-    const int ni,
-    const int ng
+    const double l,  // multipole
+    const int nl,    // richness bin
+    const int ni,    // cluster redshift bin
+    const int ng     // lens (galaxy) redshift bin
   );
 
 // ---------------------------------------------------------------------------
@@ -93,26 +93,26 @@ double C_cg_tomo_limber(
 // limber = 1 is Limber at every multipole.
 // ---------------------------------------------------------------------------
 double w_gammat_cluster_tomo(
-    const int nt,
-    const int nl,
-    const int ni,
-    const int ns
+    const int nt,  // theta bin
+    const int nl,  // richness bin
+    const int ni,  // cluster redshift bin
+    const int ns   // source redshift bin
   );
 
 double w_cc_tomo(
-    const int nt,
-    const int nl1,
-    const int nl2,
-    const int ni,
-    const int limber
+    const int nt,     // theta bin
+    const int nl1,    // first richness bin
+    const int nl2,    // second richness bin
+    const int ni,     // cluster redshift bin (0 .. cc_npowerspectra-1)
+    const int limber  // 1: Limber; 0: non-Limber below LMAX_NOLIMBER
   );
 
 double w_cg_tomo(
-    const int nt,
-    const int nl,
-    const int ni,
-    const int ng,
-    const int limber
+    const int nt,     // theta bin
+    const int nl,     // richness bin
+    const int ni,     // cluster redshift bin
+    const int ng,     // lens (galaxy) redshift bin
+    const int limber  // 1: Limber; 0: non-Limber below LMAX_NOLIMBER
   );
 
 // ---------------------------------------------------------------------------
@@ -121,8 +121,8 @@ double w_cg_tomo(
 // Omega_s = survey.area in steradians.
 // ---------------------------------------------------------------------------
 double N_cluster_tomo(
-    const int nl,
-    const int ni
+    const int nl,  // richness bin
+    const int ni   // cluster redshift bin
   );
 
 #ifdef __cplusplus

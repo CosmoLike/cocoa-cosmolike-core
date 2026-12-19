@@ -227,8 +227,8 @@ static struct {
 // itself (not zmin + (n - 1) dz, which can differ from it by round-off).
 // ---------------------------------------------------------------------------
 static inline double fine_z_node(
-    const int ni,
-    const int k
+    const int ni,  // cluster redshift bin
+    const int k    // fine redshift node in the bin
   )
 {
   if (k == phi_.n[ni] - 1) {
@@ -248,9 +248,9 @@ static inline double fine_z_node(
 //   f(z) = f_k + (r - k) (f_{k+1} - f_k)
 // ---------------------------------------------------------------------------
 static inline double fine_z_read(
-    const double* table,
-    const int ni,
-    const double z
+    const double* table,  // values on the fine redshift grid
+    const int ni,         // cluster redshift bin
+    const double z        // redshift within this bin
   )
 {
   const double r = (z - phi_.zmin[ni])*phi_.inv_dz[ni];
@@ -472,16 +472,12 @@ static void selection_kernel_table(void)
 // zdist_zmax[ni]] (edges included), 0 outside. Read linearly from the
 // fine grid of selection_kernel_table (its header explains why linear).
 //
-// Parameters:
-//   z  - true redshift
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//
 // Returns:
 //   <phi_ni|z>, dimensionless probability
 // ---------------------------------------------------------------------------
 double phi_cluster(
-    const double z,
-    const int ni
+    const double z,  // true cluster redshift
+    const int ni     // observed redshift bin
   )
 {
   if (!isfinite(z)) {
@@ -928,19 +924,13 @@ static void cluster_kernel_tables(void)
 // (its header) on the fine z grid of the selection kernel and read
 // linearly: cheap enough for every Limber node.
 //
-// Parameters:
-//   z  - true redshift
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   nl - richness bin (0 .. cluster.richness_nbin - 1; unused by the
-//        volume kernel)
-//
 // Returns:
 //   n(z) per unit z; 0 outside the support [zdist_zmin[ni], zdist_zmax[ni]]
 // ---------------------------------------------------------------------------
 double nz_cluster(
-    const double z,
-    const int ni,
-    const int nl
+    const double z,  // true redshift
+    const int ni,    // cluster redshift bin
+    const int nl     // richness bin below cluster.richness_nbin
   )
 {
   if (!isfinite(z)) {
@@ -974,18 +964,13 @@ double nz_cluster(
 // whole foreground of the bin, up to a = 1 (unlike g_lens, which is 0 in
 // its last cell), and 0 behind the far edge of the support.
 //
-// Parameters:
-//   a  - scale factor, 0 < a <= 1
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   nl - richness bin (unused by the volume kernel)
-//
 // Returns:
 //   g(a), dimensionless; 0 for a <= a(zmax)
 // ---------------------------------------------------------------------------
 double g_cluster(
-    const double a,
-    const int ni,
-    const int nl
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni,    // cluster redshift bin
+    const int nl     // richness bin below cluster.richness_nbin
   )
 {
   cluster_kernel_tables();
@@ -1182,16 +1167,12 @@ void cluster_pair_maps_update(void)
 // Cluster-lensing pair index of cluster bin ni and source bin ns
 // (ni*shear_nbin + ns: every pair exists).
 //
-// Parameters:
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   ns - source bin (0 .. redshift.shear_nbin - 1)
-//
 // Returns:
 //   pair index (0 .. cluster.cs_npowerspectra - 1)
 // ---------------------------------------------------------------------------
 int N_cs(
-    const int ni,
-    const int ns
+    const int ni,  // cluster redshift bin
+    const int ns   // source redshift bin
   )
 {
   cluster_pair_maps();
@@ -1252,17 +1233,13 @@ int ZS_cs(const int n)
 // ---------------------------------------------------------------------------
 // Cluster-galaxy pair index of cluster bin ni and lens bin ng.
 //
-// Parameters:
-//   ni - cluster redshift bin (0 .. cluster.zdist_nbin - 1)
-//   ng - lens bin (0 .. redshift.clustering_nbin - 1)
-//
 // Returns:
 //   pair index (0 .. cluster.cg_npowerspectra - 1), or -1 when ng is not
 //   the lens bin cluster.cg_lens_bin[ni]
 // ---------------------------------------------------------------------------
 int N_cg(
-    const int ni,
-    const int ng
+    const int ni,  // cluster redshift bin
+    const int ng   // galaxy redshift bin
   )
 {
   cluster_pair_maps();
@@ -1325,15 +1302,12 @@ int ZG_cg(const int n)
 // Symmetric (the N_shear convention): (nl1, nl2) and (nl2, nl1) give the
 // index of the ordered pair (min, max).
 //
-// Parameters:
-//   nl1, nl2 - richness bins (0 .. cluster.richness_nbin - 1)
-//
 // Returns:
 //   pair index (0 .. R(R+1)/2 - 1, R = cluster.richness_nbin)
 // ---------------------------------------------------------------------------
 int N_cc_richness(
-    const int nl1,
-    const int nl2
+    const int nl1,  // first richness bin
+    const int nl2   // second richness bin
   )
 {
   cluster_pair_maps();

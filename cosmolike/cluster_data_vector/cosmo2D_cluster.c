@@ -137,9 +137,9 @@ static uint64_t double_bits_key(const double x)
 // the core's comparison of uint64 cache keys), 0 otherwise.
 // ---------------------------------------------------------------------------
 static int keys_changed(
-    const uint64_t* cache,  // keys the table was built with
-    const uint64_t* keys,   // current keys
-    const int nkeys
+    const uint64_t* cache,  // stored table keys
+    const uint64_t* keys,   // current table keys
+    const int nkeys         // number of keys to compare
   )
 {
   int changed = 0;
@@ -156,9 +156,9 @@ static int keys_changed(
 // Record the keys a table was just built with.
 // ---------------------------------------------------------------------------
 static void keys_stamp(
-    uint64_t* cache,       // output: keys the table is now built with
-    const uint64_t* keys,  // current keys
-    const int nkeys
+    uint64_t* cache,       // stored table keys
+    const uint64_t* keys,  // current table keys
+    const int nkeys        // number of keys to store
   )
 {
   for (int k = 0; k < nkeys; k++) {
@@ -1013,9 +1013,9 @@ static void limber_table_cluster_update(
 // interpol1d; outside the grid it warns and extrapolates, as cosmo2D.c).
 // ---------------------------------------------------------------------------
 static double limber_table_cluster_read(
-    const limber_table_cluster* T,
-    const int row,
-    const double l
+    const limber_table_cluster* T,  // interpolated cluster spectra
+    const int row,                  // spectrum row in the table
+    const double l                  // angular multipole
   )
 {
   const double lnl = log(l);
@@ -2020,9 +2020,9 @@ static const limber_table_cluster* C_cc_tomo_limber_table(void)
 // spectrum is symmetric in the richness pair, so the order is free.
 // ---------------------------------------------------------------------------
 static int cc_row(
-    const int nl1,
-    const int nl2,
-    const int ni
+    const int nl1,  // first richness bin
+    const int nl2,  // second richness bin
+    const int ni    // cluster redshift bin
   )
 {
   cluster_pair_maps_update();
@@ -3181,16 +3181,16 @@ static void cluster_nonlimber_overwrite(
 }
 
 static void cc_nonlimber_rows(
-    double** Cl,
-    const int nrows
+    double** Cl,     // cluster auto and cross spectra to update
+    const int nrows  // number of cluster pair rows
   )
 {
   cluster_nonlimber_overwrite(CLUSTER_CC, Cl, nrows);
 }
 
 static void cg_nonlimber_rows(
-    double** Cl,
-    const int nrows
+    double** Cl,     // cluster-galaxy spectra to update
+    const int nrows  // number of cluster-galaxy pair rows
   )
 {
   cluster_nonlimber_overwrite(CLUSTER_CG, Cl, nrows);

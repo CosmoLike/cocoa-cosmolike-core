@@ -845,7 +845,8 @@ py::tuple C_gg_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "C_gg_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "C_gg_kwindow_tomo_cpp");
     exit(1);
   }
 
@@ -917,7 +918,8 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "C_gg_kwindow_white_noise_cpp");
+                     " or init_binning_fourier_ells)",
+                     "C_gg_kwindow_white_noise_cpp");
     exit(1);
   }
 
@@ -1024,7 +1026,8 @@ py::dict gg_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "gg_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "gg_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nautos = tomo.clustering_Npowerspectra;
@@ -1219,7 +1222,8 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "C_ss_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "C_ss_kwindow_tomo_cpp");
     exit(1);
   }
 
@@ -1278,7 +1282,8 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "C_gs_kwindow_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "C_gs_kwindow_tomo_cpp");
     exit(1);
   }
 
@@ -1361,7 +1366,8 @@ py::dict ss_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "ss_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "ss_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nspec = tomo.shear_Npowerspectra;
@@ -1490,7 +1496,8 @@ py::dict gs_scale_cuts_tomo_cpp(
   const int nell = like.Ncl;
   if (nell < 1 || NULL == like.ell) {
     spdlog::critical("{}: no Fourier band centers (init_binning_fourier"
-                     " or init_binning_fourier_ells)", "gs_scale_cuts_tomo_cpp");
+                     " or init_binning_fourier_ells)",
+                     "gs_scale_cuts_tomo_cpp");
     exit(1);
   }
   const int nspec = tomo.ggl_Npowerspectra;

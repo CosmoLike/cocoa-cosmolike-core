@@ -685,23 +685,15 @@ static const int GS_BIAS_SRC[] = {
 //
 // Thread safety: call outside parallel regions.
 //
-// Parameters:
-//   NSIZE  - number of spectra (rows of Cl)
-//   ntheta - number of theta bins (rows of Pl)
-//   lmin   - first multipole of the sums
-//   lmax   - one past the last multipole of the sums
-//   Pl     - [ntheta][lmax] bin-averaged Legendre kernel
-//   Cl     - [NSIZE][lmax] C_l at every integer l
-//   w_vec  - output [NSIZE*ntheta], indexed nz*ntheta + i
 // ---------------------------------------------------------------------------
 void legendre_sums(
-    const int NSIZE,
-    const int ntheta,
-    const int lmin,
-    const int lmax,
-    double** Pl,
-    double** Cl,
-    double* w_vec
+    const int NSIZE,  // number of spectra (rows of Cl)
+    const int ntheta, // number of theta bins (rows of Pl)
+    const int lmin,   // first multipole of the sums
+    const int lmax,   // one past the last multipole of the sums
+    double** Pl,      // [ntheta][lmax] bin-averaged Legendre kernel
+    double** Cl,      // [NSIZE][lmax] C_l at every integer l
+    double* w_vec     // output [NSIZE*ntheta], indexed nz*ntheta + i
   )
 {
   // nz and i are the first spectrum and the first theta bin of the group,
@@ -813,29 +805,18 @@ void legendre_sums(
 //
 // Thread safety: call outside parallel regions.
 //
-// Parameters:
-//   NSIZE  - number of shear pairs (rows of Cl_EE, Cl_BB)
-//   ntheta - number of theta bins (rows of Glp, Glm)
-//   lmin   - first multipole of the sums
-//   lmax   - one past the last multipole of the sums
-//   Glp    - [ntheta][lmax] bin-averaged kernel of xi_+
-//   Glm    - [ntheta][lmax] bin-averaged kernel of xi_-
-//   Cl_EE  - [NSIZE][lmax] E-mode C_l at every integer l
-//   Cl_BB  - [NSIZE][lmax] B-mode C_l at every integer l
-//   xip    - output [NSIZE*ntheta], indexed nz*ntheta + i
-//   xim    - output [NSIZE*ntheta], indexed nz*ntheta + i
 // ---------------------------------------------------------------------------
 void legendre_sums_xipm(
-    const int NSIZE,
-    const int ntheta,
-    const int lmin,
-    const int lmax,
-    double** Glp,
-    double** Glm,
-    double** Cl_EE,
-    double** Cl_BB,
-    double* xip,
-    double* xim
+    const int NSIZE,  // number of shear pairs (rows of Cl_EE, Cl_BB)
+    const int ntheta, // number of theta bins (rows of Glp, Glm)
+    const int lmin,   // first multipole of the sums
+    const int lmax,   // one past the last multipole of the sums
+    double** Glp,     // [ntheta][lmax] bin-averaged kernel of xi_+
+    double** Glm,     // [ntheta][lmax] bin-averaged kernel of xi_-
+    double** Cl_EE,   // [NSIZE][lmax] E-mode C_l at every integer l
+    double** Cl_BB,   // [NSIZE][lmax] B-mode C_l at every integer l
+    double* xip,      // output [NSIZE*ntheta], indexed nz*ntheta + i
+    double* xim       // output [NSIZE*ntheta], indexed nz*ntheta + i
   )
 {
   // nz and i are the first pair and the first theta bin of the group,
@@ -1990,20 +1971,14 @@ double w_gg_tomo(
 // performs the first (lazy) initialization of the static interpolation
 // tables inside chi_all, growfac and hoverh0v2 when needed.
 //
-// Parameters:
-//   amin - minimum scale factor (integration lower bound)
-//   amax - maximum scale factor (integration upper bound)
-//   w    - GSL Gauss-Legendre table (provides nodes and weights)
-//
 // Returns:
 //   a cosmo_nodes whose data[CN_NPARAMS][npts] is filled at every node;
 //   the caller releases it with free_cosmo_nodes
 // ---------------------------------------------------------------------------
 cosmo_nodes create_cosmo_nodes(
-    const double amin, // minimum scale factor (integration lower bound)
-    const double amax, // maximum scale factor (integration upper bound)
-    // GSL Gauss-Legendre table (provides nodes and weights)
-    const gsl_integration_glfixed_table* w
+    const double amin,                      // lower integration bound in a
+    const double amax,                      // upper integration bound in a
+    const gsl_integration_glfixed_table* w  // quadrature nodes and weights
   )
 {
   cosmo_nodes cn;
@@ -2082,8 +2057,8 @@ int get_shear_quadrature_nodes(void)
 // this correction. The Gaussian covariance builds its own common rule.
 // ---------------------------------------------------------------------------
 static cosmo_nodes shear_nodes(
-    const double amax,
-    const gsl_integration_glfixed_table* rule
+    const double amax,                         // maximum scale factor
+    const gsl_integration_glfixed_table* rule  // Gauss-Legendre quadrature rule
   )
 {
   double edges[MAX_SIZE_ARRAYS];
@@ -2130,7 +2105,8 @@ static cosmo_nodes shear_nodes(
       }
 
       const double transfer = (edge - amin) - cumulative;
-      if (!(wt[right-1] + transfer > 0.0 && wt[right] - transfer > 0.0)) {
+      if (!(wt[right-1] + transfer > 0.0 &&
+          wt[right] - transfer > 0.0)) {
         if (!at_limit) {
           retry = 1;
           break;
@@ -2199,7 +2175,9 @@ static double amax_lens_nz(const int ni)
       - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
       *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
-  return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), z_floor));
+  return 1. / (
+      1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]),
+               z_floor));
 }
 
 // ---------------------------------------------------------------------------
@@ -2381,24 +2359,19 @@ cosmo_nodes create_cosmo_nodes_lens(
 //   the EE integrand value at one quadrature node (no dchida/fK^2
 //   amplitude and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
+// Keep this function inline for vectorization.
 static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
     const double PK,     // P_delta(k, a): nonlinear matter power spectrum
-    const double WK1, // W_kappa(a, fK, n1): lensing convergence kernel, bin 1
-    const double WK2, // W_kappa(a, fK, n2): lensing convergence kernel, bin 2
+    const double WK1,    // W_kappa(a, fK, n1): lensing convergence kernel, bin 1
+    const double WK2,    // W_kappa(a, fK, n2): lensing convergence kernel, bin 2
     const double WS1,    // W_source(a, n1, h/h0): source distribution, bin 1
     const double WS2,    // W_source(a, n2, h/h0): source distribution, bin 2
-    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
-    const double C11,
-    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
-    const double C12,
-    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
-    const double C21,
-    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
-    const double C22,
-    // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
-    const double bta1,
-    // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-    const double bta2,
+    const double C11,    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
+    const double C12,    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
+    const double C21,    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
+    const double C22,    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
+    const double bta1,   // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
+    const double bta2,   // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
     const double tt,     // g4 * P_tt(k) (FPTIA_TT_E)
     const double ta_dE1, // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
     const double ta_dE2, // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
@@ -2406,7 +2379,7 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
     const double mixA,   // g4 * P_mixA(k) (FPTIA_MIX_A)
     const double mixB,   // g4 * P_mixB(k) (FPTIA_MIX_B)
     const double mixEE   // g4 * P_mixEE(k) (FPTIA_MIX_DEE)
-  ) // inline necessary for vectorization
+  )
 {
   const double ans = WK1*WK2*PK
               - WS1*WK2*(C11*PK + C11*bta1*(ta_dE1+ta_dE2) - 5*C21*(mixA+mixB))
@@ -2455,31 +2428,23 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
 //   the BB integrand value at one quadrature node (no dchida/fK^2
 //   amplitude and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
+// Keep this function inline for vectorization.
 static inline double int_for_C_ss_tomo_limber_tatt_BB_core(
-    // P_delta(k, a): NL MPS (unused but kept for API consistency)
-    const double PK,
-    // W_kappa(a, fK, n1): convergence kernel (unused, BB has no tree level)
-    const double WK1,
-    // W_kappa(a, fK, n2): convergence kernel (unused, BB has no tree level)
-    const double WK2,
+    const double PK,   // P_delta(k, a): NL MPS (unused but kept for API consistency)
+    const double WK1,  // W_kappa(a, fK, n1): convergence kernel (unused, no tree level)
+    const double WK2,  // W_kappa(a, fK, n2): convergence kernel (unused, no tree level)
     const double WS1,  // W_source(a, n1, h/h0): source distribution, bin 1
     const double WS2,  // W_source(a, n2, h/h0): source distribution, bin 2
-    // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
-    const double C11,
-    // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
-    const double C12,
-    // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
-    const double C21,
-    // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
-    const double C22,
-    // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
-    const double bta1,
-    // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
-    const double bta2,
+    const double C11,  // IA_A1(a, D, n1): linear tidal alignment amplitude, bin 1
+    const double C12,  // IA_A1(a, D, n2): linear tidal alignment amplitude, bin 2
+    const double C21,  // IA_A2(a, D, n1): quadratic tidal alignment amplitude, bin 1
+    const double C22,  // IA_A2(a, D, n2): quadratic tidal alignment amplitude, bin 2
+    const double bta1, // IA_BTA(a, D, n1): density weighting of tidal field, bin 1
+    const double bta2, // IA_BTA(a, D, n2): density weighting of tidal field, bin 2
     const double tt,   // g4 * P_tt_BB(k) (FPTIA_TT_B)
     const double ta,   // g4 * P_ta_BB(k) (FPTIA_TA_0B0B)
     const double mix   // g4 * P_mix_BB(k) (FPTIA_MIX_DBB)
-  ) // inline necessary for vectorization
+  )
 {
   const double ans = WS1*WS2*(C11*C12*bta1*bta2*ta
                        - 5.*(C11*bta1*C22+C12*bta2*C21)*mix
@@ -2503,22 +2468,17 @@ static inline double int_for_C_ss_tomo_limber_tatt_BB_core(
 //
 // The gs and gg point diagnostics below follow the same pattern.
 //
-// Parameters:
-//   l    - multipole moment
-//   ni   - first source redshift bin index
-//   nj   - second source redshift bin index
-//   EE   - 1 for E-mode power spectrum, 0 for B-mode
-//
 // Returns:
 //   C_l^EE (EE = 1) or C_l^BB (EE = 0) of the (ni, nj) pair with the full
 //   Limber model (nonlinear P_delta, the configured IA model)
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_ss_tomo_limber_nointerp(
-    const double l,
-    const int ni,
-    const int nj,
-    const int EE
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l, // multipole moment
+    const int ni,   // first source redshift bin index
+    const int nj,   // second source redshift bin index
+    const int EE    // 1 for E-mode power spectrum, 0 for B-mode
+  )
 {
   if (ni < 0 || ni > redshift.shear_nbin -1 ||
       nj < 0 || nj > redshift.shear_nbin -1) {
@@ -3009,10 +2969,10 @@ void C_ss_tomo_limber_nointerp_ells(
 //   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
 void C_ss_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double*** Cl
+    const int lmin,  // first multipole (inclusive)
+    const int lmax,  // last multipole (exclusive)
+    const int NSIZE, // number of shear power spectra
+    double*** Cl     // output spectra [NSIZE][lmax]
   )
 {
   const int nell = lmax - lmin;
@@ -3913,21 +3873,10 @@ void C_ss_tomo_limber_fill(
 // kernels vanish) to enforce one-loop consistency (oneloop x linear IA
 // only, avoiding two-loop cross terms).
 //
-// Parameters:
-//   k    - wavenumber k = (l+0.5) / fK
-//   PK   - P_delta(k, a): nonlinear matter power spectrum
-//   g4   - D(a)^4: fourth power of the linear growth factor
-//   b2   - gb2(z, nl): second-order galaxy bias
-//   bs2  - gbs2(z, nl): tidal (s^2) galaxy bias
-//   b3   - gb3(z, nl): third-order galaxy bias
-//   bk   - gbK(z, nl): higher-derivative bias coefficient
-//   d1d2 - P_{delta,delta2}(k): one-loop matter-b2 correlator
-//   d1s2 - P_{delta,s2}(k): one-loop matter-tidal correlator
-//   d1p3 - P_{delta,psi3}(k): one-loop matter-b3 correlator
-//
 // Returns:
 //   the one-loop galaxy bias correction at one quadrature node
 // ---------------------------------------------------------------------------
+// Keep this function inline for vectorization.
 static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
     const double k,    // wavenumber k = (l+0.5) / fK
     const double PK,   // P_delta(k, a): nonlinear matter power spectrum
@@ -3942,7 +3891,7 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
                        // (growth not applied, as d1d2)
     const double d1p3  // P_{delta,psi3}(k): one-loop matter-b3 correlator
                        // (growth not applied, as d1d2)
-  ) // inline necessary for vectorization
+  )
 {
    return 0.5*g4*(b2*d1d2 + bs2*d1s2 + b3*d1p3) + (bk * k * k * PK);
 }
@@ -4007,27 +3956,26 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 //   the integrand value at one quadrature node (no dchida/fK^2 amplitude
 //   and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
+// Keep this function inline for vectorization.
 static inline double int_for_C_gs_tomo_limber_tatt_core(
-    const double PK, // P_delta(k, a): nonlinear matter power spectrum
-    const double WK, // W_kappa(a, fK, ns): lensing convergence kernel
-    const double WS, // W_source(a, ns, h/h0): source galaxy distribution
-    const double WGAL, // W_gal(a, nl, h/h0): lens galaxy distribution
-    const double WMAG, // W_mag(a, fK, nl): magnification lensing kernel
-    const double WRSD, // W_RSD(ell, a0, a1, nl): RSD kernel (0 if disabled)
-    const double C1, // IA_A1(a, D, ns): linear tidal alignment amplitude
-    const double C2, // IA_A2(a, D, ns): quadratic tidal alignment amplitude
-    const double BTA, // IA_BTA(a, D, ns): density weighting of tidal field
-    const double ta_dE1,            // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
-    const double ta_dE2,            // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
-    const double mixA,              // g4 * P_mixA(k) (FPTIA_MIX_A)
-    const double mixB,              // g4 * P_mixB(k) (FPTIA_MIX_B)
-    const double b1,                // gb1(z, nl): linear galaxy bias
-    const double bmag, // gbmag(z, nl): magnification bias coefficient
-    // one-loop galaxy bias correction (from bias_oneloop_core)
-    const double oneloop,
-    // l*(l+1)/(l+0.5)^2: magnification ell prefactor
-    const double bmag_ell_prefactor
-  ) // inline necessary for vectorization
+    const double PK,                 // P_delta(k, a): nonlinear matter power spectrum
+    const double WK,                 // W_kappa(a, fK, ns): lensing convergence kernel
+    const double WS,                 // W_source(a, ns, h/h0): source galaxy distribution
+    const double WGAL,               // W_gal(a, nl, h/h0): lens galaxy distribution
+    const double WMAG,               // W_mag(a, fK, nl): magnification lensing kernel
+    const double WRSD,               // W_RSD(ell, a0, a1, nl): RSD kernel (0 if disabled)
+    const double C1,                 // IA_A1(a, D, ns): linear tidal alignment amplitude
+    const double C2,                 // IA_A2(a, D, ns): quadratic tidal alignment amplitude
+    const double BTA,                // IA_BTA(a, D, ns): density weighting of tidal field
+    const double ta_dE1,             // g4 * P_ta_dE1(k) (FPTIA_TA_DE1)
+    const double ta_dE2,             // g4 * P_ta_dE2(k) (FPTIA_TA_DE2)
+    const double mixA,               // g4 * P_mixA(k) (FPTIA_MIX_A)
+    const double mixB,               // g4 * P_mixB(k) (FPTIA_MIX_B)
+    const double b1,                 // gb1(z, nl): linear galaxy bias
+    const double bmag,               // gbmag(z, nl): magnification bias coefficient
+    const double oneloop,            // one-loop galaxy bias correction (from bias_oneloop_core)
+    const double bmag_ell_prefactor  // l*(l+1)/(l+0.5)^2: magnification ell prefactor
+  )
 {
   // The three terms, each against the source field delta_kappa + delta_IA:
   // - term_gal: galaxy density delta_g_D = b(z) delta_m. The one-loop
@@ -4070,11 +4018,12 @@ static inline double int_for_C_gs_tomo_limber_tatt_core(
 //   C_l^gs of the (nl, ns) pair with the full Limber model (nonlinear
 //   P_delta, one-loop bias when enabled, the configured IA model)
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_gs_tomo_limber_nointerp(
-    const double l,
-    const int nl,
-    const int ns
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l, // multipole moment
+    const int nl,   // lens bin
+    const int ns    // source bin
+  )
 {
   if (nl < 0 || nl > redshift.clustering_nbin - 1 ||
       ns < 0 || ns > redshift.shear_nbin - 1) {
@@ -4179,15 +4128,13 @@ double C_gs_tomo_limber_nointerp(
 //   nothing; the results are written into table and table_lin
 // ---------------------------------------------------------------------------
 static void C_gs_tomo_limber_work(
-    // quadrature nodes per lens bin [clustering_nbin]
-    const cosmo_nodes* cn_all,
-    const double* lx,           // multipole values (length nell)
+    const cosmo_nodes* cn_all,    // quadrature nodes per lens bin
+    const double* lx,             // multipole values (length nell)
     const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
     const double* ell_prefactor2, // sqrt(l*(l-1)*(l+1)*(l+2))/(l+0.5)^2 per ell
-    const int nell,             // number of multipole values
-    double** table, // output [ggl_Npowerspectra][nell], full model (or NULL)
-    // output [ggl_Npowerspectra][nell], linear term (or NULL)
-    double** table_lin
+    const int nell,               // number of multipole values
+    double** table,               // full C_l output [ggl_Npowerspectra][nell] (or NULL)
+    double** table_lin            // linear C_l output [ggl_Npowerspectra][nell] (or NULL)
   )
 {
   // the lens kernel has no selection term (has_selection_galaxies)
@@ -4990,10 +4937,10 @@ void C_gs_tomo_limber_nointerp_ells(
 //   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
 void C_gs_tomo_limber_nointerp_batch(
-    const int lmin,
-    const int lmax,
-    const int NSIZE,
-    double** Cl
+    const int lmin,  // first multipole (inclusive)
+    const int lmax,  // last multipole (exclusive)
+    const int NSIZE, // number of lens-source spectra
+    double** Cl      // output spectra [NSIZE][lmax]
   )
 {
   const int nell = lmax - lmin;
@@ -5357,17 +5304,20 @@ double C_gs_tomo_limber(
   if (test_zoverlap(ni, nj)) {
     const double lnl = log(l);
     if (lnl < grid.log_min) {
-      log_warn("l = %e < lmin = %e. Extrapolation adopted", l, exp(grid.log_min));
+      log_warn(
+          "l = %e < lmin = %e. Extrapolation adopted", l, exp(grid.log_min));
     }
     if (lnl > grid.log_max) {
-      log_warn("l = %e > lmax = %e. Extrapolation adopted", l, exp(grid.log_max));
+      log_warn(
+          "l = %e > lmax = %e. Extrapolation adopted", l, exp(grid.log_max));
     }
     const int q = N_ggl(ni, nj);
     if (q < 0 || q > tomo.ggl_Npowerspectra - 1) {
       log_fatal("internal logic error in selecting bin number");
       exit(1);
     }
-    res = interpol1d(table[q], nell, grid.log_min, grid.log_max, grid.spacing, lnl);
+    res = interpol1d(
+        table[q], nell, grid.log_min, grid.log_max, grid.spacing, lnl);
   }
   return res;
 }
@@ -5380,13 +5330,6 @@ double C_gs_tomo_limber(
 // iteration via AVX2 gather instructions (i32gather_pd).
 //
 // Requires C_gs_tomo_limber to have been called first to populate gs_.tab.
-//
-// Parameters:
-//   nz     - tomographic pair index (0..ggl_Npowerspectra-1)
-//   lmin   - first multipole to fill (inclusive)
-//   lmax   - last multipole to fill (exclusive)
-//   ln_ell - precomputed log(l) array, indexed by l
-//   out    - output C_l array, indexed by l
 //
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices
@@ -5434,10 +5377,6 @@ void C_gs_tomo_limber_fill(
 // C_cl_tomo (nonlimber/cosmo2D_nonlimber_fkem.c) backfills from the
 // batch, not from this wrapper.
 //
-// Parameters:
-//   l             - multipole moment
-//   ni            - lens redshift bin index (0..redshift.clustering_nbin-1)
-//   nj            - second lens redshift bin index; must equal ni (the data
 //                   vector carries clustering auto spectra only)
 //   use_linear_ps - 1: separable linear spectrum
 //                   (D(a)/D(a_piv))^2 P_lin(k, a_piv) per lens bin, no
@@ -5447,12 +5386,13 @@ void C_gs_tomo_limber_fill(
 // Returns:
 //   C_l^gg of lens bin ni with the selected power-spectrum content
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_gg_tomo_limber_linpsopt_nointerp(
-    const double l,
-    const int ni,
-    const int nj,
-    const int use_linear_ps
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l,          // multipole moment
+    const int ni,            // lens redshift bin index (0..redshift.clustering_nbin-1)
+    const int nj,            // second lens redshift bin index; must equal ni (the data
+    const int use_linear_ps  // 1: separable linear spectrum
+  )
 {
   if (ni < 0 || ni > redshift.clustering_nbin - 1 ||
       nj < 0 || nj > redshift.clustering_nbin - 1) {
@@ -5482,21 +5422,18 @@ double C_gg_tomo_limber_linpsopt_nointerp(
 // (C_ss_tomo_limber_nointerp, C_gs_tomo_limber_nointerp): the same
 // whole-tomography batch cost per call applies.
 //
-// Parameters:
-//   l    - multipole moment
-//   ni   - lens redshift bin index (0..redshift.clustering_nbin-1)
-//   nj   - second lens redshift bin index; must equal ni (the data vector
 //          carries clustering auto spectra only)
 //
 // Returns:
 //   C_l^gg of lens bin ni with the full Limber model (nonlinear P_delta,
 //   one-loop bias when enabled)
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_gg_tomo_limber_nointerp(
-    const double l,
-    const int ni,
-    const int nj
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l, // multipole moment
+    const int ni,   // lens redshift bin index (0..redshift.clustering_nbin-1)
+    const int nj    // second lens redshift bin index; must equal ni (the data vector
+  )
 {
   return C_gg_tomo_limber_linpsopt_nointerp(l, ni, nj, 0);
 }
@@ -5638,15 +5575,14 @@ double C_gg_tomo_limber_nointerp(
 //   nothing; the results are written into the non-NULL outputs
 // ---------------------------------------------------------------------------
 static void C_gg_tomo_limber_work(
-    // quadrature nodes per lens bin [clustering_nbin]
-    const cosmo_nodes* cn_all,
-    const double* lx,             // multipole values (length nell)
-    const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
-    const int nell,               // number of multipole values
-    double** table, // output [clustering_nbin][nell], full model (or NULL)
-    double** table_lin, // output [clustering_nbin][nell], linear term (or NULL)
-    double** table_dd,            // DD part of the full model (or NULL)
-    double** table_dd_lin         // DD part of the linear term (or NULL)
+    const cosmo_nodes* cn_all,   // quadrature nodes per lens bin
+    const double* lx,            // multipole values (length nell)
+    const double* ell_prefactor, // l*(l+1)/(l+0.5)^2 per ell (magnification)
+    const int nell,              // number of multipole values
+    double** table,              // full C_l output [clustering_nbin][nell] (or NULL)
+    double** table_lin,          // linear C_l output [clustering_nbin][nell] (or NULL)
+    double** table_dd,           // DD part of the full model (or NULL)
+    double** table_dd_lin        // DD part of the linear term (or NULL)
   )
 {
   // -------------------------------------------------------------------------
@@ -6678,7 +6614,8 @@ double C_gg_tomo_limber(
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
-  return interpol1d(table[q], nell, grid.log_min, grid.log_max, grid.spacing, lnl);
+  return interpol1d(
+      table[q], nell, grid.log_min, grid.log_max, grid.spacing, lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -6688,13 +6625,6 @@ double C_gg_tomo_limber(
 // per iteration via AVX2 gather instructions (i32gather_pd).
 //
 // Requires C_gg_tomo_limber to have been called first to populate gg_.tab.
-//
-// Parameters:
-//   nz     - lens bin index (0..clustering_nbin-1)
-//   lmin   - first multipole to fill (inclusive)
-//   lmax   - last multipole to fill (exclusive)
-//   ln_ell - precomputed log(l) array, indexed by l
-//   out    - output C_l array, indexed by l
 //
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices
@@ -6776,10 +6706,6 @@ void C_gg_tomo_limber_fill(
 // (structs.h).
 // Thread safety: call outside parallel regions.
 //
-// Parameters:
-//   bi     - first bin of each pair [npairs]
-//   bj     - second bin of each pair [npairs]
-//   npairs - number of pairs (0 clears the list)
 // ---------------------------------------------------------------------------
 void set_gg_cross_pairs(
     const int* bi,     // first bin of each pair [npairs]
@@ -7292,7 +7218,8 @@ void C_gg_cross_tomo_limber_work(
   int mag = 0;
   if (NULL != table || NULL != table_lin) {
     for (int n=0; n<npairs; n++) {
-      if (0 != gbmag(0.0, gg_cross_i[n]) || 0 != gbmag(0.0, gg_cross_j[n])) {
+      if (0 != gbmag(0.0, gg_cross_i[n]) ||
+          0 != gbmag(0.0, gg_cross_j[n])) {
         mag = 1;
       }
     }

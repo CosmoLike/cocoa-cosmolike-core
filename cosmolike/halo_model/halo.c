@@ -1115,7 +1115,8 @@ double HOD_nc(
   // log10 M_min outside this range flags a bin whose HOD was never set
   const double lgm_min_lo = 10.0;
   const double lgm_min_hi = 16.0;
-  if (nuisance.hod[ni][0] < lgm_min_lo || nuisance.hod[ni][0] > lgm_min_hi) {
+  if (nuisance.hod[ni][0] < lgm_min_lo ||
+      nuisance.hod[ni][0] > lgm_min_hi) {
     log_fatal("HOD parameters in redshift bin %d not set", ni);
     exit(1);
   }
@@ -1567,14 +1568,13 @@ static void hod_tables(void)
 //   refill: those two, cosmology.random, nuisance.random_galaxy_bias,
 //     nuisance.random_photoz_clustering, redshift.random_shear
 //
-// Parameters:
-//   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
-//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
-//
 // Returns:
 //   ngal in (c/H0)^-3; 0 outside the a grid
 // ---------------------------------------------------------------------------
-double ngal(const int ni, const double a)
+double ngal(
+    const int ni,   // galaxy redshift bin
+    const double a  // scale factor, 0 < a <= 1
+  )
 {
   if (!isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     log_fatal("invalid scale factor a = %g", a);
@@ -1611,14 +1611,13 @@ double ngal(const int ni, const double a)
 // Cache invalidation:
 //   the hod_ tables of ngal, so the same keys (ngal's header)
 //
-// Parameters:
-//   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
-//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
-//
 // Returns:
 //   bgal, dimensionless; 0 outside the a grid
 // ---------------------------------------------------------------------------
-double bgal(const int ni, const double a)
+double bgal(
+    const int ni,   // galaxy redshift bin
+    const double a  // scale factor, 0 < a <= 1
+  )
 {
   if (!isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     log_fatal("invalid scale factor a = %g", a);
@@ -1836,13 +1835,10 @@ void halo_warmup(
 // rebuild and reuse them for every row; mult[0] = mult[n_coarse-1] = 0
 // encodes the natural end conditions (zero curvature at both ends).
 //
-// Parameters:
-//   n_coarse - coarse nodes, pads included
-//   mult     - [n_coarse] output: the Thomas multipliers
 // ---------------------------------------------------------------------------
 void ln_k_spline_multipliers(
-    const int n_coarse,
-    double* restrict mult
+    const int n_coarse,    // coarse nodes, pads included
+    double* restrict mult  // [n_coarse] output: the Thomas multipliers
   )
 {
   mult[0] = 0.0;
@@ -1889,15 +1885,15 @@ void ln_k_spline_multipliers(
 //   ln_dense  - [n_dense] output: the spline at the dense nodes
 // ---------------------------------------------------------------------------
 void ln_k_spline_upsample(
-    const double* restrict ln_coarse,
-    const int n_coarse,
-    const int k_step,
-    const int pad,
-    const double dlnk,
-    const int n_dense,
-    const double* restrict mult,
-    double* restrict curv,
-    double* restrict ln_dense
+    const double* restrict ln_coarse,  // [n_coarse] log of the coarse values
+    const int n_coarse,                // coarse nodes, pads included
+    const int k_step,                  // dense nodes per coarse interval
+    const int pad,                     // pad nodes before the first dense
+    const double dlnk,                 // dense ln k spacing
+    const int n_dense,                 // dense nodes
+    const double* restrict mult,       // [n_coarse] Thomas multipliers
+    double* restrict curv,             // [n_coarse] scratch: curvatures
+    double* restrict ln_dense          // [n_dense] output: the spline at
   )
 {
   const double h         = k_step*dlnk; // coarse spacing in ln k
@@ -2015,19 +2011,14 @@ void ln_k_spline_upsample(
 //   The per-bin a ranges (amin_lens, amax_lens: they move with the lens
 //   photo-z shift and stretch) are set at every refill.
 //
-// Parameters:
-//   k  - wavenumber in (c/H0)^-1, finite and > 0 (aborts otherwise)
-//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
-//   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
-//
 // Returns:
 //   P_gm(k, a, ni) in (c/H0)^3; 0 outside [amin_lens(ni), amax_lens(ni)];
 //   ln P continued with unit slope outside [ln k_min, ln k_max] (interpol2d)
 // ---------------------------------------------------------------------------
 double p_gm(
-    const double k,
-    const double a,
-    const int ni
+    const double k,  // positive wavenumber in (c/H0)^-1
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni     // galaxy redshift bin
   )
 {
   if (!isfinite(a) || !(a > 0.0 && a <= 1.0) ||
@@ -2589,21 +2580,15 @@ double p_gm(
 //     mass_tab (with the mapped GL nodes), occ_tab, a_tab, k_tab and
 //     k_mult
 //
-// Parameters:
-//   k      - wavenumber in (c/H0)^-1, finite and > 0 (aborts otherwise)
-//   a      - scale factor, finite with 0 < a <= 1 (aborts otherwise)
-//   ni, nj - lens bins, 0 <= ni < redshift.clustering_nbin and nj = ni
-//            (aborts otherwise)
-//
 // Returns:
 //   P_gg(k, a, ni) in (c/H0)^3; 0 outside [amin_lens(ni), amax_lens(ni)];
 //   ln P continued with unit slope outside [ln k_min, ln k_max] (interpol2d)
 // ---------------------------------------------------------------------------
 double p_gg(
-    const double k,
-    const double a,
-    const int ni,
-    const int nj
+    const double k,  // positive wavenumber in (c/H0)^-1
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni,    // first galaxy bin
+    const int nj     // same galaxy bin as ni
   )
 {
   if (!isfinite(a) || !(a > 0.0 && a <= 1.0) ||

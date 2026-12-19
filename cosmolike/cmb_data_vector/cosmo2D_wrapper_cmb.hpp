@@ -17,8 +17,8 @@ arma::Mat<double> w_ks_tomo_cpp();
 
 // C_l^gk: one (l, ni) entry; (nell, clustering_nbin) at many l
 double C_gk_tomo_limber_cpp(
-    const double l,
-    const int ni
+    const double l, // angular multipole
+    const int ni    // galaxy lens bin
   );
 arma::Mat<double> C_gk_tomo_limber_cpp(
     const arma::Col<double> l
@@ -26,8 +26,8 @@ arma::Mat<double> C_gk_tomo_limber_cpp(
 
 // C_l^ks: one (l, ni) entry; (nell, shear_nbin) at many l
 double C_ks_tomo_limber_cpp(
-    const double l,
-    const int ni
+    const double l, // angular multipole
+    const int ni    // source redshift bin
   );
 arma::Mat<double> C_ks_tomo_limber_cpp(
     const arma::Col<double> l

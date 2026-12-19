@@ -34,26 +34,30 @@ enum {
 //
 // The acoustic extrema are fixed nodes of the release's fiducial grid, so
 // refining the evaluation grid does not move them. No file-scope state.
-void peakaverage_rept(int n,
-                      const double* k,
-                      const double* power,
-                      double h,
-                      double omega_cb,
-                      double omega_b,
-                      double ns,
-                      double rdrag_mpc,
-                      double* smooth);
+void peakaverage_rept(
+    int n,                // number of log-spaced samples
+    const double* k,      // input wavenumbers [n] in h/Mpc
+    const double* power,  // linear power [n] in (Mpc/h)^3
+    double h,             // H0 in units of 100 km/s/Mpc
+    double omega_cb,      // cold matter and baryon density fraction
+    double omega_b,       // baryon density fraction
+    double ns,            // primordial spectral index
+    double rdrag_mpc,     // drag sound horizon in Mpc
+    double* smooth        // no-wiggle power [n] in (Mpc/h)^3
+  );
 
 // Evaluate P at nout >= 1 positive targets kout. Inside the n >= 3
 // increasing nodes k, use a natural cubic spline of P versus ln k.
 // Outside, continue with the power law whose log slope d ln P / d ln k
 // matches the spline at that end. k, kout in h/Mpc; p > 0 at both ends.
-void continue_rept_power(int n,
-                         const double* k,
-                         const double* p,
-                         int nout,
-                         const double* kout,
-                         double* out);
+void continue_rept_power(
+    int n,               // number of input nodes
+    const double* k,     // input wavenumbers [n] in h/Mpc
+    const double* p,     // input linear power [n] in (Mpc/h)^3
+    int nout,            // number of requested nodes
+    const double* kout,  // target wavenumbers [nout] in h/Mpc
+    double* out          // continued power [nout] in (Mpc/h)^3
+  );
 
 // Return the rms of a linear field in spheres of radius R = 8 Mpc/h:
 // sigma_8 for the cold matter power; the interface stores the value for
@@ -62,7 +66,10 @@ void continue_rept_power(int n,
 //
 // Side effects: keeps FFTW plans and weights in file-scope state, rebuilt
 // when n changes; reset_rept_sigma8 frees them. Call both serially.
-double sigma8_rept(int n, const double* power);
+double sigma8_rept(
+    int n,               // number of log-spaced samples
+    const double* power  // linear input spectrum [n] in (Mpc/h)^3
+  );
 void reset_rept_sigma8(void);
 
 // Compute the one-loop velocity-moment tables at the anchor redshift,
@@ -125,8 +132,14 @@ void reset_pt_rept(void);
 // derivative is continuous at the second and the second-to-last node.
 // The nout >= 1 targets xout must be sorted since the cell search moves
 // only forward. Targets outside the nodes extend the end cubic.
-void interpolate_rept_spline(int n, const double* x, const double* y,
-                             int nout, const double* xout, double* out);
+void interpolate_rept_spline(
+    int n,               // number of spline knots
+    const double* x,     // increasing knot coordinates [n]
+    const double* y,     // sampled values at the knots [n]
+    int nout,            // number of requested values
+    const double* xout,  // ordered query coordinates [nout]
+    double* out          // interpolated values [nout]
+  );
 
 // Project one tracer's redshift-space galaxy power onto the Legendre
 // multipoles l = 0, 2, 4, one basis column per bias or nuisance
@@ -187,24 +200,24 @@ void multipoles_rept(
 // observed core k[first .. first + nproject - 1] and read the whole table
 // k[0 .. nk-1] where the AP remapping moves a mode outside that core.
 void multipoles_rept_grid(
-  int nk,
-  const double* k,
-  const double* loop_full,
-  const double* loop_smooth,
-  const double* pcb,
-  const double* pnw,
-  const double* growth_rate,
-  double growth_squared,
-  double sigma2_bao,
-  double qparallel,
-  double qperp,
-  int nmu,
-  int nout,
-  const double* kout,
-  double* poles,
-  int first,          // original observed core starts at k[first]
-  int nproject        // number of unextended observed core nodes
-);
+    int nk,                     // number of true-k nodes, at least four
+    const double* k,            // positive increasing intrinsic k grid [nk]
+    const double* loop_full,    // unresummed full anchor moments [31][nk]
+    const double* loop_smooth,  // unresummed smooth anchor moments [31][nk]
+    const double* pcb,          // linear cold-matter power at tracer z [nk]
+    const double* pnw,          // smooth part of that same power [nk]
+    const double* growth_rate,  // sqrt(P_theta_cb/P_cb) on the true k grid
+    double growth_squared,      // P_cb(1,z)/P_cb(1,z_anchor), k=1 h/Mpc
+    double sigma2_bao,          // anchor X(110)+Y(110)/3, in (Mpc/h)^2
+    double qparallel,           // line-of-sight AP dilation
+    double qperp,               // transverse AP dilation
+    int nmu,                    // nodes on one hemisphere of the 2*nmu rule
+    int nout,                   // number of observed output nodes
+    const double* kout,         // positive increasing observed k grid [nout]
+    double* poles,              // caller-owned [3][19][nout]
+    int first,                  // original observed core starts at k[first]
+    int nproject                // number of unextended observed core nodes
+  );
 
 #ifdef __cplusplus
 }

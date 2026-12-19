@@ -122,7 +122,10 @@ static void dlnw_ks_dlnk_mat(
   )
 {
   const int NSIZE = redshift.shear_nbin;
-  if (NSIZE <= 0 || Ntable.Ntheta <= 0 || !std::isfinite(k) || !(k > 0.0)) {
+  if (NSIZE <= 0 ||
+      Ntable.Ntheta <= 0 ||
+      !std::isfinite(k) ||
+      !(k > 0.0)) {
     spdlog::critical("dlnw_ks_dlnk_mat: invalid bins or k");
     exit(1);
   }

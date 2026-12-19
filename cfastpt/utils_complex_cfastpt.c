@@ -111,7 +111,11 @@ static inline double complex lngamma_lanczos(double complex z) {
 // Returns:
 //   ln(Gamma(a)) - ln(Gamma(b))  as a double complex
 // ---------------------------------------------------------------------------
-static inline double complex lngamma_ratio(double complex a, double complex b) {
+static inline double complex lngamma_ratio(
+    double complex a, // numerator gamma argument
+    double complex b  // denominator gamma argument
+  )
+{
   a -= 1;
   b -= 1;
   double complex xa = LANCZOS_P[0];
@@ -126,13 +130,24 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
 }
 
 // Gamma has a pole at a nonpositive integer on the real axis.
-static inline int gamma_pole(double real, double imag) {
+static inline int gamma_pole(
+    double real, // real part of gamma argument
+    double imag  // imaginary part of gamma argument
+  )
+{
   return 0. == imag && real <= 0. && real == floor(real);
 }
 
 // Validate the real parts and every frequency before Gamma work.
-static void check_gamma_inputs(const char *name, double a_real,
-    double b_real, const double *imag, double complex *out, long N) {
+static void check_gamma_inputs(
+    const char *name,    // diagnostic label
+    double a_real,       // real part of first gamma argument
+    double b_real,       // real part of second gamma argument
+    const double *imag,  // imaginary gamma arguments
+    double complex *out, // output array
+    long N               // number of samples
+  )
+{
   if (NULL == imag || NULL == out || N < 0 ||
       !isfinite(a_real) || !isfinite(b_real)) {
     log_fatal("%s: invalid Gamma arguments or arrays", name);
@@ -149,8 +164,11 @@ static void check_gamma_inputs(const char *name, double a_real,
 }
 
 // Reflection evaluates both log-Gamma terms before exponentiating.
-static inline double complex gamma_ratio_reflected(double complex a,
-    double complex b) {
+static inline double complex gamma_ratio_reflected(
+    double complex a, // numerator gamma argument
+    double complex b  // denominator gamma argument
+  )
+{
   return cexp(lngamma_lanczos(a) - lngamma_lanczos(b));
 }
 
@@ -178,8 +196,14 @@ static inline double complex gamma_ratio_reflected(double complex a,
 //   gm:      output array of complex g_m values, length N
 //   N:       number of frequency modes
 // ---------------------------------------------------------------------------
-void g_m_vals(double mu, double q_real, const double *q_imag,
-              double complex *gm, long N) {
+void g_m_vals(
+    double mu,            // order parameter (typically J + 0.5)
+    double q_real,        // real part of the biasing exponent
+    const double *q_imag, // imaginary Fourier frequencies [N]
+    double complex *gm,   // output g_m values [N]
+    long N                // number of frequency modes
+  )
+{
   const double a_real = (mu + 1. + q_real) / 2.;
   const double b_real = (mu + 1. - q_real) / 2.;
   check_gamma_inputs("g_m_vals", a_real, b_real, q_imag, gm, N);
@@ -226,8 +250,14 @@ void g_m_vals(double mu, double q_real, const double *q_imag,
 //   gl:   output array of complex Gamma ratios, length N
 //   N:    number of frequency modes
 // ---------------------------------------------------------------------------
-void gamma_ratios(double l, double nu, const double *eta,
-                  double complex *gl, long N) {
+void gamma_ratios(
+    double l,           // spherical Bessel order
+    double nu,          // FFTLog bias exponent
+    const double *eta,  // Fourier frequencies [N]
+    double complex *gl, // output output Gamma ratios [N]
+    long N              // number of frequency modes
+  )
+{
   const double a_real = (l + nu) * 0.5;
   const double b_real = (3. + l - nu) * 0.5;
   check_gamma_inputs("gamma_ratios", a_real, b_real, eta, gl, N);
@@ -279,7 +309,13 @@ void gamma_ratios(double l, double nu, const double *eta,
 //   fz:      output array of complex f(z) values, length N
 //   N:       number of frequency modes
 // ---------------------------------------------------------------------------
-void f_z(double z_real, const double *z_imag, double complex *fz, long N) {
+void f_z(
+    double z_real,        // real part of the FFTLog argument
+    const double *z_imag, // imaginary Fourier frequencies [N]
+    double complex *fz,   // output array of complex f(z) values, length N
+    long N                // number of frequency modes
+  )
+{
   if (!isfinite(z_real) || NULL == z_imag || NULL == fz || N < 0) {
     log_fatal("f_z: invalid arguments or arrays");
     exit(1);
@@ -338,8 +374,14 @@ void f_z(double z_real, const double *z_imag, double complex *fz, long N) {
 // ---------------------------------------------------------------------------
 
 // Not thread-safe: uses static buffers/plans.
-void fftconvolve_real(const double *in1, const double *in2,
-                      long N1, long N2, double *out) {
+void fftconvolve_real(
+    const double *in1, // first input sequence
+    const double *in2, // second input sequence
+    long N1,           // first input length
+    long N2,           // second input length
+    double *out        // full real convolution [N1+N2-1]
+  )
+{
   if (!in1 || !in2 || !out || N1 < 1 || N2 < 1 ||
       N1 > INT_MAX - N2 + 1 ||
       (size_t)(N1 + N2 - 1) > SIZE_MAX / sizeof(double)) {

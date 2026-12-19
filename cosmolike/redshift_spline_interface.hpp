@@ -26,18 +26,18 @@ void init_photoz_conventions(
 // numpy arrays; no C state is written. Each file: column 0 = z, then one
 // column per tomographic bin.
 pybind11::tuple read_redshift_distributions_from_files(
-    std::string lens_multihisto_file,
-    const int lens_ntomo,
-    std::string source_multihisto_file,
-    const int source_ntomo
+    std::string lens_multihisto_file,   // lens n(z) table path
+    const int lens_ntomo,               // number of lens bins
+    std::string source_multihisto_file, // source n(z) table path
+    const int source_ntomo              // number of source bins
   );
 
 // Read and install both n(z) files, then run init_ntomo_powerspectra.
 void init_redshift_distributions_from_files(
-    std::string lens_multihisto_file,
-    const int lens_ntomo,
-    std::string source_multihisto_file,
-    const int source_ntomo
+    std::string lens_multihisto_file,   // lens n(z) table path
+    const int lens_ntomo,               // number of lens bins
+    std::string source_multihisto_file, // source n(z) table path
+    const int source_ntomo              // number of source bins
   );
 
 // ggl pairs to drop, as a flat list (lens0, source0, lens1, source1, ...)
@@ -78,7 +78,9 @@ void set_nuisance_clustering_photoz(
 
 // Lens photo-z stretch, one per lens bin. A non-positive or non-finite
 // width throws std::invalid_argument (a ValueError in Python).
-void set_nuisance_clustering_photoz_stretch(const arma::Col<double>& photoz_stretch_l);
+void set_nuisance_clustering_photoz_stretch(
+    const arma::Col<double>& photoz_stretch_l
+  );
 
 // Scale the lensing-efficiency and redshift sampling grids from their
 // sizes at the first use of this setup. The caller bumps Ntable.random

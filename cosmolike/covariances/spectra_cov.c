@@ -3543,7 +3543,8 @@ void fftlog_execute_cov(
           (first+parity+2.0)/2.0, -eta/2.0,
           &denominator, &denominator_phase);
       gamma_status[(size_t) parity*nfreq+node] =
-          GSL_SUCCESS != numerator_status ? numerator_status : denominator_status;
+          GSL_SUCCESS != numerator_status
+              ? numerator_status : denominator_status;
       if (GSL_SUCCESS != gamma_status[(size_t) parity*nfreq+node]) {
         continue;
       }

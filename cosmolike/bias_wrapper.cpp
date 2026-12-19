@@ -74,8 +74,10 @@ py::dict FPT_bias_templates_cpp(
     spdlog::critical("FPT_bias_templates_cpp requires finite positive k");
     exit(1);
   }
-  if (NULL == cosmology.G || (0 == nuisance.IA_code && NULL == cosmology.lnPL)) {
-    spdlog::critical("FPT_bias_templates_cpp needs growth and a linear power input");
+  if (NULL == cosmology.G ||
+      (0 == nuisance.IA_code && NULL == cosmology.lnPL)) {
+    spdlog::critical(
+        "FPT_bias_templates_cpp needs growth and a linear power input");
     exit(1);
   }
   if (!(a > 0.0 && a <= 1.0) || !std::isfinite(1.0/a)) {

@@ -226,14 +226,13 @@ double hoverh0(const double a)
 // fetch chi and dchida in one chi_all call and use this to avoid
 // hoverh0's second table lookup.
 //
-// Parameters:
-//   a      - scale factor
-//   dchida - (1/a^2) dchi/dz at a, as returned by chi_all
-//
 // Returns:
 //   H(a)/H0
 // ---------------------------------------------------------------------------
-double hoverh0v2(const double a, const double dchida)
+double hoverh0v2(
+    const double a,      // scale factor
+    const double dchida  // (1/a^2) dchi/dz at a, as returned by chi_all
+  )
 {
   return 1.0/((a*a)*dchida);
 }
@@ -373,7 +372,8 @@ double a_chi(const double io_chi)
 
   const double dy = (chi                   - cosmology.chi[1][j])/
                     (cosmology.chi[1][j+1] - cosmology.chi[1][j]);
-  double z  = cosmology.chi[0][j] + dy*(cosmology.chi[0][j+1]-cosmology.chi[0][j]);
+  double z =
+      cosmology.chi[0][j] + dy*(cosmology.chi[0][j+1]-cosmology.chi[0][j]);
   return 1.0/(1.0+z);
 }
 
@@ -418,14 +418,13 @@ double growfac(const double a)
 // grid metadata are replaced by set_growth, which also bumps
 // cosmology.random.
 //
-// Parameters:
-//   a            - scale factor
-//   normalize_z0 - true: divide by G(0) so that D(a=1) = 1
-//
 // Returns:
 //   D(a), normalized per normalize_z0
 // ---------------------------------------------------------------------------
-double norm_growfac(const double a, const bool normalize_z0)
+double norm_growfac(
+    const double a,          // scale factor
+    const bool normalize_z0  // true: divide by G(0) so that D(a=1) = 1
+  )
 {
   // ---------------------------------------------------------------
   // First lookup: G(z=0), used as the z=0 normalization. Skipped
@@ -437,7 +436,8 @@ double norm_growfac(const double a, const bool normalize_z0)
     const int j = 0;
     const double dy = (0.0                 - cosmology.G[0][j]) /
                       (cosmology.G[0][j+1] - cosmology.G[0][j]);
-    growfact1 = cosmology.G[1][j] + dy * (cosmology.G[1][j+1] - cosmology.G[1][j]);
+    growfact1 =
+        cosmology.G[1][j] + dy * (cosmology.G[1][j+1] - cosmology.G[1][j]);
   }
 
   // ---------------------------------------------------------------
@@ -457,7 +457,8 @@ double norm_growfac(const double a, const bool normalize_z0)
   const double dy = (z                   - cosmology.G[0][j])/
                     (cosmology.G[0][j+1] - cosmology.G[0][j]);
 
-  const double G = cosmology.G[1][j] + dy*(cosmology.G[1][j+1] - cosmology.G[1][j]);
+  const double G =
+      cosmology.G[1][j] + dy*(cosmology.G[1][j+1] - cosmology.G[1][j]);
 
   return normalize_z0 ? (G*a)/growfact1 : G*a;
 }
@@ -489,7 +490,8 @@ double f_growth(const double z)
   // populated by whichever function fills cosmology.G.
   const int j = piecewise_index(z, cosmology.G_z_nseg,
                                 cosmology.G_z_seg_start, cosmology.G_z_seg_len,
-                                cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
+                                cosmology.G_z_seg_xmin,
+                                 cosmology.G_z_seg_inv_dx,
                                 cosmology.G_nz);
 
   const double zj  = cosmology.G[0][j];
@@ -511,14 +513,13 @@ double f_growth(const double z)
 // no static state; the table is maintained by
 // set_growth.
 //
-// Parameters:
-//   a            - scale factor
-//   normalize_z0 - true: D is divided by G(0) so that D(a=1) = 1
-//
 // Returns:
 //   struct growths { D = D(a), f = dlnD/dlna at a }
 // ---------------------------------------------------------------------------
-struct growths norm_growfac_all(const double a, const bool normalize_z0)
+struct growths norm_growfac_all(
+    const double a,          // scale factor
+    const bool normalize_z0  // true: D is divided by G(0) so that D(a=1) = 1
+  )
 {
   // ---------------------------------------------------------------
   // First lookup: G(z=0), used as the z=0 normalization. With z=0
@@ -531,7 +532,8 @@ struct growths norm_growfac_all(const double a, const bool normalize_z0)
     const int j = 0;
     const double dy = (z                   - cosmology.G[0][j]) /
                       (cosmology.G[0][j+1] - cosmology.G[0][j]);
-    growfact1 = cosmology.G[1][j] + dy * (cosmology.G[1][j+1] - cosmology.G[1][j]);
+    growfact1 =
+        cosmology.G[1][j] + dy * (cosmology.G[1][j+1] - cosmology.G[1][j]);
   }
 
   // ---------------------------------------------------------------
@@ -543,7 +545,8 @@ struct growths norm_growfac_all(const double a, const bool normalize_z0)
 
   const int j = piecewise_index(z, cosmology.G_z_nseg,
                                 cosmology.G_z_seg_start, cosmology.G_z_seg_len,
-                                cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
+                                cosmology.G_z_seg_xmin,
+                                 cosmology.G_z_seg_inv_dx,
                                 cosmology.G_nz);
 
   const double zj  = cosmology.G[0][j  ];
@@ -586,7 +589,10 @@ struct growths growfac_all(const double a)
 // Only the bracket is clamped. Extrapolation still uses the requested
 // log10(k). An out-of-range floating-point index must never be cast to int.
 // ---------------------------------------------------------------------------
-static inline int power_cell(double position, int nk)
+static inline int power_cell(
+    double position, // fractional k-grid index
+    int nk           // number of k-grid cells
+  )
 {
   if (!(position > 0.0)) {
     return 0;
@@ -619,14 +625,13 @@ static inline int power_cell(double position, int nk)
 // grid metadata are replaced by set_linear_power_spectrum, which also
 // bumps cosmology.random.
 //
-// Parameters:
-//   k - wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
-//   a - scale factor
-//
 // Returns:
 //   P_lin(k, a) in (c/H0)^3 units
 // ---------------------------------------------------------------------------
-double p_lin(const double k, const double a)
+double p_lin(
+    const double k, // wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
+    const double a  // scale factor
+  )
 {
   // k is in (c/H0)^-1 units; dividing by coverH0 = c/H0 in Mpc/h gives
   // h/Mpc, whose log10 is the table's k axis
@@ -651,7 +656,8 @@ double p_lin(const double k, const double a)
 
   int j = piecewise_index(z, cosmology.lnPL_z_nseg,
                           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
-                          cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
+                          cosmology.lnPL_z_seg_xmin,
+                           cosmology.lnPL_z_seg_inv_dx,
                           cosmology.lnPL_nz);
 
   // Compute interpolation fractions from the grid points stored in the table
@@ -670,7 +676,8 @@ double p_lin(const double k, const double a)
 
   // (Mpc/h)^3 -> (c/H0)^3 units: divide by coverH0^3, with coverH0 =
   // c/H0 = 2997.92458 Mpc/h
-  return exp(out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
+  return exp(
+      out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
 }
 
 
@@ -697,14 +704,13 @@ double p_lin(const double k, const double a)
 // no static state. set_linear_power_spectrum_cb bumps cosmology.random
 // when it installs a new table.
 //
-// Parameters:
-//   k - wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
-//   a - scale factor
-//
 // Returns:
 //   P_cb(k, a) in (c/H0)^3 units
 // ---------------------------------------------------------------------------
-double p_lin_cb(const double k, const double a)
+double p_lin_cb(
+    const double k, // wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
+    const double a  // scale factor
+  )
 {
   // k is in (c/H0)^-1 units; dividing by coverH0 = c/H0 in Mpc/h gives
   // h/Mpc, whose log10 is the table's k axis
@@ -717,7 +723,8 @@ double p_lin_cb(const double k, const double a)
 
   int j = piecewise_index(z, cosmology.lnPL_z_nseg,
                           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
-                          cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
+                          cosmology.lnPL_z_seg_xmin,
+                           cosmology.lnPL_z_seg_inv_dx,
                           cosmology.lnPL_nz);
 
   // interpolation fractions from lnPL's grid points
@@ -737,7 +744,8 @@ double p_lin_cb(const double k, const double a)
 
   // (Mpc/h)^3 -> (c/H0)^3 units: divide by coverH0^3, with coverH0 =
   // c/H0 = 2997.92458 Mpc/h
-  return exp(out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
+  return exp(
+      out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
 }
 
 
@@ -784,14 +792,13 @@ double omega_halo_field(void)
 // grid metadata are replaced by set_non_linear_power_spectrum, which
 // also bumps cosmology.random.
 //
-// Parameters:
-//   k - wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
-//   a - scale factor
-//
 // Returns:
 //   P_nl(k, a) in (c/H0)^3 units, times the baryonic ratio when enabled
 // ---------------------------------------------------------------------------
-double p_nonlin(const double k, const double a)
+double p_nonlin(
+    const double k, // wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
+    const double a  // scale factor
+  )
 {
   const double coverH0 = cosmology.coverH0;
   // k is in (c/H0)^-1 units; dividing by coverH0 = c/H0 in Mpc/h gives
@@ -848,22 +855,23 @@ double p_nonlin(const double k, const double a)
 // combination are p_lin's expressions verbatim, and the hoisted z half
 // computes the same values from the same a.
 //
-// Parameters:
-//   a   - scale factor
-//   k   - wavenumbers in (c/H0)^-1 units, length n
-//   n   - number of wavenumbers
-//   out - output, length n
-//
 // Returns:
 //   nothing; P_lin(k[m], a) in (c/H0)^3 units into out[m]
 // ---------------------------------------------------------------------------
-void p_lin_at_a(const double a, const double* k, const int n, double* out)
+void p_lin_at_a(
+    const double a,  // scale factor
+    const double* k, // wavenumbers in (c/H0)^-1 units, length n
+    const int n,     // number of wavenumbers
+    double* out      // output, length n
+  )
 {
   // z half, once per call: the z bracket j and its weight dy
   const double z = 1.0 / a - 1.0;
   const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                                cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
-                                cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
+                                cosmology.lnPL_z_seg_start,
+                                cosmology.lnPL_z_seg_len,
+                                cosmology.lnPL_z_seg_xmin,
+                                 cosmology.lnPL_z_seg_inv_dx,
                                 cosmology.lnPL_nz);
   const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
   const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
@@ -883,7 +891,8 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
                            + (1-dx)*   dy  * cosmology.lnPL[i  ][j+1]
                            +    dx *(1-dy) * cosmology.lnPL[i+1][j  ]
                            +    dx *   dy  * cosmology.lnPL[i+1][j+1];
-    out[m] = exp(out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
+    out[m] = exp(
+        out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
   }
 }
 
@@ -893,24 +902,25 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
 // with p_nonlin's expressions verbatim: every out[m] is bitwise
 // p_nonlin(k[m], a) (see p_lin_at_a for the reasoning).
 //
-// Parameters:
-//   a   - scale factor
-//   k   - wavenumbers in (c/H0)^-1 units, length n
-//   n   - number of wavenumbers
-//   out - output, length n
-//
 // Returns:
 //   nothing; P_nl(k[m], a) in (c/H0)^3 units (times the baryonic ratio
 //   when enabled) into out[m]
 // ---------------------------------------------------------------------------
-void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
+void p_nonlin_at_a(
+    const double a,  // scale factor
+    const double* k, // wavenumbers in (c/H0)^-1 units, length n
+    const int n,     // number of wavenumbers
+    double* out      // output, length n
+  )
 {
   // z half, once per call: the z bracket j and its weight dy
   const double coverH0 = cosmology.coverH0;
   const double z      = 1.0 / a - 1.0;
   const int j = piecewise_index(z, cosmology.lnP_z_nseg,
-                                cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
-                                cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
+                                cosmology.lnP_z_seg_start,
+                                cosmology.lnP_z_seg_len,
+                                cosmology.lnP_z_seg_xmin,
+                                 cosmology.lnP_z_seg_inv_dx,
                                 cosmology.lnP_nz);
   const double zj  = cosmology.lnP[cosmology.lnP_nk][j  ];
   const double zj1 = cosmology.lnP[cosmology.lnP_nk][j+1];
@@ -1005,14 +1015,13 @@ static inline int pdelta_dispatch(void)
 // changes, and the tables read by p_lin/p_nonlin refresh on their own
 // keys (see those headers).
 //
-// Parameters:
-//   io_kNL - wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
-//   io_a   - scale factor
-//
 // Returns:
 //   P(io_kNL, io_a) in (c/H0)^3 units from the selected branch
 // ---------------------------------------------------------------------------
-double Pdelta(double io_kNL, double io_a)
+double Pdelta(
+    double io_kNL, // wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
+    double io_a    // scale factor
+  )
 {
   double out_PK;
   const int P_type = pdelta_dispatch();
@@ -1037,16 +1046,15 @@ double Pdelta(double io_kNL, double io_a)
 // Limber fills call it once per quadrature node with the node's Limber
 // wavenumbers k = (l + 1/2)/f_K of every multipole.
 //
-// Parameters:
-//   a   - scale factor
-//   k   - wavenumbers in (c/H0)^-1 units, length n
-//   n   - number of wavenumbers
-//   out - output, length n
-//
 // Returns:
 //   nothing; P(k[m], a) in (c/H0)^3 units into out[m]
 // ---------------------------------------------------------------------------
-void Pdelta_at_a(const double a, const double* k, const int n, double* out)
+void Pdelta_at_a(
+    const double a,  // scale factor
+    const double* k, // wavenumbers in (c/H0)^-1 units, length n
+    const int n,     // number of wavenumbers
+    double* out      // output, length n
+  )
 {
   switch (pdelta_dispatch())
   {
@@ -1125,14 +1133,13 @@ double f_K(double chi)
 // no static state; the bary tables are maintained by
 // the baryons module (baryons.c).
 //
-// Parameters:
-//   k_NL - wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
-//   a    - scale factor
-//
 // Returns:
 //   P_bary/P_DMO at (k_NL, a), or 1 when baryonic feedback is off
 // ---------------------------------------------------------------------------
-double PkRatio_baryons(double k_NL, double a)
+double PkRatio_baryons(
+    double k_NL, // wavenumber in (c/H0)^-1 units (k = k[h/Mpc]*coverH0)
+    double a     // scale factor
+  )
 {
   if (0 == bary.is_Pk_bary)
   {
@@ -1740,7 +1747,8 @@ static void sigma2_fields_build(void)
       && sigma_fields_.mass_min == limits.halo_m[RANGE_MIN]
       && sigma_fields_.mass_max == limits.halo_m[RANGE_MAX]
       && sigma_fields_.sigma_min == limits.halo_sigma_min
-      && (omp_in_parallel() || sigma_fields_.nthreads == omp_get_max_threads())) {
+      && (omp_in_parallel() ||
+          sigma_fields_.nthreads == omp_get_max_threads())) {
     return;
   }
   if (omp_in_parallel()) {
@@ -1871,7 +1879,8 @@ static void sigma2_fields_build(void)
     sigma_fields_.table = (double****) malloc4d(2, 2, na, nmass);
     sigma_fields_.fft_real = (double***) malloc3d(threads, 3, nfft);
     sigma_fields_.spline_work = (double***) malloc3d(threads, 2, nradial);
-    sigma_fields_.fft_complex = (fftw_complex**) malloc2d_fftwc(2*threads, nfft/2+1);
+    sigma_fields_.fft_complex =
+        (fftw_complex**) malloc2d_fftwc(2*threads, nfft/2+1);
     sigma_fields_.kernel = (fftw_complex**) malloc2d_fftwc(4, nfft/2+1);
     sigma_fields_.mellin = (double**) malloc2d(2, nfft/2+1);
 
@@ -1881,9 +1890,11 @@ static void sigma2_fields_build(void)
     // FFTW_ESTIMATE chooses the transform recipe without timing trial
     // transforms; later execute calls apply that recipe to new data.
     sigma_fields_.plan_forward = fftw_plan_dft_r2c_1d(nfft,
-        sigma_fields_.fft_real[0][0], sigma_fields_.fft_complex[0], FFTW_ESTIMATE);
+        sigma_fields_.fft_real[0][0], sigma_fields_.fft_complex[0],
+        FFTW_ESTIMATE);
     sigma_fields_.plan_inverse = fftw_plan_dft_c2r_1d(nfft,
-        sigma_fields_.fft_complex[1], sigma_fields_.fft_real[0][1], FFTW_ESTIMATE);
+        sigma_fields_.fft_complex[1], sigma_fields_.fft_real[0][1],
+        FFTW_ESTIMATE);
 
     sigma_fields_.nfft = nfft;
     sigma_fields_.ninput = ninput;
@@ -1997,8 +2008,10 @@ static void sigma2_fields_build(void)
 
       // Differentiating R^(-bias-i*eta) gives -(bias+i*eta).
       // Conjugation reverses that sign of i in the inverse-FFT kernel.
-      sigma_fields_.kernel[2*field+1][mode][0] = -bias*real_kernel-eta*imag_kernel;
-      sigma_fields_.kernel[2*field+1][mode][1] = -bias*imag_kernel+eta*real_kernel;
+      sigma_fields_.kernel[2*field+1][mode][0] =
+          -bias*real_kernel-eta*imag_kernel;
+      sigma_fields_.kernel[2*field+1][mode][1] =
+          -bias*imag_kernel+eta*real_kernel;
     }
   }
 
@@ -2690,7 +2703,8 @@ static void sigma2_gauss_build(void)
       && sigma_gauss_.na == Ntable.sigma_gauss_na
       && sigma_gauss_.nr == Ntable.sigma_gauss_nr
       && sigma_gauss_.ninv == Ntable.sigma_gauss_ninv
-      && (omp_in_parallel() || sigma_gauss_.nthreads == omp_get_max_threads())) {
+      && (omp_in_parallel() ||
+          sigma_gauss_.nthreads == omp_get_max_threads())) {
     return;
   }
   if (omp_in_parallel()) {

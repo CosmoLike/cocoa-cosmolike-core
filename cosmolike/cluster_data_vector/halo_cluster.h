@@ -37,9 +37,9 @@ extern "C" {
 // Closed form: no table.
 // ---------------------------------------------------------------------------
 double prob_richness_bin_given_m(
-    const double lnM,
-    const double z,
-    const int nl
+    const double lnM,  // ln(M200m) with mass in M_sun/h
+    const double z,    // halo redshift
+    const int nl       // observed richness bin
   );
 
 // ---------------------------------------------------------------------------
@@ -47,8 +47,8 @@ double prob_richness_bin_given_m(
 // integrals):  n_nl(a) = int dlnM (dn/dlnM)(M, a) P(nl|M, z(a))
 // ---------------------------------------------------------------------------
 double ncl_richness(
-    const double a,
-    const int nl
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   );
 
 // ---------------------------------------------------------------------------
@@ -60,8 +60,8 @@ double ncl_richness(
 // cluster.selection_model == CLUSTER_SELECTION_Y1.
 // ---------------------------------------------------------------------------
 double bcl_richness(
-    const double a,
-    const int nl
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   );
 
 // ---------------------------------------------------------------------------
@@ -73,9 +73,9 @@ double bcl_richness(
 // spline in ln k, linear in a.
 // ---------------------------------------------------------------------------
 double pcm_1h_richness(
-    const double k,
-    const double a,
-    const int nl
+    const double k,  // wavenumber in (c/H0)^-1
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   );
 
 // ---------------------------------------------------------------------------
@@ -91,10 +91,10 @@ double pcm_1h_richness(
 // only read the cached table, as in pcm_1h_richness.
 // ---------------------------------------------------------------------------
 void pcm_1h_richness_fill(
-    const double* k,
-    const double* a,
-    const int n,
-    double** out
+    const double* k,  // wavenumbers [n] in (c/H0)^-1
+    const double* a,  // scale factor for each wavenumber [n]
+    const int n,      // number of paired k and a samples
+    double** out      // one-halo power [richness_nbin,n]
   );
 
 // ---------------------------------------------------------------------------

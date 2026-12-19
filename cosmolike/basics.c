@@ -39,9 +39,17 @@
 // To find the bucket of a query value q in segment s:
 //     idx = start[s] + (int)((q - xmin[s]) * inv_dx[s]);
 // ---------------------------------------------------------------------------
-int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
-                            int *start, int *len, double *xmin, double *inv_dx,
-                            const char *name)
+int detect_uniform_segments(
+    const double *x,  // sorted grid coordinates [n]
+    int n,            // number of grid nodes
+    double rtol,      // relative spacing tolerance
+    int max_seg,      // maximum allowed segments
+    int *start,       // segment starting indices
+    int *len,         // segment node counts
+    double *xmin,     // first coordinate per segment
+    double *inv_dx,   // inverse segment spacing
+    const char *name  // diagnostic label
+  )
 {
   if (n < 2) {
     log_fatal("%s: need at least two grid points, got n=%d", name, n);
@@ -319,10 +327,10 @@ gsl_integration_glfixed_table* malloc_gslint_glfixed(const int n)
 // @return   A GSL table; release with gsl_integration_glfixed_table_free.
 // ---------------------------------------------------------------------------
 gsl_integration_glfixed_table* malloc_gslint_glfixed_scaled(
-    const int base_nodes,
-    const double factor,
-    const int max_panels,
-    const char* accuracy_name
+    const int base_nodes,      // base quadrature node count
+    const double factor,       // quadrature refinement factor
+    const int max_panels,      // maximum quadrature panels
+    const char* accuracy_name  // accuracy-control label
   )
 {
   const double nodes_per_panel = ceil(base_nodes*factor);
@@ -384,8 +392,13 @@ gsl_integration_glfixed_table* malloc_gslint_glfixed_scaled(
 // ---------------------------------------------------------------------------
 // Keep every allocator product and padded byte count representable. Each
 // dimension is also bounded by the int loop indices used to wire rows.
-static inline void check_allocator_extents(const char* name, long nx,
-    long ny, long nz, long nw)
+static inline void check_allocator_extents(
+    const char* name, // diagnostic label
+    long nx,          // first-axis extent
+    long ny,          // second-axis extent
+    long nz,          // third-axis extent
+    long nw           // fourth-axis extent
+  )
 {
   const long extent[4] = {nx, ny, nz, nw};
   size_t product = 1;
@@ -1107,7 +1120,8 @@ bin_avg set_bin_average(
 
     xminmax = (double**) malloc2d(2, Ntable.Ntheta);
 
-    const double logdt = (log(Ntable.vt[RANGE_MAX])-log(Ntable.vt[RANGE_MIN]))/ Ntable.Ntheta;
+    const double logdt =
+        (log(Ntable.vt[RANGE_MAX])-log(Ntable.vt[RANGE_MIN]))/ Ntable.Ntheta;
     for(int i=0; i<Ntable.Ntheta ; i++) {
       xminmax[0][i] = cos(exp(log(Ntable.vt[RANGE_MIN]) + (i + 0.)*logdt));
       xminmax[1][i] = cos(exp(log(Ntable.vt[RANGE_MIN]) + (i + 1.)*logdt));
@@ -1130,13 +1144,15 @@ bin_avg set_bin_average(
       }
       
       int status = 
-      gsl_sf_legendre_Pl_deriv_array(Ntable.LMAX, xminmax[0][i], Pmin[i], dPmin[i]);
+      gsl_sf_legendre_Pl_deriv_array(
+          Ntable.LMAX, xminmax[0][i], Pmin[i], dPmin[i]);
       if (status) {
         legendre_error = 1;
         continue;
       }
       status = 
-      gsl_sf_legendre_Pl_deriv_array(Ntable.LMAX, xminmax[1][i], Pmax[i], dPmax[i]);
+      gsl_sf_legendre_Pl_deriv_array(
+          Ntable.LMAX, xminmax[1][i], Pmax[i], dPmax[i]);
       if (status) {
         legendre_error = 1;
       } 
@@ -1400,10 +1416,10 @@ void histogram_upsample_uniform(
 //   c  - output: spline coefficients (length n), with c[0] = c[n-1] = 0
 // ---------------------------------------------------------------------------
 void spline_coeffs_uniform(
-    const double* restrict y,
-    const int n,
-    const double dx,
-    double* restrict c
+    const double* restrict y, // sampled values on uniform grid
+    const int n,              // grid node count
+    const double dx,          // uniform grid spacing
+    double* restrict c        // output spline coefficients
   )
 {
   // Thomas algorithm on the system derived in the header: every
@@ -1556,14 +1572,14 @@ void akima_upsample_uniform(
 //   nxf, nyf - fine node counts
 // ---------------------------------------------------------------------------
 void spline2d_upsample_uniform(
-    double** zc,
-    const int nxc,
-    const int nyc,
-    const double dxc,
-    const double dyc,
-    double** zf,
-    const int nxf,
-    const int nyf
+    double** zc,      // coarse grid [nxc][nyc]
+    const int nxc,    // coarse x nodes
+    const int nyc,    // coarse y nodes
+    const double dxc, // coarse x spacing
+    const double dyc, // coarse y spacing
+    double** zf,      // fine grid [nxf][nyf]
+    const int nxf,    // fine x nodes
+    const int nyf     // fine y nodes
   )
 {
   // shared endpoints fix the fine spacings: (nxf - 1) dxf = (nxc - 1) dxc
@@ -2015,14 +2031,23 @@ double interpol2d(
 //   padding (left uninitialized, so it must not be read). Safe for any
 //   dimension size, regardless of 64-byte alignment.
 // ---------------------------------------------------------------------------
-void zero2d(double** a, const int nx, const int ny)
+void zero2d(
+    double** a,   // array to clear
+    const int nx, // first-axis extent
+    const int ny  // second-axis extent
+  )
 {
   for (int i = 0; i < nx; i++) {
     memset(a[i], 0, ny * sizeof(double));
   }
 }
 
-void zero3d(double*** a, const int nx, const int ny, const int nz)
+void zero3d(
+    double*** a,  // array to clear
+    const int nx, // first-axis extent
+    const int ny, // second-axis extent
+    const int nz  // third-axis extent
+  )
 {
   for (int i = 0; i < nx; i++) {
     for (int j = 0; j < ny; j++) {
@@ -2031,8 +2056,13 @@ void zero3d(double*** a, const int nx, const int ny, const int nz)
   }
 }
 
-void zero4d(double**** a, const int nx, const int ny, const int nz,
-            const int nw)
+void zero4d(
+    double**** a, // array to clear
+    const int nx, // first-axis extent
+    const int ny, // second-axis extent
+    const int nz, // third-axis extent
+    const int nw  // fourth-axis extent
+  )
 {
   for (int i = 0; i < nx; i++) {
     for (int j = 0; j < ny; j++) {
@@ -2061,8 +2091,12 @@ void zero4d(double**** a, const int nx, const int ny, const int nz,
 // stored slightly below its value maps to that integer, while a
 // fractional order is truncated (1.5 -> 1).
 // ---------------------------------------------------------------------------
-static inline void hankel_kernel_ft_order(double x, fftw_complex* res,
-    double q, double mu)
+static inline void hankel_kernel_ft_order(
+    double x,          // Fourier-space frequency
+    fftw_complex* res, // output complex kernel
+    double q,          // FFTLog bias exponent
+    double mu          // Bessel order
+  )
 {
   fftw_complex a1, a2, g1, g2;
   a1[0] = 0.5 * (1.0 + mu + q);
@@ -2101,7 +2135,12 @@ static inline void hankel_kernel_ft_order(double x, fftw_complex* res,
   (*res)[1] = pref * (si * d1 + co * d2);
 }
 
-void hankel_kernel_FT(double x, fftw_complex* res, double* arg, int argc)
+void hankel_kernel_FT(
+    double x,          // Fourier-space frequency
+    fftw_complex* res, // output complex kernel
+    double* arg,       // kernel arguments
+    int argc           // number of kernel arguments
+  )
 {
   const int mu = (int)(arg[1] + 0.1);
   hankel_kernel_ft_order(x, res, arg[0], mu);
@@ -2219,7 +2258,12 @@ void cdgamma(
 //
 // @see hankel_kernel_FT
 // ---------------------------------------------------------------------------
-void hankel_kernel_FT_3D(double x, fftw_complex* res, double* arg, int argc)
+void hankel_kernel_FT_3D(
+    double x,          // Fourier-space frequency
+    fftw_complex* res, // output complex kernel
+    double* arg,       // kernel arguments
+    int argc           // number of kernel arguments
+  )
 {
   hankel_kernel_ft_order(x, res, arg[0], arg[1]);
 }
@@ -2263,8 +2307,12 @@ void hankel_kernel_FT_3D(double x, fftw_complex* res, double* arg, int argc)
 // for a caller whose lengths must fit a narrower integer type than
 // long; the scan returns 0 when no admissible length lies below
 // bound, and the caller decides how to fail.
-static long next_fft_size_scan(const long start, const long step,
-                               const long bound, const int radix7)
+static long next_fft_size_scan(
+    const long start, // smallest FFT length to test
+    const long step,  // increment between candidates
+    const long bound, // exclusive upper length bound
+    const int radix7  // allow factors of seven
+  )
 {
   for (long candidate = start; candidate < bound; candidate += step) {
     long remainder = candidate;

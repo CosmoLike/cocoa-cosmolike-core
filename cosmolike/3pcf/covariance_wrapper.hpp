@@ -77,7 +77,10 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
 // Halo arrays keep C axis order: [redshift,mass], or
 // [redshift,mass,k] for the NFW profile.
 struct covariance_halo_tables_cpp_3pcf {
-  explicit covariance_halo_tables_cpp_3pcf(size_t count, size_t nk_profile)
+  explicit covariance_halo_tables_cpp_3pcf(
+    size_t count,     // number of halo table samples
+    size_t nk_profile // number of halo-profile wavenumbers
+  )
     : sigma2(count), dndm(count), bias(count), concentration(count),
       profile(count*nk_profile) {}
   arma::Col<double> sigma2;

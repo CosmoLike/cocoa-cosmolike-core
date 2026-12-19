@@ -4,8 +4,8 @@
 extern "C" {
 #endif
 void C_cl_tomo(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl,  // [nbins][LMAX], clustering spectra
+    double tol                // relative Limber agreement; zero disables exit
   );
 
 // Fourier-space data vectors: Limber C_gg at arbitrary multipoles plus the
@@ -22,8 +22,8 @@ void C_gg_tomo_ells(
 // Non-Limber galaxy-galaxy lensing below limits.LMAX_NOLIMBER, per
 // lens-source pair; tol <= 0 disables the per-pair early exit.
 void C_gs_tomo(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl,  // Cl[pair][ell] up to LMAX_NOLIMBER
+    double tol                // relative tolerance, <= 0 disables exit
   );
 
 // Fourier-space data vectors: Limber C_gs at arbitrary multipoles plus the

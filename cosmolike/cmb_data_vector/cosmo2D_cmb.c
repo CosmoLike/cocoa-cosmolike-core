@@ -1167,13 +1167,14 @@ void C_gk_tomo_limber_nointerp_ells(
 void C_gk_tomo_limber_nointerp_batch(
     const int lmin,   // first multipole (inclusive)
     const int lmax,   // last multipole (exclusive)
-    const int NSIZE,  // number of lens tomographic bins (= clustering_nbin)
+    const int NSIZE,  // lens bins (clustering_nbin)
     double** Cl       // out: C_l^gk [NSIZE][>=lmax], Cl[nz][l]
   )
 {
   // Validation: 0 <= lmin < lmax, one or more bins and an output array.
   if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
-    log_fatal("C_gk_tomo_limber_nointerp_batch: invalid multipole range or output");
+    log_fatal(
+        "C_gk_tomo_limber_nointerp_batch: invalid multipole range or output");
     exit(1);
   }
   const int nell = lmax - lmin;
@@ -1210,18 +1211,15 @@ void C_gk_tomo_limber_nointerp_batch(
 // single points here, and a per-integer-multipole Limber value is what a
 // non-Limber pipeline consumes.
 //
-// Parameters:
-//   l    - multipole moment
-//   ni   - lens redshift bin index (0..redshift.clustering_nbin-1)
-//
 // Returns:
 //   C_l^gk of lens bin ni with the full Limber model (nonlinear P_delta,
 //   one-loop bias when enabled)
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_gk_tomo_limber_nointerp(
-    const double l,
-    const int ni
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l,  // multipole moment
+    const int ni     // lens redshift bin index
+  )
 {
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
     log_fatal("invalid bin input ni = %d", ni);
@@ -1316,7 +1314,10 @@ static struct {
 // Returns:
 //   C_l^gk of lens bin ni
 // ---------------------------------------------------------------------------
-double C_gk_tomo_limber(const double l, const int ni)
+double C_gk_tomo_limber(
+    const double l,  // angular multipole
+    const int ni     // lens redshift bin
+  )
 {
   // Validation: as w_gk_tomo (no selection term or HOD, usable multipole grid).
   selection_unsupported("C_gk_tomo_limber");
@@ -1584,20 +1585,17 @@ double C_gk_tomo_limber(const double l, const int ni)
 // otherwise it exits (log_fatal). The output carries no CMB beam or pixel
 // window (w_gk_tomo applies it).
 //
-// Parameters:
-//   nz     - lens bin index (0..clustering_nbin-1)
-//   lmin   - first multipole to fill (inclusive)
-//   lmax   - last multipole to fill (exclusive)
-//   ln_ell - precomputed log(l) array, indexed by l
-//   out    - output C_l array, indexed by l
-//
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices
 //   lmin..lmax-1
 // ---------------------------------------------------------------------------
 void C_gk_tomo_limber_fill(
-    const int nz, const int lmin, const int lmax,
-    const double* restrict ln_ell, double* restrict out)
+    const int nz,                   // lens redshift bin
+    const int lmin,                 // first multipole, included
+    const int lmax,                 // upper multipole bound, excluded
+    const double* restrict ln_ell,  // ln(ell) at each integer multipole
+    double* restrict out            // spectrum indexed by multipole
+  )
 {
   if (NULL == gk_.tab || gk_.nbin != redshift.clustering_nbin ||
       nz < 0 || nz >= gk_.nbin || NULL == ln_ell || NULL == out ||
@@ -1646,12 +1644,13 @@ void C_gk_tomo_limber_fill(
 //   the integrand value at one quadrature node (no dchida/fK^2 amplitude
 //   and no quadrature weight - the caller applies both)
 // ---------------------------------------------------------------------------
+// Keep this function inline for vectorization.
 static inline double int_for_C_ks_tomo_limber_core(
     const double PK,   // P_delta(k, a): nonlinear matter power spectrum
     const double WK1,  // W_kappa(a, fK, ni), convergence kernel
     const double WKC,  // W_k(a, fK): CMB lensing convergence kernel
     const double WS1   // W_source times IA_A1 for this source bin
-  ) // inline necessary for vectorization
+  )
 {
   return (WK1 - WS1)*WKC*PK;
 }
@@ -1670,18 +1669,15 @@ static inline double int_for_C_ks_tomo_limber_core(
 // single points here, and a per-integer-multipole Limber value is what a
 // non-Limber pipeline consumes.
 //
-// Parameters:
-//   l    - multipole moment
-//   ns   - source redshift bin index (0..redshift.shear_nbin-1)
-//
 // Returns:
 //   C_l^ks of source bin ns with the full Limber model (nonlinear P_delta;
 //   the NLA intrinsic-alignment term under every IA model)
 // ---------------------------------------------------------------------------
+// A single call evaluates all bins. Use the batch routine for a grid.
 double C_ks_tomo_limber_nointerp(
-    const double l,
-    const int ns
-  ) // slow (whole-tomography batch per call) - use the batch version
+    const double l,  // multipole moment
+    const int ns     // source redshift bin index
+  )
 {
   if (ns < 0 || ns > redshift.shear_nbin - 1) {
     log_fatal("invalid bin input ns = %d", ns);
@@ -1977,7 +1973,8 @@ void C_ks_tomo_limber_nointerp_batch(
 {
   // Validation: 0 <= lmin < lmax, one or more bins and an output array.
   if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
-    log_fatal("C_ks_tomo_limber_nointerp_batch: invalid multipole range or output");
+    log_fatal(
+        "C_ks_tomo_limber_nointerp_batch: invalid multipole range or output");
     exit(1);
   }
   const int nell = lmax - lmin;
@@ -2633,20 +2630,17 @@ double C_ks_tomo_limber(
 // otherwise it exits (log_fatal). The output carries no CMB beam or pixel
 // window (w_ks_tomo applies it).
 //
-// Parameters:
-//   nz     - source bin index (0..shear_nbin-1)
-//   lmin   - first multipole to fill (inclusive)
-//   lmax   - last multipole to fill (exclusive)
-//   ln_ell - precomputed log(l) array, indexed by l
-//   out    - output C_l array, indexed by l
-//
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices
 //   lmin..lmax-1
 // ---------------------------------------------------------------------------
 void C_ks_tomo_limber_fill(
-    const int nz, const int lmin, const int lmax,
-    const double* restrict ln_ell, double* restrict out)
+    const int nz,                   // source redshift bin
+    const int lmin,                 // first multipole, included
+    const int lmax,                 // upper multipole bound, excluded
+    const double* restrict ln_ell,  // ln(ell) at each integer multipole
+    double* restrict out            // spectrum indexed by multipole
+  )
 {
   if (NULL == ks_.tab || ks_.nbin != redshift.shear_nbin ||
       nz < 0 || nz >= ks_.nbin || NULL == ln_ell || NULL == out ||
@@ -2682,14 +2676,13 @@ void C_ks_tomo_limber_fill(
 // Units: fK = chi(a) and dchi/da in c/H0 (flat cosmology: f_K(chi) =
 // chi), k in H0/c, P_delta in (c/H0)^3; the integrand is dimensionless.
 //
-// Parameters:
-//   a      - scale factor (integration variable; must satisfy 0 < a < 1)
-//   params - double[1]: ar[0] = l, the multipole moment
-//
 // Returns:
 //   the Limber integrand at scale factor a (GSL integrand interface)
 // ---------------------------------------------------------------------------
-double int_for_C_kk_limber(double a, void* params)
+double int_for_C_kk_limber(
+    double a,     // scale factor, 0 < a < 1
+    void* params  // GSL input, first double is the multipole
+  )
 {
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");
@@ -2728,15 +2721,14 @@ double int_for_C_kk_limber(double a, void* params)
 // (one panel: the whole line of sight), rebuilds when Ntable.random
 // changes.
 //
-// Parameters:
-//   l    - multipole moment
-//   init - 1 = warm up statics only, 0 = compute
-//
 // Returns:
 //   C_l^kk (integrand value at amin when init = 1); no CMB beam or pixel
 //   window is applied
 // ---------------------------------------------------------------------------
-double C_kk_limber_nointerp(const double l, const int init)
+double C_kk_limber_nointerp(
+    const double l,  // angular multipole
+    const int init   // 1 warms the kernel, 0 integrates
+  )
 {
   // Validation: a finite multipole l >= 0.
   if (!(l >= 0.0) || !isfinite(l)) {

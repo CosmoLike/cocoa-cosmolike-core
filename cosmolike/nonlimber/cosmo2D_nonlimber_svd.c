@@ -68,7 +68,11 @@ typedef cfftlog_config config;
 //           Limber splice at lmax needs the interpolation table that
 //           covers limits.LMIN_tab (= 20) to Ntable.LMAX.
 // ---------------------------------------------------------------------------
-void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
+void set_lowrank_DD_GG(
+    const int flag,   // 0 for FKEM, 1 for low-rank clustering
+    const int nrank,  // retained singular modes per lens bin
+    const int lmax    // multipole cap for this projection
+  )
 {
   if (0 != flag && 1 != flag) {
     log_fatal("invalid use_lowrank_DD_GG = %d (0 or 1)", flag);
@@ -459,7 +463,10 @@ static void C_gg_lowrank_decomp_work(
         double query = 0.0;
         const int info = gg_svd_lapack(&svd_mats[0][0], &svd_mats[1][0],
                                         svd_vecs[0][0], &query, -1);
-        if (0 != info || !isfinite(query) || query < 1 || query > INT_MAX) {
+        if (0 != info ||
+            !isfinite(query) ||
+            query < 1 ||
+            query > INT_MAX) {
           log_fatal("invalid gg SVD workspace size %g (status %d)", query,
                     info);
           exit(1);
@@ -2056,7 +2063,9 @@ void C_gg_tomo_lowrank_ells(
 {
   // Validation: one auto spectrum per lens bin.
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
-    log_fatal("C_gg_tomo_lowrank_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
+    log_fatal(
+        "C_gg_tomo_lowrank_ells: NSIZE = %d, expected %d",
+        NSIZE, redshift.clustering_nbin);
     exit(1);
   }
   const int LNL   = lowrank_DD_GG_lmax;
@@ -2273,7 +2282,8 @@ void C_gg_kwindow_white_noise_ells(
   }
   const int nbins = redshift.clustering_nbin;
   if (nbins <= 0 || nbins > MAX_SIZE_ARRAYS) {
-    log_fatal("C_gg_kwindow_white_noise_ells: invalid lens bin count %d", nbins);
+    log_fatal(
+        "C_gg_kwindow_white_noise_ells: invalid lens bin count %d", nbins);
     exit(1);
   }
   if (1 != use_lowrank_DD_GG || 0 == has_b2_galaxies()) {

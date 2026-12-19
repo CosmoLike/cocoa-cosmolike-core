@@ -46,25 +46,16 @@
 //
 // Thread safety: call outside parallel regions.
 //
-// Parameters:
-//   NSIZE  - number of spectra (rows of Cl)
-//   ntheta - number of theta bins (rows of Pl)
-//   lmin   - first multipole of the sums
-//   lmax   - one past the last multipole of the sums
-//   Pl     - [ntheta][lmax] bin-averaged Legendre kernel
-//   filter - [lmax] multipole filter (the CMB beam/filter)
-//   Cl     - [NSIZE][lmax] spectra at every integer l
-//   w_vec  - output [NSIZE*ntheta], indexed nz*ntheta + i
 // ---------------------------------------------------------------------------
 static void legendre_sums_filtered(
-    const int NSIZE,
-    const int ntheta,
-    const int lmin,
-    const int lmax,
-    double** Pl,
-    const double* filter,
-    double** Cl,
-    double* w_vec
+    const int NSIZE,       // number of spectra
+    const int ntheta,      // number of angular bins
+    const int lmin,        // first multipole, included
+    const int lmax,        // upper multipole bound, excluded
+    double** Pl,           // bin-averaged Legendre kernels [ntheta,lmax]
+    const double* filter,  // beam and multipole filter [lmax]
+    double** Cl,           // angular spectra [NSIZE,lmax]
+    double* w_vec          // result indexed by spectrum then angle
   )
 {
   // nz and i are the first spectrum and the first theta bin of the group,
@@ -605,7 +596,11 @@ double dlnC_ks_dlnk_tomo_limber(
 // either edge with exp(log(kmin) + i*dx) can round outside the table and
 // turn the endpoint response into zero.
 // ---------------------------------------------------------------------------
-static double* response_nodes_ks(const int bins, const int n, scuts_lnk_grid* grid)
+static double* response_nodes_ks(
+    const int bins,       // number of source bins
+    const int n,          // number of log-k nodes
+    scuts_lnk_grid* grid  // response grid to initialize
+  )
 {
   const double lo = Ntable.dCX_dlnk_k[RANGE_MIN];
   const double hi = Ntable.dCX_dlnk_k[RANGE_MAX];
@@ -849,7 +844,9 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     log_fatal("dlnw_ks requested but redshift.shear_nbin = %d", NSIZE);
     exit(1);
   }
-  if (NULL == Pl || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
+  if (NULL == Pl ||
+      NSIZE != NSIZE_alloc ||
+      fdiff2(cache[4], Ntable.random))
   {
     if (NULL != Pl) {
       free(Pl);

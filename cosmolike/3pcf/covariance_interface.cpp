@@ -313,11 +313,9 @@ class covariance_arguments {
   std::map<std::string, py::array_t<int, py::array::c_style>> integer;
 
   covariance_arguments(
-    // immutable physical model retained for this call
-    const physics_model_3pcf* model,
+    const physics_model_3pcf* model,  // immutable physical model retained for this call
     const py::dict& values, // named input arrays and scalar settings
-    // true copies notebook inputs; false borrows production arrays
-    const bool notebook
+    const bool notebook  // true copies notebook inputs; false borrows production arrays
   )
   {
     // --- 1. KEY SETS ---
@@ -700,8 +698,7 @@ class covariance_arguments {
   static void increasing(
     const double* values, // integration nodes checked in their stored order
     const int count, // number of entries in the supplied array
-    // require positive nodes instead of allowing zero
-    const bool strictly_positive
+    const bool strictly_positive  // require positive nodes instead of allowing zero
   )
   {
     for (int index=0; index<count; index++) {
@@ -755,7 +752,8 @@ class covariance_arguments {
     positive(this->input.dk, this->input.nk);
     positive(this->input.dmass, this->input.nmass);
 
-    if (!(3 <= this->input.nprofile && 0.0 == this->input.profile_radius[0])) {
+    if (!(3 <= this->input.nprofile &&
+          0.0 == this->input.profile_radius[0])) {
       spdlog::critical("3pcf covariance interface: profile_radius needs at "
         "least three nodes and must start at zero");
       std::exit(1);
@@ -790,17 +788,20 @@ class covariance_arguments {
     // Survey footprint: a solid angle in steradians, the shape of the
     // survey window (circle or square of that area) and the large-area
     // switch.
-    if (!(0.0 < this->input.area && 4.0*arma::datum::pi >= this->input.area)) {
+    if (!(0.0 < this->input.area &&
+          4.0*arma::datum::pi >= this->input.area)) {
       spdlog::critical("3pcf covariance interface: survey solid angle must "
         "lie in (0,4pi]");
       std::exit(1);
     }
-    if (!(1 == this->input.center_window || 2 == this->input.center_window)) {
+    if (!(1 == this->input.center_window ||
+          2 == this->input.center_window)) {
       spdlog::critical("3pcf covariance interface: center_window must be 1 "
         "(circle) or 2 (square)");
       std::exit(1);
     }
-    if (!(0 == this->input.large_area || 1 == this->input.large_area)) {
+    if (!(0 == this->input.large_area ||
+          1 == this->input.large_area)) {
       spdlog::critical("3pcf covariance interface: large_area must be zero "
         "or one");
       std::exit(1);
@@ -836,7 +837,8 @@ class covariance_arguments {
       spdlog::critical("3pcf covariance interface: invalid halo prescription");
       std::exit(1);
     }
-    if (!(0 == this->input.collapse_model || 1 == this->input.collapse_model)) {
+    if (!(0 == this->input.collapse_model ||
+          1 == this->input.collapse_model)) {
       spdlog::critical("3pcf covariance interface: collapse_model must "
         "select constant (0) or evolving (1) threshold");
       std::exit(1);
@@ -1034,8 +1036,7 @@ static py::tuple physical_covariance_binding(
   const py::handle owner, // owner of the immutable physics model (a
                           // projected grid is rejected: py::cast_error)
   const py::dict& values, // named input arrays and scalar settings
-  // true copies notebook inputs; false borrows production arrays
-  const bool notebook
+  const bool notebook  // true copies notebook inputs; false borrows production arrays
 )
 {
   const physics_model_3pcf* model = borrow_physics_model_3pcf(owner);
@@ -1119,8 +1120,7 @@ static py::tuple halos_binding(
   const py::dict& values, // named input arrays and scalar settings
   const py::handle redshifts, // redshift nodes for the halo tables
   const py::handle wavenumbers, // profile wavenumbers in h/Mpc
-  // true copies notebook inputs; false borrows production arrays
-  const bool notebook
+  const bool notebook  // true copies notebook inputs; false borrows production arrays
 )
 {
   const physics_model_3pcf* model = borrow_physics_model_3pcf(owner);
@@ -1338,8 +1338,7 @@ static py::array_t<double> shape_noise_3pcf(
 // ---------------------------------------------------------------------------
 static py::dict covariance_inputs_3pcf(
   const std::vector<std::string>& kind, // measurement type per row
-  // source-bin index of each leg, [nrow,3]
-  const py::object& bins,
+  const py::object& bins,  // source-bin index of each leg, [nrow,3]
   const py::object& angles, // [row,3], radians
   const py::object& noise, // [source,source], angular power
   const py::dict& grids, // baseline quadratures and profile radii
@@ -1738,8 +1737,7 @@ void bind_threepcf_covariance(
     target.def("physical_covariance",
       [copying](
         py::handle model, // immutable physical model retained for this call
-        // covariance grids, row definitions and physical settings
-        const py::dict& inputs
+        const py::dict& inputs  // covariance grids, row definitions and physical settings
       ) {
         return physical_covariance_binding(model, inputs, copying);
       }, py::arg("model"), py::arg("inputs"),
@@ -1753,8 +1751,7 @@ void bind_threepcf_covariance(
     target.def("halo_tables",
       [copying](
         py::handle model, // immutable physical model retained for this call
-        // covariance grids, row definitions and physical settings
-        const py::dict& inputs,
+        const py::dict& inputs,  // covariance grids, row definitions and physical settings
         py::handle z, // redshift nodes of the returned halo tables
         py::handle k_profile // profile wavenumbers in h/Mpc
       ) {

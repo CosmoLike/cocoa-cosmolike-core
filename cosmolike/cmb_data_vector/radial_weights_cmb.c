@@ -20,14 +20,13 @@
 // cmb_data_vector/redshift_spline_cmb.c). Distances in c/H0 units, so
 // the (H0/c)^2 prefactor is unity.
 //
-// Parameters:
-//   a  - scale factor, 0 < a < 1
-//   fK - comoving angular diameter distance f_K(chi(a)) in c/H0 units
-//
 // Returns:
 //   CMB convergence kernel value at a.
 // ---------------------------------------------------------------------------
-double W_k(double a, double fK)
+double W_k(
+    double a,  // scale factor, 0 < a < 1
+    double fK  // comoving distance in c/H0
+  )
 {
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");

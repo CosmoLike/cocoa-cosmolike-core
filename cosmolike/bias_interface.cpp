@@ -102,7 +102,8 @@ void init_bias(vector bias_z_evol_model)
   static constexpr std::string_view fname = "init_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (bias_z_evol_model.n_elem > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical("{}: {} = {} (>{})", fname, incompatible_size, bias_z_evol_model.n_elem,
+    critical("{}: {} = {} (>{})", fname, incompatible_size,
+               bias_z_evol_model.n_elem,
              MAX_SIZE_ARRAYS);
     exit(1);
   }
@@ -163,7 +164,8 @@ static void set_nuisance_linear_bias(const vector& B1)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B1.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, B1.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             B1.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -198,12 +200,11 @@ static void set_nuisance_linear_bias(const vector& B1)
 // Validation: clustering_nbin set, both inputs of that size, finite
 // entries, else critical() + exit(1).
 //
-// Parameters:
-//   B1 - per-bin linear bias (enters only the derived bs2)
-//   B2 - per-bin quadratic bias b2 (length clustering_nbin)
-//
 // ---------------------------------------------------------------------------
-void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
+void set_nuisance_nonlinear_bias(
+    const vector& B1, // linear bias per lens bin
+    const vector& B2  // quadratic bias per lens bin
+  )
 {
   static constexpr std::string_view fname = "set_nuisance_nonlinear_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -217,7 +218,8 @@ void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B2.n_elem)) [[unlikely]] {
-    critical(size_mismatch,fname, incompatible_size, B2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch,fname, incompatible_size,
+             B2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -236,7 +238,8 @@ void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
     // With every b2 fixed to zero, has_b2_galaxies() still disables the
     // one-loop terms, preserving the ordinary linear-bias prediction.
     const double bs2 = (-4./7.)*(B1(i)-1.0);
-    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) || fdiff(nuisance.gb[GB_BS2][i], bs2)) {
+    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) ||
+        fdiff(nuisance.gb[GB_BS2][i], bs2)) {
       cache_update = 1;
       nuisance.gb[GB_B2][i] = B2(i);
       nuisance.gb[GB_BS2][i] = bs2;
@@ -271,7 +274,8 @@ void set_nuisance_magnification_bias(const vector& B_MAG)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B_MAG.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, B_MAG.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             B_MAG.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -304,12 +308,11 @@ void set_nuisance_magnification_bias(const vector& B_MAG)
 // Validation: clustering_nbin set, both inputs of that size, finite
 // entries, else critical() + exit(1).
 //
-// Parameters:
-//   B3nl - per-bin third-order bias b3nl (length clustering_nbin)
-//   BK   - per-bin nonlocal bias bK (length clustering_nbin)
-//
 // ---------------------------------------------------------------------------
-static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
+static void set_nuisance_nonlocal_bias(
+    const vector& B3nl, // third-order nonlocal bias per lens bin
+    const vector& BK    // nonlocal bias per lens bin [(c/H0)^2]
+  )
 {
   static constexpr std::string_view fname = "set_nuisance_nonlocal_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -318,11 +321,13 @@ static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B3nl.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, B3nl.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             B3nl.n_elem, redshift.clustering_nbin);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(BK.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, BK.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             BK.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -354,16 +359,14 @@ static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
 // Sampler-facing bias update: b1, b2 (+ derived bs2), b_mag, then b3nl/bK.
 // Each stage bumps nuisance.random_galaxy_bias only on change.
 //
-// Parameters:
-//   B1    - per-bin linear bias b1
-//   B2    - per-bin quadratic bias b2
-//   B_MAG - per-bin magnification-bias amplitude
-//   B3nl  - per-bin third-order bias b3nl
-//   BK    - per-bin nonlocal bias bK
-//
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_fastpt(
-    const vector& B1, const vector& B2, const vector& B_MAG, const vector& B3nl, const vector& BK)
+    const vector& B1,    // linear bias per lens bin
+    const vector& B2,    // quadratic bias per lens bin
+    const vector& B_MAG, // magnification bias per lens bin
+    const vector& B3nl,  // third-order bias per lens bin
+    const vector& BK     // nonlocal bias per lens bin [(c/H0)^2]
+  )
 {
   set_nuisance_linear_bias(B1);
   set_nuisance_nonlinear_bias(B1, B2);
@@ -392,12 +395,11 @@ void set_nuisance_bias_fastpt(
 // Validation: clustering_nbin set, both inputs of that size, finite
 // entries, and no bs2 without b2, else critical() + exit(1).
 //
-// Parameters:
-//   B2  - per-bin quadratic bias b2 (length clustering_nbin)
-//   BS2 - per-bin tidal bias bs2 (length clustering_nbin)
-//
 // ---------------------------------------------------------------------------
-void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
+void set_nuisance_nonlinear_bias_tidal(
+    const vector& B2,  // quadratic bias per lens bin
+    const vector& BS2  // free tidal bias per lens bin
+  )
 {
   static constexpr std::string_view fname =
       "set_nuisance_nonlinear_bias_tidal"sv;
@@ -409,11 +411,13 @@ void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B2.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, B2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             B2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(BS2.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, BS2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             BS2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -443,7 +447,8 @@ void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
   // store each changed (b2, bs2) pair, rows 1 and 2
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) || fdiff(nuisance.gb[GB_BS2][i], BS2(i))) {
+    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) ||
+        fdiff(nuisance.gb[GB_BS2][i], BS2(i))) {
       cache_update = 1;
       nuisance.gb[GB_B2][i] = B2(i);
       nuisance.gb[GB_BS2][i] = BS2(i);
@@ -462,17 +467,15 @@ void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
 // set_nuisance_bias_fastpt, with bs2 passed in instead of derived from b1.
 // Each stage bumps nuisance.random_galaxy_bias only on change.
 //
-// Parameters:
-//   B1    - per-bin linear bias b1
-//   B2    - per-bin quadratic bias b2
-//   BS2   - per-bin tidal bias bs2
-//   B_MAG - per-bin magnification-bias amplitude
-//   B3nl  - per-bin third-order bias b3nl
-//   BK    - per-bin nonlocal bias bK
-//
 // ---------------------------------------------------------------------------
-void set_nuisance_bias_fastpt_tidal(const vector& B1, const vector& B2, const vector& BS2,
-                                    const vector& B_MAG, const vector& B3nl, const vector& BK)
+void set_nuisance_bias_fastpt_tidal(
+    const vector& B1,    // linear bias per lens bin
+    const vector& B2,    // quadratic bias per lens bin
+    const vector& BS2,   // free tidal bias per lens bin
+    const vector& B_MAG, // magnification bias per lens bin
+    const vector& B3nl,  // third-order bias per lens bin
+    const vector& BK     // nonlocal bias per lens bin [(c/H0)^2]
+  )
 {
   set_nuisance_linear_bias(B1);
   set_nuisance_nonlinear_bias_tidal(B2, BS2);
@@ -513,7 +516,8 @@ void set_nuisance_bias_alpha2(const vector& A2)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(A2.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, A2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             A2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -568,7 +572,8 @@ void set_nuisance_bias_selection(const vector& ASEL)
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(ASEL.n_elem)) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, ASEL.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size,
+             ASEL.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 

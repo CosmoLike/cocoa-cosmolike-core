@@ -128,7 +128,10 @@ void set_LF_DEEP2(void)
 // interpolated linearly in z and held at z = 2.99 beyond the table end.
 //
 // ---------------------------------------------------------------------------
-double M_abs(const double mag, const double a)
+double M_abs(
+    const double mag, // apparent galaxy magnitude
+    const double a    // cosmic scale factor
+  )
 { //in h = 1 units, incl. Poggianti 1997 k+e-corrections
   const double z = 1./a - 1.0 >= 3.0 ? 2.99 : 1./a - 1.0;
   const double ke = interpol1d(KE, 31, 0., 3.0, 0.1, z);
@@ -158,7 +161,10 @@ double M_abs(const double mag, const double a)
 // top of this file), and Phi*(z), M*(z) evolve as stated at
 // LF_coefficients. Stops while no LF table is set.
 // ---------------------------------------------------------------------------
-double f_red_LF(const double mag, const double a)
+double f_red_LF(
+    const double mag, // apparent galaxy magnitude
+    const double a    // cosmic scale factor
+  )
 {
   if (LF_coefficients[LF_RED][LF_PHI_STAR]< 0)
   {
@@ -218,7 +224,10 @@ double f_red_LF(const double mag, const double a)
 // Luminosities are 10^(-0.4 M) in arbitrary units, which cancel in the
 // ratios. Stops while no LF table is set.
 // ---------------------------------------------------------------------------
-double A_LF(double mag, double a)
+double A_LF(
+    double mag, // apparent survey magnitude
+    double a    // cosmic scale factor
+  )
 { // averaged (L/L_0)^beta over red galaxy LF
   if (LF_coefficients[LF_RED][LF_PHI_STAR]< 0)
   {
@@ -361,18 +370,13 @@ double A_IA_Joachimi(const double a)
 // code (cosmo2D_fullsky_TATT.c, not part of this library), which
 // carried the sign itself.
 //
-// Parameters:
-//   a         - scale factor, a > 0
-//   growfac_a - D(a), normalized to D(1) = 1
-//   n1, n2    - source tomographic bin indices
-//   res       - output: res[0] for bin n1, res[1] for bin n2
 // ---------------------------------------------------------------------------
 void IA_A1_Z1Z2(
-    const double a, 
-    const double growfac_a, 
-    const int n1, 
-    const int n2, 
-    double res[2]
+    const double a,         // scale factor, a > 0
+    const double growfac_a, // D(a), normalized to D(1) = 1
+    const int n1,           // source tomographic bin indices
+    const int n2,           // source tomographic bin indices
+    double res[2]           // output: res[0] for bin n1, res[1] for bin n2
   )
 { 
   if (!isfinite(a) || a <= 0 || !isfinite(growfac_a) || growfac_a <= 0) {
@@ -433,7 +437,11 @@ void IA_A1_Z1Z2(
 }
 
 // IA_A1_Z1Z2 for one bin: the linear amplitude of source bin n1
-double IA_A1_Z1(const double a, const double growfac_a, const int n1)
+double IA_A1_Z1(
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
+  )
 {
   double res[2];
   IA_A1_Z1Z2(a, growfac_a, n1, n1, res);
@@ -467,11 +475,11 @@ double IA_A1_Z1(const double a, const double growfac_a, const int n1)
 // Parameters: as IA_A1_Z1Z2.
 // ---------------------------------------------------------------------------
 void IA_A2_Z1Z2(
-    const double a, 
-    const double growfac_a, 
-    const int n1, 
-    const int n2, 
-    double res[2]
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1,           // first source bin
+    const int n2,           // second source bin
+    double res[2]           // two alignment amplitudes
   )
 {
   if (!isfinite(a) || a <= 0 || !isfinite(growfac_a) || growfac_a <= 0) {
@@ -525,13 +533,18 @@ void IA_A2_Z1Z2(
     }
   }
 
-  const double prefactor = cosmology.Omega_m*nuisance.c1rhocrit_ia/(growfac_a*growfac_a);
+  const double prefactor =
+      cosmology.Omega_m*nuisance.c1rhocrit_ia/(growfac_a*growfac_a);
   res[0] = A2_Z1 * prefactor;
   res[1] = A2_Z2 * prefactor;
 }
 
 // IA_A2_Z1Z2 for one bin: the torquing amplitude of source bin n1
-double IA_A2_Z1(const double a, const double growfac_a, const int n1)
+double IA_A2_Z1(
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
+  )
 {
   double res[2];
   IA_A2_Z1Z2(a, growfac_a, n1, n1, res);
@@ -550,9 +563,11 @@ double IA_A2_Z1(const double a, const double growfac_a, const int n1)
 // growfac_a are unused.
 // ---------------------------------------------------------------------------
 void IA_BTA_Z1Z2(
-    const double a __attribute__((unused)), 
-    const double growfac_a __attribute__((unused)), 
-    const int n1, const int n2, double res[2]
+    const double a __attribute__((unused)),         // cosmic scale factor
+    const double growfac_a __attribute__((unused)), // linear growth factor at a
+    const int n1,                                   // first source bin
+    const int n2,                                   // second source bin
+    double res[2]                                   // two alignment amplitudes
   )
 {
   double BTA_Z1 = 0.0;
@@ -606,7 +621,11 @@ void IA_BTA_Z1Z2(
 }
 
 // IA_BTA_Z1Z2 for one bin: b_TA of source bin n1
-double IA_BTA_Z1(const double a, const double growfac_a, const int n1)
+double IA_BTA_Z1(
+    const double a,         // cosmic scale factor
+    const double growfac_a, // linear growth factor at a
+    const int n1            // first source bin
+  )
 {
   double res[2];
   IA_BTA_Z1Z2(a, growfac_a, n1, n1, res);

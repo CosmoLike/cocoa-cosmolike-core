@@ -31,7 +31,10 @@ namespace cosmolike_interface
 // and twice the padded length, must fit in a signed int; else critical()
 // + exit(1).
 static void validate_fpt_grid(
-    const double fraction, const int boost, const int refinement)
+    const double fraction, // internal to output FAST-PT grid ratio
+    const int boost,       // global output grid multiplier
+    const int refinement   // local output-grid interval multiplier
+  )
 {
   const double output = (1100.0 + 200.0*boost)*refinement;
   const double inner = std::ceil(output*fraction);
@@ -182,11 +185,11 @@ int get_fastpt_nodes()
 //
 // ---------------------------------------------------------------------------
 void set_IA_PS(
-    const vector& PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const int N
+    const vector& PS,    // IA FAST-PT spectra [12, N], row-major
+    const double kmin,   // minimum wavenumber [h/Mpc]
+    const double kmax,   // maximum wavenumber [h/Mpc]
+    const double cutoff, // stored cutoff [h/Mpc]; not read by table
+    const int N          // wavenumber nodes per spectrum
   )
 {
   static constexpr std::string_view fname = "set_IA_PS"sv;
@@ -333,12 +336,12 @@ void set_IA_PS(
 //
 // ---------------------------------------------------------------------------
 void set_bias_PS(
-    const vector& PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const double sigma4,
-    const int N
+    const vector& PS,    // bias FAST-PT spectra [8, N], row-major
+    const double kmin,   // minimum wavenumber [h/Mpc]
+    const double kmax,   // maximum wavenumber [h/Mpc]
+    const double cutoff, // stored cutoff [h/Mpc]; not read by table
+    const double sigma4, // bias loop variance [(Mpc/h)^3]
+    const int N          // wavenumber nodes per spectrum
   )
 {
   static constexpr std::string_view fname = "set_bias_PS"sv;

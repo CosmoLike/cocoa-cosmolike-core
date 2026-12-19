@@ -76,7 +76,10 @@ namespace cosmolike_interface {
 // The calculations below use ordinary Armadillo indexing and ownership.
 // These two helpers reject empty arrays and NaN or infinite entries.
 // ---------------------------------------------------------------------------
-void vector_cov(const arma::Col<double>& values, const char* name)
+void vector_cov(
+    const arma::Col<double>& values, // input vector to check
+    const char* name                 // name for error messages
+  )
 {
   if (values.is_empty()
       || !values.is_finite()) {
@@ -86,7 +89,10 @@ void vector_cov(const arma::Col<double>& values, const char* name)
   }
 }
 
-void matrix_cov(const arma::Mat<double>& values, const char* name)
+void matrix_cov(
+    const arma::Mat<double>& values, // input matrix to check
+    const char* name                 // name for error messages
+  )
 {
   if (values.is_empty()
       || !values.is_finite()) {
@@ -253,7 +259,8 @@ arma::Col<double> covariance_gaussian_wick_cpp(
   // vector_cov below refuses it.
   for (arma::uword index=0; index<cross_noise.n_elem; index++) {
     if (cross_noise(index) < 0.0) {
-      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick_cpp");
+      critical("{}: cross_noise must be nonnegative",
+          "covariance_gaussian_wick_cpp");
       exit(1);
     }
   }
@@ -468,7 +475,10 @@ double covariance_noise_pair_cpp(
 // A raw mask power is nonnegative and keeps C0=area^2/(4*pi). Checking
 // that convention here, to a relative tolerance of 1e-8, prevents
 // interpreting a normalized mask as raw.
-void raw_mask_cov(const arma::Col<double>& mask, const double area)
+void raw_mask_cov(
+    const arma::Col<double>& mask, // raw mask spectrum
+    const double area              // footprint area [sr]
+  )
 {
   vector_cov(mask, "mask_cl");
   require_raw_mask_cov(mask.memptr(), mask.n_elem, area);
@@ -698,7 +708,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
   // nfield counts the catalogs on each spectrum axis; nfield2 =
   // nfield*nfield is the row count of the field-pair power table.
   const int nfield = checked_count_cov(noise.n_elem, "noise");
-  const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
+  const int nfield2 =
+      checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
   const int nprobe = realspace ? 4 : 1; // operator roles
 
   // C reads the observables as one flat int array [nobs,3]. Armadillo

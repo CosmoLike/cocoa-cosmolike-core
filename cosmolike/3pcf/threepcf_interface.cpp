@@ -862,8 +862,7 @@ static void bind_threepcf_core_bridge(
       py::arg("source_z") = py::none(), py::arg("sources") = py::none());
 
   core.def("set_pixel_window", [](
-    // optional W(ell) at integer multipoles; None clears it
-    const py::object& window
+    const py::object& window  // optional W(ell) at integer multipoles; None clears it
   ) {
     if (window.is_none()) {
       threepcf_bridge_set_pixel_window(NULL, 0);
@@ -951,8 +950,7 @@ static void bind_threepcf_core_bridge(
     const array_3pcf& log10k, // uniform log10 k coordinates, k in h/Mpc
     const array_3pcf& z, // redshift coordinates of the supplied values
     const array_3pcf& lnP, // flattened ln P [k,z], P in (Mpc/h)^3
-    // true installs linear power; false installs nonlinear power
-    const bool linear
+    const bool linear  // true installs linear power; false installs nonlinear power
   ) {
     rank_3pcf(log10k, 1, "log10k");
     rank_3pcf(z, 1, "z");
@@ -1042,8 +1040,7 @@ static void bind_threepcf_core_bridge(
   core.def("set_nuisance_ia", [](
     const array_3pcf& A1, // linear tidal-alignment parameters
     const array_3pcf& A2, // quadratic tidal-torquing parameters
-    // density-weighting parameters of the alignment model
-    const array_3pcf& B_TA
+    const array_3pcf& B_TA  // density-weighting parameters of the alignment model
   ) {
     rank_3pcf(A1, 1, "A1");
     rank_3pcf(A2, 1, "A2");
@@ -1284,7 +1281,8 @@ public:
     const bool uncompressed = 2 == compression.ndim() &&
         0 == compression.shape(0) && 0 == compression.shape(1);
     if (!uncompressed) {
-      if (2 != compression.ndim() || compression.shape(1) != indices.size()) {
+      if (2 != compression.ndim() ||
+          compression.shape(1) != indices.size()) {
         throw py::value_error("Compression columns must match selected data.");
       }
       if (0 == compression.shape(0)) {
@@ -1384,7 +1382,8 @@ public:
   ) const
   {
     this->require_data();
-    if (1 != prediction.ndim() || prediction.size() != this->full_size_) {
+    if (1 != prediction.ndim() ||
+        prediction.size() != this->full_size_) {
       throw py::value_error("Joint theory vector has the wrong full length.");
     }
     aligned_3pcf(prediction, alignof(double), "joint theory");
@@ -1414,7 +1413,8 @@ public:
   ) const
   {
     this->require_data();
-    if (prediction.n_elem != this->data_.n_elem || !prediction.is_finite()) {
+    if (prediction.n_elem != this->data_.n_elem ||
+        !prediction.is_finite()) {
       throw py::value_error(
           "Selected mean must have the finite shape of data.");
     }
@@ -1908,13 +1908,11 @@ static py::array_t<double> xi_binding(
   const py::handle ell_object, // angular-multipole quadrature nodes
   const py::handle dell_object, // weights for integration over ell
   const py::handle theta_object, // separations [row,node], in radians
-  // normalized separation-bin weights [row,node]
-  const py::handle weight_object,
+  const py::handle weight_object,  // normalized separation-bin weights [row,node]
   const py::handle e_object, // E-mode angular power [row,ell]
   const py::handle b_object, // B-mode angular power [row,ell]
   const py::handle sign_object, // +1 for xi+, -1 for xi-
-  // true copies notebook inputs; false borrows production arrays
-  const bool notebook
+  const bool notebook  // true copies notebook inputs; false borrows production arrays
 )
 {
   const py::array_t<double, py::array::c_style> ell =
@@ -2235,7 +2233,8 @@ py::tuple xi_bin_weights_3pcf(
     }
 
     // Columns 0 and 1 of the edge row bound the xi bin.
-    const py::tuple rule = quadrature_3pcf(edges.data()[static_cast<size_t>(row)*3],
+    const py::tuple rule = quadrature_3pcf(
+      edges.data()[static_cast<size_t>(row)*3],
       edges.data()[static_cast<size_t>(row)*3+1], count, false);
     const py::array_t<double> x = rule[0].cast<py::array_t<double>>();
     const py::array_t<double> w = rule[1].cast<py::array_t<double>>();
@@ -2291,7 +2290,8 @@ static py::tuple shear_power_rows_3pcf(
     throw py::value_error("Shear pairs require a nonempty [row,2] array.");
   }
   for (py::ssize_t index=0; index<nodes.size(); index++) {
-    if (!std::isfinite(nodes.data()[index]) || nodes.data()[index] <= 0.) {
+    if (!std::isfinite(nodes.data()[index]) ||
+        nodes.data()[index] <= 0.) {
       throw py::value_error("Shear multipoles must be finite and positive.");
     }
   }
@@ -2640,7 +2640,8 @@ void bind_threepcf(
           const py::array_t<double, py::array::c_style> shear =
               input_array_3pcf<double>(calibration, 1, true);
           finite_3pcf(shear, "xi calibration");
-          if (sources.shape(0) != result.size() || 2 != sources.shape(1)) {
+          if (sources.shape(0) != result.size() ||
+              2 != sources.shape(1)) {
             throw py::value_error("Xi calibration needs [row,2] source bins.");
           }
 

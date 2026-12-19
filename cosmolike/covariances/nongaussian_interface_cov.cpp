@@ -465,7 +465,8 @@ static cov_array covariance_power_logk(
   }
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10k + shift must itself be finite.
-  require_finite_shift_cov(log10k.data(), log10k.size(), shift, "covariance_power_logk");
+  require_finite_shift_cov(
+      log10k.data(), log10k.size(), shift, "covariance_power_logk");
   const int nrow = checked_count_cov(log10k.shape(0), "log10k rows");
   const int ncol = checked_count_cov(log10k.shape(1), "log10k columns");
   cov_array output(log10k.request().shape);
@@ -1014,7 +1015,8 @@ static cov_array connected_matrix_cpp(
   const int ntransform = checked_count_cov(projected.shape(0), "projected");
   const int nbin = ntransform/4;            // bins within each observable
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
-  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
+  const int nmatter =
+      checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
 
   // Borrow radial rows in their original order. Grouping catalogs and
   // assigning blocks to workers belong to C, shared with the notebook API.

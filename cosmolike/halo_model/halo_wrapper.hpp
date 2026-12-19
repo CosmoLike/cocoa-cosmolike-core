@@ -94,23 +94,32 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
-double p_gm_cpp(const double k, const double a, const int ni);
+double p_gm_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a, // scale factor
+    const int ni    // galaxy redshift-bin index
+  );
 
 arma::Col<double> p_gm_cpp(
-    const arma::Col<double> k,
-    const double a,
-    const int ni
+    const arma::Col<double> k, // wavenumber [(c/H0)^-1]
+    const double a,            // scale factor
+    const int ni               // galaxy redshift-bin index
   );
 
 // -----------------------------------------------------------------------------
 
-double p_gg_cpp(const double k, const double a, const int ni, const int nj);
+double p_gg_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a, // scale factor
+    const int ni,   // first galaxy redshift-bin index
+    const int nj    // second tracer redshift-bin index
+  );
 
 arma::Col<double> p_gg_cpp(
-    const arma::Col<double> k,
-    const double a,
-    const int ni,
-    const int nj
+    const arma::Col<double> k, // wavenumber [(c/H0)^-1]
+    const double a,            // scale factor
+    const int ni,              // first galaxy redshift-bin index
+    const int nj               // second tracer redshift-bin index
   );
 
 // ---------------------------------------------------------------------------
@@ -126,9 +135,9 @@ void set_HOD_cpp(const int ni);
 // HOD parameters and galaxy concentration factor of lens bin ni (all
 // finite; sigma_lgM and gc > 0)
 void set_nuisance_hod_cpp(
-    const int ni,
-    const arma::Col<double> hod,
-    const double gc
+    const int ni,                // lens-bin index
+    const arma::Col<double> hod, // halo-occupation parameter vector for lens bin
+    const double gc              // galaxy concentration parameter
   );
 
 }  // namespace cosmolike_interface

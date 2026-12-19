@@ -70,7 +70,10 @@ public:
 
     void set_wxk_beam_size(const double fwhm);
 
-    void set_wxk_lminmax(const int lmin, const int lmax);
+    void set_wxk_lminmax(
+    const int lmin, // first multipole in the selected range
+    const int lmax  // last CMB cross multipole (inclusive)
+  );
 
     void set_alpha_Hartlap_cov_kkkk(const double alpha);
 
@@ -80,9 +83,16 @@ public:
 
     void set_kk_theory_offset(std::string theory_offset_filename);
 
-    void set_kk_binning_bandpower(const int, const int, const int);
+    void set_kk_binning_bandpower(
+    const int, // number of bands
+    const int, // first multipole
+    const int  // last multipole, inclusive
+  );
 
-    double get_kk_binning_matrix(const int ci, const int cj) const;
+    double get_kk_binning_matrix(
+    const int ci, // bandpower row index
+    const int cj  // multipole column index
+  ) const;
 
     double get_kk_theory_offset(const int ci) const;
 
@@ -110,30 +120,33 @@ public:
 };
 
 void init_cmb_auto_bandpower (
-    const int nbins,
-    const int lmin,
-    const int lmax,
-    std::string binning_matrix,
-    std::string theory_offset,
-    const double alpha
+    const int nbins,            // number of CMB lensing bandpowers
+    const int lmin,             // first multipole in the selected range
+    const int lmax,             // last multipole in the selected range
+    std::string binning_matrix, // bandpower binning-matrix path
+    std::string theory_offset,  // per-band theory-offset path; empty means zero
+    const double alpha          // Hartlap inverse-covariance correction factor
   );
 
 void init_cmb_cross_correlation (
-    const int lmin,
-    const int lmax,
-    const double fwhm, // fwhm = beam size in arcmin
-    std::string healpixwin_filename
+    const int lmin,                 // first multipole in the selected range
+    const int lmax,                 // last multipole in the selected range
+    const double fwhm,              // CMB beam full width at half maximum [arcmin]
+    std::string healpixwin_filename // HealPix window table path
   );
 
-void append_cmb_blocks(DataVectorLayout& layout, Space space);
+void append_cmb_blocks(
+    DataVectorLayout& layout, // probe blocks and offsets in the data vector
+    Space space               // Fourier or real-space layout selection
+  );
 void fill_cmb_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout,
-    Space space
+    arma::Col<double>& dv,          // full theory data vector, written in place
+    const DataVectorLayout& layout, // probe blocks and offsets in the data vector
+    Space space                     // Fourier or real-space layout selection
   );
 void calibrate_cmb_blocks(
-    arma::Col<double>& dv,
-    const DataVectorLayout& layout
+    arma::Col<double>& dv,         // full theory data vector, written in place
+    const DataVectorLayout& layout // probe blocks and offsets in the data vector
   );
 
 void reset_cmb();
@@ -141,13 +154,17 @@ void reset_cmb();
 // binding calls apply_cmb_accuracy_boost before the cache update
 // draws the new cache key; init_accuracy_boost_cmb is the standalone
 // form and draws its keys itself (Ntable.random and cmb.random).
-void apply_cmb_accuracy_boost(double integration_accuracy_gk,
-                             double integration_accuracy_ks,
-                             double integration_accuracy_kk);
+void apply_cmb_accuracy_boost(
+    double integration_accuracy_gk, // galaxy-CMB lensing quadrature factor
+    double integration_accuracy_ks, // CMB lensing-shear quadrature factor
+    double integration_accuracy_kk  // CMB lensing auto quadrature factor
+  );
 
-void init_accuracy_boost_cmb(double integration_accuracy_gk = 1.0,
-                             double integration_accuracy_ks = 1.0,
-                             double integration_accuracy_kk = 1.0);
+void init_accuracy_boost_cmb(
+    double integration_accuracy_gk = 1.0, // galaxy-CMB lensing quadrature factor
+    double integration_accuracy_ks = 1.0, // CMB lensing-shear quadrature factor
+    double integration_accuracy_kk = 1.0  // CMB lensing auto quadrature factor
+  );
 void init_probes_cmb(std::string possible_probes);
 
 } // namespace cosmolike_interface

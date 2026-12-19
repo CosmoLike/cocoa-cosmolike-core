@@ -31,23 +31,35 @@ arma::Col<double> ia_window_2h_cpp(const arma::Col<double> k);
 // -----------------------------------------------------------------------------
 
 // P_dI^1h = a_1h(a) f_1h(k) S_dI(k, a), signed with a_1h
-double ia_p1h_dI_cpp(const double k, const double a);
+double ia_p1h_dI_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a  // scale factor
+  );
 
-arma::Col<double> ia_p1h_dI_cpp(const arma::Col<double> k, const double a);
+arma::Col<double> ia_p1h_dI_cpp(
+    const arma::Col<double> k, // wavenumber [(c/H0)^-1]
+    const double a             // scale factor
+  );
 
 // -----------------------------------------------------------------------------
 
 // P_II^1h = a_1h(a)^2 f_1h(k) S_II(k, a), >= 0
-double ia_p1h_II_cpp(const double k, const double a);
+double ia_p1h_II_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a  // scale factor
+  );
 
-arma::Col<double> ia_p1h_II_cpp(const arma::Col<double> k, const double a);
+arma::Col<double> ia_p1h_II_cpp(
+    const arma::Col<double> k, // wavenumber [(c/H0)^-1]
+    const double a             // scale factor
+  );
 
 // halo-model IA parameters: a_1h, eta_1h, z_pivot; red-fraction sigmoids;
 // IA-population HOD (halo_ia_wrapper.cpp header)
 void set_nuisance_ia_halo_cpp(
-    const arma::Col<double> ia_halo,
-    const arma::Col<double> ia_red,
-    const arma::Col<double> ia_hod
+    const arma::Col<double> ia_halo, // halo intrinsic-alignment parameters
+    const arma::Col<double> ia_red,  // redshift-dependent alignment parameters
+    const arma::Col<double> ia_hod   // halo-occupation alignment parameters
   );
 
 // -----------------------------------------------------------------------------

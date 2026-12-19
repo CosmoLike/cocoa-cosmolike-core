@@ -269,7 +269,8 @@ static inline double richness_bin_probability(
 // richness bin a valid interval.
 static void mor_check(void)
 {
-  if (cluster.richness_nbin < 1 || cluster.richness_nbin > MAX_SIZE_ARRAYS) {
+  if (cluster.richness_nbin < 1 ||
+      cluster.richness_nbin > MAX_SIZE_ARRAYS) {
     log_fatal("invalid number of richness bins = %d", cluster.richness_nbin);
     exit(1);
   }
@@ -285,7 +286,9 @@ static void mor_check(void)
     }
   }
   const double variance = cluster.mor[2]*cluster.mor[2];
-  if (!(cluster.mor[2] > 0.0) || !(variance > 0.0) || !isfinite(variance)) {
+  if (!(cluster.mor[2] > 0.0) ||
+      !(variance > 0.0) ||
+      !isfinite(variance)) {
     log_fatal("MOR scatter %g needs a finite positive variance",
               cluster.mor[2]);
     exit(1);
@@ -316,18 +319,13 @@ static void mor_check(void)
 // in the same order, so this function and the tables agree bitwise at the
 // table's own (ln M, z) nodes.
 //
-// Parameters:
-//   lnM - ln of the halo mass in Msun/h (M200m)
-//   z   - redshift
-//   nl  - richness bin, 0 <= nl < cluster.richness_nbin (aborts otherwise)
-//
 // Returns:
 //   the probability, in [0, 1]
 // ---------------------------------------------------------------------------
 double prob_richness_bin_given_m(
-    const double lnM,
-    const double z,
-    const int nl
+    const double lnM,  // ln(M200m) with mass in M_sun/h
+    const double z,    // halo redshift
+    const int nl       // observed richness bin
   )
 {
   if (nl < 0 || nl > cluster.richness_nbin - 1) {
@@ -784,7 +782,8 @@ static void cluster_mass_tables(void)
       free(cl_.w1h);
     }
 
-    if (cluster.richness_nbin < 1 || cluster.richness_nbin > MAX_SIZE_ARRAYS) {
+    if (cluster.richness_nbin < 1 ||
+        cluster.richness_nbin > MAX_SIZE_ARRAYS) {
       log_fatal("cluster.richness_nbin = %d not in [1, %d]",
                 cluster.richness_nbin, MAX_SIZE_ARRAYS);
       exit(1);
@@ -1130,17 +1129,13 @@ static inline double cluster_a_spline(
 // n_nl(a), eq (16) inner integrals (cluster_mass_tables header): the
 // comoving number density of clusters in richness bin nl.
 //
-// Parameters:
-//   a  - scale factor
-//   nl - richness bin, 0 <= nl < cluster.richness_nbin (aborts otherwise)
-//
 // Returns:
 //   n_nl(a) in (c/H0)^-3; 0 outside the a grid; the density floor where
 //   the bin is empty
 // ---------------------------------------------------------------------------
 double ncl_richness(
-    const double a,
-    const int nl
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   )
 {
   if (!isfinite(a)) {
@@ -1166,16 +1161,12 @@ double ncl_richness(
 // b_nl(a), eq (21) (Y1 eq 16 with the Y1 selection bias): the linear bias
 // of clusters in richness bin nl (cluster_mass_tables header).
 //
-// Parameters:
-//   a  - scale factor
-//   nl - richness bin, 0 <= nl < cluster.richness_nbin (aborts otherwise)
-//
 // Returns:
 //   b_nl(a), dimensionless; 0 outside the a grid
 // ---------------------------------------------------------------------------
 double bcl_richness(
-    const double a,
-    const int nl
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   )
 {
   if (!isfinite(a)) {
@@ -1612,18 +1603,13 @@ static inline double cluster_p1h_row(
 // P1h_nl(k, a), eq (22): the one-halo cluster-matter power spectrum of
 // richness bin nl (section header).
 //
-// Parameters:
-//   k  - wavenumber in (c/H0)^-1
-//   a  - scale factor
-//   nl - richness bin, 0 <= nl < cluster.richness_nbin (aborts otherwise)
-//
 // Returns:
 //   P1h_nl(k, a) in (c/H0)^3; 0 outside the a grid
 // ---------------------------------------------------------------------------
 double pcm_1h_richness(
-    const double k,
-    const double a,
-    const int nl
+    const double k,  // wavenumber in (c/H0)^-1
+    const double a,  // scale factor
+    const int nl     // richness bin below cluster.richness_nbin
   )
 {
   if (nl < 0 || nl > cluster.richness_nbin - 1) {
@@ -1829,18 +1815,12 @@ static inline __attribute__((always_inline)) v4d cluster_spline_horner4(
 // run outside any parallel region (cluster_warmup); after it, calls from
 // threaded loops only read.
 //
-// Parameters:
-//   k   - [n] wavenumbers in (c/H0)^-1
-//   a   - [n] scale factors
-//   n   - number of points
-//   out - [cluster.richness_nbin][>= n] output: P1h_nl(k_q, a_q) in
-//         (c/H0)^3; 0 outside the a grid
 // ---------------------------------------------------------------------------
 void pcm_1h_richness_fill(
-    const double* restrict k,
-    const double* restrict a,
-    const int n,
-    double** out
+    const double* restrict k,  // wavenumbers [n] in (c/H0)^-1
+    const double* restrict a,  // scale factor for each wavenumber [n]
+    const int n,               // number of paired k and a samples
+    double** out               // one-halo power [richness_nbin,n]
   )
 {
   const int nl_bins = cluster.richness_nbin;

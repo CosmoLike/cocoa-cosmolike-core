@@ -506,7 +506,8 @@ py::dict covariance_cluster_nonlimber_cpp(
     std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
   const int nfield = checked_count_cov(
     std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
-  const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
+  const int npair = checked_count_cov(
+      std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = nonlimber_lmax-1;
   arma::Col<double> ell(nell);
   arma::Cube<double> correction(nell, nfield, nfield);

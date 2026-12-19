@@ -58,19 +58,37 @@ enum {
 // that like.galaxy_bias_model selects (definitions in bias.c). Each
 // function stops with an error for an out-of-range bin index or an
 // unknown model code.
-double gb1(const double z, const int ni); // g = galaxy, b1 = linear galaxy bias
+double gb1(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  ); // g = galaxy, b1 = linear galaxy bias
 
-double gb2(const double z, const int ni); // quadratic bias b2
+double gb2(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  ); // quadratic bias b2
 
-double gbs2(const double z, const int ni); // tidal bias bs2
+double gbs2(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  ); // tidal bias bs2
 
-double gb3(const double z, const int ni); // third-order bias b3
+double gb3(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  ); // third-order bias b3
 
 // magnification-bias coefficient, dimensionless; z is unused
-double gbmag(const double z, const int ni);
+double gbmag(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  );
 
 // coefficient bK of bK k^2 P(k), in (c/H0)^2; z is unused
-double gbK(const double z, const int ni);
+double gbK(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  );
 
 // redshift-space counterterm alpha_2, in (c/H0)^2
 double galpha2(const int ni);

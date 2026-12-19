@@ -50,13 +50,13 @@
 // quotient up because any nonzero remainder pushes the sum past the
 // next multiple of b.
 //
-// Parameters:
-//   numerator   = positive dividend
-//   denominator = positive divisor
 // Returns:
 //   the smallest integer at or above numerator/denominator
 // ---------------------------------------------------------------------------
-static long ceil_div(const long numerator, const long denominator)
+static long ceil_div(
+    const long numerator,   // positive number of units to cover
+    const long denominator  // positive block size
+  )
 {
   return (numerator + denominator - 1) / denominator;
 }
@@ -67,7 +67,10 @@ static long ceil_div(const long numerator, const long denominator)
 // A raw length of 64 fits exactly. For 66 samples J_abl rounds up to 70,
 // so the four extra zeros must follow the tail, never separate it from
 // the supplied values. The tensor transform keeps its original length.
-static int check_tail(const long n, const int tensor)
+static int check_tail(
+    const long n,     // number of physical input samples
+    const int tensor  // 1 tests the tensor kernel, 0 the scalar
+  )
 {
   const char* name = tensor ? "J_abJ1J2Jk" : "J_abl";
   const long high = 6;
@@ -124,7 +127,10 @@ static int check_tail(const long n, const int tensor)
   return 0;
 }
 
-int main(int argc, char* argv[])
+int main(
+    int argc,     // number of command-line arguments
+    char* argv[]  // test mode and its arguments
+  )
 {
   if (argc != 2) {
     fprintf(stderr, "usage: fft_kernel_probe <size>\n");

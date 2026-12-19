@@ -2163,7 +2163,8 @@ static void create_many_grids(
   }
 
   if (failed) {
-    log_fatal("physics_grid_3pcf: projected baseline or residual is not representable");
+    log_fatal(
+        "physics_grid_3pcf: projected baseline or residual is not representable");
     exit(1);
   }
 
@@ -2205,13 +2206,13 @@ static void create_many_grids(
 // The general constructor retains projected tables for direct queries,
 // notebook owners and component diagnostics.
 void physics_grid_create_many_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  const int ntriplet,
-  const int* bins,
-  const physics_grid_settings_3pcf* settings,
-  physics_grid_3pcf** out
-)
+    const physics_model_3pcf* model,             // immutable physical model, borrowed
+    const physics_ia_3pcf* parameters,           // IA coefficients shared by every triplet
+    const int ntriplet,                          // number of ordered source triplets
+    const int* bins,                             // [ntriplet,3], ordered source legs
+    const physics_grid_settings_3pcf* settings,  // shared by every grid
+    physics_grid_3pcf** out                      // caller owns ntriplet returned objects
+  )
 {
   create_many_grids(model, parameters, ntriplet, bins, settings, out, 0);
 }
@@ -2221,13 +2222,13 @@ void physics_grid_create_many_3pcf(
 // batched LOS fill remains unchanged; finish and release proceed serially
 // so at most one triplet's dense projected tables remain live at a time.
 void physics_grid_create_many_aperture_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  const int ntriplet,
-  const int* bins,
-  const physics_grid_settings_3pcf* settings,
-  physics_grid_3pcf** out
-)
+    const physics_model_3pcf* model,             // immutable physical model, borrowed
+    const physics_ia_3pcf* parameters,           // IA shared by all triplets
+    const int ntriplet,                          // number of ordered source triplets
+    const int* bins,                             // [ntriplet,3], ordered source legs
+    const physics_grid_settings_3pcf* settings,  // must prepare multipoles
+    physics_grid_3pcf** out                      // caller owns ntriplet returned objects
+  )
 {
   if (!(NULL != settings && settings->prepare_multipoles)) {
     log_fatal("physics_grid_3pcf: aperture-only grids require b_L");
@@ -2639,7 +2640,10 @@ void physics_grid_query_evaluate_3pcf(
         // Zero both running sums; each lane accumulates its own output element.
         v2d sum = simde_mm_setzero_pd();
         for (int part=0; part<2; part++) {
-          if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
+          if ((1 == component &&
+              1 == part) ||
+              (2 == component &&
+              0 == part)) {
             continue;
           }
           const int zero_residual = 1 == part && !grid->has_residual;
@@ -2686,7 +2690,10 @@ void physics_grid_query_evaluate_3pcf(
         const size_t point = (size_t)first*nell + second;
         double sum = 0.0;
         for (int part=0; part<2; part++) {
-          if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
+          if ((1 == component &&
+              1 == part) ||
+              (2 == component &&
+              0 == part)) {
             continue;
           }
           const int zero_residual = 1 == part && !grid->has_residual;

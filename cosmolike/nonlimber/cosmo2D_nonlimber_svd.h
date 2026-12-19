@@ -8,7 +8,11 @@ extern "C" {
 // FKEM is unchanged. The SVD keeps nrank modes per lens bin (1 to 16)
 // and uses its own multipole cap lmax (32 to Ntable.LMAX), independent
 // of limits.LMAX_NOLIMBER.
-void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax);
+void set_lowrank_DD_GG(
+    const int flag,   // 0 for FKEM, 1 for low-rank clustering
+    const int nrank,  // retained singular modes per lens bin
+    const int lmax    // multipole cap for this projection
+  );
 
 // With use_lowrank_DD_GG = 1 in structs.c, this low-rank counterpart
 // of C_cl_tomo computes the density-density term with the full
@@ -16,8 +20,8 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax);
 // FFTLog row per kept rank, with no Limber hand-off below the path's
 // own cap lowrank_DD_GG_lmax; RSD and magnification keep FKEM.
 void C_cl_tomo_lowrank(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl,  // [nbins][LMAX], clustering spectra
+    double tol                // relative Limber agreement; zero disables exit
   );
 
 // For the low-rank engine with one-loop galaxies, correct the IR spectra

@@ -22,9 +22,9 @@ pybind11::array_t<double,pybind11::array::f_style> dlnw_ks_dlnk_tomo_cpp(
 
 // dlnC_ks/dlnk: one (k, l, ni) entry; (nk, nl, shear_nbin)
 double dlnC_ks_dlnk_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni
+    const double k, // wavenumber [h/Mpc]
+    const double l, // angular multipole
+    const int ni    // source redshift bin
   );
 pybind11::array_t<double,pybind11::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     const arma::Col<double> k,
@@ -33,9 +33,9 @@ pybind11::array_t<double,pybind11::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
 
 // response function of w_ks: one (kmax, nt, ni) entry; (nk, Ntheta, shear_nbin)
 double RF_w_ks_tomo_cpp(
-    const double k,
-    const int nt,
-    const int ni
+    const double k, // wavenumber [h/Mpc]
+    const int nt,   // angular-bin index
+    const int ni    // source redshift bin
   );
 pybind11::array_t<double,pybind11::array::f_style> RF_w_ks_tomo_cpp(
     const arma::Col<double> k
@@ -43,9 +43,9 @@ pybind11::array_t<double,pybind11::array::f_style> RF_w_ks_tomo_cpp(
 
 // response function of C_ks: one (kmax, l, ni) entry; (nk, nl, shear_nbin)
 double RF_C_ks_tomo_limber_cpp(
-    const double k,
-    const double l,
-    const int ni
+    const double k, // wavenumber [h/Mpc]
+    const double l, // angular multipole
+    const int ni    // source redshift bin
   );
 pybind11::array_t<double,pybind11::array::f_style> RF_C_ks_tomo_limber_cpp(
     const arma::Col<double> k,

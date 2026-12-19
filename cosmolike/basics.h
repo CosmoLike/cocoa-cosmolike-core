@@ -230,10 +230,10 @@ gsl_integration_glfixed_table* malloc_gslint_glfixed(const int n);
 // @return   A GSL table; release with gsl_integration_glfixed_table_free.
 // ---------------------------------------------------------------------------
 gsl_integration_glfixed_table* malloc_gslint_glfixed_scaled(
-    const int base_nodes,
-    const double factor,
-    const int max_panels,
-    const char* accuracy_name
+    const int base_nodes,      // base quadrature node count
+    const double factor,       // quadrature refinement factor
+    const int max_panels,      // maximum quadrature panels
+    const char* accuracy_name  // accuracy-control label
   );
 
 // ---------------------------------------------------------------------------
@@ -623,12 +623,26 @@ double interpol2d(
 // uninitialized and must not be read. basics.c works through an example
 // of the flat-memset failure.
 // ---------------------------------------------------------------------------
-void zero2d(double** a, const int nx, const int ny);
+void zero2d(
+    double** a,   // array to clear
+    const int nx, // first-axis extent
+    const int ny  // second-axis extent
+  );
 
-void zero3d(double*** a, const int nx, const int ny, const int nz);
+void zero3d(
+    double*** a,  // array to clear
+    const int nx, // first-axis extent
+    const int ny, // second-axis extent
+    const int nz  // third-axis extent
+  );
 
-void zero4d(double**** a, const int nx, const int ny, const int nz,
-            const int nw);
+void zero4d(
+    double**** a, // array to clear
+    const int nx, // first-axis extent
+    const int ny, // second-axis extent
+    const int nz, // third-axis extent
+    const int nw  // fourth-axis extent
+  );
 
 // ---------------------------------------------------------------------------
 // Count the lines of a text file.
@@ -692,10 +706,10 @@ void histogram_upsample_uniform(
 //   c  - output: spline coefficients (length n), with c[0] = c[n-1] = 0
 // ---------------------------------------------------------------------------
 void spline_coeffs_uniform(
-    const double* RESTRICT y,
-    const int n,
-    const double dx,
-    double* RESTRICT c
+    const double* RESTRICT y, // sampled values on uniform grid
+    const int n,              // grid node count
+    const double dx,          // uniform grid spacing
+    double* RESTRICT c        // output spline coefficients
   );
 
 // ---------------------------------------------------------------------------
@@ -738,14 +752,14 @@ void akima_upsample_uniform(
 //   nxf, nyf - fine node counts
 // ---------------------------------------------------------------------------
 void spline2d_upsample_uniform(
-    double** zc,
-    const int nxc,
-    const int nyc,
-    const double dxc,
-    const double dyc,
-    double** zf,
-    const int nxf,
-    const int nyf
+    double** zc,      // coarse grid [nxc][nyc]
+    const int nxc,    // coarse x nodes
+    const int nyc,    // coarse y nodes
+    const double dxc, // coarse x spacing
+    const double dyc, // coarse y spacing
+    double** zf,      // fine grid [nxf][nyf]
+    const int nxf,    // fine x nodes
+    const int nyf     // fine y nodes
   );
 
 // ---------------------------------------------------------------------------

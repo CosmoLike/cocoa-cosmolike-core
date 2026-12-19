@@ -55,17 +55,26 @@ void limber_krow_blend(
     const double** SCUTS_RESTRICT row1, // right k-row per plane [ntab][nell]
     double** SCUTS_RESTRICT out,        // output rows [ntab][nell]
     const double weight,                // fixed blend weight
-    const int nell);                    // row length
+    const int nell                      // number of multipoles
+  );                    // row length
 
 // Exact integral of |v| over one interval of width dx, with v linear
 // from va (left node) to vb (right node). A sign change inside the
 // interval splits the area into two triangles.
-double scuts_abs_lin_full(const double va, const double vb, const double dx);
+double scuts_abs_lin_full(
+    const double va, // value at left endpoint
+    const double vb, // value at right endpoint
+    const double dx  // interval width
+  );
 
 // The same integral over the first part [0, tt] of the interval only
 // (0 <= tt <= dx): the last, partial interval of an RF numerator.
-double scuts_abs_lin_part(const double va, const double vb, const double dx,
-                          const double tt);
+double scuts_abs_lin_part(
+    const double va, // value at left endpoint
+    const double vb, // value at right endpoint
+    const double dx, // interval width
+    const double tt  // partial width from left
+  );
 #undef SCUTS_RESTRICT
 
 // ----------------------------------------------------------------------------

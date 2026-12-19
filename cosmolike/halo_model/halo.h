@@ -27,25 +27,57 @@ extern "C" {
 #define HALO_FIELD_MATTER 0
 #define HALO_FIELD_CB 1
 
-double hb1nu(const double nu, const double a);
+double hb1nu(
+    const double nu,  // peak height delta_c/sigma_cb(M,a)
+    const double a    // scale factor (unused by the Tinker bias fit)
+  );
 
-double fnu(const double nu, const double a);
+double fnu(
+    const double nu,  // peak height delta_c/sigma_cb(M,a)
+    const double a    // scale factor, 0 < a < 1 (aborts otherwise)
+  );
 
-double conc(const double m, const double a);
+double conc(
+    const double m,  // halo mass in M_sun/h
+    const double a   // scale factor
+  );
 
 double bias_norm(const double a);
 
-double dlognudlogm(const double M, const double a);
+double dlognudlogm(
+    const double M,  // halo mass in M_sun/h
+    const double a   // scale factor
+  );
 
-double u_nfw_c(const double c, const double k, const double m, const double a);
+double u_nfw_c(
+    const double c,  // concentration r_Delta/r_s
+    const double k,  // wavenumber in (c/H0)^-1
+    const double m,  // halo mass in M_sun/h
+    const double a   // scale factor (unused: r_Delta and k are comoving)
+  );
 
-double ngal(const int ni, const double a);
+double ngal(
+    const int ni,   // galaxy redshift bin
+    const double a  // scale factor, 0 < a <= 1
+  );
 
-double bgal(const int ni, const double a);
+double bgal(
+    const int ni,   // galaxy redshift bin
+    const double a  // scale factor, 0 < a <= 1
+  );
 
-double p_gm(const double k, const double a, const int ni);
+double p_gm(
+    const double k,  // positive wavenumber in (c/H0)^-1
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni     // galaxy redshift bin
+  );
 
-double p_gg(const double k, const double a, const int ni, const int nj);
+double p_gg(
+    const double k,  // positive wavenumber in (c/H0)^-1
+    const double a,  // scale factor, 0 < a <= 1
+    const int ni,    // first galaxy bin
+    const int nj     // same galaxy bin as ni
+  );
 
 void set_HOD(const int ni);
 

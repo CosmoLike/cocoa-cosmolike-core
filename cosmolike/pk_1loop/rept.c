@@ -74,7 +74,10 @@
 
 // One 64-byte-aligned row, in elements. Check its byte size before
 // multiplying by the span of a row. malloc1d_generic checks all rows.
-static inline size_t pk_scratch_stride(size_t count, size_t element_size)
+static inline size_t pk_scratch_stride(
+    size_t count,        // elements in an unpadded row
+    size_t element_size  // bytes per element
+  )
 {
   const size_t align = 64;
   if (!element_size || align % element_size) {
@@ -91,7 +94,11 @@ static inline size_t pk_scratch_stride(size_t count, size_t element_size)
 
 // The few pointer assignments for a small matrix require no OpenMP team.
 // The caller frees rows[0], the only owning pointer.
-static inline void pk_scratch_rows(double** rows, int nrows, int cols)
+static inline void pk_scratch_rows(
+    double** rows,  // output pointers to aligned rows
+    int nrows,      // number of rows
+    int cols        // elements used in each row
+  )
 {
   const size_t stride = pk_scratch_stride((size_t)cols, sizeof(double));
   rows[0] = malloc1d_generic((size_t)nrows, stride * sizeof(double));
@@ -136,15 +143,17 @@ static const int minima[] = {590, 644, 685, 707, 723, 736, 746, 754, 761};
 //   multiply it back by P_EH.
 //
 // Side effects: none (local scratch only). Thread-safe.
-void peakaverage_rept(int n,
-                      const double* k,
-                      const double* power,
-                      double h,
-                      double omega_cb,
-                      double omega_b,
-                      double ns,
-                      double rdrag_mpc,
-                      double* smooth)
+void peakaverage_rept(
+    int n,                // number of log-spaced samples
+    const double* k,      // input wavenumbers [n] in h/Mpc
+    const double* power,  // linear power [n] in (Mpc/h)^3
+    double h,             // H0 in units of 100 km/s/Mpc
+    double omega_cb,      // cold matter and baryon density fraction
+    double omega_b,       // baryon density fraction
+    double ns,            // primordial spectral index
+    double rdrag_mpc,     // drag sound horizon in Mpc
+    double* smooth        // no-wiggle power [n] in (Mpc/h)^3
+  )
 {
   if (n < 4 || !k || !power || !smooth) {
     log_fatal("peakaverage_rept: need buffers and at least four nodes");
@@ -307,12 +316,14 @@ void peakaverage_rept(int n,
   free(data[0]);
 }
 
-void continue_rept_power(int n,
-                         const double* k,
-                         const double* p,
-                         int nout,
-                         const double* kout,
-                         double* out)
+void continue_rept_power(
+    int n,               // number of input nodes
+    const double* k,     // input wavenumbers [n] in h/Mpc
+    const double* p,     // input linear power [n] in (Mpc/h)^3
+    int nout,            // number of requested nodes
+    const double* kout,  // target wavenumbers [nout] in h/Mpc
+    double* out          // continued power [nout] in (Mpc/h)^3
+  )
 {
   if (n < 3 || nout < 1 || !k || !p || !kout || !out
       || !isfinite(p[0]) || !isfinite(p[n - 1])
@@ -470,7 +481,10 @@ static double complex tophat_mellin(double omega)
 // The weights, the Mellin kernel and the FFTW plans stay in the
 // file-scope struct norm and are rebuilt only when n changes; a call
 // inside an OpenMP parallel region is fatal.
-double sigma8_rept(int n, const double* power)
+double sigma8_rept(
+    int n,               // number of log-spaced samples
+    const double* power  // linear input spectrum [n] in (Mpc/h)^3
+  )
 {
 #ifdef _OPENMP
   if (omp_in_parallel()) {
@@ -735,7 +749,11 @@ void reset_pt_rept(void)
 //
 // Its phase at the highest frequency sets the low-ringing reciprocal
 // grid; the weights in rept_prepare remove the tilt.
-static double complex rept_mellin(int ell, double tilt, double omega)
+static double complex rept_mellin(
+    int ell,      // spherical Bessel order
+    double tilt,  // real part of the Mellin exponent
+    double omega  // frequency conjugate to ln(k)
+  )
 {
   gsl_sf_result ln_abs_num;
   gsl_sf_result ln_abs_den;
@@ -770,7 +788,12 @@ static double complex rept_mellin(int ell, double tilt, double omega)
 // A change rebuilds grids, kernels and aligned scratch. Every spectrum call
 // overwrites the physical rows, including calls with the same geometry.
 // Serial: pt_rept_moments calls it outside any parallel region.
-static void rept_prepare(int n, double kmin, double kmax, int workers)
+static void rept_prepare(
+    int n,        // number of logarithmic FFTLog samples
+    double kmin,  // lowest wavenumber in h/Mpc
+    double kmax,  // highest wavenumber in h/Mpc
+    int workers   // threads with private FFT buffers
+  )
 {
   if (rept.n == n && rept.kmin == kmin && rept.kmax == kmax
       && rept.workers == workers) {
@@ -1107,7 +1130,10 @@ static void rept_integrands(int shape)
 
 // rept_transform_term: inverse-transform one product row of one shape
 // back to k, in place. Different (shape, term) pairs touch disjoint rows.
-static void rept_transform_term(int shape, int term)
+static void rept_transform_term(
+    int shape,  // 0 for full power, 1 for smooth power
+    int term    // loop term selecting the Bessel order
+  )
 {
   // Each pair gives the Bessel order and whether to subtract the
   // large-separation endpoint. Key both choices by the physical term.
@@ -1321,20 +1347,22 @@ static void rept_assemble_moments(int shape)
 //   4. products at each q: 2 shapes x REPT_NTERM rows (rept_integrands)
 //   5. inverse transforms of every product row back to k
 //   6. assemble the 31 rows, subtract the tree pieces, interpolate to kout
-void pt_rept_moments(int n,
-                     double kmin,
-                     double kmax,
-                     const double* p_full,
-                     const double* p_smooth,
-                     int nk,
-                     const double* kout,
-                     const double* plin_full_out,
-                     const double* plin_smooth_out,
-                     double cutoff,
-                     double rbao,
-                     double* out_full,
-                     double* out_smooth,
-                     double* sigma2_bao)
+void pt_rept_moments(
+    int n,                          // number of uniformly spaced ln(k) samples
+    double kmin,                    // first input k [h/Mpc]
+    double kmax,                    // last input k [h/Mpc]
+    const double* p_full,           // nonnegative full input power [n]
+    const double* p_smooth,         // nonnegative smooth input power [n]
+    int nk,                         // number of requested moment-table nodes
+    const double* kout,             // increasing output k [nk], in h/Mpc
+    const double* plin_full_out,    // full linear power evaluated at kout
+    const double* plin_smooth_out,  // smooth linear power evaluated at kout
+    double cutoff,                  // exp[-(k/cutoff)^2] regulator scale [h/Mpc]
+    double rbao,                    // BAO separation at the anchor [Mpc/h]
+    double* out_full,               // full loop-only moments [31][nk]
+    double* out_smooth,             // smooth loop-only moments [31][nk]
+    double* sigma2_bao              // X(rbao) + Y(rbao)/3 [(Mpc/h)^2]
+  )
 {
   static const int ell[REPT_NXI] = {0, 2, 4, 0, 2, 1, 3, 1, 3};
 
@@ -1398,7 +1426,10 @@ void pt_rept_moments(int n,
         last_k, rept.k[n - 1 - rept.offset[ell] - (rept.fraction[ell] > 0.0)]);
   }
   for (int i = 0; i < nk; i++) {
-    if (!(kout[i] >= kmin && kout[i] <= last_k) || (i && kout[i] <= kout[i - 1])
+    if (!(kout[i] >= kmin &&
+        kout[i] <= last_k) ||
+        (i &&
+        kout[i] <= kout[i - 1])
         || !(plin_full_out[i] >= 0.0) || !isfinite(plin_full_out[i])
         || !(plin_smooth_out[i] >= 0.0) || !isfinite(plin_smooth_out[i])) {
       log_fatal("pt_rept: invalid exterior power or output k[%d]=%g; required "
@@ -1605,10 +1636,10 @@ static const int moment_indices[12][4] = {
 //   factor[1][i] = 1 / pivot (the reduced diagonal) of row i
 //   factor[2][i] = superdiagonal of row i, kept for back substitution
 static void factor_spline_pk(
-  const int count,
-  const double* k,
-  double** factor
-)
+    const int count,  // spline knot count
+    const double* k,  // increasing knot coordinates [count]
+    double** factor   // tridiagonal factors [3,count]
+  )
 {
   for (int index=1; index<count-1; index++) {
     const double left = k[index] - k[index-1];
@@ -1636,12 +1667,12 @@ static void factor_spline_pk(
 }
 
 static void spline_curvature_pk(
-  const int count,
-  const double* k,
-  const double* value,
-  double** factor,
-  double* curve
-)
+    const int count,      // number of spline knots
+    const double* k,      // increasing knot coordinates [count]
+    const double* value,  // values at the knots [count]
+    double** factor,      // tridiagonal factors from factor_spline_pk
+    double* curve         // second derivatives at the knots [count]
+  )
 {
   // The right side is six times the change in adjacent slopes.
   // Forward and backward substitution recover interior M_i.
@@ -1671,14 +1702,14 @@ static void spline_curvature_pk(
 // Both observed grids increase. A single pass finds all interpolation cells.
 // Holding the edge cell extends its cubic through the short AP extrapolation.
 static void spline_map_pk(
-  const int count,
-  const double* k,
-  const int nout,
-  const double* kout,
-  const double scale,
-  int* cell,
-  double** weights
-)
+    const int count,     // number of spline knots
+    const double* k,     // increasing knot coordinates [count]
+    const int nout,      // number of queries
+    const double* kout,  // query coordinates before dilation
+    const double scale,  // scale applied to each query coordinate
+    int* cell,           // left knot of each query [nout]
+    double** weights     // cubic weights [4,nout]
+  )
 {
   // Four weights per target multiply the two values and curvatures.
   // In the cell [k_i, k_(i+1)] of width h the cubic is
@@ -1707,12 +1738,12 @@ static void spline_map_pk(
 }
 
 static inline double sample_spline_pk(
-  const double* value,
-  const double* curve,
-  const int* cell,
-  double** weights,
-  const int out
-)
+    const double* value,  // values at the spline knots
+    const double* curve,  // second derivatives at the knots
+    const int* cell,      // left knot for each query
+    double** weights,     // four cubic weights per query
+    const int out         // query index
+  )
 {
   const int lower = cell[out];
   // S(x) combines endpoint values with h^2 M/6 corrections;
@@ -1724,8 +1755,14 @@ static inline double sample_spline_pk(
 // Cubic interpolation shared by the BAO filter and projection. The caller
 // supplies strictly increasing source nodes and sorted targets. Extending
 // the endpoint polynomial reproduces the release's extrapolating cubic.
-void interpolate_rept_spline(int n, const double* x, const double* y,
-                             int nout, const double* xout, double* out)
+void interpolate_rept_spline(
+    int n,               // number of spline knots
+    const double* x,     // increasing knot coordinates [n]
+    const double* y,     // sampled values at the knots [n]
+    int nout,            // number of requested values
+    const double* xout,  // ordered query coordinates [nout]
+    double* out          // interpolated values [nout]
+  )
 {
   if (n < 4 || nout < 1 || !x || !y || !xout || !out) {
     log_fatal("interpolate_rept_spline: invalid buffers or grid dimensions");
@@ -1788,24 +1825,24 @@ void interpolate_rept_spline(int n, const double* x, const double* y,
 // Side effects: none at file scope (local scratch only). Exits on a
 // nonfinite output, reporting the first one in output order.
 void multipoles_rept_grid(
-  const int nk,
-  const double* k,
-  const double* loop_full,
-  const double* loop_smooth,
-  const double* pcb,
-  const double* pnw,
-  const double* growth_rate,
-  const double growth_squared,
-  const double sigma2_bao,
-  const double qparallel,
-  const double qperp,
-  const int nmu,
-  const int nout,
-  const double* kout,
-  double* poles,
-  const int first,
-  const int nproject
-)
+    const int nk,                 // number of true-k nodes, at least four
+    const double* k,              // positive increasing intrinsic k grid [nk]
+    const double* loop_full,      // unresummed full anchor moments [31][nk]
+    const double* loop_smooth,    // unresummed smooth anchor moments [31][nk]
+    const double* pcb,            // linear cold-matter power at tracer z [nk]
+    const double* pnw,            // smooth part of that same power [nk]
+    const double* growth_rate,    // sqrt(P_theta_cb/P_cb) on the true k grid
+    const double growth_squared,  // P_cb(1,z)/P_cb(1,z_anchor), k=1 h/Mpc
+    const double sigma2_bao,      // anchor X(110)+Y(110)/3, in (Mpc/h)^2
+    const double qparallel,       // line-of-sight AP dilation
+    const double qperp,           // transverse AP dilation
+    const int nmu,                // nodes on one hemisphere of the 2*nmu rule
+    const int nout,               // number of observed output nodes
+    const double* kout,           // positive increasing observed k grid [nout]
+    double* poles,                // caller-owned [3][19][nout]
+    const int first,              // original observed core starts at k[first]
+    const int nproject            // number of unextended observed core nodes
+  )
 {
   // Limit the full Gauss-Legendre table to 8192 nodes. Only half
   // need storage because the projected multipoles are even.
@@ -1846,7 +1883,8 @@ void multipoles_rept_grid(
   for (int row=0; row<REPT_LOOP_MOMENTS; row++) {
     for (int index=0; index<nk; index++) {
       const size_t address = (size_t)row*nk+index;
-      if (!isfinite(loop_full[address]) || !isfinite(loop_smooth[address])) {
+      if (!isfinite(loop_full[address]) ||
+          !isfinite(loop_smooth[address])) {
         log_fatal("multipoles_rept: nonfinite full or smooth anchor moment "
                   "at row %d k-index %d", row, index);
         exit(EXIT_FAILURE);
@@ -2125,22 +2163,22 @@ void multipoles_rept_grid(
 // release does: the core is the full table (first = 0, nproject = nk),
 // with no AP margins.
 void multipoles_rept(
-  int nk,
-  const double* k,
-  const double* loop_full,
-  const double* loop_smooth,
-  const double* pcb,
-  const double* pnw,
-  const double* growth_rate,
-  double growth_squared,
-  double sigma2_bao,
-  double qparallel,
-  double qperp,
-  int nmu,
-  int nout,
-  const double* kout,
-  double* poles
-)
+    int nk,                     // number of true-k nodes, at least four
+    const double* k,            // positive increasing intrinsic k grid [nk]
+    const double* loop_full,    // unresummed full anchor moments [31][nk]
+    const double* loop_smooth,  // unresummed smooth anchor moments [31][nk]
+    const double* pcb,          // linear cold-matter power at tracer z [nk]
+    const double* pnw,          // smooth part of that same power [nk]
+    const double* growth_rate,  // sqrt(P_theta_cb/P_cb) on the true k grid
+    double growth_squared,      // P_cb(1,z)/P_cb(1,z_anchor), k=1 h/Mpc
+    double sigma2_bao,          // anchor X(110)+Y(110)/3, in (Mpc/h)^2
+    double qparallel,           // line-of-sight AP dilation
+    double qperp,               // transverse AP dilation
+    int nmu,                    // nodes on one hemisphere of the 2*nmu rule
+    int nout,                   // number of observed output nodes
+    const double* kout,         // positive increasing observed k grid [nout]
+    double* poles               // caller-owned [3][19][nout]
+  )
 {
   multipoles_rept_grid(nk, k, loop_full, loop_smooth, pcb, pnw, growth_rate,
                        growth_squared, sigma2_bao, qparallel, qperp, nmu,

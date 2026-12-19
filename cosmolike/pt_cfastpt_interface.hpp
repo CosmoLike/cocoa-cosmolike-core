@@ -26,20 +26,20 @@ int get_fastpt_nodes();
 // kmax and cutoff in h/Mpc, the spectra and sigma4 in (Mpc/h)^3. They are
 // stored in code units: k times coverH0, spectra over coverH0^3.
 void set_IA_PS(
-    const arma::Col<double>& PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const int N
+    const arma::Col<double>& PS, // IA FAST-PT spectra [12, N], row-major
+    const double kmin,           // minimum wavenumber [h/Mpc]
+    const double kmax,           // maximum wavenumber [h/Mpc]
+    const double cutoff,         // stored cutoff [h/Mpc]; not read by table
+    const int N                  // wavenumber nodes per spectrum
   );
 
 void set_bias_PS(
-    const arma::Col<double>& PS,
-    const double kmin,
-    const double kmax,
-    const double cutoff,
-    const double sigma4,
-    const int N
+    const arma::Col<double>& PS, // bias FAST-PT spectra [8, N], row-major
+    const double kmin,           // minimum wavenumber [h/Mpc]
+    const double kmax,           // maximum wavenumber [h/Mpc]
+    const double cutoff,         // stored cutoff [h/Mpc]; not read by table
+    const double sigma4,         // bias loop variance [(Mpc/h)^3]
+    const int N                  // wavenumber nodes per spectrum
   );
 
 // Set the FAST-PT internal fraction and output grid boost from the global

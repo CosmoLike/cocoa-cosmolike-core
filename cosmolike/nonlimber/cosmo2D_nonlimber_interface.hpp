@@ -35,8 +35,8 @@ void init_lmax_nonlimber(
 // boost 1 the galaxy C_l use them divided by 1 + 2 (boost - 1).
 // Cluster-cluster and cluster-galaxy projections use the base gg tolerance.
 void init_nonlimber_tolerance(
-    const double gg_tol,
-    const double gs_tol
+    const double gg_tol, // galaxy-clustering non-Limber tolerance
+    const double gs_tol  // galaxy-shear non-Limber tolerance
   );
 
 // the effective galaxy (gg, gs) tolerances after the boost division
@@ -46,9 +46,9 @@ std::tuple<double, double> get_nonlimber_tolerance();
 // flag 0 = FKEM (default, bit-identical), 1 = low-rank DD; nrank = SVD
 // ranks kept per lens bin (1..16); lmax = the path's own non-Limber cap
 void init_lowrank_nonlimber_gg(
-    const int flag,
-    const int nrank,
-    const int lmax
+    const int flag,  // enable low-rank galaxy-clustering correction
+    const int nrank, // maximum retained low-rank terms
+    const int lmax   // last multipole in the selected range
   );
 
 } // namespace cosmolike_interface

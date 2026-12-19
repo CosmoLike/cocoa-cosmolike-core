@@ -286,11 +286,15 @@ struct physics_projection_batch_3pcf {
 };
 
 static physics_power_row prepare_power_row(
-  const physics_model_3pcf* model,
-  double z,
-  int mode
-);
-static void triangle_physics(double first, double second, double third);
+    const physics_model_3pcf* model,  // owner of the power tables
+    double z,                         // redshift of the row
+    int mode                          // 0 linear*D^2, 1 nonlinear(z=0)*D^2, 2 nonlinear(z)
+  );
+static void triangle_physics(
+    double first,   // first wavevector length
+    double second,  // second wavevector length
+    double third    // third wavevector length
+  );
 
 
 // ---------------------------------------------------------------------------
@@ -561,7 +565,10 @@ static physics_spline uniform_storage(
 // boosted_count: the node count after refining each original interval
 // into boost uniform pieces; the guard keeps the multiplication from
 // overflowing int.
-static int boosted_count(const int original, const int boost)
+static int boosted_count(
+    const int original,  // nodes before refinement
+    const int boost      // subintervals per original interval
+  )
 {
   if (!(boost >= 1 && original >= 2
         && original - 1 <= (INT_MAX - 1)/boost)) {
@@ -1051,7 +1058,8 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   // The line of sight ends at the last background redshift. A positive
   // start keeps every node away from the observer, where the 1/chi
   // factors of the projection diverge.
-  if (!(input->los_zmin > 0.0 && input->los_zmin < input->z[input->nz - 1])) {
+  if (!(input->los_zmin > 0.0 &&
+      input->los_zmin < input->z[input->nz - 1])) {
     log_fatal("physics_3pcf: los_zmin = %g must lie inside (0, %g), the "
       "supplied redshift range", input->los_zmin, input->z[input->nz - 1]);
     exit(1);
@@ -1558,7 +1566,10 @@ static double read_power_row_log(
 // ---------------------------------------------------------------------------
 // read_power_row: the prepared-row evaluation of read_power_row_log,
 // taking the wave number itself rather than its logarithm.
-static double read_power_row(const physics_power_row* row, const double k)
+static double read_power_row(
+    const physics_power_row* row,  // prepared spectrum at fixed redshift
+    const double k                 // wavenumber in h/Mpc
+  )
 {
   return read_power_row_log(row, log(k));
 }
@@ -3041,9 +3052,9 @@ double physics_projected_puv_extension_3pcf(
 // same_ia_parameters: exact field comparison; a batch requires
 // identical IA settings, not merely physically equivalent ones.
 static int same_ia_parameters(
-  const physics_ia_3pcf* first,
-  const physics_ia_3pcf* second
-)
+    const physics_ia_3pcf* first,  // first alignment prescription
+    const physics_ia_3pcf* second  // second prescription to compare
+  )
 {
   return first->a1 == second->a1 && first->eta1 == second->eta1
     && first->a2 == second->a2 && first->eta2 == second->eta2
@@ -3475,14 +3486,14 @@ static void evaluate_batch_power_3pcf(
 
 // The ordinary entry keeps every direct call on the original path.
 void physics_projection_batch_evaluate_3pcf(
-  const physics_projection_batch_3pcf* batch,
-  const double ell1,
-  const double ell2,
-  const double ell3,
-  const int component,
-  const int puv_extension,
-  double* out
-)
+    const physics_projection_batch_3pcf* batch,  // shared immutable preparation
+    const double ell1,                           // first angular Fourier side
+    const double ell2,                           // second angular Fourier side
+    const double ell3,                           // closing side with PUV corner handling
+    const int component,                         // total=0, NLA baseline=1, residual IA=2
+    const int puv_extension,                     // nonzero keeps fastnc's PUV corner continuation
+    double* out                                  // [nprojection], one private buffer per caller
+  )
 {
   evaluate_batch_power_3pcf(batch, ell1, ell2, ell3, component,
     puv_extension, out, NULL, NULL);
@@ -3503,12 +3514,12 @@ int physics_radial_count_3pcf(const physics_model_3pcf* model)
 // Fill one perimeter slice with the exact first- and second-leg power
 // reads used by ia_prepared. The caller owns [npu,nlos] doubles.
 void physics_projection_batch_prepare_puv_legs_3pcf(
-  const physics_projection_batch_3pcf* batch,
-  const double perimeter,
-  const double* pu,
-  const int npu,
-  double* table
-)
+    const physics_projection_batch_3pcf* batch,  // shared line-of-sight weights
+    const double perimeter,                      // angular triangle perimeter
+    const double* pu,                            // PU grid for this perimeter
+    const int npu,                               // number of PU samples
+    double* table                                // output power by leg and distance
+  )
 {
   if (!(batch && batch->first && pu && table && npu > 0
         && isfinite(perimeter) && perimeter > 0.0)) {
@@ -3551,14 +3562,14 @@ void physics_projection_batch_prepare_puv_legs_3pcf(
 // original corner guard, third-leg read and node/term sums stay in the
 // common evaluator above.
 void physics_projection_batch_evaluate_puv_legs_3pcf(
-  const physics_projection_batch_3pcf* batch,
-  const double ell1,
-  const double ell2,
-  const double ell3,
-  const double* first_power,
-  const double* second_power,
-  double* out
-)
+    const physics_projection_batch_3pcf* batch,  // shared line-of-sight weights
+    const double ell1,                           // first angular side
+    const double ell2,                           // second angular side
+    const double ell3,                           // closing angular side
+    const double* first_power,                   // first leg power at each radial node
+    const double* second_power,                  // second leg power at each radial node
+    double* out                                  // one prediction per source triplet
+  )
 {
   if (!(first_power && second_power)) {
     log_fatal("physics_3pcf: missing prepared PUV leg powers");

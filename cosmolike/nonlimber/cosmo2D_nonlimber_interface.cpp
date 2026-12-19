@@ -297,7 +297,10 @@ void init_lmax_nonlimber(const int lmax)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_nonlimber_tolerance(const double gg_tol, const double gs_tol)
+void init_nonlimber_tolerance(
+    const double gg_tol, // galaxy-clustering non-Limber tolerance
+    const double gs_tol  // galaxy-shear non-Limber tolerance
+  )
 {
   static constexpr std::string_view fname = "init_nonlimber_tolerance"sv;
   debug("{}: {}", fname, errbegins);
@@ -366,8 +369,11 @@ std::tuple<double, double> get_nonlimber_tolerance()
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_lowrank_nonlimber_gg(const int flag, const int nrank,
-                               const int lmax)
+void init_lowrank_nonlimber_gg(
+    const int flag,  // enable low-rank galaxy-clustering correction
+    const int nrank, // maximum retained low-rank terms
+    const int lmax   // last multipole in the selected range
+  )
 {
   static constexpr std::string_view fname = "init_lowrank_nonlimber_gg"sv;
   debug("{}: {}", fname, errbegins);

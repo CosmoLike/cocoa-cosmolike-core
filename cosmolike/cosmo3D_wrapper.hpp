@@ -17,11 +17,17 @@ namespace cosmolike_interface
 double growfac_cpp(const double a);
 
 // linear matter power P_lin(k, a): k in (c/H0)^-1, result in (c/H0)^3
-double p_lin_cpp(const double k, const double a);
+double p_lin_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a  // scale factor, 0 < a <= 1
+  );
 
 // matter power spectrum of the run mode (nonlinear unless the run mode is
 // "linear"; the 2-halo term of p_gm/p_gg uses it); units as p_lin_cpp
-double Pdelta_cpp(const double k, const double a);
+double Pdelta_cpp(
+    const double k, // wavenumber [(c/H0)^-1]
+    const double a  // scale factor, 0 < a <= 1
+  );
 
 }  // namespace cosmolike_interface
 #endif

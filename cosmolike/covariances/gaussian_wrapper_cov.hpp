@@ -114,10 +114,19 @@ double covariance_noise_pair_cpp(
 // Shared input checks of the notebook wrappers, defined in
 // covariances/gaussian_wrapper_cov.cpp. Every check stops the process
 // (critical + exit) on invalid input.
-void vector_cov(const arma::Col<double>&, const char*);
-void matrix_cov(const arma::Mat<double>&, const char*);
+void vector_cov(
+    const arma::Col<double>&, // input vector to check
+    const char*               // name for error messages
+  );
+void matrix_cov(
+    const arma::Mat<double>&, // input matrix to check
+    const char*               // name for error messages
+  );
 void notebook_quadrature_cov(int);
-void raw_mask_cov(const arma::Col<double>&, double);
+void raw_mask_cov(
+    const arma::Col<double>&, // raw mask spectrum
+    double                    // footprint area [sr]
+  );
 
 }
 #endif

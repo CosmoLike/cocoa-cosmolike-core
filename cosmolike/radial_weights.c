@@ -29,7 +29,11 @@
 // Returns:
 //   convergence kernel value at (a, nz).
 // ---------------------------------------------------------------------------
-double W_kappa(const double a, const double fK, const int nz) 
+double W_kappa(
+    const double a,  // cosmic scale factor
+    const double fK, // comoving angular distance f_K(chi) [c/H0]
+    const int nz     // source tomographic bin index (0 .. shear_nbin-1)
+  )
 {
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");
@@ -60,7 +64,11 @@ double W_kappa(const double a, const double fK, const int nz)
 // Returns:
 //   magnification kernel value at (a, nz).
 // ---------------------------------------------------------------------------
-double W_mag(double a, double fK, int nz) 
+double W_mag(
+    double a,  // cosmic scale factor
+    double fK, // comoving angular distance f_K(chi) [c/H0]
+    int nz     // lens tomographic bin index (0 .. clustering_nbin-1)
+  )
 {
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");
@@ -90,7 +98,12 @@ double W_mag(double a, double fK, int nz)
 // Returns:
 //   n_i(chi(a)), the lens density per unit comoving distance.
 // ---------------------------------------------------------------------------
-double W_gal(double a, int ni, double hoverh0) {
+double W_gal(
+    double a,       // cosmic scale factor
+    int ni,         // lens tomographic bin index (0 .. clustering_nbin-1)
+    double hoverh0  // H(a)/H0, supplied by the caller (avoids recomputation)
+  )
+{
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");
     exit(1);
@@ -120,7 +133,11 @@ double W_gal(double a, int ni, double hoverh0) {
 // Returns:
 //   n_i(chi(a)), the source density per unit comoving distance.
 // ---------------------------------------------------------------------------
-double W_source(double a, int ni, double hoverh0)
+double W_source(
+    double a,       // cosmic scale factor
+    int ni,         // source tomographic bin index (0 .. shear_nbin-1)
+    double hoverh0  // H(a)/H0, supplied by the caller (avoids recomputation)
+  )
 {
   if (!(a>0) || !(a<1)) {
     log_fatal("a>0 and a<1 not true");
@@ -201,7 +218,12 @@ double f_rsd(double a)
 // Returns:
 //   RSD kernel value.
 // ---------------------------------------------------------------------------
-double W_RSD(double l, double a0, double a1, int ni) 
+double W_RSD(
+    double l,  // RSD multipole argument, ell + 0.5
+    double a0, // scale factor of the first evaluation point, 0 < a0 < 1
+    double a1, // scale factor of the second evaluation point, 0 < a1 < 1
+    int ni     // lens tomographic bin index (0 .. clustering_nbin-1)
+  )
 {
   if (!(a0>0) || !(a0<1)) {
     log_fatal("a>0 and a<1 not true");
@@ -235,7 +257,12 @@ double W_RSD(double l, double a0, double a1, int ni)
 // Returns:
 //   the kernel value.
 // ---------------------------------------------------------------------------
-double W_RSD_unit(double l, double a0, double a1, int ni)
+double W_RSD_unit(
+    double l,  // angular multipole
+    double a0, // first scale-factor node
+    double a1, // second scale-factor node
+    int ni     // tomographic bin index
+  )
 {
   if (!(a0>0) || !(a0<1)) {
     log_fatal("a>0 and a<1 not true");

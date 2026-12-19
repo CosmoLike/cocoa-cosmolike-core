@@ -350,7 +350,8 @@ void set_nuisance_hod_cpp(
     }
   }
   if (!(hod(1) > 0.0) || !std::isfinite(gc) || !(gc > 0.0)) {
-    spdlog::critical("set_nuisance_hod_cpp: sigma_lgM and gc must be finite and > 0");
+    spdlog::critical(
+        "set_nuisance_hod_cpp: sigma_lgM and gc must be finite and > 0");
     exit(1);
   }
   if (!(hod(0) >= 10.0 && hod(0) <= 16.0) || !(hod(5) >= 0.0)) {

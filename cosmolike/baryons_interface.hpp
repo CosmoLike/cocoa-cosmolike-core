@@ -53,7 +53,10 @@ class BaryonScenario
 
     // record the library file, then register the scenarios; a token
     // "root-a-b" expands to the tags min(a,b) .. max(a,b) - 1
-    void set_scenarios(std::string data_sims, std::string scenarios);
+    void set_scenarios(
+        std::string data_sims, // HDF5 simulation library path
+        std::string scenarios  // scenario labels to register
+      );
 
     // register the scenarios of a list separated by "/", space or tab
     void set_scenarios(std::string scenarios);
@@ -67,7 +70,10 @@ class BaryonScenario
     arma::Mat<double> get_pcs() const;
 
     // one entry: row = data-vector entry (full layout), col = PC index
-    double get_pcs(const int row, const int col) const;
+    double get_pcs(
+        const int row, // full data-vector row
+        const int col  // baryon principal-component index
+      ) const;
 
     // path recorded by set_sims_file
     std::string get_allsims_file() const;
@@ -88,7 +94,10 @@ class BaryonScenario
 };
 
 // reads the scenario from the given simulation library file
-void init_baryons_contamination(std::string sim, std::string all_sims_file);
+void init_baryons_contamination(
+    std::string sim,           // simulation label or path
+    std::string all_sims_file  // HDF5 simulation library path
+  );
 
 // resolves the scenario name against the built-in simulation list
 void init_baryons_contamination(std::string sim);

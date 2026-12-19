@@ -8,9 +8,13 @@
 namespace cosmolike_interface
 {
 
-void IPk::set_data(const arma::vec& data, const arma::mat& window,
-                   const arma::mat& covariance, const arma::vec& k,
-                   unsigned int nbao)
+void IPk::set_data(
+    const arma::vec& data,       // observed power-spectrum data vector
+    const arma::mat& window,     // survey window matrix mapping theory to data
+    const arma::mat& covariance, // observed data covariance matrix
+    const arma::vec& k,          // wavenumber [h/Mpc]
+    unsigned int nbao            // number of BAO ratios appended to theory
+  )
 {
   // Window rows label the observed powers and BAO ratios. Its columns
   // label all k nodes for each of the three theory multipoles, then BAO.
@@ -19,19 +23,23 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
     throw std::invalid_argument(
       "IPk: covariance must be square with one row per measurement");
   }
-  if (window.n_rows != data.n_elem || window.n_cols != 3 * k.n_elem + nbao ||
-      nbao > data.n_elem || (k.is_empty() != (nbao == data.n_elem))) {
+  if (window.n_rows != data.n_elem ||
+      window.n_cols != 3 * k.n_elem + nbao ||
+      nbao > data.n_elem ||
+      (k.is_empty() != (nbao == data.n_elem))) {
     throw std::invalid_argument(
       "IPk: incompatible data, window, theory grid and BAO sizes");
   }
 
   // Values: finite inputs, an increasing positive k grid, and positive
   // variances (the correlation below divides by every sigma_i).
-  if (!data.is_finite() || !window.is_finite() || !covariance.is_finite()) {
+  if (!data.is_finite() || !window.is_finite() ||
+      !covariance.is_finite()) {
     throw std::invalid_argument(
       "IPk: non-finite measurement, window or covariance");
   }
-  if (!k.is_finite() || arma::any(k <= 0.0) || !k.is_sorted("strictascend")) {
+  if (!k.is_finite() || arma::any(k <= 0.0) ||
+      !k.is_sorted("strictascend")) {
     throw std::invalid_argument(
       "IPk: k must be positive, finite and strictly increasing");
   }
@@ -105,7 +113,9 @@ arma::vec IPk::get_k() const
 }
 
 arma::vec IPk::compute_data_vector(
-  const arma::mat& poles, const arma::vec& bao) const
+    const arma::mat& poles, // P0, P2, P4 columns on the survey k grid
+    const arma::vec& bao    // BAO ratios appended after the multipoles
+  ) const
 {
   if (this->data_.is_empty()) {
     throw std::logic_error(
@@ -140,14 +150,18 @@ arma::vec IPk::compute_data_vector(
   return result;
 }
 
-void IPk::set_basis(const arma::mat& raw_basis, const arma::vec& bao)
+void IPk::set_basis(
+    const arma::mat& raw_basis, // unwindowed power-spectrum basis columns
+    const arma::vec& bao        // BAO ratios appended after the multipoles
+  )
 {
   if (this->data_.is_empty()) {
     throw std::logic_error(
       "IPk: call set_data before installing the power-spectrum basis");
   }
   const arma::uword npoles = 3 * this->k_.n_elem;
-  if (raw_basis.n_rows != npoles || raw_basis.n_cols != REPT_POWER_COLUMNS ||
+  if (raw_basis.n_rows != npoles ||
+      raw_basis.n_cols != REPT_POWER_COLUMNS ||
       bao.n_elem != this->nbao_) {
     throw std::invalid_argument(
       "IPk: expected a (3*nk, 19) REPT basis and the installed BAO count");
@@ -183,7 +197,8 @@ arma::vec IPk::compute_data_vector_from_coefficients(
     throw std::logic_error(
       "IPk: call set_basis after installing the measurement");
   }
-  if (coefficients.n_elem != REPT_POWER_COLUMNS || !coefficients.is_finite()) {
+  if (coefficients.n_elem != REPT_POWER_COLUMNS ||
+      !coefficients.is_finite()) {
     throw std::invalid_argument("IPk: expected 19 finite REPT coefficients");
   }
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;

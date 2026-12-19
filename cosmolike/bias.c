@@ -32,14 +32,13 @@
 // The last two models read slots 0 (and 1) of row 0 only, one curve
 // shared by all bins.
 //
-// Parameters:
-//   z  - redshift
-//   ni - clustering bin index
-//
 // Returns:
 //   b1, dimensionless
 // ---------------------------------------------------------------------------
-double gb1(const double z, const int ni)
+double gb1(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  )
 { // g = galaxy, b1 = linear galaxy bias
   if (ni < -1 || ni >= redshift.clustering_nbin ||
       (-1 == ni && B1_GROWTH_SCALING != like.galaxy_bias_model[GB_B1] &&
@@ -68,8 +67,9 @@ double gb1(const double z, const int ni)
     case B1_PER_BIN_PASS_EVOLV:
     {
       const double growth_ratio = growfac(1. / (z + 1.)) /
-                growfac(1. / (1. + 0.5 * (redshift.clustering_zdist_z[RANGE_MIN][ni] +
-                                          redshift.clustering_zdist_z[RANGE_MAX][ni])));
+          growfac(1. / (1. + 0.5 * (
+              redshift.clustering_zdist_z[RANGE_MIN][ni] +
+              redshift.clustering_zdist_z[RANGE_MAX][ni])));
       
       b1 = (nuisance.gb[GB_B1][ni] - 1.) / growth_ratio + 1.;
       break;
@@ -108,14 +108,13 @@ double gb1(const double z, const int ni)
 // The second form is the fit of b2(b1) of Lazeyras et al. 2016
 // (arXiv:1511.01096, Eq. 5.2).
 //
-// Parameters:
-//   z  - redshift
-//   ni - clustering bin index
-//
 // Returns:
 //   b2, dimensionless
 // ---------------------------------------------------------------------------
-double gb2(const double z, const int ni)
+double gb2(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  )
 { // g = galaxy, b2 = non-linear galaxy bias
   if (ni < -1 || ni >= redshift.clustering_nbin ||
       (-1 == ni && B2_FROM_B1 != like.galaxy_bias_model[GB_B2]))
@@ -162,14 +161,13 @@ double gb2(const double z, const int ni)
 // The second form is the coevolution value for a bias that is local in
 // Lagrangian space (Saito et al. 2014, arXiv:1405.1447).
 //
-// Parameters:
-//   z  - redshift
-//   ni - clustering bin index
-//
 // Returns:
 //   bs2, dimensionless
 // ---------------------------------------------------------------------------
-double gbs2(const double z, const int ni)
+double gbs2(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  )
 {
   if (ni < -1 || ni >= redshift.clustering_nbin ||
       (-1 == ni && BS2_FROM_B1 != like.galaxy_bias_model[GB_BS2]))
@@ -219,14 +217,13 @@ double gbs2(const double z, const int ni)
 // The normalization of that fixed row (tab_d1d3 in pt_cfastpt.c)
 // therefore decides which of the two conventions the product follows.
 //
-// Parameters:
-//   z  - redshift
-//   ni - clustering bin index
-//
 // Returns:
 //   b3, dimensionless
 // ---------------------------------------------------------------------------
-double gb3(const double z, const int ni)
+double gb3(
+    const double z, // redshift
+    const int ni    // clustering bin index
+  )
 {
   if (ni < -1 || ni >= redshift.clustering_nbin ||
       (-1 == ni && B3_FROM_B1 != like.galaxy_bias_model[GB_B3NL]))
@@ -266,14 +263,13 @@ double gb3(const double z, const int ni)
 // (BMAG_PER_BIN, the only model); z is unused. Dimensionless: the callers
 // multiply the magnification kernel W_mag (radial_weights.c) by it.
 //
-// Parameters:
-//   z  - redshift (unused)
-//   ni - clustering bin index
-//
 // Returns:
 //   the magnification-bias coefficient
 // ---------------------------------------------------------------------------
-double gbmag(const double z __attribute__((unused)), const int ni)
+double gbmag(
+    const double z __attribute__((unused)), // redshift (unused)
+    const int ni                            // clustering bin index
+  )
 {
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     log_fatal("error in selecting bin number ni = %d", ni);
@@ -306,14 +302,13 @@ double gbmag(const double z __attribute__((unused)), const int ni)
 // With k in H0/c units, bK carries (c/H0)^2. set_nuisance_bias_fastpt
 // (bias_interface.cpp) stores it without a unit conversion.
 //
-// Parameters:
-//   z  - redshift (unused)
-//   ni - clustering bin index
-//
 // Returns:
 //   bK in (c/H0)^2
 // ---------------------------------------------------------------------------
-double gbK(const double z __attribute__((unused)), const int ni)
+double gbK(
+    const double z __attribute__((unused)), // redshift (unused)
+    const int ni                            // clustering bin index
+  )
 {
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     log_fatal("error in selecting bin number ni = %d", ni);
