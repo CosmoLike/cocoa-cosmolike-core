@@ -739,6 +739,7 @@ def variants(
     active,  # retained probe names in raw block order
     gg_cap_source="strict",  # strict cap or the survey's production low-rank cap
     extend_shear_quadrature=False,  # additional reference pairs for ss and ks
+    shear_orders=None,  # optional actual node count at each shear trial
 ):
     """Return one-control projection trials and matched Limber comparisons.
 
@@ -924,6 +925,10 @@ def variants(
             if z_factor != 1 or k_factor != 1:
                 like.set_cosmo_related()
             value = np.asarray(read_vector(), dtype=float).copy()
+            if shear_orders is not None and "ss" in active_names:
+                if name.startswith(("grid:integration_accuracy_ss=", "integration_accuracy_ss=")):
+                    factor = state["factors"]["integration_accuracy_ss"]
+                    shear_orders[factor] = ci.get_shear_quadrature_nodes()
             if value.shape != original.shape or not np.isfinite(value).all():
                 raise AssertionError(
                     f"{name}: vector shape {value.shape} and finiteness must "
@@ -951,6 +956,9 @@ def variants(
         )
     results = OrderedDict()
     results["ordinary"] = original
+
+    if shear_orders is not None and "ss" in active_names:
+        shear_orders[factors["integration_accuracy_ss"]] = ci.get_shear_quadrature_nodes()
 
     for name in active_names:
         key = f"integration_accuracy_{name.lower()}"
@@ -2013,14 +2021,34 @@ def choose_grids(
         # Select one stable reference pair for all points. The optional
         # longer shear ladder is used only when a coarser pair is unstable.
         low, high = "x4", "x8"
-        if "x32" in values and max(gathered["x4_to_x8"]) >= LIMIT:
+        if control == "integration_accuracy_ss" and "nodes" in rows[0][control]:
+            # A close pair of cutoffs can promote both requests to the
+            # same grid. Equal predictions then tell us nothing about
+            # convergence. Require a genuinely finer reference for every row.
+            orders = [row[control]["nodes"] for row in rows]
+            for first, second in (("x4", "x8"), ("x16", "x32"), ("x128", "x256")):
+                if second not in values:
+                    break
+                low, high = first, second
+                collapsed = [
+                    i for i, n in enumerate(orders)
+                    if n[low] <= 0 or n[high] <= n[low]
+                ]
+                if not collapsed and max(gathered[f"{low}_to_{high}"]) < LIMIT:
+                    break
+            failed = [i for i, n in enumerate(orders) if 0 in n.values()]
+            if failed or collapsed:
+                reference_pairs[control] = [low, high]
+                selected[control] = None
+                unresolved[control] = {
+                    "reason": "unresolved_cutoff" if failed else "same_shear_grid",
+                    "points": failed or collapsed,
+                }
+                continue
+        elif "x32" in values and max(gathered["x4_to_x8"]) >= LIMIT:
             low, high = "x16", "x32"
             if "x256" in values and max(gathered["x16_to_x32"]) >= LIMIT:
                 low, high = "x128", "x256"
-                print(f"  {control}   max Δχ²   ×4 vs ×8 {max(gathered['x4_to_x8']):.6g}   "
-                      f"×16 vs ×32 {max(gathered['x16_to_x32']):.6g}   "
-                      f"×128 vs ×256 {max(gathered['x128_to_x256']):.6g} "
-                      f"over all {len(rows)} points")
         reference_pairs[control] = [low, high]
         # If the finest pair itself disagrees, neither ordinary nor x2 can
         # be certified against a stable numerical target.

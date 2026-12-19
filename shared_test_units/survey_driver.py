@@ -971,12 +971,14 @@ def evaluate(
                     from .survey_points_and_blocks import variants
                     from .survey_points_and_blocks import grid_scores
 
+                    orders = {}
                     vectors = variants(
                         like=like,
                         ci=ci,
                         read_vector=read,
                         active=case.active,
                         gg_cap_source=declarations["projection_gg_cap"],
+                        shear_orders=orders,
                         extend_shear_quadrature=case.extend_shear_quadrature,
                     )
                     if layout is not None:
@@ -989,6 +991,11 @@ def evaluate(
                             compare_svd=0 == int(getattr(like, "include_HOD_GX", 0)),
                         )
                     row["grid_scores"] = grid_scores(vectors=vectors, precision=precision)
+                    if orders:
+                        shear = row["grid_scores"]["integration_accuracy_ss"]
+                        shear["nodes"] = {
+                            level: orders[value] for level, value in shear["values"].items()
+                        }
                     row["distances"] = projection_distances(
                         vectors=vectors,
                         precision=precision,
@@ -1389,6 +1396,9 @@ def report_projection(
     for row in rows:
         grid_scores.append(row["grid_scores"])
     grid = choose_grids(rows=grid_scores)
+    if "nodes" in grid_scores[0].get("integration_accuracy_ss", {}):
+        grid["shear_nodes"] = [item["integration_accuracy_ss"]["nodes"]
+                               for item in grid_scores]
     save(path=folder / "grid_selection.json", value=grid)
 
     # Save diagnostics even for an unstable reference. The exception must

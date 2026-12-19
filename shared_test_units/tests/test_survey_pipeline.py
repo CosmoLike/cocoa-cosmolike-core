@@ -2195,6 +2195,52 @@ class TestSurveyRefinement(unittest.TestCase):
         self.assertIsNone(choice["selected"]["pk_k_refinement"])
         self.assertEqual(choice["unresolved"]["pk_k_refinement"]["points"], [3])
 
+    def test_shear_comparison_requires_distinct_grids(self):
+        """Equal predictions cannot certify two requests using the same nodes."""
+        key = "integration_accuracy_ss"
+        score = {
+            "values": {"ordinary": 1, "x2": 2, "x4": 4, "x8": 8},
+            "ordinary_to_x4": 0.01,
+            "ordinary_to_x8": 0.01,
+            "x2_to_x4": 0.01,
+            "x2_to_x8": 0.01,
+            "x4_to_x8": 0.0,
+        }
+        rows = [{key: dict(score, nodes={"ordinary": 256, "x2": 512,
+                                       "x4": 1024, "x8": 2048})} for _ in range(50)]
+        # The fourth row needed 2,048 nodes even in the nominal x4 call.
+        nodes = rows[3][key]["nodes"]
+        nodes["x4"] = 2048
+        choice = choose_grids(rows=rows)
+        self.assertEqual(choice["unresolved"][key]["points"], [3])
+        self.assertEqual(choice["unresolved"][key]["reason"], "same_shear_grid")
+        self.assertIsNone(choice["selected"][key])
+
+        # A zero readback marks a cutoff still unresolved at the limit.
+        nodes["x4"] = 1024
+        nodes["ordinary"] = 0
+        choice = choose_grids(rows=rows)
+        self.assertEqual(choice["unresolved"][key]["reason"], "unresolved_cutoff")
+        self.assertIsNone(choice["selected"][key])
+
+    def test_shear_fallback_uses_the_next_reference_pair(self):
+        """Use the same finer pair at all points if one bank row needs it."""
+        key = "integration_accuracy_ss"
+        vectors = {"ordinary": np.array([1.])}
+        for factor in (2, 4, 8, 16, 32):
+            vectors[f"grid:{key}={factor}"] = np.array([1.])
+        rows = []
+        for index in range(50):
+            trial = grid_scores(vectors=vectors, precision=np.eye(1))
+            trial[key]["nodes"] = {
+                label: max(2048 if index == 36 else 0, 256 * factor)
+                for label, factor in trial[key]["values"].items()
+            }
+            rows.append(trial)
+        choice = choose_grids(rows=rows)
+        self.assertEqual(choice["reference_pairs"][key], ["x16", "x32"])
+        self.assertEqual(choice["unresolved"], {})
+
     def test_native_trials_keep_camb_extra_args(self):
         """Check that the native post trials vary native controls only.
 
