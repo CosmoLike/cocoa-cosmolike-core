@@ -562,8 +562,9 @@ static void cluster_nfw_check(void)
 // beyond each end ("pads": the natural spline's S'' = 0 end condition is
 // wrong for the curved n(a), and its error decays by 2 - sqrt(3) per
 // interval away from the end, so the pads keep it out of [a_lo, a_hi]).
-// Pads are dropped where they would reach a <= 0 or a > CLUSTER_A_TOP
-// (only a support touching z = 0 loses its upper pads).
+// Pads are dropped where they would reach a < limits.a_min (the smallest
+// scale factor of the core tables, structs.h) or a > CLUSTER_A_TOP (only
+// a support touching z = 0 loses its upper pads).
 //
 // Reads: n_nl and b_nl through the house natural cubic spline in a (of
 // ln max(n_nl, floor) and of b_nl): n varies by a large factor over a
@@ -609,6 +610,7 @@ enum {
 static struct {
   uint64_t cache[MAX_SIZE_ARRAYS]; // [0] cosmology [1] Ntable [2] model
                                    // [3] zdist [4] mor [5] selection tags
+                                   // [6..9] like.halo_model[0..3]
   int nl_bins;         // richness bins of the allocation
   int n_mass;          // Gauss-Legendre nodes in ln M
   int n_a;             // a nodes on [a_lo, a_hi]
@@ -635,9 +637,12 @@ static struct {
 
 // 1 when a table stamped with cache[] must be refilled: any key differs
 // (the selection tag only counts when the Y1 selection bias is on; a
-// switch of the selection model changes cluster.random_model).
+// switch of the selection model changes cluster.random_model). The four
+// halo-model choices like.halo_model[0..3] (mass function, halo bias,
+// concentration, profile) are compared as integers, so a choice changed
+// without a new random key still refills.
 static int cluster_keys_differ(
-    const uint64_t* cache  // [0..5] tags stamped by cluster_keys_stamp
+    const uint64_t* cache  // [0..9] tags stamped by cluster_keys_stamp
   )
 {
   int differ = fdiff2(cache[0], cosmology.random) ||
@@ -658,7 +663,7 @@ static int cluster_keys_differ(
 
 
 static void cluster_keys_stamp(
-    uint64_t* cache  // output: the current tags
+    uint64_t* cache  // out: the current tags [0..9]
   )
 {
   cache[0] = cosmology.random;
@@ -744,7 +749,8 @@ static inline double spline_horner(
 //     richness edges, mass range, MOR and selection models and pivots,
 //     the mass-function amplitude mode (hmf_alpha_mode); random_zdist
 //     the supports zdist_zmin/zmax (the a grid); random_mor mor[];
-//     random_selection selection[] (Y1 only)
+//     random_selection selection[] (Y1 only); and the halo-model choices
+//     like.halo_model[0..3] themselves
 // ---------------------------------------------------------------------------
 static void cluster_mass_tables(void)
 {
@@ -861,7 +867,8 @@ static void cluster_mass_tables(void)
 
     // --- 2b. THE a GRID: EVERY CLUSTER BIN'S SUPPORT ---
     // [a_lo, a_hi] = [1/(1 + max_i zmax_i), 1/(1 + min_i zmin_i)], a_hi
-    // capped below 1 (fnu); pads dropped where they would leave (0, A_TOP]
+    // capped below 1 (fnu); pads dropped where they would leave
+    // [limits.a_min, CLUSTER_A_TOP]
     double zmin_support = cluster.zdist_z[RANGE_MIN][0];
     double zmax_support = cluster.zdist_z[RANGE_MAX][0];
     for (int i=1; i<cluster.zdist_nbin; i++) {

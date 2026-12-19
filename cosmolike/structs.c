@@ -31,10 +31,11 @@ pdeltapara pdeltaparams =
 
 lim limits = 
 {
-  .a_min = 1.0/(1.0 + 40.0),    // a_min (z = 40, needed for CMB lensing)
+  .a_min = 1.0/(1.0 + 40.0),    // smallest scale factor: z = 40, for CMB
+                                //   lensing
   .k_cH0 = {2.e-2, 3.e+6},     // k range in units of H0/c
-  .LMIN_tab = 20,               // LMIN_tab
-  .LMAX_NOLIMBER = 150,         // LMAX_NOLIMBER
+  .LMIN_tab = 20,               // first ell of the Limber C_l tables
+  .LMAX_NOLIMBER = 150,         // non-Limber below this ell, Limber above
   .halo_m = {1.0e+4, 1.0e+17},  // halo.c mass range (M_sun/h)
   .halo_sigma_min = 1.0e-40,     // sigma coverage, not the HOD mass cutoff
   .halo_uks_c = {0.05, 100.0}   // u_KS concentration range (not compiled;
@@ -73,14 +74,14 @@ void reset_like_struct(void)
   }
   like.adopt_limber[LIMBER_GG] = 0;
   like.adopt_limber[LIMBER_GS] = 1;
-  // halo.c model choices (halo.h macros, all 0): HMF_TINKER_2010,
-  // HALO_BIAS_TINKER_2010, CONCENTRATION_BHATTACHARYA_2013,
-  // HALO_PROFILE_NFW - set explicitly so the
-  // defaults are deliberate
+  // every galaxy-bias model code and every halo-model slot to 0
   for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
     like.galaxy_bias_model[i] = 0;
     like.halo_model[i] = 0;
   }
+  // halo.c model choices (halo.h macros, all 0), set by name so the
+  // defaults are deliberate: the mass function, the halo bias, the
+  // concentration and the density profile
   like.halo_model[0] = HMF_TINKER_2010;
   like.halo_model[1] = HALO_BIAS_TINKER_2010;
   like.halo_model[2] = CONCENTRATION_BHATTACHARYA_2013;
@@ -89,7 +90,11 @@ void reset_like_struct(void)
 
 void reset_cosmology_struct(void)
 {
-  // coverH0 and rho_crit keep the values of the definition above
+  // coverH0 and rho_crit keep the values of the definition above.
+  //
+  // The struct owns these six tables (one malloc block each). Free them
+  // before the assignment below drops the pointers; free(NULL) does
+  // nothing, so a struct that holds no tables passes unchanged.
   free(cosmology.lnP);
   free(cosmology.lnPL);
   free(cosmology.lnPL_cb);
@@ -187,7 +192,7 @@ void reset_nuisance_struct(void)
   nuisance.random_gas = 0;
 
   // every nuisance parameter to 0, except the photo-z stretches
-  // photoz[sample][1][bin], which start at 1 (no stretch)
+  // photoz[sample][PHOTOZ_STRETCH][bin], which start at 1 (no stretch)
   for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
     nuisance.shear_calibration_m[i] = 0.0;
     nuisance.gc[i] = 0.0;
@@ -226,25 +231,31 @@ void reset_Ntable_struct(void)
 { // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
   // of 8 (cache line, AVX2 width, common 4/8-thread teams); refinement
   // factors and physical counts need not be.
-  // Invalidate the saved sizes even if the next setup uses the same
-  // defaults. Ordinary boosts only change the table cache key.
+  //
+  // A new setup: advance ntable_reset_epoch (structs.h). The accuracy
+  // boost of each interface (and the local refinements that share its
+  // grids) then captures the unboosted sizes again at its next call, and
+  // each n(z) sample setter reloads its table, even when this setup uses
+  // the same defaults. A boost inside one setup changes only the table
+  // cache key, Ntable.random.
   ++ntable_reset_epoch;
   Ntable.LMAX     = 100000;
   Ntable.random   = 0;
   Ntable.NL_Nell_block = 0;
+  // the angular range in rad; init_binning_real_space sets it
   Ntable.vt[RANGE_MIN] = 0.0;
   Ntable.vt[RANGE_MAX] = 0.0;
-  Ntable.N_a      = 256;   // N_a       
+  Ntable.N_a      = 256;   // a nodes: lensing efficiency, sigma^2(M, a)
   Ntable.N_a_refinement = 1; // init_lensing_efficiency_refinement
-  Ntable.N_k_lin  = 512;   // N_k_lin
-  Ntable.N_k_nlin = 512;   // N_k_nlin
-  Ntable.N_ell[NODES_DENSE]    = 512;   // N_ell
+  Ntable.N_k_lin  = 512;   // no core file reads it
+  Ntable.N_k_nlin = 512;   // ln k nodes of the halo-model power tables
+  Ntable.N_ell[NODES_DENSE]    = 512;   // ell nodes of the C_l tables
   Ntable.N_ell[NODES_COARSE] = 192; // ss/gs table coarse grid; 0 = exact
   // Ntheta: number of real-space angular bins (init_binning_real_space
   // sets it); cosmo2D.c's real-space projections and set_bin_average in
   // basics.c read it
   Ntable.Ntheta   = 256;
-  Ntable.N_M[NODES_DENSE]      = 1024;  // N_M, M = mass (Halo Model)
+  Ntable.N_M[NODES_DENSE]      = 1024;  // ln M nodes of sigma^2(M)
   // N_M[NODES_COARSE]: no table reads this slot (structs.h); the FFTLog
   // variance of cosmo3D.c fills every N_M[NODES_DENSE] node itself
   Ntable.N_M[NODES_COARSE] = 192;
@@ -272,7 +283,7 @@ void reset_Ntable_struct(void)
   Ntable.sigma_gauss_nr = 256;   // sigma_G^2/slope lnR nodes
   Ntable.sigma_gauss_na = 256;   // sigma_G^2/slope a rows
   Ntable.sigma_gauss_ninv = 256; // inverse-table nodes per a row
-  Ntable.NL_Nchi  = 512;   // Cosmo2D - NL = NonLimber (NL_Nchi)
+  Ntable.NL_Nchi  = 512;   // chi nodes of the non-Limber FFTLog grid
   Ntable.NL_Nchi_boost = 1.0; // init_nonlimber_accuracy_boost
   Ntable.NL_zmax = 4.0; // init_nonlimber_zmax; independent of sampling boosts
   // the early-exit tolerances of the non-Limber real-space C_l
@@ -302,9 +313,8 @@ void reset_Ntable_struct(void)
   Ntable.photoz_interpolation_type = 0; // 0: cspline, 1: linear, 2+: steffen
   Ntable.photoz_zmid_convention = 0;    // 0: z column = Z_LOW (left
                                         // edges); 1: Z_MID (points)
-  // C-FAST-PT convolution grid / output grid. 0.5 is converged: an
-  // lsst_y1 scan measured delta^T C^-1 delta <= 1e-9 vs the single-grid
-  // path for values down to 0.27, and 1.0 recovers that path exactly
+  // C-FAST-PT convolution grid / output grid; 1.0 recovers the
+  // single-grid path exactly
   Ntable.FPT_internal_accuracy_boost = 0.5;
 }
 

@@ -21,9 +21,13 @@ namespace cosmolike_interface
 // Ntable.random bump below still forces a rebuild). The setter only
 // validates and stores it.
 //
-// init_accuracy_boost (the catch-all) also scales this knob, from a
-// baseline captured at its first call after initial_setup; calling
-// this setter afterwards overwrites the boosted value.
+// apply_halo_accuracy_boost (a step of the project's init_accuracy_boost
+// binding) also scales this knob, from the value it finds at its first
+// call after reset_Ntable_struct (initial_setup):
+//   - a value set here before that first boost becomes the baseline;
+//   - a value set after a boost applies until the next boost, which
+//     scales the saved baseline again;
+//   - a baseline of 0 stays 0 at every boost.
 //
 // Cache invalidation:
 // bumps Ntable.random so every table rebuilds.
@@ -78,12 +82,20 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
 
 // ---------------------------------------------------------------------------
 // Scale the six halo grids from the unboosted sizes of this setup:
-// size = ceil(base * accuracy_boost). Scaling from the captured base, not
-// from the current size, keeps repeated calls from compounding.
+// size = ceil(base * accuracy_boost), at least 4 nodes. Scaling from the
+// captured base, not from the current size, keeps repeated calls from
+// compounding.
+//
+// The bases are the sizes found at the first call after
+// reset_Ntable_struct advances ntable_reset_epoch. The coarse mass knob
+// N_M[NODES_COARSE] keeps a base of 0 (exact) at 0.
 //
 // The caller (the init_accuracy_boost binding of the project) validates
-// the boost first (validate_accuracy_boost) and bumps Ntable.random last
-//, so the tables rebuild once.
+// the boost first (validate_accuracy_boost) and bumps Ntable.random last,
+// so the tables rebuild once.
+//
+// Validation: accuracy_boost finite and > 0, and every new size in
+// [4, INT_MAX] (checked_grid_nodes); else critical() + exit(1).
 //
 // Parameters:
 //   accuracy_boost - finite, positive scale factor of the grid sizes
@@ -98,15 +110,16 @@ void apply_halo_accuracy_boost(const double accuracy_boost)
     exit(1);
   }
 
-  // A setup captures these sizes once, before scaling any of them.
+  // A setup captures these sizes once, before scaling any of them: the
+  // first call after reset_Ntable_struct finds a new ntable_reset_epoch.
   // Zero is a valid coarse-grid size (evaluate every dense node).
   static uint64_t seen_epoch = 0;
-  static int base_mass_coarse = 0;
-  static int base_uks_lnc = 0;
-  static int base_uks_lnz = 0;
-  static int base_nfw = 0;
-  static int base_na_lens = 0;
-  static int base_ia_na = 0;
+  static int base_mass_coarse = 0; // N_M[NODES_COARSE]
+  static int base_uks_lnc = 0;     // halo_uks_n[UKS_N_LNC]
+  static int base_uks_lnz = 0;     // halo_uks_n[UKS_N_LNZ]
+  static int base_nfw = 0;         // halo_nfw_n
+  static int base_na_lens = 0;     // halo_na_lens
+  static int base_ia_na = 0;       // halo_ia_na
   if (seen_epoch != ntable_reset_epoch) {
     base_mass_coarse = Ntable.N_M[NODES_COARSE];
     base_uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];

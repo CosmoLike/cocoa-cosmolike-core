@@ -42,7 +42,8 @@ const physics_model_3pcf* physics_owner_3pcf::get() const
 
 // Build the table of one ordered source triplet through
 // physics_grid_create_3pcf (physics_grid_3pcf.h); maximum_order keeps
-// settings.lmax for the multipole readers.
+// settings.lmax for the multipole readers. A missing model or bins
+// pointer leaves grid empty, and the body then stops the process.
 physics_grid_owner_3pcf::physics_grid_owner_3pcf(
   // physical model retained while the grid is prepared
   const std::shared_ptr<physics_owner_3pcf>& model,
@@ -426,6 +427,7 @@ arma::Mat<double> physics_points_cpp_3pcf(
     spdlog::critical("3pcf physics wrapper: sides must have shape [point,3]");
     std::exit(1);
   }
+  // NaN or infinity in a side or a redshift would reach every C reader.
   if (!sides.is_finite() || !redshifts.is_finite()) {
     spdlog::critical("3pcf physics wrapper: nonfinite point input");
     std::exit(1);
@@ -480,6 +482,9 @@ arma::Mat<double> physics_points_cpp_3pcf(
     return result;
   }
 
+  // One shared projector for operation 2, nullptr otherwise. The
+  // unique_ptr calls physics_projector_destroy_3pcf when projection
+  // leaves scope, on every exit path.
   std::unique_ptr<physics_projection_3pcf,
     decltype(&physics_projector_destroy_3pcf)> projection(
       2 == operation

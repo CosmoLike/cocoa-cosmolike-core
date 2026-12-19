@@ -77,15 +77,16 @@ static py::array_t<double,py::array::f_style> to_np3d(
 // plane, the last-scattering surface, so kappa carries no bin index).
 //
 // Parameters:
-//   k  - wavenumber in (Mpc/h)^-1
-//   WK - output matrix (Ntheta, shear_nbin)
+//   k  - wavenumber in (Mpc/h)^-1; a k that is not finite and > 0, or
+//        unset source or angular bins, abort (spdlog::critical + exit)
+//   WK - out: dlnw_ks/dlnk at k, matrix (Ntheta, shear_nbin)
 //
 // Returns:
 //   nothing; the result is written into WK
 // ---------------------------------------------------------------------------
 static void dlnw_ks_dlnk_mat(
     const double k,        // wavenumber in (Mpc/h)^-1
-    arma::Mat<double>& WK  // output (Ntheta, shear_nbin)
+    arma::Mat<double>& WK  // out: dlnw_ks/dlnk (Ntheta, shear_nbin)
   )
 {
   const int NSIZE = redshift.shear_nbin;
@@ -94,6 +95,7 @@ static void dlnw_ks_dlnk_mat(
     exit(1);
   }
   double* tmp = dlnw_ks_dlnk_tomo_nointerp(k);
+  // tmp_owner frees the C array with std::free when the function returns
   const std::unique_ptr<void, decltype(&std::free)> tmp_owner(tmp, &std::free);
   for (int nz=0; nz<NSIZE; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
@@ -290,9 +292,9 @@ py::array_t<double,py::array::f_style> dlnw_ks_dlnk_tomo_cpp(
 // overload once and index the returned array instead.
 //
 // Parameters:
-//   k  - wavenumber in (Mpc/h)^-1; k <= 0 aborts (spdlog::critical +
-//        exit)
-//   l  - multipole
+//   k  - wavenumber in (Mpc/h)^-1; a k that is not finite and > 0
+//        aborts (spdlog::critical + exit)
+//   l  - multipole; a negative or non-finite l aborts
 //   ni - source redshift bin; outside [0, shear_nbin) aborts
 //
 // Returns:
@@ -304,7 +306,7 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
     const int ni      // source redshift bin
   )
 {
-  // Validation: k > 0 and ni in range.
+  // Validation: k finite and > 0, ni in range, l finite and >= 0.
   if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnC_ks_dlnk_tomo_limber_cpp", k);
@@ -325,6 +327,7 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
   const double lnkx = std::log(k);
   const double lx = l;
   double*** dlnC = dlnC_ks_dlnk_grid(&lnkx, 1, &lx, 1, NSIZE);
+  // dlnC_owner frees the batch with std::free when the function returns
   const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
   const double CKS = dlnC[ni][0][0];
   return CKS;
@@ -339,9 +342,10 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
 // call (one column per source bin).
 //
 // Parameters:
-//   k - wavenumbers in (Mpc/h)^-1; an empty array or any k(m) <= 0
-//       aborts (spdlog::critical + exit)
-//   l - multipoles; an empty array aborts
+//   k - wavenumbers in (Mpc/h)^-1; an empty array, or any k(m) that is
+//       not finite and > 0, aborts (spdlog::critical + exit)
+//   l - multipoles; an empty array or a negative or non-finite entry
+//       aborts
 //
 // Returns:
 //   numpy array of shape (nk, nl, shear_nbin): leading axis =
@@ -352,7 +356,7 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  // Validation: both grids non-empty.
+  // Validation: both grids nonempty, then every l finite and >= 0.
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
@@ -370,7 +374,9 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     spdlog::critical("CMB response: invalid multipoles");
     exit(1);
   }
-  // Conversion to C arrays: ln k (each k must be positive) and l.
+  // Conversion to C arrays: ln k (each k must be finite and positive)
+  // and l. Each *_owner frees its C array with std::free when the
+  // function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkx = (double*) malloc1d(nk);
   const std::unique_ptr<void, decltype(&std::free)> lnkx_owner(lnkx, &std::free);
@@ -393,7 +399,7 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
   const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per k, stacked by
-  // to_np3d after the C arrays are freed.
+  // to_np3d; the owners free the C arrays after it, at the return.
   arma::field<arma::Mat<double>> dlnCKSdlnk(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> KS(l.n_elem, redshift.shear_nbin, arma::fill::zeros);
@@ -421,8 +427,8 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
 // once and index the returned array instead.
 //
 // Parameters:
-//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; k <= 0 aborts
-//        (spdlog::critical + exit)
+//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; a kmax that is not
+//        finite and > 0 aborts (spdlog::critical + exit)
 //   nt - angular bin index; outside [0, Ntheta) aborts
 //   ni - source redshift bin; outside [0, shear_nbin) aborts
 //
@@ -435,7 +441,7 @@ double RF_w_ks_tomo_cpp(
     const int ni      // source redshift bin
   )
 {
-  // Validation: kmax > 0, nt and ni in range.
+  // Validation: kmax finite and > 0, nt and ni in range.
   if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_w_ks_tomo_cpp", k);
@@ -456,6 +462,7 @@ double RF_w_ks_tomo_cpp(
   const int NSIZE = redshift.shear_nbin;
   const double lnkmax = std::log(k);
   double*** RF = RF_w_ks_grid(&lnkmax, 1, NSIZE);
+  // RF_owner frees the batch with std::free when the function returns
   const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
   const double RFWKS = RF[ni][0][nt];
   return RFWKS;
@@ -471,8 +478,8 @@ double RF_w_ks_tomo_cpp(
 // column per source bin).
 //
 // Parameters:
-//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array or any
-//       k(m) <= 0 aborts (spdlog::critical + exit)
+//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array, or any
+//       k(m) that is not finite and > 0, aborts (spdlog::critical + exit)
 //
 // Returns:
 //   numpy array of shape (nk, Ntheta, shear_nbin): leading axis =
@@ -489,7 +496,9 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
     exit(1);
   }
 
-  // Conversion to a C array of ln kmax (each kmax must be positive).
+  // Conversion to a C array of ln kmax (each kmax must be finite and
+  // positive). Each *_owner frees its C array with std::free when the
+  // function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
   const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
@@ -507,7 +516,8 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
   const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (Ntheta, shear_nbin) matrix per kmax,
-  // stacked by to_np3d after the C arrays are freed.
+  // stacked by to_np3d; the owners free the C arrays after it, at the
+  // return.
   arma::field<arma::Mat<double>> RFWKS(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> WK(Ntable.Ntheta, redshift.shear_nbin,
@@ -536,9 +546,9 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
 // overload once and index the returned array instead.
 //
 // Parameters:
-//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; k <= 0 aborts
-//        (spdlog::critical + exit)
-//   l  - multipole
+//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; a kmax that is not
+//        finite and > 0 aborts (spdlog::critical + exit)
+//   l  - multipole; a negative or non-finite l aborts
 //   ni - source redshift bin; outside [0, shear_nbin) aborts
 //
 // Returns:
@@ -550,7 +560,7 @@ double RF_C_ks_tomo_limber_cpp(
     const int ni      // source redshift bin
   )
 {
-  // Validation: kmax > 0 and ni in range.
+  // Validation: kmax finite and > 0, ni in range, l finite and >= 0.
   if (!(k > 0) || !std::isfinite(k)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_C_ks_tomo_limber_cpp", k);
@@ -571,6 +581,7 @@ double RF_C_ks_tomo_limber_cpp(
   const double lnkmax = std::log(k);
   const double lx = l;
   double*** RF = RF_C_ks_grid(&lnkmax, 1, &lx, 1, NSIZE);
+  // RF_owner frees the batch with std::free when the function returns
   const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
   const double RFKS = RF[ni][0][0];
   return RFKS;
@@ -586,9 +597,10 @@ double RF_C_ks_tomo_limber_cpp(
 // RF_C_ks_grid call (one column per source bin).
 //
 // Parameters:
-//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array or any
-//       k(m) <= 0 aborts (spdlog::critical + exit)
-//   l - multipoles; an empty array aborts
+//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array, or any
+//       k(m) that is not finite and > 0, aborts (spdlog::critical + exit)
+//   l - multipoles; an empty array or a negative or non-finite entry
+//       aborts
 //
 // Returns:
 //   numpy array of shape (nk, nl, shear_nbin): leading axis = kmax,
@@ -599,7 +611,7 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  // Validation: both grids non-empty.
+  // Validation: both grids nonempty, then every l finite and >= 0.
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
@@ -615,7 +627,9 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     spdlog::critical("CMB response: invalid multipoles");
     exit(1);
   }
-  // Conversion to C arrays: ln kmax (each kmax must be positive) and l.
+  // Conversion to C arrays: ln kmax (each kmax must be finite and
+  // positive) and l. Each *_owner frees its C array with std::free when
+  // the function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
   const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
@@ -638,7 +652,7 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
   const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per kmax, stacked by
-  // to_np3d after the C arrays are freed.
+  // to_np3d; the owners free the C arrays after it, at the return.
   arma::field<arma::Mat<double>> RFKS(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> KS(l.n_elem, redshift.shear_nbin, arma::fill::zeros);

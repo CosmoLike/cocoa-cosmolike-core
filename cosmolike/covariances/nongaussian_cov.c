@@ -2021,6 +2021,8 @@ void ssc_mask_variance_cov(
   // or to a unit zero-lag correlation, would rescale sigma_b^2 without any
   // visible sign, so it stops here. The relative tolerance 1e-8 accepts
   // rounding in a stored spectrum, not a different normalization.
+  // monopole > 0 also rejects an area so small that area_sr^2 underflows
+  // to zero.
   const double monopole = area_sr*area_sr/(4.0*M_PI);
   if (!isfinite(mask_cl[0])
       || !(monopole > 0.0 && fabs(mask_cl[0]/monopole-1.0) <= 1.e-8)) {

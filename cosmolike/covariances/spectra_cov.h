@@ -137,7 +137,8 @@ void limber_spectra_cov(
     const double* ell,              // finite multipoles >= 1
     const int linear,               // 0=Pdelta, 1=p_lin(k,a), 2=D^2 p_lin(k,1)
     const int include_rsd,          // same lens RSD field for every pair
-    double* const* spectra          // output [nfield*(nfield+1)/2][nell]
+    double* const* spectra          // out: Limber C_ell of each field pair,
+                                    // [nfield*(nfield+1)/2][nell]
   );
 
 // Add the one-loop galaxy-bias terms (quadratic bias b2 and tidal bias bs2)
@@ -145,10 +146,11 @@ void limber_spectra_cov(
 // holds the rows of limber_spectra_cov on the same snapshot (linear = 0),
 // in the same i-major order.
 //
-// The loop templates are the tables of get_FPT_bias (pt_cfastpt.c),
-// computed by C-FAST-PT, the C version of the FAST-PT one-loop integrator.
-// They are read at k = (ell+1/2)/f_K with the data vector's normalization
-// and D(a)^4 growth.
+// The loop templates are the FAST-PT bias tables that the data vector
+// reads, selected by FPT_bias_tables (pt_cfastpt.c): the C-FAST-PT tables
+// for nuisance.IA_code = 0, the tables installed from Python for
+// IA_code = 1. They are read at k = (ell+1/2)/f_K with the data vector's
+// normalization and D(a)^4 growth.
 //
 // Lens-lens rows gain the two bins' bilinear one-loop spectrum, lens-source
 // rows the one-loop galaxy-matter term on the source's complete Limber

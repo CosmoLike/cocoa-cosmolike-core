@@ -198,14 +198,15 @@ typedef struct {
 void covariance_physical_3pcf(
   const physics_model_3pcf* model, // immutable matter/source model
   const covariance_input_3pcf* input, // physical and numerical definitions
-  double* mean,                // output [nrow]
-  double* terms                // output [6,nrow,nrow]
+  double* mean,                // out: model mean of each row [nrow]
+  double* terms                // out: six covariance terms [6,nrow,nrow]
 );
 
 // Build the shared NFW (Navarro-Frenk-White halo profile) transform
-// table serially. Python callers run it while they still hold the GIL
-// (global interpreter lock: only the thread holding it runs Python),
-// before they release the lock for the parallel C work.
+// table serially. Python callers run it while they hold the GIL (global
+// interpreter lock: only the thread holding it runs Python), before the
+// parallel C work starts. A first build inside a parallel region stops
+// the process.
 void covariance_nfw_warmup_3pcf(void);
 
 // Independent halo-table entry point; the covariance engine calls it

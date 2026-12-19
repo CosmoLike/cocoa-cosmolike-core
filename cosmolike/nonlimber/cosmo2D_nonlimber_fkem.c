@@ -150,9 +150,9 @@ static void halo_IA_unsupported(const char* where)
 // terms, inverse transforms and y-sums run at those few multipoles only.
 //
 // Parameters:
-//   Cl    - output [clustering_nbin][>= LMAX_NOLIMBER]: the non-Limber C_l
+//   Cl    - out [clustering_nbin][>= LMAX_NOLIMBER]: the non-Limber C_l
 //           at the run multipoles a bin reached before converging
-//   LMAX  - output [clustering_nbin]: the end of the run in which the bin
+//   LMAX  - out [clustering_nbin]: the end of the run in which the bin
 //           converged (its freeze point), LMAX_NOLIMBER if it never did
 //   tol   - early-exit tolerance on |C_l / C_l^limber(P_delta) - 1|;
 //           tol <= 0 disables the exit (every run is computed)
@@ -164,8 +164,9 @@ static void halo_IA_unsupported(const char* where)
 //   CLnl[i][l] (static: valid until the next call)
 // ---------------------------------------------------------------------------
 static double** C_cl_tomo_core(
-    double* const* const Cl,  // output [nbins][>= LMAX_NOLIMBER]
-    int* const LMAX,          // output [nbins], the freeze points
+    double* const* const Cl,  // out: non-Limber C_l^gg
+                              // [nbins][>= LMAX_NOLIMBER]
+    int* const LMAX,          // out: freeze point of each bin [nbins]
     const double tol,         // early-exit tolerance
     const int* const runs,    // runs of multipoles [2*nruns]
     const int nruns           // number of runs
@@ -184,6 +185,7 @@ static double** C_cl_tomo_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
+  // the log-spaced chi grid divides by nchi - 1
   if (nchi < 2) {
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
@@ -230,10 +232,10 @@ static double** C_cl_tomo_core(
     // fixed, so dlnchi shrinks like 1/nchi when the accuracy boost
     // raises nchi = Ntable.NL_Nchi, and a constant N_pad would shrink
     // the guard band until the long low-ell kernel tails wrap into the
-    // non-Limber C_gg (measured on a 6x2pt data vector: chi2 shifts of
-    // +27 at accuracy boost 5). Scaling N_pad with nchi keeps the guard
-    // band at the log-length these constants give at the unboosted
-    // grid, nchi = 512, where the formulas return exactly 200 and 500.
+    // non-Limber C_gg at large accuracy boosts. Scaling N_pad with nchi
+    // keeps the guard band at the log-length these constants give at the
+    // unboosted grid, nchi = 512, where the formulas return exactly 200
+    // and 500.
     cfg[0].nu = 1.;
     cfg[0].c_window_width = 0.25;
     cfg[0].derivative = 0;
@@ -652,8 +654,7 @@ static void C_gg_tomo_fkem_pairs_ells(const double* ells, const int nell,
 // No early exit: the core runs with tol = 0, so every bin gets its exact
 // dC at every needed integer. The real-space early exit (freeze a bin once
 // |dC/C^limber| < tol, then take Limber) is a truncation error of that size,
-// and the band centers see it: with tol = 0.01 it shifted the roman_kl
-// 3x2pt chi2 by 1.9 and roman_fourier's by 0.10 (delta^T C^-1 delta). With
+// and the band centers see it in chi2, most for narrow lens bins. With
 // ~2 integers per band center below the cap, computing them all costs little.
 //
 // Band centers with l < 1 or l >= cap - 1 keep the Limber value (the cap:
@@ -663,7 +664,8 @@ static void C_gg_tomo_fkem_pairs_ells(const double* ells, const int nell,
 //   ells  - multipole values, length nell (band centers; need not be integers)
 //   nell  - number of multipole values
 //   NSIZE - number of gg power spectra (= clustering_nbin)
-//   out   - output [NSIZE][nell], indexed out[nz][i]
+//   out   - out: C_l^gg at the band centers [NSIZE][nell], indexed
+//           out[nz][i]
 //
 // Returns:
 //   nothing; the result is written into out
@@ -672,9 +674,10 @@ void C_gg_tomo_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   )
 {
+  // Validation: one auto spectrum per lens bin.
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
     log_fatal("C_gg_tomo_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
     exit(1);
@@ -698,6 +701,9 @@ void C_gg_tomo_ells(
 
   // the integers next to every corrected band center, as runs of
   // consecutive multipoles no longer than a block
+  // Validation: a cap of two or more multipoles, with 2*LNL (the runs
+  // array) in int range. need and runs are heap arrays: their size
+  // follows the cap.
   if (LNL < 2 || LNL > INT_MAX/2) {
     log_fatal("invalid non-Limber multipole cap = %d", LNL);
     exit(1);
@@ -880,9 +886,9 @@ void C_gg_tomo_ells(
 // Limber terms, inverse transforms and y-sums run at those few multipoles.
 //
 // Parameters:
-//   Cl    - output [ggl_Npowerspectra][>= LMAX_NOLIMBER]: the non-Limber C_l
+//   Cl    - out [ggl_Npowerspectra][>= LMAX_NOLIMBER]: the non-Limber C_l
 //           at the run multipoles a pair reached before converging
-//   LMAX  - output [ggl_Npowerspectra]: the end of the run in which the pair
+//   LMAX  - out [ggl_Npowerspectra]: the end of the run in which the pair
 //           converged (its freeze point), LMAX_NOLIMBER if it never did
 //   tol   - early-exit tolerance on |C_l / C_l^limber(P_delta) - 1|;
 //           tol <= 0 disables the exit (every run is computed)
@@ -894,8 +900,9 @@ void C_gg_tomo_ells(
 //   CLnl[nz][l] (static: valid until the next call)
 // ---------------------------------------------------------------------------
 static double** C_gs_tomo_core(
-    double* const* const Cl,  // output [NSIZE][>= LMAX_NOLIMBER]
-    int* const LMAX,          // output [NSIZE], the freeze points
+    double* const* const Cl,  // out: non-Limber C_l^gs
+                              // [NSIZE][>= LMAX_NOLIMBER]
+    int* const LMAX,          // out: freeze point of each pair [NSIZE]
     const double tol,         // early-exit tolerance
     const int* const runs,    // runs of multipoles [2*nruns]
     const int nruns           // number of runs
@@ -920,6 +927,7 @@ static double** C_gs_tomo_core(
   const int SIZE2 = 3;
   const int NSIZE = tomo.ggl_Npowerspectra;
   const int nchi  = Ntable.NL_Nchi;
+  // the log-spaced chi grid divides by nchi - 1
   if (nchi < 2) {
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
@@ -1380,7 +1388,8 @@ void C_gs_tomo(
 //   ells  - multipole values, length nell (band centers; need not be integers)
 //   nell  - number of multipole values
 //   NSIZE - number of ggl power spectra (= tomo.ggl_Npowerspectra)
-//   out   - output [NSIZE][nell], indexed out[nz][i]; pair nz is (ZL(nz), ZS(nz))
+//   out   - out: C_l^gs at the band centers [NSIZE][nell], indexed
+//           out[nz][i]; pair nz is (ZL(nz), ZS(nz))
 //
 // Returns:
 //   nothing; the result is written into out
@@ -1389,9 +1398,10 @@ void C_gs_tomo_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of ggl power spectra
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gs at the band centers [NSIZE][nell]
   )
 {
+  // Validation: one spectrum per lens-source pair.
   if (NSIZE <= 0 || NSIZE != tomo.ggl_Npowerspectra) {
     log_fatal("C_gs_tomo_ells: NSIZE = %d, expected %d", NSIZE, tomo.ggl_Npowerspectra);
     exit(1);
@@ -1402,6 +1412,9 @@ void C_gs_tomo_ells(
 
   // the integers next to every corrected band center, as runs of
   // consecutive multipoles no longer than a block
+  // Validation: a cap of two or more multipoles, with 2*LNL (the runs
+  // array) in int range. need and runs are heap arrays: their size
+  // follows the cap.
   if (LNL < 2 || LNL > INT_MAX/2) {
     log_fatal("invalid non-Limber multipole cap = %d", LNL);
     exit(1);
@@ -1503,9 +1516,9 @@ void C_gs_tomo_ells(
 // The twin core (the section comment above says what differs).
 //
 // Parameters:
-//   Cl    - output [clustering_nbin][>= LMAX_NOLIMBER]: the FKEM C_l of
+//   Cl    - out [clustering_nbin][>= LMAX_NOLIMBER]: the FKEM C_l of
 //           every bin at the run multipoles
-//   Clx   - output [gg_cross_npairs][>= LMAX_NOLIMBER]: the pair
+//   Clx   - out [gg_cross_npairs][>= LMAX_NOLIMBER]: the pair
 //           corrections at the run multipoles
 //   runs  - runs of integer multipoles [2*nruns], as for C_cl_tomo_core
 //   nruns - number of runs
@@ -1515,8 +1528,10 @@ void C_gs_tomo_ells(
 //   CLnl[i][l] (static: valid until the next call)
 // ---------------------------------------------------------------------------
 static double** C_cl_tomo_fkem_pairs_core(
-    double* const* const Cl,    // output [nbins][>= LMAX_NOLIMBER]
-    double* const* const Clx,   // output [npairs][>= LMAX_NOLIMBER]
+    double* const* const Cl,    // out: FKEM C_l^gg of each bin
+                                // [nbins][>= LMAX_NOLIMBER]
+    double* const* const Clx,   // out: non-Limber correction of each pair
+                                // [npairs][>= LMAX_NOLIMBER]
     const int* const runs,      // runs of multipoles [2*nruns]
     const int nruns             // number of runs
   )
@@ -1540,6 +1555,7 @@ static double** C_cl_tomo_fkem_pairs_core(
   const int nbins  = redshift.clustering_nbin;
   const int npairs = gg_cross_npairs;
   const int nchi   = Ntable.NL_Nchi;
+  // the log-spaced chi grid divides by nchi - 1
   if (nchi < 2) {
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
@@ -2032,12 +2048,13 @@ static void C_gg_tomo_fkem_pairs_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   )
 {
   const int LNL    = limits.LMAX_NOLIMBER;
   const int BLOCK  = 16; // the twin core's pools
   const int npairs = gg_cross_npairs;
+  // Validation: one auto spectrum per lens bin.
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
     log_fatal("C_gg_tomo_fkem_pairs_ells: NSIZE = %d, expected %d",
               NSIZE, redshift.clustering_nbin);
@@ -2047,6 +2064,9 @@ static void C_gg_tomo_fkem_pairs_ells(
 
   // the integers next to every corrected band center, as runs of at most a
   // block of consecutive multipoles (C_gg_tomo_ells's packing)
+  // Validation: a cap of two or more multipoles, with 2*LNL (the runs
+  // array) in int range. need and runs are heap arrays: their size
+  // follows the cap.
   if (LNL < 2 || LNL > INT_MAX/2) {
     log_fatal("invalid non-Limber multipole cap = %d", LNL);
     exit(1);

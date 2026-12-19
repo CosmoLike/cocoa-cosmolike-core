@@ -19,7 +19,7 @@ void C_gk_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of lens tomographic bins (= clustering_nbin)
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
+    double** out         // out: C_l^gk [NSIZE][nell], out[nz][i]
   );
 void C_gk_tomo_limber_nointerp_batch(
     const int lmin,
@@ -36,13 +36,13 @@ void C_ks_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of source tomographic bins (= shear_nbin)
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
+    double** out         // out: C_l^ks [NSIZE][nell], out[nz][i]
   );
 void C_ks_tomo_limber_nointerp_batch(
     const int lmin,   // first multipole (inclusive)
     const int lmax,   // last multipole (exclusive)
     const int NSIZE,  // number of source tomographic bins (= shear_nbin)
-    double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
+    double** Cl       // out: C_l^ks [NSIZE][>=lmax], Cl[nz][l]
   );
 double C_ks_tomo_limber_nointerp(
     const double l,   // multipole moment
@@ -65,7 +65,8 @@ void dC_ks_dlnk_tomo_limber_work(
     const int nell,      // number of multipole values
     const int NSIZE,     // number of source tomographic bins (= shear_nbin)
     const int normalize, // 1: write dlnC = dC/C_ks; 0: write dC
-    double*** table      // output [NSIZE][nlnk][nell]
+    double*** table      // out: dC_l^ks/dln k (or dln C_l^ks/dln k)
+                         // [NSIZE][nlnk][nell]
   );
 double C_ks_tomo_limber(const double l, const int ni);
 double C_kk_limber_nointerp(const double l, const int init);

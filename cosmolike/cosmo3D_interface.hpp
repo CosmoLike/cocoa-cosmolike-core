@@ -8,6 +8,11 @@ namespace cosmolike_interface
 // bump cosmology.random when a value changed. The tables keep the units
 // they arrive in (Mpc/h, h/Mpc, (Mpc/h)^3); the cosmo3D.c readers return
 // c/H0 units.
+//
+// Ownership: each std::span views the caller's array (for example a
+// NumPy column from cosmology_column, generic_interface.hpp) only during
+// the call. The setters copy what they keep into the C tables, which own
+// their memory until the next install or reset_cosmology_struct.
 
 // true selects the linear P(k) in Pdelta, false the nonlinear one
 void init_cosmo_runmode(const bool is_linear);
@@ -43,7 +48,8 @@ void set_linear_power_spectrum(
   );
 
 // ln P_cb (cold dark matter + baryons) on the grid of the linear P(k);
-// call after set_linear_power_spectrum. Same layout and units.
+// call after set_linear_power_spectrum. Same layout and units. An empty
+// io_lnP removes the P_cb table.
 void set_linear_power_spectrum_cb(
     std::span<const double> io_log10k,
     std::span<const double> io_z,
@@ -57,8 +63,9 @@ void set_non_linear_power_spectrum(
     std::span<const double> io_lnP
   );
 
-// Rescale the Gaussian variance and inverse-variance grids. The caller
-// bumps Ntable.random afterwards.
+// Rescale the Gaussian variance and inverse-variance grids from their
+// sizes at the first call of this setup. The caller bumps Ntable.random
+// afterwards.
 void apply_cosmo3D_accuracy_boost(const double accuracy_boost);
 
 } // namespace cosmolike_interface

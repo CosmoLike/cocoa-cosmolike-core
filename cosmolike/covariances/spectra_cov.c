@@ -339,6 +339,9 @@ void linear_power_logk_rows_cov(
   #pragma omp parallel for schedule(static)
   for (int row=0; row<nrow; row++) {
     for (int m=0; m<ncol; m++) {
+      // The cell index is clamped while it is still a double: it gives
+      // p_lin_at_a's index, and a sample far outside the table cannot
+      // overflow the conversion to int.
       const double lg = log10k[row][m] + total_shift;
       const double index = (lg - cosmology.lnPL_log10k_min)
                            * cosmology.lnPL_log10k_inv_dx;
@@ -1208,7 +1211,7 @@ struct radial_cov* radial_logchi_cov(
 
 // Release the grouped arrays and their owner. Each grouped array is one
 // malloc2d/malloc3d block, so one free releases all its rows; no other
-// object owns a row.
+// object owns a row. A NULL argument returns at once, as free(NULL) does.
 void free_radial_cov(struct radial_cov* radial)
 {
   if (NULL == radial) {
@@ -1292,7 +1295,7 @@ void limber_spectra_cov(
     const double* ell,              // supplied multipoles
     const int linear,               // power mode 0, 1 or 2 (see above)
     const int include_rsd,          // common lens RSD choice
-    double* const* spectra          // triangular pair output
+    double* const* spectra          // out: Limber C_ell per field pair
   )
 {
   // Reject an empty grid, an unknown power or RSD mode, and multipoles
@@ -1690,16 +1693,19 @@ void limber_spectra_cov(
 //
 // NUMERICAL CHOICES
 //
-// The five templates are the tables of get_FPT_bias (pt_cfastpt.c),
-// computed by C-FAST-PT, the C version of FAST-PT. They match the data
-// vector in every numerical choice: the same table, the same linear
-// reader in ln k (interpol1d), the same sigma4 subtractions and zero
-// outside the table's k range.
+// The five templates are the FAST-PT bias tables FPTbias.tab
+// (pt_cfastpt.c) that the data vector reads. They match the data vector
+// in every numerical choice: the same table, the same linear reader in
+// ln k (interpol1d), the same sigma4 subtractions and zero outside the
+// table's k range.
 //
-// get_FPT_bias builds the tables for the current cosmology, or reuses them
-// while the cosmology and settings are unchanged. Like tatt_spectra_cov
-// below, this function does not test nuisance.IA_code: a table installed
-// from Python is replaced by the C-FAST-PT one.
+// FPT_bias_tables (pt_cfastpt.c) selects the table as the data vector
+// does; tatt_spectra_cov below selects the IA table the same way:
+// - nuisance.IA_code = 0: get_FPT_bias builds the C-FAST-PT tables for
+//   the current cosmology, or reuses them while nothing has changed;
+// - nuisance.IA_code = 1: the table installed from Python by
+//   set_bias_PS is read; if a C-FAST-PT rebuild replaced it, the call
+//   stops and names that setter.
 //
 // Step 2 below tabulates the five independent entries of Q, including w,
 // at every (ell, node). Step 4 integrates each pair; one OpenMP iteration
@@ -1738,7 +1744,7 @@ void oneloop_bias_spectra_cov(
   const int npair = nfield*(nfield+1)/2;
   const int nnode = radial->nnode;
 
-  // --- 1. CHECK THE BIAS MODEL AND PREPARE THE C-FAST-PT TABLES ---
+  // --- 1. CHECK THE BIAS MODEL AND SELECT THE FAST-PT TABLES ---
 
   // Only b1, b2 and bs2 have terms here. A nonzero third-order bias b3 or
   // k^2 counterterm bK at any node of any lens bin would otherwise be
@@ -1759,7 +1765,7 @@ void oneloop_bias_spectra_cov(
   }
 
   // Select the same C or Python FAST-PT table as the data vector before
-  // worker threads read FPTbias.tab.
+  // worker threads read FPTbias.tab (see NUMERICAL CHOICES above).
   FPT_bias_tables();
 
   // The tables sample ln k uniformly: FPTbias.N samples from ln k_min,
@@ -3689,7 +3695,7 @@ void fftlog_execute_cov(
 // Release serially after all executions finish. No output borrows storage
 // from the workspace, so returned transfer arrays remain valid afterwards.
 // Each grouped array is one allocation, so one free releases it; the plan
-// is released through FFTW.
+// is released through FFTW. A NULL argument returns at once.
 void fftlog_free_cov(struct fftlog_workspace_cov* work)
 {
   if (NULL == work) {
@@ -3796,7 +3802,9 @@ void tatt_spectra_cov(
   )
 {
   // Only TATT has terms beyond NLA; reject any other model, and an empty
-  // multipole grid.
+  // multipole grid. The amplitude mode nuisance.IA must be NO_IA,
+  // IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION: IA_NLA_LF has no
+  // tidal-torquing amplitude (IA.c).
   if ((nuisance.IA != NO_IA
        && nuisance.IA != IA_REDSHIFT_BINNING
        && nuisance.IA != IA_REDSHIFT_EVOLUTION)
@@ -3811,6 +3819,8 @@ void tatt_spectra_cov(
   const int npair = nfield*(nfield+1)/2;
   const int nnode = radial->nnode;
 
+  // TATT terms need at least one source catalog and one radial node;
+  // the amplitude check below reads node 0.
   if (nnode < 1 || nsource < 1) {
     log_fatal("tatt_spectra_cov requires source and radial nodes");
     exit(1);
@@ -3842,6 +3852,11 @@ void tatt_spectra_cov(
   // worker threads read FPTIA.tab.
   FPT_IA_tables();
 
+  // Evaluate the three amplitudes of every source once at the first
+  // node, on the calling thread, and discard the values. IA_A1_Z1,
+  // IA_A2_Z1 and IA_BTA_Z1 (IA.c) check the IA mode, the source bin, a
+  // and D(a), and stop the process on a bad value; such a stop then
+  // happens here, before any OpenMP worker starts.
   const double first_a = radial->geometry[0][0];
   const double first_growth = growfac(first_a);
   for (int source=0; source<nsource; source++) {

@@ -10,6 +10,9 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
+// Each reader exits on a missing table or an input outside k > 0,
+// 0 < a <= 1 (headers in cosmo3D_wrapper.cpp).
+
 // linear growth factor D(a), D(1) = 1
 double growfac_cpp(const double a);
 

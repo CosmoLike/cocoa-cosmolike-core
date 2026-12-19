@@ -1740,12 +1740,13 @@ never when a query parameter changes.
 
 The bridge operations are not safe to enter concurrently. Calls to
 `core.set_*`, `core.model_from_core()`, the native bridge refresh and
-the core reset share mutable bridge input and a cached model owner, and
-model preparation releases Python's global interpreter lock (GIL), the
-lock that normally serializes Python threads.
+the core reset share mutable bridge input and a cached model owner.
+Each call keeps Python's global interpreter lock (GIL), the lock that
+serializes Python threads, but only while it runs.
 
-Another Python thread could therefore change those shared inputs while
-they are being read, so these calls must run sequentially within one
+Another Python thread could therefore change those shared inputs between
+two calls, for example between a setter and the model preparation that
+reads its input, so these calls must run sequentially within one
 process. Retaining an older immutable owner does not make concurrent entry
 safe, and neither does the fact that the internal OpenMP workers run in
 parallel.

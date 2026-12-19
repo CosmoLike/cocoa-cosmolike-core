@@ -11,9 +11,12 @@ extern "C" {
 #define MAX_GRID_SEGMENTS 10
 
 #define CHAR_MAX_SIZE 1024
+// one arcminute in radians, pi/(180*60)
 #define ARCMIN_TO_RAD 2.90888208665721580e-4
 
-// First and second indices of nuisance.photoz[sample][parameter][bin].
+// First and second indices of nuisance.photoz[sample][parameter][bin]:
+// the sample (source = shear, lens = clustering), then the parameter
+// (shift dz, or the lens-only stretch).
 enum { PHOTOZ_SOURCE, PHOTOZ_LENS };
 enum { PHOTOZ_SHIFT, PHOTOZ_STRETCH };
 
@@ -764,8 +767,11 @@ extern nuisanceparams nuisance;
 extern lim limits;
 
 extern Ntab Ntable;
-// A new model starts a new set of unboosted grid sizes. This counter
-// lives outside Ntab so the layout of the exported table stays fixed.
+// Setup counter: reset_Ntable_struct advances it. Code that keeps state
+// for one setup (the unboosted grid sizes of the accuracy boosts, the
+// n(z) selection of the sample setters) saves the value it saw and
+// starts over when the counter has moved. The counter lives outside Ntab
+// so the layout of the exported table stays fixed.
 extern uint64_t ntable_reset_epoch;
 
 extern FPT FPTbias;

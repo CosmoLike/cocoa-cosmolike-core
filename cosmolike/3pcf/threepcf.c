@@ -2227,7 +2227,7 @@ static inline void aperture_kernel_3pcf(
   const double complex other,     // (d3/R1)*exp(i*phi)
   const double ratio2,            // R2/R1, positive
   const double ratio3,            // R3/R1, positive
-  double complex* kernel         // output [4]; no bin measure yet
+  double complex* kernel         // out: kernels T_0..T_3 [4], no measure
 )
 {
   // This guard protects the Gaussian normalization: the squared radius
@@ -2465,8 +2465,9 @@ void aperture_weights_3pcf(
   const double dlnd,            // logarithmic side-bin width
   const double dphi,            // angle width, radians
   const double* filters,        // radians [nfilter,3]
-  double* weights_real,         // output [nfilter,4,ntriangle]
-  double* weights_imag          // output [nfilter,4,ntriangle]
+  double* weights_real,         // out: Re of measure*T_mu/4, the M_ap^3
+                                // weights [nfilter,4,ntriangle]
+  double* weights_imag          // out: Im of the same weights, same shape
 )
 {
   const double two_pi = 2.0*M_PI;

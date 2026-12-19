@@ -8,6 +8,32 @@
 #include <spdlog/spdlog.h>
 namespace cosmolike_interface {
 
+// ---------------------------------------------------------------------------
+// Input rules shared by the two routes into the covariance C code.
+//
+// - Production bindings (covariances/*_interface_cov.cpp) borrow the
+//   caller's NumPy arrays: C reads that memory in place, with no copy.
+// - Notebook bindings (covariances/*_wrapper_cov.cpp) first copy every
+//   argument into an owning Armadillo container
+//   (covariances/notebook_bindings_cov.hpp).
+//
+// Both routes hand a raw pointer and an element count to these helpers,
+// so one rule serves both and the two routes cannot drift apart.
+//
+// Every helper stops the process (critical + exit) at the first invalid
+// value, like the C routines. context, or name, says which function or
+// dimension failed.
+//
+// The callers check rank and size first. require_angle_edges_cov and
+// require_raw_mask_cov also rely on the callers' NaN and infinity scan
+// (vector_cov on both routes); require_scale_edges_cov and
+// require_finite_shift_cov test finiteness themselves.
+// ---------------------------------------------------------------------------
+
+// Gauss-Legendre sizes that the C kernels accept: GSL stores the rules
+// through 1024 nodes and generates 2048-8192 when the descriptor is
+// allocated. 64 serves low-level tests; the others form the public
+// accuracy ladder.
 inline void require_quadrature_cov(const int nquad, const char* context)
 {
   if (nquad != 64 && nquad != 96 && nquad != 128 && nquad != 256 &&
@@ -18,6 +44,9 @@ inline void require_quadrature_cov(const int nquad, const char* context)
   }
 }
 
+// Angular-bin edges in radians: at least two, the first >= 0 and the
+// last <= pi (the separations possible on the sphere), strictly
+// increasing so that every bin has positive width.
 inline void require_angle_edges_cov(const double* edges, const std::size_t count)
 {
   if (count < 2 || edges[0] < 0.0 || edges[count-1] > M_PI) {
@@ -32,6 +61,11 @@ inline void require_angle_edges_cov(const double* edges, const std::size_t count
   }
 }
 
+// Scale-factor edges of the radial Gauss-Legendre panels: at least two
+// nodes, finite, inside (0,1), strictly increasing, and the first one
+// at or above a_min, the earliest scale factor of the core tables.
+// Each pair of neighbors is one panel of positive width between the far
+// boundary and the observer at a = 1.
 inline void require_scale_edges_cov(const double* edges,
                                     const std::size_t count,
                                     const double a_min,
@@ -51,6 +85,9 @@ inline void require_scale_edges_cov(const double* edges,
   }
 }
 
+// Base-10 log wavenumbers before a common shift: every shifted value
+// log10k + shift must be finite. Two finite addends can still overflow
+// to infinity, so the sum itself is tested.
 inline void require_finite_shift_cov(const double* logk,
                                      const std::size_t count,
                                      const double shift,
@@ -64,6 +101,18 @@ inline void require_finite_shift_cov(const double* logk,
   }
 }
 
+// Raw angular power spectrum of the survey mask, mask_cl[ell] for
+// ell = 0..count-1, and the footprint area in steradians.
+//
+// - The area lies in (0, 4 pi], at most the full sky.
+// - Every C_ell is nonnegative, as a power spectrum must be.
+// - The monopole is the raw one, C_0 = area^2/(4 pi), to a relative
+//   1e-8 for rounding. A normalized spectrum, or one computed for
+//   another area, fails this test.
+//
+// The negated test !(monopole > 0 && ...) also fails for a NaN ratio,
+// and the monopole > 0 term rejects an area so small that area^2
+// underflows to zero.
 inline void require_raw_mask_cov(const double* mask, const std::size_t count,
                                  const double area)
 {
@@ -84,6 +133,9 @@ inline void require_raw_mask_cov(const double* mask, const std::size_t count,
   }
 }
 
+// Convert a NumPy or Armadillo count, or a product of counts formed in
+// 64 bits, into the int that the C routines take. A value above INT_MAX
+// would wrap to a wrong (often negative) size, so it stops the process.
 inline int checked_count_cov(const std::uint64_t count, const char* name)
 {
   if (count > INT_MAX) {

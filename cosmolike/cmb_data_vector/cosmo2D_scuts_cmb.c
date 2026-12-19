@@ -250,6 +250,7 @@ double dC_ks_dlnk_tomo_limber(
   static double* lxc = NULL;  // coarse ell values
   static double*** tabc = NULL; // coarse dC values
 
+  // Validation: the source bins size the table rows below.
   if (redshift.shear_nbin <= 0) {
     log_fatal("source bins not initialized");
     exit(1);
@@ -466,6 +467,7 @@ double dlnC_ks_dlnk_tomo_limber(
   static double* lxc = NULL;  // coarse ell values
   static double*** tabc = NULL; // coarse dC values
 
+  // Validation: the source bins size the table rows below.
   if (redshift.shear_nbin <= 0) {
     log_fatal("source bins not initialized");
     exit(1);
@@ -647,7 +649,8 @@ double dlnC_ks_dlnk_tomo_limber(
 //   lx      - multipole values (length nl)
 //   nl      - number of multipole values
 //   NSIZE   - number of source tomographic bins (= shear_nbin)
-//   table   - output [NSIZE][nkmax][nl]
+//   table   - out: response fraction RF(kmax) of C_l^ks, in [0, 1]
+//             [NSIZE][nkmax][nl]
 //
 // Returns:
 //   void (table filled for every kmax and multipole)
@@ -658,7 +661,7 @@ void RF_C_ks_tomo_limber_work(
     const double* lx,      // multipole values (length nl)
     const int nl,          // number of multipole values
     const int NSIZE,       // number of source tomographic bins (= shear_nbin)
-    double*** table        // output [NSIZE][nkmax][nl]
+    double*** table        // out: RF(kmax) of C_l^ks [NSIZE][nkmax][nl]
   )
 {
   if (nkmax <= 0 || nl <= 0) {
@@ -1238,7 +1241,8 @@ double dlnw_ks_dlnk_tomo(
 //   lnkmaxx - ln kmax values (length nkmax), k in (Mpc/h)^-1
 //   nkmax   - number of ln kmax values
 //   NSIZE   - number of source tomographic bins (= shear_nbin)
-//   table   - output [NSIZE][nkmax][Ntheta]
+//   table   - out: response fraction RF(kmax) of w_ks, in [0, 1]
+//             [NSIZE][nkmax][Ntheta]
 //
 // Returns:
 //   void (table filled for every kmax and angular bin)
@@ -1247,7 +1251,8 @@ void RF_w_ks_tomo_limber_work(
     const double* lnkmaxx, // ln kmax values (length nkmax), k in (Mpc/h)^-1
     const int nkmax,       // number of ln kmax values
     const int NSIZE,       // number of source tomographic bins (= shear_nbin)
-    double*** table        // output [NSIZE][nkmax][Ntheta]
+    double*** table        // out: RF(kmax) of w_ks
+                           // [NSIZE][nkmax][Ntheta]
   )
 {
   if (nkmax <= 0) {

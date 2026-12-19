@@ -10,7 +10,8 @@
 
 namespace cosmolike_interface
 {
-// Ntable.LMAX, the highest multipole of the 2D projection tables (> 0)
+// Ntable.LMAX, the highest multipole of the 2D projection tables; above
+// limits.LMIN_tab and at least every active non-Limber cap
 void init_ntable_lmax(
     const int lmax
   );
@@ -20,7 +21,8 @@ void init_ntable_lmax(
 void init_ntable_ell_internal(const int nell_internal);
 
 // coarse ln k grid of the dC_X/dlnk scale-cut tables
-// (Ntable.dCX_dlnk_nlnk[NODES_COARSE]), or 0 for exact quadrature
+// (Ntable.dCX_dlnk_nlnk[NODES_COARSE]): 4 <= n <=
+// Ntable.dCX_dlnk_nlnk[NODES_DENSE], or 0 for exact quadrature
 void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal);
 
 // like.adopt_limber[LIMBER_GS]: 1 = Limber, 0 = non-Limber at low ell
@@ -33,8 +35,9 @@ void init_adopt_limber_gg(
     const int adopt_limber_gg
   );
 
-// Step 2 of the init_accuracy_boost binding: check the probe factors,
-// then scale the angular grids and store the quadrature settings.
+// Step 2 of the init_accuracy_boost binding: check the boost and the
+// probe factors, then scale the angular grids from the sizes of this
+// setup and store the quadrature settings.
 void apply_cosmo2D_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy,

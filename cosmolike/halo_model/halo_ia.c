@@ -681,12 +681,13 @@ static inline double ia_horner(
 // Parameters:
 //   x    - the edge, x > 0
 //   n_l  - multipoles l = 2 .. 2 n_l
-//   edge - output
+//   edge - out: the constants above (switch_u, n_series, series, r_sin,
+//          r_cos), with x, ln x and ln(1 + x)
 // ---------------------------------------------------------------------------
 static void ia_edge_setup(
     const double x,  // edge x > 0, in units of r_s
     const int n_l,   // multipoles l = 2 .. 2 n_l
-    ia_edge* edge    // output
+    ia_edge* edge    // out: the per-halo constants of edge x
   )
 {
   edge->x    = x;
@@ -752,8 +753,8 @@ static void ia_edge_setup(
 // Per-k quantities of one edge that every multipole shares: the phase
 // u = t x and the three f, g combinations of the closed form G(x)
 typedef struct {
-  double sin_u;    // sin u
-  double cos_u;    // cos u
+  double sin_u;    // sin u, the factor of R_s in G(x)
+  double cos_u;    // cos u, the factor of R_c in G(x)
   double comb_u;   // f(u) cos u + g(u) sin u   (multiplies S_u)
   double comb_z1;  // f(z) cos u + g(z) sin u   (multiplies S_z)
   double comb_z2;  // f(z) sin u - g(z) cos u   (multiplies C_z)
@@ -777,8 +778,8 @@ static inline double ia_closed_G(
     const ia_edge* edge,   // per-halo constants of the edge
     const ia_phase* phase, // per-k phase and f, g combinations
     const ia_poly* poly,   // per-k polynomials of (l, beta)
-    const int l_idx,          // l/2 - 1
-    const int beta_idx,          // 0: beta = +1, 1: beta = -1
+    const int l_idx,       // l/2 - 1
+    const int beta_idx,    // 0: beta = +1, 1: beta = -1
     const double inv_t,    // 1/t
     const double inv_t2    // 1/t^2
   )
@@ -799,10 +800,10 @@ static inline double ia_closed_G(
 // (kernel header, item 2), Horner in t^2
 static inline double ia_series_E(
     const ia_edge* edge,   // per-halo constants of the edge
-    const int l_idx,          // l/2 - 1
-    const int beta_idx,          // 0: beta = +1, 1: beta = -1
-    const double t2,       // t^2
-    const double t_pow_l   // t^l
+    const int l_idx,       // l/2 - 1
+    const int beta_idx,    // 0: beta = +1, 1: beta = -1
+    const double t2,       // t^2, the Horner variable
+    const double t_pow_l   // t^l, the prefactor of the sum
   )
 {
   const double sum =
@@ -897,7 +898,7 @@ static inline double ia_gamma_hat_m(
   const ia_edge* outer = &halo->edge[1];  // c
 
   double gamma_m = 0.0;  // m(c) gamma_hat
-  double t_pow_l = 1.0;  // t^l
+  double t_pow_l = 1.0;  // t^l of the current l: one factor t^2 per step
 
   for (int l_idx=0; l_idx<n_l; l_idx++) {
     const int l      = 2*l_idx + 2;

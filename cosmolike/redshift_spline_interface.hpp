@@ -82,12 +82,14 @@ void set_nuisance_clustering_photoz(
 // width throws std::invalid_argument (a ValueError in Python).
 void set_nuisance_clustering_photoz_stretch(const arma::Col<double>& photoz_stretch_l);
 
-// Scale the lensing-efficiency and redshift sampling grids. The caller
-// bumps Ntable.random afterwards.
+// Scale the lensing-efficiency and redshift sampling grids from their
+// sizes at the first use of this setup. The caller bumps Ntable.random
+// afterwards.
 void apply_redshift_spline_accuracy_boost(const double accuracy_boost);
 
 // Integer multiplier of the intervals of the lensing-efficiency scale-factor
 // grid (Ntable.N_a), on top of the accuracy boost; 1 to 16, reset default 1.
+// It may run before or after the global boost.
 void init_lensing_efficiency_refinement(
     const int refinement
   );

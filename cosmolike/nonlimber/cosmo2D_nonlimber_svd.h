@@ -35,7 +35,7 @@ void C_gg_tomo_lowrank_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   );
 
 #endif

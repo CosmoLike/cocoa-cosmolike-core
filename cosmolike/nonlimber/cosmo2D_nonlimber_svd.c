@@ -272,11 +272,11 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 //                    simply does not implement it)
 //   lnk0           - ln of the first k grid point, k in units of H0/c
 //   dlnkT          - uniform ln k grid spacing
-//   sqrtPg_kfactor - output [nbins][nrank][NK]: T_r(k) =
+//   sqrtPg_kfactor - out [nbins][nrank][NK]: T_r(k) =
 //                    sqrtPg_zref(k) * sigma_r * U[ik][r]
-//   sqrtPg_zfactor - output [nbins][nrank][NZ]: Z_r(z) =
+//   sqrtPg_zfactor - out [nbins][nrank][NZ]: Z_r(z) =
 //                    V[iz][r] / sqrt(nz_weight(z))
-//   zsupport       - output [nbins][2]: the z range of the factors
+//   zsupport       - out [nbins][2]: the z range of the factors
 //
 // Returns:
 //   nothing; the factor tables and supports are written
@@ -286,9 +286,11 @@ static void C_gg_lowrank_decomp_work(
     const int NK,             // number of ln k grid points
     const double lnk0,        // ln k of the first grid point (k in H0/c units)
     const double dlnkT,       // uniform ln k spacing
-    double*** sqrtPg_kfactor, // output [nbins][nrank][NK]
-    double*** sqrtPg_zfactor, // output [nbins][nrank][GG_LOWRANK_NZ]
-    double** zsupport         // output [nbins][2], the z range of the factors
+    double*** sqrtPg_kfactor, // out: k factors T_r(k) of sqrt(P_g)
+                              // [nbins][nrank][NK]
+    double*** sqrtPg_zfactor, // out: z factors Z_r(z) of sqrt(P_g)
+                              // [nbins][nrank][GG_LOWRANK_NZ]
+    double** zsupport         // out: the z range of the factors [nbins][2]
   )
 {
   const int nbins = redshift.clustering_nbin;
@@ -782,10 +784,10 @@ static void C_gg_lowrank_decomp_work(
 // isolate processes instead).
 //
 // Parameters:
-//   Cl    - output [clustering_nbin][>= lowrank_DD_GG_lmax]: the
+//   Cl    - out [clustering_nbin][>= lowrank_DD_GG_lmax]: the
 //           non-Limber C_l at the run multipoles a bin reached before
 //           converging
-//   LMAX  - output [clustering_nbin]: the end of the run in which the
+//   LMAX  - out [clustering_nbin]: the end of the run in which the
 //           bin converged (its freeze point), lowrank_DD_GG_lmax if it
 //           never did
 //   tol   - early-exit tolerance on |C_l / C_l^limber(P_delta) - 1|;
@@ -809,8 +811,9 @@ static void C_gg_lowrank_decomp_work(
 // all three
 
 static double** C_cl_tomo_lowrank_core(
-    double* const* const Cl,  // output [nbins][>= lowrank_DD_GG_lmax]
-    int* const LMAX,          // output [nbins], the freeze points
+    double* const* const Cl,  // out: non-Limber C_l^gg
+                              // [nbins][>= lowrank_DD_GG_lmax]
+    int* const LMAX,          // out: freeze point of each bin [nbins]
     const double tol,         // early-exit tolerance
     const int* const runs,    // runs of multipoles [2*nruns]
     const int nruns,          // number of runs
@@ -913,6 +916,7 @@ static double** C_cl_tomo_lowrank_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
+  // the log-spaced chi grid divides by nchi - 1
   if (nchi < 2) {
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
@@ -935,6 +939,11 @@ static double** C_cl_tomo_lowrank_core(
   //
   // What remains is NK = baseline x global accuracy boost: identical
   // to nchi when no nonlimber boost is set.
+  //
+  // Validation: a finite, positive boost, and GG_LOWRANK_NZ <= NK <=
+  // INT_MAX. The lower bound is the SVD's: the k nodes are the rows of
+  // each per-bin matrix, and gsl_linalg_SV_decomp needs at least as many
+  // rows as its GG_LOWRANK_NZ columns (C_gg_lowrank_decomp_work).
   if (!(Ntable.NL_Nchi_boost > 0.0) ||
       !isfinite(Ntable.NL_Nchi_boost)) {
     log_fatal("invalid non-Limber chi boost");
@@ -1918,9 +1927,10 @@ void C_gg_tomo_lowrank_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   )
 {
+  // Validation: one auto spectrum per lens bin.
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
     log_fatal("C_gg_tomo_lowrank_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
     exit(1);
@@ -1932,6 +1942,9 @@ void C_gg_tomo_lowrank_ells(
   // Step 2: need[l] = 1 exactly where the splice will read dC - the
   // two integers around each band center. Everything else stays 0 and
   // is never computed.
+  // Validation: a cap of two or more multipoles, with 2*LNL (the runs
+  // array) in int range. need and runs are heap arrays: their size
+  // follows the cap.
   if (LNL < 2 || LNL > INT_MAX/2) {
     log_fatal("invalid non-Limber multipole cap = %d", LNL);
     exit(1);

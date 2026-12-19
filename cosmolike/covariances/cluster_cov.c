@@ -929,10 +929,14 @@ void moments_cluster_cov(
         const int next = item+1 < npair ? item+1 : item; // valid lane 1
         const int row = state*nselection+bin; // flattened population
         const double* restrict measure = weight[state][bin]; // dn*S_i
-        const double* restrict k0 = profile[state][modes[0][item]]; // K0
-        const double* restrict q0 = profile[state][modes[1][item]]; // Q0
-        const double* restrict k1 = profile[state][modes[0][next]]; // K1
-        const double* restrict q1 = profile[state][modes[1][next]]; // Q1
+
+        // Profile rows over mass: k0 and q0 hold the profiles at the
+        // wavenumbers K and Q of pair item (lane 0), k1 and q1 those of
+        // pair next (lane 1).
+        const double* restrict k0 = profile[state][modes[0][item]];
+        const double* restrict q0 = profile[state][modes[1][item]];
+        const double* restrict k1 = profile[state][modes[0][next]];
+        const double* restrict q1 = profile[state][modes[1][next]];
 
         // scalar: at mass m, for either pair j = item, next,
         //   k = profile[state][modes[0][j]][m];

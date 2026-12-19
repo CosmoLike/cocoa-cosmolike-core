@@ -54,8 +54,11 @@ namespace cosmolike_interface {
 // Terms this file uses:
 //   GIL   - Python's global interpreter lock: only the thread that
 //           holds it may run Python code or touch a Python object.
-//           Production calls retain it while reading caller-owned
-//           arrays. Even a read-only view can have a writable parent.
+//           Production calls keep it for the whole C call, because C
+//           reads the caller's arrays in place and no other Python
+//           thread may write to them meanwhile. A read-only view does
+//           not prevent that: its parent array can still be writable.
+//           The OpenMP workers inside C use only native pointers.
 //   CARMA - the library that converts Armadillo containers into NumPy
 //           arrays; the notebook route returns its results through it.
 //   IA    - intrinsic alignment of galaxy shapes. TATT (tidal
@@ -167,9 +170,9 @@ static void aligned_physics(
 // ---------------------------------------------------------------------------
 // Purpose of this check: keep NaN and Inf out of the immutable C
 // tables, and out of Python. The adapter runs it on every borrowed
-// input before the C side reads it, and again on every output once
-// the GIL is held again, so a NaN produced inside C cannot reach
-// Python silently.
+// input before the C side reads it, and again on every output after
+// the C call returns, so a NaN produced inside C cannot reach Python
+// silently.
 //
 // The alignment check comes first because this scan itself reads the
 // data through a double pointer.
@@ -208,6 +211,10 @@ static arma::Col<Number> copy_column_physics(
   shape_physics(values, 1);
 
   arma::Col<Number> result(values.shape(0));
+
+  // info holds the buffer request for the whole loop. The pointer of a
+  // temporary request would belong to a view that is released at the
+  // end of its statement.
   const auto info = values.request();
   const char* base = static_cast<const char*>(info.ptr);
 
@@ -242,7 +249,7 @@ static arma::Mat<Number> copy_matrix_physics(
   shape_physics(values, 2);
 
   arma::Mat<Number> result(values.shape(0), values.shape(1));
-  const auto info = values.request();
+  const auto info = values.request(); // held for the loop, as above
   const char* base = static_cast<const char*>(info.ptr);
 
   for (py::ssize_t row=0; row<values.shape(0); row++) {
@@ -353,6 +360,11 @@ static arma::Mat<int> copy_matrix_physics(
 // An unknown key stops the program: a silently ignored typo would run
 // the wrong physics.
 //
+// The values are checked after the loop, and each failure raises a
+// Python ValueError: a nonfinite number, zpivot <= -1, c1rho <= 0, fb
+// and feedback_amplitude both nonzero, a mode outside the range of
+// physics_3pcf.h, or a Python bool given for an integer mode.
+//
 // Parameters:
 //   values - Python dictionary; absent keys keep their defaults
 //
@@ -371,6 +383,10 @@ physics_ia_3pcf parameters_physics(
   // amplitude follow.
   for (const auto& item : values) {
     const std::string key = py::cast<std::string>(item.first);
+
+    // A Python bool is an int, so py::cast<int> would read True as 1.
+    // The integer mode switches refuse it: a YAML true or false must
+    // not stand in for a mode number.
     if ((key == "power_mode" || key == "ct_mode"
          || key == "suppress_only" || key == "operator_component"
          || key == "intrinsic_legs")
@@ -414,6 +430,8 @@ physics_ia_3pcf parameters_physics(
     }
   }
 
+  // Physical values: every real parameter finite, 1 + z_pivot > 0 and a
+  // positive normalization c1rho.
   if (!(std::isfinite(parameters.a1) && std::isfinite(parameters.eta1)
         && std::isfinite(parameters.a2) && std::isfinite(parameters.eta2)
         && std::isfinite(parameters.bta) && std::isfinite(parameters.ct)
@@ -423,6 +441,9 @@ physics_ia_3pcf parameters_physics(
         && std::isfinite(parameters.feedback_amplitude))) {
     throw py::value_error("IA parameters must be finite and physical.");
   }
+  // The two feedback models are exclusive: at most one of fb (the
+  // BiHalofit amplitude) and feedback_amplitude (the paired tables) is
+  // nonzero. Each mode switch lies in its documented range.
   if (!(parameters.fb == 0.0 || parameters.feedback_amplitude == 0.0)
       || !(parameters.power_mode >= 0 && parameters.power_mode <= 2
            && parameters.ct_mode >= 0 && parameters.ct_mode <= 1
@@ -445,8 +466,12 @@ physics_ia_3pcf parameters_physics(
 // and the Legendre cutoff lmax (physics_grid_3pcf.h documents them).
 //
 // - Real-valued settings must be finite.
-// - Counts must arrive as Python integers: accepting a float such as
-//   64.5 would silently drop its fraction.
+// - Counts, boosts and other integer fields must arrive as Python
+//   integers: accepting a float such as 64.5 would silently drop its
+//   fraction, and a bool (True reads as 1) is refused too.
+// - The four on/off switches reference_mode, prepare_multipoles,
+//   signed_baseline and residual_scaling also accept True and False,
+//   as YAML writes them.
 // - An unknown key stops the program.
 //
 // Parameters:
@@ -1399,6 +1424,10 @@ model_notebook_physics_with_bispectrum(
 //
 // Returns:
 //   NumPy array [point] or [point,19], checked finite
+//
+// Refuses (ValueError): an unknown operation, a component outside the
+// range of operations 0 and 2, sides that do not form a positive finite
+// triangle, and a redshift outside [0, z_max] of the model.
 // ---------------------------------------------------------------------------
 static physics_array points_physics(
   const physics_owner_3pcf& owner, // owner of the immutable physical model
@@ -1442,12 +1471,22 @@ static physics_array points_physics(
     }
   }
 
+  // component selects a term only in operation 0 (0 supplied B, 1 tree)
+  // and operation 2 (0 total, 1 NLA baseline, 2 residual IA); the other
+  // operations ignore it.
   if (!(operation >= 0 && operation <= 4
         && ((operation == 0 && component >= 0 && component <= 1)
             || (operation == 2 && component >= 0 && component <= 2)
             || (operation != 0 && operation != 2)))) {
     throw py::value_error("Invalid 3pcf operation component.");
   }
+  // Each row must close as a triangle: three positive sides with a finite
+  // sum, and the largest side no longer than the other two together,
+  // written as 2*largest <= perimeter. The factor 1 + 32*DBL_EPSILON
+  // keeps a flat triangle (largest = sum of the others) valid when
+  // rounding makes its perimeter slightly short. Redshifts must lie in
+  // [0, z_max], the redshift range of the model tables
+  // (physics_model_zmax_3pcf).
   for (py::ssize_t row=0; row<sides.shape(0); row++) {
     const double first = *sides.data(row, 0);
     const double second = *sides.data(row, 1);
@@ -1906,6 +1945,7 @@ static physics_array projected_grid_physics(
     std::exit(1);
   }
 
+  // Same component range and triangle rule as points_physics.
   if (!(component >= 0 && component <= 2)) {
     throw py::value_error("Projected-grid component must be 0, 1 or 2.");
   }
@@ -2508,8 +2548,8 @@ void bind_threepcf_physics(
     }
 
     // The batch C call shares the triangle and redshift preparation
-    // across all triplets; it borrows the input arrays, so the raw pointers
-    // are read first.
+    // across all triplets. It reads bins through the raw pointer below,
+    // with the GIL still held.
     const int batch_count = static_cast<int>(bins.shape(0));
     const int* bin_values = bins.data();
     physics_grid_3pcf** prepared_values = prepared.data();
@@ -2765,7 +2805,8 @@ void bind_threepcf_physics(
       std::exit(1);
     }
 
-    // Read the dictionary and every raw pointer before the C call; the batch C call then fills result in place.
+    // Read the dictionary and every raw pointer before the C call; the
+    // batch C call then fills result in place.
     const physics_ia_3pcf ia = parameters_physics(parameters);
     physics_array result(ell.size());
     const int* bin_values = bins.data();

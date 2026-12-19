@@ -15,9 +15,15 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// Both the local FFTLog refinement and the global accuracy boost
-// call set_nl_nchi. Capture the initial size on whichever arrives first.
-// reset_Ntable_struct restores both factors to one for each model.
+// Write Ntable.NL_Nchi from its unboosted size nl_nchi_base and the
+// combined factor Ntable.accuracy_boost * Ntable.NL_Nchi_boost.
+//
+// Both the local FFTLog refinement (init_nonlimber_accuracy_boost) and
+// the global accuracy boost (apply_nonlimber_accuracy_boost) call it, so
+// either may run first. The first call after reset_Ntable_struct finds a
+// new ntable_reset_epoch and captures nl_nchi_base = Ntable.NL_Nchi
+// before any scaling. reset_Ntable_struct also restores both factors to
+// one for each model.
 //
 // Why the grid doubles. The non-Limber engines include both ends of
 // their log chi grid, with dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1).
@@ -34,6 +40,9 @@ namespace cosmolike_interface
 // the same grid, for the FKEM paths and the low-rank engine alike. A
 // combined factor at or below 1 keeps ceil(baseline * factor), as N_a
 // does.
+//
+// Validation: m above 1024, or a node count outside [32, INT_MAX]
+// (checked_grid_nodes), gives critical() + exit(1).
 // ---------------------------------------------------------------------------
 static void set_nl_nchi()
 {
@@ -76,7 +85,9 @@ static void set_nl_nchi()
 // other table; this knob refines NL_Nchi alone.
 //
 // The accuracy boost stays global: it multiplies NL_Nchi on top of this
-// factor.
+// factor. This setter may run before or after the global boost:
+// set_nl_nchi combines it with Ntable.accuracy_boost, the last global
+// boost (1 after reset_Ntable_struct).
 //
 // Cache invalidation:
 // bumps Ntable.random.
@@ -109,17 +120,21 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 // Apply the global accuracy boost to the non-Limber radial grid: one step
 // of the project's init_accuracy_boost binding.
 //
-// Captures the NL_Nchi baseline on the first call after
-// initial_setup, stores the boost, rewrites NL_Nchi
-// through set_nl_nchi and stores Ntable.accuracy_boost.
+// Stores the boost in Ntable.accuracy_boost, then rewrites NL_Nchi
+// through set_nl_nchi (which captures the NL_Nchi baseline at its first
+// call of a setup). Other code reads the stored boost as the last global
+// boost: init_lensing_efficiency_refinement (redshift_spline_interface.cpp)
+// and the early-exit tolerances (nonlimber/cosmo2D_nonlimber.c).
 //
 // Cache invalidation:
 // none here; the project binding draws a new Ntable.random after
 // every apply_*_accuracy_boost step.
 //
+// Validation: accuracy_boost finite and > 0, else critical() + exit(1).
+//
 // Parameters:
 //   accuracy_boost - the global accuracy boost (finite and > 0, checked
-//                    by validate_accuracy_boost)
+//                    here and by validate_accuracy_boost)
 //
 // Returns:
 //   void
@@ -157,6 +172,9 @@ void apply_nonlimber_accuracy_boost(const double accuracy_boost)
 // a changed endpoint redraws Ntable.random, rebuilding the radial grids,
 // transforms and cached projected vectors, including the cluster paths.
 // Call outside parallel regions, like the other numerical setters.
+//
+// Validation: zmax finite, >= 4 and with 1/(1 + zmax) >= limits.a_min
+// (the distance tables start at a_min), else critical() + exit(1).
 //
 // Parameters:
 //   zmax - dimensionless upper redshift, finite and >= 4

@@ -144,8 +144,8 @@ void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
   return;
 }
 
-// Store the Hartlap factor of the kkkk covariance block; the caller
-// (init_cmb_auto_bandpower) checks that it is finite and > 0.
+// Store the Hartlap factor of the kkkk covariance block. A factor that is
+// not finite and > 0 aborts (init_cmb_auto_bandpower checks it too).
 void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 {
   if (!(alpha > 0.0) || !std::isfinite(alpha)) {
@@ -497,6 +497,8 @@ void fill_cmb_blocks(
   }
 
   // Sum in increasing multipole order before subtracting the offset.
+  // Every unmasked entry starts from 0, because the band sum below
+  // accumulates into it.
   const int low = bands.get_lmin_kk_bandpower();
   const int high = bands.get_lmax_kk_bandpower();
   for (int j=0; j<kk.size; j++) {
@@ -505,6 +507,8 @@ void fill_cmb_blocks(
       dv(index) = 0.0;
     }
   }
+  // l runs from low to high inclusive; the break at high, not a loop
+  // condition, keeps ell++ from overflowing when high = INT_MAX.
   for (int ell=low; ; ell++) {
     const double power = (ell <= limits.LMIN_tab) ?
       C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
@@ -532,12 +536,15 @@ void fill_cmb_blocks(
 // DataVectorLayout in generic_interface.hpp.
 //
 // - every masked entry of an enabled block is set to 0
-// - ks entry i is multiplied by (1 + m) of its source bin i/Ntheta, one
-//   factor only, because the CMB lensing leg has no shear calibration
+// - ks entry i is multiplied by (1 + m) of its source bin i/stride, one
+//   factor only, because the CMB lensing leg has no shear calibration;
+//   stride is the number of entries per source bin: Ntable.Ntheta in
+//   real space, like.Ncl in Fourier space
 // - gk and kk have no calibration term
 //
-// The source-bin index divides by Ntable.Ntheta, so an enabled ks block
-// requires Ntheta > 0, else critical() + exit(1).
+// An enabled ks block requires stride > 0, 0 < shear_nbin <=
+// MAX_SIZE_ARRAYS and exactly stride x shear_nbin entries, else
+// critical() + exit(1).
 //
 // Parameters:
 //   dv     - theory vector of the full layout length (modified in place)
@@ -545,8 +552,8 @@ void fill_cmb_blocks(
 // ---------------------------------------------------------------------------
 void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
 {
-  // Validation: the source bin of a ks row is i/Ntheta, so Ntheta must be
-  // set.
+  // Validation: the source bin of ks entry i is i/stride, so the block
+  // must hold stride entries for each of the shear_nbin source bins.
   const IP& survey = IP::get_instance();
   const auto& ks = layout.block("ks");
   const int stride = layout.space == Space::real ? Ntable.Ntheta : like.Ncl;
@@ -676,7 +683,7 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
 // else critical() + exit(1). Sets is_kk_offset_set_.
 //
 // Validation: at least nbins rows and a finite column 0, else critical()
-// + exit(1).
+// + exit(1), before the stored offsets change.
 //
 // Parameters:
 //   theory_offset_filename - column-0 offsets file; "" installs zeros
@@ -693,6 +700,8 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
     exit(1);
   }
   const int nbp = this->get_nbins_kk_bandpower();
+  // Read and check the file before the stored offsets are released: a
+  // failed read aborts with the previous offsets unchanged.
   matrix table;
   if (!theory_offset_filename.empty()) {
     table = read_table(theory_offset_filename);
@@ -725,7 +734,9 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
 // Declare the kk bandpower compression: cmb.nbp_kk bands over multipoles
 // [lmin, lmax], and raise the is_kk_bandpower_ flag that gates the other
 // kk setters and the Hartlap scaling in IP::set_inv_cov. It also clears
-// kk_bandpower_failed_, so a valid reload restores kk.
+// kk_bandpower_failed_, so a valid reload restores kk, and drops the
+// binning matrix, the theory offsets and the Hartlap factor of any
+// earlier declaration: each must be set again for the new bands.
 //
 // Validation: nb > 0, lmin > 0 and lmax >= lmin, else critical() +
 // exit(1).
@@ -762,7 +773,8 @@ void IPCMB::set_kk_binning_bandpower (
   }
 
   // Store the declaration and raise the band flag; a valid declaration
-  // also clears the failed-load flag.
+  // also clears the failed-load flag and releases the matrix and the
+  // offsets of the previous bands (their sizes follow nb and the range).
   debug("{}: {} = {} selected.", fname, "nbins", nb);
   debug("{}: {} = {} selected.", fname, "lmin", lmin);
   debug("{}: {} = {} selected.", fname, "lmax", lmax);
@@ -788,9 +800,9 @@ void IPCMB::set_kk_binning_bandpower (
 // ---------------------------------------------------------------------------
 // Return every CMB setting to its default: reset_cmb_struct (the C
 // defaults; frees the window and band arrays), IPCMB::reset (the set and
-// failed-load flags), and a new Ntable.random so the tables keyed on it
-// rebuild. The initial_setup binding of a CMB project calls it after
-// the optical initial_setup.
+// failed-load flags), and new Ntable.random and cmb.random keys so the
+// tables keyed on either rebuild. The initial_setup binding of a CMB
+// project calls it after the optical initial_setup.
 // ---------------------------------------------------------------------------
 void reset_cmb()
 {
@@ -843,7 +855,8 @@ void apply_cmb_accuracy_boost(double integration_accuracy_gk,
 
 // ---------------------------------------------------------------------------
 // The standalone form of apply_cmb_accuracy_boost: store the three
-// factors, then draw a new Ntable.random so the quadrature rules rebuild.
+// factors, then draw new Ntable.random and cmb.random keys so the
+// quadrature rules and the tables keyed on cmb.random rebuild.
 // Parameters as in apply_cmb_accuracy_boost.
 // ---------------------------------------------------------------------------
 void init_accuracy_boost_cmb(double integration_accuracy_gk,

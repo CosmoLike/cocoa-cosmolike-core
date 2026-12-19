@@ -49,9 +49,13 @@ namespace cosmolike_interface {
 // team. No Gaussian array conversion changes the survey state.
 // ---------------------------------------------------------------------------
 
-// Reject NaN and infinity anywhere in an array. C arithmetic would carry
-// them silently into every covariance entry that reads the value.
-
+// Storage rule of every borrowed array: memory aligned for its element
+// type, in an ordinary NumPy array.
+//
+// - A typed read through a misaligned pointer is undefined behavior in
+//   C, even when the array is contiguous.
+// - A masked array passes the dtype and layout tests of noconvert(), but
+//   C would read the hidden values under its mask.
 void storage_cov(const py::array& values, const char* name)
 {
   if (!(values.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)
@@ -61,6 +65,9 @@ void storage_cov(const py::array& values, const char* name)
   }
 }
 
+// Reject NaN and infinity anywhere in an array. C arithmetic would carry
+// them silently into every covariance entry that reads the value. The
+// storage rule runs first, so the scan itself reads aligned memory.
 void finite_cov(const cov_array& values, const char* name)
 {
   storage_cov(values, name);
@@ -234,7 +241,7 @@ static cov_array covariance_project(
 // The four rows are the AC, BD, AD and BC pairings of an AB-by-CD block.
 // Noise is supplied separately so real-space calculations can replace the
 // pure noise product by the analytic number of available galaxy pairs.
-// For ell = ell_min, ..., (static_cast<long long>(ell_min)+nell)-1 the output is
+// For ell = ell_min, ..., ell_min+nell-1 the output is
 //
 //   G(ell) = [(C_AC+N_AC)(C_BD+N_BD) + (C_AD+N_AD)(C_BC+N_BC)]
 //            / [(2 ell+1) fsky],
@@ -250,9 +257,9 @@ static cov_array covariance_project(
 //                          unless the two catalogs coincide
 //   output[nell]           G(ell)
 //
-// Validation: finite inputs, four rows, ell_min >= 0 and 0 < fsky <= 1.
-// gaussian_wick_cov distributes the multipoles over the OpenMP team; it
-// reads no global state.
+// Validation: finite inputs, four rows, nonnegative noise, ell_min >= 0
+// and 0 < fsky <= 1. gaussian_wick_cov distributes the multipoles over
+// the OpenMP team; it reads no global state.
 // ---------------------------------------------------------------------------
 static cov_array covariance_gaussian_wick(
     const cov_array& cross_spectra, // [4,nell], signal only
@@ -262,6 +269,8 @@ static cov_array covariance_gaussian_wick(
     const bool include_noise_noise  // retain the pure noise product
   )
 {
+  // White-noise powers cannot be negative. The loop reads at most the
+  // four pairings; the length test below refuses any other length.
   vector_cov(cross_noise, "cross_noise");
   for (size_t index=0; index<4 && index<cross_noise.size(); index++) {
     if (cross_noise.data()[index] < 0.0) {
@@ -311,7 +320,8 @@ static cov_array covariance_gaussian_wick(
 // owned data.
 //
 // Validation: edges_rad[nbin+1] finite and strictly increasing inside
-// [0,pi]; a supported nquad; ell_max >= 2. realspace_operator_cov gives
+// [0,pi]; a supported nquad; 2 <= ell_max < INT_MAX, so that the row
+// length ell_max+1 fits an int. realspace_operator_cov gives
 // each OpenMP worker one (probe,bin) row; it reads no cosmology, so the
 // result can be kept across cosmologies.
 // ---------------------------------------------------------------------------
@@ -369,7 +379,8 @@ static cov_array covariance_bandpower_operator(
   }
 
   // Each band must be nonempty and lie on the supplied grid, whose last
-  // multipole is (static_cast<long long>(ell_min)+nell)-1; the C routine would stop otherwise.
+  // multipole is ell_min+nell-1; the C routine would stop otherwise. The
+  // sum ell_min+nell is formed in long long, so it cannot overflow int.
   for (py::ssize_t band=0; band<first.size(); band++) {
     if (first.data()[band] < ell_min
         || last.data()[band] < first.data()[band]
@@ -585,7 +596,7 @@ void bind_production_gaussian_cov(py::module_& module)
 //
 // ARRAYS CROSSING THE BOUNDARY
 //   spectra[nell,nfield,nfield]  dimensionless signal C_AB at
-//                                ell_min..(static_cast<long long>(ell_min)+nell)-1, shear
+//                                ell_min..ell_min+nell-1, shear
 //                                convention below
 //   noise[nfield]                white noise 1/n or sigma_component^2/n,
 //                                n per steradian; nonnegative
@@ -639,7 +650,9 @@ static cov_array gaussian_matrix_cpp(
     exit(1);
   }
 
-  // The area sets fsky = area_sr/(4 pi), which must lie in (0,1].
+  // The area sets fsky = area_sr/(4 pi), which must lie in (0,1]. The
+  // explicit fsky > 0 test also refuses an area so small that the
+  // division underflows to zero.
   if (ell_min < 0
       || !std::isfinite(area_sr)
       || area_sr <= 0.0
@@ -671,15 +684,26 @@ static cov_array gaussian_matrix_cpp(
     exit(1);
   }
 
-  const int nell = checked_count_cov(spectra.shape(0), "spectra"); // shared integer-multipole count
-  const int nfield = checked_count_cov(noise.size(), "noise");  // number of catalogs/observed fields
-  const int nobs = checked_count_cov(rows.shape(0), "rows");   // number of measured field pairs
-  const int nbin = checked_count_cov(operators.shape(realspace ? 1 : 0), "operators"); // bins per observable
+  // Counts for the C routines. checked_count_cov
+  // (covariances/dimensions_cov.hpp) stops the process when a count, or
+  // a product formed in 64 bits, exceeds int:
+  //   nell    - shared integer-multipole count
+  //   nfield  - number of catalogs (observed fields)
+  //   nobs    - number of measured field pairs
+  //   nbin    - bins per observable
+  //   ndata   - dimension of the returned covariance, nobs*nbin
+  //   nfield2 - rows of the field-pair power table, nfield*nfield
+  // The last call only proves that the operator row count fits an int.
+  // rows, the int32 row map, gets the storage rule of the other inputs.
+  const int nell = checked_count_cov(spectra.shape(0), "spectra");
+  const int nfield = checked_count_cov(noise.size(), "noise");
+  const int nobs = checked_count_cov(rows.shape(0), "rows");
+  const int nbin = checked_count_cov(operators.shape(realspace ? 1 : 0), "operators");
   storage_cov(rows, "rows");
   const int offset = realspace ? 1 : 0; // first field column in the row map
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
   const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
-  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");      // dimension of the returned covariance
+  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
   // here, before a C primitive runs (critical + exit, like the other
@@ -842,6 +866,9 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
           throw py::type_error(
             "b_spectra must be None or a C-contiguous float64 array");
         }
+        // None is the only way to omit B: gaussian_matrix_cpp reads an
+        // empty array as absent, so a supplied empty array would drop the
+        // B term without notice.
         if (!b_spectra.is_none() && py::cast<cov_array>(b_spectra).size() == 0) {
           critical("{}: b_spectra cannot be empty", "gaussian_matrix");
           exit(1);

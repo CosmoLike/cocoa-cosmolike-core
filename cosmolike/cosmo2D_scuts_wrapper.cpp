@@ -86,7 +86,9 @@ namespace cosmolike_interface
 // (theta, ni, nj) cubes with both bin orderings filled (xi is symmetric).
 //
 // Parameters:
-//   k  - wavenumber in (Mpc/h)^-1
+//   k  - wavenumber in (Mpc/h)^-1; a k that is NaN, infinite or <= 0
+//        aborts (spdlog::critical + exit), as does a tomography with no
+//        shear spectra
 //   XP - output xi+ cube (Ntheta, shear_nbin, shear_nbin)
 //   XM - output xi- cube (Ntheta, shear_nbin, shear_nbin)
 //
@@ -136,7 +138,8 @@ static void dlnxi_dlnk_cubes(
 // pairs and bins in one call).
 //
 // Parameters:
-//   k - wavenumber in (Mpc/h)^-1
+//   k - wavenumber in (Mpc/h)^-1; dlnxi_dlnk_cubes aborts on a k that is
+//       NaN, infinite or <= 0
 //
 // Returns:
 //   (xi+, xi-) tuple of numpy arrays of shape
@@ -169,8 +172,8 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(
 // batch over pairs and bins).
 //
 // Parameters:
-//   k - wavenumbers in (Mpc/h)^-1; an empty array aborts
-//       (spdlog::critical + exit)
+//   k - wavenumbers in (Mpc/h)^-1; an empty array, or any k(m) that is
+//       NaN, infinite or <= 0, aborts (spdlog::critical + exit)
 //
 // Returns:
 //   (xi+, xi-) tuple of numpy arrays of shape
@@ -269,9 +272,9 @@ static double**** dlnC_ss_dlnk_grid(
 // overload once and index the returned arrays instead.
 //
 // Parameters:
-//   k  - wavenumber in (Mpc/h)^-1; k <= 0 aborts (spdlog::critical +
-//        exit)
-//   l  - multipole
+//   k  - wavenumber in (Mpc/h)^-1; a k that is NaN, infinite or <= 0
+//        aborts (spdlog::critical + exit)
+//   l  - multipole; an l that is NaN, infinite or <= 0 aborts
 //   ni - first source redshift bin; outside [0, shear_nbin) aborts
 //   nj - second source redshift bin; same validation as ni
 //
@@ -330,9 +333,10 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 // entries stay zero.
 //
 // Parameters:
-//   k - wavenumbers in (Mpc/h)^-1; an empty array or any k(m) <= 0
-//       aborts (spdlog::critical + exit)
-//   l - multipoles; an empty array aborts
+//   k - wavenumbers in (Mpc/h)^-1; an empty array, or any k(m) that is
+//       NaN, infinite or <= 0, aborts (spdlog::critical + exit)
+//   l - multipoles; an empty array, or any l(i) that is NaN, infinite
+//       or <= 0, aborts
 //
 // Returns:
 //   (EE, BB) tuple of numpy arrays of shape
@@ -358,8 +362,8 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     exit(1);
   } 
 
-  // C copies of the grid, ln k and l, each entry checked positive (the
-  // engine takes logarithms)
+  // C copies of the grid, ln k and l, each entry checked finite and
+  // positive (the engine takes logarithms)
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
     spdlog::critical("no shear spectra: initialize source tomography");
@@ -478,8 +482,8 @@ static double**** RF_xi_grid(
 // once and index the returned arrays instead.
 //
 // Parameters:
-//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; k <= 0 aborts
-//        (spdlog::critical + exit)
+//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; a k that is NaN,
+//        infinite or <= 0 aborts (spdlog::critical + exit)
 //   nt - angular bin index; outside [0, Ntheta) aborts
 //   ni - first source redshift bin; outside [0, shear_nbin) aborts
 //   nj - second source redshift bin; same validation as ni
@@ -538,8 +542,9 @@ py::tuple RF_xi_tomo_limber_cpp(
 // filled (xi is symmetric).
 //
 // Parameters:
-//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array or any
-//       k(m) <= 0 aborts (spdlog::critical + exit)
+//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array, or any
+//       k(m) that is NaN, infinite or <= 0, aborts (spdlog::critical +
+//       exit)
 //
 // Returns:
 //   (xi+, xi-) tuple of numpy arrays of shape
@@ -557,7 +562,7 @@ py::tuple RF_xi_tomo_limber_cpp(
     exit(1);
   }
 
-  // C copy of ln kmax, each kmax checked positive
+  // C copy of ln kmax, each kmax checked finite and positive
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
     spdlog::critical("no shear spectra: initialize source tomography");
@@ -660,9 +665,9 @@ static double**** RF_C_ss_grid(
 // overload once and index the returned arrays instead.
 //
 // Parameters:
-//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; k <= 0 aborts
-//        (spdlog::critical + exit)
-//   l  - multipole
+//   k  - cutoff wavenumber kmax in (Mpc/h)^-1; a k that is NaN,
+//        infinite or <= 0 aborts (spdlog::critical + exit)
+//   l  - multipole; an l that is NaN, infinite or <= 0 aborts
 //   ni - first source redshift bin; outside [0, shear_nbin) aborts
 //   nj - second source redshift bin; same validation as ni
 //
@@ -722,9 +727,11 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 // zero.
 //
 // Parameters:
-//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array or any
-//       k(m) <= 0 aborts (spdlog::critical + exit)
-//   l - multipoles; an empty array aborts
+//   k - cutoff wavenumbers kmax in (Mpc/h)^-1; an empty array, or any
+//       k(m) that is NaN, infinite or <= 0, aborts (spdlog::critical +
+//       exit)
+//   l - multipoles; an empty array, or any l(i) that is NaN, infinite
+//       or <= 0, aborts
 //
 // Returns:
 //   (EE, BB) tuple of numpy arrays of shape
@@ -750,8 +757,8 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     exit(1);
   } 
 
-  // C copies of the grid, ln kmax and l, each entry checked positive
-  // (the engine takes logarithms)
+  // C copies of the grid, ln kmax and l, each entry checked finite and
+  // positive (the engine takes logarithms)
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
     spdlog::critical("no shear spectra: initialize source tomography");
@@ -823,7 +830,8 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 // the full spectra; this is the diagnostic that checks it.
 //
 // Parameters:
-//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
+//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window; a NaN or
+//             infinite kmax aborts (spdlog::critical + exit)
 //   keep_ir - 1 = IR part, 0 = UV part; anything else aborts
 //
 // Returns:
@@ -835,11 +843,12 @@ py::tuple C_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  // validation: a finite kmax, keep_ir a flag, and the multipoles must
+  // exist
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: keep_ir is a flag, and the multipoles must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gg_kwindow_tomo_cpp", keep_ir);
@@ -891,7 +900,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
 // and off again before it returns.
 //
 // Parameters:
-//   kmax - the cut at z = 0 in h/Mpc; must be > 0
+//   kmax - the cut at z = 0 in h/Mpc; must be finite and > 0
 //
 // Returns:
 //   (autos, pairs) tuple of numpy arrays, shapes
@@ -901,12 +910,12 @@ py::tuple C_gg_kwindow_white_noise_cpp(
     const double kmax    // cut at z = 0 in h/Mpc
   )
 {
+  // validation: a finite, positive cut (the correction exists only
+  // under the window) and the Fourier band centers
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: a positive cut (the correction exists only under the
-  // window) and the Fourier band centers
   if (!(kmax > 0.0)) {
     spdlog::critical("{}: kmax = {} (h/Mpc, must be > 0)",
                      "C_gg_kwindow_white_noise_cpp", kmax);
@@ -979,8 +988,9 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 // block of the data vector (the gg-cross block follows the gg block).
 //
 // Parameters:
-//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array
-//           aborts (spdlog::critical + exit), the engine checks the rest
+//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array,
+//           or any kmax that is NaN, infinite or <= 0, aborts
+//           (spdlog::critical + exit); the engine checks the order
 //   alpha - allowed UV fraction, in (0, 1)
 //
 // Returns:
@@ -1002,14 +1012,15 @@ py::dict gg_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  // validation: every kmax finite and positive, a nonempty kmax array
+  // and the Fourier band centers (the engine checks the kmax order
+  // and alpha)
   for (arma::uword i = 0; i < kmax.n_elem; i++) {
     if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
       spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
       exit(1);
     }
   }
-  // validation: a nonempty kmax array and the Fourier band centers (the
-  // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
   if (nk < 1) {
     spdlog::critical("{}: empty kmax array", "gg_scale_cuts_tomo_cpp");
@@ -1100,9 +1111,11 @@ py::dict gg_scale_cuts_tomo_cpp(
 // independent reference for the real-space driver.
 //
 // Parameters:
-//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
+//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window; a NaN or
+//             infinite kmax aborts (spdlog::critical + exit)
 //   keep_ir - 1 = IR part, 0 = UV part; anything else aborts
-//   ells    - the multipoles (length nell >= 1; need not be integers)
+//   ells    - the multipoles (length nell >= 1; need not be integers);
+//             an ells(i) that is NaN, infinite or <= 0 aborts
 //
 // Returns:
 //   (autos, pairs) tuple of numpy arrays, shapes
@@ -1114,11 +1127,12 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     const arma::Col<double> ells   // multipoles
   )
 {
+  // validation: a finite kmax, keep_ir a flag, and the multipoles must
+  // exist
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: keep_ir is a flag, and the multipoles must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gg_kwindow_tomo_ells_cpp", keep_ir);
@@ -1130,8 +1144,7 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     exit(1);
   }
 
-  // computation at the caller's multipoles: autos, then the cross pairs
-  // when a pair list is set
+  // a C copy of the multipoles, each checked finite and positive
   double* lv = (double*) malloc1d(nell);
   const std::unique_ptr<void, decltype(&std::free)> lv_guard(lv, &std::free);
   for (int i=0; i<nell; i++) {
@@ -1141,6 +1154,9 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     }
     lv[i] = ells(i);
   }
+
+  // computation at the caller's multipoles: autos, then the cross pairs
+  // when a pair list is set
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
@@ -1179,7 +1195,8 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
 // calibration and the mask of the data vector.
 //
 // Parameters:
-//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
+//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window; a NaN or
+//             infinite kmax aborts (spdlog::critical + exit)
 //   keep_ir - 1 = IR part, 0 = UV part; anything else aborts
 //
 // Returns:
@@ -1191,11 +1208,12 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  // validation: a finite kmax, keep_ir a flag, and the band centers
+  // must exist
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: keep_ir is a flag, and the band centers must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_ss_kwindow_tomo_cpp", keep_ir);
@@ -1236,7 +1254,8 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
 // calibration and the mask of the data vector.
 //
 // Parameters:
-//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
+//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window; a NaN or
+//             infinite kmax aborts (spdlog::critical + exit)
 //   keep_ir - 1 = IR part, 0 = UV part; anything else aborts
 //
 // Returns:
@@ -1249,11 +1268,12 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  // validation: a finite kmax, keep_ir a flag, and the band centers
+  // must exist
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: keep_ir is a flag, and the band centers must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gs_kwindow_tomo_cpp", keep_ir);
@@ -1306,8 +1326,9 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 // entry of that block. pairs names the two source bins of each row.
 //
 // Parameters:
-//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array
-//           aborts (spdlog::critical + exit), the engine checks the rest
+//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array,
+//           or any kmax that is NaN, infinite or <= 0, aborts
+//           (spdlog::critical + exit); the engine checks the order
 //   alpha - allowed UV fraction, in (0, 1)
 //
 // Returns:
@@ -1330,14 +1351,15 @@ py::dict ss_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  // validation: every kmax finite and positive, a nonempty kmax array
+  // and the Fourier band centers (the engine checks the kmax order
+  // and alpha)
   for (arma::uword i = 0; i < kmax.n_elem; i++) {
     if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
       spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
       exit(1);
     }
   }
-  // validation: a nonempty kmax array and the Fourier band centers (the
-  // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
   if (nk < 1) {
     spdlog::critical("{}: empty kmax array", "ss_scale_cuts_tomo_cpp");
@@ -1436,8 +1458,9 @@ py::dict ss_scale_cuts_tomo_cpp(
 // so pairs names the lens and source bin of each row.
 //
 // Parameters:
-//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array
-//           aborts (spdlog::critical + exit), the engine checks the rest
+//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array,
+//           or any kmax that is NaN, infinite or <= 0, aborts
+//           (spdlog::critical + exit); the engine checks the order
 //   alpha - allowed UV fraction, in (0, 1)
 //
 // Returns:
@@ -1460,14 +1483,15 @@ py::dict gs_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  // validation: every kmax finite and positive, a nonempty kmax array
+  // and the Fourier band centers (the engine checks the kmax order
+  // and alpha)
   for (arma::uword i = 0; i < kmax.n_elem; i++) {
     if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
       spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));
       exit(1);
     }
   }
-  // validation: a nonempty kmax array and the Fourier band centers (the
-  // engine checks the kmax order and alpha)
   const int nk = static_cast<int>(kmax.n_elem);
   if (nk < 1) {
     spdlog::critical("{}: empty kmax array", "gs_scale_cuts_tomo_cpp");
@@ -1570,7 +1594,8 @@ py::dict gs_scale_cuts_tomo_cpp(
 // verify that partition through this function.
 //
 // Parameters:
-//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
+//   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window; a NaN or
+//             infinite kmax aborts (spdlog::critical + exit)
 //   keep_ir - 1 = IR part, 0 = UV part; anything else aborts
 //
 // Returns:
@@ -1582,11 +1607,12 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
     const int keep_ir    // 1 = IR part, 0 = UV part
   )
 {
+  // validation: a finite kmax, keep_ir a flag, and the angular binning
+  // must exist
   if (!std::isfinite(kmax)) {
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  // validation: keep_ir is a flag, and the angular binning must exist
   if (keep_ir != 0 && keep_ir != 1) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "w_gg_kwindow_tomo_cpp", keep_ir);
@@ -1641,8 +1667,9 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
 // statement.
 //
 // Parameters:
-//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array
-//           aborts (spdlog::critical + exit), the engine checks the rest
+//   kmax  - cuts at z = 0 in h/Mpc, strictly ascending; an empty array,
+//           or any kmax that is NaN, infinite or <= 0, aborts
+//           (spdlog::critical + exit); the engine checks the order
 //   alpha - allowed UV fraction, in (0, 1)
 //
 // Returns:
@@ -1666,6 +1693,9 @@ py::dict w_gg_scale_cuts_tomo_cpp(
     const double alpha              // allowed UV fraction
   )
 {
+  // validation: every kmax finite and positive, a nonempty kmax array
+  // and the real-space binning (the engine checks the kmax order and
+  // alpha)
   for (arma::uword i = 0; i < kmax.n_elem; i++) {
     if (!std::isfinite(kmax(i)) || kmax(i) <= 0.0) {
       spdlog::critical("kmax[{}] = {} (must be finite and > 0)", i, kmax(i));

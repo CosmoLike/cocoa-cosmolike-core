@@ -1671,6 +1671,11 @@ static physics_grid_3pcf* allocate_grid(
   // Build 1 - mu with the fastnc joins - logarithmic from epmu up to
   // 0.05, linear from 0.05 to 2.0, the anti-parallel value - and then
   // reverse into ascending mu; the header derives this layout.
+  //
+  // Near mu = 1 the subtraction 1 - (1 - mu) loses digits. With a very
+  // small epmu or many nodes, a node can round to 1 or onto its
+  // neighbor, which would leave an interval of zero width, so every
+  // node must lie below 1 and above the previous one.
   double* reversed = loglinear_axis(settings->epmu, 0.05, 2.0,
     settings->nmu_log, settings->nmu_linear, &grid->nmu);
   grid->mu = calloc1d(grid->nmu);
@@ -2811,6 +2816,8 @@ static double* dense_table(
   const int boost // dense intervals per loaded interval, >= 1
 )
 {
+  // Copy only the dimensions entries that counts holds; current has
+  // room for the largest table, the four-axis bispectrum.
   int current[4];
   memcpy(current, counts, (size_t)dimensions*sizeof(*current));
   const size_t size = table_size(current, dimensions);

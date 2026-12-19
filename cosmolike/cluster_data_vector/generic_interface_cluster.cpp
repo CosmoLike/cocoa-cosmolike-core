@@ -606,7 +606,9 @@ void init_cluster_richness_bins(
 //
 // Validation: 0 < nbin <= MAX_SIZE_ARRAYS, at least two z rows, strictly
 // increasing z >= 0, finite non-negative kernels with a positive maximum,
-// finite edges with zbin_min < zbin_max, zmid_convention 0 or 1.
+// finite edges with zbin_min < zbin_max, zmid_convention 0 or 1, and
+// stored z (after the CLUSTER_ZDIST_ZLOW conversion) finite and strictly
+// increasing.
 // ---------------------------------------------------------------------------
 void set_cluster_zdist(
     matrix input_table,
@@ -696,6 +698,8 @@ void set_cluster_zdist(
     z_in(nz-1) = input_table(nz-1,0) +
                  0.5*(input_table(nz-1,0) - input_table(nz-2,0));
   }
+  // The stored z must keep the order of the input column: rounding in
+  // the cell-centre conversion must not merge two neighbouring rows.
   for (int i=1; i<nz; i++) {
     if (!std::isfinite(z_in(i)) || !(z_in(i) > z_in(i-1))) {
       critical("{}: converted z column not strictly increasing at row {}", fname, i);
@@ -1137,6 +1141,8 @@ void append_cluster_blocks(DataVectorLayout& layout)
   warmup_cluster_pair_maps();
   const int64_t angles = Ntable.Ntheta;
   const int64_t richness = cluster.richness_nbin;
+  // cg, cc and cs hold one entry per angular bin: with any of them on,
+  // the angular binning (init_binning) must be set.
   if ((cluster.probe[CLUSTER_PROBE_CG] || cluster.probe[CLUSTER_PROBE_CC] ||
        cluster.probe[CLUSTER_PROBE_CS]) && angles <= 0) {
     critical("Cluster correlations require angular bins");
@@ -1557,6 +1563,8 @@ static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
 // - check_cluster_state and cluster_warmup run first, on the calling
 //   thread: the pair maps and the lazily filled cluster tables exist
 //   before the threaded engines read them.
+// - An enabled cg, cc or cs block without angular bins (Ntable.Ntheta
+//   <= 0) aborts.
 // - cg, N, cc and cs are found by name (layout.block aborts on a missing
 //   name). Each enabled block gets its raw prediction: no selection bias,
 //   no Y transform and no shear calibration (1 + m) yet.
@@ -1624,6 +1632,9 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 // when dv comes from IP::prediction and fill_cluster_blocks, which write
 // only the unmasked rows.
 //
+// Validation: an enabled cg, cc or cs block without angular bins
+// (Ntable.Ntheta <= 0) aborts.
+//
 // Parameters:
 //   dv     - theory vector of the full layout length (modified in place)
 //   layout - the layout from append_cluster_blocks
@@ -1683,6 +1694,7 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
     transform = compute_cluster_ytransform_matrix();
   }
 
+  // every cs row holds angles entries (gammat and sigma below)
   if (cs.enabled && angles <= 0) {
     critical("Cluster shear calibration requires angular bins");
     exit(1);

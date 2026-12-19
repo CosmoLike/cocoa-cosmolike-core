@@ -110,8 +110,16 @@ typedef cfftlog_config config;
 // cfg[j].c_window_width (typically 0.25).
 //
 // Cache invalidation: the static FFTW forward plans (planf) and the
-// c-window tables (W_table, W_kmax) rebuild only when SIZE2 or any
-// N[j][2] changes (Ntable settings), not on every cosmology evaluation.
+// c-window tables (W_table, W_kmax) rebuild only when SIZE2, any N[j][2]
+// (Ntable settings) or any cfg[j].c_window_width (the taper the tables
+// hold) changes, not on every cosmology evaluation.
+//
+// Validation: a call from inside a parallel region aborts (the statics
+// above rebuild without a lock, and FFTW planning is not thread-safe),
+// as do Nx < 2 (the log spacing of the chi grid needs two nodes),
+// SIZE1 < 1 (the plans are made on row 0) and SIZE2 outside
+// [1, MAX_SIZE_ARRAYS] (the size of the per-component caches). A failed
+// FFTW plan or plan allocation aborts.
 //
 // Parameters:
 //   x       - chi grid values, length Nx (log-spaced)
@@ -191,7 +199,7 @@ void cfftlog_ells_p1(
   }
 
   // FFTW forward plans and the c-window taper table: rebuilt only when
-  // SIZE2 or an FFT size changed, never per cosmology.
+  // SIZE2, an FFT size or a window width changed, never per cosmology.
   if (rebuild) {
     if (planf != NULL) {
       for (int j = 0; j < cache[0]; j++) {
@@ -346,13 +354,18 @@ void cfftlog_ells_p1(
 // evaluation. The base_j values are recomputed every call: x depends on
 // the cosmology through chi_min/chi_max.
 //
+// Validation: the entry checks of cfftlog_ells_p1 (no parallel caller,
+// Nx >= 2, SIZE1 >= 1, 1 <= SIZE2 <= MAX_SIZE_ARRAYS); a failed FFTW
+// plan or plan allocation aborts.
+//
 // Parameters:
 //   x         - chi grid values, length Nx (log-spaced, as passed to p1)
 //   Nx        - number of chi grid points
 //   cfg       - FFTLog config per component (nu, derivative, N_pad)
 //   LMAX      - highest multipole the y/Fy arrays hold (clips ke)
-//   y         - output wavenumber grid y[SIZE1][LMAX][Nx]
-//   Fy        - output projected functions Fy[SIZE1][SIZE2][LMAX][Nx]
+//   y         - out: wavenumber grid y = (l+1)/x, in the inverse units
+//               of x, y[SIZE1][LMAX][Nx]
+//   Fy        - out: projected functions Fy[SIZE1][SIZE2][LMAX][Nx]
 //   toutfwd   - forward FFT coefficients from p1 [SIZE1*SIZE2][Nmax/2+1]
 //   eta_m     - Fourier frequencies from p1 [SIZE2][Nmax/2+1]
 //   N         - per-component sizes: N[j][0] = N_pad, N[j][1] = Nx,
@@ -906,7 +919,8 @@ void nl_kaiser_templates_block(
     const int ke,               // one past the last
     const int nchi,             // chi (and wavenumber) nodes
     const double real_coverH0,  // c/H0 in Mpc
-    double*** const tmpl        // out [4][>= ke - ks][nchi]
+    double*** const tmpl        // out: the four templates, (c/H0)^3
+                                // [4][>= ke - ks][nchi]
   )
 {
   const double lnkmin = log(FPTkaiser.krange[RANGE_MIN]);
@@ -945,17 +959,19 @@ void nl_kaiser_templates_block(
 //
 // Everything else - the wavenumber grid and its aliased-y fill, the
 // Bessel kernel and its Gamma recurrence, the inverse FFT and its
-// normalization, the thread safety, the cache invalidation and the full
-// parameter list - is documented at cfftlog_ells_p2, which this copy
-// matches argument for argument.
+// normalization, the thread safety, the cache invalidation, the entry
+// validation and the full parameter list - is documented at
+// cfftlog_ells_p2, which this copy matches argument for argument.
 // ---------------------------------------------------------------------------
 void cfftlog_ells_p2_lowrank(
     double* const x,                        // chi grid, length Nx, from p1
     int const Nx,                           // number of chi grid points
     config* const cfg,                      // FFTLog config per component
     int const LMAX,                         // max multipole; clips ke
-    double* const* const* const y,          // out: y[SIZE1][LMAX][Nx]
-    double* const* const* const* const Fy,  // out: Fy[SIZE1][SIZE2][LMAX][Nx]
+    double* const* const* const y,          // out: wavenumber grid
+                                            // [SIZE1][LMAX][Nx]
+    double* const* const* const* const Fy,  // out: projected functions
+                                            // [SIZE1][SIZE2][LMAX][Nx]
     fftw_complex* const* const toutfwd,     // from p1 [SIZE1*SIZE2][Nmax/2+1]
     double* const* const eta_m,             // from p1 [SIZE2][Nmax/2+1]
     int  N[][3],                            // N[j] = {N_pad, Nx, FFT size}
@@ -1407,13 +1423,23 @@ void cfftlog_ells_p2_lowrank(
 // band centers and unchanged pair list, model and window state, and
 // the stash consumed once. The keys (nonces, sizes, flags) plus the
 // fresh flag reject the mismatches they record - a changed cosmology,
-// table set, pair count, band count, window setting or Kaiser flag -
-// and any such call order is fatal. They do not compare the
-// band-center values themselves or every model input, so matching
-// those stays part of the obligation, not something the keys check.
+// table set, pair count, band count, window setting, Kaiser flag,
+// galaxy bias, lens photo-z, lens n(z), RSD switch or low-rank setting
+// (switch, cap, rank) - and any such call order is fatal. They do not
+// compare the band-center values themselves or every model input, so
+// matching those stays part of the obligation, not something the keys
+// check.
+//
+// The keys, in field order, all taken at fill time:
+//   [0]  cosmology.random            [7]  nuisance.random_photoz_clustering
+//   [1]  Ntable.random               [8]  redshift.random_clustering
+//   [2]  npairs                      [9]  include_RSD_GG
+//   [3]  nell                        [10] use_lowrank_DD_GG
+//   [4]  gg_kwin.nonce (window)      [11] lowrank_DD_GG_lmax
+//   [5]  use_nonlinear_kaiser_GG     [12] lowrank_DD_GG_nrank
+//   [6]  nuisance.random_galaxy_bias
 static double** ggx_stash = NULL;   // [npairs][nell] corrections
-static uint64_t ggx_stash_key[13];   // nonces, npairs, nell, window and
-                                    // nonlinear Kaiser flag at fill time
+static uint64_t ggx_stash_key[13];   // the keys above
 static int ggx_stash_fresh = 0;     // 1 = filled and not yet consumed
 
 // Fill the stash from one core run's pair corrections Clx[n][l], given
@@ -1488,12 +1514,13 @@ void ggx_stash_store(
 // Parameters:
 //   ells - band centers (length nell)
 //   nell - number of band centers
-//   out  - output [gg_cross_npairs][nell]
+//   out  - out: gg cross-pair C_l at the band centers
+//          [gg_cross_npairs][nell]
 // ---------------------------------------------------------------------------
 void C_gg_cross_tomo_ells(
     const double* ells,  // band centers (length nell)
     const int nell,      // number of band centers
-    double** out         // output [gg_cross_npairs][nell]
+    double** out         // out: cross-pair C_l^gg [gg_cross_npairs][nell]
   )
 {
   if (gg_cross_npairs <= 0) {

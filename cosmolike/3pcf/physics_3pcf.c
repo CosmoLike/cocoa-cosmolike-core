@@ -1331,13 +1331,15 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
 
 
 // ---------------------------------------------------------------------------
-// physics_destroy_3pcf: free every owned table; a NULL model is a
-// no-op.
+// physics_model_zmax_3pcf: the largest tabulated redshift of the model,
+// the upper end of every valid redshift query; -1 for a NULL model.
 double physics_model_zmax_3pcf(const physics_model_3pcf* model)
 {
   return model ? model->zmax : -1.0;
 }
 
+// physics_destroy_3pcf: free every owned table; a NULL model is a
+// no-op.
 void physics_destroy_3pcf(physics_model_3pcf* model)
 {
   if (model == NULL) {
@@ -2425,6 +2427,9 @@ void physics_ia_bispectra_3pcf(
     log_fatal("physics_3pcf: invalid alignment query");
     exit(1);
   }
+  // Finite IA parameters, 1 + z_pivot > 0, c1rho > 0, at most one
+  // feedback model, and every mode switch in its range of
+  // physics_3pcf.h (the Python adapter applies the same rule).
   if (!(parameters && isfinite(parameters->a1)
         && isfinite(parameters->eta1) && isfinite(parameters->a2)
         && isfinite(parameters->eta2) && isfinite(parameters->bta)
@@ -2476,6 +2481,9 @@ void physics_ia_same_shape_3pcf(
     log_fatal("physics_3pcf: invalid common-shape IA buffers");
     exit(1);
   }
+  // Finite IA parameters, 1 + z_pivot > 0, c1rho > 0, at most one
+  // feedback model, and every mode switch in its range of
+  // physics_3pcf.h (the Python adapter applies the same rule).
   if (!(parameters && isfinite(parameters->a1)
         && isfinite(parameters->eta1) && isfinite(parameters->a2)
         && isfinite(parameters->eta2) && isfinite(parameters->bta)
@@ -2573,6 +2581,9 @@ static void field_kernel_physics(
     log_fatal("physics_3pcf: invalid source bin");
     exit(1);
   }
+  // Finite IA parameters, 1 + z_pivot > 0, c1rho > 0, at most one
+  // feedback model, and every mode switch in its range of
+  // physics_3pcf.h (the Python adapter applies the same rule).
   if (!(parameters && isfinite(parameters->a1)
         && isfinite(parameters->eta1) && isfinite(parameters->a2)
         && isfinite(parameters->eta2) && isfinite(parameters->bta)
@@ -2683,6 +2694,9 @@ physics_projection_3pcf* physics_projector_create_3pcf(
     log_fatal("physics_3pcf: missing projection model or bins");
     exit(1);
   }
+  // Finite IA parameters, 1 + z_pivot > 0, c1rho > 0, at most one
+  // feedback model, and every mode switch in its range of
+  // physics_3pcf.h (the Python adapter applies the same rule).
   if (!(parameters && isfinite(parameters->a1)
         && isfinite(parameters->eta1) && isfinite(parameters->a2)
         && isfinite(parameters->eta2) && isfinite(parameters->bta)
@@ -3749,6 +3763,9 @@ void physics_nla_power_batch_3pcf(
   double* out                        // C(ell) [nell]
 )
 {
+  // Finite IA parameters, 1 + z_pivot > 0, c1rho > 0, at most one
+  // feedback model, and every mode switch in its range of
+  // physics_3pcf.h (the Python adapter applies the same rule).
   if (!(parameters && isfinite(parameters->a1)
         && isfinite(parameters->eta1) && isfinite(parameters->a2)
         && isfinite(parameters->eta2) && isfinite(parameters->bta)

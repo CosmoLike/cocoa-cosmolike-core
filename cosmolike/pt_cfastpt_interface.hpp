@@ -6,7 +6,9 @@
 namespace cosmolike_interface
 {
 // Internal (convolution) grid of C-FAST-PT as a fraction of the output
-// grid, > 0; 1 keeps the two grids equal. Bumps Ntable.random.
+// grid, > 0; 1 keeps the two grids equal. Bumps Ntable.random. Before
+// the first global boost of a setup it sets the boost's baseline; after
+// a boost it applies until the next boost.
 void init_fpt_internal_boost(
     const double internal_boost
   );
@@ -42,7 +44,8 @@ void set_bias_PS(
   );
 
 // Set the FAST-PT internal fraction and output grid boost from the global
-// accuracy_boost; the caller bumps Ntable.random.
+// accuracy_boost and the fraction of this setup; the caller bumps
+// Ntable.random.
 void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost);
 
 } // namespace cosmolike_interface

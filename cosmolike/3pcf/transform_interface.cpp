@@ -208,6 +208,10 @@ static int projection_transform(
 // itself, so this helper accepts whatever asarray accepts: lists,
 // sliced views, read-only and Fortran-order arrays.
 //
+// The result must be real numeric. Complex, object, byte-string and
+// Unicode dtypes are refused: the float64 cast would drop an imaginary
+// part or fail on text. Boolean and integer arrays convert to float64.
+//
 // The threepcf notebook converter instead insists on a NumPy array,
 // because a long Python list that enters through the binding-level
 // caster can arrive zero-filled. asarray runs before any caster and
@@ -617,6 +621,8 @@ class transform_owner_3pcf {
       this->theta_.mutable_data()[index] =
           this->theta_full_.data()[indices.data()[index]];
     }
+
+    // xy/ell can overflow for an extreme grid; every theta must be finite.
     finite_transform(this->theta_full_);
   }
 
@@ -1007,12 +1013,17 @@ class transform_owner_3pcf {
       }
     }
 
+    // A nonfinite weight would reach every moment that reads it, so the
+    // whole table is refused before anything is installed.
     if (!std::all_of(aperture_real.begin(), aperture_real.end(),
                      [](double value) { return std::isfinite(value); })
         || !std::all_of(aperture_imag.begin(), aperture_imag.end(),
                         [](double value) { return std::isfinite(value); })) {
       throw py::value_error("Aperture row weights must be finite.");
     }
+    // Every check passed: install the new tables. swap exchanges each
+    // member with its local without copying the data.
+    //
     // Record the resolved controls for aperture_vector and for the
     // read-only diagnostic properties.
     this->aperture_bins_.swap(aperture_bins);
@@ -1517,7 +1528,8 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
 {
   // Resolve the accuracy multipliers first - fft_boost refines the
   // minimum FFT length and angular_boost the reference quadrature
-  // count - so every later grid derives from the boosted values.
+  // count - so every later grid derives from the boosted values. The
+  // opening-angle width dphi is checked before any grid is built.
   if (!std::isfinite(dphi) || dphi <= 0.0) {
     throw py::value_error("dphi must be finite and positive.");
   }

@@ -24,7 +24,8 @@ namespace cosmolike_interface
 // call computes and caches the whole (bin, theta) table.
 //
 // Parameters:
-//   none (reads Ntable.Ntheta, redshift.shear_nbin)
+//   none (reads Ntable.Ntheta, redshift.shear_nbin; either unset aborts:
+//   spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (Ntheta, shear_nbin): rows = angular bin, columns =
@@ -62,7 +63,8 @@ arma::Mat<double> w_ks_tomo_cpp()
 // returned matrix instead.
 //
 // Parameters:
-//   l  - multipole
+//   l  - multipole; a negative or non-finite l, or unset lens bins,
+//        abort (spdlog::critical + exit)
 //   ni - lens redshift bin; validated by the engine (log_fatal + exit
 //        outside [0, clustering_nbin))
 //
@@ -89,8 +91,9 @@ double C_gk_tomo_limber_cpp(
 // plane, so one spectrum per lens bin).
 //
 // Parameters:
-//   l - multipole values (need not be integers); an empty array aborts
-//       (spdlog::critical + exit)
+//   l - multipole values (need not be integers); an empty array, a
+//       negative or non-finite entry, more than INT_MAX entries or unset
+//       bins abort (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (nell, clustering_nbin): rows = multipole, columns =
@@ -139,7 +142,7 @@ arma::Mat<double> C_gk_tomo_limber_cpp(
 // returned matrix instead.
 //
 // Parameters:
-//   l  - multipole
+//   l  - multipole; a negative or non-finite l aborts
 //   ni - source redshift bin; outside [0, shear_nbin) aborts
 //        (spdlog::critical + exit)
 //
@@ -180,8 +183,9 @@ double C_ks_tomo_limber_cpp(
 // source plane, so one spectrum per source bin).
 //
 // Parameters:
-//   l - multipole values (need not be integers); an empty array aborts
-//       (spdlog::critical + exit)
+//   l - multipole values (need not be integers); an empty array, a
+//       negative or non-finite entry, more than INT_MAX entries or unset
+//       bins abort (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (nell, shear_nbin): rows = multipole, columns = source
@@ -225,7 +229,8 @@ arma::Mat<double> C_ks_tomo_limber_cpp(
 // C_kk_limber_nointerp(l, init = 0) call (init = 0 computes).
 //
 // Parameters:
-//   l - multipole
+//   l - multipole; a negative or non-finite l aborts (spdlog::critical +
+//       exit)
 //
 // Returns:
 //   C_l^kk at multipole l
@@ -251,8 +256,8 @@ double C_kk_limber_cpp(
 // so the OpenMP (omp parallel for) loop of init = 0 calls is race-free.
 //
 // Parameters:
-//   l - multipole values; an empty array aborts (spdlog::critical +
-//       exit)
+//   l - multipole values; an empty array, a negative or non-finite entry
+//       or more than INT_MAX entries abort (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Col of length nell: entry i = C_l^kk at l(i)

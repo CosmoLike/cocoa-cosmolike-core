@@ -273,7 +273,9 @@ py::dict covariance_cluster_spectra_cpp(
 
   // limber_cluster_cov requires ell >= 2 (its header in
   // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
-  // positive radial weights.
+  // positive radial weights. The bound ell < 1e77 keeps the source spin
+  // factor (ell-1) ell (ell+1) (ell+2), of order ell^4, below the largest
+  // double (about 1.8e308).
   for (arma::uword index=0; index<nell; index++) {
     if (ell(index) < 2.0 || ell(index) >= 1.e77) {
       critical("{}: cluster spectrum ell must be >= 2",
@@ -425,7 +427,9 @@ py::dict covariance_cluster_nonlimber_cpp(
   // factor, of positive width between the far boundary and a=1.
   require_scale_edges_cov(a_edges.memptr(), a_edges.n_elem, limits.a_min, "covariance_cluster_nonlimber_cpp");
 
-  // Only the supported Gauss-Legendre sizes are accepted.
+  // radial_inputs_cov places nquad nodes in each panel, and that node
+  // count must fit an int; nquad > 0 guards the division. Then only the
+  // supported Gauss-Legendre sizes are accepted.
   if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
     critical("{}: radial node count exceeds int range", "radial_inputs_cov");
     exit(1);
@@ -474,7 +478,8 @@ py::dict covariance_cluster_nonlimber_cpp(
       radial_inputs_cov(a_edges.n_elem-1, a_edges.memptr(), nquad,
                         nwindow, 0), &free_radial_cov);
 
-  // Joint fields: lenses, clusters (redshift bin major), sources.
+  // Joint fields: lenses, clusters (redshift bin major), sources. The
+  // counts are formed in 64 bits and must fit an int (checked_count_cov).
   const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
   const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
   const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
@@ -583,6 +588,8 @@ py::dict covariance_cluster_moments_cpp(
     }
   }
 
+  // The C routine indexes the k pairs with an int. nk = 65535 is the
+  // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   const arma::uword nrow = na*nselection;
   if (nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
@@ -707,6 +714,8 @@ py::dict covariance_cluster_halo_samples_cpp(
   // The C routine supports only this initialized model: massless
   // neutrinos, the HMF_TINKER_2010 abundance, NFW profiles and a lognormal
   // mass-richness relation with positive scatter and no extra selection.
+  // Omega_m and the richness parameters must be finite, and
+  // set_cosmology must have filled the linear power and growth tables.
   if (cosmology.Omega_nu != 0.0
       || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0

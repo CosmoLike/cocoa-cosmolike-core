@@ -241,11 +241,12 @@
 typedef struct {
   int model;    // like.halo_model[1]: selects which fields below apply
   // HALO_BIAS_TINKER_2010 (Eq. 6 of 1001.3162):
-  double ALPHA; // A of Eq. 6 (1001.3162)
-  double exp_a;    // exponent a = 0.44 y - 0.88, y = log10(Delta)
-  double delta_c_pow_a;   // delta_c^a
-  double BETA;  // B = 0.183
-  double GAMMA; // C
+  double ALPHA;         // A of Eq. 6 (1001.3162)
+  double exp_a;         // exponent a = 0.44 y - 0.88, y = log10(Delta)
+  double delta_c_pow_a; // delta_c^a, added to nu^a in the denominator of
+                        // the A term of Eq. 6
+  double BETA;          // B = 0.183
+  double GAMMA;         // C
   // HALO_BIAS_SHETH_MO_TORMEN_2001 (Eq. 8 of astro-ph/9907024):
   double SMT_A;   // a = 0.707, multiplying nu^2 in x = a nu^2
   double SMT_SA;  // sqrt(a)
@@ -1501,7 +1502,7 @@ static void hod_tables(void)
 //
 // Parameters:
 //   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
-//   a  - scale factor
+//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
 //
 // Returns:
 //   ngal in (c/H0)^-3; 0 outside the a grid
@@ -1545,7 +1546,7 @@ double ngal(const int ni, const double a)
 //
 // Parameters:
 //   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
-//   a  - scale factor
+//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
 //
 // Returns:
 //   bgal, dimensionless; 0 outside the a grid
@@ -1946,8 +1947,8 @@ void ln_k_spline_upsample(
 //   photo-z shift and stretch) are set at every refill.
 //
 // Parameters:
-//   k  - wavenumber in (c/H0)^-1
-//   a  - scale factor
+//   k  - wavenumber in (c/H0)^-1, finite and > 0 (aborts otherwise)
+//   a  - scale factor, finite with 0 < a <= 1 (aborts otherwise)
 //   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
 //
 // Returns:
@@ -2511,8 +2512,8 @@ double p_gm(
 //     k_mult
 //
 // Parameters:
-//   k      - wavenumber in (c/H0)^-1
-//   a      - scale factor
+//   k      - wavenumber in (c/H0)^-1, finite and > 0 (aborts otherwise)
+//   a      - scale factor, finite with 0 < a <= 1 (aborts otherwise)
 //   ni, nj - lens bins, 0 <= ni < redshift.clustering_nbin and nj = ni
 //            (aborts otherwise)
 //

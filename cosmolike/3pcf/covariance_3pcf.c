@@ -883,6 +883,11 @@ static const int COVARIANCE_NFW_NODES_3PCF = 524288;
 static nfw_profile covariance_nfw_profile_3pcf = {0};
 
 // Prepare the NFW transform once, before a team starts reading it.
+//
+// The named critical section makes the test and the build one step, so
+// two threads never build the table together. A build requested inside
+// a parallel region stops the process: the first build must happen on
+// one thread, before the team starts (see Thread safety above).
 static void covariance_nfw_table_3pcf(void)
 {
   #ifdef _OPENMP
@@ -904,9 +909,10 @@ static void covariance_nfw_table_3pcf(void)
 }
 
 
-// Python callers build the same table while they still hold the GIL
-// (global interpreter lock: only the thread holding it runs Python).
-// The binding then releases the lock for the parallel C work.
+// Python callers build the same table while they hold the GIL (global
+// interpreter lock: only the thread holding it runs Python), before the
+// parallel C work starts. The production binding keeps the lock during
+// that work; the notebook wrappers release it.
 void covariance_nfw_warmup_3pcf(void)
 {
   covariance_nfw_table_3pcf();
@@ -3283,7 +3289,7 @@ static void covariance_halo_squeezed_3pcf(
 // contract profile pairs for P*T and response pairs for one-halo terms.
 static void covariance_halo_terms_3pcf(
   covariance_work_3pcf* work, // prepared workspace; halo tables allocated here
-  double* terms // out [6,nrow,nrow]; adds to slabs 2, 4 and 5
+  double* terms // out: covariance terms [6,nrow,nrow]; adds to slabs 2,4,5
 )
 {
   const covariance_input_3pcf* in = work->in;
@@ -4120,8 +4126,8 @@ static void covariance_release_3pcf(
 void covariance_physical_3pcf(
   const physics_model_3pcf* model, // immutable matter/source model
   const covariance_input_3pcf* input, // physical and numerical definitions
-  double* mean, // output [nrow]
-  double* terms // output [6,nrow,nrow]
+  double* mean, // out: model mean of each data row [nrow]
+  double* terms // out: the six covariance terms [6,nrow,nrow]
 )
 {
   if (!(model && input && mean && terms)) {

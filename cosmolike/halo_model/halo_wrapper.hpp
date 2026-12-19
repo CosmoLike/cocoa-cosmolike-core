@@ -39,15 +39,20 @@ namespace cosmolike_interface
 //        refilled (the halo-model mass integrals at every (a, ln k) node)
 //
 // Names: each function below is the C function's name plus _cpp, and
-// its Python name is the C name itself (as for the sigma2 and
-// scale-cut bindings): halo.c p_gm -> p_gm_cpp -> ci.p_gm.
+// its Python name is the C name itself (as for the scale-cut bindings):
+// halo.c p_gm -> p_gm_cpp -> ci.p_gm.
+//
+// Only the galaxy spectra and the HOD setters need this layer. The
+// scalar readers of halo.c (hb1nu, fnu, conc, dlognudlogm, bias_norm,
+// u_nfw_c, ngal, bgal) and the variance sigma2_field of cosmo3D.c are
+// bound directly in each project's interface.cpp under their C names.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Units: halo.c works in cosmolike code units and this layer passes them
-// through unconverted (unlike the scale-cut wrappers, whose k is in
-// (Mpc/h)^-1):
+// Units: halo.c works in cosmolike code units, and this layer and the
+// direct bindings pass them through unconverted (unlike the scale-cut
+// wrappers, whose k is in (Mpc/h)^-1):
 //
 //   k      = wavenumber in (c/H0)^-1: k = k[h/Mpc] * coverH0, with
 //            coverH0 = c/H0 = 2997.92458 Mpc/h
@@ -57,9 +62,10 @@ namespace cosmolike_interface
 //   ngal   = comoving galaxy number density in (c/H0)^-3
 //
 //   a      = scale factor; the mass-function parameters (fnu_params_at
-//            in halo_model/halo_shared.h) abort outside 0 < a < 1, and
-//            the HOD and spectrum readers (ngal, bgal, p_gm, p_gg)
-//            return 0 outside their tabulated a ranges
+//            in halo_model/halo_shared.h) abort outside 0 < a < 1, the
+//            spectrum wrappers (p_gm_cpp, p_gg_cpp) abort outside
+//            0 < a <= 1, and the HOD and spectrum readers (ngal, bgal,
+//            p_gm, p_gg) return 0 outside their tabulated a ranges
 //
 //   ni, nj = lens (clustering) tomographic bins, counted from 0
 //
@@ -80,48 +86,12 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// PEAK-BACKGROUND SPLIT KERNELS (Tinker et al. 2010) AND CONCENTRATION
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// halo bias b(nu) at peak height nu = delta_c/sigma_cb(M, a)
-
-// multiplicity function f(nu) of the halo mass function
-
-// halo concentration c(m), Delta = 200 mean (Bhattacharya et al. 2013 by
-// default; like.halo_model[2] selects Duffy et al. 2008)
-
-// d ln nu / d ln M at (M, a), read from the cached sigma2 slope table
-
-// -----------------------------------------------------------------------------
-
-// integral of b(nu) f(nu) over the tabulated mass range; 1 - bias_norm is
-// the HMx additive 2-halo correction of a halo-model I11 sum (table in a)
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// HALO PROFILES
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// Fourier transform of the NFW density profile, normalized to 1 at k = 0
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// HOD INTEGRALS (galaxies in lens bin ni)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// galaxy number density (table)
-
-// number-weighted mean galaxy bias (table)
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL POWER SPECTRA (cached 2D tables in (a, ln k))
 //
-// m = matter, g = galaxies. Scalar overloads
-// return one value; array overloads batch over k at one a.
+// m = matter, g = galaxies. Scalar overloads return one value; array
+// overloads batch over k at one a. Each wrapper exits on a nonfinite or
+// nonpositive k, a scale factor outside 0 < a <= 1, or a bin outside
+// [0, clustering_nbin).
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -154,7 +124,8 @@ arma::Col<double> p_gg_cpp(
 // draws a new nuisance.random_galaxy_bias first
 void set_HOD_cpp(const int ni);
 
-// HOD parameters and galaxy concentration factor of lens bin ni
+// HOD parameters and galaxy concentration factor of lens bin ni (all
+// finite; sigma_lgM and gc > 0)
 void set_nuisance_hod_cpp(
     const int ni,
     const arma::Col<double> hod,

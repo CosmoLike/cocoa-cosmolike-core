@@ -51,8 +51,10 @@ namespace cosmolike_interface {
 // Terms this file uses:
 //   GIL   - Python's global interpreter lock: only the thread that
 //           holds it may run Python code or touch a Python object.
-//           The physical-covariance and halo-table engines run with
-//           the lock released, so other Python threads can proceed.
+//           The production route keeps it while the physical-covariance
+//           and halo-table engines read borrowed arrays, so no other
+//           Python thread can change them. The notebook twins release
+//           it around the C call: their inputs are owned copies.
 //   CARMA - the library that converts Armadillo matrices and cubes
 //           into NumPy arrays; the notebook twins return through it.
 //
@@ -669,7 +671,9 @@ class covariance_arguments {
   }
 
   // Integer model switch with a default. Only Python integers pass:
-  // a float here would hide a mis-set discrete switch.
+  // a float here would hide a mis-set discrete switch. A Python bool is
+  // an int, so True and False also pass, as 1 and 0; this suits the
+  // on/off switches center_window and large_area.
   static int integer_scalar(
     const py::dict& values, // named input arrays and scalar settings
     const char* name, // dictionary key or array label checked here
@@ -995,9 +999,9 @@ class covariance_arguments {
 // Mean and covariance terms of the gravitational map products.
 //
 // The dictionary becomes a covariance_arguments object, the C engine
-// keeps the GIL during borrowed reads, and the six covariance families come back in
-// one [6,nrow,nrow] array, in the order covariance_3pcf.h
-// documents:
+// runs (the production route keeps the GIL while it reads borrowed
+// arrays), and the six covariance families come back in one
+// [6,nrow,nrow] array, in the order covariance_3pcf.h documents:
 //
 //   Gaussian            - built from pairs of power spectra plus white
 //                         noise: the full covariance a Gaussian shear
@@ -1066,6 +1070,8 @@ static py::tuple physical_covariance_binding(
       }
     }
   } else {
+    // Production: build the shared NFW table, then run the C engine on
+    // the borrowed inputs with the GIL held, as in halos_binding below.
     covariance_nfw_warmup_3pcf();
     double* mean_data = mean.mutable_data();
     double* terms_data = terms.mutable_data();
@@ -1442,7 +1448,9 @@ static py::dict covariance_inputs_3pcf(
                           "profile_upsample_boost", false, false);
 
   // --- 4. NOISE AND FIELD LABELS ---
-  // The noise matrix is copied so later changes to the caller's array
+  // The noise matrix is copied through the notebook converter
+  // (input_array_3pcf, 3pcf/threepcf_interface.hpp), which checks that it
+  // is a rank-2 float64 array, so later changes to the caller's array
   // cannot leak into this input set.
   //
   // Each distinct (source bin, aperture radius) pair then becomes one

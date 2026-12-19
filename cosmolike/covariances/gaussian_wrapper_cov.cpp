@@ -243,6 +243,8 @@ arma::Col<double> covariance_gaussian_wick_cpp(
     const bool include_noise_noise  // retain the pure noise product
   )
 {
+  // White-noise powers cannot be negative. NaN passes this comparison;
+  // vector_cov below refuses it.
   for (arma::uword index=0; index<cross_noise.n_elem; index++) {
     if (cross_noise(index) < 0.0) {
       critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick_cpp");
@@ -308,6 +310,8 @@ arma::Cube<double> covariance_realspace_operator_cpp(
 {
   angles_cov(edges_rad);
   notebook_quadrature_cov(nquad);
+
+  // The row length ell_max+1 must fit an int, so INT_MAX is refused.
   if (ell_max < 2 || ell_max == INT_MAX) {
     critical("{}: ell_max must be at least 2",
       "covariance_realspace_operator_cpp");
@@ -362,7 +366,8 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
   }
 
   // Each band must be nonempty and lie on the supplied grid, whose last
-  // multipole is ell_min+nell-1; the C routine would stop otherwise.
+  // multipole is ell_min+nell-1; the C routine would stop otherwise. The
+  // sum ell_min+nell is formed in long long, so it cannot overflow int.
   for (arma::uword band=0; band<first.n_elem; band++) {
     if (first(band) < ell_min
         || last(band) < first(band)
@@ -591,7 +596,9 @@ static arma::Mat<double> gaussian_matrix_cpp(
     exit(1);
   }
 
-  // The area sets fsky = area_sr/(4 pi), which must lie in (0,1].
+  // The area sets fsky = area_sr/(4 pi), which must lie in (0,1]. The
+  // explicit fsky > 0 test also refuses an area so small that the
+  // division underflows to zero.
   if (ell_min < (realspace ? 2 : 0)
       || !std::isfinite(area_sr)
       || area_sr <= 0.0
@@ -621,12 +628,20 @@ static arma::Mat<double> gaussian_matrix_cpp(
     exit(1);
   }
 
-  const int nell = checked_count_cov(spectra.n_rows, "spectra");   // integer multipoles
-  const int nobs = checked_count_cov(rows.n_rows, "rows");      // measured field pairs
-  const int nbin = checked_count_cov(operators.n_cols, "operators"); // bins within each observable
+  // Counts for the C routines. checked_count_cov
+  // (covariances/dimensions_cov.hpp) stops the process when a count, or
+  // a product formed in 64 bits, exceeds int:
+  //   nell  - integer multipoles
+  //   nobs  - measured field pairs
+  //   nbin  - bins within each observable
+  //   ndata - dimension of the covariance, nobs*nbin
+  // The last call only proves that the operator row count fits an int.
+  const int nell = checked_count_cov(spectra.n_rows, "spectra");
+  const int nobs = checked_count_cov(rows.n_rows, "rows");
+  const int nbin = checked_count_cov(operators.n_cols, "operators");
   const int offset = realspace ? 1 : 0; // first field column in rows
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
-  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");       // dimension of the covariance
+  checked_count_cov(std::uint64_t(realspace ? 4 : 1)*nbin, "operator rows");
 
   // Each observable names its probe (real space only) and two fields. An
   // ID outside the field axis would select a spectrum row that is absent.
@@ -668,7 +683,9 @@ static arma::Mat<double> gaussian_matrix_cpp(
   // malloc2d returns one padded block holding its row pointers and rows,
   // so one free releases each workspace.
   arma::Mat<double> output(ndata, ndata);
-  const int nfield = checked_count_cov(noise.n_elem, "noise"); // catalogs in each spectrum axis
+  // nfield counts the catalogs on each spectrum axis; nfield2 =
+  // nfield*nfield is the row count of the field-pair power table.
+  const int nfield = checked_count_cov(noise.n_elem, "noise");
   const int nfield2 = checked_count_cov(std::uint64_t(nfield)*nfield, "nfield squared");
   const int nprobe = realspace ? 4 : 1; // operator roles
 
@@ -940,6 +957,8 @@ void bind_covariance_gaussian_notebook(py::module_& module)
             notebook_input_cov<arma::Col<double>>(pair_area_sr2, 1);
 
         // None leaves b_input empty, which the wrapper reads as E only.
+        // A supplied array must therefore hold data: an empty one would
+        // drop the B term without notice.
         arma::Cube<double> b_input;
         if (!b_spectra.is_none()) {
           b_input = notebook_input_cov<arma::Cube<double>>(b_spectra, 3);

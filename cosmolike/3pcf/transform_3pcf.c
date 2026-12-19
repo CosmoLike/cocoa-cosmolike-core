@@ -321,7 +321,8 @@ static double complex kernel_fftlog_3pcf(
 // Ownership: the workspace copies all geometry, and
 // fftlog_destroy_3pcf frees everything it allocated.
 // Thread safety: creation must stay serial, because FFTW planning
-// mutates the global planner state.
+// mutates the global planner state. A call from inside an OpenMP
+// parallel region stops the process.
 // ---------------------------------------------------------------------------
 fftlog_workspace_3pcf* fftlog_create_3pcf(
   const int n, // original Fourier length
@@ -493,6 +494,10 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
     const double theta = xy/ell[n-1-index];
     work->output[index] = pow(theta, 0.5-nu1);
     work->output[n+index] = pow(theta, 0.5-nu2);
+
+    // A power of an extreme ell or theta can overflow to infinity, which
+    // would corrupt every transform that reads the row; a nonfinite
+    // tilt stops the build here.
     if (!(isfinite(work->bias[index])
           && isfinite(work->bias[n+index])
           && isfinite(work->output[index])
@@ -594,7 +599,8 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
 
 // Free every plan, table and slice of one workspace. NULL is a no-op,
 // so error paths can call this unconditionally. Plan destruction must
-// stay serial, like creation.
+// stay serial, like creation; a call inside an OpenMP parallel region
+// stops the process.
 void fftlog_destroy_3pcf(
   fftlog_workspace_3pcf* work // owning workspace
 )

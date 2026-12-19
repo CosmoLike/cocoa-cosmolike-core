@@ -17,7 +17,7 @@ double nonlimber_tolerance_gs(void);
 void C_gg_cross_tomo_ells(
     const double* ells,  // band centers (length nell)
     const int nell,      // number of band centers
-    double** out         // output [gg_cross_npairs][nell]
+    double** out         // out: cross-pair C_l^gg [gg_cross_npairs][nell]
   );
 
 #ifndef __cplusplus
@@ -62,8 +62,10 @@ void cfftlog_ells_p1(
     double* const* const* const fx,         // input fx[SIZE1][SIZE2][Nx]
     int const Nx,                           // number of chi grid points
     cfftlog_config* const cfg,              // per component [SIZE2]
-    fftw_complex* const* const toutfwd,     // out [SIZE1*SIZE2][Nmax/2+1]
-    double* const* const eta_m,             // out [SIZE2][Nmax/2+1]
+    fftw_complex* const* const toutfwd,     // out: forward FFT coefficients
+                                            // [SIZE1*SIZE2][Nmax/2+1]
+    double* const* const eta_m,             // out: FFTLog frequencies
+                                            // [SIZE2][Nmax/2+1]
     int N[][3],                             // N_pad, Nx, FFT size per component
     int const Nmax,                         // max FFT size
     const int* const* const active,         // [SIZE1][SIZE2] or NULL (all)
@@ -77,8 +79,10 @@ void cfftlog_ells_p2(
     int const Nx,                           // number of chi grid points
     cfftlog_config* const cfg,              // per component [SIZE2]
     int const LMAX,                         // multipole bound of y and Fy
-    double* const* const* const y,          // out y[SIZE1][LMAX][Nx]
-    double* const* const* const* const Fy,  // out Fy[SIZE1][SIZE2][LMAX][Nx]
+    double* const* const* const y,          // out: wavenumber grid
+                                            // [SIZE1][LMAX][Nx]
+    double* const* const* const* const Fy,  // out: projected functions
+                                            // [SIZE1][SIZE2][LMAX][Nx]
     fftw_complex* const* const toutfwd,     // phase-1 coefficients
     double* const* const eta_m,             // phase-1 frequencies
     int N[][3],                             // as in phase 1
@@ -168,7 +172,8 @@ void nl_kaiser_templates_block(
     const int ke,               // one past the last
     const int nchi,             // chi (and wavenumber) nodes
     const double real_coverH0,  // c/H0 in Mpc
-    double*** const tmpl        // out [4][>= ke - ks][nchi]
+    double*** const tmpl        // out: the four FPTkaiser templates
+                                // [4][>= ke - ks][nchi]
   );
 void ggx_stash_store(
     const double* ells,           // band centers (length nell)
@@ -182,8 +187,10 @@ void cfftlog_ells_p2_lowrank(
     int const Nx,                           // number of chi grid points
     cfftlog_config* const cfg,                      // FFTLog config per component
     int const LMAX,                         // max multipole; clips ke
-    double* const* const* const y,          // out: y[SIZE1][LMAX][Nx]
-    double* const* const* const* const Fy,  // out: Fy[SIZE1][SIZE2][LMAX][Nx]
+    double* const* const* const y,          // out: wavenumber grid
+                                            // [SIZE1][LMAX][Nx]
+    double* const* const* const* const Fy,  // out: projected functions
+                                            // [SIZE1][SIZE2][LMAX][Nx]
     fftw_complex* const* const toutfwd,     // from p1 [SIZE1*SIZE2][Nmax/2+1]
     double* const* const eta_m,             // from p1 [SIZE2][Nmax/2+1]
     int  N[][3],                            // N[j] = {N_pad, Nx, FFT size}

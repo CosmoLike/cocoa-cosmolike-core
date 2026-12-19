@@ -16,7 +16,7 @@ void C_gg_tomo_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of gg power spectra (= clustering_nbin)
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   );
 
 // Non-Limber galaxy-galaxy lensing below limits.LMAX_NOLIMBER, per
@@ -32,7 +32,7 @@ void C_gs_tomo_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of ggl power spectra
-    double** out         // output [NSIZE][nell]
+    double** out         // out: C_l^gs at the band centers [NSIZE][nell]
   );
 
 #ifdef __cplusplus

@@ -20,7 +20,7 @@ void RF_C_ks_tomo_limber_work(
     const double* lx,      // multipole values (length nl)
     const int nl,          // number of multipole values
     const int NSIZE,       // number of source tomographic bins (= shear_nbin)
-    double*** table        // output [NSIZE][nkmax][nl]
+    double*** table        // out: RF(kmax) of C_l^ks [NSIZE][nkmax][nl]
   );
 double* dlnw_ks_dlnk_tomo_nointerp(
     const double k    // wavenumber in (Mpc/h)^-1
@@ -34,7 +34,8 @@ void RF_w_ks_tomo_limber_work(
     const double* lnkmaxx, // ln kmax values (length nkmax), k in (Mpc/h)^-1
     const int nkmax,       // number of ln kmax values
     const int NSIZE,       // number of source tomographic bins (= shear_nbin)
-    double*** table        // output [NSIZE][nkmax][Ntheta]
+    double*** table        // out: RF(kmax) of w_ks
+                           // [NSIZE][nkmax][Ntheta]
   );
 #ifdef __cplusplus
 }

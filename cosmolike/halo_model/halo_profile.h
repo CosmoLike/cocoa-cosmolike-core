@@ -208,6 +208,11 @@ static inline void nfw_profile_reset(
 // tab[i] + frac*(tab[i + 1] - tab[i]); f and G share the grid. Below
 // NFW_TMIN the read returns tab[0]; i is clamped onto the last
 // interval. nfw_profile_prepare must have run.
+//
+// A position that is not finite and nonnegative (ln t = +inf, for
+// example) gives i = 0 and frac = NaN: the read returns NaN instead of
+// an index outside the table. The clamp compares the double position
+// before the cast to int, so a large ln t cannot overflow the index.
 static inline int nfw_pos(
     const nfw_profile* prof, // the table descriptor
     const double lnt,        // ln t
@@ -315,7 +320,9 @@ static inline double nfw_um(
 // below is int_0^c dy y^3/(1+y)^2; division by m(c) normalizes its mass
 // weight. The next sinc term contributes at most q^4/120 since every
 // radius is at most r_Delta. This avoids the cancellation between the
-// logarithmic terms of the general expression near zero.
+// logarithmic terms of the general expression near zero. Below c = 0.01
+// the moment and m(c) themselves are summed as power series in c (the
+// branch comment says why).
 //
 // Above that branch, nfw_um supplies the same transform multiplied by
 // m(c), using the prepared f/G table. The caller supplies positive finite
@@ -331,6 +338,17 @@ static inline double nfw_u(
   if (0.0 == q) {
     return 1.0;
   }
+  // Small q and small c. m(c) = ln(1+c) - c/(1+c) is about c^2/2 while
+  // each term is about c, so the subtraction has a relative error near
+  // 2 eps/c (eps the double precision). Expanding y/(1+y)^2 =
+  // sum_n (n+1) (-y)^n y gives both integrals as series in c,
+  //
+  //   m(c)   = c^2 S_2,  S_2 = sum_n (-c)^n (n+1)/(n+2)
+  //   moment = c^4 S_4,  S_4 = sum_n (-c)^n (n+1)/(n+4),
+  //
+  // summed by Horner from n = 25 down. With x = q/c the powers of c
+  // cancel: x^2 moment/m(c) = q^2 S_4/S_2. At c < 0.01 the first
+  // omitted term is below c^26, far under double precision.
   if (1.0e-4 > q && c < 0.01) {
     double mass_series = 0.0;
     double moment_series = 0.0;

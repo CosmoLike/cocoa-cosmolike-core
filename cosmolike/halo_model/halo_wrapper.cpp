@@ -14,6 +14,11 @@
 // warm-up once; each function below says which C function it calls and
 // what comes back.
 //
+// Only the galaxy spectra and the HOD setters have wrappers here. The
+// project interface.cpp binds the scalar readers of halo.c (hb1nu, fnu,
+// conc, dlognudlogm, bias_norm, u_nfw_c, ngal, bgal) directly; their
+// headers are in halo_model/halo.c.
+//
 // Conventions shared by every wrapper here:
 //
 //   scalar overload = one C call, one number back
@@ -22,7 +27,8 @@
 //   bad input       = spdlog::critical + exit(1), the same way the C
 //                     code itself fails (a bad bin or k <= 0 would
 //                     otherwise index a table out of bounds or take
-//                     log(0))
+//                     log(0)); the spectra also refuse a nonfinite k and
+//                     a scale factor outside 0 < a <= 1
 //
 // carma converts at the pybind11 boundary: a numpy array handed to an
 // arma::Col<double> parameter arrives as an armadillo column (a copy),
@@ -31,276 +37,6 @@
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// INPUT CHECKS (PRIVATE)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless ni names a lens (clustering) tomographic bin.
-//
-// The HOD tables are indexed [ni][...], so a bin outside
-// [0, clustering_nbin) would read unrelated memory rather than fail.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   ni    - lens bin to check
-//
-// Returns:
-//   nothing; an invalid bin aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// PEAK-BACKGROUND SPLIT KERNELS (Tinker et al. 2010) AND CONCENTRATION
-//
-// The halo model labels a halo of mass M by its peak height
-//
-//   nu = delta_c / sigma(M, a),   sigma(M, a) = sqrt(sigma2(M,a))
-//
-// (delta_c = 1.686 the collapse threshold, sigma the rms linear cb
-// density fluctuation at a in a sphere holding mass M). Rare, massive
-// halos have nu >> 1. In this variable the Tinker et al. 2010 fits (the
-// defaults) are nearly universal:
-//
-//   f(nu) dnu = fraction of all matter in halos with peak height in
-//               [nu, nu + dnu]            (Eqs. 8-12, Table 4)
-//   b(nu)     = linear bias of those halos (Eq. 6, Table 2)
-//
-// and the mass function follows as dn/dlnM = (rho_cb/M) f(nu) nu
-// dln nu/dln M - which is where dlognudlogm enters.
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Halo bias b(nu) of the peak-background split: Tinker et al. 2010 Eq. 6
-// with the Table 2 coefficients at Delta = 200 (the default), or Sheth,
-// Mo & Tormen 2001 Eq. 8.
-//
-// Calls halo.c hb1nu (fit selected by like.halo_model[1]). A closed form,
-// no table.
-//
-// Parameters:
-//   nu - peak height delta_c/sigma(M, a)
-//   a  - scale factor (the Delta = 200 fit does not evolve; kept for the
-//        halo.c signature)
-//
-// Returns:
-//   b(nu), dimensionless
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Multiplicity function f(nu) of the Tinker et al. 2010 mass function
-// (the default), Eqs. 8-12 with the Table 4 parameters at Delta = 200;
-// the redshift evolution of the parameters is frozen beyond z = 3, as
-// the paper recommends (its simulations span 0 <= z <= 2.5).
-//
-// The amplitude alpha of f(nu) is set at every a by Eq. 7 of the paper,
-// int b f dnu = 1 over all nu (matter is unbiased with respect to
-// itself). HMF_TINKER_2008 evaluates Tinker et al. 2008 instead, with
-// that paper's own amplitude and no table.
-//
-// Calls halo.c fnu (fit selected by like.halo_model[0]): a closed form
-// in nu whose alpha is read from a table in a (halo.c tinker_alpha,
-// rebuilt when like.halo_model[0..1] or Ntable.random change).
-//
-// Parameters:
-//   nu - peak height delta_c/sigma(M, a)
-//   a  - scale factor, 0 < a < 1 (halo.c aborts otherwise)
-//
-// Returns:
-//   f(nu), dimensionless (per unit nu)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Halo concentration c = r_Delta/r_s at Delta = 200 times the mean
-// matter density. The default is Bhattacharya et al. 2013 Table 2,
-//
-//   c = 9.0 nu^-0.29 D^1.15,   nu = delta_c/sigma_cb(m,a),
-//
-// with D = sigma_cb(m,a)/sigma_cb(m,1) read from the cached sigma2(m,a)
-// table of cosmo3D.c; CONCENTRATION_DUFFY_2008 gives Duffy et al. 2008,
-// c = 10.14 (m/2e12)^-0.081 a^1.01, with no sigma2 read.
-//
-// Calls halo.c conc (fit selected by like.halo_model[2]).
-//
-// Parameters:
-//   m         - halo mass in M_sun/h
-//   a         - scale factor
-//
-// Returns:
-//   c(m), dimensionless
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Logarithmic slope d ln nu / d ln M of the peak height.
-//
-// Massive neutrinos give mass-dependent growth, so the cb slope must
-// be evaluated at the requested scale factor:
-//
-//   d ln nu/d ln M = -(1/2) d ln sigma2(M,a)/d ln M at fixed a
-//
-// Calls halo.c dlognudlogm, which reads the FFTLog slope table by
-// bilinear interpolation in ln M and a. The mass grid contains
-// Ntable.N_M[NODES_DENSE] nodes between limits.halo_m's endpoints, with
-// additional lower-mass nodes at the same spacing for the covariance tail.
-//
-// Parameters:
-//   M - halo mass in M_sun/h
-//   a - scale factor at which the mass slope is evaluated
-//
-// Returns:
-//   d ln nu/d ln M at fixed a, dimensionless
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Share of the halo-bias consistency relation that the tabulated mass
-// range covers:
-//
-//   bias_norm(a) = int_{nu(M_min)}^{nu(M_max)} b(nu) f(nu) dnu
-//
-// with M_min, M_max = limits.halo_m[RANGE_MIN], limits.halo_m[RANGE_MAX].
-//
-// Over all nu the integral is 1 by construction for the default mass
-// function: the amplitude alpha of f(nu) is set at every a by Tinker et
-// al. 2010 Eq. 7, int b f dnu = 1 (matter is unbiased with respect to
-// itself; halo.c tinker_alpha).
-//
-// Over the tabulated mass range it is below 1, 0.83 at z = 0 and 0.72
-// at z = 1 with the defaults, because the light halos under M_min hold
-// a sizable share of the matter.
-//
-// The HMx prescription (Mead et al. 2020, 2005.00009 App. A) runs a
-// halo-model 2-halo matter integral over the tabulated range and adds
-// the missing 1 - bias_norm(a) back as halos of mass exactly M_min, so
-// that P_2h -> P_lin as k -> 0 with the mass function left as fitted.
-// The compiled galaxy spectra p_gm and p_gg do not read bias_norm: their
-// 2-halo term is bgal Pdelta.
-//
-// Calls halo.c bias_norm: a cached table on Ntable.N_a nodes in a over
-// [limits.a_min, 0.9999999], filled by one threaded Gauss-Legendre pass
-// and read by linear interpolation (constant extrapolation past the
-// last node).
-//
-// Parameters:
-//   a - scale factor
-//
-// Returns:
-//   bias_norm(a), dimensionless
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// HALO PROFILES
-//
-// A profile enters the halo model through its Fourier transform
-// normalized by the enclosed mass, u(k|m): u -> 1 as k -> 0 (on scales
-// much larger than the halo it is a point mass) and u falls off once
-// k r_Delta/c ~ 1 (the halo is resolved).
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Fourier transform of the NFW density profile truncated at r_Delta,
-// normalized to 1 at k = 0 (Cooray & Sheth 2002, analytic form in the
-// sine and cosine integrals Si, Ci):
-//
-//   r_Delta = (3 m/(4 pi Delta rho_m))^(1/3)   (Delta = 200)
-//   x       = k r_Delta/c                      (k times the scale radius)
-//
-// Calls halo.c u_nfw_c: a cached table in ln t of the smooth auxiliary
-// functions f, g of Si, Ci (Ntable.halo_nfw_n nodes), built once and
-// rebuilt only when Ntable changes.
-//
-// Parameters:
-//   c - concentration r_Delta/r_s
-//   k - wavenumber in (c/H0)^-1
-//   m - halo mass in M_sun/h
-//   a - scale factor (unused by the NFW form; kept for the halo.c
-//       signature)
-//
-// Returns:
-//   u(k|m), dimensionless; equals 1 at k = 0
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// HOD INTEGRALS
-//
-// The halo occupation distribution (Zehavi et al. 2011 form) gives the
-// mean number of galaxies of lens bin ni in a halo of mass M,
-//
-//   <N|M> = f_c N_c(M) + N_s(M)   (centrals + satellites)
-//
-// with the six parameters nuisance.hod[ni][0..5] = {lg M_min, sigma_lgM,
-// lg M_1, lg M_0, alpha, f_c}. Each quantity below integrates a weight
-// times <N|M> over the mass function dn/dlnM, from
-// 10^(nuisance.hod[ni][0] - 2) to limits.halo_m[RANGE_MAX] in M_sun/h:
-//
-//   ngal  = int dlnM dn/dlnM <N|M>                 (number density)
-//   bgal  = int dlnM dn/dlnM <N|M> b(M) / ngal     (mean galaxy bias)
-//
-// halo.c aborts on a bin whose lg M_min lies outside [10, 16]. The
-// ngal/bgal tables build all bins at once, so table reads (ngal, bgal,
-// p_gm, p_gg) need every lens bin set first.
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Galaxy number density of lens bin ni.
-//
-// Calls halo.c ngal: a cached table over (bin, a) on Ntable.N_a nodes in
-// a across the whole lens redshift range, rebuilt when the cosmology,
-// the numerical settings (Ntable.random), the HOD
-// (nuisance.random_galaxy_bias), the lens n(z), the lens photo-z or the
-// source n(z) change (the source edge bounds the magnification a
-// range); 0 outside that range.
-//
-// Parameters:
-//   ni - lens bin
-//   a  - scale factor
-//
-// Returns:
-//   ngal in (c/H0)^-3 (multiply by coverH0^-3 for (h/Mpc)^3)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Number-weighted mean galaxy bias of lens bin ni (the bgal line of
-// the banner above).
-//
-// Calls halo.c bgal: a cached (bin, a) table like ngal's, rebuilt on the
-// same keys; 0 outside the lens redshift range.
-//
-// Parameters:
-//   ni - lens bin
-//   a  - scale factor
-//
-// Returns:
-//   bgal, dimensionless (order unity)
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -314,11 +50,21 @@ namespace cosmolike_interface
 //   P_gg(k) = bgal^2 P_delta(k) + (1-halo HOD integral)/ngal^2
 //
 // with bgal the number-weighted mean galaxy bias and P_delta the full
-// nonlinear matter power. halo.c approximates the 2-halo term of these
-// galaxy spectra by bias times P_delta, not by the bias-weighted
-// profile integrals I11_X(k) I11_Y(k) P_lin(k) of the halo-model
-// template (halo.c POWER SPECTRA banner), which no compiled spectrum
-// evaluates.
+// nonlinear matter power. ngal and bgal are HOD integrals over the mass
+// function dn/dlnM (halo.c ngal and bgal):
+//
+//   ngal = int dlnM dn/dlnM <N|M>               (number density)
+//   bgal = int dlnM dn/dlnM <N|M> b(M) / ngal   (mean galaxy bias)
+//
+// with <N|M> the mean galaxy count of lens bin ni in a halo of mass M.
+// Their tables build all lens bins at once, so p_gm and p_gg need the
+// HOD of every lens bin set first (halo.c aborts on a bin whose
+// lg M_min lies outside [10, 16]).
+//
+// halo.c approximates the 2-halo term of these galaxy spectra by bias
+// times P_delta, not by the bias-weighted profile integrals
+// I11_X(k) I11_Y(k) P_lin(k) of the halo-model template (halo.c POWER
+// SPECTRA banner), which no compiled spectrum evaluates.
 //
 // halo.c tabulates ln P on a uniform (a, ln k) grid - per lens bin,
 // Ntable.halo_na_lens nodes over that bin's a-range times
@@ -335,13 +81,16 @@ namespace cosmolike_interface
 //   P_gm = bgal Pdelta + (1-halo HOD integral)/ngal
 //
 // Calls halo.c p_gm: one table per lens bin over that bin's a-range
-// [amin_lens(ni), amax_lens(ni)] (0 outside it), rebuilt on ngal's
-// keys plus the OpenMP max thread count (it sizes the thread-private
-// scratch).
+// [amin_lens(ni), amax_lens(ni)] (0 outside it). The table rebuilds when
+// the cosmology, the numerical settings (Ntable.random), the HOD
+// (nuisance.random_galaxy_bias), the lens n(z), the lens photo-z, the
+// source n(z) or the OpenMP max thread count (it sizes the
+// thread-private scratch) changes.
 //
 // Parameters:
-//   k  - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
-//   a  - scale factor
+//   k  - wavenumber in (c/H0)^-1; a nonfinite k or k <= 0 aborts
+//        (spdlog::critical + exit)
+//   a  - scale factor; outside 0 < a <= 1 (or nonfinite) aborts
 //   ni - lens bin; outside [0, clustering_nbin) aborts
 //
 // Returns:
@@ -376,9 +125,9 @@ double p_gm_cpp(
 // loop over the scalar call).
 //
 // Parameters:
-//   k  - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0
-//        aborts
-//   a  - scale factor
+//   k  - wavenumbers in (c/H0)^-1; an empty array, or any nonfinite or
+//        nonpositive k(i), aborts
+//   a  - scale factor; outside 0 < a <= 1 (or nonfinite) aborts
 //   ni - lens bin; outside [0, clustering_nbin) aborts
 //
 // Returns:
@@ -421,10 +170,12 @@ arma::Col<double> p_gm_cpp(
 // halo.c aborts when ni != nj.
 //
 // Parameters:
-//   k  - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
-//   a  - scale factor
+//   k  - wavenumber in (c/H0)^-1; a nonfinite k or k <= 0 aborts
+//        (spdlog::critical + exit)
+//   a  - scale factor; outside 0 < a <= 1 (or nonfinite) aborts
 //   ni - lens bin; outside [0, clustering_nbin) aborts
-//   nj - second lens bin; must equal ni
+//   nj - second lens bin; outside [0, clustering_nbin) aborts here, and
+//        halo.c aborts unless nj = ni
 //
 // Returns:
 //   P_gg(k, a) in (c/H0)^3
@@ -463,11 +214,11 @@ double p_gg_cpp(
 // loop over the scalar call).
 //
 // Parameters:
-//   k  - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0
-//        aborts
-//   a  - scale factor
+//   k  - wavenumbers in (c/H0)^-1; an empty array, or any nonfinite or
+//        nonpositive k(i), aborts
+//   a  - scale factor; outside 0 < a <= 1 (or nonfinite) aborts
 //   ni - lens bin; outside [0, clustering_nbin) aborts
-//   nj - second lens bin; must equal ni
+//   nj - second lens bin; as for the scalar overload, it must equal ni
 //
 // Returns:
 //   arma::Col of P_gg(k(i), a) in (c/H0)^3, same length and order as k
@@ -574,11 +325,14 @@ void set_HOD_cpp(
 // draws a new nuisance.random_galaxy_bias when any value changed (fdiff);
 // unchanged input leaves the key alone.
 //
+// Validation, each failure spdlog::critical + exit(1) before any value
+// changes: ni in [0, clustering_nbin); hod of length 6 with every entry
+// finite and sigma_lgM = hod(1) > 0; gc finite and > 0.
+//
 // Parameters:
 //   ni  - lens bin; outside [0, clustering_nbin) aborts
-//   hod - the six HOD parameters above; any other length or a NaN
-//         entry aborts (spdlog::critical + exit)
-//   gc  - galaxy concentration factor f_g
+//   hod - the six HOD parameters above
+//   gc  - galaxy concentration factor f_g (> 0)
 //
 // Returns:
 //   void
@@ -611,7 +365,8 @@ void set_nuisance_hod_cpp(
     exit(1);
   }
 
-  // write each changed HOD value and note the change; a NaN aborts
+  // write each changed HOD value and note the change (the values were
+  // checked above)
   int cache_update = 0;
   for (int j=0; j<6; j++) {
     if (fdiff(nuisance.hod[ni][j], hod(j))) {

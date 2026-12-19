@@ -64,12 +64,17 @@ double g_cluster(
 // [SECTION] TOMOGRAPHIC PAIR MAPS
 // ============================================================================
 //
-// Rebuilt when cluster.random_pairs changes; warmed single-threaded by the
-// interface before any threaded loop reads them.
+// Rebuilt when cluster.random_pairs or a bin count (cluster, source, lens,
+// richness) changes; warmed single-threaded by the interface before any
+// threaded loop reads them.
 //
+// cluster_pair_maps_update: rebuild the maps if needed and write the pair
+// counts cluster.cs/cg/cc_npowerspectra (the cosmo2D_cluster.c entry
+// points call it before they check the counts)
+void cluster_pair_maps_update(void);
+
 // cluster lensing: every (cluster bin, source bin) pair, cluster-major
 //   (lighthouse order); unwanted pairs are masked, not removed
-void cluster_pair_maps_update(void);
 int N_cs(const int ni, const int ns); // pair index, -1 if not a pair
 int ZC_cs(const int n);               // cluster bin of pair n
 int ZS_cs(const int n);               // source bin of pair n

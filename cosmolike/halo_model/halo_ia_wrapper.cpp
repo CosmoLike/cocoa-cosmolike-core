@@ -16,27 +16,6 @@ namespace py = pybind11;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// Abort unless a is a scale factor strictly inside (0, 1).
-//
-// The halo_ia.c IA readers range-check a themselves and return 0 outside
-// their table limits, so a mistaken input (a redshift instead of a
-// scale factor, or a = 0) would come back as a silent 0. This guard
-// refuses anything outside the open interval (0, 1) before the readers
-// run, so the mistake fails loudly instead.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   a     - scale factor
-//
-// Returns:
-//   nothing; a outside (0, 1) (or NaN) aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021, 2003.02700)
 //
@@ -75,6 +54,12 @@ namespace cosmolike_interface
 // (nuisance.random_ia_halo), the source n(z) or the source photo-z
 // shifts change; the first call pays the build (a mass integral per
 // node), later calls are lookups.
+//
+// Input checks: every wrapper refuses a scale factor outside (0, 1] and a
+// wavenumber that is not finite and positive before the readers run. The
+// readers range-check a themselves and return 0 outside their table
+// limits, so a mistaken input (a redshift instead of a scale factor, or
+// a = 0) would otherwise come back as a silent 0.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -89,7 +74,7 @@ namespace cosmolike_interface
 // nodes in a over the source range, read by linear interpolation.
 //
 // Parameters:
-//   a - scale factor; outside (0, 1) aborts (spdlog::critical + exit)
+//   a - scale factor; outside (0, 1] aborts (spdlog::critical + exit)
 //
 // Returns:
 //   f_rc(a), dimensionless, in [0, 1]; 0 outside the source a range
@@ -116,7 +101,8 @@ double ia_f_red_central_cpp(
 // Calls halo_ia.c ia_window_2h. A closed form, no table.
 //
 // Parameters:
-//   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
+//   k - wavenumber in (c/H0)^-1; a k that is not finite and positive
+//       aborts (spdlog::critical + exit)
 //
 // Returns:
 //   f_2h(k), dimensionless, in (0, 1]
@@ -140,7 +126,8 @@ double ia_window_2h_cpp(
 // call).
 //
 // Parameters:
-//   k - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0 aborts
+//   k - wavenumbers in (c/H0)^-1; an empty array, or any k(i) that is
+//       not finite and positive, aborts
 //
 // Returns:
 //   arma::Col of f_2h(k(i)), dimensionless, same length and order as k
@@ -177,8 +164,9 @@ arma::Col<double> ia_window_2h_cpp(
 // outside [ln k_min, ln k_max]).
 //
 // Parameters:
-//   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
-//   a - scale factor; outside (0, 1) aborts
+//   k - wavenumber in (c/H0)^-1; a k that is not finite and positive
+//       aborts (spdlog::critical + exit)
+//   a - scale factor; outside (0, 1] aborts
 //
 // Returns:
 //   P_dI^1h(k, a) in (c/H0)^3, signed; 0 outside the source a range or
@@ -208,8 +196,9 @@ double ia_p1h_dI_cpp(
 // one a (serial loop over the scalar call; signed with a_1h, as above).
 //
 // Parameters:
-//   k - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0 aborts
-//   a - scale factor; outside (0, 1) aborts
+//   k - wavenumbers in (c/H0)^-1; an empty array, or any k(i) that is
+//       not finite and positive, aborts
+//   a - scale factor; outside (0, 1] aborts
 //
 // Returns:
 //   arma::Col of P_dI^1h(k(i), a) in (c/H0)^3, same length and order as k
@@ -252,8 +241,9 @@ arma::Col<double> ia_p1h_dI_cpp(
 // outside [ln k_min, ln k_max]).
 //
 // Parameters:
-//   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
-//   a - scale factor; outside (0, 1) aborts
+//   k - wavenumber in (c/H0)^-1; a k that is not finite and positive
+//       aborts (spdlog::critical + exit)
+//   a - scale factor; outside (0, 1] aborts
 //
 // Returns:
 //   P_II^1h(k, a) in (c/H0)^3, >= 0; 0 outside the source a range or for
@@ -283,8 +273,9 @@ double ia_p1h_II_cpp(
 // one a (serial loop over the scalar call).
 //
 // Parameters:
-//   k - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0 aborts
-//   a - scale factor; outside (0, 1) aborts
+//   k - wavenumbers in (c/H0)^-1; an empty array, or any k(i) that is
+//       not finite and positive, aborts
+//   a - scale factor; outside (0, 1] aborts
 //
 // Returns:
 //   arma::Col of P_II^1h(k(i), a) in (c/H0)^3, same length and order as k
@@ -346,9 +337,11 @@ arma::Col<double> ia_p1h_II_cpp(
 // changed (fdiff); unchanged input leaves both keys alone.
 //
 // Parameters:
-//   ia_halo, ia_red, ia_hod - as above; wrong sizes, NaN entries,
-//                             |a_1h| >= 0.3 or a red-fraction width
-//                             <= 0 abort (spdlog::critical + exit)
+//   ia_halo, ia_red, ia_hod - as above; wrong sizes, non-finite
+//                             entries, |a_1h| >= 0.3, a red-fraction
+//                             width <= 0, z_pivot <= -1 or an IA
+//                             sigma_lgM <= 0 abort
+//                             (spdlog::critical + exit)
 //
 // Returns:
 //   void
@@ -386,6 +379,9 @@ void set_nuisance_ia_halo_cpp(
       exit(1);
     }
   }
+  // 1 + z_pivot divides 1 + z in a_1h(a), and sigma_lgM divides
+  // lg M - lg M_min in the central occupation erf (halo_ia.c ia_tables):
+  // both must be positive
   if (!(ia_halo(2) > -1.0) || !(ia_hod(1) > 0.0)) {
     spdlog::critical("{}: z_pivot must be > -1 and IA sigma_lgM > 0", fname);
     exit(1);

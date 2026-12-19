@@ -269,7 +269,7 @@ void gaussian_project_cov(
     const double* const* kernel_right,  // right projection rows
     const double* gaussian,             // harmonic covariance
     double* const* weighted_left,       // caller-owned weighted rows
-    double* const* covariance           // output block
+    double* const* covariance           // out: binned covariance block
   )
 {
   if (nleft < 1
@@ -1946,6 +1946,9 @@ void mask_pair_area_cov(
   // changes its monopole (unless that divisor is 1), so a normalized
   // spectrum, or one computed for a different footprint area, is rejected.
   // The comparison allows a 1e-8 relative difference for rounding.
+  //
+  // The negated form also fails for a NaN ratio, and monopole > 0
+  // rejects an area so small that area_sr^2 underflows to zero.
   const double monopole = area_sr*area_sr/(4.0*M_PI);
   if (!(monopole > 0.0 && fabs(mask_cl[0]/monopole-1.0) <= 1.e-8)) {
     log_fatal("mask_pair_area_cov needs raw C0=area^2/(4pi)");

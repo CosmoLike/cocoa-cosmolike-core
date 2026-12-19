@@ -266,6 +266,8 @@ py::tuple covariance_halo_moments_cpp(
 
   const arma::uword na = a.n_elem;
   const arma::uword nk = k.n_cols;
+  // Packed pair moments index the k pairs with an int. nk = 65535 is the
+  // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   if (pair_moments && nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
     exit(1);
@@ -424,7 +426,10 @@ arma::Mat<double> covariance_power_logk_cpp(
     exit(1);
   }
 
+  // Two finite addends can still overflow: every shifted log
+  // wavenumber log10k + shift must itself be finite.
   require_finite_shift_cov(log10k.memptr(), log10k.n_elem, shift, "covariance_power_logk_cpp");
+
   // Workspace role 0 holds the log wavenumbers and role 1 receives the
   // power; each row is contiguous, as the C reader requires.
   arma::Mat<double> output(log10k.n_rows, log10k.n_cols);
@@ -526,7 +531,10 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
     exit(1);
   }
 
+  // Two finite addends can still overflow: every shifted log
+  // wavenumber log10s + shift must itself be finite.
   require_finite_shift_cov(log10s.memptr(), log10s.n_elem, shift, "covariance_tree_averages_logk_cpp");
+
   // Contiguous copies for the C driver: pair inputs, the log table and
   // the three output rows. The copies are the notebook wrapper's known
   // exploration overhead; the production binding borrows instead.
@@ -877,13 +885,22 @@ arma::Mat<double> covariance_project_connected_cpp(
     exit(1);
   }
 
-  const int nobs = checked_count_cov(probes.n_elem, "probes");   // measured catalog pairs
-  const int nnode = checked_count_cov(measure.n_elem, "measure"); // common radial quadrature
-  const int nbin = checked_count_cov(projected.n_rows, "projected")/4; // angular bins per statistic
+  // Counts for the C routine. checked_count_cov
+  // (covariances/dimensions_cov.hpp) stops the process when a count, or
+  // a product formed in 64 bits, exceeds int:
+  //   nobs       - measured catalog pairs
+  //   nnode      - common radial quadrature nodes
+  //   nbin       - angular bins per statistic
+  //   ntransform - combined probe and angular-bin axis, 4*nbin
+  //   ndata      - covariance dimension, nobs*nbin
+  //   nmatter    - radial T rows, one per (t,u) pair: ntransform squared
+  const int nobs = checked_count_cov(probes.n_elem, "probes");
+  const int nnode = checked_count_cov(measure.n_elem, "measure");
+  const int nbin = checked_count_cov(projected.n_rows, "projected")/4;
   const int ntransform = checked_count_cov(std::uint64_t(4)*nbin, "ntransform");
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
   arma::Mat<double> output(ndata, ndata);
-  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows"); // combined probe and angular-bin axis
+  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
   double** windows = (double**) malloc2d(nobs, nnode);
   double** matter = (double**) malloc2d(nmatter, nnode);
   double** result = (double**) malloc2d(ndata, ndata);

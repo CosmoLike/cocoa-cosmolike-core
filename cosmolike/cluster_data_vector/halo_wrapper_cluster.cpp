@@ -45,104 +45,25 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// INPUT CHECKS (PRIVATE)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless the richness bins are set.
+// INPUT CHECKS
 //
-// The array overloads size their output with cluster.richness_nbin
-// before any C function (and its own bin check) runs.
+// Each wrapper checks its inputs in place, before its first C call (a
+// failed check aborts: spdlog::critical + exit):
 //
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//
-// Returns:
-//   nothing; no richness bins abort (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless the cluster redshift bins (the selection kernels
-// <phi_i|z>) are set.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//
-// Returns:
-//   nothing; no cluster bins abort (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
+//   richness bins  set; the array overloads size their output with
+//                  cluster.richness_nbin before any C function (and its
+//                  own bin check) runs
+//   cluster bins   the selection kernels <phi_i|z> set (set_cluster_zdist)
+//   scalars        finite
+//   arrays         nonempty and finite
+//   k              positive: the one-halo table is read at ln k
+//   a              strictly inside (0, 1) for W_cluster_cpp and
+//                  W_mag_cluster_cpp: the radial kernels are defined
+//                  there (W_cluster and W_mag_cluster abort on anything
+//                  else), and H(a)/H0 and chi(a) are table reads at
+//                  z = 1/a - 1
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless the scalar input is finite.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   value - scalar input
-//
-// Returns:
-//   nothing; a non-finite value aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless the input array has finite, non-empty samples.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   name  - name of the argument, for the message
-//   x     - the array
-//
-// Returns:
-//   nothing; empty or non-finite samples abort (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless k is a positive wavenumber (the one-halo table is read
-// at ln k).
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   k     - wavenumber in (c/H0)^-1
-//
-// Returns:
-//   nothing; k <= 0 (or NaN) aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless a is a scale factor strictly inside (0, 1).
-//
-// The radial kernels are defined there: W_cluster and W_mag_cluster
-// abort on anything else, and H(a)/H0 and chi(a) are table reads at
-// z = 1/a - 1.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   a     - scale factor
-//
-// Returns:
-//   nothing; a outside (0, 1) (or NaN) aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -190,16 +111,18 @@ double prob_richness_bin_given_m_cpp(
   )
 {
   {
-  if (!std::isfinite(z)) {
-    spdlog::critical("{}: expected a finite input", "prob_richness_bin_given_m_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(z)) {
+      spdlog::critical("{}: expected a finite input",
+                       "prob_richness_bin_given_m_cpp");
+      exit(1);
+    }
   }
   {
-  if (!std::isfinite(lnM)) {
-    spdlog::critical("{}: expected a finite input", "prob_richness_bin_given_m_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(lnM)) {
+      spdlog::critical("{}: expected a finite input",
+                       "prob_richness_bin_given_m_cpp");
+      exit(1);
+    }
   }
   if (!(z > -1.0)) {
     spdlog::critical("prob_richness_bin_given_m_cpp: z must exceed -1");
@@ -216,9 +139,9 @@ double prob_richness_bin_given_m_cpp(
 // the scalar overload in a serial loop.
 //
 // Parameters:
-//   lnM - natural logs of the halo masses in M_sun/h; an empty array
-//         aborts (spdlog::critical + exit)
-//   z   - redshifts; an empty array aborts
+//   lnM - natural logs of the halo masses in M_sun/h; an empty or
+//         non-finite array aborts (spdlog::critical + exit)
+//   z   - redshifts; an empty or non-finite array aborts
 //
 // Returns:
 //   arma::Cube (nlnM, nz, richness_nbin): entry (i, j, nl) =
@@ -230,23 +153,26 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
   )
 {
   {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "prob_richness_bin_given_m_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (0 == lnM.n_elem || !lnM.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "prob_richness_bin_given_m_cpp", "lnM");
-    exit(1);
-  }
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)",
+                       "prob_richness_bin_given_m_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == z.n_elem || !z.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "prob_richness_bin_given_m_cpp", "z");
-    exit(1);
+    if (0 == lnM.n_elem || !lnM.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples",
+                       "prob_richness_bin_given_m_cpp", "lnM");
+      exit(1);
+    }
   }
+  {
+    if (0 == z.n_elem || !z.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples",
+                       "prob_richness_bin_given_m_cpp", "z");
+      exit(1);
+    }
   }
   if (!(z.min() > -1.0)) {
     spdlog::critical("prob_richness_bin_given_m_cpp: z must exceed -1");
@@ -313,10 +239,10 @@ double ncl_richness_cpp(
   )
 {
   {
-  if (!std::isfinite(a)) {
-    spdlog::critical("{}: expected a finite input", "ncl_richness_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(a)) {
+      spdlog::critical("{}: expected a finite input", "ncl_richness_cpp");
+      exit(1);
+    }
   }
   cluster_warmup();
   return ncl_richness(a, nl);
@@ -330,7 +256,8 @@ double ncl_richness_cpp(
 // then halo_cluster.c ncl_richness in a serial loop.
 //
 // Parameters:
-//   a - scale factors; an empty array aborts (spdlog::critical + exit)
+//   a - scale factors; an empty or non-finite array aborts
+//       (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (na, richness_nbin): rows = scale factor, columns =
@@ -341,17 +268,17 @@ arma::Mat<double> ncl_richness_cpp(
   )
 {
   {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "ncl_richness_cpp");
-    exit(1);
-  }
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)", "ncl_richness_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "ncl_richness_cpp", "a");
-    exit(1);
-  }
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "ncl_richness_cpp", "a");
+      exit(1);
+    }
   }
   cluster_warmup();
 
@@ -389,10 +316,10 @@ double bcl_richness_cpp(
   )
 {
   {
-  if (!std::isfinite(a)) {
-    spdlog::critical("{}: expected a finite input", "bcl_richness_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(a)) {
+      spdlog::critical("{}: expected a finite input", "bcl_richness_cpp");
+      exit(1);
+    }
   }
   cluster_warmup();
   return bcl_richness(a, nl);
@@ -406,7 +333,8 @@ double bcl_richness_cpp(
 // then halo_cluster.c bcl_richness in a serial loop.
 //
 // Parameters:
-//   a - scale factors; an empty array aborts (spdlog::critical + exit)
+//   a - scale factors; an empty or non-finite array aborts
+//       (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (na, richness_nbin): rows = scale factor, columns =
@@ -417,17 +345,17 @@ arma::Mat<double> bcl_richness_cpp(
   )
 {
   {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "bcl_richness_cpp");
-    exit(1);
-  }
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)", "bcl_richness_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "bcl_richness_cpp", "a");
-    exit(1);
-  }
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "bcl_richness_cpp", "a");
+      exit(1);
+    }
   }
   cluster_warmup();
 
@@ -473,16 +401,16 @@ double pcm_1h_richness_cpp(
   )
 {
   {
-  if (!std::isfinite(a)) {
-    spdlog::critical("{}: expected a finite input", "pcm_1h_richness_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(a)) {
+      spdlog::critical("{}: expected a finite input", "pcm_1h_richness_cpp");
+      exit(1);
+    }
   }
   {
-  if (!(k > 0) || !std::isfinite(k)) {
-    spdlog::critical("{}: k = {} not positive", "pcm_1h_richness_cpp", k);
-    exit(1);
-  }
+    if (!(k > 0) || !std::isfinite(k)) {
+      spdlog::critical("{}: k = {} not positive", "pcm_1h_richness_cpp", k);
+      exit(1);
+    }
   }
   cluster_warmup();
   return pcm_1h_richness(k, a, nl);
@@ -497,9 +425,9 @@ double pcm_1h_richness_cpp(
 // loop.
 //
 // Parameters:
-//   k - wavenumbers in (c/H0)^-1; an empty array or any k(i) <= 0
-//       aborts (spdlog::critical + exit)
-//   a - scale factors; an empty array aborts
+//   k - wavenumbers in (c/H0)^-1; an empty or non-finite array, or any
+//       k(i) <= 0, aborts (spdlog::critical + exit)
+//   a - scale factors; an empty or non-finite array aborts
 //
 // Returns:
 //   arma::Cube (nk, na, richness_nbin): entry (i, j, nl) =
@@ -512,31 +440,35 @@ arma::Cube<double> pcm_1h_richness_cpp(
   )
 {
   {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "pcm_1h_richness_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (0 == k.n_elem || !k.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "pcm_1h_richness_cpp", "k");
-    exit(1);
-  }
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)",
+                       "pcm_1h_richness_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "pcm_1h_richness_cpp", "a");
-    exit(1);
+    if (0 == k.n_elem || !k.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "pcm_1h_richness_cpp",
+                       "k");
+      exit(1);
+    }
   }
+  {
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "pcm_1h_richness_cpp",
+                       "a");
+      exit(1);
+    }
   }
   for (arma::uword i=0; i<k.n_elem; i++) {
     {
-  if (!(k(i) > 0) || !std::isfinite(k(i))) {
-    spdlog::critical("{}: k(i) = {} not positive", "pcm_1h_richness_cpp", k(i));
-    exit(1);
-  }
-  }
+      if (!(k(i) > 0) || !std::isfinite(k(i))) {
+        spdlog::critical("{}: k(i) = {} not positive", "pcm_1h_richness_cpp",
+                         k(i));
+        exit(1);
+      }
+    }
   }
   cluster_warmup();
 
@@ -603,10 +535,10 @@ double phi_cluster_cpp(
   )
 {
   {
-  if (!std::isfinite(z)) {
-    spdlog::critical("{}: expected a finite input", "phi_cluster_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(z)) {
+      spdlog::critical("{}: expected a finite input", "phi_cluster_cpp");
+      exit(1);
+    }
   }
   return phi_cluster(z, ni);
 }
@@ -619,7 +551,8 @@ double phi_cluster_cpp(
 // redshift_spline_cluster.c phi_cluster in a serial loop.
 //
 // Parameters:
-//   z - true redshifts; an empty array aborts (spdlog::critical + exit)
+//   z - true redshifts; an empty or non-finite array aborts
+//       (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Mat (nz, zdist_nbin): rows = redshift, columns = cluster
@@ -630,17 +563,17 @@ arma::Mat<double> phi_cluster_cpp(
   )
 {
   {
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", "phi_cluster_cpp");
-    exit(1);
-  }
+    if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+      spdlog::critical("{}: cluster selection kernels not set (call "
+                       "set_cluster_zdist first)", "phi_cluster_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == z.n_elem || !z.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "phi_cluster_cpp", "z");
-    exit(1);
-  }
+    if (0 == z.n_elem || !z.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "phi_cluster_cpp", "z");
+      exit(1);
+    }
   }
 
   arma::Mat<double> result(z.n_elem, cluster.zdist_nbin, arma::fill::zeros);
@@ -681,10 +614,10 @@ double nz_cluster_cpp(
   )
 {
   {
-  if (!std::isfinite(z)) {
-    spdlog::critical("{}: expected a finite input", "nz_cluster_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(z)) {
+      spdlog::critical("{}: expected a finite input", "nz_cluster_cpp");
+      exit(1);
+    }
   }
   cluster_warmup();
   return nz_cluster(z, ni, nl);
@@ -698,7 +631,8 @@ double nz_cluster_cpp(
 // warm-up, then redshift_spline_cluster.c nz_cluster in a serial loop.
 //
 // Parameters:
-//   z - true redshifts; an empty array aborts (spdlog::critical + exit)
+//   z - true redshifts; an empty or non-finite array aborts
+//       (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Cube (nz, zdist_nbin, richness_nbin): entry (i, ni, nl) =
@@ -710,24 +644,24 @@ arma::Cube<double> nz_cluster_cpp(
   )
 {
   {
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", "nz_cluster_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "nz_cluster_cpp");
-    exit(1);
-  }
+    if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+      spdlog::critical("{}: cluster selection kernels not set (call "
+                       "set_cluster_zdist first)", "nz_cluster_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == z.n_elem || !z.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "nz_cluster_cpp", "z");
-    exit(1);
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)", "nz_cluster_cpp");
+      exit(1);
+    }
   }
+  {
+    if (0 == z.n_elem || !z.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "nz_cluster_cpp", "z");
+      exit(1);
+    }
   }
   cluster_warmup();
 
@@ -773,10 +707,10 @@ double g_cluster_cpp(
   )
 {
   {
-  if (!std::isfinite(a)) {
-    spdlog::critical("{}: expected a finite input", "g_cluster_cpp");
-    exit(1);
-  }
+    if (!std::isfinite(a)) {
+      spdlog::critical("{}: expected a finite input", "g_cluster_cpp");
+      exit(1);
+    }
   }
   cluster_warmup();
   return g_cluster(a, ni, nl);
@@ -791,7 +725,7 @@ double g_cluster_cpp(
 //
 // Parameters:
 //   a - scale factors, 0 < a <= 1 (the C function aborts otherwise); an
-//       empty array aborts (spdlog::critical + exit)
+//       empty or non-finite array aborts (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Cube (na, zdist_nbin, richness_nbin): entry (i, ni, nl) =
@@ -802,24 +736,24 @@ arma::Cube<double> g_cluster_cpp(
   )
 {
   {
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", "g_cluster_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "g_cluster_cpp");
-    exit(1);
-  }
+    if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+      spdlog::critical("{}: cluster selection kernels not set (call "
+                       "set_cluster_zdist first)", "g_cluster_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "g_cluster_cpp", "a");
-    exit(1);
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)", "g_cluster_cpp");
+      exit(1);
+    }
   }
+  {
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "g_cluster_cpp", "a");
+      exit(1);
+    }
   }
   cluster_warmup();
 
@@ -866,10 +800,10 @@ double W_cluster_cpp(
   )
 {
   {
-  if (!(a > 0 && a < 1)) {
-    spdlog::critical("{}: a = {} outside (0, 1)", "W_cluster_cpp", a);
-    exit(1);
-  }
+    if (!(a > 0 && a < 1)) {
+      spdlog::critical("{}: a = {} outside (0, 1)", "W_cluster_cpp", a);
+      exit(1);
+    }
   }
   cluster_warmup();
   return W_cluster(a, ni, nl, hoverh0(a));
@@ -884,8 +818,8 @@ double W_cluster_cpp(
 // serial loop, with H(a)/H0 = hoverh0(a) computed once per a.
 //
 // Parameters:
-//   a - scale factors, each inside (0, 1); an empty array or an entry
-//       outside (0, 1) aborts (spdlog::critical + exit)
+//   a - scale factors, each inside (0, 1); an empty or non-finite array,
+//       or an entry outside (0, 1), aborts (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Cube (na, zdist_nbin, richness_nbin): entry (i, ni, nl) =
@@ -896,32 +830,32 @@ arma::Cube<double> W_cluster_cpp(
   )
 {
   {
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", "W_cluster_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "W_cluster_cpp");
-    exit(1);
-  }
+    if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+      spdlog::critical("{}: cluster selection kernels not set (call "
+                       "set_cluster_zdist first)", "W_cluster_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "W_cluster_cpp", "a");
-    exit(1);
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)", "W_cluster_cpp");
+      exit(1);
+    }
   }
+  {
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "W_cluster_cpp", "a");
+      exit(1);
+    }
   }
   for (arma::uword i=0; i<a.n_elem; i++) {
     {
-  if (!(a(i) > 0 && a(i) < 1)) {
-    spdlog::critical("{}: a(i) = {} outside (0, 1)", "W_cluster_cpp", a(i));
-    exit(1);
-  }
-  }
+      if (!(a(i) > 0 && a(i) < 1)) {
+        spdlog::critical("{}: a(i) = {} outside (0, 1)", "W_cluster_cpp", a(i));
+        exit(1);
+      }
+    }
   }
   cluster_warmup();
 
@@ -969,10 +903,10 @@ double W_mag_cluster_cpp(
   )
 {
   {
-  if (!(a > 0 && a < 1)) {
-    spdlog::critical("{}: a = {} outside (0, 1)", "W_mag_cluster_cpp", a);
-    exit(1);
-  }
+    if (!(a > 0 && a < 1)) {
+      spdlog::critical("{}: a = {} outside (0, 1)", "W_mag_cluster_cpp", a);
+      exit(1);
+    }
   }
   cluster_warmup();
   return W_mag_cluster(a, f_K(chi(a)), ni, nl);
@@ -987,8 +921,8 @@ double W_mag_cluster_cpp(
 // a serial loop, with fK = f_K(chi(a)) computed once per a.
 //
 // Parameters:
-//   a - scale factors, each inside (0, 1); an empty array or an entry
-//       outside (0, 1) aborts (spdlog::critical + exit)
+//   a - scale factors, each inside (0, 1); an empty or non-finite array,
+//       or an entry outside (0, 1), aborts (spdlog::critical + exit)
 //
 // Returns:
 //   arma::Cube (na, zdist_nbin, richness_nbin): entry (i, ni, nl) =
@@ -999,32 +933,34 @@ arma::Cube<double> W_mag_cluster_cpp(
   )
 {
   {
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", "W_mag_cluster_cpp");
-    exit(1);
-  }
-  }
-  {
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", "W_mag_cluster_cpp");
-    exit(1);
-  }
+    if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+      spdlog::critical("{}: cluster selection kernels not set (call "
+                       "set_cluster_zdist first)", "W_mag_cluster_cpp");
+      exit(1);
+    }
   }
   {
-  if (0 == a.n_elem || !a.is_finite()) {
-    spdlog::critical("{}: {} needs finite samples", "W_mag_cluster_cpp", "a");
-    exit(1);
+    if (!(cluster.richness_nbin > 0)) {
+      spdlog::critical("{}: richness bins not set (call "
+                       "init_cluster_richness_bins first)",
+                       "W_mag_cluster_cpp");
+      exit(1);
+    }
   }
+  {
+    if (0 == a.n_elem || !a.is_finite()) {
+      spdlog::critical("{}: {} needs finite samples", "W_mag_cluster_cpp", "a");
+      exit(1);
+    }
   }
   for (arma::uword i=0; i<a.n_elem; i++) {
     {
-  if (!(a(i) > 0 && a(i) < 1)) {
-    spdlog::critical("{}: a(i) = {} outside (0, 1)", "W_mag_cluster_cpp", a(i));
-    exit(1);
-  }
-  }
+      if (!(a(i) > 0 && a(i) < 1)) {
+        spdlog::critical("{}: a(i) = {} outside (0, 1)", "W_mag_cluster_cpp",
+                         a(i));
+        exit(1);
+      }
+    }
   }
   cluster_warmup();
 

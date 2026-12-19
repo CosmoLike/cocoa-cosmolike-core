@@ -14,7 +14,7 @@ namespace cosmolike_interface
 // ia_p1h_dI is signed with a_1h: the C_l cores of cosmo2D.c subtract it,
 // P_dI^phys = -[f_rc C_1 P_delta f_2h + P_dI^1h]. Scalar overloads return
 // one value; array overloads batch over k at one a. The IA wrappers
-// abort for a outside (0, 1).
+// abort for a outside (0, 1] and for a k that is not finite and positive.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

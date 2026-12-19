@@ -43,7 +43,8 @@ void gaussian_project_cov(
     const double* const* kernel_right,  // [nright][nell], normalized operator
     const double* gaussian,             // [nell], harmonic covariance
     double* const* weighted_left,       // scratch [nleft][nell], caller owned
-    double* const* covariance           // output [nleft][nright], overwritten
+    double* const* covariance           // out: binned Gaussian covariance
+                                        // [nleft][nright], overwritten
   );
 
 // Ordered-pair area of a uniform survey without edges, in sr^2:

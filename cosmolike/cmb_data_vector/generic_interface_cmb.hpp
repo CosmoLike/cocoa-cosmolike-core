@@ -139,7 +139,7 @@ void reset_cmb();
 // The gk, ks and kk quadrature factors. A project's init_accuracy_boost
 // binding calls apply_cmb_accuracy_boost before the cache update
 // draws the new cache key; init_accuracy_boost_cmb is the standalone
-// form and draws the key itself.
+// form and draws its keys itself (Ntable.random and cmb.random).
 void apply_cmb_accuracy_boost(double integration_accuracy_gk,
                              double integration_accuracy_ks,
                              double integration_accuracy_kk);

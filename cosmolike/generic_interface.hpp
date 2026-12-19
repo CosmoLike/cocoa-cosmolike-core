@@ -10,8 +10,10 @@
 // below in short lambdas and binds them to Python with pybind11.
 //
 // Declared here, defined in generic_interface.cpp:
-//   - initial_setup, global accuracy validation, the
-//     binning, probe and survey setters, and the shear-calibration setter;
+//   - CosmologyArray and cosmology_column, the NumPy input of the
+//     cosmology setters;
+//   - initial_setup, global accuracy validation, the binning, probe and
+//     survey setters, and the shear-calibration setter;
 //   - DataVectorLayout (the block layout of a data vector) and IP (the
 //     loaded measurement: mask, data, inverse covariance, chi2);
 //   - PointMass and the 3x2pt block steps (append, fill, calibrate);
@@ -89,12 +91,20 @@
 
 namespace cosmolike_interface
 {
-// A list or strided input is converted once by pybind11. An ordinary
-// contiguous float64 array stays in NumPy. The span borrows its memory
-// only until the Python call returns. The C tables own all saved values.
+// Who owns which data:
+//   - CosmologyArray: pybind11 converts a list, a strided array or
+//     another dtype once into a new C-contiguous float64 array
+//     (c_style | forcecast). An ordinary contiguous float64 array stays
+//     in NumPy, uncopied;
+//   - the std::span of cosmology_column borrows that memory only until
+//     the Python call returns;
+//   - the persistent C arrays (the cosmology tables of cosmo3D.c) and
+//     the saved point masses (PointMass) own copies of what they keep.
 using CosmologyArray = pybind11::array_t<
     double, pybind11::array::c_style | pybind11::array::forcecast>;
 
+// a view of a one-dimensional, double-aligned array for one call; any
+// other array throws pybind11::value_error (a Python ValueError)
 std::span<const double> cosmology_column(
     const CosmologyArray& array, const char* name);
 
@@ -198,7 +208,9 @@ class DataVectorLayout {
     // Every Fourier layout uses the band centers; append_cmb_blocks also
     // sets it in real space when the unbinned kk spectrum is enabled.
     bool uses_band_centers;
-    int shear_band_limit = 0; // highest ell cut of an enabled Fourier ss block
+    // like.lmax_shear of an enabled Fourier ss block, else 0; part of the
+    // layout equality, so a new shear cut needs new data
+    int shear_band_limit = 0;
     std::string init_name;           // the Python loader named in errors
     std::vector<DataVectorBlock> blocks; // contiguous slices, file order
     // Different selections can retain the same number of bin pairs.
@@ -310,6 +322,8 @@ class PointMass
 
     // The caller may lend a NumPy buffer for this call. The singleton
     // needs its own copy until another likelihood resets the point masses.
+    // A nonfinite entry throws std::invalid_argument (a Python ValueError)
+    // and keeps the stored values.
     void set_pm_vector(const arma::Col<double>& pm) {
       if (!pm.is_finite()) {
         throw std::invalid_argument("Point masses must be finite");
@@ -344,6 +358,17 @@ class PointMass
 //   3. the project binding draws a new Ntable.random once, so every
 //      table built with the previous grids rebuilds.
 //
+// First use: each apply_* function that resizes grids scales the
+// unboosted sizes it found at its first call after reset_Ntable_struct
+// (initial_setup) advanced ntable_reset_epoch, so repeated boosts never
+// compound:
+//   - a coarse grid of size 0 (exact quadrature) stays 0;
+//   - the local lensing and non-Limber refinements may run before or
+//     after the boost;
+//   - an explicit setter of a boosted knob (a coarse grid, the FAST-PT
+//     fraction) called before the first boost sets its baseline; called
+//     after a boost, it applies until the next boost.
+//
 // accuracy_boost finite and > 0; integration_accuracy in [-126, 126]
 // (headers in generic_interface.cpp)
 void validate_accuracy_boost(
@@ -352,7 +377,7 @@ void validate_accuracy_boost(
   );
 
 // Ncl log-spaced band centers between lmin and lmax (like.ell);
-// lmax_shear caps the shear-shear bands
+// lmax_shear caps the shear-shear bands (-1 when no shear block uses it)
 void init_binning_fourier(
     const int nells,
     const int lmin,
@@ -384,7 +409,7 @@ void init_probes(
 // reset every struct and singleton; call it before any other setter
 void initial_setup();
 
-// survey name, area (deg^2) and shape-noise dispersion sigma_e
+// survey name, area (deg^2, > 0) and shape-noise dispersion sigma_e (>= 0)
 void init_survey(
     std::string surveyname, 
     double area, 
@@ -399,7 +424,8 @@ void set_nuisance_shear_calib(
 // area-weighted centers of the angular bins (rad)
 arma::Col<double> compute_binning_real_space();
 
-// dv + sum_i Q_i PC_i at the retained rows (the baryon PCs)
+// dv + sum_i Q_i PC_i at the retained rows (the baryon PCs), as a new
+// vector; dv is unchanged
 arma::Col<double> compute_add_baryons_pcs(
     const arma::Col<double>& Q, const arma::Col<double>& dv);
 

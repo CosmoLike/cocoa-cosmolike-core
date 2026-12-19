@@ -158,7 +158,7 @@ double beam_cmb(
 // Returns:
 //   cmb.healpixwin[l] for 0 <= l < cmb.healpixwin_ncls; 0 for negative l
 //   and beyond the precomputed range. Exits (log_fatal) when no window
-//   is loaded (cmb.healpixwin_ncls = 0).
+//   is loaded (cmb.healpixwin_ncls <= 0).
 // ---------------------------------------------------------------------------
 double w_pixel(
     const int l  // multipole moment
@@ -217,6 +217,12 @@ double w_gk_tomo(
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
 {
+  // Validation: the gk spectrum has no galaxy selection term and no HOD,
+  // and the multipole grid must be usable:
+  //   - LMAX > LMIN_tab: a nonempty table range;
+  //   - LMAX < INT_MAX: the arrays of LMAX + 1 entries and the loops up
+  //     to l = LMAX stay in int range;
+  //   - two or more dense nodes: the log-l spacing divides by N_ell - 1.
   selection_unsupported("w_gk_tomo");
   if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
@@ -485,6 +491,8 @@ double w_ks_tomo(
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
 {
+  // Validation: no halo-model IA term in ks (the NLA term is included),
+  // and a usable multipole grid (the three conditions of w_gk_tomo).
   halo_IA_unsupported("w_ks_tomo");
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
@@ -766,7 +774,8 @@ double w_ks_tomo(
 //   lx            - multipole values (length nell)
 //   ell_prefactor - l*(l+1)/(l+0.5)^2 per multipole (length nell)
 //   nell          - number of multipole values
-//   table         - output [clustering_nbin][nell]
+//   table         - out: galaxy x CMB-lensing Limber C_l^gk
+//                   [clustering_nbin][nell]
 //
 // Returns:
 //   nothing; the result is written into table
@@ -776,7 +785,7 @@ static void C_gk_tomo_limber_work(
     const double* lx,             // multipole values (length nell)
     const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell
     const int nell,               // number of multipole values
-    double** table                // output [clustering_nbin][nell]
+    double** table                // out: C_l^gk [clustering_nbin][nell]
   )
 {
   // the lens kernel has no selection term (has_selection_galaxies)
@@ -1048,7 +1057,8 @@ static void C_gk_tomo_limber_work(
 //   NSIZE - number of lens tomographic bins; must equal
 //           redshift.clustering_nbin (one spectrum per lens bin - the
 //           CMB is a single source plane)
-//   out   - output [NSIZE][nell], indexed as out[nz][i]
+//   out   - out: galaxy x CMB-lensing C_l^gk [NSIZE][nell], indexed
+//           as out[nz][i]
 //
 // Returns:
 //   nothing; the result is written into out
@@ -1057,9 +1067,10 @@ void C_gk_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of lens tomographic bins
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
+    double** out         // out: C_l^gk [NSIZE][nell], out[nz][i]
   )
 {
+  // Validation: a nonempty batch of finite multipoles l >= 0.
   if (!ells || !out || nell <= 0) {
     log_fatal("C_gk_tomo_limber_nointerp_ells: invalid multipole batch");
     exit(1);
@@ -1135,7 +1146,8 @@ void C_gk_tomo_limber_nointerp_ells(
 //   lmin  - first multipole (inclusive)
 //   lmax  - last multipole (exclusive)
 //   NSIZE - number of lens tomographic bins (= redshift.clustering_nbin)
-//   Cl    - output [NSIZE][>=lmax], written at indices lmin..lmax-1
+//   Cl    - out: galaxy x CMB-lensing C_l^gk [NSIZE][>=lmax], written
+//           at indices lmin..lmax-1
 //
 // Returns:
 //   nothing; the result is written into Cl
@@ -1144,9 +1156,10 @@ void C_gk_tomo_limber_nointerp_batch(
     const int lmin,   // first multipole (inclusive)
     const int lmax,   // last multipole (exclusive)
     const int NSIZE,  // number of lens tomographic bins (= clustering_nbin)
-    double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
+    double** Cl       // out: C_l^gk [NSIZE][>=lmax], Cl[nz][l]
   )
 {
+  // Validation: 0 <= lmin < lmax, one or more bins and an output array.
   if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
     log_fatal("C_gk_tomo_limber_nointerp_batch: invalid multipole range or output");
     exit(1);
@@ -1292,6 +1305,8 @@ static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
 // ---------------------------------------------------------------------------
 double C_gk_tomo_limber(const double l, const int ni)
 {
+  // Validation: as w_gk_tomo (no selection term, no HOD, a usable
+  // multipole grid).
   selection_unsupported("C_gk_tomo_limber");
   if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
@@ -1704,7 +1719,7 @@ double C_ks_tomo_limber_nointerp(
 //            cosmological quantities (scale factor, chi, D, H/H0, dchi/da)
 //   lx     - array of multipole values, length nell
 //   nell   - number of multipole values
-//   table  - output array [shear_nbin][nell]
+//   table  - out: CMB-lensing x shear Limber C_l^ks [shear_nbin][nell]
 //
 // Returns:
 //   nothing; the result is written into table
@@ -1713,7 +1728,7 @@ static void C_ks_tomo_limber_work(
     const cosmo_nodes* cn_all,  // quadrature nodes per source bin [shear_nbin]
     const double* lx,           // multipole values (length nell)
     const int nell,             // number of multipole values
-    double** table              // output [shear_nbin][nell]
+    double** table              // out: C_l^ks [shear_nbin][nell]
   )
 {
   halo_IA_unsupported("C_ks_tomo_limber_work");
@@ -1834,7 +1849,8 @@ static void C_ks_tomo_limber_work(
 //   nell    - number of multipole values
 //   NSIZE   - number of source tomographic bins (= redshift.shear_nbin;
 //             the CMB is a single source plane, so one spectrum per bin)
-//   out     - output array [NSIZE][nell], indexed as out[nz][i]
+//   out     - out: CMB-lensing x shear C_l^ks [NSIZE][nell], indexed
+//             as out[nz][i]
 //
 // Returns:
 //   nothing; the result is written into out
@@ -1843,9 +1859,10 @@ void C_ks_tomo_limber_nointerp_ells(
     const double* ells,  // array of multipole values (length nell)
     const int nell,      // number of multipole values
     const int NSIZE,     // number of source tomographic bins (= shear_nbin)
-    double** out         // output [NSIZE][nell], indexed as out[nz][i]
+    double** out         // out: C_l^ks [NSIZE][nell], out[nz][i]
   )
 {
+  // Validation: a nonempty batch of finite multipoles l >= 0.
   if (!ells || !out || nell <= 0) {
     log_fatal("C_ks_tomo_limber_nointerp_ells: invalid multipole batch");
     exit(1);
@@ -1920,7 +1937,8 @@ void C_ks_tomo_limber_nointerp_ells(
 //   lmin  - first multipole (inclusive)
 //   lmax  - last multipole (exclusive)
 //   NSIZE - number of source tomographic bins (= shear_nbin)
-//   Cl    - output [NSIZE][>= lmax], indexed Cl[nz][l]
+//   Cl    - out: CMB-lensing x shear C_l^ks [NSIZE][>= lmax], indexed
+//           Cl[nz][l]
 //
 // Returns:
 //   nothing; the result is written into Cl
@@ -1929,9 +1947,10 @@ void C_ks_tomo_limber_nointerp_batch(
     const int lmin,   // first multipole (inclusive)
     const int lmax,   // last multipole (exclusive)
     const int NSIZE,  // number of source tomographic bins (= shear_nbin)
-    double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
+    double** Cl       // out: C_l^ks [NSIZE][>=lmax], Cl[nz][l]
   )
 {
+  // Validation: 0 <= lmin < lmax, one or more bins and an output array.
   if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
     log_fatal("C_ks_tomo_limber_nointerp_batch: invalid multipole range or output");
     exit(1);
@@ -2010,7 +2029,8 @@ void C_ks_tomo_limber_nointerp_batch(
 //   nell      - number of multipole values
 //   NSIZE     - number of source tomographic bins (= shear_nbin)
 //   normalize - 1: write dlnC = dC/C_ks; 0: write dC
-//   table     - output [NSIZE][nlnk][nell]
+//   table     - out: dC_l^ks/dln k, or with normalize = 1 dln C_l^ks/dln k
+//               [NSIZE][nlnk][nell]
 //
 // Returns:
 //   nothing; the result is written into table
@@ -2022,7 +2042,8 @@ void dC_ks_dlnk_tomo_limber_work(
     const int nell,      // number of multipole values
     const int NSIZE,     // number of source tomographic bins (= shear_nbin)
     const int normalize, // 1: write dlnC = dC/C_ks; 0: write dC
-    double*** table      // output [NSIZE][nlnk][nell]
+    double*** table      // out: dC_l^ks/dln k (or dln C_l^ks/dln k)
+                         // [NSIZE][nlnk][nell]
   )
 {
   halo_IA_unsupported("dC_ks_dlnk_tomo_limber_work");
@@ -2380,6 +2401,7 @@ double C_ks_tomo_limber(
     const int ni     // source redshift bin
   )
 {
+  // Validation: as w_ks_tomo (no halo-model IA, a usable multipole grid).
   halo_IA_unsupported("C_ks_tomo_limber");
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
@@ -2668,6 +2690,7 @@ double int_for_C_kk_limber(double a, void* params)
 // ---------------------------------------------------------------------------
 double C_kk_limber_nointerp(const double l, const int init)
 {
+  // Validation: a finite multipole l >= 0.
   if (!(l >= 0.0) || !isfinite(l)) {
     log_fatal("C_kk_limber_nointerp: invalid multipole");
     exit(1);
@@ -2724,8 +2747,8 @@ double C_kk_limber_nointerp(const double l, const int init)
 //
 // Cache invalidation:
 // the table allocation and grid limits rebuild when
-// the table is NULL or Ntable.random changes; the values refill when
-// cosmology.random or Ntable.random change.
+// the table is NULL or Ntable.random changes; the values refill after
+// every rebuild and when cosmology.random or Ntable.random change.
 //
 // Parameters:
 //   l - multipole moment (continuous; outside the grid the lookup warns
@@ -2739,6 +2762,7 @@ double C_kk_limber_nointerp(const double l, const int init)
 // ---------------------------------------------------------------------------
 double C_kk_limber(const double l)
 {
+  // Validation: a usable multipole grid (the conditions of w_gk_tomo).
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
@@ -2748,6 +2772,8 @@ double C_kk_limber(const double l)
   static double* table = NULL;
   static double lim[3];
 
+  // A table allocated in this call is always filled, also when the keys
+  // still hold the values a fill would stamp.
   int rebuilt = 0;
   if (NULL == table || fdiff2(cache[1], Ntable.random)) {
     rebuilt = 1;

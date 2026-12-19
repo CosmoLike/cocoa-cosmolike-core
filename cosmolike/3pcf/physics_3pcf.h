@@ -223,6 +223,7 @@ physics_model_3pcf* physics_create_3pcf(
   const physics_input_3pcf* input
 );
 void physics_destroy_3pcf(physics_model_3pcf* model);
+// Largest tabulated redshift: valid queries lie in [0, zmax].
 double physics_model_zmax_3pcf(const physics_model_3pcf* model);
 void physics_default_ia_3pcf(physics_ia_3pcf* parameters);
 

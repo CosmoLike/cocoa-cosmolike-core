@@ -24,20 +24,19 @@ using array_3pcf = pybind11::array_t<double, pybind11::array::c_style>;
 using int_array_3pcf = pybind11::array_t<int, pybind11::array::c_style>;
 
 // ---------------------------------------------------------------------------
-// Element count of an array shape, with overflow guards.
+// Element count of an output buffer that C++ code sizes itself, such as
+// an Armadillo column in a notebook wrapper.
 //
-// Each dimension must be positive and fit an int, and the running
-// product must fit size_t. The final bound divides PY_SSIZE_T_MAX by
-// sizeof(double) because Python measures an array in bytes with the
-// signed type ssize_t: an element count beyond that bound could never
-// become a valid double array on the Python side, even when size_t
-// itself could hold it.
+// The product of the factors must fit size_t, and so must its byte
+// count for double elements. A zero factor is allowed and gives an
+// empty buffer. Unlike input_count_3pcf below, an overflow raises a
+// Python ValueError instead of ending the process.
 //
 // Parameters:
-//   shape - the array dimensions, as NumPy reports them
+//   factors - the dimensions, written as a brace list {a, b, c}
 //
 // Returns:
-//   the product of the dimensions: the number of array elements
+//   the product of the dimensions: the number of elements
 // ---------------------------------------------------------------------------
 inline size_t checked_product_3pcf(
   const std::initializer_list<size_t> factors
@@ -56,6 +55,22 @@ inline size_t checked_product_3pcf(
   return product;
 }
 
+// ---------------------------------------------------------------------------
+// Element count of an input array shape, with overflow guards.
+//
+// Each dimension must be positive and fit an int, and the running
+// product must fit size_t. The final bound divides PY_SSIZE_T_MAX by
+// sizeof(double) because Python measures an array in bytes with the
+// signed type ssize_t: an element count beyond that bound could never
+// become a valid double array on the Python side, even when size_t
+// itself could hold it.
+//
+// Parameters:
+//   shape - the array dimensions, as NumPy reports them
+//
+// Returns:
+//   the product of the dimensions: the number of array elements
+// ---------------------------------------------------------------------------
 inline size_t input_count_3pcf(
   // axis lengths of the requested C-order storage
   const std::vector<pybind11::ssize_t>& shape
@@ -284,10 +299,11 @@ inline void finite_3pcf(
 }
 
 
-// Abort when a value falls below its physical lower bound; strict
-// excludes zero as well, for quantities such as side lengths.
+// Abort when a value is NaN or infinite, or falls below its physical
+// lower bound; strict excludes zero as well, for quantities such as side
+// lengths. The test is written as !(value >= bound) so that NaN fails.
 inline void lower_bound_3pcf(
-    const array_3pcf& values, // finite array already checked by the caller
+    const array_3pcf& values, // real array; NaN or infinity also aborts
     const bool strict, // true: >0, false: >=0
     const char* name // argument name for the diagnostic
   )
@@ -389,8 +405,8 @@ Array notebook_input_3pcf(
 // Clear the joint measurement singleton; the project calls this when
 // it resets native state.
 void reset_threepcf_joint_data();
-// Full reset: drop the cached core-bridge model and clear the joint
-// measurement singleton.
+// Full reset: drop the cached core-bridge model, clear the bridge state
+// (reset_threepcf_core_bridge) and clear the joint measurement singleton.
 void reset_threepcf_state();
 
 // The native preparation stages share one refinement arithmetic:

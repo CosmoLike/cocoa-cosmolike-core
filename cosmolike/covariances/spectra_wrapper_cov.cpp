@@ -160,7 +160,9 @@ py::dict covariance_limber_spectra_cpp(
   }
 
   // Limber reads P at k=(ell+1/2)/f_K, and the shear spin factor
-  // sqrt[(ell-1)ell(ell+1)(ell+2)] is real only for ell >= 1.
+  // sqrt[(ell-1)ell(ell+1)(ell+2)] is real only for ell >= 1. The bound
+  // ell < 1e77 keeps that product, of order ell^4, below the largest
+  // double (about 1.8e308).
   for (arma::uword index=0; index<ell.n_elem; index++) {
     if (!std::isfinite(ell(index))
         || ell(index) < 1.0
@@ -176,9 +178,11 @@ py::dict covariance_limber_spectra_cpp(
   // width between the far boundary and the observer at a=1.
   require_scale_edges_cov(a_edges.memptr(), a_edges.n_elem, limits.a_min, "covariance_limber_spectra_cpp");
 
-  // Only the supported Gauss-Legendre sizes are accepted (GSL stores
-  // the rules through 1024 nodes and generates 2048-8192 when the
-  // descriptor is allocated).
+  // radial_inputs_cov places nquad nodes in each of the npanel panels,
+  // and the node count npanel*nquad must fit an int; nquad > 0 guards
+  // the division. Then only the supported Gauss-Legendre sizes are
+  // accepted (GSL stores the rules through 1024 nodes and generates
+  // 2048-8192 when the descriptor is allocated).
   if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
     critical("{}: radial node count exceeds int range", "radial_inputs_cov");
     exit(1);
@@ -273,6 +277,8 @@ py::dict covariance_limber_spectra_cpp(
 
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
+  // The field and pair counts are formed in 64 bits and must fit an int
+  // (checked_count_cov, covariances/dimensions_cov.hpp).
   const int nfield = checked_count_cov(std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
   const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = checked_count_cov(ell.n_elem, "ell");

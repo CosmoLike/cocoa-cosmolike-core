@@ -4,6 +4,9 @@
 
 namespace cosmolike_interface
 {
+// NL_Nchi multiplier on top of the global boost (yaml key
+// nonlimber_accuracyboost; > 0); it may run before or after the global
+// boost
 void init_nonlimber_accuracy_boost(
     const double nonlimber_boost
   );
@@ -16,11 +19,14 @@ void apply_nonlimber_accuracy_boost(
   );
 
 // Upper redshift of the galaxy and cluster non-Limber FFTLog grids.
-// Finite and >= 4; reset default 4. Changing it invalidates radial tables.
+// Finite, >= 4 and with 1/(1 + zmax) >= limits.a_min; reset default 4.
+// Changing it invalidates radial tables.
 void init_nonlimber_zmax(
     const double zmax // maximum redshift, independent of the radial node count
   );
 
+// limits.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber paths:
+// 32 <= lmax <= Ntable.LMAX
 void init_lmax_nonlimber(
     const int lmax
   );

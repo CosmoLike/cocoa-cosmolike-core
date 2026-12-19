@@ -63,6 +63,10 @@ namespace cosmolike_interface {
 // Python reference that keeps the buffer alive during the call. A
 // copied array is owned by the binding and outlives the caller's buffer.
 //
+// Production calls keep the GIL (Python's global interpreter lock) while
+// C reads borrowed arrays, so no other Python thread can write to them
+// meanwhile. The OpenMP workers inside C use only native pointers.
+//
 // Beyond the aperture and xi kernels, this file registers:
 //   - the core-struct bridge submodule (threepcf.h);
 //   - the joint two-point plus three-point measurement state, with its
@@ -1097,9 +1101,12 @@ static void bind_threepcf_core_bridge(
 // of units. Map3 (aperture third moment) entries are many orders of
 // magnitude below xi entries, so one absolute scale cannot serve both.
 //
-// The diagonal must be positive first, or that scale is undefined. The
-// dimensionless bound 1e-10 is far above the roundoff of a product such
-// as T C T^T and far below any real disagreement; only differences
+// Every entry must be finite and the diagonal positive first, or that
+// scale is undefined. The comparison is written as !(difference <=
+// bound), so a NaN difference also fails.
+//
+// The dimensionless bound 1e-10 is far above the roundoff of a product
+// such as T C T^T and far below any real disagreement; only differences
 // within it are averaged away. The Cholesky factorization that follows
 // reads one triangle, so without this test it would silently pick one
 // of two different symmetric matrices.
@@ -1193,7 +1200,7 @@ public:
     const array_3pcf& data, // measured joint vector before selection
     const array_3pcf& covariance, // full C22, C23, C32 and C33 blocks
     const int_array_3pcf& indices, // selected row indices, in requested order
-    const array_3pcf& compression, // optional [Ncompressed,Nselected] matrix
+    const array_3pcf& compression, // [Ncompressed,Nselected]; 0 by 0: none
     const int mock_count, // zero: Gaussian; otherwise raw sample covariance
     const int parameter_count // varied mean parameters for Percival exponent
   )
@@ -1209,6 +1216,9 @@ public:
       throw py::value_error(
           "Joint data, covariance and selected rows disagree.");
     }
+    // The typed reads below need memory aligned for each element type
+    // (aligned_3pcf, 3pcf/threepcf_interface.hpp). An empty compression
+    // matrix has no element to read, so only a nonempty one is checked.
     aligned_3pcf(data, alignof(double), "data");
     aligned_3pcf(covariance, alignof(double), "covariance");
     aligned_3pcf(indices, alignof(int), "indices");
@@ -1254,8 +1264,14 @@ public:
 
     // Optional compression. A [Ncompressed, Nselected] matrix T
     // replaces the selected vector by T d and its covariance by
-    // T C T^T. The likelihood sends a 0 by 0 matrix to keep all
-    // selected rows. A 0 by n transform would discard every mode.
+    // T C T^T.
+    //
+    // - A 0 by 0 matrix means no compression; the likelihood sends it
+    //   to keep every selected row. transform then stays empty, and
+    //   select() skips the product.
+    // - A 0 by n matrix is refused: T d would be an empty vector, so
+    //   all selected data would be thrown away.
+    // - Any other matrix needs one column per selected row.
     arma::mat transform;
     const bool uncompressed = compression.ndim() == 2 &&
         compression.shape(0) == 0 && compression.shape(1) == 0;
@@ -1276,6 +1292,7 @@ public:
       if (!transform.is_finite()) {
         throw py::value_error("Compression matrix must be finite.");
       }
+      // Finite factors can still overflow in these products.
       observed = transform*observed;
       reduced = transform*reduced*transform.t();
       if (!observed.is_finite() || !reduced.is_finite()) {
@@ -1803,8 +1820,11 @@ py::dict accuracy_quadrature_3pcf(
 // [SECTION] MODULE REGISTRATION
 // ============================================================================
 
-// A full reset invalidates the bridge snapshot as well as the data.
-// Clearing just the measurement must leave a still-valid model available.
+// A full reset drops the cached model owner, clears every piece of
+// bridge state (reset_threepcf_core_bridge, 3pcf/threepcf.h: supplied
+// inputs, scratch, guard snapshot and nonce) and clears the joint data.
+// Clearing just the measurement (reset_threepcf_joint_data) must leave a
+// still-valid model available.
 void reset_threepcf_state()
 {
   cached_model_3pcf.reset();
@@ -1971,6 +1991,9 @@ static py::array_t<double> xi_binding(
     const double* b_values = spectra_b.data();
     const int* sign_values = sign.data();
     double* result_values = result.mutable_data();
+
+    // The GIL stays held during the C call: C reads the borrowed buffers
+    // in place, and no other Python thread can change them meanwhile.
     {
       covariance_xi_from_power_3pcf(nrow, nell, ntheta, ell_values,
         dell_values, theta_values, weight_values, e_values, b_values,
@@ -2004,8 +2027,10 @@ static py::array_t<double> xi_binding(
 // Returns:
 //   (nodes, weights), each of length count
 //
-// Refuses: nonfinite or unordered bounds, count below two, and a
-// logarithmic rule with a nonpositive lower bound.
+// Refuses: nonfinite or unordered bounds, count below two, a
+// logarithmic rule with a nonpositive lower bound, bounds whose
+// logarithms coincide or are not finite, and a rule with a nonfinite
+// node or weight.
 // ---------------------------------------------------------------------------
 py::tuple quadrature_3pcf(
   double lower, // integration lower endpoint
@@ -2020,7 +2045,9 @@ py::tuple quadrature_3pcf(
         "Quadrature requires ordered finite bounds and count>=2.");
   }
 
-  // A logarithmic rule lives on [ln lower, ln upper] in t = ln(x).
+  // A logarithmic rule lives on [ln lower, ln upper] in t = ln(x). Two
+  // close bounds can round to the same logarithm, so the mapped interval
+  // is checked again.
   const double left = logarithmic ? std::log(lower) : lower;
   const double right = logarithmic ? std::log(upper) : upper;
   if (!std::isfinite(left) || !std::isfinite(right) || !(left < right)) {
@@ -2051,6 +2078,9 @@ py::tuple quadrature_3pcf(
     nodes.mutable_data()[i] = x;
     weights.mutable_data()[i] = w;
   }
+
+  // A weight can overflow when it absorbs the Jacobian x; refuse any
+  // nonfinite node or weight before the rule reaches a caller.
   for (int i=0; i<count; i++) {
     if (!std::isfinite(nodes.data()[i])
         || !std::isfinite(weights.data()[i])) {

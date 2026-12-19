@@ -418,9 +418,11 @@ which enters the galaxy–shear spectra.
 
 `oneloop_bias_spectra_cov` adds the Limber projection of these terms to
 every galaxy–galaxy and galaxy–shear spectrum, including pairs absent from
-the data vector. The templates are the core C-FAST-PT tables
-(`get_FPT_bias` in `pt_cfastpt.c`;
-[McEwen et al.](https://arxiv.org/abs/1603.04826)).
+the data vector. The templates are the FAST-PT tables the data vector
+reads ([McEwen et al.](https://arxiv.org/abs/1603.04826)): the C-FAST-PT
+tables (`get_FPT_bias` in `pt_cfastpt.c`) with `IA_code` = 0, or the
+tables installed from Python FAST-PT with `IA_code` = 1. `FPT_bias_tables`
+makes that choice before the integration starts.
 
 The covariance reads these tables as the data vector does: linear
 interpolation in $`\ln k`$, subtraction of the constant low-$`k`$ limits

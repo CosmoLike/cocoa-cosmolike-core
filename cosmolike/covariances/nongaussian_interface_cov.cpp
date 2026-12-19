@@ -285,6 +285,8 @@ static py::tuple covariance_halo_moments(
 
   const py::ssize_t na = a.size();
   const py::ssize_t nk = k.shape(1);
+  // Packed pair moments index the k pairs with an int. nk = 65535 is the
+  // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   if (pair_moments && nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
     exit(1);
@@ -416,6 +418,8 @@ static cov_array covariance_power_logk(
       "covariance_power_logk");
     exit(1);
   }
+  // Two finite addends can still overflow: every shifted log
+  // wavenumber log10k + shift must itself be finite.
   require_finite_shift_cov(log10k.data(), log10k.size(), shift, "covariance_power_logk");
   cov_array output(log10k.request().shape);
   std::vector<const double*> logk_rows = input_rows_cov(log10k);
@@ -597,6 +601,8 @@ static cov_array covariance_tree_averages_logk(
     exit(1);
   }
 
+  // Two finite addends can still overflow: every shifted log
+  // wavenumber log10s + shift must itself be finite.
   require_finite_shift_cov(log10s.data(), log10s.size(), shift, "covariance_tree_averages_logk");
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
@@ -875,12 +881,20 @@ static cov_array connected_matrix_cpp(
     }
   }
 
-  const int nobs = checked_count_cov(probes.size(), "probes");           // measured field-pair count
-  const int nnode = checked_count_cov(measure.size(), "measure");         // common radial sample count
-  const int ntransform = checked_count_cov(projected.shape(0), "projected"); // four probes times bin count
+  // Counts for the C routine. checked_count_cov
+  // (covariances/dimensions_cov.hpp) stops the process when a count, or
+  // a product formed in 64 bits, exceeds int:
+  //   nobs       - measured field-pair count
+  //   nnode      - common radial sample count
+  //   ntransform - four probes times the bin count
+  //   ndata      - complete covariance dimension, nobs*nbin
+  //   nmatter    - radial T rows, one per (t,u) pair: ntransform squared
+  const int nobs = checked_count_cov(probes.size(), "probes");
+  const int nnode = checked_count_cov(measure.size(), "measure");
+  const int ntransform = checked_count_cov(projected.shape(0), "projected");
   const int nbin = ntransform/4;            // bins within each observable
   const int ndata = checked_count_cov(std::uint64_t(nobs)*nbin, "ndata");
-  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");              // complete covariance dimension
+  const int nmatter = checked_count_cov(std::uint64_t(ntransform)*ntransform, "projected rows");
 
   // Borrow radial rows in their original order. Grouping catalogs and
   // assigning blocks to workers belong to C, shared with the notebook API.

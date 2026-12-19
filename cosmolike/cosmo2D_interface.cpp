@@ -17,6 +17,11 @@ namespace cosmolike_interface
 // Set Ntable.LMAX, the highest multipole of the 2D projection tables, and
 // bump Ntable.random so every table keyed on it rebuilds.
 //
+// Validation, each failure critical() + exit(1): lmax above
+// limits.LMIN_tab, at least limits.LMAX_NOLIMBER, at least the low-rank
+// gg cap when that path is on (get_lowrank_DD_GG_lmax), and below
+// INT_MAX (the Legendre recurrence reads lmax + 1).
+//
 // Parameters:
 //   lmax - new Ntable.LMAX
 //
@@ -59,9 +64,12 @@ void init_ntable_lmax(const int lmax) {
 // see C_gg_tomo_limber).
 //
 // apply_cosmo2D_accuracy_boost (a step of the project's
-// init_accuracy_boost binding) also scales this knob, from a baseline
-// captured at its first call after initial_setup.
-// Calling this setter afterwards overwrites the boosted value.
+// init_accuracy_boost binding) also scales this knob, from the value it
+// finds at its first call after reset_Ntable_struct (initial_setup):
+//   - a value set here before that first boost becomes the baseline;
+//   - a value set after a boost applies until the next boost, which
+//     scales the saved baseline again;
+//   - a baseline of 0 stays 0 at every boost.
 //
 // Cache invalidation:
 // bumps Ntable.random so every table rebuilds.
@@ -102,10 +110,10 @@ void init_ntable_ell_internal(const int nell_internal) {
 // of P(k). The default (structs.c) keeps 128 of the 256 dense nodes.
 // 0 = exact quadrature at every node: the A/B switch.
 //
-// apply_cosmo2D_accuracy_boost (a step of the project's
-// init_accuracy_boost binding) also scales this knob, from a baseline
-// captured at its first call after initial_setup.
-// Calling this setter afterwards overwrites the boosted value.
+// apply_cosmo2D_accuracy_boost also scales this knob, with the first-use
+// rule of init_ntable_ell_internal: a value set before the first boost
+// of a setup becomes the baseline, a value set after a boost applies
+// until the next boost, and a baseline of 0 stays 0.
 //
 // Cache invalidation:
 // bumps Ntable.random so every table rebuilds.
@@ -214,14 +222,23 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 // project's init_accuracy_boost binding, after validate_accuracy_boost.
 //
 // Writes:
-//   - the four angular grids, each ceil(baseline *
-//     accuracy_boost);
+//   - the four angular grids, each ceil(baseline * accuracy_boost), at
+//     least 4 nodes; a coarse grid whose baseline is 0 (exact
+//     quadrature on every dense node) stays 0;
 //   - Ntable.high_def_integration (the quadrature level) and the
 //     per-probe node factors Ntable.integration_accuracy_ss, _gs, _gg.
 //
-// Validation: every probe factor finite and > 0, else critical() +
-// exit(1), before any grid is written. Errors name the Python binding
-// (init_accuracy_boost).
+// The baselines are the four grid sizes found at the first call after
+// reset_Ntable_struct advances ntable_reset_epoch. Every later call of
+// the same setup scales those, so repeated boosts never compound.
+//
+// Validation, each failure critical() + exit(1) before any grid is
+// written:
+//   - accuracy_boost finite and > 0;
+//   - every probe factor finite, > 0 and at most INT_MAX/8192, so the
+//     factor times the 8192-node cap of the quadrature ladders fits in
+//     an int.
+// Errors name the Python binding (init_accuracy_boost).
 //
 // Cache invalidation:
 // none here; the project binding draws a new Ntable.random after
@@ -229,7 +246,7 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 //
 // Parameters:
 //   accuracy_boost          - multiplier of the grid sizes (> 0, checked
-//                             by validate_accuracy_boost)
+//                             here and by validate_accuracy_boost)
 //   integration_accuracy    - quadrature level (Ntable.high_def_integration)
 //   integration_accuracy_ss - node factor of the shear-shear quadratures
 //   integration_accuracy_gs - node factor of the galaxy-shear quadratures
@@ -267,13 +284,14 @@ void apply_cosmo2D_accuracy_boost(
     }
   }
 
-  // A setup captures these sizes once, before scaling any of them.
+  // A setup captures these sizes once, before scaling any of them: the
+  // first call after reset_Ntable_struct finds a new ntable_reset_epoch.
   // Zero is a valid coarse-grid size (evaluate every dense node).
   static uint64_t seen_epoch = 0;
-  static int base_ell_dense = 0;
-  static int base_dcdlnk_dense = 0;
-  static int base_ell_coarse = 0;
-  static int base_dcdlnk_coarse = 0;
+  static int base_ell_dense = 0;     // N_ell[NODES_DENSE]
+  static int base_dcdlnk_dense = 0;  // dCX_dlnk_nlnk[NODES_DENSE]
+  static int base_ell_coarse = 0;    // N_ell[NODES_COARSE]
+  static int base_dcdlnk_coarse = 0; // dCX_dlnk_nlnk[NODES_COARSE]
   if (seen_epoch != ntable_reset_epoch) {
     base_ell_dense = Ntable.N_ell[NODES_DENSE];
     base_dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];

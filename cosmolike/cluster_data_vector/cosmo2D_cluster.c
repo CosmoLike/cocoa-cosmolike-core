@@ -46,6 +46,15 @@
 // regions, every output number is one serial sum inside one thread, and no
 // reduction crosses threads, so no result depends on OMP_NUM_THREADS.
 //
+// Entry checks: the two-point entry points (C_xx_tomo_limber,
+// C_xx_tomo_limber_nointerp_ells, the table getters C_xx_tomo_limber_table,
+// w_gammat_cluster_tomo, w_cc_tomo, w_cg_tomo and cc_row) first call
+// cluster_pair_maps_update (redshift_spline_cluster.c). It rebuilds the
+// pair maps when a bin count or cluster.random_pairs changed and writes
+// cluster.cs_npowerspectra, cg_npowerspectra and cc_npowerspectra, which
+// the validation blocks after it read. Once the interface has warmed the
+// maps serially, the call only compares keys.
+//
 // SIMD: the loops whose loads are not contiguous carry explicit SIMDe
 // code (AVX2 on x86-64, NEON on arm64, from one source): the spline onto
 // the dense l grid (limber_table_cluster_upsample), the P1h read at the
@@ -286,9 +295,8 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
       accuracy_name = "integration_accuracy_cs";
     }
     else {
-      // CLUSTER_COUNTS: one panel and a 1024-node minimum. For the middle
-      // DES Y6 bin, 512 nodes shift the counts integral by 20 parts per
-      // million relative to 1024.
+      // CLUSTER_COUNTS: one panel and a 1024-node minimum, the node count
+      // at which the counts integral is converged.
       if (nodes_per_panel < 1024) {
         nodes_per_panel = 1024;
       }
@@ -528,7 +536,8 @@ static cosmo_nodes_cluster create_cosmo_nodes_cluster(
 // per-node array of the work functions)
 // ---------------------------------------------------------------------------
 static int create_cosmo_nodes_cluster_all(
-    cosmo_nodes_cluster* cn_all,         // output [cluster.zdist_nbin]
+    cosmo_nodes_cluster* cn_all, // out: quadrature nodes of each cluster
+                                 // bin [cluster.zdist_nbin]
     const int with_foreground,   // 1: add the foreground (magnification) panel
     const int stat               // CLUSTER_CC, CLUSTER_CG or CLUSTER_CS
   )
@@ -565,8 +574,10 @@ static void free_cosmo_nodes_cluster_all(cosmo_nodes_cluster* cn_all)
 
 // ---------------------------------------------------------------------------
 // Keys every cluster statistic shares: cluster model, selection kernels,
-// MOR, pair lists, and the switches themselves (the include_HOD_GX pattern
-// of cosmo2D.c: a switch flipped without a key bump still refills).
+// MOR, pair lists, the switches themselves (the include_HOD_GX pattern of
+// cosmo2D.c: a switch flipped without a key bump still refills), and the
+// halo-model choices like.halo_model[0..3] (mass function, halo bias,
+// concentration, profile) that the halo_cluster.c tables read.
 //
 // Selection bias: the Y1 model sits inside the bias mass integral
 // (halo_cluster.c), so its parameters change the spectra; the Y6 model acts
@@ -626,7 +637,10 @@ static int cluster_keys_cc(uint64_t* keys)
 
 
 // cluster-galaxy clustering: cosmology, lens n(z) and its photo-z
-// parameters, galaxy bias and magnification, plus the cluster keys
+// parameters, galaxy bias and magnification, the source n(z), plus the
+// cluster keys. The source n(z) enters because, with magnification bias
+// on, amax_lens (redshift_spline.c) widens the lens range to the source
+// z_min, and the non-Limber lens rows read that range.
 static int cluster_keys_cg(uint64_t* keys)
 {
   int nkeys = 0;
@@ -654,9 +668,9 @@ static int cluster_keys_cg(uint64_t* keys)
 //                             cosmo2D.c's C_gs: smooth in ln l with one
 //                             broad lensing kernel; the 1-halo/2-halo
 //                             transition spans about an e-fold in l)
-//                 C_cc, C_cg  Ntable.N_ell[NODES_DENSE] nodes (two narrow density kernels
-//                             leave BAO wiggles in l: the node count of
-//                             cosmo2D.c's exact C_gg)
+//                 C_cc, C_cg  Ntable.N_ell[NODES_DENSE] nodes (two narrow
+//                             density kernels leave BAO wiggles in l: the
+//                             node count of cosmo2D.c's exact C_gg)
 //   dense grid  CLUSTER_ELL_REFINEMENT (N_ell - 1) + 1 nodes, filled by the
 //               house natural cubic spline in ln l (spline_coeffs_uniform +
 //               Horner) through the exact nodes. The N_ell exact nodes of
@@ -996,15 +1010,6 @@ static void limber_table_cluster_update(
 
 
 // ---------------------------------------------------------------------------
-// The non-Limber split also evaluates the monopole internally. These
-// checks apply to the public Limber calls and positive table nodes only.
-// ---------------------------------------------------------------------------
-
-
-
-
-
-// ---------------------------------------------------------------------------
 // Read row `row` of a table at multipole l (linear in ln l, the core's
 // interpol1d; outside the grid it warns and extrapolates, as cosmo2D.c).
 // ---------------------------------------------------------------------------
@@ -1049,10 +1054,14 @@ static void cluster_leg_at_nodes(
     const cosmo_nodes_cluster* cn_all,       // nodes per cluster bin
     const int nbin_cluster,          // cluster bins 0 .. nbin_cluster-1
     const int npts_max,              // padded node count
-    double** limber_weight,          // out [nbin_cluster][npts_max]
-    double*** cluster_kernel,        // out [nbin_cluster][richness][npts_max]
-    double*** cluster_density,       // out [nbin_cluster][richness][npts_max]
-    double*** cluster_magnification  // out [nbin_cluster][richness][npts_max]
+    double** limber_weight,          // out: Limber measure w_p (dchi/da)
+                                     // / f_K^2 [nbin_cluster][npts_max]
+    double*** cluster_kernel,        // out: W_c = n_c(z) H/H0, or NULL
+                                     // [nbin_cluster][richness][npts_max]
+    double*** cluster_density,       // out: b_nl W_c
+                                     // [nbin_cluster][richness][npts_max]
+    double*** cluster_magnification  // out: C_c W_mag,c
+                                     // [nbin_cluster][richness][npts_max]
   )
 {
   const int nbin_richness = cluster.richness_nbin;
@@ -1132,7 +1141,8 @@ static void nonlinear_power_at_nodes(
     const int npts_max,          // padded node count
     const double* lx,            // multipoles (length nell)
     const int nell,              // number of multipoles
-    double*** p_nonlinear        // out [nbin_cluster][nell][npts_max]
+    double*** p_nonlinear        // out: P_NL((l + 1/2)/f_K, a) in
+                                 // (c/H0)^3 [nbin_cluster][nell][npts_max]
   )
 {
   // One batched read per node (Pdelta_at_a: the z half of the table read
@@ -1184,7 +1194,9 @@ static void linear_power_at_nodes(
     const double* lx,            // multipoles (length nell)
     const int nell,              // number of multipoles
     const double* apiv,          // growth pivot of each cluster bin
-    double*** p_linear           // out [nbin_cluster][nell][npts_max]
+    double*** p_linear           // out: P_lin(k, a_piv) [D(a)/D(a_piv)]^2
+                                 // in (c/H0)^3, k = (l + 1/2)/f_K
+                                 // [nbin_cluster][nell][npts_max]
   )
 {
   double inv_dpiv2[nbin_cluster];
@@ -1241,10 +1253,6 @@ static void warmup_cluster_leg(
 }
 
 
-// basic checks shared by every cluster statistic
-
-
-
 
 // ============================================================================
 // [SECTION] CLUSTER LENSING: C_cs
@@ -1264,8 +1272,6 @@ static void warmup_cluster_leg(
 //   4. The magnification enters with a plus sign and the coefficient C_c,
 //      exactly as cosmo2D.c's galaxy term W_mag ep b_mag: C_c = -2 gives
 //      b W_c - 2 W_mag,c, the geometric dilution of a flux-free sample.
-
-
 
 
 // ---------------------------------------------------------------------------
@@ -1293,7 +1299,9 @@ static void C_cs_tomo_limber_work(
     const double* ep_mag,        // l(l+1)/(l+1/2)^2 per multipole
     const double* ep_shear,      // sqrt((l-1)l(l+1)(l+2))/(l+1/2)^2
     const int nell,              // number of multipoles
-    double** table               // out [cs_npowerspectra*richness_nbin][nell]
+    double** table               // out: cluster-lensing C_l, row
+                                 // n*richness_nbin + nl
+                                 // [cs_npowerspectra*richness_nbin][nell]
   )
 {
   const int nbin_cluster  = cluster.zdist_nbin;
@@ -1504,71 +1512,78 @@ static void C_cs_tomo_limber_work(
 static void C_cs_tomo_limber_batch_rows(
     const double* ells,  // multipoles (length nell; need not be integers)
     const int nell,      // number of multipoles
-    double** rows        // out [cs_npowerspectra*richness_nbin][nell]
+    double** rows        // out: exact cluster-lensing C_l
+                         // [cs_npowerspectra*richness_nbin][nell]
   )
 {
+  // Validation: a nonempty batch of positive, finite multipoles. The
+  // non-Limber split (cluster_limber_split_rows) calls the _work functions
+  // directly and includes the monopole l = 0, so l > 0 binds only the
+  // public Limber calls and the table nodes.
   {
-  if (NULL == ells || NULL == rows || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
-  }
+    if (NULL == ells || NULL == rows || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
   for (int i = 0; i < nell; i++) {
     {
-  if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-    log_fatal("invalid cluster multipole l = %e", ells[i]);
-    exit(1);
-  }
-  }
-  }
-  {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cs_npowerspectra <= 0) {
-    log_fatal("cluster lensing requested but cs_npowerspectra = %d",
-      cluster.cs_npowerspectra);
-    exit(1);
-  }
-  if (redshift.shear_nbin <= 0) {
-    log_fatal("cluster lensing requested but shear_nbin = %d",
-      redshift.shear_nbin);
-    exit(1);
-  }
-  // the source alignment of cluster lensing is the NLA term alone (the
-  // alignment amplitude A_1 times the source kernel): a TATT model with
-  // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
-  // that combination explicitly. The optical spectra still use TATT.
-  if (CLUSTER_IA_MATCH == cluster.include_ia &&
-      IA_MODEL_TATT == nuisance.IA_MODEL) {
-    // only the slots that hold amplitudes decide. In the power-law
-    // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
-    // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
-    // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
-    // has no TATT terms to lose and must pass. The binned mode holds
-    // one amplitude per source bin, so there every bin is scanned.
-    const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
-                     redshift.shear_nbin;
-    for (int i=0; i<namp; i++) {
-      if (0.0 != nuisance.ia[1][i] ||
-          0.0 != nuisance.ia[2][i]) {
-        log_fatal("cluster lensing implements the NLA A_1 term only: set "
-                  "the TATT amplitudes A_2 and b_TA to zero, or the IA "
-                  "model to NLA");
+      if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+        log_fatal("invalid cluster multipole l = %e", ells[i]);
         exit(1);
       }
     }
   }
+  // Validation: cluster, richness and source bins and the cs pairs set,
+  // and an alignment model that cluster lensing can represent.
+  {
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cs_npowerspectra <= 0) {
+      log_fatal("cluster lensing requested but cs_npowerspectra = %d",
+        cluster.cs_npowerspectra);
+      exit(1);
+    }
+    if (redshift.shear_nbin <= 0) {
+      log_fatal("cluster lensing requested but shear_nbin = %d",
+        redshift.shear_nbin);
+      exit(1);
+    }
+    // the source alignment of cluster lensing is the NLA term alone (the
+    // alignment amplitude A_1 times the source kernel): a TATT model with
+    // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
+    // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
+    // that combination explicitly. The optical spectra still use TATT.
+    if (CLUSTER_IA_MATCH == cluster.include_ia &&
+        IA_MODEL_TATT == nuisance.IA_MODEL) {
+      // only the slots that hold amplitudes decide. In the power-law
+      // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
+      // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
+      // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
+      // has no TATT terms to lose and must pass. The binned mode holds
+      // one amplitude per source bin, so there every bin is scanned.
+      const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
+                       redshift.shear_nbin;
+      for (int i=0; i<namp; i++) {
+        if (0.0 != nuisance.ia[1][i] ||
+            0.0 != nuisance.ia[2][i]) {
+          log_fatal("cluster lensing implements the NLA A_1 term only: set "
+                    "the TATT amplitudes A_2 and b_TA to zero, or the IA "
+                    "model to NLA");
+          exit(1);
+        }
+      }
+    }
   }
 
   // every lazily built cluster table, before the nodes read the support
@@ -1602,64 +1617,60 @@ static void C_cs_tomo_limber_batch_rows(
 void C_cs_tomo_limber_nointerp_ells(
     const double* ells,  // multipoles (length nell)
     const int nell,      // number of multipoles
-    double*** out        // out [cs_npowerspectra][richness_nbin][nell]
+    double*** out        // out: cluster-lensing C_cs(ells[i])
+                         // [cs_npowerspectra][richness_nbin][nell]
   )
 {
   cluster_pair_maps_update();
+  // Validation: a nonempty batch (the batch_rows call checks each l)
   {
-  if (NULL == ells || NULL == out || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
+    if (NULL == ells || NULL == out || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster, richness and source bins and the cs pairs set,
+  // and an alignment model that cluster lensing can represent.
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cs_npowerspectra <= 0) {
-    log_fatal("cluster lensing requested but cs_npowerspectra = %d",
-      cluster.cs_npowerspectra);
-    exit(1);
-  }
-  if (redshift.shear_nbin <= 0) {
-    log_fatal("cluster lensing requested but shear_nbin = %d",
-      redshift.shear_nbin);
-    exit(1);
-  }
-  // the source alignment of cluster lensing is the NLA term alone (the
-  // alignment amplitude A_1 times the source kernel): a TATT model with
-  // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
-  // that combination explicitly. The optical spectra still use TATT.
-  if (CLUSTER_IA_MATCH == cluster.include_ia &&
-      IA_MODEL_TATT == nuisance.IA_MODEL) {
-    // only the slots that hold amplitudes decide. In the power-law
-    // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
-    // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
-    // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
-    // has no TATT terms to lose and must pass. The binned mode holds
-    // one amplitude per source bin, so there every bin is scanned.
-    const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
-                     redshift.shear_nbin;
-    for (int i=0; i<namp; i++) {
-      if (0.0 != nuisance.ia[1][i] ||
-          0.0 != nuisance.ia[2][i]) {
-        log_fatal("cluster lensing implements the NLA A_1 term only: set "
-                  "the TATT amplitudes A_2 and b_TA to zero, or the IA "
-                  "model to NLA");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
         exit(1);
       }
     }
-  }
+    if (cluster.cs_npowerspectra <= 0) {
+      log_fatal("cluster lensing requested but cs_npowerspectra = %d",
+        cluster.cs_npowerspectra);
+      exit(1);
+    }
+    if (redshift.shear_nbin <= 0) {
+      log_fatal("cluster lensing requested but shear_nbin = %d",
+        redshift.shear_nbin);
+      exit(1);
+    }
+    // cluster lensing has the NLA A_1 term only: a TATT model with a
+    // nonzero A_2 or b_TA aborts (the reasons and the amplitude slots are
+    // explained in C_cs_tomo_limber_batch_rows)
+    if (CLUSTER_IA_MATCH == cluster.include_ia &&
+        IA_MODEL_TATT == nuisance.IA_MODEL) {
+      const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
+                       redshift.shear_nbin;
+      for (int i=0; i<namp; i++) {
+        if (0.0 != nuisance.ia[1][i] ||
+            0.0 != nuisance.ia[2][i]) {
+          log_fatal("cluster lensing implements the NLA A_1 term only: set "
+                    "the TATT amplitudes A_2 and b_TA to zero, or the IA "
+                    "model to NLA");
+          exit(1);
+        }
+      }
+    }
   }
 
   const int nbin_richness = cluster.richness_nbin;
@@ -1690,54 +1701,48 @@ static const limber_table_cluster* C_cs_tomo_limber_table(void)
   cluster_pair_maps_update();
   static limber_table_cluster table;
 
+  // Validation: cluster, richness and source bins and the cs pairs set,
+  // and an alignment model that cluster lensing can represent.
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cs_npowerspectra <= 0) {
-    log_fatal("cluster lensing requested but cs_npowerspectra = %d",
-      cluster.cs_npowerspectra);
-    exit(1);
-  }
-  if (redshift.shear_nbin <= 0) {
-    log_fatal("cluster lensing requested but shear_nbin = %d",
-      redshift.shear_nbin);
-    exit(1);
-  }
-  // the source alignment of cluster lensing is the NLA term alone (the
-  // alignment amplitude A_1 times the source kernel): a TATT model with
-  // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
-  // that combination explicitly. The optical spectra still use TATT.
-  if (CLUSTER_IA_MATCH == cluster.include_ia &&
-      IA_MODEL_TATT == nuisance.IA_MODEL) {
-    // only the slots that hold amplitudes decide. In the power-law
-    // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
-    // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
-    // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
-    // has no TATT terms to lose and must pass. The binned mode holds
-    // one amplitude per source bin, so there every bin is scanned.
-    const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
-                     redshift.shear_nbin;
-    for (int i=0; i<namp; i++) {
-      if (0.0 != nuisance.ia[1][i] ||
-          0.0 != nuisance.ia[2][i]) {
-        log_fatal("cluster lensing implements the NLA A_1 term only: set "
-                  "the TATT amplitudes A_2 and b_TA to zero, or the IA "
-                  "model to NLA");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
         exit(1);
       }
     }
-  }
+    if (cluster.cs_npowerspectra <= 0) {
+      log_fatal("cluster lensing requested but cs_npowerspectra = %d",
+        cluster.cs_npowerspectra);
+      exit(1);
+    }
+    if (redshift.shear_nbin <= 0) {
+      log_fatal("cluster lensing requested but shear_nbin = %d",
+        redshift.shear_nbin);
+      exit(1);
+    }
+    // cluster lensing has the NLA A_1 term only: a TATT model with a
+    // nonzero A_2 or b_TA aborts (the reasons and the amplitude slots are
+    // explained in C_cs_tomo_limber_batch_rows)
+    if (CLUSTER_IA_MATCH == cluster.include_ia &&
+        IA_MODEL_TATT == nuisance.IA_MODEL) {
+      const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
+                       redshift.shear_nbin;
+      for (int i=0; i<namp; i++) {
+        if (0.0 != nuisance.ia[1][i] ||
+            0.0 != nuisance.ia[2][i]) {
+          log_fatal("cluster lensing implements the NLA A_1 term only: set "
+                    "the TATT amplitudes A_2 and b_TA to zero, or the IA "
+                    "model to NLA");
+          exit(1);
+        }
+      }
+    }
   }
 
   uint64_t keys[CLUSTER_NKEYS_MAX];
@@ -1766,60 +1771,55 @@ double C_cs_tomo_limber(
   )
 {
   cluster_pair_maps_update();
+  // Validation: l > 0 and finite (the table read takes ln l)
   {
-  if (!(l > 0.0) || !isfinite(l)) {
-    log_fatal("invalid cluster multipole l = %e", l);
-    exit(1);
+    if (!(l > 0.0) || !isfinite(l)) {
+      log_fatal("invalid cluster multipole l = %e", l);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster, richness and source bins and the cs pairs set,
+  // and an alignment model that cluster lensing can represent.
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cs_npowerspectra <= 0) {
-    log_fatal("cluster lensing requested but cs_npowerspectra = %d",
-      cluster.cs_npowerspectra);
-    exit(1);
-  }
-  if (redshift.shear_nbin <= 0) {
-    log_fatal("cluster lensing requested but shear_nbin = %d",
-      redshift.shear_nbin);
-    exit(1);
-  }
-  // the source alignment of cluster lensing is the NLA term alone (the
-  // alignment amplitude A_1 times the source kernel): a TATT model with
-  // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
-  // that combination explicitly. The optical spectra still use TATT.
-  if (CLUSTER_IA_MATCH == cluster.include_ia &&
-      IA_MODEL_TATT == nuisance.IA_MODEL) {
-    // only the slots that hold amplitudes decide. In the power-law
-    // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
-    // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
-    // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
-    // has no TATT terms to lose and must pass. The binned mode holds
-    // one amplitude per source bin, so there every bin is scanned.
-    const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
-                     redshift.shear_nbin;
-    for (int i=0; i<namp; i++) {
-      if (0.0 != nuisance.ia[1][i] ||
-          0.0 != nuisance.ia[2][i]) {
-        log_fatal("cluster lensing implements the NLA A_1 term only: set "
-                  "the TATT amplitudes A_2 and b_TA to zero, or the IA "
-                  "model to NLA");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
         exit(1);
       }
     }
-  }
+    if (cluster.cs_npowerspectra <= 0) {
+      log_fatal("cluster lensing requested but cs_npowerspectra = %d",
+        cluster.cs_npowerspectra);
+      exit(1);
+    }
+    if (redshift.shear_nbin <= 0) {
+      log_fatal("cluster lensing requested but shear_nbin = %d",
+        redshift.shear_nbin);
+      exit(1);
+    }
+    // cluster lensing has the NLA A_1 term only: a TATT model with a
+    // nonzero A_2 or b_TA aborts (the reasons and the amplitude slots are
+    // explained in C_cs_tomo_limber_batch_rows)
+    if (CLUSTER_IA_MATCH == cluster.include_ia &&
+        IA_MODEL_TATT == nuisance.IA_MODEL) {
+      const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
+                       redshift.shear_nbin;
+      for (int i=0; i<namp; i++) {
+        if (0.0 != nuisance.ia[1][i] ||
+            0.0 != nuisance.ia[2][i]) {
+          log_fatal("cluster lensing implements the NLA A_1 term only: set "
+                    "the TATT amplitudes A_2 and b_TA to zero, or the IA "
+                    "model to NLA");
+          exit(1);
+        }
+      }
+    }
   }
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -1863,9 +1863,6 @@ static int cc_richness_npairs(void)
 }
 
 
-
-
-
 // ---------------------------------------------------------------------------
 // Core of every cluster-clustering C_l (the C_gg_tomo_limber_work design).
 //
@@ -1888,7 +1885,9 @@ static void C_cc_tomo_limber_work(
     const int nell,              // number of multipoles
     const double* apiv,          // NULL: P_NL; else the growth pivots of
                                  // the separable linear spectrum
-    double** table               // out [cc_npowerspectra*npairs][nell]
+    double** table               // out: cluster-clustering C_l, row
+                                 // ni*npairs_richness + n
+                                 // [cc_npowerspectra*npairs_richness][nell]
   )
 {
   const int nbin_cluster     = cluster.cc_npowerspectra;
@@ -1995,43 +1994,50 @@ static void C_cc_tomo_limber_work(
 static void C_cc_tomo_limber_batch_rows(
     const double* ells,  // multipoles (length nell; need not be integers)
     const int nell,      // number of multipoles
-    double** rows        // out [cc_npowerspectra*npairs_richness][nell]
+    double** rows        // out: exact cluster-clustering C_l
+                         // [cc_npowerspectra*npairs_richness][nell]
   )
 {
+  // Validation: a nonempty batch of positive, finite multipoles. The
+  // non-Limber split (cluster_limber_split_rows) calls the _work functions
+  // directly and includes the monopole l = 0, so l > 0 binds only the
+  // public Limber calls and the table nodes.
   {
-  if (NULL == ells || NULL == rows || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
-  }
+    if (NULL == ells || NULL == rows || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
   for (int i = 0; i < nell; i++) {
     {
-  if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-    log_fatal("invalid cluster multipole l = %e", ells[i]);
-    exit(1);
+      if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+        log_fatal("invalid cluster multipole l = %e", ells[i]);
+        exit(1);
+      }
+    }
   }
-  }
-  }
+  // Validation: cluster and richness bins set, and one auto pair per
+  // cluster bin at most (0 < cc_npowerspectra <= zdist_nbin).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cc_npowerspectra <= 0 ||
-      cluster.cc_npowerspectra > cluster.zdist_nbin)
-  {
-    log_fatal("cluster clustering requested but cc_npowerspectra = %d "
-      "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
-    exit(1);
-  }
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cc_npowerspectra <= 0 ||
+        cluster.cc_npowerspectra > cluster.zdist_nbin)
+    {
+      log_fatal("cluster clustering requested but cc_npowerspectra = %d "
+        "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
+      exit(1);
+    }
   }
 
   cluster_warmup();
@@ -2061,36 +2067,40 @@ static void C_cc_tomo_limber_batch_rows(
 void C_cc_tomo_limber_nointerp_ells(
     const double* ells,  // multipoles (length nell)
     const int nell,      // number of multipoles
-    double*** out        // out [cc_npowerspectra][npairs_richness][nell]
+    double*** out        // out: cluster-clustering C_cc(ells[i])
+                         // [cc_npowerspectra][npairs_richness][nell]
   )
 {
   cluster_pair_maps_update();
+  // Validation: a nonempty batch (the batch_rows call checks each l)
   {
-  if (NULL == ells || NULL == out || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
+    if (NULL == ells || NULL == out || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster and richness bins set, and one auto pair per
+  // cluster bin at most (0 < cc_npowerspectra <= zdist_nbin).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cc_npowerspectra <= 0 ||
-      cluster.cc_npowerspectra > cluster.zdist_nbin)
-  {
-    log_fatal("cluster clustering requested but cc_npowerspectra = %d "
-      "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
-    exit(1);
-  }
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cc_npowerspectra <= 0 ||
+        cluster.cc_npowerspectra > cluster.zdist_nbin)
+    {
+      log_fatal("cluster clustering requested but cc_npowerspectra = %d "
+        "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
+      exit(1);
+    }
   }
 
   const int nbin_cluster    = cluster.cc_npowerspectra;
@@ -2121,26 +2131,28 @@ static const limber_table_cluster* C_cc_tomo_limber_table(void)
   cluster_pair_maps_update();
   static limber_table_cluster table;
 
+  // Validation: cluster and richness bins set, and one auto pair per
+  // cluster bin at most (0 < cc_npowerspectra <= zdist_nbin).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cc_npowerspectra <= 0 ||
-      cluster.cc_npowerspectra > cluster.zdist_nbin)
-  {
-    log_fatal("cluster clustering requested but cc_npowerspectra = %d "
-      "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
-    exit(1);
-  }
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cc_npowerspectra <= 0 ||
+        cluster.cc_npowerspectra > cluster.zdist_nbin)
+    {
+      log_fatal("cluster clustering requested but cc_npowerspectra = %d "
+        "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
+      exit(1);
+    }
   }
 
   uint64_t keys[CLUSTER_NKEYS_MAX];
@@ -2195,32 +2207,35 @@ double C_cc_tomo_limber(
   )
 {
   cluster_pair_maps_update();
+  // Validation: l > 0 and finite (the table read takes ln l)
   {
-  if (!(l > 0.0) || !isfinite(l)) {
-    log_fatal("invalid cluster multipole l = %e", l);
-    exit(1);
+    if (!(l > 0.0) || !isfinite(l)) {
+      log_fatal("invalid cluster multipole l = %e", l);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster and richness bins set, and one auto pair per
+  // cluster bin at most (0 < cc_npowerspectra <= zdist_nbin).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cc_npowerspectra <= 0 ||
-      cluster.cc_npowerspectra > cluster.zdist_nbin)
-  {
-    log_fatal("cluster clustering requested but cc_npowerspectra = %d "
-      "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
-    exit(1);
-  }
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cc_npowerspectra <= 0 ||
+        cluster.cc_npowerspectra > cluster.zdist_nbin)
+    {
+      log_fatal("cluster clustering requested but cc_npowerspectra = %d "
+        "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
+      exit(1);
+    }
   }
 
   if (nl1 < 0 || nl1 > cluster.richness_nbin - 1 ||
@@ -2255,8 +2270,6 @@ double C_cc_tomo_limber(
 //      galaxy magnification included.
 
 
-
-
 // ---------------------------------------------------------------------------
 // Core of every cluster-galaxy C_l.
 //
@@ -2282,7 +2295,9 @@ static void C_cg_tomo_limber_work(
     const int nell,              // number of multipoles
     const double* apiv,          // NULL: P_NL; else the growth pivots of
                                  // the separable linear spectrum
-    double** table               // out [cg_npowerspectra*richness_nbin][nell]
+    double** table               // out: cluster-galaxy C_l, row
+                                 // n*richness_nbin + nl
+                                 // [cg_npowerspectra*richness_nbin][nell]
   )
 {
   const int nbin_cluster  = cluster.zdist_nbin;
@@ -2431,48 +2446,55 @@ static void C_cg_tomo_limber_work(
 static void C_cg_tomo_limber_batch_rows(
     const double* ells,  // multipoles (length nell; need not be integers)
     const int nell,      // number of multipoles
-    double** rows        // out [cg_npowerspectra*richness_nbin][nell]
+    double** rows        // out: exact cluster-galaxy C_l
+                         // [cg_npowerspectra*richness_nbin][nell]
   )
 {
+  // Validation: a nonempty batch of positive, finite multipoles. The
+  // non-Limber split (cluster_limber_split_rows) calls the _work functions
+  // directly and includes the monopole l = 0, so l > 0 binds only the
+  // public Limber calls and the table nodes.
   {
-  if (NULL == ells || NULL == rows || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
-  }
+    if (NULL == ells || NULL == rows || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
   for (int i = 0; i < nell; i++) {
     {
-  if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
-    log_fatal("invalid cluster multipole l = %e", ells[i]);
-    exit(1);
+      if (!(ells[i] > 0.0) || !isfinite(ells[i])) {
+        log_fatal("invalid cluster multipole l = %e", ells[i]);
+        exit(1);
+      }
+    }
   }
-  }
-  }
+  // Validation: cluster, richness and lens bins and the cg pairs set;
+  // the galaxy leg has no selection term (selection_unsupported).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cg_npowerspectra <= 0) {
-    log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
-      cluster.cg_npowerspectra);
-    exit(1);
-  }
-  if (redshift.clustering_nbin <= 0) {
-    log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
-      redshift.clustering_nbin);
-    exit(1);
-  }
-  // the galaxy leg carries b1 and no selection term (gsel, bias.c)
-  selection_unsupported("the cluster-galaxy spectra");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cg_npowerspectra <= 0) {
+      log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
+        cluster.cg_npowerspectra);
+      exit(1);
+    }
+    if (redshift.clustering_nbin <= 0) {
+      log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
+        redshift.clustering_nbin);
+      exit(1);
+    }
+    // the galaxy leg carries b1 and no selection term (gsel, bias.c)
+    selection_unsupported("the cluster-galaxy spectra");
   }
 
   cluster_warmup();
@@ -2502,41 +2524,45 @@ static void C_cg_tomo_limber_batch_rows(
 void C_cg_tomo_limber_nointerp_ells(
     const double* ells,  // multipoles (length nell)
     const int nell,      // number of multipoles
-    double*** out        // out [cg_npowerspectra][richness_nbin][nell]
+    double*** out        // out: cluster-galaxy C_cg(ells[i])
+                         // [cg_npowerspectra][richness_nbin][nell]
   )
 {
   cluster_pair_maps_update();
+  // Validation: a nonempty batch (the batch_rows call checks each l)
   {
-  if (NULL == ells || NULL == out || nell <= 0) {
-    log_fatal("invalid cluster multipole batch (nell = %d)", nell);
-    exit(1);
+    if (NULL == ells || NULL == out || nell <= 0) {
+      log_fatal("invalid cluster multipole batch (nell = %d)", nell);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster, richness and lens bins and the cg pairs set;
+  // the galaxy leg has no selection term (selection_unsupported).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cg_npowerspectra <= 0) {
-    log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
-      cluster.cg_npowerspectra);
-    exit(1);
-  }
-  if (redshift.clustering_nbin <= 0) {
-    log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
-      redshift.clustering_nbin);
-    exit(1);
-  }
-  // the galaxy leg carries b1 and no selection term (gsel, bias.c)
-  selection_unsupported("the cluster-galaxy spectra");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cg_npowerspectra <= 0) {
+      log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
+        cluster.cg_npowerspectra);
+      exit(1);
+    }
+    if (redshift.clustering_nbin <= 0) {
+      log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
+        redshift.clustering_nbin);
+      exit(1);
+    }
+    // the galaxy leg carries b1 and no selection term (gsel, bias.c)
+    selection_unsupported("the cluster-galaxy spectra");
   }
 
   const int nbin_richness = cluster.richness_nbin;
@@ -2567,31 +2593,33 @@ static const limber_table_cluster* C_cg_tomo_limber_table(void)
   cluster_pair_maps_update();
   static limber_table_cluster table;
 
+  // Validation: cluster, richness and lens bins and the cg pairs set;
+  // the galaxy leg has no selection term (selection_unsupported).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cg_npowerspectra <= 0) {
-    log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
-      cluster.cg_npowerspectra);
-    exit(1);
-  }
-  if (redshift.clustering_nbin <= 0) {
-    log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
-      redshift.clustering_nbin);
-    exit(1);
-  }
-  // the galaxy leg carries b1 and no selection term (gsel, bias.c)
-  selection_unsupported("the cluster-galaxy spectra");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cg_npowerspectra <= 0) {
+      log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
+        cluster.cg_npowerspectra);
+      exit(1);
+    }
+    if (redshift.clustering_nbin <= 0) {
+      log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
+        redshift.clustering_nbin);
+      exit(1);
+    }
+    // the galaxy leg carries b1 and no selection term (gsel, bias.c)
+    selection_unsupported("the cluster-galaxy spectra");
   }
 
   uint64_t keys[CLUSTER_NKEYS_MAX];
@@ -2619,37 +2647,40 @@ double C_cg_tomo_limber(
   )
 {
   cluster_pair_maps_update();
+  // Validation: l > 0 and finite (the table read takes ln l)
   {
-  if (!(l > 0.0) || !isfinite(l)) {
-    log_fatal("invalid cluster multipole l = %e", l);
-    exit(1);
+    if (!(l > 0.0) || !isfinite(l)) {
+      log_fatal("invalid cluster multipole l = %e", l);
+      exit(1);
+    }
   }
-  }
+  // Validation: cluster, richness and lens bins and the cg pairs set;
+  // the galaxy leg has no selection term (selection_unsupported).
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cg_npowerspectra <= 0) {
-    log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
-      cluster.cg_npowerspectra);
-    exit(1);
-  }
-  if (redshift.clustering_nbin <= 0) {
-    log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
-      redshift.clustering_nbin);
-    exit(1);
-  }
-  // the galaxy leg carries b1 and no selection term (gsel, bias.c)
-  selection_unsupported("the cluster-galaxy spectra");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cg_npowerspectra <= 0) {
+      log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
+        cluster.cg_npowerspectra);
+      exit(1);
+    }
+    if (redshift.clustering_nbin <= 0) {
+      log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
+        redshift.clustering_nbin);
+      exit(1);
+    }
+    // the galaxy leg carries b1 and no selection term (gsel, bias.c)
+    selection_unsupported("the cluster-galaxy spectra");
   }
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -2679,7 +2710,8 @@ double C_cg_tomo_limber(
 //
 // The real-space statistics are full-sky Legendre sums, averaged over each
 // angular bin (the theta binning of the galaxy statistics: Ntable.Ntheta
-// log bins in [Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]], set_bin_average of basics.c):
+// log bins in [Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]],
+// set_bin_average of basics.c):
 //
 //   spin 0 (w_cc, w_cg; eq 11, the w_gg_tomo kernel):
 //     w(theta_i) = sum_l Pl0[i][l] C_l
@@ -2871,7 +2903,8 @@ static double** legendre_kernel_cluster(const int spin)
 // can be empty, in which case both its density and magnification vanish.
 // ---------------------------------------------------------------------------
 static void cluster_pivot_a(
-    double* apiv  // out [zdist_nbin]
+    double* apiv  // out: growth-pivot scale factor a_piv of each
+                  // cluster bin [zdist_nbin]
   )
 {
   const int npts = 512;
@@ -2922,8 +2955,9 @@ static void cluster_limber_split_rows(
     const double* ells,   // multipoles (length nell)
     const int nell,       // number of multipoles
     const double* apiv,   // growth pivot of each cluster bin
-    double** rows_nl,     // out [nrows][nell]
-    double** rows_lin     // out [nrows][nell]
+    double** rows_nl,     // out: Limber C_l with P_NL [nrows][nell]
+    double** rows_lin     // out: Limber C_l with the separable linear
+                          // spectrum of the FFTLog term [nrows][nell]
   )
 {
   cluster_warmup();
@@ -2980,8 +3014,9 @@ static void cluster_limber_split_rows(
 // ---------------------------------------------------------------------------
 static void C_cluster_nonlimber_core(
     const int stat,       // CLUSTER_CC or CLUSTER_CG
-    double** Cl,          // out [nrows][LMAX_NOLIMBER]
-    int* LMAX,            // out [nrows]
+    double** Cl,          // out: non-Limber C_l [nrows][LMAX_NOLIMBER]
+    int* LMAX,            // out: first multipole of the Limber values,
+                          // per row [nrows]
     const double tol      // early-exit tolerance
   )
 {
@@ -3602,10 +3637,6 @@ static void real_space_cluster_update(
 }
 
 
-// basic checks of a real-space request
-
-
-
 // ---------------------------------------------------------------------------
 // Cluster tangential shear gamma_t(theta_nt) of richness bin nl, cluster
 // bin ni and source bin ns: full-sky, bin-averaged spin-2 Legendre sum of
@@ -3626,65 +3657,60 @@ double w_gammat_cluster_tomo(
   cluster_pair_maps_update();
   static real_space_cluster block;
 
+  // Validation: cluster, richness and source bins and the cs pairs set,
+  // and an alignment model that cluster lensing can represent.
   {
-  {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cs_npowerspectra <= 0) {
-    log_fatal("cluster lensing requested but cs_npowerspectra = %d",
-      cluster.cs_npowerspectra);
-    exit(1);
-  }
-  if (redshift.shear_nbin <= 0) {
-    log_fatal("cluster lensing requested but shear_nbin = %d",
-      redshift.shear_nbin);
-    exit(1);
-  }
-  // the source alignment of cluster lensing is the NLA term alone (the
-  // alignment amplitude A_1 times the source kernel): a TATT model with
-  // a tidal-torque amplitude A_2 or a density-weighting amplitude b_TA
-  // would be silently reduced to NLA. Only CLUSTER_IA_A1_ONLY requests
-  // that combination explicitly. The optical spectra still use TATT.
-  if (CLUSTER_IA_MATCH == cluster.include_ia &&
-      IA_MODEL_TATT == nuisance.IA_MODEL) {
-    // only the slots that hold amplitudes decide. In the power-law
-    // mode (IA_REDSHIFT_EVOLUTION) A_2 lives in ia[1][0] and b_TA in
-    // ia[2][0], while ia[1][1] is the A_2 redshift exponent - not an
-    // amplitude, so a model with A_2 = b_TA = 0 and a nonzero exponent
-    // has no TATT terms to lose and must pass. The binned mode holds
-    // one amplitude per source bin, so there every bin is scanned.
-    const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
-                     redshift.shear_nbin;
-    for (int i=0; i<namp; i++) {
-      if (0.0 != nuisance.ia[1][i] ||
-          0.0 != nuisance.ia[2][i]) {
-        log_fatal("cluster lensing implements the NLA A_1 term only: set "
-                  "the TATT amplitudes A_2 and b_TA to zero, or the IA "
-                  "model to NLA");
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
         exit(1);
       }
     }
+    if (cluster.cs_npowerspectra <= 0) {
+      log_fatal("cluster lensing requested but cs_npowerspectra = %d",
+        cluster.cs_npowerspectra);
+      exit(1);
+    }
+    if (redshift.shear_nbin <= 0) {
+      log_fatal("cluster lensing requested but shear_nbin = %d",
+        redshift.shear_nbin);
+      exit(1);
+    }
+    // cluster lensing has the NLA A_1 term only: a TATT model with a
+    // nonzero A_2 or b_TA aborts (the reasons and the amplitude slots are
+    // explained in C_cs_tomo_limber_batch_rows)
+    if (CLUSTER_IA_MATCH == cluster.include_ia &&
+        IA_MODEL_TATT == nuisance.IA_MODEL) {
+      const int namp = (IA_REDSHIFT_EVOLUTION == nuisance.IA) ? 1 :
+                       redshift.shear_nbin;
+      for (int i=0; i<namp; i++) {
+        if (0.0 != nuisance.ia[1][i] ||
+            0.0 != nuisance.ia[2][i]) {
+          log_fatal("cluster lensing implements the NLA A_1 term only: set "
+                    "the TATT amplitudes A_2 and b_TA to zero, or the IA "
+                    "model to NLA");
+          exit(1);
+        }
+      }
+    }
   }
-  }
+  // Validation: angular bins set and nt in range.
   {
-  if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized");
-    exit(1);
-  }
-  if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)",
-      nt, Ntable.Ntheta);
-    exit(1);
-  }
+    if (0 == Ntable.Ntheta) {
+      log_fatal("Ntable.Ntheta not initialized");
+      exit(1);
+    }
+    if (nt < 0 || nt > Ntable.Ntheta - 1) {
+      log_fatal("error in selecting bin number nt = %d (max %d)",
+        nt, Ntable.Ntheta);
+      exit(1);
+    }
   }
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -3737,37 +3763,40 @@ double w_cc_tomo(
     exit(1);
   }
 
+  // Validation: cluster and richness bins set, and one auto pair per
+  // cluster bin at most (0 < cc_npowerspectra <= zdist_nbin).
   {
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cc_npowerspectra <= 0 ||
+        cluster.cc_npowerspectra > cluster.zdist_nbin)
+    {
+      log_fatal("cluster clustering requested but cc_npowerspectra = %d "
+        "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
+      exit(1);
+    }
+  }
+  // Validation: angular bins set and nt in range.
   {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cc_npowerspectra <= 0 ||
-      cluster.cc_npowerspectra > cluster.zdist_nbin)
-  {
-    log_fatal("cluster clustering requested but cc_npowerspectra = %d "
-      "(zdist_nbin = %d)", cluster.cc_npowerspectra, cluster.zdist_nbin);
-    exit(1);
-  }
-  }
-  {
-  if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized");
-    exit(1);
-  }
-  if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)",
-      nt, Ntable.Ntheta);
-    exit(1);
-  }
+    if (0 == Ntable.Ntheta) {
+      log_fatal("Ntable.Ntheta not initialized");
+      exit(1);
+    }
+    if (nt < 0 || nt > Ntable.Ntheta - 1) {
+      log_fatal("error in selecting bin number nt = %d (max %d)",
+        nt, Ntable.Ntheta);
+      exit(1);
+    }
   }
 
   if (nl1 < 0 || nl1 > cluster.richness_nbin - 1 ||
@@ -3823,42 +3852,45 @@ double w_cg_tomo(
     exit(1);
   }
 
+  // Validation: cluster, richness and lens bins and the cg pairs set;
+  // the galaxy leg has no selection term (selection_unsupported).
   {
+    {
+      if (cluster.zdist_nbin <= 0) {
+        log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+          cluster.zdist_nbin);
+        exit(1);
+      }
+      if (cluster.richness_nbin <= 0) {
+        log_fatal("cluster.richness_nbin = %d: richness bins not set",
+          cluster.richness_nbin);
+        exit(1);
+      }
+    }
+    if (cluster.cg_npowerspectra <= 0) {
+      log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
+        cluster.cg_npowerspectra);
+      exit(1);
+    }
+    if (redshift.clustering_nbin <= 0) {
+      log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
+        redshift.clustering_nbin);
+      exit(1);
+    }
+    // the galaxy leg carries b1 and no selection term (gsel, bias.c)
+    selection_unsupported("the cluster-galaxy spectra");
+  }
+  // Validation: angular bins set and nt in range.
   {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
-  }
-  if (cluster.cg_npowerspectra <= 0) {
-    log_fatal("cluster-galaxy clustering requested but cg_npowerspectra = %d",
-      cluster.cg_npowerspectra);
-    exit(1);
-  }
-  if (redshift.clustering_nbin <= 0) {
-    log_fatal("cluster-galaxy clustering requested but clustering_nbin = %d",
-      redshift.clustering_nbin);
-    exit(1);
-  }
-  // the galaxy leg carries b1 and no selection term (gsel, bias.c)
-  selection_unsupported("the cluster-galaxy spectra");
-  }
-  {
-  if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized");
-    exit(1);
-  }
-  if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)",
-      nt, Ntable.Ntheta);
-    exit(1);
-  }
+    if (0 == Ntable.Ntheta) {
+      log_fatal("Ntable.Ntheta not initialized");
+      exit(1);
+    }
+    if (nt < 0 || nt > Ntable.Ntheta - 1) {
+      log_fatal("error in selecting bin number nt = %d (max %d)",
+        nt, Ntable.Ntheta);
+      exit(1);
+    }
   }
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||
@@ -3970,7 +4002,8 @@ static double cluster_area_deg2(
 // the counts do not depend on the number of threads.
 // ---------------------------------------------------------------------------
 static void cluster_counts_fill(
-    double** counts  // out [zdist_nbin][richness_nbin]
+    double** counts  // out: expected cluster counts N_{ni, nl}
+                     // [zdist_nbin][richness_nbin]
   )
 {
   const int nbin_cluster  = cluster.zdist_nbin;
@@ -4054,17 +4087,18 @@ double N_cluster_tomo(
   static int nbin_richness_built = 0;
   static uint64_t cache[CLUSTER_NKEYS_MAX];
 
+  // Validation: cluster and richness bins set.
   {
-  if (cluster.zdist_nbin <= 0) {
-    log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
-      cluster.zdist_nbin);
-    exit(1);
-  }
-  if (cluster.richness_nbin <= 0) {
-    log_fatal("cluster.richness_nbin = %d: richness bins not set",
-      cluster.richness_nbin);
-    exit(1);
-  }
+    if (cluster.zdist_nbin <= 0) {
+      log_fatal("cluster.zdist_nbin = %d: cluster redshift bins not set",
+        cluster.zdist_nbin);
+      exit(1);
+    }
+    if (cluster.richness_nbin <= 0) {
+      log_fatal("cluster.richness_nbin = %d: richness bins not set",
+        cluster.richness_nbin);
+      exit(1);
+    }
   }
 
   if (nl < 0 || nl > cluster.richness_nbin - 1 ||

@@ -54,6 +54,12 @@ void bind_covariance_cluster(py::module_& module)
 // thread before its OpenMP loops. The catalog readers at the end of this
 // file use serial loops; ncl_richness, bcl_richness and pcm_1h_richness
 // call cluster_warmup() first.
+//
+// Each entry first runs storage_cov (covariances/gaussian_interface_cov.cpp)
+// on its borrowed arrays: memory aligned for the element type, and no
+// masked array.
+// Entries that read the cosmology tables check that set_cosmology filled
+// them before any lazy cluster table is built.
 // ---------------------------------------------------------------------------
 using cluster_cov_array = py::array_t<double, py::array::c_style>;
 
@@ -296,7 +302,9 @@ static py::dict covariance_cluster_spectra(
 
   // limber_cluster_cov requires ell >= 2 (its header in
   // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
-  // positive radial weights.
+  // positive radial weights. The bound ell < 1e77 keeps the source spin
+  // factor (ell-1) ell (ell+1) (ell+2), of order ell^4, below the largest
+  // double (about 1.8e308).
   for (py::ssize_t index=0; index<nell; index++) {
     if (ell.data()[index] < 2.0 || ell.data()[index] >= 1.e77) {
       critical("{}: cluster spectrum ell must be >= 2",
@@ -519,6 +527,9 @@ static py::dict covariance_cluster_moments(
   // Allocate all rows first: growing weight_rows later could move its
   // storage and invalidate every plane address. The vectors own these
   // address maps until the synchronous C call ends.
+  //
+  // The C routine indexes the k pairs with an int. nk = 65535 is the
+  // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   const py::ssize_t nrow = na*nselection; // flattened populations
   if (nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
@@ -664,7 +675,9 @@ static py::dict covariance_cluster_halo_samples(
 
   // The sampler supports massless neutrinos, the Tinker 2010 mass function,
   // NFW profiles and a lognormal richness relation with positive scatter
-  // and pivots, without a further selection model.
+  // and pivots, without a further selection model. Omega_m and the
+  // richness parameters must be finite, and set_cosmology must have
+  // filled the linear power and growth tables.
   if (cosmology.Omega_nu != 0.0
       || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0
@@ -868,6 +881,7 @@ static void bind_production_catalog_cov(py::module_& module)
       }
 
       // Build the lazy cluster tables on this thread, then read them.
+      // They are built from the cosmology tables, which must exist.
       if (cosmology.lnPL == nullptr || cosmology.G == nullptr
           || cosmology.chi == nullptr) {
         critical("{}: initialize cosmology tables", name);
@@ -927,7 +941,8 @@ static void bind_production_catalog_cov(py::module_& module)
     }
 
     // Build the lazy cluster tables on this thread; the three read loops
-    // then visit every (k, a, richness) combination once.
+    // then visit every (k, a, richness) combination once. The cosmology
+    // tables they are built from must exist.
     if (cosmology.lnPL == nullptr || cosmology.G == nullptr
         || cosmology.chi == nullptr) {
       critical("{}: initialize cosmology tables", "pcm_1h_richness");
@@ -1070,7 +1085,7 @@ Model:
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min) {
-    storage_cov(a_edges, "a_edges");
+        storage_cov(a_edges, "a_edges");
 
         // The panel count a_edges.size()-1 must fit the C int argument.
         if (a_edges.ndim() != 1
@@ -1082,6 +1097,9 @@ Model:
           exit(1);
         }
 
+        // A supported Gauss-Legendre size first; radial_inputs_cov then
+        // places nquad nodes in each panel, and that node count must fit
+        // an int. The scale-factor edges follow the shared rule.
         quadrature_cov(nquad);
         if (a_edges.size()-1 > INT_MAX/nquad) {
           critical("{}: radial node count exceeds int range",
@@ -1132,6 +1150,7 @@ Model:
         std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
             radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);
+        // Counts formed in 64 bits must fit an int (checked_count_cov).
         const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
         const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
         const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");

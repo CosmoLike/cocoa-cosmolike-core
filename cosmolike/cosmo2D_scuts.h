@@ -181,17 +181,17 @@ void C_gg_kwindow_tomo_ells(
 // pairs: the data-vector order) on an ascending kmax grid: the full
 // spectra, their IR parts, the UV fractions and the number of bands
 // kept (a prefix in l, shortened where needed so the cut tightens as
-// kmax decreases).
+// kmax decreases). nspec = clustering_Npowerspectra + gg_cross_npairs.
 void gg_scale_cuts_tomo_ells_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
     const int nkmax,      // number of cuts
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [nspec][nell]
-    double*** ir,         // output [nkmax][nspec][nell]
-    double*** uvfrac,     // output [nkmax][nspec][nell]
-    int** nkeep           // output [nkmax][nspec]
+    double** full,        // out: full C_l^gg [nspec][nell]
+    double*** ir,         // out: C_l^IR [nkmax][nspec][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][nspec][nell]
+    int** nkeep           // out: kept-band count [nkmax][nspec]
   );
 
 // ----------------------------------------------------------------------------
@@ -213,7 +213,8 @@ void C_ss_kwindow_tomo_ells(
     const int keep_ir,    // 1 = IR part, 0 = UV part
     const double* ells,   // band centers (length nell)
     const int nell,       // number of band centers
-    double** out_EE       // output [shear_Npowerspectra][nell]
+    double** out_EE       // out: C_l^EE (full, IR or UV part)
+                          // [shear_Npowerspectra][nell]
   );
 
 // The Fourier galaxy-galaxy lensing spectra of every ggl pair along the
@@ -224,7 +225,8 @@ void C_gs_kwindow_tomo_ells(
     const int keep_ir,    // 1 = IR part, 0 = UV part
     const double* ells,   // band centers (length nell)
     const int nell,       // number of band centers
-    double** out          // output [ggl_Npowerspectra][nell]
+    double** out          // out: C_l^gs (full, IR or UV part)
+                          // [ggl_Npowerspectra][nell]
   );
 
 // The UV-fraction scale cuts of every cosmic-shear spectrum (rows =
@@ -236,10 +238,10 @@ void ss_scale_cuts_tomo_ells_work(
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [shear_Npowerspectra][nell]
-    double*** ir,         // output [nkmax][shear_Npowerspectra][nell]
-    double*** uvfrac,     // output [nkmax][shear_Npowerspectra][nell]
-    int** nkeep           // output [nkmax][shear_Npowerspectra]
+    double** full,        // out: full C_l^EE [shear_Npowerspectra][nell]
+    double*** ir,         // out: C_l^IR [nkmax][shear_Npowerspectra][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][shear_Npowerspectra][nell]
+    int** nkeep           // out: kept-band count [nkmax][shear_Npowerspectra]
   );
 
 // The UV-fraction scale cuts of every galaxy-galaxy lensing spectrum
@@ -251,10 +253,10 @@ void gs_scale_cuts_tomo_ells_work(
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [ggl_Npowerspectra][nell]
-    double*** ir,         // output [nkmax][ggl_Npowerspectra][nell]
-    double*** uvfrac,     // output [nkmax][ggl_Npowerspectra][nell]
-    int** nkeep           // output [nkmax][ggl_Npowerspectra]
+    double** full,        // out: full C_l^gs [ggl_Npowerspectra][nell]
+    double*** ir,         // out: C_l^IR [nkmax][ggl_Npowerspectra][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][ggl_Npowerspectra][nell]
+    int** nkeep           // out: kept-band count [nkmax][ggl_Npowerspectra]
   );
 
 // ----------------------------------------------------------------------------
@@ -286,10 +288,10 @@ void w_gg_scale_cuts_tomo_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
     const int nkmax,      // number of cuts
     const double alpha,   // allowed UV fraction
-    double** full,        // output [clustering_nbin][Ntheta]
-    double*** ir,         // output [nkmax][clustering_nbin][Ntheta]
-    double*** uvfrac,     // output [nkmax][clustering_nbin][Ntheta]
-    int** nkeep           // output [nkmax][clustering_nbin]
+    double** full,        // out: full w(theta) [clustering_nbin][Ntheta]
+    double*** ir,         // out: w_IR [nkmax][clustering_nbin][Ntheta]
+    double*** uvfrac,     // out: UV fraction [nkmax][clustering_nbin][Ntheta]
+    int** nkeep           // out: kept-bin count [nkmax][clustering_nbin]
   );
 
 // ----------------------------------------------------------------------------

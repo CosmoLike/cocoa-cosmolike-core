@@ -24,7 +24,8 @@ namespace cosmolike_interface {
 // GIL means Python's global interpreter lock: only the thread that
 // holds it may run Python code or touch a Python object.
 // covariance_physical_cpp_3pcf and covariance_halos_cpp_3pcf release
-// it only around the C call.
+// it only around the C call, and only when the calling thread holds it.
+// The C engine then reads owned Armadillo copies, never a Python object.
 // ---------------------------------------------------------------------------
 
 // The Gaussian kernel fills one covariance triangle and mirrors it, so
@@ -379,6 +380,10 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   // profile while the GIL is still held (covariance_3pcf.h), then
   // release the GIL only for the C engine, which touches no Python
   // object.
+  //
+  // gil_scoped_release may run only on a thread that holds the lock.
+  // PyGILState_Check reports whether this thread does; a C++ caller
+  // without the lock leaves release empty and calls C directly.
   covariance_nfw_warmup_3pcf();
   double* mean_data = mean.memptr();
   double* packed_data = packed.memptr();

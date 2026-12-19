@@ -20,23 +20,39 @@ namespace cosmolike_interface {
 // Armadillo is the C++ linear-algebra library of the notebook wrappers;
 // pybind11 is the library that binds C++ functions to Python.
 //
-// Every notebook binding passes its array arguments through this function
-// before it calls an Armadillo *_cpp wrapper. This is conversion only:
-// notebook calculations never see Python buffer details.
+// The covariance code has two input routes:
+//
+// - Production bindings (covariances/*_interface_cov.cpp) borrow NumPy
+//   arrays: C reads the caller's C-contiguous float64 or int32 memory in
+//   place, for the length of one call, without a copy.
+// - Notebook bindings keep Armadillo. Every array argument passes
+//   through this function, which returns a private owning copy, before
+//   an Armadillo *_cpp wrapper runs. Notebook calculations never see
+//   Python buffer details.
+//
+// After the conversion both routes apply the same value rules
+// (covariances/dimensions_cov.hpp).
 //
 // notebook_input_cov is a template: the compiler writes one copy of it for
 // each container type that a binding names, for example
 // notebook_input_cov<arma::Mat<double>>. Array selects the container:
 // rank 1 gives arma::Col, rank 2 arma::Mat and rank 3 arma::Cube.
 //
-// 1. rank is the number of axes (NumPy ndim) that the wrapper expects;
-//    another rank stops the process (critical + exit). The argument must
-//    be a NumPy array: a Python list has neither ndim nor astype.
+// 1. numpy.asarray turns the argument into an array, so a NumPy array
+//    or a nested Python list both work. A masked array stops the process
+//    (critical + exit): asarray would drop its mask and expose the
+//    hidden values. rank is the number of axes (NumPy ndim) that the
+//    wrapper expects; another rank also stops the process.
 //
-// 2. astype(dtype, order="F", copy=True) makes a private NumPy copy
+// 2. The dtype is checked before any conversion:
+//    - an int container (catalog and probe IDs) needs an integer dtype,
+//      and every value must fit int32, signed and unsigned 64-bit inputs
+//      included, so the narrowing copy cannot wrap a value;
+//    - a double container accepts floating and integer dtypes; complex,
+//      Boolean, object and string arrays stop the process.
+//
+// 3. astype(dtype, order="F", copy=True) makes a private NumPy copy
 //    with the container's element type: float64 for double, int32 for int.
-//    Integer arrays require an integer dtype and every value within int32
-//    range before conversion, including signed and unsigned 64-bit inputs.
 //
 //    Fortran order stores the first index fastest, exactly as Armadillo
 //    does: matrix entry (i,j) sits at offset i + n_rows*j and cube entry
@@ -46,7 +62,7 @@ namespace cosmolike_interface {
 //    no container shares its memory (no aliasing). This holds for C-order,
 //    Fortran-order, sliced (strided) and read-only arrays alike.
 //
-// 3. reinterpret_borrow views that same Python object as a pybind11
+// 4. reinterpret_borrow views that same Python object as a pybind11
 //    buffer, without copying. request() then returns its description
 //    (data pointer, shape, element count).
 //
@@ -55,7 +71,11 @@ namespace cosmolike_interface {
 //    elements are adjacent in storage order; owned keeps it alive until
 //    this function returns.
 //
-// 4. std::copy_n copies those elements into an owning Armadillo object.
+//    The description is checked once more before any typed read: rank,
+//    element size, a non-null pointer when the copy holds data, Fortran
+//    contiguity and alignment for the element type.
+//
+// 5. std::copy_n copies those elements into an owning Armadillo object.
 //
 // CARMA, a small Armadillo-to-NumPy converter, also offers an input
 // caster (an automatic NumPy-to-Armadillo conversion); it is deliberately
@@ -74,6 +94,8 @@ template <typename Array>
 Array notebook_input_cov(const pybind11::object& value, const int rank)
 {
   namespace py = pybind11;
+
+  // Step 1: refuse a masked array, then convert lists and arrays alike.
   if (py::isinstance(value, py::module_::import("numpy.ma").attr("MaskedArray"))) {
     spdlog::critical("notebook_input_cov: masked values are not supported");
     std::exit(1);
@@ -84,6 +106,13 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
       "notebook_input_cov");
     std::exit(1);
   }
+
+  // Step 2, dtype rules. if constexpr picks the branch at compile time:
+  // std::is_integral_v is true only when the container holds int, so the
+  // double instantiation contains no integer-range scan.
+  //
+  // Each element of an integer array is compared with INT_MIN and
+  // INT_MAX as a Python object, before astype narrows it to int32.
   if constexpr (std::is_integral_v<typename Array::elem_type>) {
     const std::string kind = py::cast<std::string>(input.attr("dtype").attr("kind"));
     if (kind != "i" && kind != "u") {
@@ -107,6 +136,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
       std::exit(1);
     }
   }
+
+  // Steps 3 and 4: the private Fortran-order copy and its description.
   const pybind11::object owned = input.attr("astype")(
       pybind11::dtype::of<typename Array::elem_type>(),
       pybind11::arg("order") = "F", pybind11::arg("copy") = true);
@@ -118,8 +149,12 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
     spdlog::critical("notebook_input_cov: invalid converted buffer");
     std::exit(1);
   }
-  // An axis with one element can have any stride. NumPy checks
-  // contiguity using only axes that are actually traversed.
+  // The copy must be Fortran-contiguous and aligned for its element
+  // type. The test reads NumPy's F_CONTIGUOUS flag instead of comparing
+  // strides. An axis of length one is never stepped, so its stride can
+  // take any value without changing the address of any element; NumPy's
+  // flag ignores that stride, while a stride comparison would refuse a
+  // valid copy.
   const auto array = py::reinterpret_borrow<py::array>(owned);
   if (!(array.flags() & py::array::f_style)
       || (buffer.size && reinterpret_cast<std::uintptr_t>(buffer.ptr)

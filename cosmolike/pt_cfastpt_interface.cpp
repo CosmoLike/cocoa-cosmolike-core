@@ -16,8 +16,17 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
-// FAST-PT pads both ends of its even Fourier grid. The FFT lengths
-// and twice the padded length must fit in a signed integer.
+// Check a FAST-PT grid before a setter or the boost stores it:
+//   - output = (1100 + 200 boost) refinement nodes (get_fastpt_nodes),
+//     at least 4;
+//   - inner = ceil(output * fraction) internal convolution nodes, at
+//     least 3 (pt_cfastpt.c rounds it up to even, so inner + 1 bounds
+//     the grid it allocates);
+//   - the Kaiser output grid of get_FPT_kaiser, 4 x 680 (1 + boost).
+// FAST-PT zero-pads both ends of the internal grid (N_pad of
+// pt_cfastpt.c), and its FFTs use twice the padded length. Each length,
+// and twice the padded length, must fit in a signed int; else critical()
+// + exit(1).
 static void validate_fpt_grid(
     const double fraction, const int boost, const int refinement)
 {
@@ -45,11 +54,16 @@ static void validate_fpt_grid(
 // Cache invalidation:
 // bumps Ntable.random.
 //
-// Validation: internal_boost > 0, else critical() + exit(1).
+// Validation: internal_boost finite and > 0, and the grid it gives with
+// the current Ntable.FPTboost and FPT_refinement accepted by
+// validate_fpt_grid; else critical() + exit(1).
 //
-// init_accuracy_boost (the catch-all) also scales this knob, from a
-// baseline captured at its first call after initial_setup; calling
-// this setter afterwards overwrites the boosted value.
+// apply_pt_cfastpt_accuracy_boost (a step of the project's
+// init_accuracy_boost binding) also scales this fraction, from the value
+// it finds at its first call after reset_Ntable_struct (initial_setup):
+//   - a value set here before that first boost becomes the baseline;
+//   - a value set after a boost applies until the next boost, which
+//     scales the saved baseline again.
 //
 // Parameters:
 //   internal_boost - internal-grid fraction of the output grid (> 0)
@@ -89,7 +103,9 @@ void init_fpt_internal_boost(const double internal_boost)
 // Cache invalidation:
 // bumps Ntable.random.
 //
-// Validation: 1 <= refinement <= 16, else critical() + exit(1).
+// Validation: 1 <= refinement <= 16, and the grid it gives with the
+// current fraction and Ntable.FPTboost accepted by validate_fpt_grid;
+// else critical() + exit(1).
 //
 // Parameters:
 //   refinement - integer multiplier of the output grid intervals
@@ -151,8 +167,10 @@ int get_fastpt_nodes()
 // IA_code = 1. get_FPT_IA (pt_cfastpt.c, the IA_code = 0 path) sees the
 // mark and its owned-table pointer and rebuilds its own grid.
 //
-// Validation: PS must hold exactly 12 x N elements (out-of-bounds guard,
-// see below) and no NaN entries, else critical() + exit(1).
+// Validation, each failure critical() + exit(1): kmin > 0, kmax > kmin,
+// kmax and cutoff finite in code units, every PS entry finite; 0 < N <=
+// INT_MAX/12; PS holding exactly 12 x N elements (out-of-bounds guard,
+// see below).
 //
 // Parameters:
 //   PS     - flattened 12 x N table, row-major (FPTIA_K = k grid)
@@ -180,16 +198,17 @@ void set_IA_PS(
   const double coverH0 = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
-  // Both loops below index PS[i*N+j] up to NIAPS*N, and arma's
-  // operator[] does not bounds-check in release builds: a sender whose
-  // row count disagrees with NIAPS would be read out of bounds silently
-  // (see the NBIAS comment in set_bias_PS). Refuse mismatched input.
+  // The k range must be ordered and positive, and every value finite.
   if (!(kmin > 0.0) || !(kmax > kmin) ||
       !std::isfinite(kmax*coverH0) || !std::isfinite(cutoff*coverH0) ||
       !PS.is_finite()) {
     critical("{}: invalid frequency range or nonfinite table", fname);
     exit(1);
   }
+  // Both loops below index PS[i*N+j] up to NIAPS*N, and arma's
+  // operator[] does not bounds-check in release builds: a sender whose
+  // row count disagrees with NIAPS would be read out of bounds silently
+  // (see the NBIAS comment in set_bias_PS). Refuse mismatched input.
   if (N <= 0 || N > INT_MAX / NIAPS) [[unlikely]] {
     critical("{}: invalid FAST-PT row length N = {}", fname, N);
     exit(1);
@@ -299,8 +318,10 @@ void set_IA_PS(
 // IA_code = 1. get_FPT_bias (pt_cfastpt.c, the IA_code = 0 path) sees the
 // mark and its owned-table pointer and rebuilds its own grid.
 //
-// Validation: PS must hold exactly 8 x N elements (see the NBIAS comment
-// below) and no NaN entries, else critical() + exit(1).
+// Validation, each failure critical() + exit(1): kmin > 0, kmax > kmin,
+// kmax and cutoff finite in code units, sigma4 and every PS entry
+// finite; 0 < N <= INT_MAX/8; PS holding exactly 8 x N elements (see the
+// NBIAS comment below).
 //
 // Parameters:
 //   PS     - flattened 8 x N table, row-major (FPTBIAS_K = k grid)
@@ -338,14 +359,15 @@ void set_bias_PS(
   const double coverH0  = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
-  // same refusal as set_IA_PS: a row-count mismatch must fail loudly
-  // here, not as an out-of-bounds read inside the loops
+  // The k range must be ordered and positive, and every value finite.
   if (!(kmin > 0.0) || !(kmax > kmin) ||
       !std::isfinite(kmax*coverH0) || !std::isfinite(cutoff*coverH0) ||
       !PS.is_finite() || !std::isfinite(sigma4)) {
     critical("{}: invalid frequency range or nonfinite table", fname);
     exit(1);
   }
+  // same refusal as set_IA_PS: a row-count mismatch must fail loudly
+  // here, not as an out-of-bounds read inside the loops
   if (N <= 0 || N > INT_MAX / NBIAS) [[unlikely]] {
     critical("{}: invalid FAST-PT row length N = {}", fname, N);
     exit(1);
@@ -441,8 +463,13 @@ void set_bias_PS(
 // init_accuracy_boost binding of each project's interface.cpp calls it
 // after validate_accuracy_boost.
 //
-// Ntable.FPT_internal_accuracy_boost = baseline * accuracy_boost, with
-// the baseline captured at the first call after initial_setup.
+// Ntable.FPT_internal_accuracy_boost = baseline * accuracy_boost. The
+// baseline is the fraction found at the first call after
+// reset_Ntable_struct advances ntable_reset_epoch:
+//   - an init_fpt_internal_boost before that first call sets the
+//     baseline of this setup;
+//   - an init_fpt_internal_boost after a boost applies until the next
+//     boost, which scales the saved baseline again.
 //
 // Ntable.FPTboost = (int)(accuracy_boost - 1) for accuracy_boost > 1,
 // else 0. The cast truncates: 1.5 gives 0 and 2.9 gives 1. Each unit
@@ -452,8 +479,12 @@ void set_bias_PS(
 // Cache invalidation: none here; the project binding
 // bumps Ntable.random once, after every module applied its boost.
 //
+// Validation, each failure critical() + exit(1): accuracy_boost finite,
+// > 0 and at most INT_MAX; the new grid accepted by validate_fpt_grid.
+// Both Ntable fields change only after the checks pass.
+//
 // Parameters:
-//   accuracy_boost - global accuracy multiplier (> 0, checked by
+//   accuracy_boost - global accuracy multiplier (> 0, checked here and by
 //                    validate_accuracy_boost)
 //
 // Returns:
@@ -468,6 +499,8 @@ void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
 
   // An explicit FAST-PT choice before the first global boost belongs
   // to this setup. Later overrides apply until the next global boost.
+  // The first call after reset_Ntable_struct finds a new
+  // ntable_reset_epoch and captures the fraction.
   static uint64_t seen_epoch = 0;
   static double fpt_boost_base = 0.0;
   if (seen_epoch != ntable_reset_epoch) {

@@ -1164,6 +1164,13 @@ static void cluster_pair_maps(void)
 }
 
 
+// ---------------------------------------------------------------------------
+// Public entry of cluster_pair_maps: rebuild the maps if a bin count or
+// cluster.random_pairs changed, and write the pair counts
+// cluster.cs/cg/cc_npowerspectra. The entry points of cosmo2D_cluster.c
+// call it before they check those counts. Not synchronized: the first
+// call after a change must run outside parallel regions.
+// ---------------------------------------------------------------------------
 void cluster_pair_maps_update(void)
 {
   cluster_pair_maps();

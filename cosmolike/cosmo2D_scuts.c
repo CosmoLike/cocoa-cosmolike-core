@@ -20,7 +20,12 @@
 #include "structs.h"
 #include "log.c/src/log.h"
 
+// Lanes of one SIMDe v4d vector: the four doubles limber_krow_blend
+// blends per vector iteration.
 enum { SCUTS_SIMD_WIDTH = 4 };
+
+// The kmax the UV-fraction drivers pass for the full spectra: any
+// kmax <= 0 leaves the k window gg_kwin off.
 static const double SCUTS_NO_WINDOW_KMAX = -1.0;
 
 // ---------------------------------------------------------------------------
@@ -208,8 +213,8 @@ void limber_krow_blend(
     //
     // Lane j of an iteration handles ell node i + j; nothing is added
     // across lanes. The vector loop runs while four entries remain
-    // (i <= nell - 4); the scalar tail below finishes the last nell % 4
-    // nodes.
+    // (i <= nell - SCUTS_SIMD_WIDTH); the scalar tail below finishes the
+    // last nell % 4 nodes.
     int i = 0;
     for (; i <= nell - SCUTS_SIMD_WIDTH; i += SCUTS_SIMD_WIDTH) {
       // a[i..i+3]: the lower k-row at ell nodes i..i+3 (loadu reads
@@ -1952,10 +1957,14 @@ void C_gg_kwindow_tomo_ells(
 //   alpha  - the UV fraction allowed (0.05 in the paper's baseline)
 //   ells   - band centers, ascending (length nell)
 //   nell   - number of band centers
-//   full   - output [NSIZE + npairs][nell], the full spectra
-//   ir     - output [nkmax][NSIZE + npairs][nell], the IR parts
+//   full   - output [NSIZE + npairs][nell], the full spectra C_l (no k
+//            window)
+//   ir     - output [nkmax][NSIZE + npairs][nell], the IR parts C_l^IR:
+//            ir[m] keeps the modes k <= kmax[m]/D(z)
 //   uvfrac - output [nkmax][NSIZE + npairs][nell], the UV fractions
-//   nkeep  - output [nkmax][NSIZE + npairs], bands kept (a prefix)
+//            |C_l^UV|/(|C_l^UV| + |C_l^IR|), dimensionless, in [0, 1]
+//   nkeep  - output [nkmax][NSIZE + npairs], the number of bands kept:
+//            bands 0 .. nkeep - 1 (a prefix in l)
 // ---------------------------------------------------------------------------
 void gg_scale_cuts_tomo_ells_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
@@ -1963,10 +1972,10 @@ void gg_scale_cuts_tomo_ells_work(
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [NSIZE + npairs][nell]
-    double*** ir,         // output [nkmax][NSIZE + npairs][nell]
-    double*** uvfrac,     // output [nkmax][NSIZE + npairs][nell]
-    int** nkeep           // output [nkmax][NSIZE + npairs]
+    double** full,        // out: full C_l^gg [NSIZE + npairs][nell]
+    double*** ir,         // out: C_l^IR [nkmax][NSIZE + npairs][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][NSIZE + npairs][nell]
+    int** nkeep           // out: kept-band count [nkmax][NSIZE + npairs]
   )
 {
   // validation, fatal on failure: the checks the header lists
@@ -2135,7 +2144,8 @@ void C_ss_kwindow_tomo_ells(
     const int keep_ir,    // 1 = IR part, 0 = UV part
     const double* ells,   // band centers (length nell)
     const int nell,       // number of band centers
-    double** out_EE       // output [shear_Npowerspectra][nell]
+    double** out_EE       // out: C_l^EE (full, IR or UV part)
+                          // [shear_Npowerspectra][nell]
   )
 {
   const int NSIZE = tomo.shear_Npowerspectra;
@@ -2181,7 +2191,8 @@ void C_gs_kwindow_tomo_ells(
     const int keep_ir,    // 1 = IR part, 0 = UV part
     const double* ells,   // band centers (length nell)
     const int nell,       // number of band centers
-    double** out          // output [ggl_Npowerspectra][nell]
+    double** out          // out: C_l^gs (full, IR or UV part)
+                          // [ggl_Npowerspectra][nell]
   )
 {
   const int NSIZE = tomo.ggl_Npowerspectra;
@@ -2223,10 +2234,14 @@ void C_gs_kwindow_tomo_ells(
 //   alpha  - the UV fraction allowed (0.05 in the paper's baseline)
 //   ells   - band centers, ascending (length nell)
 //   nell   - number of band centers
-//   full   - output [shear_Npowerspectra][nell], the full spectra
+//   full   - output [shear_Npowerspectra][nell], the full spectra C_l^EE
+//            (no k window)
 //   ir     - output [nkmax][shear_Npowerspectra][nell], the IR parts
+//            C_l^IR: ir[m] keeps the modes k <= kmax[m]/D(z)
 //   uvfrac - output [nkmax][shear_Npowerspectra][nell], the UV fractions
-//   nkeep  - output [nkmax][shear_Npowerspectra], bands kept (a prefix)
+//            |C_l^UV|/(|C_l^UV| + |C_l^IR|), dimensionless, in [0, 1]
+//   nkeep  - output [nkmax][shear_Npowerspectra], the number of bands
+//            kept: bands 0 .. nkeep - 1 (a prefix in l)
 // ---------------------------------------------------------------------------
 void ss_scale_cuts_tomo_ells_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
@@ -2234,10 +2249,10 @@ void ss_scale_cuts_tomo_ells_work(
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [shear_Npowerspectra][nell]
-    double*** ir,         // output [nkmax][shear_Npowerspectra][nell]
-    double*** uvfrac,     // output [nkmax][shear_Npowerspectra][nell]
-    int** nkeep           // output [nkmax][shear_Npowerspectra]
+    double** full,        // out: full C_l^EE [shear_Npowerspectra][nell]
+    double*** ir,         // out: C_l^IR [nkmax][shear_Npowerspectra][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][shear_Npowerspectra][nell]
+    int** nkeep           // out: kept-band count [nkmax][shear_Npowerspectra]
   )
 {
   // validation, fatal on failure: the checks the header lists
@@ -2346,10 +2361,14 @@ void ss_scale_cuts_tomo_ells_work(
 //   alpha  - the UV fraction allowed (0.05 in the paper's baseline)
 //   ells   - band centers, ascending (length nell)
 //   nell   - number of band centers
-//   full   - output [ggl_Npowerspectra][nell], the full spectra
+//   full   - output [ggl_Npowerspectra][nell], the full spectra C_l^gs
+//            (no k window)
 //   ir     - output [nkmax][ggl_Npowerspectra][nell], the IR parts
+//            C_l^IR: ir[m] keeps the modes k <= kmax[m]/D(z)
 //   uvfrac - output [nkmax][ggl_Npowerspectra][nell], the UV fractions
-//   nkeep  - output [nkmax][ggl_Npowerspectra], bands kept (a prefix)
+//            |C_l^UV|/(|C_l^UV| + |C_l^IR|), dimensionless, in [0, 1]
+//   nkeep  - output [nkmax][ggl_Npowerspectra], the number of bands
+//            kept: bands 0 .. nkeep - 1 (a prefix in l)
 // ---------------------------------------------------------------------------
 void gs_scale_cuts_tomo_ells_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
@@ -2357,10 +2376,10 @@ void gs_scale_cuts_tomo_ells_work(
     const double alpha,   // allowed UV fraction
     const double* ells,   // band centers, ascending (nell)
     const int nell,       // number of band centers
-    double** full,        // output [ggl_Npowerspectra][nell]
-    double*** ir,         // output [nkmax][ggl_Npowerspectra][nell]
-    double*** uvfrac,     // output [nkmax][ggl_Npowerspectra][nell]
-    int** nkeep           // output [nkmax][ggl_Npowerspectra]
+    double** full,        // out: full C_l^gs [ggl_Npowerspectra][nell]
+    double*** ir,         // out: C_l^IR [nkmax][ggl_Npowerspectra][nell]
+    double*** uvfrac,     // out: UV fraction [nkmax][ggl_Npowerspectra][nell]
+    int** nkeep           // out: kept-band count [nkmax][ggl_Npowerspectra]
   )
 {
   // validation, fatal on failure: the checks the header lists
@@ -2785,9 +2804,12 @@ void w_gg_kwindow_tomo(
 //   kmax   - the cuts at z = 0 in h/Mpc, ascending (length nkmax)
 //   nkmax  - number of cuts
 //   alpha  - the UV fraction allowed (0.05 in the paper's baseline)
-//   full   - output [clustering_nbin][Ntheta], the full w(theta)
-//   ir     - output [nkmax][clustering_nbin][Ntheta], the IR parts
+//   full   - output [clustering_nbin][Ntheta], the full w(theta) (no k
+//            window)
+//   ir     - output [nkmax][clustering_nbin][Ntheta], the IR parts w_IR:
+//            ir[m] keeps the modes k <= kmax[m]/D(z)
 //   uvfrac - output [nkmax][clustering_nbin][Ntheta], the UV fractions
+//            |w_UV|/(|w_UV| + |w_IR|), dimensionless, in [0, 1]
 //   nkeep  - output [nkmax][clustering_nbin], the number of angular bins
 //            kept: bins Ntheta - nkeep .. Ntheta - 1 (a suffix)
 // ---------------------------------------------------------------------------
@@ -2795,10 +2817,10 @@ void w_gg_scale_cuts_tomo_work(
     const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
     const int nkmax,      // number of cuts
     const double alpha,   // allowed UV fraction
-    double** full,        // output [clustering_nbin][Ntheta]
-    double*** ir,         // output [nkmax][clustering_nbin][Ntheta]
-    double*** uvfrac,     // output [nkmax][clustering_nbin][Ntheta]
-    int** nkeep           // output [nkmax][clustering_nbin]
+    double** full,        // out: full w(theta) [clustering_nbin][Ntheta]
+    double*** ir,         // out: w_IR [nkmax][clustering_nbin][Ntheta]
+    double*** uvfrac,     // out: UV fraction [nkmax][clustering_nbin][Ntheta]
+    int** nkeep           // out: kept-bin count [nkmax][clustering_nbin]
   )
 {
   // validation, fatal on failure: the checks the header lists

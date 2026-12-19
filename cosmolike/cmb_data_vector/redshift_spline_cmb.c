@@ -23,10 +23,11 @@
 //   the CMB lensing convergence kernel W_k
 //   (cmb_data_vector/radial_weights_cmb.c).
 //
-// At and behind the source plane: g_cmb(1/1091) = 0, and for a < 1/1091
-// the argument chi_cmb - chi(a) is negative, so g_cmb < 0 (unphysical).
-// There is no range check; the kk quadrature starts at limits.a_min,
-// which is above 1/1091.
+// At and behind the source plane, a <= 1/1091, g_cmb returns 0: there
+// chi_cmb - chi(a) <= 0 and the lensing efficiency vanishes. The kk
+// quadrature starts at limits.a_min, above 1/1091, so it never reaches
+// that branch. A source distance f_K(chi_cmb) that is not finite and
+// > 0 aborts: it is the denominator.
 //
 // Cache invalidation:
 // chi_cmb and f_K(chi_cmb) are computed on the first call (fchi_cmb is

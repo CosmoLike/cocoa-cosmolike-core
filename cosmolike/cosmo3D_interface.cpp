@@ -68,8 +68,9 @@ void init_cosmo_runmode(const bool is_linear)
 // It then bumps cosmology.random so every table keyed on the cosmology
 // rebuilds. Unchanged inputs leave the cache key alone.
 //
-// Validation: hubble > 0, omega_nu_h2 >= 0 and Omega_nu < Omega_m,
-// else critical() + exit(1).
+// Validation, each failure critical() + exit(1): every input finite;
+// hubble > 0, Omega_m > 0, Omega_b >= 0, omega_nu_h2 >= 0 and
+// Omega_nu < Omega_m.
 //
 // Parameters:
 //   omega_matter - Omega_m today, massive neutrinos included
@@ -261,8 +262,9 @@ void set_distances(
 // f_growth/growfac and friends), NaN-scans during the parallel fill, and
 // bumps cosmology.random. Unchanged input leaves the cache key alone.
 //
-// Validation: equal input sizes and at least five nodes (the stencil's
-// width), else critical() + exit(1); NaN entries abort inside the fill.
+// Validation, each failure critical() + exit(1): equal input sizes; at
+// least five nodes (the stencil's width); every z and G finite and every
+// G > 0, checked before the change detection.
 //
 // Parameters:
 //   io_z - redshift grid
@@ -365,16 +367,11 @@ void set_growth(
     // midpoint, so elsewhere in the bracket it is wrong by G''*dz/2, an
     // error that shrinks only like the node spacing, not its square.
     //
-    // Measured against CAMB (growth at k = 0.05/Mpc), the slope misses f
-    // by 1.6e-3 on the likelihoods' dense 1D grid (dz = 0.003) and by
-    // 1.2e-2 on the coarse 2D grid (dz = 0.029).
-    //
     // The five-point stencil is exact for polynomials up to degree four,
     // so at the nodes its error shrinks like dz^4. What remains is the
-    // linear read of f between nodes, f''*dz^2/8: 1.6e-5 on the dense
-    // grid below z = 3, 100 times smaller.
+    // linear read of f between nodes, f''*dz^2/8.
     //
-    // Above z = 3 the error, about 1e-3, comes from the G values
+    // Above z = 3 the remaining error comes from the G values
     // themselves (the likelihoods sample them from cobaya's spline
     // through CAMB's 35 transfer redshifts on [3, 50)), not from the
     // stencil.
@@ -476,13 +473,15 @@ void set_growth(
 // the z axis may be piecewise uniform; p_lin uses the stored metadata for
 // direct indexing.
 //
-// Validation: io_lnP size must equal nk * nz, else critical() + exit(1).
+// Validation, each failure critical() + exit(1): both axes nonempty and
+// shorter than INT_MAX; io_lnP size equal to nk * nz (the product
+// checked for size_t overflow first); every axis node and value finite.
 //
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_lin, io_lnP[static_cast<size_t>(i)*nz+j] = ln P(k_i, z_j),
-//               P in (Mpc/h)^3
+//   io_lnP    - flattened ln P_lin, io_lnP[i*nz + j] = ln P(k_i, z_j), P
+//               in (Mpc/h)^3
 //
 // Returns:
 //   void
@@ -651,15 +650,19 @@ void set_linear_power_spectrum(
 // scan): allocates it if needed, fills it (NaN scan) and bumps
 // cosmology.random. Unchanged input leaves the cache key alone.
 //
-// Validation: io_lnP size = nk * nz; lnPL installed with nk = io_log10k
-// size and nz = io_z size; each axis node equal to lnPL's (fdiff); no
-// NaN. Else critical() + exit(1).
+// An empty io_lnP removes the table: it frees an installed P_cb table
+// and bumps cosmology.random, or does nothing when none is installed.
+//
+// Validation, each failure critical() + exit(1): the axis sizes and the
+// finite values of set_linear_power_spectrum; io_lnP size = nk * nz;
+// lnPL installed with nk = io_log10k size and nz = io_z size; each axis
+// node equal to lnPL's (fdiff).
 //
 // Parameters:
 //   io_log10k - log10 k grid (h/Mpc), lnPL's
 //   io_z      - redshift grid, lnPL's
-//   io_lnP    - flattened ln P_cb, io_lnP[static_cast<size_t>(i)*nz+j] = ln P_cb(k_i, z_j),
-//               (Mpc/h)^3
+//   io_lnP    - flattened ln P_cb, io_lnP[i*nz + j] = ln P_cb(k_i, z_j),
+//               in (Mpc/h)^3; empty to remove the table
 //
 // Returns:
 //   void
@@ -681,7 +684,7 @@ void set_linear_power_spectrum_cb(
     return;
   }
 
-  // --- 1. THE GRID MUST BE lnPL's ---
+  // --- 1. VALID INPUT ON THE GRID OF lnPL ---
   if (io_z.size() == 0 || io_log10k.size() == 0 ||
       io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
@@ -781,12 +784,14 @@ void set_linear_power_spectrum_cb(
 // direct indexing (consumed by p_nonlin), NaN scan during
 // the parallel fill, and a cosmology.random bump on update.
 //
-// Validation: io_lnP size must equal nk * nz, else critical() + exit(1).
+// Validation: the checks of set_linear_power_spectrum (nonempty axes
+// shorter than INT_MAX, io_lnP size = nk * nz, finite nodes and values),
+// else critical() + exit(1).
 //
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_nonlin, io_lnP[static_cast<size_t>(i)*nz+j] = ln P(k_i, z_j),
+//   io_lnP    - flattened ln P_nonlin, io_lnP[i*nz + j] = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
 // Returns:
@@ -937,17 +942,24 @@ void set_non_linear_power_spectrum(
 //
 // A boost above 1 multiplies the intervals of each grid by m, the boost
 // rounded up to a power of two and capped at 16. A boost at or below 1
-// sets each node count to ceil(baseline * boost).
+// sets each node count to ceil(baseline * boost). Every new count is at
+// least 4 (checked_grid_nodes).
 //
-// Side effects: writes the three Ntable sizes, and captures their
-// baselines on the first call of a setup.
+// Side effects: writes the three Ntable sizes. The baselines are the
+// three sizes found at the first call after reset_Ntable_struct advances
+// ntable_reset_epoch; later calls of the same setup scale those, so
+// repeated boosts never compound.
+//
+// Validation: accuracy_boost finite and > 0, and every new size in
+// [4, INT_MAX]; else critical() + exit(1).
 //
 // Cache invalidation:
 // none here. The project's init_accuracy_boost binding updates
 // Ntable.random after all grids are set. That rebuilds these tables.
 //
 // Parameters:
-//   accuracy_boost - positive multiplier (validate_accuracy_boost checks it)
+//   accuracy_boost - positive multiplier (checked here and by
+//                    validate_accuracy_boost)
 //
 // Returns:
 //   void
@@ -967,11 +979,13 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
   // Node counts (baseline - 1)*m + 1 keep every coarser grid's nodes a
   // subset of every finer grid's, so a boost comparison sees only added
   // resolution, never re-placed nodes.
-  // A setup captures these sizes once, before scaling any of them.
+  // A setup captures these sizes once, before scaling any of them: the
+  // first call after reset_Ntable_struct finds a new ntable_reset_epoch.
+  // Each of the three sizes keeps its own baseline.
   static uint64_t seen_epoch = 0;
-  static int base_nr = 0;  // ln R nodes
-  static int base_na = 0;  // scale-factor rows
-  static int base_ninv = 0;  // inverse nodes per row
+  static int base_nr = 0;    // sigma_gauss_nr: ln R nodes
+  static int base_na = 0;    // sigma_gauss_na: scale-factor rows
+  static int base_ninv = 0;  // sigma_gauss_ninv: inverse nodes per row
   if (seen_epoch != ntable_reset_epoch) {
     base_nr = Ntable.sigma_gauss_nr;
     base_na = Ntable.sigma_gauss_na;

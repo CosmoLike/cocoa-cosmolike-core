@@ -5,10 +5,13 @@
 // of that file lists what stays here and what basics_interface and the
 // nine physics interfaces own.
 //
+// Before the sections: cosmology_column, the NumPy input view that the
+// cosmology setters of each project's interface.cpp read.
+//
 // Sections, in the order of a likelihood setup. First the setters:
 //   - INIT FUNCTIONS: initial_setup, validation of the global accuracy
-//     boost (validate_accuracy_boost) and the
-//     binning, probe and survey setters;
+//     boost (validate_accuracy_boost) and the binning, probe and survey
+//     setters;
 //   - SET FUNCTIONS: the shear calibration (the photo-z nuisance setters
 //     are in redshift_spline_interface.cpp);
 //   - COMPUTE FUNCTIONS: angular bin centers and the baryon-PC addition.
@@ -48,6 +51,30 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// ---------------------------------------------------------------------------
+// View a one-dimensional float64 NumPy array as a std::span for one call.
+//
+// The CosmologyArray parameter (generic_interface.hpp) has already made
+// the array C-contiguous float64, converting a list, a strided array or
+// another dtype into a new array. A contiguous float64 array arrives
+// unconverted, so its data address can still be unaligned (for example a
+// view into a byte buffer at an odd offset): the second check refuses
+// it.
+//
+// Ownership: the span is a pointer and a length into the array's memory.
+// It owns nothing and is valid only while the Python call that passed the
+// array runs. A setter that keeps values copies them into its C table.
+//
+// Validation: one dimension, and data aligned for double; else
+// pybind11::value_error, a Python ValueError naming the argument.
+//
+// Parameters:
+//   array - the converted NumPy argument
+//   name  - the argument name used in the error message
+//
+// Returns:
+//   a read-only span over the array.size() values of the array
+// ---------------------------------------------------------------------------
 std::span<const double> cosmology_column(
     const CosmologyArray& array, const char* name)
 {
@@ -139,8 +166,9 @@ std::span<const double> cosmology_column(
 // Tables and lists outside the structs:
 //   - the two variance workspaces of cosmo3D.c and their FFTW plans
 //     (reset_variance_tables);
-//   - the n(z) file-selection caches of redshift_spline_interface.cpp
-//     (marked stale by reset_Ntable_struct);
+//   - the n(z) file-selection caches of redshift_spline_interface.cpp:
+//     reset_Ntable_struct advances ntable_reset_epoch, so the next
+//     sample install reloads;
 //   - the gg cross-pair list and the k window (reset_gg_cross_pairs,
 //     reset_gg_kwin_struct, both in structs.c).
 //
@@ -158,8 +186,9 @@ std::span<const double> cosmology_column(
 //   - the baryon principal components (BaryonScenario::reset);
 //   - the point masses (PointMass, set to an empty vector).
 //
-// reset_Ntable_struct advances ntable_reset_epoch. Each grid captures
-// the new setup's sizes the first time a boost reaches it.
+// reset_Ntable_struct advances ntable_reset_epoch. Each boosted grid
+// then captures the new setup's unboosted size the first time a boost,
+// or a local refinement that shares the grid, reaches it.
 //
 // Parameters:
 //   (none)
@@ -283,14 +312,10 @@ void validate_accuracy_boost(
 // reallocates like.ell with the Ncl log-spaced bin centers
 //   ell_i = exp(ln(lmin) + (i + 0.5) dlnl),  dlnl = ln(lmax/lmin)/Ncl.
 //
-// No cache key is bumped here, unlike init_binning_fourier_ells below,
-// even though the gg-cross stash of nonlimber/cosmo2D_nonlimber.c holds
-// values at the band centers and keys on Ntable.random.
-//
-// That stash is filled and consumed within one evaluation, so the first
-// evaluation after a binning change rebuilds it at the new centers. A
-// mid-run binning switch that must reach the keyed caches goes through
-// init_binning_fourier_ells.
+// Cache invalidation:
+// bumps Ntable.random on every call, so the projection tables and the
+// gg-cross stash of nonlimber/cosmo2D_nonlimber.c (values at the band
+// centers, keyed on Ntable.random) rebuild at the new centers.
 //
 // The Fourier data vectors hand like.ell on every call to the Limber
 // *_nointerp_ells functions of cosmo2D.c and to the non-Limber
@@ -298,13 +323,16 @@ void validate_accuracy_boost(
 // (C_gg_tomo_ells hands the low-rank case to
 // nonlimber/cosmo2D_nonlimber_svd.c).
 //
-// Validation: nells > 0 and 0 < lmin < lmax, else critical() + exit(1).
+// Validation: nells > 0, 0 < lmin < lmax, and lmax_shear > 0 or -1;
+// else critical() + exit(1).
 //
 // Parameters:
 //   nells      - number of band powers (> 0), written to like.Ncl
 //   lmin       - lowest multipole (like.lrange[RANGE_MIN])
 //   lmax       - highest multipole (like.lrange[RANGE_MAX])
-//   lmax_shear - highest shear-shear multipole (like.lmax_shear)
+//   lmax_shear - highest shear-shear multipole (like.lmax_shear); -1
+//                when no shear block uses it (Fourier bins for kk alone
+//                in a real-space project)
 //
 // Returns:
 //   void
@@ -381,16 +409,18 @@ void init_binning_fourier(
 // nonlimber/cosmo2D_nonlimber_fkem.c) reads like.ell and cannot tell the
 // two inits apart.
 //
-// Validation: at least one center; every center finite, positive, at
-// most INT_MAX and strictly increasing; else critical() + exit(1).
+// Validation: lmax_shear > 0 or -1; between 1 and INT_MAX centers;
+// every center finite, positive, at most INT_MAX and strictly
+// increasing; else critical() + exit(1).
 //
 // Cache invalidation:
-// bumps Ntable.random when the centers changed.
+// bumps Ntable.random when the centers or lmax_shear changed.
 //
 // Parameters:
 //   ells       - the band-power centers, in increasing order (need not
 //                be integers)
-//   lmax_shear - highest shear-shear multipole (like.lmax_shear)
+//   lmax_shear - highest shear-shear multipole (like.lmax_shear); -1
+//                when no shear block uses it
 //
 // Returns:
 //   void
@@ -625,8 +655,8 @@ void init_probes(std::string possible_probes)
 // Set the survey identity: survey.name (trimmed, lowercased), survey.area
 // (deg^2) and survey.sigma_e. No cache key is bumped.
 //
-// Validation: name non-empty and shorter than CHAR_MAX_SIZE, else
-// critical() + exit(1).
+// Validation: name non-empty and shorter than CHAR_MAX_SIZE, area finite
+// and > 0, sigma_e finite and >= 0; else critical() + exit(1).
 //
 // Parameters:
 //   surveyname - survey label (trimmed and lowercased before storing)
@@ -716,8 +746,8 @@ void set_nuisance_shear_calib(const vector& shear_m)
 // with th_min and th_max the edges of bin i, over Ntable.Ntheta bins
 // spanning [Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]].
 //
-// Validation: Ntheta and the (vtmin, vtmax) range must be set (via
-// init_binning_real_space), else critical() + exit(1).
+// Validation: Ntheta > 0 and a finite range 0 < vtmin < vtmax, both set
+// by init_binning_real_space; else critical() + exit(1).
 //
 // Parameters:
 //   (none)
@@ -768,16 +798,22 @@ vector compute_binning_real_space()
 // through unchanged. The PCs are copied once (get_pcs), and the mask is
 // read once per row.
 //
-// Validation: PCs set; dv as long as the loaded layout (IP::get_ndata);
-// PC column count >= size of Q; PC row count == size of dv; else
-// critical() + exit(1).
+// Ownership: Q and dv may view NumPy memory lent for this call. Neither
+// is changed; the sum goes into a new vector that owns its memory.
+//
+// Validation:
+//   - PCs set; dv as long as the loaded layout (IP::get_ndata); PC
+//     column count >= size of Q; PC row count == size of dv; else
+//     critical() + exit(1);
+//   - every entry of Q, dv and the PCs finite, else
+//     std::invalid_argument (a Python ValueError).
 //
 // Parameters:
 //   Q  - PC amplitudes (one per principal component used)
 //   dv - data vector to contaminate (full length)
 //
 // Returns:
-//   the contaminated data vector (modified copy of dv)
+//   the contaminated data vector, a new vector (dv is unchanged)
 // ---------------------------------------------------------------------------
 vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
 {
@@ -809,13 +845,15 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
     exit(1);
   }
 
-  // Only the retained rows change; Q may use fewer PCs than are stored.
+  // A nonfinite entry would put NaN or infinity into the result. The
+  // exception reaches Python as a ValueError.
   if (!Q.is_finite() || !dv.is_finite() || !pcs.is_finite()) {
     throw std::invalid_argument("Nonfinite baryon PC input");
   }
 
-  // An input array can belong to Python. Never return a view of that array
-  // or add the correction to the caller's unmodified prediction.
+  // dv can view an array that belongs to Python. Copy it, so the result
+  // owns its memory and the caller's prediction stays unchanged. Only the
+  // retained rows change; Q may use fewer PCs than are stored.
   vector result(dv);
   for (arma::uword j=0; j<dv.n_elem; j++) {
     if (survey.get_mask(j)) {
@@ -1300,11 +1338,17 @@ static bool is_npy_file(const std::string& file_name)
 //
 // Validation, each failure critical() + exit(1):
 //   - a big-endian host;
-//   - a file that cannot be opened, or that ends before the payload does;
+//   - a file that cannot be opened, or that ends inside the lead bytes or
+//     the header;
 //   - a major version other than 1, 2 or 3; a header length of 0 or above
 //     1 MiB;
-//   - a header that is not a C-ordered 1-D '<f8' array of n(n+1)/2 entries;
-//   - any byte left after those n(n+1)/2 doubles.
+//   - n <= 0, or an n whose n(n+1)/2 doubles or (n(n+1)/2 x 3) table
+//     would not fit in a stream size, size_t bytes or arma::uword;
+//   - a header that is not exactly {'descr': '<f8', 'fortran_order':
+//     False, 'shape': (n(n+1)/2,)}: the three keys once each, in any
+//     order, with an optional trailing comma and no other key;
+//   - a payload whose byte count is not n(n+1)/2 x 8, checked before the
+//     vector is allocated (so a file with bytes left over fails too).
 //
 // The caller checks the magic bytes with is_npy_file; this function does not
 // check them again.
@@ -1400,6 +1444,11 @@ static matrix read_npy_packed_upper_cov(
 
   // The header is a Python dictionary with three fields. Ignore only
   // spacing outside quoted strings, and match each field exactly once.
+  //
+  // compact keeps every character inside quotes and drops whitespace
+  // outside them: each ' toggles quoted, so "{'descr': '<f8', ...}"
+  // becomes "{'descr':'<f8',...}" while a space inside a quoted value
+  // (for example ' <f8') stays and makes that field fail to match.
   std::string compact;
   bool quoted = false;
   for (char ch : header) {
@@ -1411,8 +1460,9 @@ static matrix read_npy_packed_upper_cov(
     }
   }
 
-  // n is a positive int. Widen both operands before multiplying and
-  // check the byte count of the packed vector and the three-column table.
+  // n must be positive. Widen it to 64 bits before n (n + 1)/2, then
+  // check that the packed bytes fit a stream size and that the
+  // (npacked x 3) table fits size_t bytes and arma::uword elements.
   if (n <= 0) {
     critical("{}: invalid covariance dimension {}", fname, n);
     exit(1);
@@ -1430,6 +1480,10 @@ static matrix read_npy_packed_upper_cov(
   std::array<std::string_view, 3> fields = {
     "'descr':'<f8'", "'fortran_order':False", shape
   };
+  // Walk the compact header: '{', then three fields separated by ',',
+  // then '}' or ',}'. Each step drops one separator ('{' or ',') and
+  // matches the next text against the fields not yet seen; a matched
+  // field is emptied, so it cannot match a second time.
   std::string_view rest(compact);
   bool valid = rest.starts_with("{");
   for (size_t i = 0; valid && i < fields.size(); ++i) {
@@ -1520,8 +1574,10 @@ static matrix read_npy_packed_upper_cov(
 //     [0, ndata); a non-finite entry or sum;
 //   - a non-positive or non-finite variance on any row, masked or not,
 //     except a forced zero, whose variance may be exactly 0;
+//   - a covariance that is not finite after the block divisors;
 //   - a retained correlation matrix that is not positive definite, a
-//     failed solve, or max |R R^-1 - I| >= 1e-8.
+//     failed solve, or max |R R^-1 - I| >= 1e-8;
+//   - an inverse that is not finite in data units.
 //
 // The factorization, solve and residual run on one BLAS thread
 // (set_blas_single_threaded, ScopedSerialAlgebra in basics_interface.hpp).
@@ -1823,6 +1879,10 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
 // is enabled, the (lens, source) bins (ZL(n), ZS(n)) of every gs pair
 // also go into layout.bin_pairs, so a different pair selection of the
 // same size changes the layout.
+//
+// An enabled Fourier ss block needs like.lmax_shear > 0 (else critical()
+// + exit(1)) and records it in layout.shear_band_limit, so a different
+// shear cut also changes the layout.
 //
 // Parameters:
 //   layout - the layout to extend; the CMB and cluster interfaces append
@@ -2187,7 +2247,8 @@ vector compute_3x2pt(Space space)
 //   - bumps cosmology.random before every prediction and at the end, so
 //     the tables built from P(k) rebuild at each scenario switch;
 //   - leaves the baryon scenario cleared (reset_bary_struct): any
-//     contamination set before the call is gone;
+//     contamination set before the call is gone. This holds also when a
+//     scenario reload or a prediction throws (RestoreMatterPower below);
 //   - does not store the PCs: the caller passes them to
 //     BaryonScenario::set_pcs (the set_baryon_pcs binding).
 //
@@ -2226,11 +2287,12 @@ matrix compute_baryon_pcas(vector (*predict)())
 
   // --- 1. CHOLESKY FACTOR OF THE COVARIANCE ---
 
-  // The factorization runs on one thread (ScopedSerialAlgebra: the
-  // OpenMP OpenBLAS resizes its team on every call outside a parallel
-  // region, and its threaded factorizations can return wrong results).
-  // The scope closes before the scenario loop below, whose data-vector
-  // evaluations keep the full CosmoLike team.
+  // The factorization runs on one thread: set_blas_single_threaded caps a
+  // pthreads OpenBLAS, and ScopedSerialAlgebra caps the OpenMP team that
+  // an OpenMP OpenBLAS reads on every call outside a parallel region (its
+  // threaded factorizations can return wrong results). The scope closes
+  // before the scenario loop below, whose data-vector evaluations keep
+  // the full CosmoLike team.
   debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
   set_blas_single_threaded();
   matrix chol_lower;
@@ -2262,6 +2324,11 @@ matrix compute_baryon_pcas(vector (*predict)())
   {
     // Table reloads or predictions may throw. Always leave the next call
     // with dark-matter-only power and a new cosmology key.
+    //
+    // restore is a local object whose destructor does that work. C++
+    // runs the destructor when this scope closes, after the last
+    // scenario or while an exception leaves the scope (RAII). A
+    // critical() + exit(1) ends the process and skips it.
     struct RestoreMatterPower {
       ~RestoreMatterPower() {
         reset_bary_struct();
@@ -2330,6 +2397,10 @@ matrix compute_baryon_pcas(vector (*predict)())
 // in c/H0 distance units per Msun/h; the 1e13 then puts the sampled
 // amplitude B_zl in units of 10^13 Msun/h, and the returned gamma_t
 // is dimensionless.
+//
+// Validation, each failure critical() + exit(1): a point mass stored for
+// lens bin zl; zs in [0, shear_nbin); theta finite and > 0; a finite,
+// positive lens distance chi_l.
 //
 // Parameters:
 //   zl    - lens tomographic bin

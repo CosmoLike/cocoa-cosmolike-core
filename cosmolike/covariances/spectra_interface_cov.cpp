@@ -156,6 +156,7 @@ static py::dict covariance_limber_spectra(
     const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   )
 {
+  // Both borrowed arrays must be aligned, ordinary NumPy arrays.
   storage_cov(ell, "ell");
   storage_cov(a_edges, "a_edges");
 
@@ -201,7 +202,9 @@ static py::dict covariance_limber_spectra(
   }
 
   // C accepts only finite ell >= 1, where the shear spin factor
-  // sqrt[(ell-1)ell(ell+1)(ell+2)] is real; check every entry here.
+  // sqrt[(ell-1)ell(ell+1)(ell+2)] is real; check every entry here. The
+  // bound ell < 1e77 keeps that product, of order ell^4, below the
+  // largest double (about 1.8e308).
   for (py::ssize_t index=0; index<ell.size(); index++) {
     if (!std::isfinite(ell.data()[index])
         || ell.data()[index] < 1.0
@@ -217,9 +220,11 @@ static py::dict covariance_limber_spectra(
   // width between the far boundary and the observer at a=1.
   require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min, "covariance_limber_spectra");
 
-  // Only the supported Gauss-Legendre sizes are accepted (GSL stores
-  // the rules through 1024 nodes and generates 2048-8192 when the
-  // descriptor is allocated).
+  // radial_inputs_cov places nquad nodes in each of the npanel panels,
+  // and the node count npanel*nquad must fit an int; nquad > 0 guards
+  // the division. Then only the supported Gauss-Legendre sizes are
+  // accepted (GSL stores the rules through 1024 nodes and generates
+  // 2048-8192 when the descriptor is allocated).
   if (nquad > 0 && a_edges.size()-1 > INT_MAX/nquad) {
     critical("{}: radial node count exceeds int range", "radial_inputs_cov");
     exit(1);
@@ -310,6 +315,8 @@ static py::dict covariance_limber_spectra(
 
   // --- 1. ALLOCATE ONE SPECTRUM PER UNORDERED FIELD PAIR ---
 
+  // The field and pair counts are formed in 64 bits and must fit an int
+  // (checked_count_cov, covariances/dimensions_cov.hpp).
   const int nfield = checked_count_cov(std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
   const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = checked_count_cov(ell.size(), "ell");
