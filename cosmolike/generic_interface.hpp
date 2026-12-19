@@ -1,5 +1,8 @@
 #pragma once
 
+#include <span>
+#include <pybind11/numpy.h>
+
 // ---------------------------------------------------------------------------
 // generic_interface: the optical (3x2pt) layer of the C++ interface
 // ---------------------------------------------------------------------------
@@ -86,6 +89,15 @@
 
 namespace cosmolike_interface
 {
+// A list or strided input is converted once by pybind11. An ordinary
+// contiguous float64 array stays in NumPy. The span borrows its memory
+// only until the Python call returns. The C tables own all saved values.
+using CosmologyArray = pybind11::array_t<
+    double, pybind11::array::c_style | pybind11::array::forcecast>;
+
+std::span<const double> cosmology_column(
+    const CosmologyArray& array, const char* name);
+
 // ---------------------------------------------------------------------------
 // Struct DataVectorBlock and Class DataVectorLayout
 // ---------------------------------------------------------------------------
@@ -381,7 +393,7 @@ void init_survey(
 
 // multiplicative shear bias m, one per source bin
 void set_nuisance_shear_calib(
-    arma::Col<double> shear_m
+    const arma::Col<double>& shear_m
   );
 
 // area-weighted centers of the angular bins (rad)

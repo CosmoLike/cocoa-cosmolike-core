@@ -25,7 +25,7 @@ int get_fastpt_nodes();
 // kmax and cutoff in h/Mpc, the spectra and sigma4 in (Mpc/h)^3. They are
 // stored in code units: k times coverH0, spectra over coverH0^3.
 void set_IA_PS(
-    arma::Col<double> PS,
+    const arma::Col<double>& PS,
     const double kmin,
     const double kmax,
     const double cutoff,
@@ -33,7 +33,7 @@ void set_IA_PS(
   );
 
 void set_bias_PS(
-    arma::Col<double> PS,
+    const arma::Col<double>& PS,
     const double kmin,
     const double kmax,
     const double cutoff,

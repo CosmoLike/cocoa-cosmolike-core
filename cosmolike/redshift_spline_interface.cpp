@@ -1050,7 +1050,7 @@ void set_source_sample(arma::Mat<double> input_table)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_shear_photoz(vector photoz_shift_s)
+void set_nuisance_shear_photoz(const vector& photoz_shift_s)
 {
   static constexpr std::string_view fname = "set_nuisance_shear_photoz"sv;
   debug("{}: {}", fname, errbegins);
@@ -1105,7 +1105,7 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_clustering_photoz(vector photoz_shift_l)
+void set_nuisance_clustering_photoz(const vector& photoz_shift_l)
 {
   static constexpr std::string_view fname = "set_nuisance_clustering_photoz"sv;
   debug("{}: {}", fname, errbegins);
@@ -1163,7 +1163,7 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
+void set_nuisance_clustering_photoz_stretch(const vector& photoz_stretch_l)
 {
   static constexpr std::string_view fname =
       "set_nuisance_clustering_photoz_stretch"sv;

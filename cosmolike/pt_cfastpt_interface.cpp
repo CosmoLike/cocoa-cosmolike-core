@@ -166,7 +166,7 @@ int get_fastpt_nodes()
 //   void
 // ---------------------------------------------------------------------------
 void set_IA_PS(
-    vector PS,
+    const vector& PS,
     const double kmin,
     const double kmax,
     const double cutoff,
@@ -315,7 +315,7 @@ void set_IA_PS(
 //   void
 // ---------------------------------------------------------------------------
 void set_bias_PS(
-    vector PS,
+    const vector& PS,
     const double kmin,
     const double kmax,
     const double cutoff,

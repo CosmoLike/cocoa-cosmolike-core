@@ -158,7 +158,7 @@ void init_bias(vector bias_z_evol_model)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-static void set_nuisance_linear_bias(vector B1)
+static void set_nuisance_linear_bias(const vector& B1)
 {
   static constexpr std::string_view fname = "set_nuisance_linear_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -209,7 +209,7 @@ static void set_nuisance_linear_bias(vector B1)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_nonlinear_bias(vector B1, vector B2)
+void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
 {
   static constexpr std::string_view fname = "set_nuisance_nonlinear_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -270,7 +270,7 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_magnification_bias(vector B_MAG)
+void set_nuisance_magnification_bias(const vector& B_MAG)
 {
   static constexpr std::string_view fname = "set_nuisance_magnification_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -319,7 +319,7 @@ void set_nuisance_magnification_bias(vector B_MAG)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
+static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
 {
   static constexpr std::string_view fname = "set_nuisance_nonlocal_bias"sv;
   debug("{}: {}", fname, errbegins);
@@ -375,7 +375,7 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
 //   void
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_fastpt(
-    vector B1, vector B2, vector B_MAG, vector B3nl, vector BK)
+    const vector& B1, const vector& B2, const vector& B_MAG, const vector& B3nl, const vector& BK)
 {
   set_nuisance_linear_bias(B1);
   set_nuisance_nonlinear_bias(B1, B2);
@@ -411,7 +411,7 @@ void set_nuisance_bias_fastpt(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
+void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
 {
   static constexpr std::string_view fname =
       "set_nuisance_nonlinear_bias_tidal"sv;
@@ -488,8 +488,8 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_bias_fastpt_tidal(vector B1, vector B2, vector BS2,
-                                    vector B_MAG, vector B3nl, vector BK)
+void set_nuisance_bias_fastpt_tidal(const vector& B1, const vector& B2, const vector& BS2,
+                                    const vector& B_MAG, const vector& B3nl, const vector& BK)
 {
   set_nuisance_linear_bias(B1);
   set_nuisance_nonlinear_bias_tidal(B2, BS2);
@@ -522,7 +522,7 @@ void set_nuisance_bias_fastpt_tidal(vector B1, vector B2, vector BS2,
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_bias_alpha2(vector A2)
+void set_nuisance_bias_alpha2(const vector& A2)
 {
   static constexpr std::string_view fname = "set_nuisance_bias_alpha2"sv;
   debug("{}: {}", fname, errbegins);
@@ -579,7 +579,7 @@ void set_nuisance_bias_alpha2(vector A2)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_bias_selection(vector ASEL)
+void set_nuisance_bias_selection(const vector& ASEL)
 {
   static constexpr std::string_view fname = "set_nuisance_bias_selection"sv;
   debug("{}: {}", fname, errbegins);

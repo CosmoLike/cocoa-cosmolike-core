@@ -162,7 +162,7 @@ void init_IA_fastpt(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_IA(vector A1, vector A2, vector BTA)
+void set_nuisance_IA(const vector& A1, const vector& A2, const vector& BTA)
 {
   static constexpr std::string_view fname = "set_nuisance_IA"sv;
   debug("{}: {}", fname, errbegins);

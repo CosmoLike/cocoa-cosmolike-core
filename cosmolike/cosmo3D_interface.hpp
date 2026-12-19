@@ -1,7 +1,6 @@
 #pragma once
 
-#include <carma.h>
-#include <armadillo>
+#include <span>
 
 namespace cosmolike_interface
 {
@@ -25,37 +24,37 @@ void set_cosmological_parameters(
 // comoving distance table chi(z): both columns have the same length
 // (at least 5 nodes)
 void set_distances(
-    arma::Col<double> io_z,  // redshift nodes
-    arma::Col<double> io_chi // chi(z) in Mpc/h
+    std::span<const double> io_z,  // redshift nodes
+    std::span<const double> io_chi // chi(z) in Mpc/h
   );
 
 // growth table G(z), with D = G*a (at least 5 nodes)
 void set_growth(
-    arma::Col<double> io_z, // redshift nodes
-    arma::Col<double> io_G  // G(z), dimensionless
+    std::span<const double> io_z, // redshift nodes
+    std::span<const double> io_G  // G(z), dimensionless
   );
 
 // linear P(k, z): io_lnP(i*nz + j) = ln P(k_i, z_j), P in (Mpc/h)^3; the
 // log10 k axis must be uniform
 void set_linear_power_spectrum(
-    arma::Col<double> io_log10k, // log10 of k in h/Mpc, nk nodes
-    arma::Col<double> io_z,      // redshift nodes, nz nodes
-    arma::Col<double> io_lnP     // nk*nz values, z index fastest
+    std::span<const double> io_log10k, // log10 of k in h/Mpc, nk nodes
+    std::span<const double> io_z,      // redshift nodes, nz nodes
+    std::span<const double> io_lnP     // nk*nz values, z index fastest
   );
 
 // ln P_cb (cold dark matter + baryons) on the grid of the linear P(k);
 // call after set_linear_power_spectrum. Same layout and units.
 void set_linear_power_spectrum_cb(
-    arma::Col<double> io_log10k,
-    arma::Col<double> io_z,
-    arma::Col<double> io_lnP
+    std::span<const double> io_log10k,
+    std::span<const double> io_z,
+    std::span<const double> io_lnP
   );
 
 // nonlinear P(k, z): same layout and units as set_linear_power_spectrum
 void set_non_linear_power_spectrum(
-    arma::Col<double> io_log10k,
-    arma::Col<double> io_z,
-    arma::Col<double> io_lnP
+    std::span<const double> io_log10k,
+    std::span<const double> io_z,
+    std::span<const double> io_lnP
   );
 
 // Rescale the Gaussian variance and inverse-variance grids. The caller

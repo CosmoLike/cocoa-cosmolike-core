@@ -48,6 +48,18 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+std::span<const double> cosmology_column(
+    const CosmologyArray& array, const char* name)
+{
+  if (1 != array.ndim()) {
+    throw pybind11::value_error(std::string(name) + " must be one-dimensional");
+  }
+  if (0 != reinterpret_cast<uintptr_t>(array.data()) % alignof(double)) {
+    throw pybind11::value_error(std::string(name) + " needs aligned float64 data");
+  }
+  return {array.data(), static_cast<size_t>(array.size())};
+}
+
 
 // ---------------------------------------------------------------------------
 // INIT FUNCTIONS
@@ -672,7 +684,7 @@ void init_survey(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_shear_calib(vector shear_m)
+void set_nuisance_shear_calib(const vector& shear_m)
 {
   static constexpr std::string_view fname = "set_nuisance_shear_calib"sv;
   debug("{}: {}", fname, errbegins);

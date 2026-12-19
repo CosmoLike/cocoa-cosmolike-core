@@ -6,12 +6,12 @@
 #include "cosmolike/cosmo3D.h"
 
 #include <algorithm>
+#include <span>
 #include <climits>
 #include <cmath>
 #include <cstring>
 
 using namespace std::literals;
-using vector = arma::Col<double>;
 using spdlog::debug;
 using spdlog::critical;
 
@@ -167,7 +167,10 @@ void set_cosmological_parameters(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_distances(vector io_z, vector io_chi)
+void set_distances(
+    std::span<const double> io_z,
+    std::span<const double> io_chi
+  )
 {
   static constexpr std::string_view fname = "set_distances"sv;
   debug("{}: Begins", "set_distances");
@@ -175,36 +178,36 @@ void set_distances(vector io_z, vector io_chi)
   // Validation: the z and chi columns pair up node by node, and the
   // table needs at least five nodes.
   bool debug_fail = false;
-  if (io_z.n_elem != io_chi.n_elem) [[unlikely]] {
+  if (io_z.size() != io_chi.size()) [[unlikely]] {
     debug_fail = true;
   }
   else {
-    if (io_z.n_elem == 0) [[unlikely]] {
+    if (io_z.size() == 0) [[unlikely]] {
       debug_fail = true;
     }
   }
   if (debug_fail) [[unlikely]] {
     critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
-             io_z.n_elem, io_chi.n_elem);
+             io_z.size(), io_chi.size());
     exit(1);
   }
-  if(io_z.n_elem < 5) [[unlikely]] {
+  if(io_z.size() < 5) [[unlikely]] {
     critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
-             io_z.n_elem, io_chi.n_elem);
+             io_z.size(), io_chi.size());
     exit(1);
   }
 
   // Change detection: compare the size, then every entry (fdiff). An
   // unchanged table keeps cosmology.random, so no downstream cache rebuilds.
   int cache_update = 0;
-  if (cosmology.chi_nz != static_cast<int>(io_z.n_elem) ||
+  if (cosmology.chi_nz != static_cast<int>(io_z.size()) ||
       NULL == cosmology.chi) {
     cache_update = 1;
   }
   else {
     for (int i=0; i<cosmology.chi_nz; i++) {
-      if (fdiff(cosmology.chi[0][i], io_z(i)) ||
-          fdiff(cosmology.chi[1][i], io_chi(i))) {
+      if (fdiff(cosmology.chi[0][i], io_z[i]) ||
+          fdiff(cosmology.chi[1][i], io_chi[i])) {
         cache_update = 1;
         break;
       }
@@ -213,14 +216,14 @@ void set_distances(vector io_z, vector io_chi)
   if (1 == cache_update || 1 == force_cache_update_test) {
     // Allocation, then the uniform segments of the z axis that chi_all
     // uses for its direct-index lookup.
-    cosmology.chi_nz = static_cast<int>(io_z.n_elem);
+    cosmology.chi_nz = static_cast<int>(io_z.size());
     if (cosmology.chi != NULL) {
       free(cosmology.chi);
     }
     cosmology.chi = (double**) malloc2d(2, cosmology.chi_nz);
 
     cosmology.chi_z_nseg = detect_uniform_segments(
-        io_z.memptr(), cosmology.chi_nz, GRID_SEGMENT_TOLERANCE,
+        io_z.data(), cosmology.chi_nz, GRID_SEGMENT_TOLERANCE,
         MAX_GRID_SEGMENTS,
         cosmology.chi_z_seg_start, cosmology.chi_z_seg_len,
         cosmology.chi_z_seg_xmin,  cosmology.chi_z_seg_inv_dx,
@@ -230,11 +233,11 @@ void set_distances(vector io_z, vector io_chi)
     int invalid_index = INT_MAX;
     #pragma omp parallel for schedule(static) reduction(min:invalid_index)
     for (int i=0; i<cosmology.chi_nz; i++) {
-      if (std::isnan(io_z(i)) || std::isnan(io_chi(i))) {
+      if (std::isnan(io_z[i]) || std::isnan(io_chi[i])) {
         invalid_index = std::min(invalid_index, i);
       }
-      cosmology.chi[0][i] = io_z(i);
-      cosmology.chi[1][i] = io_chi(i);
+      cosmology.chi[0][i] = io_z[i];
+      cosmology.chi[1][i] = io_chi[i];
     }
     if (invalid_index != INT_MAX) {
       critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
@@ -268,42 +271,45 @@ void set_distances(vector io_z, vector io_chi)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_growth(vector io_z, vector io_G)
+void set_growth(
+    std::span<const double> io_z,
+    std::span<const double> io_G
+  )
 {
   static constexpr std::string_view fname = "set_growth"sv;
   // number of nodes in the window of the five-point stencil that gives
   // the growth rate f (row 2 of cosmology.G, filled below)
   static constexpr int stencil_width = 5;
   debug("{}: {}", fname, errbegins);
-  if (io_z.n_elem != io_G.n_elem) [[unlikely]] {
-    critical(size_mismatch, fname, incompatible_size, io_z.n_elem, io_G.n_elem);
+  if (io_z.size() != io_G.size()) [[unlikely]] {
+    critical(size_mismatch, fname, incompatible_size, io_z.size(), io_G.size());
     exit(1);
   }
   // the stencil needs stencil_width (= 5) nodes even at the two ends of
   // the table
-  if (io_z.n_elem < static_cast<arma::uword>(stencil_width)) [[unlikely]] {
+  if (io_z.size() < static_cast<size_t>(stencil_width)) [[unlikely]] {
     critical("{}: the growth table has {} nodes; the five-point stencil "
-             "of the growth rate f needs at least {}", fname, io_z.n_elem,
+             "of the growth rate f needs at least {}", fname, io_z.size(),
              stencil_width);
     exit(1);
   }
 
-  for (arma::uword i=0; i<io_z.n_elem; i++) {
-    if (!std::isfinite(io_z(i)) || !std::isfinite(io_G(i)) ||
-        !(io_G(i) > 0.0)) [[unlikely]] {
+  for (size_t i=0; i<io_z.size(); i++) {
+    if (!std::isfinite(io_z[i]) || !std::isfinite(io_G[i]) ||
+        !(io_G[i] > 0.0)) [[unlikely]] {
       critical("{}: z and G must be finite and G > 0 at row {}", fname, i);
       exit(1);
     }
   }
 
   int cache_update = 0;
-  if (cosmology.G_nz != static_cast<int>(io_z.n_elem) || NULL == cosmology.G) {
+  if (cosmology.G_nz != static_cast<int>(io_z.size()) || NULL == cosmology.G) {
     cache_update = 1;
   }
   else {
     for (int i=0; i<cosmology.G_nz; i++) {
-      if (fdiff(cosmology.G[0][i], io_z(i)) ||
-          fdiff(cosmology.G[1][i], io_G(i))) {
+      if (fdiff(cosmology.G[0][i], io_z[i]) ||
+          fdiff(cosmology.G[1][i], io_G[i])) {
         cache_update = 1;
         break;
       }
@@ -311,7 +317,7 @@ void set_growth(vector io_z, vector io_G)
   }
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    cosmology.G_nz = static_cast<int>(io_z.n_elem);
+    cosmology.G_nz = static_cast<int>(io_z.size());
 
     // -----------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
@@ -319,7 +325,7 @@ void set_growth(vector io_z, vector io_G)
     // fields to skip the per-call binary search on z.
     // -----------------------------------------------------------------
     cosmology.G_z_nseg = detect_uniform_segments(
-        io_z.memptr(), cosmology.G_nz, GRID_SEGMENT_TOLERANCE,
+        io_z.data(), cosmology.G_nz, GRID_SEGMENT_TOLERANCE,
         MAX_GRID_SEGMENTS,
         cosmology.G_z_seg_start, cosmology.G_z_seg_len,
         cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
@@ -333,11 +339,11 @@ void set_growth(vector io_z, vector io_G)
     int invalid_index = INT_MAX;
     #pragma omp parallel for schedule(static) reduction(min:invalid_index)
     for (int i=0; i<cosmology.G_nz; i++) {
-      if (std::isnan(io_z(i)) || std::isnan(io_G(i))) {
+      if (std::isnan(io_z[i]) || std::isnan(io_G[i])) {
         invalid_index = std::min(invalid_index, i);
       }
-      cosmology.G[0][i] = io_z(i);
-      cosmology.G[1][i] = io_G(i);
+      cosmology.G[0][i] = io_z[i];
+      cosmology.G[1][i] = io_G[i];
     }
 
     if (invalid_index != INT_MAX) {
@@ -475,27 +481,31 @@ void set_growth(vector io_z, vector io_G)
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_lin, io_lnP(static_cast<size_t>(i)*nz+j) = ln P(k_i, z_j),
+//   io_lnP    - flattened ln P_lin, io_lnP[static_cast<size_t>(i)*nz+j] = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
+void set_linear_power_spectrum(
+    std::span<const double> io_log10k,
+    std::span<const double> io_z,
+    std::span<const double> io_lnP
+  )
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
-      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
-      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+      io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > SIZE_MAX / io_z.size() ||
+      io_z.size() * io_log10k.size() != io_lnP.size()) [[unlikely]] {
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
 
-  if (!io_log10k.is_finite() || !io_z.is_finite() ||
-      !io_lnP.is_finite()) [[unlikely]] {
+  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -503,15 +513,15 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   // Change detection: sizes, then the values (fdiff); the first
   // difference jumps past the remaining scans.
   int cache_update = 0;
-  if (cosmology.lnPL_nk != static_cast<int>(io_log10k.n_elem) ||
-      cosmology.lnPL_nz != static_cast<int>(io_z.n_elem) ||
+  if (cosmology.lnPL_nk != static_cast<int>(io_log10k.size()) ||
+      cosmology.lnPL_nz != static_cast<int>(io_z.size()) ||
       NULL == cosmology.lnPL) {
     cache_update = 1;
   }
   else {
     for (int i=0; i<cosmology.lnPL_nk; i++) {
       for (int j=0; j<cosmology.lnPL_nz; j++) {
-        if (fdiff(cosmology.lnPL[i][j], io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j))) {
+        if (fdiff(cosmology.lnPL[i][j], io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j])) {
           cache_update = 1;
           goto jump;
         }
@@ -521,13 +531,13 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     // then the two axes: the log10 k axis sits in column nz, the z axis
     // in row nk
     for (int i=0; i<cosmology.lnPL_nk; i++) {
-      if (fdiff(cosmology.lnPL[i][cosmology.lnPL_nz], io_log10k(i))) {
+      if (fdiff(cosmology.lnPL[i][cosmology.lnPL_nz], io_log10k[i])) {
         cache_update = 1;
         goto jump;
       }
     }
     for (int j=0; j<cosmology.lnPL_nz; j++) {
-      if (fdiff(cosmology.lnPL[cosmology.lnPL_nk][j], io_z(j))) {
+      if (fdiff(cosmology.lnPL[cosmology.lnPL_nk][j], io_z[j])) {
         cache_update = 1;
         goto jump;
       }
@@ -538,8 +548,8 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    cosmology.lnPL_nk = static_cast<int>(io_log10k.n_elem);
-    cosmology.lnPL_nz = static_cast<int>(io_z.n_elem);
+    cosmology.lnPL_nk = static_cast<int>(io_log10k.size());
+    cosmology.lnPL_nz = static_cast<int>(io_z.size());
     // -------------------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
     // p_lin uses these fields to skip the per-call binary search on log10k & z
@@ -548,7 +558,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       // log10k axis: required to be a single uniform segment.
       int    s_start[MAX_GRID_SEGMENTS], s_len[MAX_GRID_SEGMENTS];
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
-      int nseg = detect_uniform_segments(io_log10k.memptr(),
+      int nseg = detect_uniform_segments(io_log10k.data(),
                                          cosmology.lnPL_nk,
                                          GRID_SEGMENT_TOLERANCE,
                                          MAX_GRID_SEGMENTS,
@@ -565,7 +575,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
       cosmology.lnPL_z_nseg = detect_uniform_segments(
-          io_z.memptr(), cosmology.lnPL_nz, GRID_SEGMENT_TOLERANCE,
+          io_z.data(), cosmology.lnPL_nz, GRID_SEGMENT_TOLERANCE,
           MAX_GRID_SEGMENTS,
           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
           cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
@@ -586,27 +596,27 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
-        if (std::isnan(io_log10k(i))) {
+        if (std::isnan(io_log10k[i])) {
           invalid_index = std::min(invalid_index, i);
         }
-        cosmology.lnPL[i][cosmology.lnPL_nz] = io_log10k(i);
+        cosmology.lnPL[i][cosmology.lnPL_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnPL_nz; j++) {
-        if (std::isnan(io_z(j))) {
+        if (std::isnan(io_z[j])) {
           invalid_index = std::min(invalid_index, j);
         }
-        cosmology.lnPL[cosmology.lnPL_nk][j] = io_z(j);
+        cosmology.lnPL[cosmology.lnPL_nk][j] = io_z[j];
       }
 
       // the values: io_lnP is flattened with the z index fastest
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
-          if (std::isnan(io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j))) {
+          if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j])) {
           invalid_index = std::min(invalid_index, i);
         }
-          cosmology.lnPL[i][j] = io_lnP(static_cast<size_t>(i)*cosmology.lnPL_nz+j);
+          cosmology.lnPL[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j];
         }
       }
     }
@@ -648,13 +658,17 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 // Parameters:
 //   io_log10k - log10 k grid (h/Mpc), lnPL's
 //   io_z      - redshift grid, lnPL's
-//   io_lnP    - flattened ln P_cb, io_lnP(static_cast<size_t>(i)*nz+j) = ln P_cb(k_i, z_j),
+//   io_lnP    - flattened ln P_cb, io_lnP[static_cast<size_t>(i)*nz+j] = ln P_cb(k_i, z_j),
 //               (Mpc/h)^3
 //
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
+void set_linear_power_spectrum_cb(
+    std::span<const double> io_log10k,
+    std::span<const double> io_z,
+    std::span<const double> io_lnP
+  )
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum_cb"sv;
   debug("{}: {}", fname, errbegins);
@@ -668,16 +682,16 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
   }
 
   // --- 1. THE GRID MUST BE lnPL's ---
-  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
-      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
-      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+      io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > SIZE_MAX / io_z.size() ||
+      io_z.size() * io_log10k.size() != io_lnP.size()) [[unlikely]] {
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
-  if (!io_log10k.is_finite() || !io_z.is_finite() ||
-      !io_lnP.is_finite()) [[unlikely]] {
+  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -690,24 +704,24 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
   // the same sizes as lnPL, then the same nodes on each axis
   const int nk = cosmology.lnPL_nk;
   const int nz = cosmology.lnPL_nz;
-  if (nk != static_cast<int>(io_log10k.n_elem) ||
-      nz != static_cast<int>(io_z.n_elem)) [[unlikely]] {
+  if (nk != static_cast<int>(io_log10k.size()) ||
+      nz != static_cast<int>(io_z.size())) [[unlikely]] {
     critical("{}: P_cb grid {} x {} (log10k x z) differs from the linear "
-             "P(k) grid {} x {}", fname, io_log10k.n_elem, io_z.n_elem, nk, nz);
+             "P(k) grid {} x {}", fname, io_log10k.size(), io_z.size(), nk, nz);
     exit(1);
   }
 
   for (int i=0; i<nk; i++) {
-    if (fdiff(cosmology.lnPL[i][nz], io_log10k(i))) [[unlikely]] {
+    if (fdiff(cosmology.lnPL[i][nz], io_log10k[i])) [[unlikely]] {
       critical("{}: log10k node {} = {} differs from the linear P(k) "
-               "node {}", fname, i, io_log10k(i), cosmology.lnPL[i][nz]);
+               "node {}", fname, i, io_log10k[i], cosmology.lnPL[i][nz]);
       exit(1);
     }
   }
   for (int j=0; j<nz; j++) {
-    if (fdiff(cosmology.lnPL[nk][j], io_z(j))) [[unlikely]] {
+    if (fdiff(cosmology.lnPL[nk][j], io_z[j])) [[unlikely]] {
       critical("{}: z node {} = {} differs from the linear P(k) node {}",
-               fname, j, io_z(j), cosmology.lnPL[nk][j]);
+               fname, j, io_z[j], cosmology.lnPL[nk][j]);
       exit(1);
     }
   }
@@ -720,7 +734,7 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
   else {
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (fdiff(cosmology.lnPL_cb[i][j], io_lnP(static_cast<size_t>(i)*nz+j))) {
+        if (fdiff(cosmology.lnPL_cb[i][j], io_lnP[static_cast<size_t>(i)*nz+j])) {
           cache_update = 1;
           goto jump;
         }
@@ -742,10 +756,10 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
         reduction(min:invalid_index)
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (std::isnan(io_lnP(static_cast<size_t>(i)*nz+j))) {
+        if (std::isnan(io_lnP[static_cast<size_t>(i)*nz+j])) {
           invalid_index = std::min(invalid_index, i);
         }
-        cosmology.lnPL_cb[i][j] = io_lnP(static_cast<size_t>(i)*nz+j);
+        cosmology.lnPL_cb[i][j] = io_lnP[static_cast<size_t>(i)*nz+j];
       }
     }
 
@@ -772,27 +786,31 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
 // Parameters:
 //   io_log10k - log10 k grid, k in h/Mpc
 //   io_z      - redshift grid
-//   io_lnP    - flattened ln P_nonlin, io_lnP(static_cast<size_t>(i)*nz+j) = ln P(k_i, z_j),
+//   io_lnP    - flattened ln P_nonlin, io_lnP[static_cast<size_t>(i)*nz+j] = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
+void set_non_linear_power_spectrum(
+    std::span<const double> io_log10k,
+    std::span<const double> io_z,
+    std::span<const double> io_lnP
+  )
 {
   static constexpr std::string_view fname = "set_non_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
-      io_z.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > static_cast<arma::uword>(INT_MAX - 1) ||
-      io_log10k.n_elem > SIZE_MAX / io_z.n_elem ||
-      io_z.n_elem * io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
+  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+      io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
+      io_log10k.size() > SIZE_MAX / io_z.size() ||
+      io_z.size() * io_log10k.size() != io_lnP.size()) [[unlikely]] {
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
 
-  if (!io_log10k.is_finite() || !io_z.is_finite() ||
-      !io_lnP.is_finite()) [[unlikely]] {
+  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -800,8 +818,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   // Change detection, as in set_linear_power_spectrum: sizes, values,
   // then the two axes.
   int cache_update = 0;
-  if (cosmology.lnP_nk != static_cast<int>(io_log10k.n_elem) ||
-      cosmology.lnP_nz != static_cast<int>(io_z.n_elem) ||
+  if (cosmology.lnP_nk != static_cast<int>(io_log10k.size()) ||
+      cosmology.lnP_nz != static_cast<int>(io_z.size()) ||
       NULL == cosmology.lnP) {
     cache_update = 1;
   }
@@ -809,7 +827,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   {
     for (int i=0; i<cosmology.lnP_nk; i++) {
       for (int j=0; j<cosmology.lnP_nz; j++) {
-        if (fdiff(cosmology.lnP[i][j], io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j))) {
+        if (fdiff(cosmology.lnP[i][j], io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j])) {
           cache_update = 1;
           goto jump;
         }
@@ -817,13 +835,13 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     }
 
     for (int i=0; i<cosmology.lnP_nk; i++) {
-      if (fdiff(cosmology.lnP[i][cosmology.lnP_nz], io_log10k(i))) {
+      if (fdiff(cosmology.lnP[i][cosmology.lnP_nz], io_log10k[i])) {
         cache_update = 1;
         goto jump;
       }
     }
     for (int j=0; j<cosmology.lnP_nz; j++) {
-      if (fdiff(cosmology.lnP[cosmology.lnP_nk][j], io_z(j))) {
+      if (fdiff(cosmology.lnP[cosmology.lnP_nk][j], io_z[j])) {
         cache_update = 1;
         goto jump;
       }
@@ -834,8 +852,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
 
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    cosmology.lnP_nk = static_cast<int>(io_log10k.n_elem);
-    cosmology.lnP_nz = static_cast<int>(io_z.n_elem);
+    cosmology.lnP_nk = static_cast<int>(io_log10k.size());
+    cosmology.lnP_nz = static_cast<int>(io_z.size());
     // -----------------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
     // p_nonlin uses these fields to skip the per-call binary search on
@@ -845,7 +863,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       // log10k axis: required to be a single uniform segment.
       int    s_start[MAX_GRID_SEGMENTS], s_len[MAX_GRID_SEGMENTS];
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
-      int nseg = detect_uniform_segments(io_log10k.memptr(),
+      int nseg = detect_uniform_segments(io_log10k.data(),
                                          cosmology.lnP_nk,
                                          GRID_SEGMENT_TOLERANCE,
                                          MAX_GRID_SEGMENTS,
@@ -862,7 +880,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
       cosmology.lnP_z_nseg = detect_uniform_segments(
-          io_z.memptr(), cosmology.lnP_nz, GRID_SEGMENT_TOLERANCE,
+          io_z.data(), cosmology.lnP_nz, GRID_SEGMENT_TOLERANCE,
           MAX_GRID_SEGMENTS,
           cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
           cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
@@ -880,26 +898,26 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
-        if (std::isnan(io_log10k(i))) {
+        if (std::isnan(io_log10k[i])) {
           invalid_index = std::min(invalid_index, i);
         }
-        cosmology.lnP[i][cosmology.lnP_nz] = io_log10k(i);
+        cosmology.lnP[i][cosmology.lnP_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnP_nz; j++) {
-        if (std::isnan(io_z(j))) {
+        if (std::isnan(io_z[j])) {
           invalid_index = std::min(invalid_index, j);
         }
-        cosmology.lnP[cosmology.lnP_nk][j] = io_z(j);
+        cosmology.lnP[cosmology.lnP_nk][j] = io_z[j];
       }
 
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
-          if (std::isnan(io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j))) {
+          if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j])) {
           invalid_index = std::min(invalid_index, i);
         }
-          cosmology.lnP[i][j] = io_lnP(static_cast<size_t>(i)*cosmology.lnP_nz+j);
+          cosmology.lnP[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j];
         }
       }
     }

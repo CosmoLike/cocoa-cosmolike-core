@@ -22,9 +22,9 @@ void init_IA_fastpt(
 // Dimensionless IA amplitudes A1, A2 and b_TA: one per source bin, or the
 // power-law parameters (layout in IA_interface.cpp)
 void set_nuisance_IA(
-    arma::Col<double> A1,
-    arma::Col<double> A2,
-    arma::Col<double> BTA
+    const arma::Col<double>& A1,
+    const arma::Col<double>& A2,
+    const arma::Col<double>& BTA
   );
 
 } // namespace cosmolike_interface
