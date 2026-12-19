@@ -193,7 +193,8 @@ void init_nonlimber_zmax(
   debug("{}: {}", fname, errbegins);
   if (!std::isfinite(zmax) ||
       zmax < 4.0 || 1.0/(1.0 + zmax) < limits.a_min) {
-    critical("{}: zmax = {} must be >= 4.0 and within the distance grid", fname, zmax);
+    critical("{}: zmax = {} must be finite and >= 4.0 "
+             "and within the distance grid", fname, zmax);
     exit(1);
   }
   if (Ntable.NL_zmax != zmax) {
