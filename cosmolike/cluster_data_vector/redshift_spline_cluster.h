@@ -69,6 +69,7 @@ double g_cluster(
 //
 // cluster lensing: every (cluster bin, source bin) pair, cluster-major
 //   (lighthouse order); unwanted pairs are masked, not removed
+void cluster_pair_maps_update(void);
 int N_cs(const int ni, const int ns); // pair index, -1 if not a pair
 int ZC_cs(const int n);               // cluster bin of pair n
 int ZS_cs(const int n);               // source bin of pair n

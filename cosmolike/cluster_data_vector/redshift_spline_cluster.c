@@ -1164,6 +1164,12 @@ static void cluster_pair_maps(void)
 }
 
 
+void cluster_pair_maps_update(void)
+{
+  cluster_pair_maps();
+}
+
+
 // ---------------------------------------------------------------------------
 // Cluster-lensing pair index of cluster bin ni and source bin ns
 // (ni*shear_nbin + ns: every pair exists).

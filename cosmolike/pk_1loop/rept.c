@@ -151,6 +151,22 @@ void peakaverage_rept(int n,
     exit(EXIT_FAILURE);
   }
 
+  if (!(h > 0.0) || !(omega_cb > 0.0) || !(omega_b > 0.0) ||
+      !(omega_b <= omega_cb) || !(rdrag_mpc > 0.0) ||
+      !isfinite(h) || !isfinite(omega_cb) || !isfinite(omega_b) ||
+      !isfinite(ns) || !isfinite(rdrag_mpc)) {
+    log_fatal("peakaverage_rept: invalid cosmology inputs");
+    exit(EXIT_FAILURE);
+  }
+  for (int i = 0; i < n; i++) {
+    if (!(k[i] > 0.0) || !isfinite(k[i]) ||
+        !(power[i] > 0.0) || !isfinite(power[i]) ||
+        (i > 0 && !(k[i] > k[i-1]))) {
+      log_fatal("peakaverage_rept: invalid power grid at %d", i);
+      exit(EXIT_FAILURE);
+    }
+  }
+
   // PHYSICAL DERIVATION & LOGIC FLOW
   //
   // Divide out the Eisenstein-Hu shape (Eisenstein & Hu 1998,
@@ -303,6 +319,20 @@ void continue_rept_power(int n,
       || p[0] <= 0. || p[n - 1] <= 0.) {
     log_fatal("continue_rept_power: invalid grid, buffer or endpoint power");
     exit(EXIT_FAILURE);
+  }
+
+  for (int i = 0; i < n; i++) {
+    if (!(k[i] > 0.0) || !isfinite(k[i]) || !isfinite(p[i]) ||
+        (i > 0 && !(k[i] > k[i-1]))) {
+      log_fatal("continue_rept_power: invalid source grid at %d", i);
+      exit(EXIT_FAILURE);
+    }
+  }
+  for (int i = 0; i < nout; i++) {
+    if (!(kout[i] > 0.0) || !isfinite(kout[i])) {
+      log_fatal("continue_rept_power: invalid target k at %d", i);
+      exit(EXIT_FAILURE);
+    }
   }
 
   // A natural cubic in P(ln k) gives the logarithmic slopes at each
@@ -1647,6 +1677,20 @@ void interpolate_rept_spline(int n, const double* x, const double* y,
   if (n < 4 || nout < 1 || !x || !y || !xout || !out) {
     log_fatal("interpolate_rept_spline: invalid buffers or grid dimensions");
     exit(EXIT_FAILURE);
+  }
+
+  for (int i = 0; i < n; i++) {
+    if (!isfinite(x[i]) || !isfinite(y[i]) ||
+        (i > 0 && !(x[i] > x[i-1]))) {
+      log_fatal("interpolate_rept_spline: invalid source at %d", i);
+      exit(EXIT_FAILURE);
+    }
+  }
+  for (int i = 0; i < nout; i++) {
+    if (!isfinite(xout[i]) || (i > 0 && xout[i] < xout[i-1])) {
+      log_fatal("interpolate_rept_spline: invalid target at %d", i);
+      exit(EXIT_FAILURE);
+    }
   }
 
   double* factor[3];

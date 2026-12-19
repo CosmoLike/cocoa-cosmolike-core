@@ -885,10 +885,21 @@ static nfw_profile covariance_nfw_profile_3pcf = {0};
 // Prepare the NFW transform once, before a team starts reading it.
 static void covariance_nfw_table_3pcf(void)
 {
-  if (NULL == covariance_nfw_profile_3pcf.tab
-      || COVARIANCE_NFW_NODES_3PCF != covariance_nfw_profile_3pcf.n_nodes) {
-    nfw_profile_prepare(&covariance_nfw_profile_3pcf,
-      COVARIANCE_NFW_NODES_3PCF, 0);
+  #ifdef _OPENMP
+  #pragma omp critical(covariance_nfw_table_3pcf)
+  #endif
+  {
+    if (NULL == covariance_nfw_profile_3pcf.tab
+        || COVARIANCE_NFW_NODES_3PCF != covariance_nfw_profile_3pcf.n_nodes) {
+      #ifdef _OPENMP
+      if (omp_in_parallel()) {
+        log_fatal("3pcf NFW table must be prepared before parallel work");
+        exit(1);
+      }
+      #endif
+      nfw_profile_prepare(&covariance_nfw_profile_3pcf,
+        COVARIANCE_NFW_NODES_3PCF, 0);
+    }
   }
 }
 

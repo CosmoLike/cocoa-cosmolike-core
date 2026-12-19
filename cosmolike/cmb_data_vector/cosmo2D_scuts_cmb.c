@@ -250,6 +250,10 @@ double dC_ks_dlnk_tomo_limber(
   static double* lxc = NULL;  // coarse ell values
   static double*** tabc = NULL; // coarse dC values
 
+  if (redshift.shear_nbin <= 0) {
+    log_fatal("source bins not initialized");
+    exit(1);
+  }
   // one row per source bin: cache[5] holds the bin count of the tables
   if (NULL == table ||
       fdiff2(cache[4], Ntable.random) ||
@@ -462,6 +466,10 @@ double dlnC_ks_dlnk_tomo_limber(
   static double* lxc = NULL;  // coarse ell values
   static double*** tabc = NULL; // coarse dC values
 
+  if (redshift.shear_nbin <= 0) {
+    log_fatal("source bins not initialized");
+    exit(1);
+  }
   // one row per source bin: cache[5] holds the bin count of the tables
   if (NULL == table ||
       fdiff2(cache[4], Ntable.random) ||

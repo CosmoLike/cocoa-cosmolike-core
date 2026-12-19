@@ -649,6 +649,9 @@ static int cluster_keys_differ(
   if (CLUSTER_SELECTION_Y1 == cluster.selection_model) {
     differ = differ || fdiff2(cache[5], cluster.random_selection);
   }
+  for (int i = 0; i < 4; i++) {
+    differ = differ || cache[6+i] != (uint64_t) like.halo_model[i];
+  }
 
   return differ;
 }
@@ -664,6 +667,9 @@ static void cluster_keys_stamp(
   cache[3] = cluster.random_zdist;
   cache[4] = cluster.random_mor;
   cache[5] = cluster.random_selection;
+  for (int i = 0; i < 4; i++) {
+    cache[6+i] = (uint64_t) like.halo_model[i];
+  }
 }
 
 
@@ -873,7 +879,7 @@ static void cluster_mass_tables(void)
     const double h = (a_hi - a_lo)/((double) n_a - 1.0);
 
     int pad_lo = cl_.pad;
-    while (pad_lo > 0 && !(a_lo - pad_lo*h > 0.0)) {
+    while (pad_lo > 0 && !(a_lo - pad_lo*h >= limits.a_min)) {
       pad_lo--;
     }
     int pad_hi = cl_.pad;

@@ -1676,6 +1676,11 @@ static physics_grid_3pcf* allocate_grid(
   grid->mu = calloc1d(grid->nmu);
   for (int index=0; index<grid->nmu; index++) {
     grid->mu[index] = 1.0 - reversed[grid->nmu - 1 - index];
+    if (!(grid->mu[index] < 1.0
+          && (0 == index || grid->mu[index] > grid->mu[index-1]))) {
+      log_fatal("physics_grid_3pcf: mu nodes collapse at this resolution");
+      exit(1);
+    }
   }
   free(reversed);
 
@@ -2807,7 +2812,7 @@ static double* dense_table(
 )
 {
   int current[4];
-  memcpy(current, counts, sizeof(current));
+  memcpy(current, counts, (size_t)dimensions*sizeof(*current));
   const size_t size = table_size(current, dimensions);
   double* table = malloc1d((int)size);
 

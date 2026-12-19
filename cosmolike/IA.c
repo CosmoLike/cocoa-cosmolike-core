@@ -102,6 +102,7 @@ void set_LF_GAMA(void)
     LF_coefficients[0][i] = LF_coefficients_GAMA[0][i];
     LF_coefficients[1][i] = LF_coefficients_GAMA[1][i];
   }
+  ++nuisance.random_ia;
 }
 
 void set_LF_DEEP2(void)
@@ -111,6 +112,7 @@ void set_LF_DEEP2(void)
     LF_coefficients[0][i] = LF_coefficients_DEEP2[0][i];
     LF_coefficients[1][i] = LF_coefficients_DEEP2[1][i];
   }
+  ++nuisance.random_ia;
 }
 
 // ---------------------------------------------------------------------------

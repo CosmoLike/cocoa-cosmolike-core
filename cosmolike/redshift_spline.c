@@ -52,6 +52,7 @@
 #include <gsl/gsl_sf.h>
 #include <gsl/gsl_spline.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1124,7 +1125,15 @@ static double nz_histogram_akima(
 
   // The user selects the model. Numerical accuracy can only subdivide its
   // polynomials below; it must not narrow the fitted edge transitions.
+  const int table_bins = (PHOTOZ_SOURCE == sample)
+      ? redshift.shear_zdist_table_nbin : redshift.clustering_zdist_table_nbin;
   const double prep_factor = Ntable.photoz_histogram_akima_factor;
+  if (ntomo != table_bins || ntomo <= 0 || ntomo > MAX_SIZE_ARRAYS ||
+      nj < 0 || nj >= ntomo || nzbins < 2 || !input || prep_factor <= 0 ||
+      prep_factor*nzbins > INT_MAX - 2) {
+    log_fatal("Histogram dimensions do not match the selected sample");
+    exit(1);
+  }
   const int nprep = (int) ceil(prep_factor * nzbins);
 
   // Akima uses one cubic between each pair of prepared sample positions.
@@ -1132,6 +1141,10 @@ static double nz_histogram_akima(
   // uses just one cubic. Including two endpoint samples gives nprep + 1
   // intervals; subdividing them needs (nprep + 1) * refine + 1 grid points.
   const int refine = (int) ceil(factor / prep_factor);
+  if (refine <= 0 || nprep+1 > (INT_MAX-1)/refine) {
+    log_fatal("Histogram refinement exceeds the grid size limit");
+    exit(1);
+  }
   const int nfine = (nprep + 1) * refine + 1;
 
   // --- 1. REBUILD ONLY WHEN THE RECONSTRUCTION CHANGES ---
@@ -1377,6 +1390,10 @@ static double nz_histogram_akima(
   // Only lenses have a stretch. Skipping the identity transform avoids
   // rounding a point across an endpoint by subtracting/restoring its mean.
   const double stretch = (0 == sample) ? 1.0 : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
+  if (!isfinite(stretch) || stretch <= 0.0) {
+    log_fatal("Invalid lens photo-z stretch");
+    exit(1);
+  }
   if (1.0 != stretch) {
     const double mean = redshift.clustering_zdist_z[ZDIST_MEAN][nj];
     zz = (zz - mean) / stretch + mean;
@@ -1493,6 +1510,10 @@ static double nz_histogram_akima(
 // ---------------------------------------------------------------------------
 double nz_source_photoz(double zz, const int nj)
 {
+  if (!isfinite(zz)) {
+    log_fatal("The redshift must be finite");
+    exit(1);
+  }
   // Two reconstructions of the curve between histogram samples. With
   // photoz_histogram_akima = 1 the Akima branch is used; the default
   // path below places each tabulated density at its sample point (the
@@ -1656,6 +1677,11 @@ double nz_source_photoz(double zz, const int nj)
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
+    if (nzbins <= 0 || Ntable.nz_fine_sampling_factor < 1 ||
+        Ntable.nz_fine_sampling_factor > (INT_MAX-1)/nzbins) {
+      log_fatal("Invalid fine redshift grid size");
+      exit(1);
+    }
     nzbins_fine = Ntable.nz_fine_sampling_factor*nzbins + 1;
     // eps nudges both fine-grid endpoints just inside the spline's
     // native domain [z_0, z_{nzbins-1}], so rounding in the node
@@ -1817,7 +1843,7 @@ double int_for_zmean_source(double z, void* params)
 // smoothed curve if that curve's total area differs from one.
 //
 // Cache invalidation:
-// the table rebuilds when Ntable.random or redshift.random_shear change.
+// rebuild on a new source sample, photo-z shift, grid or bin count.
 // nz_source_photoz is warmed single-threaded before the parallel loop
 // over bins.
 //
@@ -1833,12 +1859,14 @@ double int_for_zmean_source(double z, void* params)
 double zmean_source(int ni)
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int bins = 0;
   static double* table = NULL;
   static gsl_integration_glfixed_table* w = NULL;
 
-  if (table == NULL || 
+  if (table == NULL || bins != redshift.shear_nbin ||
       fdiff2(cache[0], Ntable.random) ||
-      fdiff2(cache[1], redshift.random_shear))
+      fdiff2(cache[1], redshift.random_shear) ||
+      fdiff2(cache[2], nuisance.random_photoz_shear))
   {    
     if (table != NULL) {
       free(table);
@@ -1868,6 +1896,8 @@ double zmean_source(int ni)
     }
     cache[0] = Ntable.random;
     cache[1] = redshift.random_shear;
+    cache[2] = nuisance.random_photoz_shear;
+    bins = redshift.shear_nbin;
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
     log_fatal("invalid bin input ni = %d", ni);
@@ -2039,6 +2069,10 @@ double pf_histo_n(double z, const int ni)
 // ---------------------------------------------------------------------------
 double nz_lens_photoz(double zz, int nj)
 {
+  if (!isfinite(zz)) {
+    log_fatal("The redshift must be finite");
+    exit(1);
+  }
   // Two reconstructions of the curve between histogram samples. With
   // photoz_histogram_akima = 1 the Akima branch is used; the default
   // path below places each tabulated density at its sample point (the
@@ -2206,6 +2240,11 @@ double nz_lens_photoz(double zz, int nj)
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
+    if (nzbins <= 0 || Ntable.nz_fine_sampling_factor < 1 ||
+        Ntable.nz_fine_sampling_factor > (INT_MAX-1)/nzbins) {
+      log_fatal("Invalid fine redshift grid size");
+      exit(1);
+    }
     nzbins_fine = Ntable.nz_fine_sampling_factor*nzbins + 1;
     
     // eps nudges both fine-grid endpoints just inside the spline's
@@ -2259,6 +2298,11 @@ double nz_lens_photoz(double zz, int nj)
   // Undo the shift and stretch to query the unmodified stored curve.
   // The final division by stretch below is the Jacobian: widening dz
   // requires lowering the density by the same factor to preserve n(z) dz.
+  if (!(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] > 0.0) ||
+      !isfinite(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj])) {
+    log_fatal("Invalid lens photo-z stretch");
+    exit(1);
+  }
   zz = (zz - nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj]
            - redshift.clustering_zdist_z[ZDIST_MEAN][nj]) / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
        + redshift.clustering_zdist_z[ZDIST_MEAN][nj];
@@ -2537,6 +2581,10 @@ double g_tomo(double ainput, const int ni) {
 
   // x = fine trapezoid steps per coarse table cell (Na - 1 = x*(N_a - 1))
   const int x  = 60*(1 + abs(Ntable.high_def_integration));
+  if (Ntable.N_a < 2 || Ntable.N_a - 1 > (INT_MAX-1)/x) {
+    log_fatal("Invalid number of lensing-efficiency nodes");
+    exit(1);
+  }
   const int Na = x * (Ntable.N_a - 1) + 1;
   // start of the shifted source support (zmax_source_photoz)
   const double amin = 1.0/(zmax_source_photoz() + 1.0);
@@ -2713,6 +2761,10 @@ double g2_tomo(double a, int ni)
 
   // x = fine trapezoid steps per coarse table cell (Na - 1 = x*(N_a - 1))
   const int x = 60*(1 + abs(Ntable.high_def_integration));
+  if (Ntable.N_a < 2 || Ntable.N_a - 1 > (INT_MAX-1)/x) {
+    log_fatal("Invalid number of lensing-efficiency nodes");
+    exit(1);
+  }
   const int Na = x * (Ntable.N_a - 1) + 1;
   // start of the shifted source support (zmax_source_photoz)
   const double amin = 1.0 / (zmax_source_photoz() + 1.0);
@@ -2901,6 +2953,10 @@ double g_lens(double a, int ni)
 
   // x = fine trapezoid steps per coarse table cell (Na - 1 = x*(N_a - 1))
   const int x = 60*(1 + abs(Ntable.high_def_integration));
+  if (Ntable.N_a < 2 || Ntable.N_a - 1 > (INT_MAX-1)/x) {
+    log_fatal("Invalid number of lensing-efficiency nodes");
+    exit(1);
+  }
   const int Na = x * (Ntable.N_a - 1) + 1;
   // start of the shifted and stretched lens support (zmax_lens_photoz)
   const double amin = 1.0 / (zmax_lens_photoz() + 1.0);

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <complex.h>
+#include <limits.h>
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_math.h>
 #include <math.h>
@@ -483,6 +484,11 @@ void limber_fill_interp(
     const int n                        // number of grid points
   )
 {
+  if (n < 2 || ntab <= 0 || lmin < 0 || lmax < lmin ||
+      !isfinite(a) || !isfinite(inv_dx) || inv_dx <= 0.0) {
+    log_fatal("Invalid Limber interpolation grid");
+    exit(1);
+  }
   // Vector constants: one copy of each scalar, broadcast to all 4 lanes
   // of a 256-bit register (a v4d holds 4 doubles side by side)
   const v4d va       = simde_mm256_set1_pd(a);       // ln(l_min) of the grid
@@ -2456,8 +2462,10 @@ static void C_ss_tomo_limber_work(
     (void) W_kappa(a, fK, 0);
     (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
-    (void) IA_A2_Z1(a, gf, 0);
-    (void) IA_BTA_Z1(a, gf, 0);
+    if (IA_MODEL_TATT == nuisance.IA_MODEL) {
+      (void) IA_A2_Z1(a, gf, 0);
+      (void) IA_BTA_Z1(a, gf, 0);
+    }
     (void) Pdelta(ell/fK, a);
     (void) Z1(0);
     (void) Z2(0);
@@ -2507,8 +2515,10 @@ static void C_ss_tomo_limber_work(
       WC[0][b][p] = W_kappa(a, fK, b);
       WC[1][b][p] = W_source(a, b, hoverh0);
       WC[2][b][p] = IA_A1_Z1(a, gf, b);
-      WC[3][b][p] = IA_A2_Z1(a, gf, b);
-      WC[4][b][p] = IA_BTA_Z1(a, gf, b);
+      WC[3][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+          IA_A2_Z1(a, gf, b) : 0.0;
+      WC[4][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+          IA_BTA_Z1(a, gf, b) : 0.0;
     }
 
     // P_delta at the node's Limber wavenumbers, one batched read
@@ -2929,6 +2939,13 @@ void dC_ss_dlnk_tomo_limber_work(
     double**** table     // output [2][NSIZE][nlnk][nell]: EE and BB
   )
 {
+  if (NULL == lnkx || NULL == lx || NULL == table ||
+      nlnk <= 0 || nell <= 0 || nlnk > INT_MAX/nell ||
+      NSIZE <= 0 || NSIZE != tomo.shear_Npowerspectra ||
+      redshift.shear_nbin <= 0 || redshift.shear_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("Invalid shear response grid or source bin count");
+    exit(1);
+  }
   halo_IA_unsupported("dC_ss_dlnk_tomo_limber_work");
   const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
   const double amax =
@@ -2950,8 +2967,10 @@ void dC_ss_dlnk_tomo_limber_work(
     (void) W_kappa(a, fK, 0);
     (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
-    (void) IA_A2_Z1(a, gf, 0);
-    (void) IA_BTA_Z1(a, gf, 0);
+    if (IA_MODEL_TATT == nuisance.IA_MODEL) {
+      (void) IA_A2_Z1(a, gf, 0);
+      (void) IA_BTA_Z1(a, gf, 0);
+    }
     (void) Pdelta(ell/fK, a);
     (void) Z1(0);
     (void) Z2(0);
@@ -2960,10 +2979,6 @@ void dC_ss_dlnk_tomo_limber_work(
     }
   }
 
-  if (nlnk <= 0 || nell <= 0) {
-    log_fatal("nlnk = %d and nell = %d must be positive", nlnk, nell);
-    exit(1);
-  }
 
   // -----------------------------------------------------------------------
   // Allocate precomputed arrays (one entry per node p = i_lnk*nell + i)
@@ -3030,8 +3045,10 @@ void dC_ss_dlnk_tomo_limber_work(
         WCq[0][b][p] = W_kappa(a, fK, b);
         WCq[1][b][p] = W_source(a, b, hoverh0);
         WCq[2][b][p] = IA_A1_Z1(a, gf, b);
-        WCq[3][b][p] = IA_A2_Z1(a, gf, b);
-        WCq[4][b][p] = IA_BTA_Z1(a, gf, b);
+        WCq[3][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+            IA_A2_Z1(a, gf, b) : 0.0;
+        WCq[4][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+            IA_BTA_Z1(a, gf, b) : 0.0;
       }
 
       // P_delta and the TATT kernels at every ell of this node
@@ -3070,7 +3087,7 @@ void dC_ss_dlnk_tomo_limber_work(
       // the (k, ell) pair selects one Limber node: chi(a) = ell/k, with k
       // converted from h/Mpc to the code's units of H0/c (times
       // cosmology.coverH0 = c/H0 in Mpc/h)
-      const double a = a_chi(f_K(ell/(exp(lnkx[i_lnk])*cosmology.coverH0)));
+      const double a = a_chi(ell/(exp(lnkx[i_lnk])*cosmology.coverH0));
       if (!(a > amin && a < amax)) {
         AMP[p] = 0.0;
         continue;
@@ -3089,8 +3106,10 @@ void dC_ss_dlnk_tomo_limber_work(
         WC[0][b][p] = W_kappa(a, fK, b);
         WC[1][b][p] = W_source(a, b, hoverh0);
         WC[2][b][p] = IA_A1_Z1(a, growfac_a, b);
-        WC[3][b][p] = IA_A2_Z1(a, growfac_a, b);
-        WC[4][b][p] = IA_BTA_Z1(a, growfac_a, b);
+        WC[3][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+            IA_A2_Z1(a, growfac_a, b) : 0.0;
+        WC[4][b][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+            IA_BTA_Z1(a, growfac_a, b) : 0.0;
       }
       KIA[10][p] = Pdelta(k, a);
       if (nuisance.IA_MODEL == IA_MODEL_TATT) {
@@ -4073,8 +4092,10 @@ static void C_gs_tomo_limber_work(
     (void) W_kappa(a, fK, 0);
     (void) W_source(a, 0, hoverh0);
     (void) IA_A1_Z1(a, gf, 0);
-    (void) IA_A2_Z1(a, gf, 0);
-    (void) IA_BTA_Z1(a, gf, 0);
+    if (IA_MODEL_TATT == nuisance.IA_MODEL) {
+      (void) IA_A2_Z1(a, gf, 0);
+      (void) IA_BTA_Z1(a, gf, 0);
+    }
     (void) Pdelta(ell/fK, a);
     if (NULL != table_lin) {
       (void) p_lin(ell/fK, a);
@@ -4237,8 +4258,10 @@ static void C_gs_tomo_limber_work(
           WC[1][zl][zs][p] =
               W_source(cn->data[CN_A][p], zs, cn->data[CN_HOVERH0][p]);
           WC[2][zl][zs][p] = IA_A1_Z1(a, growfac_a, zs);
-          WC[3][zl][zs][p] = IA_A2_Z1(a, growfac_a, zs);
-          WC[4][zl][zs][p] = IA_BTA_Z1(a, growfac_a, zs);
+          WC[3][zl][zs][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+              IA_A2_Z1(a, growfac_a, zs) : 0.0;
+          WC[4][zl][zs][p] = IA_MODEL_TATT == nuisance.IA_MODEL ?
+              IA_BTA_Z1(a, growfac_a, zs) : 0.0;
         }
       }
     }
@@ -4630,6 +4653,14 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
     double** out_lin         // output [NSIZE][nell], linear term (or NULL)
   )
 {
+  if (NULL == ells || nell < 1 || NSIZE <= 0 ||
+      NSIZE != tomo.ggl_Npowerspectra ||
+      redshift.shear_nbin <= 0 || redshift.shear_nbin > MAX_SIZE_ARRAYS ||
+      redshift.clustering_nbin <= 0 ||
+      redshift.clustering_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("Invalid lens bin count or multipole grid");
+    exit(1);
+  }
   static gsl_integration_glfixed_table* w = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
   if (NULL == w || fdiff2(cache[0], Ntable.random)) {
@@ -4883,6 +4914,12 @@ double C_gs_tomo_limber(
     const int nj      // source redshift bin
   )
 {
+  if (redshift.clustering_nbin <= 0 ||
+      redshift.clustering_nbin > MAX_SIZE_ARRAYS ||
+      redshift.shear_nbin <= 0 || redshift.shear_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("The gs spectrum requires lens and source bins");
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
   static int nell;
@@ -6125,6 +6162,13 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
     double** out_dd_lin      // [NSIZE][nell], DD of the linear term (or NULL)
   )
 {
+  if (NULL == ells || nell < 1 || NSIZE <= 0 ||
+      NSIZE != redshift.clustering_nbin ||
+      redshift.clustering_nbin <= 0 ||
+      redshift.clustering_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("Invalid lens bin count or multipole grid");
+    exit(1);
+  }
   static gsl_integration_glfixed_table* w = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
   if (NULL == w || fdiff2(cache[0], Ntable.random)) {

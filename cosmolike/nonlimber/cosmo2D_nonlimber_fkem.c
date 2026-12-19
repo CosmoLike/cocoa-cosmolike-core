@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <time.h>
 #include "cosmolike/bias.h"
@@ -183,6 +184,10 @@ static double** C_cl_tomo_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
+  if (nchi < 2) {
+    log_fatal("non-Limber chi grid needs at least two nodes");
+    exit(1);
+  }
   // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is nbins + i,
   // its D^3 row 2 nbins + i; they need the RSD row, so follow its gate (below)
   const int nlk = (1 == use_nonlinear_kaiser_GG &&
@@ -670,6 +675,10 @@ void C_gg_tomo_ells(
     double** out         // output [NSIZE][nell]
   )
 {
+  if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
+    log_fatal("C_gg_tomo_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
+    exit(1);
+  }
   // the low-rank DD path, with its own cap (the twin lives
   // in cosmo2D_nonlimber_svd.c)
   if (1 == use_lowrank_DD_GG) {
@@ -689,7 +698,11 @@ void C_gg_tomo_ells(
 
   // the integers next to every corrected band center, as runs of
   // consecutive multipoles no longer than a block
-  int need[LNL];
+  if (LNL < 2 || LNL > INT_MAX/2) {
+    log_fatal("invalid non-Limber multipole cap = %d", LNL);
+    exit(1);
+  }
+  int* need = (int*) malloc1d_int(LNL);
   for (int l=0; l<LNL; l++) {
     need[l] = 0;
   }
@@ -700,7 +713,7 @@ void C_gg_tomo_ells(
       need[l0 + 1] = 1;
     }
   }
-  int runs[2*LNL];
+  int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
     if (!need[l]) continue;
@@ -715,6 +728,8 @@ void C_gg_tomo_ells(
     }
   }
   if (0 == nruns) {
+    free(need);
+    free(runs);
     return;
   }
 
@@ -737,6 +752,8 @@ void C_gg_tomo_ells(
     }
   }
   free((void*) Cnl);
+  free(need);
+  free(runs);
 }
 
 // ---------------------------------------------------------------------------
@@ -903,6 +920,10 @@ static double** C_gs_tomo_core(
   const int SIZE2 = 3;
   const int NSIZE = tomo.ggl_Npowerspectra;
   const int nchi  = Ntable.NL_Nchi;
+  if (nchi < 2) {
+    log_fatal("non-Limber chi grid needs at least two nodes");
+    exit(1);
+  }
   const int LNL   = limits.LMAX_NOLIMBER;
 
   if (NSIZE <= 0) {
@@ -1371,13 +1392,21 @@ void C_gs_tomo_ells(
     double** out         // output [NSIZE][nell]
   )
 {
+  if (NSIZE <= 0 || NSIZE != tomo.ggl_Npowerspectra) {
+    log_fatal("C_gs_tomo_ells: NSIZE = %d, expected %d", NSIZE, tomo.ggl_Npowerspectra);
+    exit(1);
+  }
   const int LNL   = limits.LMAX_NOLIMBER;
   const int BLOCK = 16; // C_gs_tomo_core's per-block arrays
   C_gs_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
 
   // the integers next to every corrected band center, as runs of
   // consecutive multipoles no longer than a block
-  int need[LNL];
+  if (LNL < 2 || LNL > INT_MAX/2) {
+    log_fatal("invalid non-Limber multipole cap = %d", LNL);
+    exit(1);
+  }
+  int* need = (int*) malloc1d_int(LNL);
   for (int l=0; l<LNL; l++) {
     need[l] = 0;
   }
@@ -1388,7 +1417,7 @@ void C_gs_tomo_ells(
       need[l0 + 1] = 1;
     }
   }
-  int runs[2*LNL];
+  int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
     if (!need[l]) continue;
@@ -1403,6 +1432,8 @@ void C_gs_tomo_ells(
     }
   }
   if (0 == nruns) {
+    free(need);
+    free(runs);
     return;
   }
 
@@ -1425,6 +1456,8 @@ void C_gs_tomo_ells(
     }
   }
   free((void*) Cnl);
+  free(need);
+  free(runs);
 }
 
 // ============================================================================
@@ -1507,6 +1540,10 @@ static double** C_cl_tomo_fkem_pairs_core(
   const int nbins  = redshift.clustering_nbin;
   const int npairs = gg_cross_npairs;
   const int nchi   = Ntable.NL_Nchi;
+  if (nchi < 2) {
+    log_fatal("non-Limber chi grid needs at least two nodes");
+    exit(1);
+  }
   const int LNL    = limits.LMAX_NOLIMBER;
   const int BLOCK  = 16; // the pools' l extent, the longest run allowed
   // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is nbins + i,
@@ -2001,11 +2038,20 @@ static void C_gg_tomo_fkem_pairs_ells(
   const int LNL    = limits.LMAX_NOLIMBER;
   const int BLOCK  = 16; // the twin core's pools
   const int npairs = gg_cross_npairs;
+  if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
+    log_fatal("C_gg_tomo_fkem_pairs_ells: NSIZE = %d, expected %d",
+              NSIZE, redshift.clustering_nbin);
+    exit(1);
+  }
   C_gg_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
 
   // the integers next to every corrected band center, as runs of at most a
   // block of consecutive multipoles (C_gg_tomo_ells's packing)
-  int need[LNL];
+  if (LNL < 2 || LNL > INT_MAX/2) {
+    log_fatal("invalid non-Limber multipole cap = %d", LNL);
+    exit(1);
+  }
+  int* need = (int*) malloc1d_int(LNL);
   for (int l=0; l<LNL; l++) {
     need[l] = 0;
   }
@@ -2016,7 +2062,7 @@ static void C_gg_tomo_fkem_pairs_ells(
       need[l0 + 1] = 1;
     }
   }
-  int runs[2*LNL];
+  int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
     if (!need[l]) continue;
@@ -2035,6 +2081,8 @@ static void C_gg_tomo_fkem_pairs_ells(
     // no band center below the cap: everything stays Limber, and the
     // pairs get zero corrections
     ggx_stash_store(ells, nell, LNL, npairs, NULL);
+    free(need);
+    free(runs);
     return;
   }
 
@@ -2059,4 +2107,6 @@ static void C_gg_tomo_fkem_pairs_ells(
   ggx_stash_store(ells, nell, LNL, npairs, Clx);
   free((void*) Clx);
   free((void*) Cnl);
+  free(need);
+  free(runs);
 }

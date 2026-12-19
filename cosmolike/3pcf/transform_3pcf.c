@@ -337,6 +337,12 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
   const double window_width // taper fraction
 )
 {
+  #ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("fftlog_3pcf: FFTW planning requires serial execution");
+    exit(1);
+  }
+  #endif
   // --- 1. VALIDATION ---
   // Reject any geometry the tables below cannot represent. The biases
   // must lie strictly inside (0.5, 2.5): at nu = 0.5 the kernel's
@@ -487,6 +493,13 @@ fftlog_workspace_3pcf* fftlog_create_3pcf(
     const double theta = xy/ell[n-1-index];
     work->output[index] = pow(theta, 0.5-nu1);
     work->output[n+index] = pow(theta, 0.5-nu2);
+    if (!(isfinite(work->bias[index])
+          && isfinite(work->bias[n+index])
+          && isfinite(work->output[index])
+          && isfinite(work->output[n+index]))) {
+      log_fatal("fftlog_3pcf: bias or output tilt overflows");
+      exit(1);
+    }
   }
 
   // --- 4. KERNEL TABLES ---
@@ -589,6 +602,12 @@ void fftlog_destroy_3pcf(
   if (NULL == work) {
     return;
   }
+  #ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("fftlog_3pcf: FFTW destruction requires serial execution");
+    exit(1);
+  }
+  #endif
 
   fftw_destroy_plan(work->forward_plan);
   fftw_destroy_plan(work->inverse_plan);

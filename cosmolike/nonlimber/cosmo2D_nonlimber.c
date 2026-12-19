@@ -147,15 +147,22 @@ void cfftlog_ells_p1(
     int const SIZE2                         // number of radial components (2 without magnification, 3 with)
   )
 {
+  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
+      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
+    log_fatal("cfftlog_ells_p1: invalid FFTLog dimensions or parallel entry");
+    exit(1);
+  }
   static int cache[MAX_SIZE_ARRAYS];
   static int cached_N2[MAX_SIZE_ARRAYS];
+  static double cached_window[MAX_SIZE_ARRAYS];
   static fftw_plan* planf = NULL;
   static double** W_table = NULL;
   static int* W_kmax = NULL;
 
   int rebuild = (planf == NULL || SIZE2 != cache[0]);
   for (int j = 0; j < SIZE2 && !rebuild; j++) {
-    if (cached_N2[j] != N[j][2]) rebuild = 1;
+    if (cached_N2[j] != N[j][2] ||
+        cached_window[j] != cfg[j].c_window_width) rebuild = 1;
   }
 
   // Bias each active row by x^-nu and zero-pad it into fb: N[j][0]
@@ -193,12 +200,15 @@ void cfftlog_ells_p1(
       free(planf);
     }
     planf = (fftw_plan*) malloc(sizeof(fftw_plan) * SIZE2);
+    if (!planf) { log_fatal("FFTW plan allocation failed"); exit(1); }
     for (int j=0; j<SIZE2; j++) {
       planf[j] = fftw_plan_dft_r2c_1d(N[j][2],
                                       fb[0][j],
                                       toutfwd[0*SIZE2+j],
                                       FFTW_ESTIMATE);
+      if (!planf[j]) { log_fatal("FFTW forward plan failed"); exit(1); }
       cached_N2[j] = N[j][2];
+      cached_window[j] = cfg[j].c_window_width;
     }
     cache[0] = SIZE2;
 
@@ -380,6 +390,11 @@ void cfftlog_ells_p2(
     int const SIZE2                         // number of radial components (2 or 3)
   )
 {
+  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
+      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
+    log_fatal("cfftlog_ells_p2: invalid FFTLog dimensions or parallel entry");
+    exit(1);
+  }
   static int cache[MAX_SIZE_ARRAYS];
   static int cached_N2[MAX_SIZE_ARRAYS]; // track N[j][2] for FFTW plan validity
   static fftw_complex** outfwd = NULL;
@@ -449,11 +464,13 @@ void cfftlog_ells_p2(
       free(planb);
     }
     planb = (fftw_plan*) malloc(sizeof(fftw_plan)*SIZE2);
+    if (!planb) { log_fatal("FFTW plan allocation failed"); exit(1); }
     for(int j=0; j<SIZE2; j++) {
       planb[j] = fftw_plan_dft_c2r_1d(N[j][2],
                                       outfwd[0],
                                       outbcw[0],
                                       FFTW_ESTIMATE);
+      if (!planb[j]) { log_fatal("FFTW inverse plan failed"); exit(1); }
     }
 
     if (base_j != NULL) free((void*) base_j);
@@ -951,6 +968,11 @@ void cfftlog_ells_p2_lowrank(
     int const SIZE2                         // radial components (2 or 3)
   )
 {
+  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
+      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
+    log_fatal("cfftlog_ells_p2_lowrank: invalid FFTLog dimensions or parallel entry");
+    exit(1);
+  }
   static int cache[MAX_SIZE_ARRAYS];
   static int cached_N2[MAX_SIZE_ARRAYS]; // track N[j][2] for FFTW plan validity
   static fftw_complex** outfwd = NULL;
@@ -1011,11 +1033,13 @@ void cfftlog_ells_p2_lowrank(
       free(planb);
     }
     planb = (fftw_plan*) malloc(sizeof(fftw_plan)*SIZE2);
+    if (!planb) { log_fatal("FFTW plan allocation failed"); exit(1); }
     for(int j=0; j<SIZE2; j++) {
       planb[j] = fftw_plan_dft_c2r_1d(N[j][2],
                                       outfwd[0],
                                       outbcw[0],
                                       FFTW_ESTIMATE);
+      if (!planb[j]) { log_fatal("FFTW inverse plan failed"); exit(1); }
     }
 
     if (base_j != NULL) free((void*) base_j);
@@ -1388,7 +1412,7 @@ void cfftlog_ells_p2_lowrank(
 // band-center values themselves or every model input, so matching
 // those stays part of the obligation, not something the keys check.
 static double** ggx_stash = NULL;   // [npairs][nell] corrections
-static uint64_t ggx_stash_key[6];   // nonces, npairs, nell, window and
+static uint64_t ggx_stash_key[13];   // nonces, npairs, nell, window and
                                     // nonlinear Kaiser flag at fill time
 static int ggx_stash_fresh = 0;     // 1 = filled and not yet consumed
 
@@ -1436,6 +1460,13 @@ void ggx_stash_store(
   ggx_stash_key[3] = (uint64_t) nell;
   ggx_stash_key[4] = gg_kwin.nonce; // a stash serves one window setting
   ggx_stash_key[5] = (uint64_t) use_nonlinear_kaiser_GG;
+  ggx_stash_key[6] = nuisance.random_galaxy_bias;
+  ggx_stash_key[7] = nuisance.random_photoz_clustering;
+  ggx_stash_key[8] = redshift.random_clustering;
+  ggx_stash_key[9] = (uint64_t) include_RSD_GG;
+  ggx_stash_key[10] = (uint64_t) use_lowrank_DD_GG;
+  ggx_stash_key[11] = (uint64_t) lowrank_DD_GG_lmax;
+  ggx_stash_key[12] = (uint64_t) lowrank_DD_GG_nrank;
   ggx_stash_fresh = 1;
 }
 
@@ -1488,7 +1519,14 @@ void C_gg_cross_tomo_ells(
         ggx_stash_key[2] != (uint64_t) gg_cross_npairs ||
         ggx_stash_key[3] != (uint64_t) nell ||
         ggx_stash_key[4] != gg_kwin.nonce ||
-        ggx_stash_key[5] != (uint64_t) use_nonlinear_kaiser_GG) {
+        ggx_stash_key[5] != (uint64_t) use_nonlinear_kaiser_GG ||
+        fdiff2(ggx_stash_key[6], nuisance.random_galaxy_bias) ||
+        fdiff2(ggx_stash_key[7], nuisance.random_photoz_clustering) ||
+        fdiff2(ggx_stash_key[8], redshift.random_clustering) ||
+        ggx_stash_key[9] != (uint64_t) include_RSD_GG ||
+        ggx_stash_key[10] != (uint64_t) use_lowrank_DD_GG ||
+        ggx_stash_key[11] != (uint64_t) lowrank_DD_GG_lmax ||
+        ggx_stash_key[12] != (uint64_t) lowrank_DD_GG_nrank) {
       log_fatal("C_gg_cross_tomo_ells: no fresh cross corrections for "
                 "this evaluation - the auto gg block must be computed "
                 "first, in the same evaluation (the data-vector "

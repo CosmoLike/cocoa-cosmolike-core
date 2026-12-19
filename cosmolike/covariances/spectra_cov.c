@@ -1211,6 +1211,9 @@ struct radial_cov* radial_logchi_cov(
 // object owns a row.
 void free_radial_cov(struct radial_cov* radial)
 {
+  if (NULL == radial) {
+    return;
+  }
   free(radial->window);
   free(radial->geometry);
   free(radial);
@@ -3689,6 +3692,9 @@ void fftlog_execute_cov(
 // is released through FFTW.
 void fftlog_free_cov(struct fftlog_workspace_cov* work)
 {
+  if (NULL == work) {
+    return;
+  }
   fftw_destroy_plan(work->inverse);
   free(work->inverse_power);
   free(work->real);
@@ -3791,7 +3797,10 @@ void tatt_spectra_cov(
 {
   // Only TATT has terms beyond NLA; reject any other model, and an empty
   // multipole grid.
-  if (nuisance.IA_MODEL != IA_MODEL_TATT
+  if ((nuisance.IA != NO_IA
+       && nuisance.IA != IA_REDSHIFT_BINNING
+       && nuisance.IA != IA_REDSHIFT_EVOLUTION)
+      || nuisance.IA_MODEL != IA_MODEL_TATT
       || nell < 1) {
     log_fatal("tatt_spectra_cov requires TATT and at least one multipole");
     exit(1);
@@ -3801,6 +3810,11 @@ void tatt_spectra_cov(
   const int nfield = nlens+nsource;
   const int npair = nfield*(nfield+1)/2;
   const int nnode = radial->nnode;
+
+  if (nnode < 1 || nsource < 1) {
+    log_fatal("tatt_spectra_cov requires source and radial nodes");
+    exit(1);
+  }
 
   // amplitude[0/1/2][source][node] = C1, C2 and b_TA of each source catalog
   // at each radial node (dimensionless). loop[index][node][role] = D^4
@@ -3827,6 +3841,14 @@ void tatt_spectra_cov(
   // Select the same C or Python FAST-PT table as the data vector before
   // worker threads read FPTIA.tab.
   FPT_IA_tables();
+
+  const double first_a = radial->geometry[0][0];
+  const double first_growth = growfac(first_a);
+  for (int source=0; source<nsource; source++) {
+    IA_A1_Z1(first_a, first_growth, source);
+    IA_A2_Z1(first_a, first_growth, source);
+    IA_BTA_Z1(first_a, first_growth, source);
+  }
 
   // The table samples ln k uniformly: sample i (0 <= i < N) sits at
   // lnk_min + i*(lnk_max-lnk_min)/N, so lnk_max lies one step beyond the

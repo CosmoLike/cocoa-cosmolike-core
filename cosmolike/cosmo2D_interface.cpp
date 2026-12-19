@@ -28,7 +28,7 @@ void init_ntable_lmax(const int lmax) {
   debug("{}: {}", fname, errbegins);
   // Real-space tables store every multipole below the two projection
   // switches. The Legendre recurrence also needs the endpoint lmax + 1.
-  if (lmax < limits.LMIN_tab || lmax < limits.LMAX_NOLIMBER ||
+  if (lmax <= limits.LMIN_tab || lmax < limits.LMAX_NOLIMBER ||
       (get_use_lowrank_DD_GG() && lmax < get_lowrank_DD_GG_lmax()) ||
       lmax == INT_MAX) {
     critical("{}: lmax = {} outside the active projection range", fname, lmax);

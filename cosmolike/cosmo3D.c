@@ -6,6 +6,7 @@
 #include <gsl/gsl_spline.h>
 #include <gsl/gsl_sf.h>
 #include <math.h>
+#include <limits.h>
 #include <omp.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -1281,6 +1282,10 @@ static struct sigma_fields_cache {
   int ninput;            // k nodes containing the continued power spectrum
   int nradial;           // radius nodes of the spline, with end margins
   int nthreads;          // number of threads with allocated work buffers
+  int base_mass_nodes;
+  double mass_min;
+  double mass_max;
+  double sigma_min;
   int nmass;             // mass nodes in each output row
   int na;                // scale-factor nodes in each output table
   int nk;                // k nodes in the supplied power-spectrum table
@@ -1358,7 +1363,7 @@ static int sigma2_fft_size(
     int length  // minimum transform length
   )
 {
-  if (length < 2) {
+  if (length < 2 || length == INT_MAX) {
     log_fatal("sigma2_fft_size: at least two input samples are required");
     exit(1);
   }
@@ -1377,6 +1382,10 @@ static int sigma2_fft_size(
     }
     if (remaining == 1) {
       return length;
+    }
+    if (length > INT_MAX - 2) {
+      log_fatal("sigma2_fft_size: no representable transform length");
+      exit(1);
     }
     length += 2;
   }
@@ -1722,26 +1731,23 @@ static inline void sigma2_restore_tails(
 // ---------------------------------------------------------------------------
 static void sigma2_fields_build(void)
 {
-  // Fast path: return when the tables hold this cosmology, these
-  // numerical settings and this thread count. The k grid changes only
-  // together with cosmology.random, and limits are fixed at start-up
-  // (structs.c), so neither needs a test here; block 1b compares them
-  // before it reuses the workspace.
-  //
-  // The thread test assumes a single-valued OMP_NUM_THREADS, such as "8".
-  // omp_get_max_threads() then returns the same count inside a consumer's
-  // parallel region as in the serial warm-up, so every worker returns
-  // here and writes nothing.
-  //
-  // A list value such as "8,1" gives each nested level its own count:
-  // inside a parallel region omp_get_max_threads() returns 1, the test
-  // fails, and every worker would rebuild the shared tables, work arrays
-  // and FFTW plans at the same time.
+  // Parallel consumers read the table warmed by the serial caller.
+  // A nested OpenMP team can have a different prospective team size.
   if (sigma_fields_.table != NULL
       && !fdiff2(sigma_fields_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_fields_.ntable_tag, Ntable.random)
-      && sigma_fields_.nthreads == omp_get_max_threads()) {
+      && sigma_fields_.amin == limits.a_min
+      && sigma_fields_.na == Ntable.N_a
+      && sigma_fields_.base_mass_nodes == Ntable.N_M[NODES_DENSE]
+      && sigma_fields_.mass_min == limits.halo_m[RANGE_MIN]
+      && sigma_fields_.mass_max == limits.halo_m[RANGE_MAX]
+      && sigma_fields_.sigma_min == limits.halo_sigma_min
+      && (omp_in_parallel() || sigma_fields_.nthreads == omp_get_max_threads())) {
     return;
+  }
+  if (omp_in_parallel()) {
+    log_fatal("Warm the variance tables before entering a parallel region");
+    exit(1);
   }
 
 
@@ -1783,8 +1789,15 @@ static void sigma2_fields_build(void)
   // Continue on the same grid until both integration bounds are covered.
   // first/last are integer offsets relative to the first supplied k node;
   // first may be negative when the continuation reaches lower k.
-  const int first = (int) floor((log(kmin)-lnk0)/dlnk);
-  const int last  = (int) ceil((log(kmax)-lnk0)/dlnk);
+  const double begin = floor((log(kmin)-lnk0)/dlnk);
+  const double end = ceil((log(kmax)-lnk0)/dlnk);
+  if (!(begin >= INT_MIN && end <= INT_MAX && end > begin &&
+        end-begin < INT_MAX-1)) {
+    log_fatal("The extended variance grid exceeds the FFT index range");
+    exit(1);
+  }
+  const int first = (int) begin;
+  const int last = (int) end;
   const int ninput = last-first+1;
   const int nfft = sigma2_fft_size(ninput);
 
@@ -1800,8 +1813,14 @@ static void sigma2_fields_build(void)
   const double dlnm = log(limits.halo_m[RANGE_MAX]
                          /limits.halo_m[RANGE_MIN])
                       /(Ntable.N_M[NODES_DENSE]-1);
-  const int extra = (int) ceil(log(limits.halo_m[RANGE_MIN]
-                                  /limits.halo_sigma_min)/dlnm);
+  const double extra_nodes = ceil(log(limits.halo_m[RANGE_MIN]
+                                      /limits.halo_sigma_min)/dlnm);
+  if (Ntable.N_M[NODES_DENSE] < 2 || !isfinite(extra_nodes) ||
+      extra_nodes < 0 || extra_nodes > INT_MAX - Ntable.N_M[NODES_DENSE]) {
+    log_fatal("Invalid variance mass grid");
+    exit(1);
+  }
+  const int extra = (int) extra_nodes;
   const int nmass = Ntable.N_M[NODES_DENSE]+extra;
   const int na = Ntable.N_a;
   const double lnm0 = log(limits.halo_m[RANGE_MIN])-extra*dlnm;
@@ -1823,6 +1842,11 @@ static void sigma2_fields_build(void)
       || sigma_fields_.lnk0 != lnk0
       || sigma_fields_.dlnk != dlnk
       || sigma_fields_.nthreads != threads
+      || sigma_fields_.base_mass_nodes != Ntable.N_M[NODES_DENSE]
+      || sigma_fields_.mass_min != limits.halo_m[RANGE_MIN]
+      || sigma_fields_.mass_max != limits.halo_m[RANGE_MAX]
+      || sigma_fields_.sigma_min != limits.halo_sigma_min
+      || sigma_fields_.nmass != nmass || sigma_fields_.na != na
       || sigma_fields_.lnm0 != lnm0
       || sigma_fields_.lnm1 != lnm1
       || sigma_fields_.amin != limits.a_min) {
@@ -1860,6 +1884,10 @@ static void sigma2_fields_build(void)
     sigma_fields_.ninput = ninput;
     sigma_fields_.nradial = nradial;
     sigma_fields_.nthreads = threads;
+    sigma_fields_.base_mass_nodes = Ntable.N_M[NODES_DENSE];
+    sigma_fields_.mass_min = limits.halo_m[RANGE_MIN];
+    sigma_fields_.mass_max = limits.halo_m[RANGE_MAX];
+    sigma_fields_.sigma_min = limits.halo_sigma_min;
     sigma_fields_.nmass = nmass;
     sigma_fields_.na = na;
     sigma_fields_.nk = nk;
@@ -2597,14 +2625,21 @@ void reset_variance_tables(void)
 // ---------------------------------------------------------------------------
 static void sigma2_gauss_build(void)
 {
-  // Fast path: the tables hold this cosmology, these numerical
-  // settings and this thread count. Block 1b compares the k grid and
-  // every allocation size before reusing the workspace.
+  // Parallel consumers read the table warmed by the serial caller.
+  // A nested OpenMP team can have a different prospective team size.
   if (sigma_gauss_.table != NULL
       && !fdiff2(sigma_gauss_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_gauss_.ntable_tag, Ntable.random)
-      && sigma_gauss_.nthreads == omp_get_max_threads()) {
+      && sigma_gauss_.amin == limits.a_min
+      && sigma_gauss_.na == Ntable.sigma_gauss_na
+      && sigma_gauss_.nr == Ntable.sigma_gauss_nr
+      && sigma_gauss_.ninv == Ntable.sigma_gauss_ninv
+      && (omp_in_parallel() || sigma_gauss_.nthreads == omp_get_max_threads())) {
     return;
+  }
+  if (omp_in_parallel()) {
+    log_fatal("Warm the variance tables before entering a parallel region");
+    exit(1);
   }
 
 
@@ -2656,8 +2691,15 @@ static void sigma2_gauss_build(void)
   // Continue on the same grid until both integration bounds are
   // covered; first may be negative when the continuation reaches
   // lower k (the arithmetic of sigma2_fields_build).
-  const int first = (int) floor((log(kmin)-lnk0)/dlnk);
-  const int last  = (int) ceil((log(kmax)-lnk0)/dlnk);
+  const double begin = floor((log(kmin)-lnk0)/dlnk);
+  const double end = ceil((log(kmax)-lnk0)/dlnk);
+  if (!(begin >= INT_MIN && end <= INT_MAX && end > begin &&
+        end-begin < INT_MAX-1)) {
+    log_fatal("The extended variance grid exceeds the FFT index range");
+    exit(1);
+  }
+  const int first = (int) begin;
+  const int last = (int) end;
   const int ninput = last-first+1;
   const int nfft = sigma2_fft_size(ninput);
 

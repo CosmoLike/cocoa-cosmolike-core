@@ -594,6 +594,9 @@ static int append_cluster_keys(
   keys[nkeys++] = (uint64_t) cluster.kernel_mode;
   keys[nkeys++] = (uint64_t) cluster.include_ia;
   keys[nkeys++] = double_bits_key(cluster.magnification);
+  for (int i = 0; i < 4; i++) {
+    keys[nkeys++] = (uint64_t) like.halo_model[i];
+  }
   return nkeys;
 }
 
@@ -632,6 +635,7 @@ static int cluster_keys_cg(uint64_t* keys)
   keys[nkeys++] = nuisance.random_photoz_clustering;
   keys[nkeys++] = nuisance.random_galaxy_bias;
   keys[nkeys++] = redshift.random_clustering;
+  keys[nkeys++] = redshift.random_shear;
   return append_cluster_keys(keys, nkeys);
 }
 
@@ -1601,6 +1605,7 @@ void C_cs_tomo_limber_nointerp_ells(
     double*** out        // out [cs_npowerspectra][richness_nbin][nell]
   )
 {
+  cluster_pair_maps_update();
   {
   if (NULL == ells || NULL == out || nell <= 0) {
     log_fatal("invalid cluster multipole batch (nell = %d)", nell);
@@ -1682,6 +1687,7 @@ void C_cs_tomo_limber_nointerp_ells(
 // ---------------------------------------------------------------------------
 static const limber_table_cluster* C_cs_tomo_limber_table(void)
 {
+  cluster_pair_maps_update();
   static limber_table_cluster table;
 
   {
@@ -1759,6 +1765,7 @@ double C_cs_tomo_limber(
     const int ns     // source redshift bin
   )
 {
+  cluster_pair_maps_update();
   {
   if (!(l > 0.0) || !isfinite(l)) {
     log_fatal("invalid cluster multipole l = %e", l);
@@ -2057,6 +2064,7 @@ void C_cc_tomo_limber_nointerp_ells(
     double*** out        // out [cc_npowerspectra][npairs_richness][nell]
   )
 {
+  cluster_pair_maps_update();
   {
   if (NULL == ells || NULL == out || nell <= 0) {
     log_fatal("invalid cluster multipole batch (nell = %d)", nell);
@@ -2110,6 +2118,7 @@ void C_cc_tomo_limber_nointerp_ells(
 // ---------------------------------------------------------------------------
 static const limber_table_cluster* C_cc_tomo_limber_table(void)
 {
+  cluster_pair_maps_update();
   static limber_table_cluster table;
 
   {
@@ -2157,6 +2166,7 @@ static int cc_row(
     const int ni
   )
 {
+  cluster_pair_maps_update();
   int nl_low  = nl1;
   int nl_high = nl2;
   if (nl1 > nl2) {
@@ -2184,6 +2194,7 @@ double C_cc_tomo_limber(
     const int ni     // cluster redshift bin (0 .. cc_npowerspectra-1)
   )
 {
+  cluster_pair_maps_update();
   {
   if (!(l > 0.0) || !isfinite(l)) {
     log_fatal("invalid cluster multipole l = %e", l);
@@ -2494,6 +2505,7 @@ void C_cg_tomo_limber_nointerp_ells(
     double*** out        // out [cg_npowerspectra][richness_nbin][nell]
   )
 {
+  cluster_pair_maps_update();
   {
   if (NULL == ells || NULL == out || nell <= 0) {
     log_fatal("invalid cluster multipole batch (nell = %d)", nell);
@@ -2552,6 +2564,7 @@ void C_cg_tomo_limber_nointerp_ells(
 // ---------------------------------------------------------------------------
 static const limber_table_cluster* C_cg_tomo_limber_table(void)
 {
+  cluster_pair_maps_update();
   static limber_table_cluster table;
 
   {
@@ -2605,6 +2618,7 @@ double C_cg_tomo_limber(
     const int ng     // lens (galaxy) redshift bin
   )
 {
+  cluster_pair_maps_update();
   {
   if (!(l > 0.0) || !isfinite(l)) {
     log_fatal("invalid cluster multipole l = %e", l);
@@ -3609,6 +3623,7 @@ double w_gammat_cluster_tomo(
     const int ns   // source redshift bin
   )
 {
+  cluster_pair_maps_update();
   static real_space_cluster block;
 
   {
@@ -3714,6 +3729,7 @@ double w_cc_tomo(
     const int limber  // 1: Limber; 0: non-Limber below LMAX_NOLIMBER
   )
 {
+  cluster_pair_maps_update();
   static real_space_cluster block;
 
   if (1 != limber && 0 != limber) {
@@ -3799,6 +3815,7 @@ double w_cg_tomo(
     const int limber  // 1: Limber; 0: non-Limber below LMAX_NOLIMBER
   )
 {
+  cluster_pair_maps_update();
   static real_space_cluster block;
 
   if (1 != limber && 0 != limber) {

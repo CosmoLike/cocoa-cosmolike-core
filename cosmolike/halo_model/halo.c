@@ -2170,6 +2170,18 @@ double p_gm(
     // a_tab and k_tab scratch, sums the 1-halo terms over the mass nodes
     // serially and writes table[l][i][*] only, so the table does not
     // depend on the thread count.
+    // Rounding can put the last sample one ulp beyond the lens grid,
+    // where ngal returns zero. Clamp that overshoot without shifting
+    // interior nodes. Check the denominators before the parallel work.
+    for (int l=0; l<nbin; l++) {
+      for (int i=0; i<na; i++) {
+        const double ai = fmin(lim[l][1], lim[l][0] + i*lim[l][2]);
+        if (!(ngal(l, ai) > 0.0)) {
+          log_fatal("p_gm: non-positive galaxy density at a=%g", ai);
+          exit(1);
+        }
+      }
+    }
     #pragma omp parallel for collapse(2) schedule(static)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
@@ -2178,7 +2190,7 @@ double p_gm(
         // gc = 1 makes c_g = c bitwise: one kernel call serves both
         const int same_conc = (1.0 == gc);
 
-        const double ai = lim[l][0] + i*lim[l][2];
+        const double ai = fmin(lim[l][1], lim[l][0] + i*lim[l][2]);
 
         // The nu-independent Tinker f(nu) half, and the mean
         // galaxy density and bias of this a row
@@ -2727,12 +2739,24 @@ double p_gg(
     // Each (bin, a row) pair is one iteration, as in p_gm: it fills its
     // thread's scratch, sums the 1-halo terms over the mass nodes
     // serially and writes table[l][i][*] only.
+    // Rounding can put the last sample one ulp beyond the lens grid,
+    // where ngal returns zero. Clamp that overshoot without shifting
+    // interior nodes. Check the denominators before the parallel work.
+    for (int l=0; l<nbin; l++) {
+      for (int i=0; i<na; i++) {
+        const double ai = fmin(lim[l][1], lim[l][0] + i*lim[l][2]);
+        if (!(ngal(l, ai) > 0.0)) {
+          log_fatal("p_gg: non-positive galaxy density at a=%g", ai);
+          exit(1);
+        }
+      }
+    }
     #pragma omp parallel for collapse(2) schedule(static)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
         const double gc = nuisance.gc[l];
 
-        const double ai = lim[l][0] + i*lim[l][2];
+        const double ai = fmin(lim[l][1], lim[l][0] + i*lim[l][2]);
 
         // The nu-independent Tinker f(nu) half, and the mean
         // galaxy density and bias of this a row

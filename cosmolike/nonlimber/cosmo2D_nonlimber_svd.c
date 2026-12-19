@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <time.h>
 #include "cosmolike/bias.h"
@@ -912,6 +913,10 @@ static double** C_cl_tomo_lowrank_core(
 
   const int nbins = redshift.clustering_nbin;
   const int nchi  = Ntable.NL_Nchi;
+  if (nchi < 2) {
+    log_fatal("non-Limber chi grid needs at least two nodes");
+    exit(1);
+  }
   const int nrank = lowrank_DD_GG_nrank;
   const int LNL   = lowrank_DD_GG_lmax; // the path's own cap (see the setter)
   // NK = number of ln k nodes of the sqrt(P_g) decomposition: the k
@@ -930,7 +935,18 @@ static double** C_cl_tomo_lowrank_core(
   //
   // What remains is NK = baseline x global accuracy boost: identical
   // to nchi when no nonlimber boost is set.
-  const int NK = (int) ceil(((double) nchi)/Ntable.NL_Nchi_boost);
+  if (!(Ntable.NL_Nchi_boost > 0.0) ||
+      !isfinite(Ntable.NL_Nchi_boost)) {
+    log_fatal("invalid non-Limber chi boost");
+    exit(1);
+  }
+  const double nk_required = ceil(((double) nchi)/Ntable.NL_Nchi_boost);
+  if (!isfinite(nk_required) || nk_required < GG_LOWRANK_NZ ||
+      nk_required > INT_MAX) {
+    log_fatal("invalid non-Limber low-rank grid size");
+    exit(1);
+  }
+  const int NK = (int) nk_required;
   // The nonlinear Kaiser rows (nl_kaiser_rows) after the rank rows: bin
   // i's D^2 row is NLK0 + i, its D^3 row NLK0 + nbins + i; they need the
   // RSD row, so they follow its gate. They stay outside the SVD: the
@@ -1905,6 +1921,10 @@ void C_gg_tomo_lowrank_ells(
     double** out         // output [NSIZE][nell]
   )
 {
+  if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
+    log_fatal("C_gg_tomo_lowrank_ells: NSIZE = %d, expected %d", NSIZE, redshift.clustering_nbin);
+    exit(1);
+  }
   const int LNL   = lowrank_DD_GG_lmax;
   const int BLOCK = 16; // C_cl_tomo_lowrank_core's per-block arrays
   C_gg_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
@@ -1912,7 +1932,11 @@ void C_gg_tomo_lowrank_ells(
   // Step 2: need[l] = 1 exactly where the splice will read dC - the
   // two integers around each band center. Everything else stays 0 and
   // is never computed.
-  int need[LNL];
+  if (LNL < 2 || LNL > INT_MAX/2) {
+    log_fatal("invalid non-Limber multipole cap = %d", LNL);
+    exit(1);
+  }
+  int* need = (int*) malloc1d_int(LNL);
   for (int l=0; l<LNL; l++) {
     need[l] = 0;
   }
@@ -1931,7 +1955,7 @@ void C_gg_tomo_lowrank_ells(
   // at l with room to spare, extend that run by one; otherwise open a
   // new run [l, l+1). Band centers usually sit far apart, so most
   // runs hold just the two integers of one band center.
-  int runs[2*LNL];
+  int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
     if (!need[l]) {
@@ -1954,6 +1978,8 @@ void C_gg_tomo_lowrank_ells(
     if (get_gg_cross_npairs() > 0) {
       ggx_stash_store(ells, nell, LNL, get_gg_cross_npairs(), NULL);
     }
+    free(need);
+    free(runs);
     return;
   }
 
@@ -1993,6 +2019,8 @@ void C_gg_tomo_lowrank_ells(
     free((void*) Clx);
   }
   free((void*) Cnl);
+  free(need);
+  free(runs);
 }
 
 // The white-noise constant of the one-loop galaxy spectrum under the

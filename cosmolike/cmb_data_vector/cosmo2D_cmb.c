@@ -8,6 +8,7 @@
 #include <omp.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <limits.h>
 
 #include "cosmolike/bias.h"
 #include "cosmolike/basics.h"
@@ -163,7 +164,7 @@ double w_pixel(
     const int l  // multipole moment
   )
 {
-  if (0 == cmb.healpixwin_ncls) {
+  if (cmb.healpixwin_ncls <= 0) {
     log_fatal("cmb.healpixwin_ncls not initialized");
     exit(1);
   }
@@ -216,6 +217,13 @@ double w_gk_tomo(
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
 {
+  selection_unsupported("w_gk_tomo");
+  if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
+  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+      Ntable.N_ell[NODES_DENSE] < 2) {
+    log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
+    exit(1);
+  }
   static double** Pl = NULL;
   static double* w_vec = NULL;
   static double** Cl = NULL;
@@ -223,7 +231,11 @@ double w_gk_tomo(
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
-  if (0 == Ntable.Ntheta) {
+  if (limber != 1) {
+    log_fatal("w_gk_tomo requires limber = 1");
+    exit(1);
+  }
+  if (Ntable.Ntheta <= 0) {
     log_fatal("Ntable.Ntheta not initialized");
     exit(1);
   }
@@ -473,6 +485,12 @@ double w_ks_tomo(
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
 {
+  halo_IA_unsupported("w_ks_tomo");
+  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+      Ntable.N_ell[NODES_DENSE] < 2) {
+    log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
+    exit(1);
+  }
   static double** Pl = NULL;
   static double* w_vec = NULL;
   static double** Cl = NULL;
@@ -480,7 +498,11 @@ double w_ks_tomo(
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
-  if (0 == Ntable.Ntheta) {
+  if (limber != 1) {
+    log_fatal("w_ks_tomo requires limber = 1");
+    exit(1);
+  }
+  if (Ntable.Ntheta <= 0) {
     log_fatal("Ntable.Ntheta not initialized");
     exit(1);
   }
@@ -1038,6 +1060,16 @@ void C_gk_tomo_limber_nointerp_ells(
     double** out         // output [NSIZE][nell], indexed as out[nz][i]
   )
 {
+  if (!ells || !out || nell <= 0) {
+    log_fatal("C_gk_tomo_limber_nointerp_ells: invalid multipole batch");
+    exit(1);
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!(ells[i] >= 0.0) || !isfinite(ells[i])) {
+      log_fatal("C_gk_tomo_limber_nointerp_ells: invalid multipole");
+      exit(1);
+    }
+  }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
@@ -1055,7 +1087,7 @@ void C_gk_tomo_limber_nointerp_ells(
     cache[0] = Ntable.random;
   }
 
-  if (NSIZE != redshift.clustering_nbin) {
+  if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
     log_fatal("NSIZE = %d != clustering_nbin = %d", NSIZE,
               redshift.clustering_nbin);
     exit(1);
@@ -1115,6 +1147,10 @@ void C_gk_tomo_limber_nointerp_batch(
     double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
   )
 {
+  if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
+    log_fatal("C_gk_tomo_limber_nointerp_batch: invalid multipole range or output");
+    exit(1);
+  }
   const int nell = lmax - lmin;
   if (nell <= 0) {
     log_fatal("lmax = %d <= lmin = %d", lmax, lmin);
@@ -1256,6 +1292,13 @@ static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
 // ---------------------------------------------------------------------------
 double C_gk_tomo_limber(const double l, const int ni)
 {
+  selection_unsupported("C_gk_tomo_limber");
+  if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
+  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+      Ntable.N_ell[NODES_DENSE] < 2) {
+    log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
   static int nell;
@@ -1803,6 +1846,16 @@ void C_ks_tomo_limber_nointerp_ells(
     double** out         // output [NSIZE][nell], indexed as out[nz][i]
   )
 {
+  if (!ells || !out || nell <= 0) {
+    log_fatal("C_ks_tomo_limber_nointerp_ells: invalid multipole batch");
+    exit(1);
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!(ells[i] >= 0.0) || !isfinite(ells[i])) {
+      log_fatal("C_ks_tomo_limber_nointerp_ells: invalid multipole");
+      exit(1);
+    }
+  }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
@@ -1820,7 +1873,7 @@ void C_ks_tomo_limber_nointerp_ells(
     cache[0] = Ntable.random;
   }
 
-  if (NSIZE != redshift.shear_nbin) {
+  if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
     log_fatal("NSIZE = %d != shear_nbin = %d", NSIZE, redshift.shear_nbin);
     exit(1);
   }
@@ -1879,6 +1932,10 @@ void C_ks_tomo_limber_nointerp_batch(
     double** Cl       // output [NSIZE][>=lmax], indexed as Cl[nz][l]
   )
 {
+  if (lmin < 0 || lmax <= lmin || NSIZE <= 0 || !Cl) {
+    log_fatal("C_ks_tomo_limber_nointerp_batch: invalid multipole range or output");
+    exit(1);
+  }
   const int nell = lmax - lmin;
   if (nell <= 0) {
     log_fatal("lmax = %d <= lmin = %d", lmax, lmin);
@@ -1969,7 +2026,7 @@ void dC_ks_dlnk_tomo_limber_work(
   )
 {
   halo_IA_unsupported("dC_ks_dlnk_tomo_limber_work");
-  if (NSIZE != redshift.shear_nbin) {
+  if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
     log_fatal("NSIZE = %d != shear_nbin = %d", NSIZE, redshift.shear_nbin);
     exit(1);
   }
@@ -2323,6 +2380,12 @@ double C_ks_tomo_limber(
     const int ni     // source redshift bin
   )
 {
+  halo_IA_unsupported("C_ks_tomo_limber");
+  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+      Ntable.N_ell[NODES_DENSE] < 2) {
+    log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
   static int nell;
@@ -2605,6 +2668,10 @@ double int_for_C_kk_limber(double a, void* params)
 // ---------------------------------------------------------------------------
 double C_kk_limber_nointerp(const double l, const int init)
 {
+  if (!(l >= 0.0) || !isfinite(l)) {
+    log_fatal("C_kk_limber_nointerp: invalid multipole");
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static gsl_integration_glfixed_table* gl_table = NULL;
 
@@ -2672,11 +2739,18 @@ double C_kk_limber_nointerp(const double l, const int init)
 // ---------------------------------------------------------------------------
 double C_kk_limber(const double l)
 {
+  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+      Ntable.N_ell[NODES_DENSE] < 2) {
+    log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double* table = NULL;
   static double lim[3];
 
+  int rebuilt = 0;
   if (NULL == table || fdiff2(cache[1], Ntable.random)) {
+    rebuilt = 1;
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
@@ -2685,7 +2759,8 @@ double C_kk_limber(const double l)
     }
     table = (double*) malloc1d(Ntable.N_ell[NODES_DENSE]);
   }
-  if (fdiff2(cache[0], cosmology.random) || fdiff2(cache[1], Ntable.random)) {
+  if (rebuilt || fdiff2(cache[0], cosmology.random) ||
+      fdiff2(cache[1], Ntable.random)) {
     (void) C_kk_limber_nointerp(exp(lim[0]), 1); // init static vars
     #pragma omp parallel for schedule(static)
     for (int i=0; i<Ntable.N_ell[NODES_DENSE]; i++) {

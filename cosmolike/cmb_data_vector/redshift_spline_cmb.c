@@ -46,10 +46,17 @@ double g_cmb(double a)
   static double chi_cmb = 0.;
   static double fchi_cmb = 0.;
 
+  if (!(a > 1./1091.)) {
+    return 0.0;
+  }
   if (0.0 == fchi_cmb || fdiff2(cache_cosmo_params, cosmology.random))
   {
     chi_cmb = chi(1./1091.);
     fchi_cmb = f_K(chi_cmb);
+    if (!(fchi_cmb > 0.0) || !isfinite(fchi_cmb)) {
+      log_fatal("invalid CMB source distance");
+      exit(1);
+    }
     cache_cosmo_params = cosmology.random;
   }
 

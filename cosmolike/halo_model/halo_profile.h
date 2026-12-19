@@ -217,10 +217,12 @@ static inline int nfw_pos(
   const double pos = (fmax(lnt, prof->lim[0]) - prof->lim[0])
                      *prof->inv_spacing;
 
-  int i = (int) pos;
-  if (i > prof->n_nodes - 2) {
-    i = prof->n_nodes - 2;
+  if (!(isfinite(pos) && pos >= 0.0)) {
+    *frac = NAN;
+    return 0;
   }
+  const int i = pos >= prof->n_nodes - 2
+      ? prof->n_nodes - 2 : (int)pos;
 
   *frac = pos - i;
   return i;
@@ -328,6 +330,15 @@ static inline double nfw_u(
 {
   if (0.0 == q) {
     return 1.0;
+  }
+  if (1.0e-4 > q && c < 0.01) {
+    double mass_series = 0.0;
+    double moment_series = 0.0;
+    for (int order=25; order>=0; order--) {
+      mass_series = (order+1.0)/(order+2.0) - c*mass_series;
+      moment_series = (order+1.0)/(order+4.0) - c*moment_series;
+    }
+    return 1.0 - q*q*moment_series/(6.0*mass_series);
   }
   const double one_plus_c = 1.0 + c;
   const double ln1c = log1p(c);

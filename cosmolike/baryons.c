@@ -9911,6 +9911,7 @@ void init_baryons(const char* sim)
   }
 
   bary.is_Pk_bary = 1;
+  ++cosmology.random;
 }
 
 // -----------------------------------------------------------------------------
@@ -10179,4 +10180,5 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       exit(1);
   }
   bary.is_Pk_bary = 1;
+  ++cosmology.random;
 }

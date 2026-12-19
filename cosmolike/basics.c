@@ -1267,6 +1267,11 @@ void histogram_upsample_uniform(
     double** table               // caller-owned [nhist+1][nfine+1]
   )
 {
+  if (NULL == edges || NULL == hist || NULL == table ||
+      nhist <= 0 || nbins <= 0 || nfine <= 0) {
+    log_fatal("Histogram interpolation needs nonempty input and output grids");
+    exit(1);
+  }
   for (int k = 0; k < nbins; k++) {
     if (!isfinite(edges[k]) || !(edges[k + 1] > edges[k])) {
       log_fatal("n(z) edges must be finite and strictly increasing (cell %d)",
