@@ -77,8 +77,9 @@ static inline double complex lngamma_lanczos(double complex z) {
   }
   z -= 1;
   double complex x = LANCZOS_P[0];
-  for (int n = 1; n < 9; n++)
+  for (int n = 1; n < 9; n++) {
     x += LANCZOS_P[n] / (z + (double)n);
+  }
   double complex t = z + 7.5;
   return 0.5 * log(2*M_PI) + (z+0.5)*clog(t) - t + clog(x);
 }
@@ -170,7 +171,8 @@ static inline double complex gamma_ratio_reflected(double complex a,
 //   gm:      output array of complex g_m values, length N
 //   N:       number of frequency modes
 // ---------------------------------------------------------------------------
-void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long N) {
+void g_m_vals(double mu, double q_real, const double *q_imag,
+              double complex *gm, long N) {
   const double a_real = (mu + 1. + q_real) / 2.;
   const double b_real = (mu + 1. - q_real) / 2.;
   check_gamma_inputs("g_m_vals", a_real, b_real, q_imag, gm, N);
@@ -217,7 +219,8 @@ void g_m_vals(double mu, double q_real, double *q_imag, double complex *gm, long
 //   gl:   output array of complex Gamma ratios, length N
 //   N:    number of frequency modes
 // ---------------------------------------------------------------------------
-void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) {
+void gamma_ratios(double l, double nu, const double *eta,
+                  double complex *gl, long N) {
   const double a_real = (l + nu) * 0.5;
   const double b_real = (3. + l - nu) * 0.5;
   check_gamma_inputs("gamma_ratios", a_real, b_real, eta, gl, N);
@@ -269,7 +272,7 @@ void gamma_ratios(double l, double nu, double *eta, double complex *gl, long N) 
 //   fz:      output array of complex f(z) values, length N
 //   N:       number of frequency modes
 // ---------------------------------------------------------------------------
-void f_z(double z_real, double *z_imag, double complex *fz, long N) {
+void f_z(double z_real, const double *z_imag, double complex *fz, long N) {
   if (!isfinite(z_real) || NULL == z_imag || NULL == fz || N < 0) {
     log_fatal("f_z: invalid arguments or arrays");
     exit(1);
@@ -328,7 +331,8 @@ void f_z(double z_real, double *z_imag, double complex *fz, long N) {
 // ---------------------------------------------------------------------------
 
 // Not thread-safe: uses static buffers/plans.
-void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
+void fftconvolve_real(const double *in1, const double *in2,
+                      long N1, long N2, double *out) {
   if (!in1 || !in2 || !out || N1 < 1 || N2 < 1 ||
       N1 > INT_MAX - N2 + 1 ||
       (size_t)(N1 + N2 - 1) > SIZE_MAX / sizeof(double)) {
@@ -370,7 +374,7 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
     s_N2 = N2;
     s_Ntotal = N1 + N2 - 1;
     // Number of complex bins in r2c output: floor(Ntotal/2) + 1
-    s_Ncomplex = (s_Ntotal % 2 == 1) ? (s_Ntotal + 1) / 2 : s_Ntotal / 2 + 1;
+    s_Ncomplex = s_Ntotal / 2 + 1;
     s_inv_Ntotal = 1.0 / (double)s_Ntotal;
 
     // Allocate zero-padded real buffers (length Ntotal each).

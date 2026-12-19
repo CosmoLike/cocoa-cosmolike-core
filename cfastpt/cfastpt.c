@@ -159,7 +159,7 @@ void J_abJ1J2Jk(
   // These variables persist across calls. A change of size, k grid (first
   // k or spacing), window width, padding split or term count rebuilds them.
   // ---------------------------------------------------------------------------
-  #define GM_J_MAX 16
+  enum { GM_J_MAX = 16 };
  
   // Cached padded size and derived constants
   static long s_N = 0;
@@ -230,7 +230,7 @@ void J_abJ1J2Jk(
   N += (2*N_pad + N_extrap_low + N_extrap_high);
  
   if (N % 2) {
-    log_fatal("J_abJ1J2Jk_ar: Please use even number of x !");
+    log_fatal("J_abJ1J2Jk: Please use even number of x !");
     exit(1);
   }
   const long halfN = N / 2;
@@ -405,8 +405,9 @@ void J_abJ1J2Jk(
     }
 
     if (N_extrap_low) {
-      for (long i = N_pad; i < N_pad + N_extrap_low; i++)
+      for (long i = N_pad; i < N_pad + N_extrap_low; i++) {
         s_x_full[i] = exp(log(x0) + (i - N_pad - N_extrap_low) * dlnx);
+      }
     }
 
     for (long i = N_pad + N_extrap_low; i < N_pad + N_extrap_low + N_original; i++) {
@@ -544,7 +545,7 @@ void J_abJ1J2Jk(
   }
  
   if (N_extrap_low) { // Low-side log-extrapolation
-    if (fx[0] == 0.0 || !isfinite(fx[1] / fx[0]) ||
+    if (0.0 == fx[0] || !isfinite(fx[1] / fx[0]) ||
         !(fx[1] / fx[0] > 0.0)) {
       log_fatal("J_abJ1J2Jk: invalid low-side log extrapolation");
       exit(1);
@@ -565,7 +566,7 @@ void J_abJ1J2Jk(
   }
   
   if (N_extrap_high) { // High-side log-extrapolation
-    if (fx[N_original-1] == 0.0 || fx[N_original-2] == 0.0 ||
+    if (0.0 == fx[N_original-1] || 0.0 == fx[N_original-2] ||
         !isfinite(fx[N_original-1] / fx[N_original-2]) ||
         !(fx[N_original-1] / fx[N_original-2] > 0.0)) {
       log_fatal("J_abJ1J2Jk: invalid high-side log extrapolation");
@@ -818,19 +819,13 @@ void J_abJ1J2Jk(
     // The result out_vary is the input for the final c2r IFFT (Step 6).
     // Its length is s_c2r_size/2 + 1 = N + 1: s_c2r_size is exactly 2*N
     // (the cache setup explains why: a longer c2r transform would change
-    // the ln k spacing of its output). The data fill indices 0..N, so the
-    // zero-fill loop below runs zero iterations; it would fill slots only
-    // if s_c2r_size were larger than 2*N.
+    // the ln k spacing of its output). The data fill indices 0..N.
     // ------------------------------------------------------------------------
     cv[i_term][N] = creal(cv[i_term][N]); // Hermitian midpoint must be real
     const double complex *fz = s_gm_tau[Jk[i_term]];
     for (long i = 0; i <= N; i++) {
       out_vary[i_term][i] = cv[i_term][i+N] * conj(fz[i]); // C_h * conj(g_m(Jk))
     }
-    // Zero-fill the slots past N (none while s_c2r_size == 2*N)
-    for (long i = N+1; i <= s_c2r_size/2; i++) {
-      out_vary[i_term][i] = 0.0;
-    } 
 
     // ------------------------------------------------------------------------
     // Step 6: Final backward c2r FFT
@@ -957,7 +952,7 @@ void J_abJ1J2Jk(
 // before parallel work. If old keys leave insufficient room, the slots
 // are reused for the current list. A grid change frees every slot.
 // ---------------------------------------------------------------------------
-#define GM_ABL_MAX 16
+enum { GM_ABL_MAX = 16 };
 static int    s_abl_gm_count = 0;
 static double s_abl_gm_ell[GM_ABL_MAX];
 static double s_abl_gm_nu[GM_ABL_MAX];
@@ -969,8 +964,6 @@ static double complex *s_abl_gm_data[GM_ABL_MAX]; // each [halfN+1]
 // ---------------------------------------------------------------------------
 // Looks up (ell_val, nu_param) in the cache. On cache miss, computes
 // g_m_vals and stores the result. Returns a pointer to the cached array.
-// The cast (double *)eta_m is needed because g_m_vals in
-// utils_complex_cfastpt.h declares q_imag as non-const.
 // ---------------------------------------------------------------------------
 static double complex* get_cached_gm_abl(
     const double ell_val,
@@ -998,7 +991,7 @@ static double complex* get_cached_gm_abl(
   if (NULL == s_abl_gm_data[idx]) {
     s_abl_gm_data[idx] = checked_malloc(sizeof(double complex) * len);
   }
-  g_m_vals(ell_val, nu_param, (double *)eta_m, s_abl_gm_data[idx], len);
+  g_m_vals(ell_val, nu_param, eta_m, s_abl_gm_data[idx], len);
   return s_abl_gm_data[idx];
 }
 
@@ -1135,11 +1128,9 @@ void J_abl(
   // Reused while the padded length, k grid and window width stay fixed;
   // fx changes between cosmology evaluations.
   // -------------------------------------------------------------------------
-  if (s_abl_N != N)
-  {
+  if (s_abl_N != N) {
     // --- free old cache ---
-    if (s_abl_eta_m)
-    {
+    if (s_abl_eta_m) {
       free(s_abl_eta_m);
       free(s_abl_tau_l);
       free(s_abl_c_win);
@@ -1151,21 +1142,18 @@ void J_abl(
       s_abl_fz[i] = NULL;
     }
     s_abl_fz_count = 0;
-    for (int i = 0; i < GM_ABL_MAX; i++)
-    {
+    for (int i = 0; i < GM_ABL_MAX; i++) {
       free(s_abl_gm_data[i]);
       s_abl_gm_data[i] = NULL;
     }
     s_abl_gm_count = 0;
-    if (s_abl_plan_r2c)
-    {
+    if (s_abl_plan_r2c) {
       fftw_destroy_plan(s_abl_plan_r2c);
       fftw_destroy_plan(s_abl_plan_fwd);
       fftw_destroy_plan(s_abl_plan_bwd);
       fftw_destroy_plan(s_abl_plan_c2r);
     }
-    if (s_abl_fb_template)
-    {
+    if (s_abl_fb_template) {
       fftw_free(s_abl_fb_template);
       fftw_free(s_abl_r2c_template);
       fftw_free(s_abl_fwd_template);
@@ -1213,12 +1201,10 @@ void J_abl(
     // -----------------------------------------------------------------------
     s_abl_eta_m = checked_malloc(sizeof(double) * (halfN + 1));
     s_abl_tau_l = checked_malloc(sizeof(double) * (N + 1));
-    for (long i = 0; i <= halfN; i++)
-    {
+    for (long i = 0; i <= halfN; i++) {
       s_abl_eta_m[i] = 2 * M_PI / dlnx / N * i;
     }
-    for (long i = 0; i <= N; i++)
-    {
+    for (long i = 0; i <= N; i++) {
       s_abl_tau_l[i] = 2. * M_PI / dlnx / N * i;
     }
     s_abl_phase = checked_malloc(sizeof(double complex) * (N + 1));
@@ -1360,25 +1346,16 @@ void J_abl(
   double *fb = checked_fftw_malloc(sizeof(double) * N);
   memset(fb, 0, sizeof(double) * N);
 
-  // zero-pad
-  for (long i = 0; i < N_pad; i++)
-  {
-    fb[i] = 0.;
-    fb[N - 1 - i] = 0.;
-  }
  
   // low-side extrapolation
-  if (N_extrap_low)
-  {
-    if (fx[0] == 0)
-    {
-      log_fatal("J_abl_ar: Can't log-extrapolate zero on the low side!");
+  if (N_extrap_low) {
+    if (0 == fx[0]) {
+      log_fatal("J_abl: Can't log-extrapolate zero on the low side!");
       exit(1);
     }
     const int sign = (fx[0] > 0) ? 1 : -1;
-    if (!(fx[1] / fx[0] > 0) || !isfinite(fx[1] / fx[0]))
-    {
-      log_fatal("J_abl_ar: Log-extrapolation on the low side fails "
+    if (!(fx[1] / fx[0] > 0) || !isfinite(fx[1] / fx[0])) {
+      log_fatal("J_abl: Log-extrapolation on the low side fails "
         "due to sign change!");
       exit(1);
     }
@@ -1398,15 +1375,15 @@ void J_abl(
  
   // high-side extrapolation
   if (N_extrap_high) {
-    if (fx[N_original - 1] == 0) {
-      log_fatal("J_abl_ar: Can't log-extrapolate zero on the high side!");
+    if (0 == fx[N_original - 1]) {
+      log_fatal("J_abl: Can't log-extrapolate zero on the high side!");
       exit(1);
     }
 
     const int sign = (fx[N_original - 1] > 0) ? 1 : -1;
     if (0. == fx[N_original - 2] || !(fx[N_original-1] / fx[N_original-2] > 0) ||
         !isfinite(fx[N_original-1] / fx[N_original-2])) {
-      log_fatal("J_abl_ar: Log-extrapolation on the high side fails "
+      log_fatal("J_abl: Log-extrapolation on the high side fails "
         "due to sign change!");
       exit(1);
     }
@@ -1444,8 +1421,7 @@ void J_abl(
   // same window J_abJ1J2Jk applies, the c_window of the original
   // FAST-PT (McEwen et al. 2016, arXiv:1603.04826).
   // ---------------------------------------------------------------------------
-  for (long i = 0; s_abl_Ncut > 0 && i <= s_abl_Ncut; i++)
-  {
+  for (long i = 0; s_abl_Ncut > 0 && i <= s_abl_Ncut; i++) {
     out[halfN - i] *= s_abl_c_win[i];
   }
 
@@ -1462,13 +1438,11 @@ void J_abl(
   //   alpha=1 side: (1.5, 0.5), (3.5, 0.5)
   //   beta=-1 side: (1.5,-1.5), (3.5,-1.5)
   // -------------------------------------------------------------------------
-  for (int i_term = 0; i_term < Nterms; i_term++)
-  {
+  for (int i_term = 0; i_term < Nterms; i_term++) {
     const double ell_val = ell[i_term] + 0.5;
     get_cached_gm_abl(ell_val, 1.5 + config->nu + alpha[i_term],
       s_abl_eta_m, halfN + 1);
-    if (alpha[i_term] != beta[i_term])
-    {
+    if (alpha[i_term] != beta[i_term]) {
       get_cached_gm_abl(ell_val, 1.5 + config->nu + beta[i_term],
         s_abl_eta_m, halfN + 1);
     }
@@ -1579,8 +1553,7 @@ void J_abl(
   }
 
   #pragma omp parallel for
-  for (int i_term = 0; i_term < Nterms; i_term++)
-  {
+  for (int i_term = 0; i_term < Nterms; i_term++) {
     if (owner[i_term] != i_term) {
       continue;
     }
@@ -1628,17 +1601,14 @@ void J_abl(
       const double nu2 = 1.5 + config->nu + beta[i_term];
       const double complex *gl2 = get_cached_gm_abl(ell_val,nu2,s_abl_eta_m, halfN+1);
  
-      for (long i = 0; i <= halfN; i++)
-      {
+      for (long i = 0; i <= halfN; i++) {
         pad2_buf[i + halfN] = out[i] * s_abl_inv_N * gl2[i];
       }
-      for (long i = 0; i < halfN; i++)
-      {
+      for (long i = 0; i < halfN; i++) {
         pad2_buf[i] = conj(pad2_buf[N - i]);
       }
       pad2_ptr = pad2_buf;
-    }
-    else {
+    } else {
       pad2_ptr = pad1_buf;
     }
  
@@ -1663,8 +1633,7 @@ void J_abl(
     fftw_execute_dft(s_abl_plan_fwd, conv_a, conv_a1);
     fftw_execute_dft(s_abl_plan_fwd, conv_b, conv_b1);
  
-    for (long i = 0; i < s_abl_Ntotal; i++)
-    {
+    for (long i = 0; i < s_abl_Ntotal; i++) {
       conv_a1[i] = conv_a1[i] * conv_b1[i] * s_abl_inv_Ntotal;
     }
  
@@ -1697,8 +1666,7 @@ void J_abl(
       fz = s_abl_fz[factor_index[i_term]];
     }
  
-    for (long i = 0; i <= N; i++)
-    {
+    for (long i = 0; i <= N; i++) {
       out_vary[i] = conv_out[i + N] * conj(fz[i]) *
         s_abl_phase[i];
     }
@@ -1728,8 +1696,7 @@ void J_abl(
     const double prefactor = sign_ell / (M_PI * M_PI) *
       pow(2., 2. + 2 * config->nu + alpha[i_term] + beta[i_term]);
  
-    for (long i = 0; i < N_original; i++)
-    {
+    for (long i = 0; i < N_original; i++) {
       Fy[i_term][i] = out_ifft[2 * (i + N_pad + N_extrap_low)] *
         prefactor * pow(x[i], -p - 2.);
     }

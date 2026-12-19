@@ -35,14 +35,18 @@
 static inline double wigner_3j_jjj_000(int j1, int j2, int j3) {
   // Selection rule 1: J = j1 + j2 + j3 must be even
   int J = j1 + j2 + j3;
-  if (J % 2 != 0) return 0.0;
+  if (0 != J % 2) {
+    return 0.0;
+  }
 
   // Selection rule 2: triangle inequality
   // ab_c, ac_b, bc_a must all be >= 0 for a valid angular momentum coupling
   int ab_c = j1 + j2 - j3; // = J - 2*j3
   int ac_b = j1 + j3 - j2; // = J - 2*j2
   int bc_a = j2 + j3 - j1; // = J - 2*j1
-  if (ab_c < 0 || ac_b < 0 || bc_a < 0) return 0.0;
+  if (ab_c < 0 || ac_b < 0 || bc_a < 0) {
+    return 0.0;
+  }
 
   int halfJ = J / 2;
 
@@ -112,10 +116,18 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
   int a = j1, b = j2, c = j5, d = j4, e = j3, f = j6;
 
   // Triangle inequality checks for the four triads (a,b,e), (c,d,e), (a,c,f), (b,d,f)
-  if (a+b-e < 0 || a+e-b < 0 || b+e-a < 0) return 0.0;
-  if (c+d-e < 0 || c+e-d < 0 || d+e-c < 0) return 0.0;
-  if (a+c-f < 0 || a+f-c < 0 || c+f-a < 0) return 0.0;
-  if (b+d-f < 0 || b+f-d < 0 || d+f-b < 0) return 0.0;
+  if (a+b-e < 0 || a+e-b < 0 || b+e-a < 0) {
+    return 0.0;
+  }
+  if (c+d-e < 0 || c+e-d < 0 || d+e-c < 0) {
+    return 0.0;
+  }
+  if (a+c-f < 0 || a+f-c < 0 || c+f-a < 0) {
+    return 0.0;
+  }
+  if (b+d-f < 0 || b+f-d < 0 || d+f-b < 0) {
+    return 0.0;
+  }
 
   // Log of the product of four Delta (triangle) coefficients:
   //   log_pf = log(Delta(a,b,e) * Delta(c,d,e) * Delta(a,c,f) * Delta(b,d,f))
@@ -131,11 +143,17 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
   //   imin = max(a+b+e, c+d+e, a+c+f, b+d+f)
   //   imax = min(a+b+c+d, a+d+e+f, b+c+e+f)
   int imin = (a+b+e > c+d+e) ? a+b+e : c+d+e;
-  if (a+c+f > imin) imin = a+c+f;
-  if (b+d+f > imin) imin = b+d+f;
+  if (a+c+f > imin) {
+    imin = a+c+f;
+  }
+  if (b+d+f > imin) {
+    imin = b+d+f;
+  }
 
   int imax = (a+b+c+d < a+d+e+f) ? a+b+c+d : a+d+e+f;
-  if (b+c+e+f < imax) imax = b+c+e+f;
+  if (b+c+e+f < imax) {
+    imax = b+c+e+f;
+  }
 
   // Racah sum: each term is (-1)^i * (i+1)! / (product of 7 factorials),
   // computed in log-space and combined with log_pf before exponentiating.
@@ -239,34 +257,50 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
     // w1 = w3j(J1, l2, l) is evaluated here and reused in inner loops.
     for (int J1 = abs(l-l2); J1 <= l+l2; J1 += 2) {
       double w1 = wigner_3j_jjj_000(J1, l2, l);
-      if (w1 == 0.0) continue;
+      if (0.0 == w1) {
+        continue;
+      }
 
       // J2 loop: couples (l1, l). Starts at |l1-l|, steps by 2 to satisfy
       // parity condition (2): (l1+J2+l) must be even.
       // w2 = w3j(l1, J2, l) is evaluated here and reused in the Jk loop.
       for (int J2 = abs(l1-l); J2 <= l1+l; J2 += 2) {
         double w2 = wigner_3j_jjj_000(l1, J2, l);
-        if (w2 == 0.0) continue;
+        if (0.0 == w2) {
+          continue;
+        }
 
         // Jk loop: couples (l1, l2). Bounds tightened by intersecting
         // the triangle inequality from w3j(l1, l2, Jk) with that from
         // w3j(J1, J2, Jk): Jk must satisfy both |l1-l2| <= Jk <= l1+l2
         // and |J1-J2| <= Jk <= J1+J2.
         int Jk_min = abs(l1-l2);
-        if (abs(J1-J2) > Jk_min) Jk_min = abs(J1-J2);
+        if (abs(J1-J2) > Jk_min) {
+          Jk_min = abs(J1-J2);
+        }
         // Fix parity if the tightened lower bound broke condition (3): (l1+l2+Jk) must be even.
-        if ((Jk_min + l1 + l2) % 2 != 0) Jk_min++;
+        if (0 != (Jk_min + l1 + l2) % 2) {
+          Jk_min++;
+        }
         int Jk_max = l1+l2;
-        if (J1+J2 < Jk_max) Jk_max = J1+J2;
+        if (J1+J2 < Jk_max) {
+          Jk_max = J1+J2;
+        }
 
         for (int Jk = Jk_min; Jk <= Jk_max; Jk += 2) {
           // Evaluate remaining Wigner symbols with early exit on zero
           double w3 = wigner_3j_jjj_000(l1, l2, Jk);
-          if (w3 == 0.0) continue;
+          if (0.0 == w3) {
+            continue;
+          }
           double w4 = wigner_3j_jjj_000(J1, J2, Jk);
-          if (w4 == 0.0) continue;
+          if (0.0 == w4) {
+            continue;
+          }
           double w6 = wigner_6j(J1, J2, Jk, l1, l2, l);
-          if (w6 == 0.0) continue;
+          if (0.0 == w6) {
+            continue;
+          }
 
           // Sign factor: (-1)^(l + (J1+J2+Jk)/2)
           // Note: (J1+J2+Jk) is guaranteed even by conditions (1)-(3)
@@ -298,7 +332,7 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
       }
     }
   }
-  if (row == 0) {
+  if (0 == row) {
     log_fatal("J_table empty! Check input coefficients!");
     exit(1);
   }
