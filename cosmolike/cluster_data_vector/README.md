@@ -84,7 +84,7 @@ pair.
 | [redshift_spline_cluster.c](./redshift_spline_cluster.c), [header](./redshift_spline_cluster.h) | The selection kernel $`\langle\phi_i\vert z\rangle`$ on a fine redshift grid, the normalized cluster redshift distribution, its lensing efficiency, the integration limits and nominal bin midpoints, and the pair maps of the cs, cg and cc blocks. |
 | [radial_weights_cluster.c](./radial_weights_cluster.c), [header](./radial_weights_cluster.h) | The cluster density kernel $`W_c`$ and the cluster magnification kernel $`W_{\mathrm{mag},c}`$ per unit comoving distance. |
 | [cosmo2D_cluster.c](./cosmo2D_cluster.c), [header](./cosmo2D_cluster.h) | The Limber spectra $`C^{cs}_\ell`$, $`C^{cc}_\ell`$ and $`C^{cg}_\ell`$, the non-Limber $`w_{cc}`$ and $`w_{cg}`$ with redshift-space distortions, the real-space Legendre sums and the expected counts. |
-| [generic_interface_cluster.cpp](./generic_interface_cluster.cpp), [header](./generic_interface_cluster.hpp) | The production interface: setters of the `cluster` struct, the probe combinations, the block sizes and order of the joint vector, the Y-transform matrix, the selection-bias factor, the masked theory vector, and `IPCluster`, which holds the mask, data and covariance and returns $`\chi^2`$. |
+| [generic_interface_cluster.cpp](./generic_interface_cluster.cpp), [header](./generic_interface_cluster.hpp) | The production interface: setters of the `cluster` struct, the probe combinations, the cluster blocks of the joint vector (`append_cluster_blocks`, `fill_cluster_blocks`, `calibrate_cluster_blocks`), the Y-transform matrix and the selection-bias factor. The core class `IP` holds the mask, data and covariance and returns $`\chi^2`$. |
 | [cosmo2D_wrapper_cluster.cpp](./cosmo2D_wrapper_cluster.cpp), [header](./cosmo2D_wrapper_cluster.hpp) | Notebook arrays of the counts, spectra and correlations indexed by the bins, cluster lensing before (`w_gammat_cluster_tomo`) and after (`w_sigma_cluster_tomo`) the data-vector factors, and the pair lists. |
 | [halo_wrapper_cluster.cpp](./halo_wrapper_cluster.cpp), [header](./halo_wrapper_cluster.hpp) | Notebook versions, one value or whole arrays, of the richness probability, number density, bias, one-halo power, selection kernel, redshift distribution, lensing efficiency and radial kernels. |
 
@@ -117,7 +117,7 @@ The multiplicity $`f(\nu)`$ is the fit of
 amplitude is 0.368 at every redshift, the convention of the DES cluster
 analyses. `init_cluster_hmf_alpha_mode(1)` selects instead the amplitude
 that satisfies $`\int b_h f\,d\nu=1`$ at each redshift, the convention of
-`halo.c` (here $`b_h`$ is the halo bias defined below).
+`halo_model/halo.c` (here $`b_h`$ is the halo bias defined below).
 
 With massive neutrinos, $`\sigma`$ and the density $`\bar\rho`$ above
 refer to cold dark matter plus baryons, because neutrinos stream out of
@@ -343,7 +343,7 @@ route of each statistic: 1 is Limber at every multipole (the default for
 both), 0 is the non-Limber route below the switching multipole
 `limits.LMAX_NOLIMBER`. The non-Limber route uses the split of
 [Fang et al. 2020](https://arxiv.org/abs/1911.11947) (FKEM), the design
-of the galaxy spectra in `cosmo2D.c`:
+of the galaxy spectra in [nonlimber/](../nonlimber/README.md):
 
 ```math
 C_\ell=C_\ell^{\mathrm{exact}}[P_\mathrm{lin}]+C_\ell^{\mathrm{Limber}}[P_\mathrm{NL}]-C_\ell^{\mathrm{Limber}}[P_\mathrm{lin}].
@@ -493,8 +493,9 @@ Three consequences matter when reading a transformed vector:
 1. **The last angular bin is zero.** $`Y(R_\mathrm{max})=0`$ by
    construction, so the last row of $`T`$ vanishes. That zero is not a
    measured absence of lensing; the bin carries no information.
-   `IPCluster` therefore always masks the last angular bin of every cs
-   row when the transform is on, and reports how many it masked.
+   With the transform on, the cluster layout therefore marks the last
+   angular bin of every cs row as a forced zero, and the core class `IP`
+   masks it.
 2. **The transform needs every bin.** $`T`$ couples bin $`i`$ to the bins
    from $`i-4`$ to the last one, so the code computes $`\gamma_t`$ at
    every angular bin, masked or not: transform first, cut scales
@@ -506,11 +507,11 @@ Three consequences matter when reading a transformed vector:
    supplied covariance as it is.
 
 Because the last bin has zero variance, the full covariance is singular
-in Y space. `IPCluster` checks and inverts only the unmasked entries,
-then expands the inverse back to the full layout with zeros at masked
-entries. The notebook functions `w_gammat_cluster_tomo` and
-`w_sigma_cluster_tomo` return cluster lensing before and after the
-transform, the selection factor and the shear calibration.
+in Y space. `IP` accepts a zero variance only at those forced zeros and
+inverts the covariance of the unmasked entries alone. The notebook
+functions `w_gammat_cluster_tomo` and `w_sigma_cluster_tomo` return
+cluster lensing before and after the transform, the selection factor and
+the shear calibration.
 
 ## How Python calls the module <a name="contract"></a>
 
@@ -522,9 +523,9 @@ depend on every setting before `init_data_cluster`.
 
 **Setup, once per model:**
 
-1. `initial_setup()` resets the core state; in a build that links this
-   module it also calls `reset_cluster()`. The DES cluster likelihood
-   calls `reset_cluster()` explicitly as well.
+1. `initial_setup()` resets the core state; the project's binding then
+   calls `reset_cluster()`. The DES cluster likelihood calls
+   `reset_cluster()` explicitly as well.
 2. `init_probes_cluster(possible_probes)` turns the blocks on by name:
    `4x2pt_N`, `6x2pt_N`, `3x2pt`, `N`, `N_cc`, `N_cs`, `cs`, `cc` or
    `cg`, in any letter case. `init_cluster_probes(N, cs, cc, cg)` sets the
@@ -580,32 +581,34 @@ and call the core for:
 
 - distances, growth and the linear and nonlinear matter power
   (`cosmo3D.c`);
-- the halo multiplicity, bias and concentration (`halo.c`) and the NFW
-  table (`halo_profile.c`);
+- the halo multiplicity, bias and concentration (`halo_model/halo.c`)
+  and the NFW table (`halo_model/halo_profile.h`);
 - the galaxy kernels and bias of the cg leg (`radial_weights.c`,
   `redshift_spline.c`, `bias.c`) and the alignment amplitudes (`IA.c`);
-- the FFTLog and Legendre machinery (`cosmo2D.c`) and the numerical
-  helpers (`basics.c`).
+- the Legendre sums (`cosmo2D.c`), the FFTLog transforms
+  (`nonlimber/cosmo2D_nonlimber.c`) and the numerical helpers
+  (`basics.c`).
 
-The C++ files use the cache-key generator, file readers, point masses
-and galaxy block sizes of `generic_interface.cpp`, and the real-space
-galaxy correlations of `cosmo2D.c`.
+The C++ files use the cache-key generator and the argument checks of
+`basics_interface.hpp`, and the data-vector layout and the measurement
+class `IP` of `generic_interface.cpp`.
 
-The core reaches the module in three places only:
+The core never calls the module. Each project that compiles it composes
+the two in its `interface/interface.cpp`:
 
-- `initial_setup` in `generic_interface.cpp` holds a weak reference to
-  `reset_cluster`. In a build that links the module the reference
-  resolves and `initial_setup` resets the cluster state; in any other
-  build it stays unresolved and the call is skipped.
-- `Ntable` in `structs.h` stores the four accuracy factors of the
-  cluster integrals (Table 5), set by `init_accuracy_boost`.
-- `init_probes_cluster` writes the galaxy slots of `like.probe[]` for the
-  ss, gs and gg blocks.
+- its `initial_setup` calls the core `initial_setup` and then
+  `reset_cluster`;
+- its `init_accuracy_boost` calls the core setter and then
+  `init_accuracy_boost_cluster`, which stores the four accuracy factors
+  of the cluster integrals (Table 5) in the `cluster` struct;
+- its joint layout appends the cluster blocks (`append_cluster_blocks`)
+  after the core's 3x2pt blocks, and its prediction fills and calibrates
+  both.
 
-The rest of the cluster state lives in the global `cluster` struct of
-`structs_cluster.h`. The measurement side is `IPCluster`, separate from
-the core's `IP`: the core mask setter knows only the galaxy block sizes,
-and the core inverts the full covariance, which is singular in Y space.
+`init_probes_cluster` writes the galaxy slots of `like.probe[]` for the
+ss, gs and gg blocks. The rest of the cluster state lives in the global
+`cluster` struct of `structs_cluster.h`. The core class `IP` holds the
+mask, data and covariance of the joint vector.
 
 **Cached tables.** A cache key is a random 64-bit number that a setter
 draws when one of its values changes: `cluster.random_model`,
@@ -655,9 +658,10 @@ A project adds the module in five steps:
 2. Append `generic_interface_cluster.cpp`, `cosmo2D_wrapper_cluster.cpp`
    and `halo_wrapper_cluster.cpp`, with the same folder, to `CPPSOURCES`
    and their objects to `OBJECTCPP`.
-3. In `interface/interface.cpp`, include the headers and register the
-   cluster functions; the cluster section of the DES cluster project's
-   `interface.cpp` is the template.
+3. In `interface/interface.cpp`, include the headers, register the
+   cluster functions and compose the core and cluster calls as in
+   [How the module relates to the core](#core); the cluster section of
+   the DES cluster project's `interface.cpp` is the template.
 4. For cluster covariances, also compile `covariances/cluster_cov.c`,
    `covariances/cluster_interface_cov.cpp` and
    `covariances/cluster_wrapper_cov.cpp`, and call

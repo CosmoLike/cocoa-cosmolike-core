@@ -6,15 +6,16 @@
 4. [C++ production interfaces](#interfaces)
 5. [C++ wrappers for Python notebooks](#wrappers)
 6. [Cluster observables](#clusters)
-7. [Why data vectors and covariances manage work differently](#ownership)
-8. [Running an example and its tests](#running)
+7. [CMB-lensing observables](#cmb)
+8. [Why data vectors and covariances manage work differently](#ownership)
+9. [Running an example and its tests](#running)
 
 ### Common questions
 
-9. [Appendices about units and cached calculations](#appendix)
-   1. [FAQ: Which units and array axes matter?](#units)
-   2. [FAQ: How are expensive calculations reused?](#numerics)
-10. [Appendices about the covariance code](#appendix_covariance)
+10. [Appendices about units and cached calculations](#appendix)
+    1. [FAQ: Which units and array axes matter?](#units)
+    2. [FAQ: How are expensive calculations reused?](#numerics)
+11. [Appendices about the covariance code](#appendix_covariance)
     1. [FAQ: Where do covariance calculations belong?](#covariances)
     2. [FAQ: Where are the Gaussian covariance spectra computed?](#gaussian_boundary)
 
@@ -24,11 +25,16 @@ This directory holds CosmoLike's theory code. The C and C++ files at its
 top level, described on this page, predict the two-point **mean data
 vector** used by Cocoa's CosmoLike likelihoods.
 
-Four subdirectories have their own guides:
+Six subdirectories have their own guides:
 
+- [nonlimber/](nonlimber/README.md): the non-Limber projections of galaxy
+  clustering and galaxy–galaxy lensing at low multipoles.
 - [cluster_data_vector/](cluster_data_vector/README.md): the counts,
   clustering and lensing of galaxy clusters and their joint data vector
   with the galaxy and shear correlations ([Cluster observables](#clusters)).
+- [cmb_data_vector/](cmb_data_vector/README.md): the correlations of
+  galaxies and shear with CMB lensing and the CMB-lensing auto spectrum
+  ([CMB-lensing observables](#cmb)).
 - [covariances/](covariances/README.md): the covariance of the two-point
   data vector, which describes how the measurements fluctuate around
   the mean prediction.
@@ -38,7 +44,9 @@ Four subdirectories have their own guides:
   covariance.
 
 The C and C++ files of pk_1loop/ and 3pcf/ live in those directories and
-leave the data-vector calculations described below unchanged.
+leave the data-vector calculations described below unchanged. The
+subdirectory halo_model/ holds the halo model; this page describes it in
+[Galaxy and halo physics](#halo_model).
 
 A data vector collects measurements at several
 angular scales and in several redshift bins. Splitting a galaxy sample
@@ -61,9 +69,10 @@ scale in a spherical-harmonic expansion. Larger multipoles describe finer
 angular structure. The two shear correlations account for the orientation
 of each galaxy's shape relative to the pair separation.
 
-The directory also contains CMB-lensing correlations, halo-occupation
-calculations and the [cluster extension](#clusters). A project's interface
-and likelihood choose which of these calculations enter its prediction.
+The directory also contains halo-occupation calculations, the
+[CMB-lensing module](#cmb) and the [cluster extension](#clusters). A
+project's interface and likelihood choose which of these calculations
+enter its prediction.
 [Krause & Eifler](https://arxiv.org/abs/1601.05779) describe the multiprobe
 CosmoLike framework and its cosmological and nuisance parameters.
 
@@ -83,7 +92,7 @@ physical question.
 | Cosmological input | Matter power, growth and the relation between distance and redshift. | [cosmo3D.c](cosmo3D.c) |
 | Galaxy selection | The redshift distribution of each lens or source bin. | [redshift_spline.c](redshift_spline.c) |
 | Projection weights | How strongly each distance contributes to the observed field. | [radial_weights.c](radial_weights.c) |
-| Angular prediction | Spectra and their averages over measured angular bins. | [cosmo2D.c](cosmo2D.c) |
+| Angular prediction | Spectra and their averages over measured angular bins. | [cosmo2D.c](cosmo2D.c), [nonlimber/](nonlimber/README.md) |
 | Likelihood assembly | The ordered prediction, calibration factors, retained entries and comparison with data. | [generic_interface.cpp](generic_interface.cpp) |
 
 ## From spatial fluctuations to angular spectra
@@ -135,9 +144,9 @@ overdensities must be.
 Limber associates an angular mode with the transverse wavenumber
 $`k=(\ell+1/2)/f_K`$. On large angular scales, the non-Limber galaxy and
 galaxy–shear paths retain radial oscillations through spherical-Bessel
-transforms. `cosmo2D.c` computes these with FFTLog, which uses Fourier
-transforms on a logarithmic grid. The project chooses the relevant
-non-Limber settings.
+transforms. The files of [nonlimber/](nonlimber/README.md) compute these
+with FFTLog, which uses Fourier transforms on a logarithmic grid. The
+project chooses the relevant non-Limber settings.
 
 In real space, a lens bin of $`w(\theta)`$ or a lens–source pair of
 $`\gamma_t(\theta)`$ takes the Limber values for its remaining multipoles
@@ -186,7 +195,8 @@ radial weights.
 | [cosmo3D.c](cosmo3D.c), [header](cosmo3D.h) | Read linear/nonlinear power, cb power, distances and growth. Build the FFTLog mass-variance tables and their logarithmic mass slopes. |
 | [redshift_spline.c](redshift_spline.c), [header](redshift_spline.h) | Interpolate lens/source redshift distributions, apply photo-z changes, integrate lensing efficiencies and map the retained redshift-bin pairs. |
 | [radial_weights.c](radial_weights.c), [header](radial_weights.h) | Form the density, source, lensing, magnification and redshift-space-distortion weights used in angular projections. |
-| [cosmo2D.c](cosmo2D.c), [header](cosmo2D.h) | Integrate angular spectra, implement galaxy non-Limber corrections and transform spectra into real-space bin averages. It also contains the CMB-lensing spectra, beam/pixel factors and the [thin-bin clustering extensions](#thin_bins): cross-bin galaxy pair spectra and the low-rank non-Limber engine. |
+| [cosmo2D.c](cosmo2D.c), [header](cosmo2D.h) | Integrate the Limber angular spectra, choose between the Limber and non-Limber routes and transform spectra into real-space bin averages. It also contains the cross-bin galaxy pair spectra of the [thin-bin clustering extensions](#thin_bins). |
+| [nonlimber/](nonlimber/README.md) | The non-Limber galaxy clustering and galaxy–galaxy-lensing spectra below a multipole cap: the shared FFTLog transforms, the FKEM split and the low-rank clustering engine. The [non-Limber guide](nonlimber/README.md) lists its four source and header pairs. |
 
 Photometric-redshift, or **photo-z**, parameters change the inferred
 redshift distribution of a sample. Magnification changes observed galaxy
@@ -285,7 +295,7 @@ Figure 1 is reproducible with
 it uses uniform toy bins and is separate from the actual survey-reader figures.
 Uniform-grid preparation is mandatory in both reconstruction modes.
 
-## Galaxy and halo physics
+## Galaxy and halo physics <a name="halo_model"></a>
 
 Table 5 lists the sources of the galaxy and halo models and of the
 scale-cut diagnostics.
@@ -297,10 +307,12 @@ scale-cut diagnostics.
 | [bias.c](bias.c), [header](bias.h) | Evaluate galaxy-bias coefficients and their redshift dependence, including the redshift-space counterterm $`\alpha_2`$ and the orientation-dependent selection $`A_{\rm sel}`$ of the [thin-bin extensions](#thin_bins). These specify how the galaxy field responds to the underlying matter field. |
 | [IA.c](IA.c), [header](IA.h) | Evaluate intrinsic-alignment amplitudes and their bin or redshift dependence. The angular calculation combines these amplitudes with the required spectra. |
 | [pt_cfastpt.c](pt_cfastpt.c), [header](pt_cfastpt.h) | Build perturbative galaxy-bias and intrinsic-alignment tables through the [C FAST-PT engine](../cfastpt/). Upsample its results for repeated interpolation. |
-| [halo.c](halo.c), [header](halo.h) | Calculate halo abundance, bias, concentration, density profiles, halo occupation and the corresponding galaxy–matter, galaxy–galaxy and halo-alignment terms. |
-| [halo_profile.c](halo_profile.c), [header](halo_profile.h) | Tabulate the smooth functions that give the Fourier transform of the truncated Navarro-Frenk-White (NFW) halo density profile, on a grid in the dimensionless $`k r_s`$ ($`r_s`$: the profile's scale radius). `halo.c`, `cluster_data_vector/halo_cluster.c` and the three-point covariance read it. The header holds the table and its readers; the `.c` file defines nothing of its own. |
+| [halo_model/halo.c](halo_model/halo.c), [header](halo_model/halo.h) | Calculate halo abundance, bias, concentration, density profiles, halo occupation and the corresponding galaxy–matter and galaxy–galaxy terms. |
+| [halo_model/halo_ia.c](halo_model/halo_ia.c), [header](halo_model/halo_ia.h) | Halo-model intrinsic alignment of [Fortuna et al.](https://arxiv.org/abs/2003.02700): the fraction of red central galaxies, which scales the large-scale alignment, and the one-halo alignment spectra of satellite galaxies. |
+| [halo_model/halo_profile.c](halo_model/halo_profile.c), [header](halo_model/halo_profile.h) | Tabulate the smooth functions that give the Fourier transform of the truncated Navarro-Frenk-White (NFW) halo density profile, on a grid in the dimensionless $`k r_s`$ ($`r_s`$: the profile's scale radius). The halo model, `cluster_data_vector/` and the three-point covariance read it. The header holds the table and its readers; the `.c` file defines nothing of its own. |
+| [halo_model/halo_shared.h](halo_model/halo_shared.h) | The declarations that only `halo.c` and `halo_ia.c` share: the collapse threshold and halo overdensity, the mass-function shape, the NFW table builder, the warm-up of the halo tables and the wavenumber spline helpers. No other file includes it. |
 | [baryons.c](baryons.c), [header](baryons.h) | Load and interpolate baryonic power-ratio tables used to modify the matter spectrum. |
-| [cosmo2D_scuts.c](cosmo2D_scuts.c), [header](cosmo2D_scuts.h) | Physical-scale-cut diagnostics: measure how spatial wavenumbers contribute to shear and CMB-lensing–shear observables (the response function), and split the Fourier $`C_\ell^{gg}`$, $`C_\ell^{g\gamma}`$ and $`C_\ell^{\gamma\gamma}`$ and the real-space $`w(\theta)`$ into large-scale (IR, infrared) and small-scale (UV, ultraviolet) parts at a redshift-dependent wavenumber cut (the IR/UV split). [Both criteria](#physical-scale-cuts) are explained below. |
+| [cosmo2D_scuts.c](cosmo2D_scuts.c), [header](cosmo2D_scuts.h) | Physical-scale-cut diagnostics: measure how spatial wavenumbers contribute to the cosmic-shear observables (the response function; the CMB-lensing–shear responses are in the [CMB-lensing module](cmb_data_vector/README.md)), and split the Fourier $`C_\ell^{gg}`$, $`C_\ell^{g\gamma}`$ and $`C_\ell^{\gamma\gamma}`$ and the real-space $`w(\theta)`$ into large-scale (IR, infrared) and small-scale (UV, ultraviolet) parts at a redshift-dependent wavenumber cut (the IR/UV split). [Both criteria](#physical-scale-cuts) are explained below. |
 
 **Intrinsic alignment** is a correlation of galaxy shapes with their local
 environment, in addition to gravitational lensing. The nonlinear alignment
@@ -315,12 +327,19 @@ by CosmoLike. [McEwen et al.](https://arxiv.org/abs/1603.04826) explain the
 FAST-PT method.
 
 **Halo occupation** specifies how many central and satellite galaxies
-occupy a halo of a given mass. `halo.c` integrates that population with
-halo profiles to predict galaxy statistics. Halo abundance and bias use
-the cold-dark-matter-plus-baryon field, called **cb**, including its
-mass variance. Total-matter variance is also available for diagnostics.
+occupy a halo of a given mass. `halo_model/halo.c` integrates that
+population with halo profiles to predict galaxy statistics. Halo
+abundance and bias use the cold-dark-matter-plus-baryon field, called
+**cb**, including its mass variance. Total-matter variance is also
+available for diagnostics.
 The [neutrino and halo guide](../README.md#neutrinos) explains the field
 choices, profile-mass convention and concentration prescription.
+
+The folder `halo_model/` holds the halo model: the four `halo_model/`
+entries of Table 5 and two notebook wrappers (Table 8). Halo-model
+alignment has its own file, `halo_ia.c`, which reads the halo tables
+through `halo_shared.h`. The cluster module and the three-point
+covariance include the headers of the folder.
 
 ### Smoothing variances and the FFTLog endpoint slopes
 
@@ -559,7 +578,7 @@ finite-$`k`$ kernel as the raw sum, using the closed form
 
 (and its $`\chi_1=\chi_2`$ limit) on a radial grid, so the IR/UV split
 treats the plateau and its subtraction consistently
-(`C_gg_kwindow_white_noise_ells` in `cosmo2D.c`).
+(`C_gg_kwindow_white_noise_ells` in `nonlimber/cosmo2D_nonlimber_svd.c`).
 
 ## Galaxy clustering with thin lens bins <a name="thin_bins"></a>
 
@@ -648,7 +667,8 @@ Fang, Krause, Eifler and MacCrann) projects a
 separable linear spectrum exactly and hands everything nonlinear to a
 Limber term. The Limber error shrinks with the width of the radial
 kernel, so for very thin bins that hand-off stays inaccurate well past
-the default switching multipole of 150. Two provisions address this:
+the default switching multipole of 150. Two provisions address this
+([non-Limber guide](nonlimber/README.md)):
 
 - The switching multipole is settable per likelihood (`lmax_nonlimber`),
   and the FKEM path computes the installed cross pairs in the same
@@ -752,7 +772,7 @@ Table 6 lists the shared numerical sources.
 | Source and header | Responsibility |
 | --- | --- |
 | [basics.c](basics.c), [header](basics.h) | Numerical integration, interpolation, splines, padded array allocation and other shared helpers. |
-| [structs.c](structs.c), [header](structs.h) | Cosmology, survey, nuisance and numerical state, including defaults, resets and table settings. |
+| [structs.c](structs.c), [header](structs.h) | Cosmology, survey, nuisance and numerical state, including defaults, resets and table settings. It also holds the switches, the gg cross-pair list and the wavenumber window that the Limber and non-Limber engines share, with their getters and resets. |
 
 Use the interface setters to change cosmology and nuisance parameters.
 Those setters update the state used to decide which cached calculations
@@ -773,15 +793,32 @@ The `_interface` layer serves the normal Python likelihood and command-line
 workflow. It prepares the C state, assembles the requested prediction and
 evaluates the comparison with the supplied data. It calls the C physics
 functions directly, without going through the notebook `_wrapper` API.
-Table 7 lists its source. The cluster interface,
-`generic_interface_cluster.cpp`, is described in the
-[cluster guide](cluster_data_vector/README.md#contract).
+Table 7 lists its sources.
+
+The cluster interface, `generic_interface_cluster.cpp`, is described in
+the [cluster guide](cluster_data_vector/README.md#contract), and the
+CMB-lensing interface, `generic_interface_cmb.cpp`, in the
+[CMB-lensing guide](cmb_data_vector/README.md#contract).
+
+Each physics source is named after the C file whose state its setters
+fill. For example, `bias_interface.cpp` writes the bias parameters that
+`bias.c` reads. A setter that changes a value also draws a fresh cache key,
+so the C tables that depend on it rebuild ([cache ownership](#ownership)).
 
 **Table 7.** Production-interface sources.
 
 | Source and header | Responsibility |
 | --- | --- |
-| [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | Cosmology/survey setters, numerical configuration, prediction assembly, supplied data and covariance handling, and likelihood evaluation. |
+| [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | The model setup (`initial_setup`, the accuracy boost, the angular binning, the probe choice and the survey), the shear-calibration and photo-z nuisance setters, the point-mass term, and the measurement side: the data-vector layout, the 3x2pt blocks, the supplied mask, data and covariance (`IP`), $`\chi^2`$ and the baryon principal components. Its header includes every physics interface below. |
+| [basics_interface.cpp](basics_interface.cpp), [header](basics_interface.hpp) | Helpers shared by every interface source: the table reader `read_table`, the cache-key generator `RandomNumber`, the guard that runs linear algebra on one thread, floating-point comparison, wavenumber argument checks and the shared log messages. |
+| [cosmo3D_interface.cpp](cosmo3D_interface.cpp), [header](cosmo3D_interface.hpp) | Cosmological parameters, distances, growth, the linear, cold-matter (cb) and nonlinear power spectra, the linear run mode and the halo-mass grid size. |
+| [cosmo2D_interface.cpp](cosmo2D_interface.cpp), [header](cosmo2D_interface.hpp) | The Limber or non-Limber choice of clustering and galaxy–galaxy lensing (`init_adopt_limber_gg`, `init_adopt_limber_gs`) and the multipole and projection grids. |
+| [pt_cfastpt_interface.cpp](pt_cfastpt_interface.cpp), [header](pt_cfastpt_interface.hpp) | The C-FAST-PT grids and their refinement, and the Python FAST-PT tables (`set_IA_PS`, `set_bias_PS`). |
+| [bias_interface.cpp](bias_interface.cpp), [header](bias_interface.hpp) | The galaxy-bias model (`init_bias`), the halo-occupation switch (`init_include_HOD_GX`) and the bias nuisance setters, including magnification, the counterterm $`\alpha_2`$ and the selection $`A_\mathrm{sel}`$. |
+| [IA_interface.cpp](IA_interface.cpp), [header](IA_interface.hpp) | The intrinsic-alignment model and its FAST-PT route (`init_IA_fastpt`, Python name `init_IA`), the alignment amplitudes (`set_nuisance_IA`), and the halo-model alignment switch and multipole grid. |
+| [baryons_interface.cpp](baryons_interface.cpp), [header](baryons_interface.hpp) | The baryonic-feedback scenarios (`BaryonScenario`, `init_baryons_contamination`) and their principal components. |
+| [redshift_spline_interface.cpp](redshift_spline_interface.cpp), [header](redshift_spline_interface.hpp) | The lens and source n(z) samples and files, the photo-z conventions, the histogram reconstruction and the tomographic pair lists (`init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`). |
+| [nonlimber/cosmo2D_nonlimber_interface.cpp](nonlimber/cosmo2D_nonlimber_interface.cpp), [header](nonlimber/cosmo2D_nonlimber_interface.hpp) | The non-Limber controls ([non-Limber guide](nonlimber/README.md#controls)). |
 
 Each Cocoa project has its own `interface/interface.cpp`. It uses
 **pybind11**, the library that exposes C++ functions to Python, to register
@@ -791,7 +828,7 @@ the functions available in that project's compiled module. Its
 ```text
 Project likelihood and YAML
     -> project's Python bindings
-    -> generic_interface functions
+    -> generic_interface and the physics interface functions
     -> shared C calculations
     -> ordered, selected prediction and likelihood
 ```
@@ -812,20 +849,26 @@ C++ is a thin connecting layer here. **pybind11** exposes the functions
 to Python, and **CARMA** converts between Armadillo and NumPy arrays.
 The wrappers arrange inputs and outputs around calls to the shared C
 calculations. Their purpose is to support notebook experimentation.
+
 Table 8 lists the wrapper sources and what each exposes; the
-[cluster guide](cluster_data_vector/README.md#files) lists the cluster
-wrappers.
+[cluster guide](cluster_data_vector/README.md#files) and the
+[CMB-lensing guide](cmb_data_vector/README.md#files) list the wrappers of
+their modules.
 
 **Table 8.** Notebook-wrapper sources and what they expose.
 
 | Source and header | Quantities available to inspect |
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
-| [halo_wrapper.cpp](halo_wrapper.cpp), [header](halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
-| [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the shear and CMB-lensing–shear observables, and the IR/UV split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
+| [cosmo3D_wrapper.cpp](cosmo3D_wrapper.cpp), [header](cosmo3D_wrapper.hpp) | The linear growth factor, the linear and nonlinear matter power and the smoothed mass variance $`\sigma^2(R)`$. |
+| [bias_wrapper.cpp](bias_wrapper.cpp), [header](bias_wrapper.hpp) | The one-loop galaxy-bias templates of C-FAST-PT at one scale factor. |
+| [halo_model/halo_wrapper.cpp](halo_model/halo_wrapper.cpp), [header](halo_model/halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
+| [halo_model/halo_ia_wrapper.cpp](halo_model/halo_ia_wrapper.cpp), [header](halo_model/halo_ia_wrapper.hpp) | Halo-model intrinsic alignment: the red-central fraction, the two-halo window and the one-halo alignment spectra, with scalar and array queries. |
+| [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the cosmic-shear observables, and the IR/UV split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
 
 For example, `ci.p_gm(k, a, ni)` is registered by the project, enters
-`p_gm_cpp` in `halo_wrapper.cpp`, and calls `p_gm` in `halo.c`.
+`p_gm_cpp` in `halo_model/halo_wrapper.cpp`, and calls `p_gm` in
+`halo_model/halo.c`.
 Here `k` is wavenumber, `a` scale factor and `ni` the lens-bin index.
 The `_cpp` suffix identifies the C++ adapter, rather than a second
 galaxy–matter power model.
@@ -847,6 +890,21 @@ in one data vector and evaluates its likelihood.
 The DES cluster and DES Y6 projects compile the module. The
 [cluster guide](cluster_data_vector/README.md) explains its physics, its
 call order from Python and its tests.
+
+# CMB-lensing observables <a name="cmb"></a>
+
+Gravitational lensing deflects the light of the cosmic microwave
+background (CMB). The lensing convergence $`\kappa`$ maps the projected
+matter between us and a single source plane at $`z=1090`$.
+
+The subdirectory [cmb_data_vector/](cmb_data_vector/README.md) predicts
+the correlations of $`\kappa`$ with galaxy positions (gk) and galaxy
+shapes (ks), and its auto spectrum (kk). Its interface appends these
+three blocks after the 3x2pt blocks of this page.
+
+The DES Y1 x Planck project compiles the module. The
+[CMB-lensing guide](cmb_data_vector/README.md) explains its physics, its
+call order from Python and how a project adds it.
 
 # Why data vectors and covariances manage work differently <a name="ownership"></a>
 
@@ -1072,9 +1130,9 @@ order and the separate growth grid.
 
 Many calls read a cached table: an expensive calculation is performed
 when its inputs change, then reused for many queries. For example,
-`halo.c` integrates over halo mass to build spectra on scale-factor and
-wavenumber grids. Later calls interpolate those spectra. A first call
-can include work that later calls reuse.
+`halo_model/halo.c` integrates over halo mass to build spectra on
+scale-factor and wavenumber grids. Later calls interpolate those
+spectra. A first call can include work that later calls reuse.
 
 Several builders evaluate a coarse set of samples, use cubic splines to
 fill a denser table, and use linear interpolation for repeated reads.

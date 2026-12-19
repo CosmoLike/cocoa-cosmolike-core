@@ -192,7 +192,7 @@ spectrum or a BiHalofit baryon transfer in the request does not also modify
 the NFW halo prescription.
 
 The Fourier transform of this truncated profile uses the numerical
-machinery in [halo_profile.h](../halo_profile.h). Its normalized scalar
+machinery in [halo_profile.h](../halo_model/halo_profile.h). Its normalized scalar
 reader `nfw_u` takes the dimensionless concentration $`c`$ and
 $`q=kr_{200}`$, then forms $`x=q/c`$ internally. The covariance caller
 supplies its own radius, concentration and mass weights.

@@ -57,12 +57,13 @@ between cosmology and the measured quantities (galaxy bias,
 photometric-redshift shifts, shear calibration or intrinsic alignments)
 and is varied alongside the cosmological parameters.
 
-The core also contains cross correlations with CMB lensing (gravitational
-lensing of the cosmic microwave background), halo-occupation
-calculations, and a separate cluster sector. Which observables and model
-options are available in an analysis depends on the project's interface
-and likelihood. [Krause & Eifler](https://arxiv.org/abs/1601.05779)
-describe the CosmoLike multiprobe framework.
+The core also contains halo-model and halo-occupation calculations and
+two optional modules: one for cross correlations with CMB lensing
+(gravitational lensing of the cosmic microwave background) and one for
+galaxy clusters. Which observables and model options are available in an
+analysis depends on the project's interface and likelihood.
+[Krause & Eifler](https://arxiv.org/abs/1601.05779) describe the
+CosmoLike multiprobe framework.
 
 On a first visit, read in this order: the observables above; the
 [data-vector FAQ](#prediction), which defines the Limber projection and
@@ -209,6 +210,9 @@ each responsibility lives.
 | [cosmolike/covariances/](cosmolike/covariances/README.md) | Covariance components with their own numerical grids and integrations. |
 | [cosmolike/3pcf/](cosmolike/3pcf/README.md) | Physical three-point predictions and the declared joint covariance model, with separate production and notebook adapters. |
 | [cosmolike/pk_1loop/](cosmolike/pk_1loop/README.md) | The one-loop redshift-space galaxy power spectrum and its multipoles. |
+| [cosmolike/nonlimber/](cosmolike/nonlimber/README.md) | The non-Limber projections of galaxy clustering and galaxy–galaxy lensing at low multipoles. |
+| [cosmolike/cmb_data_vector/](cosmolike/cmb_data_vector/README.md) | The cross correlations of galaxies and shear with CMB lensing, and the CMB-lensing auto spectrum. |
+| [cosmolike/cluster_data_vector/](cosmolike/cluster_data_vector/README.md) | Cluster counts, cluster clustering and cluster lensing, and their joint data vector with the 3x2pt blocks. |
 | [cfastpt/](cfastpt/) | C implementation of FAST-PT mode-coupling integrals. |
 | [cosmolike_notebook_utils/](cosmolike_notebook_utils/) | Shared cosmology preparation, plotting, Fisher and covariance tools. |
 | [cocoa_hybrid_sampling.py](cocoa_hybrid_sampling.py) | Shared CPU/MPI hybrid minimization, profiles and Nautilus entry points, reading each project's evaluate YAML. |
@@ -237,19 +241,23 @@ files under `tests/frozen/`.
 | [cosmo3D.c](cosmolike/cosmo3D.c) | Supplied power spectra, distances and growth; FFTLog mass variances and their mass derivatives. |
 | [redshift_spline.c](cosmolike/redshift_spline.c) | Lens/source redshift distributions, photo-z changes and allowed tomographic pairs. |
 | [radial_weights.c](cosmolike/radial_weights.c) | Galaxy-density and lensing weights along the line of sight. |
-| [cosmo2D.c](cosmolike/cosmo2D.c) | Angular spectra, Limber and non-Limber projections, full-sky real-space transforms and angular-bin averages. Includes the [thin-bin clustering extensions](cosmolike/README.md#thin_bins): cross-bin galaxy pair spectra and the low-rank non-Limber clustering engine. |
+| [cosmo2D.c](cosmolike/cosmo2D.c) | Limber angular spectra, the choice between the Limber and non-Limber routes, full-sky real-space transforms and angular-bin averages. Includes the cross-bin galaxy pair spectra of the [thin-bin clustering extensions](cosmolike/README.md#thin_bins). |
+| [nonlimber/](cosmolike/nonlimber/README.md) | The non-Limber galaxy clustering and galaxy–galaxy-lensing spectra: the shared FFTLog transforms, the FKEM split and the low-rank clustering engine of the thin-bin extensions. |
 | [bias.c](cosmolike/bias.c) | Galaxy-bias parameters and redshift dependence, including the redshift-space counterterm $`\alpha_2`$ and the orientation-dependent selection $`A_{\rm sel}`$. |
 | [IA.c](cosmolike/IA.c) | Intrinsic-alignment amplitudes and their redshift parameterizations. |
 | [pt_cfastpt.c](cosmolike/pt_cfastpt.c) | Perturbation-theory and intrinsic-alignment tables built with the shared C FAST-PT engine. |
-| [halo.c](cosmolike/halo.c) | Halo abundance, bias, concentration, profiles, galaxy occupation and halo-model intrinsic alignment. |
-| [halo_profile.c](cosmolike/halo_profile.c), [halo_profile.h](cosmolike/halo_profile.h) | The table of the Fourier-space truncated NFW halo profile read by the halo model and the three-point covariance. |
+| [halo_model/halo.c](cosmolike/halo_model/halo.c) | Halo abundance, bias, concentration, profiles and galaxy occupation. |
+| [halo_model/halo_ia.c](cosmolike/halo_model/halo_ia.c) | Halo-model intrinsic alignment: the red-central fraction and the one-halo alignment of satellite galaxies. |
+| [halo_model/halo_profile.c](cosmolike/halo_model/halo_profile.c), [halo_model/halo_profile.h](cosmolike/halo_model/halo_profile.h) | The table of the Fourier-space truncated NFW halo profile read by the halo model, the cluster module and the three-point covariance. |
 | [baryons.c](cosmolike/baryons.c) | Baryonic modifications of the matter power spectrum. |
 | [cosmo2D_scuts.c](cosmolike/cosmo2D_scuts.c) | Responses to physical wavenumber and the IR/UV (large-scale/small-scale) split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, used to diagnose which scales contribute to a data-vector point ([the two criteria](cosmolike/README.md#physical-scale-cuts)). |
 | [basics.c](cosmolike/basics.c) | Integration, interpolation, allocation and numerical utilities. |
 | [structs.c](cosmolike/structs.c), [structs.h](cosmolike/structs.h) | Shared cosmological, survey, nuisance and numerical state. |
 
-The cluster files are described [separately below](#clusters). Covariance
-C implementations live inside `cosmolike/covariances/` and end in `_cov.c`.
+The cluster files are described [separately below](#clusters), and the
+CMB-lensing files in the [CMB-lensing guide](cosmolike/cmb_data_vector/README.md).
+Covariance C implementations live inside `cosmolike/covariances/` and end
+in `_cov.c`.
 Additional covariance cross-bin calculations belong there, so their
 requirements do not change data-vector pair selection or integration grids.
 
@@ -300,10 +308,18 @@ Jupyter notebook    -> Armadillo _wrapper    -> shared covariance C
 
 ### Production interface
 
-[generic_interface.cpp](cosmolike/generic_interface.cpp) installs
-cosmology and survey inputs, assembles data vectors and evaluates the
-likelihood. Loading a supplied likelihood covariance does not generate
-a new survey covariance.
+The production interface has one source per physics area, named after
+the C file whose state its setters fill: `cosmo3D_interface.cpp` installs
+the cosmology, `bias_interface.cpp` the galaxy-bias model, and so on. The
+[production-interface table](cosmolike/README.md#interfaces) of the source
+guide lists them. `basics_interface.cpp` holds the helpers they share,
+such as the table reader and the cache-key generator.
+
+[generic_interface.cpp](cosmolike/generic_interface.cpp) sets up a whole
+model (`initial_setup`, the accuracy boost, the binning and the probes),
+assembles data vectors and evaluates the likelihood. Its header includes
+every physics interface. Loading a supplied likelihood covariance does not
+generate a new survey covariance.
 
 Covariance command-line scripts use the project's `ci.covariance`
 submodule. This path bypasses the Armadillo notebook wrappers. Inputs use
@@ -331,12 +347,15 @@ Wrappers expose individual calculation steps for inspection: spectra,
 halo moments, radial windows, integration operators and matrix components.
 Their C++ signatures document the physical axes and units.
 
-**Table 7.** The covariance notebook wrappers.
+**Table 7.** The notebook wrappers.
 
 | Notebook wrapper | Quantities to inspect |
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmolike/cosmo2D_wrapper.cpp) | Angular spectra and real-space correlations. |
-| [halo_wrapper.cpp](cosmolike/halo_wrapper.cpp) | Halo statistics and mass-dependent quantities. |
+| [cosmo3D_wrapper.cpp](cosmolike/cosmo3D_wrapper.cpp) | Growth factor, linear and nonlinear matter power, and the smoothed mass variance. |
+| [bias_wrapper.cpp](cosmolike/bias_wrapper.cpp) | One-loop galaxy-bias templates of C-FAST-PT. |
+| [halo_model/halo_wrapper.cpp](cosmolike/halo_model/halo_wrapper.cpp) | Halo statistics and mass-dependent quantities. |
+| [halo_model/halo_ia_wrapper.cpp](cosmolike/halo_model/halo_ia_wrapper.cpp) | Halo-model intrinsic-alignment fractions, windows and spectra. |
 | [cosmo2D_scuts_wrapper.cpp](cosmolike/cosmo2D_scuts_wrapper.cpp) | Scale-response diagnostics. |
 | [spectra_wrapper_cov.cpp](cosmolike/covariances/spectra_wrapper_cov.cpp) | Covariance spectra and their radial windows. |
 | [gaussian_wrapper_cov.cpp](cosmolike/covariances/gaussian_wrapper_cov.cpp) | Integration rules, masks, transforms, pair noise and Armadillo access to the shared Gaussian matrix assemblers. |
@@ -1130,7 +1149,8 @@ separable linear power spectrum without the Limber approximation, and
 what linear theory misses is added in Limber. The hybrid is not exact:
 its Limber part carries the nonlinear remainder, which is why the
 [low-rank thin-bin engine](cosmolike/README.md#thin_bins) exists as a
-second clustering route.
+second clustering route. The [non-Limber guide](cosmolike/nonlimber/README.md)
+describes both routes, their files and their controls.
 
 Each test evaluates the frozen 3x2pt fiducial with the default, the
 other setting, and the default again in one process and reports
@@ -1338,7 +1358,7 @@ $`P_{cb}`$.
 
 Concentration is the ratio of a halo's outer radius to its profile scale
 radius; it describes how centrally concentrated the halo is. The
-prescription in [halo.c](cosmolike/halo.c) uses
+prescription in [halo_model/halo.c](cosmolike/halo_model/halo.c) uses
 
 ```math
 \nu = \frac{1.686}{\sigma_{cb}(M,a)},
@@ -1390,7 +1410,7 @@ their physics, call order and tests.
 | [radial_weights_cluster.c](cosmolike/cluster_data_vector/radial_weights_cluster.c) | Cluster-density and magnification weights. |
 | [halo_cluster.c](cosmolike/cluster_data_vector/halo_cluster.c) | Mass-observable relation, abundance, bias and richness-bin halo terms. |
 | [cosmo2D_cluster.c](cosmolike/cluster_data_vector/cosmo2D_cluster.c) | Counts, angular spectra and real-space correlations. |
-| [generic_interface_cluster.cpp](cosmolike/cluster_data_vector/generic_interface_cluster.cpp) | Cluster configuration, joint data-vector assembly and supplied covariance handling. |
+| [generic_interface_cluster.cpp](cosmolike/cluster_data_vector/generic_interface_cluster.cpp) | Cluster configuration and the cluster blocks of the joint data vector. |
 | [cosmo2D_wrapper_cluster.cpp](cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.cpp) | Cluster counts, spectra and correlations as arrays for Python notebooks. |
 | [halo_wrapper_cluster.cpp](cosmolike/cluster_data_vector/halo_wrapper_cluster.cpp) | Richness-selection probabilities, selected abundance and bias, and cluster radial weights as arrays for Python notebooks. |
 
@@ -1456,7 +1476,7 @@ The settings fall into four groups (Table 18):
 - **Non-Limber projection.** At low multipoles, galaxy clustering and
   galaxy–galaxy lensing use the exact (non-Limber) projection. These
   settings set its multipole range, its distance grid and its early exit
-  to Limber.
+  to Limber ([non-Limber guide](cosmolike/nonlimber/README.md#controls)).
 - **Cutoffs.** The highest multipole of the real-space transforms and the
   highest wavenumber of the input power spectrum.
 

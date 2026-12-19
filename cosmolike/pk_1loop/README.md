@@ -127,7 +127,7 @@ uniform grid and $`\ln P`$, with redshift varying fastest within each
 wavenumber. A project calls `set_linear_power_spectrum` first and
 `set_linear_power_spectrum_cb` second: the cold table uses the grid of the
 total table, and a changed total spectrum removes the old cold table.
-[Theory interface, `prepare_rept_interface`](rept_interface.cpp) · [Shared setters](../generic_interface.cpp)
+[Theory interface, `prepare_rept_interface`](rept_interface.cpp) · [Shared setters](../cosmo3D_interface.cpp)
 
 ## How is the smooth spectrum constructed? <a name="smooth"></a>
 
@@ -598,7 +598,7 @@ Conjugating the Fourier product reflects the padded input. For an odd
 logical length, the inverse crop uses the right padding, one sample
 shorter than the left.
 [FFTW new-array execution contract](https://www.fftw.org/fftw3_doc/New_002darray-Execute-Functions.html) ·
-[CosmoLike non-Limber implementation](../cosmo2D.c) ·
+[CosmoLike non-Limber implementation](../nonlimber/cosmo2D_nonlimber.c) ·
 [Temporary row storage, `pk_scratch_rows`](rept.c)
 
 ## What can be reused safely? <a name="state"></a>
