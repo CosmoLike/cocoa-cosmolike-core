@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include <gsl/gsl_integration.h>
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
@@ -1074,6 +1075,12 @@ static const int IA_HALO_SCRATCH = 4096; // halos held at once (header, item 3)
 
 static void ia_tables(void)
 {
+  static int cached_hm[4] = {-1, -1, -1, -1};
+  if (Ntable.halo_ia_na < 2 || Ntable.N_k_nlin < 2 ||
+      Ntable.halo_nm < 1 || redshift.shear_nbin <= 0) {
+    log_fatal("ia_tables: invalid halo IA grid or source bin count");
+    exit(1);
+  }
   const int K_PAD = Ntable.halo_spline_pad; // pads per end, coarse ln k
   const int rebuilt = (NULL == ia_.tab ||
                        fdiff2(ia_.cache[1], Ntable.random));
@@ -1189,7 +1196,8 @@ static void ia_tables(void)
       fdiff2(ia_.cache[1], Ntable.random) ||
       fdiff2(ia_.cache[2], nuisance.random_ia_halo) ||
       fdiff2(ia_.cache[3], redshift.random_shear) ||
-      fdiff2(ia_.cache[4], nuisance.random_photoz_shear))
+      fdiff2(ia_.cache[4], nuisance.random_photoz_shear) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // --- 2a. GUARDS, THE a GRID AND THE WARM-UP ---
 
@@ -1494,6 +1502,7 @@ static void ia_tables(void)
     ia_.cache[2] = nuisance.random_ia_halo;
     ia_.cache[3] = redshift.random_shear;
     ia_.cache[4] = nuisance.random_photoz_shear;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 }
 

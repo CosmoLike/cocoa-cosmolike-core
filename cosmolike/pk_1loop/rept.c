@@ -482,6 +482,12 @@ double sigma8_rept(int n, const double* power)
     log_fatal("sigma8_rept: missing power or invalid grid count %d", n);
     exit(EXIT_FAILURE);
   }
+  for (int i = 0; i < n; i++) {
+    if (!isfinite(power[i]) || power[i] < 0.0) {
+      log_fatal("sigma8_rept: invalid input power at index %d", i);
+      exit(EXIT_FAILURE);
+    }
+  }
   // PHYSICAL DERIVATION & LOGIC FLOW
   //
   // The variance in spheres of radius R is
@@ -1367,6 +1373,14 @@ void pt_rept_moments(int n,
     }
   }
   rept_prepare(n, kmin, kmax, workers);
+  // The q transform clamps its tail. The BAO radius must still be in
+  // the part sampled by every shifted FFTLog cell.
+  const int bao_last = n - 1 - rept.offset[0] - (rept.fraction[0] > 0.0);
+  if (!(rbao <= rept.q[bao_last])) {
+    log_fatal("pt_rept: BAO radius %g exceeds usable FFTLog radius %g",
+              rbao, rept.q[bao_last]);
+    exit(EXIT_FAILURE);
+  }
   const size_t row_stride = rept.row_stride;
   // PHYSICAL DERIVATION & LOGIC FLOW
   //

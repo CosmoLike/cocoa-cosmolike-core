@@ -2,7 +2,11 @@
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
 #include <gsl/gsl_math.h>
+#include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <stdlib.h>
 
 #include <gsl/gsl_integration.h>
@@ -692,6 +696,10 @@ void RF_C_ks_tomo_limber_work(
     }
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  if (nlnk < 2) {
+    log_fatal("scale-cut response needs at least two log-k nodes");
+    exit(1);
+  }
   scuts_lnk_grid grid;
   double* kv = response_nodes_ks(NSIZE, nlnk, &grid);
   const double lnk0 = grid.lnk_min;
@@ -700,10 +708,25 @@ void RF_C_ks_tomo_limber_work(
   // build the cached dlnC_ks table single-threaded before the
   // parallel region below reads it
   (void) dlnC_ks_dlnk_tomo_limber(1.0, lx[0], 0);
+  // Allocate both rows of every worker before entering OpenMP. The
+  // core allocator checks padded extent products and aligns each row.
+  int workers = 1;
+#ifdef _OPENMP
+  workers = omp_get_max_threads();
+#endif
+  if (workers < 1 || workers > INT_MAX/2) {
+    log_fatal("scale-cut response worker count exceeds int range");
+    exit(1);
+  }
+  double** scratch = (double**) malloc2d(2*workers, nlnk);
   #pragma omp parallel
   {
-    double* prof = (double*) malloc1d(nlnk); // one row's response
-    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double* prof = scratch[2*worker]; // one row's response
+    double* cum  = scratch[2*worker+1]; // running integral
     #pragma omp for collapse(2) schedule(static)
     for (int nz = 0; nz < NSIZE; nz++) {
       for (int i = 0; i < nl; i++) {
@@ -740,9 +763,8 @@ void RF_C_ks_tomo_limber_work(
         }
       }
     }
-    free(prof);
-    free(cum);
   } // end of the parallel region
+  free(scratch);
   free(kv);
 }
 
@@ -1280,6 +1302,10 @@ void RF_w_ks_tomo_limber_work(
     }
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  if (nlnk < 2) {
+    log_fatal("scale-cut response needs at least two log-k nodes");
+    exit(1);
+  }
   scuts_lnk_grid grid;
   double* kv = response_nodes_ks(NSIZE, nlnk, &grid);
   const double lnk0 = grid.lnk_min;
@@ -1288,10 +1314,25 @@ void RF_w_ks_tomo_limber_work(
   // build the k-cached dlnw_ks table single-threaded before the
   // parallel region below reads it
   (void) dlnw_ks_dlnk_tomo(1.0, 0, 0);
+  // Allocate both rows of every worker before entering OpenMP. The
+  // core allocator checks padded extent products and aligns each row.
+  int workers = 1;
+#ifdef _OPENMP
+  workers = omp_get_max_threads();
+#endif
+  if (workers < 1 || workers > INT_MAX/2) {
+    log_fatal("scale-cut response worker count exceeds int range");
+    exit(1);
+  }
+  double** scratch = (double**) malloc2d(2*workers, nlnk);
   #pragma omp parallel
   {
-    double* prof = (double*) malloc1d(nlnk); // one row's response
-    double* cum  = (double*) malloc1d(nlnk); // its running integral
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double* prof = scratch[2*worker]; // one row's response
+    double* cum  = scratch[2*worker+1]; // running integral
     #pragma omp for collapse(2) schedule(static)
     for (int nz = 0; nz < NSIZE; nz++) {
       for (int nt = 0; nt < Ntable.Ntheta; nt++) {
@@ -1327,8 +1368,7 @@ void RF_w_ks_tomo_limber_work(
         }
       }
     }
-    free(prof);
-    free(cum);
   } // end of the parallel region
+  free(scratch);
   free(kv);
 }

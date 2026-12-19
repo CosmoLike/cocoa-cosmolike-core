@@ -43,6 +43,10 @@
 // ---------------------------------------------------------------------------
 double g_cmb(double a)
 {
+  if (!isfinite(a)) {
+    log_fatal("g_cmb: scale factor must be finite");
+    exit(1);
+  }
   static uint64_t cache_cosmo_params;
   static double chi_cmb = 0.;
   static double fchi_cmb = 0.;

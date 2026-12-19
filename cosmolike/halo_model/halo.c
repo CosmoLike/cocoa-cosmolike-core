@@ -2,7 +2,9 @@
 #include <gsl/gsl_sf.h>
 #include <complex.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,6 +20,24 @@
 
 #include "log.c/src/log.h"
 #include "cosmolike/halo_model/halo_shared.h"
+
+static inline int halo_worker_count(void)
+{
+#ifdef _OPENMP
+  return omp_get_max_threads();
+#else
+  return 1;
+#endif
+}
+
+static inline int halo_worker_index(void)
+{
+#ifdef _OPENMP
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
 
 // Halo mass-node loops use SIMDe in both optimized and debug builds.
 // Scalar kernels remain for individual-node calls and incomplete vectors.
@@ -508,6 +528,11 @@ double tinker_alpha(
     const double aa  // max(a, 0.25), in [0.25, 1)
   )
 {
+  if (like.halo_model[0] < 0 || like.halo_model[0] >= MAX_SIZE_ARRAYS) {
+    log_fatal("tinker_alpha: halo mass-function index %d is invalid",
+              like.halo_model[0]);
+    exit(1);
+  }
   // The table and the pair of fits it holds; NULL and {-1, -1} make
   // the first call build.
   static int key[2] = {-1, -1};  // like.halo_model[0..1] of the table
@@ -785,6 +810,8 @@ double bias_norm(
     const double a  // scale factor
   )
 {
+  // The halo fit choices have no random stamp, so compare their values.
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static uint64_t cache[MAX_SIZE_ARRAYS]; // [0] cosmology, [1] Ntable tag
   static double* table = NULL;     // [N_a] bias_norm on the a grid
   static double* agrid = NULL;     // [N_a] the a nodes
@@ -840,7 +867,8 @@ double bias_norm(
 
   // --- 2. TABLE REFILL: THE QUADRATURE AT EVERY a NODE ---
   if (rebuilt || fdiff2(cache[0], cosmology.random) ||
-      fdiff2(cache[1], Ntable.random)) {
+      fdiff2(cache[1], Ntable.random) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm)) {
     // Warm both lazy tables before the row loop. The nu bounds depend
     // on a because neutrino growth depends on halo mass.
     (void) fnu(1.0, agrid[0]);
@@ -877,6 +905,7 @@ double bias_norm(
     }
     cache[0] = cosmology.random;
     cache[1] = Ntable.random;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   return interpol1d(table, Ntable.N_a, lim[0], lim[1], lim[2], a);
@@ -1292,6 +1321,7 @@ static struct {
 // ---------------------------------------------------------------------------
 static void hod_tables(void)
 {
+  static int cached_hm[4] = {-1, -1, -1, -1};
   const int rebuilt = (NULL == hod_.tab ||
                        fdiff2(hod_.cache[1], Ntable.random) ||
                        fdiff2(hod_.cache[3], redshift.random_clustering));
@@ -1363,7 +1393,8 @@ static void hod_tables(void)
       fdiff2(hod_.cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(hod_.cache[3], redshift.random_clustering) ||
       fdiff2(hod_.cache[4], nuisance.random_photoz_clustering) ||
-      fdiff2(hod_.cache[5], redshift.random_shear))
+      fdiff2(hod_.cache[5], redshift.random_shear) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // The a grid: min, max, step. It must cover every a at which p_gm and
     // p_gg read ngal and bgal, i.e. every lens bin's [amin_lens, amax_lens]
@@ -1514,6 +1545,7 @@ static void hod_tables(void)
     hod_.cache[3] = redshift.random_clustering;
     hod_.cache[4] = nuisance.random_photoz_clustering;
     hod_.cache[5] = redshift.random_shear;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 }
 
@@ -1748,9 +1780,10 @@ double bgal(const int ni, const double a)
 //   Pdelta                its run-mode latch, a static set on the
 //                         first call (galaxies: the 2-halo term)
 //
-// Static-free, so absent: growfac, p_lin, p_nonlin, PkRatio_baryons
+// Not warmed here: growfac, p_lin, p_nonlin, PkRatio_baryons
 // (the CAMB-fed cosmology tables); hb1nu_params_at and the *_core
-// kernels; conc (a sigma2 read); HOD_nc, HOD_ns, HOD_fc; nfw_um.
+// kernels; HOD_nc, HOD_ns, HOD_fc; nfw_um. conc is called above
+// to validate its fit before threaded rows use it.
 //
 // Preconditions, checked by the callees: 0 < a < 1 (fnu_params_at);
 // hod = 1 needs the HOD of every lens bin set (HOD_nc aborts inside
@@ -1778,6 +1811,7 @@ void halo_warmup(
   (void) sigma2(mmin, a);
   (void) dlognudlogm(mmin, a);
   (void) fnu_params_at(a);
+  (void) conc(mmin, a);
   nfw_table();
 
   if (1 == hod) {
@@ -2004,6 +2038,7 @@ double p_gm(
     log_fatal("p_gm: invalid lens bin ni = %d", ni);
     exit(1);
   }
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table   = NULL;
   static double**  lim     = NULL; // [nbin+1][3]: row l < nbin the a grid
@@ -2045,7 +2080,8 @@ double p_gm(
       fdiff2(cache[3], redshift.random_clustering) ||
       // one scratch block per thread: a new thread count
       // (set_omp_threads) reallocates, then refills below
-      cache[6] != (uint64_t) omp_get_max_threads())
+      cache[6] != (uint64_t) halo_worker_count() ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     if (NULL != table) {
       free(table);
@@ -2097,8 +2133,8 @@ double p_gm(
     gl      = (double**) malloc2d(2, nnode);
     bin_tab = (double***) malloc3d(nbin, 5, nnode);
     // one scratch block per thread; cache[6] keys this rebuild's thread count
-    a_tab   = (double***) malloc3d(omp_get_max_threads(), 10, nnode);
-    k_tab   = (double***) malloc3d(omp_get_max_threads(), 3,
+    a_tab   = (double***) malloc3d(halo_worker_count(), 10, nnode);
+    k_tab   = (double***) malloc3d(halo_worker_count(), 3,
                                    Ntable.N_k_nlin + n_coarse);
     k_mult   = (double*) malloc1d(n_coarse);
     ln_k_spline_multipliers(n_coarse, k_mult);
@@ -2121,15 +2157,16 @@ double p_gm(
 
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
-  // any of the seven tags differs from the table's (the seventh is the
-  // OpenMP max thread count, which sizes the thread-private scratch)
+  // Refill on every tag or fit change. A new halo model can require
+  // fresh values even if all seven setup tags still match.
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(cache[3], redshift.random_clustering)  ||
       fdiff2(cache[4], nuisance.random_photoz_clustering) ||
       fdiff2(cache[5], redshift.random_shear) ||
-      cache[6] != (uint64_t) omp_get_max_threads())
+      cache[6] != (uint64_t) halo_worker_count() ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // a grid of bin l over its lens range, node i at lim[l][0] + i
     // lim[l][2], both ends included. Set at every refill, not in the
@@ -2240,8 +2277,8 @@ double p_gm(
         // thread-private scratch: this (bin, a-row) iteration fills
         // it and consumes it in its own k loop; restrict: each row is
         // reached only through its pointer, no reload after libm calls
-        double** const wsp   = a_tab[omp_get_thread_num()];
-        double** const k_wsp = k_tab[omp_get_thread_num()];
+        double** const wsp   = a_tab[halo_worker_index()];
+        double** const k_wsp = k_tab[halo_worker_index()];
         double* restrict conc_halo = wsp[0];
         double* restrict ln1c_halo = wsp[1];
         double* restrict r_s       = wsp[2];
@@ -2478,7 +2515,8 @@ double p_gm(
     cache[3] = redshift.random_clustering;
     cache[4] = nuisance.random_photoz_clustering;
     cache[5] = redshift.random_shear;
-    cache[6] = (uint64_t) omp_get_max_threads();
+    cache[6] = (uint64_t) halo_worker_count();
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   // --- 3. BILINEAR TABLE READ ---
@@ -2576,6 +2614,7 @@ double p_gg(
     log_fatal("p_gg: invalid lens bins (ni,nj) = (%d,%d)", ni, nj);
     exit(1);
   }
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table    = NULL;
   static double**  lim      = NULL; // [nbin+1][3]: row l < nbin the a
@@ -2613,7 +2652,8 @@ double p_gg(
       fdiff2(cache[3], redshift.random_clustering) ||
       // one scratch block per thread: a new thread count
       // (set_omp_threads) reallocates, then refills below
-      cache[6] != (uint64_t) omp_get_max_threads())
+      cache[6] != (uint64_t) halo_worker_count() ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     if (NULL != table) {
       free(table);
@@ -2665,8 +2705,8 @@ double p_gg(
     mass_tab = (double**) malloc2d(4, nnode);
     occ_tab  = (double***) malloc3d(nbin, 2, nnode);
     // one scratch block per thread; cache[6] keys this rebuild's thread count
-    a_tab    = (double***) malloc3d(omp_get_max_threads(), 6, nnode);
-    k_tab    = (double***) malloc3d(omp_get_max_threads(), 3,
+    a_tab    = (double***) malloc3d(halo_worker_count(), 6, nnode);
+    k_tab    = (double***) malloc3d(halo_worker_count(), 3,
                                     Ntable.N_k_nlin + n_coarse);
     k_mult   = (double*) malloc1d(n_coarse);
     ln_k_spline_multipliers(n_coarse, k_mult);
@@ -2695,15 +2735,16 @@ double p_gg(
 
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
-  // any of the seven tags differs from the table's (the seventh is the
-  // OpenMP max thread count, which sizes the thread-private scratch)
+  // Refill on every tag or fit change. A new halo model can require
+  // fresh values even if all seven setup tags still match.
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(cache[3], redshift.random_clustering)  ||
       fdiff2(cache[4], nuisance.random_photoz_clustering) ||
       fdiff2(cache[5], redshift.random_shear) ||
-      cache[6] != (uint64_t) omp_get_max_threads())
+      cache[6] != (uint64_t) halo_worker_count() ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // a grid of bin l over its lens range, node i at lim[l][0] + i
     // lim[l][2], both ends included. Set at every refill, not in the
@@ -2808,8 +2849,8 @@ double p_gg(
         // thread-private scratch: this (bin, a-row) iteration fills
         // it and consumes it in its own k loop; restrict: each row is
         // reached only through its pointer, no reload after libm calls
-        double** const wsp   = a_tab[omp_get_thread_num()];
-        double** const k_wsp = k_tab[omp_get_thread_num()];
+        double** const wsp   = a_tab[halo_worker_index()];
+        double** const k_wsp = k_tab[halo_worker_index()];
         double* restrict conc_gal = wsp[0];
         double* restrict ln1c_gal = wsp[1];
         double* restrict r_sg     = wsp[2];
@@ -2957,7 +2998,8 @@ double p_gg(
     cache[3] = redshift.random_clustering;
     cache[4] = nuisance.random_photoz_clustering;
     cache[5] = redshift.random_shear;
-    cache[6] = (uint64_t) omp_get_max_threads();
+    cache[6] = (uint64_t) halo_worker_count();
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   // --- 3. BILINEAR TABLE READ ---

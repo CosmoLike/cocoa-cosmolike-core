@@ -910,6 +910,8 @@ static void cluster_mass_tables(void)
     // checks the private Tinker copy) build here, before the threads start
     (void) sigma2(cluster.m[RANGE_MIN], cl_.a_first);
     (void) dlognudlogm(cluster.m[RANGE_MIN], cl_.a_first);
+    (void) hb1nu(1.0, cl_.a_first);
+    (void) conc(cluster.m[RANGE_MIN], cl_.a_first);
     cluster_tinker_check();
 
     // Build the cluster abundance, bias, and profile tables.

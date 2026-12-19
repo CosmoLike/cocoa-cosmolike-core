@@ -254,6 +254,11 @@ double w_gk_tomo(
     exit(1);
   }
 
+  if (NSIZE > INT_MAX/Ntable.Ntheta) {
+    log_fatal("w_gk_tomo: bin by theta count exceeds int range");
+    exit(1);
+  }
+
   // one row per lens bin: cache[7] holds the bin count of the tables
   if (NULL == Pl ||
       NULL == w_vec ||
@@ -403,12 +408,16 @@ double w_gk_tomo(
         Cl[i][l] = 0.0;
       }
     }
-    // Initialize static tables before the parallel loop.
-    (void) C_gk_tomo_limber((double) limits.LMIN_tab + 1, 0);
-    C_gk_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+    // Initialize static tables before the parallel loop. When LMIN_tab
+    // is at or below one, the low-ell batch has no interval to fill.
+    const int l_table_min = limits.LMIN_tab > 1 ? limits.LMIN_tab : 1;
+    (void) C_gk_tomo_limber((double) l_table_min + 1, 0);
+    if (l_table_min > lmin) {
+      C_gk_tomo_limber_nointerp_batch(lmin, l_table_min, NSIZE, Cl);
+    }
     #pragma omp parallel for schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
-      C_gk_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
+      C_gk_tomo_limber_fill(nz, l_table_min, Ntable.LMAX, lnell, Cl[nz]);
     }
     #pragma omp parallel for collapse(2) schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
@@ -514,6 +523,11 @@ double w_ks_tomo(
   const int NSIZE = redshift.shear_nbin;
   if (NSIZE <= 0) {
     log_fatal("wks requested but redshift.shear_nbin = %d", NSIZE);
+    exit(1);
+  }
+
+  if (NSIZE > INT_MAX/Ntable.Ntheta) {
+    log_fatal("w_ks_tomo: bin by theta count exceeds int range");
     exit(1);
   }
 
@@ -667,12 +681,16 @@ double w_ks_tomo(
         Cl[i][l] = 0.0;
       }
     }
-    // Initialize static tables before the parallel loop.
-    (void) C_ks_tomo_limber((double) limits.LMIN_tab + 1, 0);
-    C_ks_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+    // Initialize static tables before the parallel loop. When LMIN_tab
+    // is at or below one, the low-ell batch has no interval to fill.
+    const int l_table_min = limits.LMIN_tab > 1 ? limits.LMIN_tab : 1;
+    (void) C_ks_tomo_limber((double) l_table_min + 1, 0);
+    if (l_table_min > lmin) {
+      C_ks_tomo_limber_nointerp_batch(lmin, l_table_min, NSIZE, Cl);
+    }
     #pragma omp parallel for schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
-      C_ks_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
+      C_ks_tomo_limber_fill(nz, l_table_min, Ntable.LMAX, lnell, Cl[nz]);
     }
     #pragma omp parallel for collapse(2) schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
@@ -1073,7 +1091,11 @@ void C_gk_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
+      cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1088,6 +1110,8 @@ void C_gk_tomo_limber_nointerp_ells(
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
+    cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
@@ -1225,11 +1249,13 @@ double C_gk_tomo_limber_nointerp(
 //   lim[1]  - log(l_max) of the interpolation grid
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
+//   nbin    - bin count of the allocated table
 // ---------------------------------------------------------------------------
 static struct {
   double** tab;
   double lim[3];
   int nell;
+  int nbin;
 } gk_ = {0};
 
 // ---------------------------------------------------------------------------
@@ -1303,6 +1329,10 @@ double C_gk_tomo_limber(const double l, const int ni)
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
   }
+  if (redshift.clustering_nbin <= 0) {
+    log_fatal("C_gk_tomo_limber: no clustering bins are installed");
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
   static int nell;
@@ -1335,6 +1365,7 @@ double C_gk_tomo_limber(const double l, const int ni)
     gk_.lim[1] = lim[1];
     gk_.lim[2] = lim[2];
     gk_.nell   = nell;
+    gk_.nbin   = redshift.clustering_nbin;
 
     if (NULL != lx) {
       free(lx);
@@ -1568,8 +1599,10 @@ void C_gk_tomo_limber_fill(
     const int nz, const int lmin, const int lmax,
     const double* restrict ln_ell, double* restrict out)
 {
-  if (NULL == gk_.tab) {
-    log_fatal("the gk table is not built: call C_gk_tomo_limber first");
+  if (NULL == gk_.tab || gk_.nbin != redshift.clustering_nbin ||
+      nz < 0 || nz >= gk_.nbin || NULL == ln_ell || NULL == out ||
+      lmin < 1 || lmax <= lmin || lmax > Ntable.LMAX) {
+    log_fatal("C_gk_tomo_limber_fill: invalid table or bin request");
     exit(1);
   }
   const double* tab[1] = { gk_.tab[nz] };
@@ -1863,7 +1896,11 @@ void C_ks_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
+      cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1878,6 +1915,8 @@ void C_ks_tomo_limber_nointerp_ells(
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
+    cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
@@ -2036,6 +2075,23 @@ void dC_ks_dlnk_tomo_limber_work(
   if (nlnk <= 0 || nell <= 0 || nlnk > INT_MAX/nell) {
     log_fatal("invalid k by ell grid size %d by %d", nlnk, nell);
     exit(1);
+  }
+
+  if (NULL == lnkx || NULL == lx || NULL == table) {
+    log_fatal("dC_ks_dlnk_tomo_limber_work: missing grid or output");
+    exit(1);
+  }
+  for (int i = 0; i < nlnk; i++) {
+    if (!isfinite(lnkx[i])) {
+      log_fatal("dC_ks_dlnk_tomo_limber_work: nonfinite log k");
+      exit(1);
+    }
+  }
+  for (int i = 0; i < nell; i++) {
+    if (!isfinite(lx[i]) || lx[i] < 0.0) {
+      log_fatal("dC_ks_dlnk_tomo_limber_work: invalid multipole");
+      exit(1);
+    }
   }
 
   // per-bin source support, plus the union window that gates whether a
@@ -2336,11 +2392,13 @@ void dC_ks_dlnk_tomo_limber_work(
 //   lim[1]  - log(l_max) of the interpolation grid
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
+//   nbin    - bin count of the allocated table
 // ---------------------------------------------------------------------------
 static struct {
   double** tab;
   double lim[3];
   int nell;
+  int nbin;
 } ks_ = {0};
 
 // ---------------------------------------------------------------------------
@@ -2391,6 +2449,10 @@ double C_ks_tomo_limber(
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
   }
+  if (redshift.shear_nbin <= 0) {
+    log_fatal("C_ks_tomo_limber: no shear bins are installed");
+    exit(1);
+  }
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
   static int nell;
@@ -2424,6 +2486,7 @@ double C_ks_tomo_limber(
     ks_.lim[1] = lim[1];
     ks_.lim[2] = lim[2];
     ks_.nell   = nell;
+    ks_.nbin   = redshift.shear_nbin;
 
     if (NULL != lx) {
       free(lx);
@@ -2585,8 +2648,10 @@ void C_ks_tomo_limber_fill(
     const int nz, const int lmin, const int lmax,
     const double* restrict ln_ell, double* restrict out)
 {
-  if (NULL == ks_.tab) {
-    log_fatal("the ks table is not built: call C_ks_tomo_limber first");
+  if (NULL == ks_.tab || ks_.nbin != redshift.shear_nbin ||
+      nz < 0 || nz >= ks_.nbin || NULL == ln_ell || NULL == out ||
+      lmin < 1 || lmax <= lmin || lmax > Ntable.LMAX) {
+    log_fatal("C_ks_tomo_limber_fill: invalid table or bin request");
     exit(1);
   }
   const double* tab[1] = { ks_.tab[nz] };
@@ -2679,9 +2744,13 @@ double C_kk_limber_nointerp(const double l, const int init)
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static gsl_integration_glfixed_table* gl_table = NULL;
 
-  if (NULL == gl_table || fdiff2(cache[0], Ntable.random)) {
+  if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
+      cached_boost != cmb.integration_accuracy_kk ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -2696,6 +2765,8 @@ double C_kk_limber_nointerp(const double l, const int init)
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_kk,
         1, "integration_accuracy_kk");
     cache[0] = Ntable.random;
+    cached_boost = cmb.integration_accuracy_kk;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   double ar[1] = {l};
