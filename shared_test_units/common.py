@@ -95,6 +95,44 @@ CAMB_ANGULAR_FINE = 4.0
 CAMB_ANGULAR_ULTRA = 5.0
 
 
+# A missing key leaves the installed CAMB default alone. The two
+# controls belong to different branches of CAMB's nonlinear model.
+CAMB_NONLINEAR_TOLERANCES = ("halofit_tol", "HMCode_sigma_tol")
+
+
+def nonlinear_tolerances(
+    options,  # requested nonlinear solver tolerances
+    model=None,  # live CAMB model, if already initialized
+):
+    """Check the requested tolerances and, after evaluation, CAMB's values.
+
+    Arguments:
+      options = the CAMB extra_args dictionary or one trial's controls.
+      model   = the live CAMB NonLinearModel, omitted before initialization.
+
+    Returns:
+      The requested tolerance keys and their values. No input is changed.
+
+    Raises:
+      ValueError if a tolerance lies outside (0, 1), the CAMB build lacks
+      the requested option, or the live value differs from the request.
+    """
+    active = {}
+    for key in CAMB_NONLINEAR_TOLERANCES:
+        if key not in options:
+            continue
+        value = options[key]
+        if type(value) not in (int, float) or not 0 < value < 1:
+            raise ValueError(f"CAMB {key} must be a number between 0 and 1")
+        if model is not None:
+            if not hasattr(model, key):
+                raise ValueError(f"Rebuild CAMB with PATCH_CAMB_HALOFIT_TOLERANCE for {key}")
+            if getattr(model, key) != value:
+                raise ValueError(f"CAMB did not apply {key} = {value}")
+        active[key] = value
+    return active
+
+
 def post_angular_boost(
     mcmc_angular,  # angular sampling multiplier from the ordinary CAMB configuration
 ):

@@ -34,6 +34,7 @@ import sys
 
 
 from .common import CAMB_ANGULAR_POST, CAMB_ANGULAR_FINE, CAMB_ANGULAR_ULTRA
+from .common import nonlinear_tolerances
 from .worker_process import omp_max_threads, required_omp_threads
 
 
@@ -164,6 +165,7 @@ class W0waAccuracyCore:
         # The single key is the name of the survey likelihood.
         (name,) = info['likelihood']
         extra = info['theory']['camb']['extra_args']
+        nonlinear_tolerances(options=extra)
         angular = extra['lAccuracyBoost']
         if not isfinite(angular) or angular <= 0:
             raise ValueError(f'{source}: CAMB lAccuracyBoost must be finite and positive')
@@ -1126,6 +1128,10 @@ class W0waAccuracyCore:
             # asks for), so only a smaller kmax fails.
             _, transfer = model.theory['camb.transfers'].get_CAMB_transfers()
             params = transfer.Params
+            tolerance_values = nonlinear_tolerances(
+                options=setting['camb'],
+                model=params.NonLinearModel,
+            )
             if (params.Accuracy.AccuracyBoost != setting['camb']['AccuracyBoost'] or
                 params.Transfer.k_per_logint != setting['camb']['k_per_logint'] or
                 params.Transfer.kmax < setting['camb']['kmax']):
@@ -1199,7 +1205,8 @@ class W0waAccuracyCore:
             'effective_kmax': params.Transfer.kmax,
             'nnu': params.N_eff,
             'nonlinear_model': str(type(params.NonLinearModel)),
-            'halofit_version': params.NonLinearModel.halofit_version},
+            'halofit_version': params.NonLinearModel.halofit_version,
+            **tolerance_values},
             'omp_threads': required_omp_threads()}
         if grid_nodes is not None:
             readback['grid_nodes'] = grid_nodes

@@ -818,6 +818,11 @@ def check_baseline_yamls(
                 if arguments.get(key) != value:
                     reasons.append(f"CAMB {key} = {arguments.get(key)!r}, expected "
                                    f"{value!r}; set it in extra_args")
+            from .common import nonlinear_tolerances
+            try:
+                nonlinear_tolerances(options=arguments)
+            except ValueError as error:
+                reasons.append(str(error))
             if "lAccuracyBoost" in arguments:
                 angular_boost = arguments["lAccuracyBoost"]
                 # CAMB reads a double. Test the type first so YAML booleans

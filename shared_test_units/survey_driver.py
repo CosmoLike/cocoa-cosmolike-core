@@ -51,6 +51,7 @@ from . import (
 )
 from .common import (
     CAMB_ANGULAR_POST,
+    nonlinear_tolerances,
     CAMB_ANGULAR_FINE,
     CAMB_ANGULAR_ULTRA,
     post_angular_boost,
@@ -275,7 +276,9 @@ def controls(info):
         ):
             native[key] = block[key]
     camb = info["theory"]["camb"]["extra_args"]
-    return {"native": native, "camb": {key: camb[key] for key in CAMB_KEYS}}
+    requested = {key: camb[key] for key in CAMB_KEYS}
+    requested.update(nonlinear_tolerances(options=camb))
+    return {"native": native, "camb": requested}
 
 
 def reference_camb(case, finer):
@@ -329,7 +332,9 @@ def settings(
     # Start from this case's pinned controls or the matching LCDM selection.
     current = controls(info)
     if lcdm is not None:
+        requested = nonlinear_tolerances(options=current["camb"])
         current = deepcopy(lcdm)
+        current["camb"].update(requested)
     native = current["native"]
     camb = current["camb"]
 
@@ -785,6 +790,7 @@ def _check_camb(params, like, camb, name, physics):
     controls and the survey likelihood's requested redshift grid. A
     mismatched solver or transfer table invalidates the comparison.
     """
+    nonlinear_tolerances(options=camb, model=params.NonLinearModel)
     accuracy = params.Accuracy
     transfer = params.Transfer
     if (accuracy.AccuracyBoost != camb["AccuracyBoost"]
@@ -2470,7 +2476,9 @@ def _read_selection(path, label):
 
     # Only a measured candidate may supply a new baseline or working YAML.
     chosen = result["settings"][selected]
-    if (set(chosen) != {"native", "camb"} or set(chosen["camb"]) != set(CAMB_KEYS)
+    optional = nonlinear_tolerances(options=chosen.get("camb", {}))
+    if (set(chosen) != {"native", "camb"}
+            or set(chosen["camb"]) != set(CAMB_KEYS).union(optional)
             or type(chosen["camb"]["lAccuracyBoost"]) not in (int, float)
             or chosen["camb"]["lAccuracyBoost"] not in (1., CAMB_ANGULAR_POST)):
         raise ValueError(f"{path} has invalid MCMC controls for {selected}. Repeat scoring.")

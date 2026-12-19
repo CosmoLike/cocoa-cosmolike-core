@@ -1025,6 +1025,7 @@ def build_trials(
     case,  # probe combination
 ):
     """Raise one active control at a time from the saved postprocessing base."""
+    from .common import nonlinear_tolerances
     from .survey_driver import CAMB_KEYS, REFERENCE_SOLVER, reference_camb
 
     # Start from the saved postprocessing choice and require its reference pair.
@@ -1045,13 +1046,16 @@ def build_trials(
     coupled = ()
     if case.refined_camb_reference:
         coupled = REFERENCE_SOLVER
+        optional = nonlinear_tolerances(options=base["camb"])
         for name, trial in ladder.items():
             camb = trial["camb"]
             if name in ("reference", "finer"):
                 required = reference_camb(case=case, finer=name == "finer")
+                required.update(optional)
                 if camb != required or camb["DoLateRadTruncation"] is not False:
                     raise ValueError(f"Cost CAMB controls differ for {name}. Repeat scoring.")
-            elif set(camb) != set(CAMB_KEYS):
+            elif (set(camb) != set(CAMB_KEYS).union(optional)
+                  or nonlinear_tolerances(options=camb) != optional):
                 raise ValueError(f"Cost CAMB controls differ for candidate {name}")
         solver = deepcopy(base)
         for key in coupled:

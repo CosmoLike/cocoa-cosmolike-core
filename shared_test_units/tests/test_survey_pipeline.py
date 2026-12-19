@@ -254,6 +254,48 @@ def _info():
     }
 
 
+def test_nonlinear_tolerances_are_preserved():
+    """Keep declared CAMB tolerances in every trial, including the references."""
+    from shared_test_units.common import nonlinear_tolerances
+
+    case = Case(example=1, probe="combo_3x2pt", reference="reference")
+    info = _info()
+    ordinary = settings(info=info, case=case)["ordinary"]
+    assert not nonlinear_tolerances(options=ordinary["camb"])
+
+    requested = {"halofit_tol": 1.e-7, "HMCode_sigma_tol": 1.e-6}
+    info["theory"]["camb"]["extra_args"].update(requested)
+    for previous in (None, ordinary):
+        trials = settings(info=info, case=case, lcdm=previous)
+        for trial in trials.values():
+            assert requested == nonlinear_tolerances(options=trial["camb"])
+    assert not nonlinear_tolerances(options=ordinary["camb"])
+    # A refined reference adds coupled solver options. Its cost trials
+    # must still use the same nonlinear prescription as the ordinary case.
+    from shared_test_units.survey_reporting import build_trials
+    refined = Case(
+        example=1,
+        probe="combo_3x2pt",
+        reference="reference",
+        refined_camb_reference=True,
+    )
+    ladder = settings(info=info, case=refined)
+    saved = {"settings": ladder, "postprocessing": "ordinary"}
+    for trial in build_trials(saved=saved, case=refined).values():
+        assert requested == nonlinear_tolerances(options=trial["camb"])
+
+
+
+@pytest.mark.parametrize("key", ["halofit_tol", "HMCode_sigma_tol"])
+def test_nonlinear_tolerance_limits(key):
+    """Reject unsupported options before the first expensive survey score."""
+    from shared_test_units.common import nonlinear_tolerances
+
+    for value in (True, 0., -1., 1., np.nan, np.inf, "1e-6"):
+        with pytest.raises(ValueError, match=key):
+            nonlinear_tolerances(options={key: value})
+
+
 @pytest.mark.parametrize("size", [1, 2, 18])
 def test_plan_rows_balances_weighted_work_at_supported_rank_counts(size):
     """Check that plan_rows spreads weighted work evenly over the ranks.
