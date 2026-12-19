@@ -251,7 +251,6 @@ static double**** dlnC_ss_dlnk_grid(
   )
 {
   double**** dlnC = (double****) malloc4d(2, NSIZE, nk, nl);
-  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
   dC_ss_dlnk_tomo_limber_work(lnkx, nk, lx, nl, NSIZE, 1, dlnC);
   return dlnC;
 }
@@ -462,7 +461,6 @@ static double**** RF_xi_grid(
   )
 {
   double**** RF = (double****) malloc4d(2, NSIZE, nk, Ntable.Ntheta);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   RF_xi_tomo_limber_work(lnkmaxx, nk, NSIZE, RF);
   return RF;
 }
@@ -645,7 +643,6 @@ static double**** RF_C_ss_grid(
   )
 {
   double**** RF = (double****) malloc4d(2, NSIZE, nk, nl);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
   RF_C_ss_tomo_limber_work(lnkmaxx, nk, lx, nl, NSIZE, RF);
   return RF;
 }

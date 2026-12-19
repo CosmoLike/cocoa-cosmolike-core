@@ -1863,6 +1863,19 @@ def test_dlnC_ss_dlnk(shear_state):
         BB[1, 2, 0, 1],
         rtol=RTOL,
     )
+    # Repeated calls must leave both returned arrays intact after the
+    # native batch buffer is released by its caller.
+    (EE_again, BB_again) = ci.dlnC_ss_dlnk_tomo_limber(k=KK, l=ELL)
+    (ee_again, bb_again) = ci.dlnC_ss_dlnk_tomo_limber(
+        k=float(KK[1]),
+        l=float(ELL[2]),
+        ni=0,
+        nj=1,
+    )
+    np.testing.assert_array_equal(EE, np.asarray(EE_again))
+    np.testing.assert_array_equal(BB, np.asarray(BB_again))
+    assert ee == ee_again
+    assert bb == bb_again
 
 
 def test_rf_C_ss(shear_state):
@@ -1894,6 +1907,17 @@ def test_rf_C_ss(shear_state):
         EE[1, 0, 0, 1],
         rtol=RTOL,
     )
+    (EE_again, tmp_again) = ci.rf_C_ss_tomo_limber(k=KK, l=ELL)
+    (ee_again, bb_again) = ci.rf_C_ss_tomo_limber(
+        k=float(KK[1]),
+        l=float(ELL[0]),
+        ni=0,
+        nj=1,
+    )
+    np.testing.assert_array_equal(EE, np.asarray(EE_again))
+    np.testing.assert_array_equal(np.asarray(tmp), np.asarray(tmp_again))
+    assert ee == ee_again
+    assert bb == bb_again
 
 
 def test_dlnxi_dlnk(shear_state):
@@ -1953,6 +1977,17 @@ def build_rf_xi_test(check_xm_bounds):
             XM[0, 5, 0, 1],
             rtol=RTOL,
         )
+        (XP_again, XM_again) = ci.rf_xi_tomo_limber(k=KK[:2])
+        (xp_again, xm_again) = ci.rf_xi_tomo_limber(
+            k=float(KK[0]),
+            nt=5,
+            ni=0,
+            nj=1,
+        )
+        np.testing.assert_array_equal(XP, np.asarray(XP_again))
+        np.testing.assert_array_equal(XM, np.asarray(XM_again))
+        assert xp == xp_again
+        assert xm == xm_again
 
 
     return test_rf_xi
