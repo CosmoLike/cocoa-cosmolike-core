@@ -69,7 +69,7 @@ registers these functions with pybind11. Physics and setter lists:
 
 | File | Sets up | Main names |
 |---|---|---|
-| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear and photo-z nuisances | `initial_setup`, `init_accuracy_boost`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib`, `set_nuisance_shear_photoz`, `set_nuisance_clustering_photoz` |
+| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear calibration | `initial_setup`, `init_accuracy_boost`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib` |
 | `cosmolike/basics_interface.cpp`, `.hpp` | Helpers shared by every interface | `read_table`, `RandomNumber`, `ScopedSerialAlgebra`, `set_blas_single_threaded`, `almost_equal`, `check_wavenumbers` |
 | `cosmolike/cosmo3D_interface.cpp`, `.hpp` | Cosmology, distances, growth, power tables | `set_cosmological_parameters`, `set_distances`, `set_growth`, `set_linear_power_spectrum`, `set_linear_power_spectrum_cb`, `set_non_linear_power_spectrum`, `init_cosmo_runmode` |
 | `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax` |
@@ -77,7 +77,7 @@ registers these functions with pybind11. Physics and setter lists:
 | `cosmolike/bias_interface.cpp`, `.hpp` | Bias model and nuisances | `init_bias`, `init_include_HOD_GX`, `set_nuisance_nonlinear_bias`, `set_nuisance_magnification_bias`, `set_nuisance_bias_alpha2`, `set_nuisance_bias_selection` |
 | `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA`, `init_ntable_halo_ia_lmax` |
 | `cosmolike/baryons_interface.cpp`, `.hpp` | Baryon scenarios and PCs | `BaryonScenario`, `init_baryons_contamination`, `set_pcs` |
-| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `reset_redshift_sample_selection_caches` |
+| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `reset_redshift_sample_selection_caches`, `set_nuisance_shear_photoz`, `set_nuisance_clustering_photoz`, `set_nuisance_clustering_photoz_stretch` |
 
 The non-Limber, CMB, cluster, pk_1loop, 3PCF and covariance interfaces
 are in their module folders (Section 6).

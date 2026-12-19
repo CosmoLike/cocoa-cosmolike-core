@@ -57,4 +57,18 @@ void init_ntomo_powerspectra();
 // Clear file-selection caches after initial_setup resets the C state.
 void reset_redshift_sample_selection_caches();
 
+// source photo-z shift, one per source bin
+void set_nuisance_shear_photoz(
+    arma::Col<double> photoz_shift_s
+  );
+
+// lens photo-z shift, one per lens bin
+void set_nuisance_clustering_photoz(
+    arma::Col<double> photoz_shift_l
+  );
+
+// Lens photo-z stretch, one per lens bin. A non-positive or non-finite
+// width throws std::invalid_argument (a ValueError in Python).
+void set_nuisance_clustering_photoz_stretch(arma::Col<double> photoz_stretch_l);
+
 } // namespace cosmolike_interface
