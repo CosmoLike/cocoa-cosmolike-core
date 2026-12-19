@@ -87,7 +87,7 @@ static void halo_IA_unsupported(const char* where)
 //        fx[i][0] = chi * n(z) * D(a) * (H/H0) * b1   (galaxy density)
 //        fx[i][1] = -chi * n(z) * D(a) * (H/H0) * f    (RSD velocity)
 //        fx[i][2] = (W_mag / fK / real_coverH0^2) * D   (magnification)
-//      The magnification component is skipped when bmag = 0 for all bins.
+//      Magnification is skipped when |bmag| <= 1e-12 in every bin.
 //      The RSD component is zero unless include_RSD_GG = 1 and the HOD is
 //      off, the gate of the Limber terms it is paired with.
 //      A nonzero selection coefficient turns b1 into b1 - A_sel/3 and f
@@ -126,10 +126,11 @@ static void halo_IA_unsupported(const char* where)
 //
 // Only auto-correlations (ni = nj) are supported.
 //
-// Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx, y,
-// Fy, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
-// a buffer is missing or when Ntable.random, the multipole cap,
-// the lens bin count (nbins) or the radial row count (SIZE1) changes.
+// Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx,
+// the shared y_rows, the one-block Fy_pool, CLnl, CLlin, lx) and cfg
+// rebuild when a buffer is missing or when Ntable.random, the cap,
+// the lens bin count (nbins), the number of radial kernel rows (SIZE1)
+// or the number of distance samples per row (nchi) changes.
 // Kernels and transforms are recomputed at every call (the caller
 // caches the output instead).
 //
@@ -654,10 +655,9 @@ static double** C_cl_tomo_core(
   return CLnl;
 }
 
-// ---------------------------------------------------------------------------
 void C_cl_tomo(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl, // [nbins][LMAX], clustering spectra
+    double tol               // relative Limber agreement; zero disables exit
   )
 {
   // the k window serves the Fourier scale cuts only; the real-space
@@ -929,8 +929,9 @@ void C_gg_tomo_ells(
 //
 // Cache invalidation: the chi grid, work arrays and FFT configuration are
 // static and rebuilt when Ntable.random, the multipole cap, the radial
-// row count or tomo.ggl_Npowerspectra changes. Kernels and transforms
-// are recomputed at every call (the caller, w_gammat_tomo, caches output).
+// row count, the number of distance samples per row (nchi) or
+// tomo.ggl_Npowerspectra changes. Kernels and transforms are recomputed
+// at every call. The caller, w_gammat_tomo, caches the output.
 //
 // Parameters:
 //   Cl  - output [ggl_Npowerspectra][>= LMAX_NOLIMBER], indexed Cl[nz][l];
@@ -1650,9 +1651,7 @@ void C_gs_tomo_ells(
 // What differs from C_cl_tomo_core (its header documents the rest):
 //
 //   - Fourier only, tol = 0: no early exit, no freeze points;
-//   - pooled storage (C_cl_tomo_lowrank_core's storage comment): memory
-//     grows with one block of 16 multipoles, not with the cap times the
-//     chi grid, so the cap can rise on a refined grid;
+//   - the same one-block Fy_pool storage as C_cl_tomo_core;
 //   - the clustering transform copy cfftlog_ells_p2_lowrank (flattened
 //     scheduling for many bins; identical arithmetic);
 //   - the pair pass after each block's autos.

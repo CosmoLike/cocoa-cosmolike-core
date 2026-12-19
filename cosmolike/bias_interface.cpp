@@ -55,8 +55,6 @@ namespace cosmolike_interface
 // Parameters:
 //   include_HOD_GX - 0 = perturbative galaxy bias, 1 = HOD galaxy power
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_include_HOD_GX(const int include_HOD_GX)
 {
@@ -98,8 +96,6 @@ void init_include_HOD_GX(const int include_HOD_GX)
 //   bias_z_evol_model - evolution-model code per bias slot (layout in the
 //                       body comment); size <= MAX_SIZE_ARRAYS
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_bias(vector bias_z_evol_model)
 {
@@ -151,14 +147,12 @@ void init_bias(vector bias_z_evol_model)
 // bumps nuisance.random_galaxy_bias when any value
 // changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set and equal to the input size, no NaN
+// Validation: clustering_nbin set and equal to the input size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   B1 - per-bin linear bias b1 (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 static void set_nuisance_linear_bias(const vector& B1)
 {
@@ -173,7 +167,7 @@ static void set_nuisance_linear_bias(const vector& B1)
     exit(1);
   }
 
-  // store each changed b1 (row 0); a NaN entry stops
+  // store each changed b1 (row 0); a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B1(i))) [[unlikely]] {
@@ -201,15 +195,13 @@ static void set_nuisance_linear_bias(const vector& B1)
 // bumps nuisance.random_galaxy_bias when any b2 or bs2
 // changed; unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set, both inputs of that size, no NaN
+// Validation: clustering_nbin set, both inputs of that size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   B1 - per-bin linear bias (enters only the derived bs2)
 //   B2 - per-bin quadratic bias b2 (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
 {
@@ -229,7 +221,7 @@ void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
     exit(1);
   }
 
-  // store each changed (b2, bs2) pair, rows 1 and 2; a NaN entry stops
+  // store each changed (b2, bs2) pair, rows 1 and 2; a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B1(i)) || !std::isfinite(B2(i))) [[unlikely]] {
@@ -263,14 +255,12 @@ void set_nuisance_nonlinear_bias(const vector& B1, const vector& B2)
 // bumps nuisance.random_galaxy_bias when any value
 // changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set and equal to the input size, no NaN
+// Validation: clustering_nbin set and equal to the input size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   B_MAG - per-bin magnification-bias amplitude (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_magnification_bias(const vector& B_MAG)
 {
@@ -285,7 +275,7 @@ void set_nuisance_magnification_bias(const vector& B_MAG)
     exit(1);
   }
 
-  // store each changed coefficient (row 4); a NaN entry stops
+  // store each changed coefficient (row 4); a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B_MAG(i))) [[unlikely]] {
@@ -311,15 +301,13 @@ void set_nuisance_magnification_bias(const vector& B_MAG)
 // bumps nuisance.random_galaxy_bias when any value
 // changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set, both inputs of that size, no NaN
+// Validation: clustering_nbin set, both inputs of that size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   B3nl - per-bin third-order bias b3nl (length clustering_nbin)
 //   BK   - per-bin nonlocal bias bK (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
 {
@@ -338,7 +326,7 @@ static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
     exit(1);
   }
 
-  // store each changed b3nl (row 3) and bK (row 5); a NaN entry stops
+  // store each changed b3nl (row 3) and bK (row 5); a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B3nl(i)) || !std::isfinite(BK(i))) [[unlikely]] {
@@ -373,8 +361,6 @@ static void set_nuisance_nonlocal_bias(const vector& B3nl, const vector& BK)
 //   B3nl  - per-bin third-order bias b3nl
 //   BK    - per-bin nonlocal bias bK
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_fastpt(
     const vector& B1, const vector& B2, const vector& B_MAG, const vector& B3nl, const vector& BK)
@@ -403,15 +389,13 @@ void set_nuisance_bias_fastpt(
 // bumps nuisance.random_galaxy_bias when any b2 or bs2 changed;
 // unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set, both inputs of that size, no NaN
+// Validation: clustering_nbin set, both inputs of that size, finite
 // entries, and no bs2 without b2, else critical() + exit(1).
 //
 // Parameters:
 //   B2  - per-bin quadratic bias b2 (length clustering_nbin)
 //   BS2 - per-bin tidal bias bs2 (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
 {
@@ -486,8 +470,6 @@ void set_nuisance_nonlinear_bias_tidal(const vector& B2, const vector& BS2)
 //   B3nl  - per-bin third-order bias b3nl
 //   BK    - per-bin nonlocal bias bK
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_fastpt_tidal(const vector& B1, const vector& B2, const vector& BS2,
                                     const vector& B_MAG, const vector& B3nl, const vector& BK)
@@ -515,14 +497,12 @@ void set_nuisance_bias_fastpt_tidal(const vector& B1, const vector& B2, const ve
 // bumps nuisance.random_galaxy_bias when any value changed (fdiff);
 // unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set, the input of that size, no NaN
+// Validation: clustering_nbin set, the input of that size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   A2 - per-bin alpha_2 in h^-2 Mpc^2 (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_alpha2(const vector& A2)
 {
@@ -538,7 +518,7 @@ void set_nuisance_bias_alpha2(const vector& A2)
   }
 
   // conversion h^-2 Mpc^2 -> (c/H0)^2 (header above), then store each
-  // changed alpha_2 (row 6); a NaN entry stops
+  // changed alpha_2 (row 6); a nonfinite entry stops
   const double coverH0_squared = cosmology.coverH0*cosmology.coverH0;
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -572,14 +552,12 @@ void set_nuisance_bias_alpha2(const vector& A2)
 // bumps nuisance.random_galaxy_bias when any value changed (fdiff);
 // unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set, the input of that size, no NaN
+// Validation: clustering_nbin set, the input of that size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
 //   ASEL - per-bin A_sel (length clustering_nbin)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_bias_selection(const vector& ASEL)
 {
@@ -594,7 +572,7 @@ void set_nuisance_bias_selection(const vector& ASEL)
     exit(1);
   }
 
-  // store each changed A_sel (row 7); a NaN entry stops
+  // store each changed A_sel (row 7); a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(ASEL(i))) [[unlikely]] {

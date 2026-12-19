@@ -72,7 +72,8 @@ void bind_covariance(py::module_& module)
 //
 // ARRAYS CROSSING THE BOUNDARY
 // Inputs, borrowed C-contiguous float64: C reads the caller's row-major
-// memory in place, and noconvert rejects any array that would need a copy.
+// memory in place. original_array_cov checks dtype and C order;
+// storage_cov rejects masked and unaligned inputs.
 //   ell[nell]            finite multipoles >= 1
 //   a_edges[npanel+1]    scale-factor panel edges, increasing in (0,1)
 //
@@ -472,9 +473,9 @@ static py::dict covariance_limber_spectra(
 // covariance_limber_spectra, with covariance_spectra as a second name for
 // the same Python function object.
 //
-// Every array argument is noconvert(): only C-contiguous float64 arrays
-// (int32 for index maps) are accepted, and they are borrowed rather than
-// copied.
+// original_array_cov<T> checks dtype and C order before borrowing;
+// storage_cov rejects masks and unaligned data. The binding forbids
+// implicit conversion through noconvert().
 //
 // bind_covariance (above) calls this function first, then registers the
 // Armadillo notebook functions with the same names on parent itself.
@@ -547,7 +548,7 @@ function; covariance_spectra is preferred. This function does not compute
 the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
 )doc",
       // Argument names and defaults. The two arrays are borrowed, so they
-      // must arrive as C-contiguous float64 (noconvert).
+      // must arrive as checked C-contiguous float64.
       py::arg("ell").noconvert(),
       py::arg("a_edges").noconvert(),
       py::arg("nquad"),

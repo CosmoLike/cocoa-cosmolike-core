@@ -49,6 +49,7 @@ typedef char gg_matching_lapack_indices[
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 typedef cfftlog_config config;
 
+// ---------------------------------------------------------------------------
 // Runtime switch and knobs of the low-rank non-Limber
 // galaxy clustering (cosmo2D_nonlimber_interface.cpp init_lowrank_nonlimber_gg;
 // the likelihoods read the yaml keys nonlimber_lowrank_gg,
@@ -655,6 +656,7 @@ static void C_gg_lowrank_decomp_work(
   // At fixed redshift the bias factors, growth and redshift weight
   // are common to all k. Pdelta_at_a evaluates that entire row using
   // the run mode already selected by the serial Pdelta warm-up.
+  // -------------------------------------------------------------------------
   typedef struct {
     double linear_squared; // includes the selection correction
     double growth_fourth;
@@ -916,8 +918,9 @@ static void C_gg_lowrank_decomp_work(
 //
 // Cache invalidation:
 // the static work arrays and the decomposition factor tables rebuild
-// when NULL or when (Ntable.random, nbins, nrank, lmax, SIZE1)
-// change; SIZE1 adds two rows per bin when use_nonlinear_kaiser_GG is
+// when NULL or when any of Ntable.random, nbins, nrank, lmax, SIZE1,
+// nchi (distance samples) or NK (wavenumbers) changes.
+// SIZE1 adds two rows per bin when use_nonlinear_kaiser_GG is
 // on, so a flip of that flag also rebuilds. The cross-pair storage
 // keeps its own keys (npairs, Ntable.random, nbins, nchi, lmax), and
 // an auto-only caller never allocates it. The
@@ -1171,7 +1174,7 @@ static double** C_cl_tomo_lowrank_core(
     zsupport = (double**) malloc2d(nbins, 2);
     // The same three configurations as C_cl_tomo and C_gs_tomo, so
     // the shared p1 caches never rebuild when those engines and this
-    // one alternate; the p2 twin below keeps its own static caches,
+    // one alternate; low-rank p2 in cosmo2D_nonlimber.c has its own cache,
     // which the fixed SIZE2 = 3 keeps equally stable (the N_pad
     // scaling note lives in C_cl_tomo_core). The rank rows ride slot
     // 0: a rank kernel is smooth and compactly supported like a
@@ -1959,8 +1962,8 @@ static double** C_cl_tomo_lowrank_core(
 // w_gg_tomo dispatches here when use_lowrank_DD_GG = 1.
 // ---------------------------------------------------------------------------
 void C_cl_tomo_lowrank(
-    double* const* const Cl,
-    double tol
+    double* const* const Cl, // [nbins][LMAX], clustering spectra
+    double tol               // relative Limber agreement; zero disables exit
   )
 {
   // the k window serves the Fourier scale cuts only; the real-space

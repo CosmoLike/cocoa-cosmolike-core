@@ -2831,7 +2831,7 @@ double g_tomo(double ainput, const int ni) {
 //   auto-correlations).
 //
 //   g2(a) averages the squared weight of a single source galaxy: the form
-//   a term takes when both lensing factors belong to the same galaxy. In
+//   a term takes when both lensing factors belong to the same galaxy.
 //   The source-pair projections use g_tomo; g2_tomo exposes the
 //   single-source squared efficiency for diagnostics.
 //

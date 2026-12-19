@@ -105,8 +105,6 @@ static PowerGridScan scan_power_grid(
 // Parameters:
 //   is_linear - true = "linear", false = "Halofit"
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_cosmo_runmode(const bool is_linear)
 {
@@ -152,8 +150,6 @@ void init_cosmo_runmode(const bool is_linear)
 //                  today (CAMB's omnuh2; 0 = none; the default of the
 //                  declaration in cosmo3D_interface.hpp)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_cosmological_parameters(
     const double omega_matter,
@@ -240,8 +236,6 @@ void set_cosmological_parameters(
 //   io_chi - comoving distance at io_z in Mpc/h (same length); chi(a)
 //            returns it in c/H0 units (cosmo3D.c)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_distances(
     std::span<const double> io_z,
@@ -318,7 +312,7 @@ void set_distances(
 // five-point stencil of G; see the fill below) and cosmology.G_nz.
 //
 // It precomputes the direct-index segment metadata (consumed by
-// f_growth/growfac and friends), NaN-scans during the parallel fill, and
+// f_growth/growfac and friends), checks finiteness before the fill, and
 // bumps cosmology.random. Unchanged input leaves the cache key alone.
 //
 // Validation, each failure critical() + exit(1): equal input sizes; at
@@ -329,8 +323,6 @@ void set_distances(
 //   io_z - redshift grid
 //   io_G - growth G at io_z, with D = G * a (same length)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_growth(
     std::span<const double> io_z,
@@ -541,8 +533,6 @@ void set_growth(
 //   io_lnP    - flattened ln P_lin, io_lnP[i*nz + j] = ln P(k_i, z_j), P
 //               in (Mpc/h)^3
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_linear_power_spectrum(
     std::span<const double> io_log10k,
@@ -672,8 +662,6 @@ void set_linear_power_spectrum(
 //   io_lnP    - flattened ln P_cb, io_lnP[i*nz + j] = ln P_cb(k_i, z_j),
 //               in (Mpc/h)^3; empty to remove the table
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_linear_power_spectrum_cb(
     std::span<const double> io_log10k,
@@ -777,8 +765,6 @@ void set_linear_power_spectrum_cb(
 //   io_lnP    - flattened ln P_nonlin, io_lnP[i*nz + j] = ln P(k_i, z_j),
 //               P in (Mpc/h)^3
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_non_linear_power_spectrum(
     std::span<const double> io_log10k,
@@ -896,8 +882,6 @@ void set_non_linear_power_spectrum(
 //   accuracy_boost - positive multiplier (checked here and by
 //                    validate_accuracy_boost)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
 {

@@ -509,24 +509,24 @@ void covariance_xi_from_power_3pcf(
 typedef struct xi_kernel_plan_3pcf xi_kernel_plan_3pcf;
 
 xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
-  int nrow, int nell, int ntheta,
-  const double* ell, const double* dell,
-  const double* theta, const double* theta_weight,
-  const int* sign
+  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
+  const double* ell, const double* dell, // [nell] nodes and widths
+  const double* theta, const double* theta_weight, // [nrow,ntheta]
+  const int* sign // [nrow], +1 for xi+ or -1 for xi-
 );
 
 int xi_kernel_plan_matches_3pcf(
-  const xi_kernel_plan_3pcf* plan,
-  int nrow, int nell, int ntheta,
-  const double* ell, const double* dell,
-  const double* theta, const double* theta_weight,
-  const int* sign
+  const xi_kernel_plan_3pcf* plan, // stored quadrature and kernels
+  int nrow, int nell, int ntheta, // dimensions to compare
+  const double* ell, const double* dell, // [nell] exact key values
+  const double* theta, const double* theta_weight, // [nrow,ntheta]
+  const int* sign // [nrow], parity in the key
 );
 
 void xi_kernel_plan_evaluate_3pcf(
-  const xi_kernel_plan_3pcf* plan,
-  const double* spectra_e, const double* spectra_b,
-  double* out
+  const xi_kernel_plan_3pcf* plan, // prepared quadrature
+  const double* spectra_e, const double* spectra_b, // [nrow,nell]
+  double* out // [nrow], bin-averaged xi values
 );
 
 void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan);

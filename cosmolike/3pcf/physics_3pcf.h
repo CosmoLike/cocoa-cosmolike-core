@@ -531,21 +531,21 @@ void physics_nla_kernel_3pcf(
 // baryon response ratio per ell. physics_nla_power_3pcf is the
 // single-multipole wrapper of the batch form below.
 double physics_nla_power_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  int bin1,
-  int bin2,
-  double ell
+  const physics_model_3pcf* model, // prepared power and radial geometry
+  const physics_ia_3pcf* parameters, // NLA amplitudes
+  int bin1, // first source bin
+  int bin2, // second source bin
+  double ell // angular multipole
 );
 
 void physics_nla_power_batch_3pcf(
-  const physics_model_3pcf* model,
-  const physics_ia_3pcf* parameters,
-  int bin1,
-  int bin2,
-  int nell,
-  const double* ell,
-  double* out
+  const physics_model_3pcf* model, // prepared power and radial geometry
+  const physics_ia_3pcf* parameters, // NLA amplitudes
+  int bin1, // first source bin
+  int bin2, // second source bin
+  int nell, // number of multipoles
+  const double* ell, // [nell] angular multipoles
+  double* out // [nell] projected powers
 );
 
 #ifdef __cplusplus

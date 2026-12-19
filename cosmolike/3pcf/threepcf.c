@@ -2806,23 +2806,8 @@ void aperture_apply_3pcf(
 // BIN-AVERAGED TWO-POINT FUNCTIONS FROM CALLER SPECTRA
 // ===========================================================================
 
-// ---------------------------------------------------------------------------
-// Bin-averaged two-point function of the shear,
-//
-//   xi[row] = integral ell dell/(2*pi) Jbar(ell) [C_E(ell) + sign*C_B(ell)],
-//
-// from E-mode and B-mode angular power spectra the caller already
-// evaluated on the quadrature nodes. Jbar is a cylindrical Bessel
-// function averaged over the row's separation nodes with the row's own
-// weights:
-//   - sign = +1, xi+: Jbar averages J_0, and the E and B spectra add;
-//   - sign = -1, xi-: Jbar averages J_4, and the B spectrum subtracts.
-//
-// The function performs no ell interpolation and no binary search, so
-// the caller controls the quadrature completely. The additive noise
-// bias of the estimator is not removed. Argument shapes and units: see
-// the declaration in threepcf.h.
-// ---------------------------------------------------------------------------
+// A reusable owner for the quadrature key, distinct kernels and
+// row-to-kernel mapping. Destroy it with xi_kernel_plan_destroy_3pcf.
 struct xi_kernel_plan_3pcf {
   int nrow, nell, ntheta;
   double *ell, *dell, *theta, *theta_weight, *kernels;
@@ -2833,10 +2818,10 @@ struct xi_kernel_plan_3pcf {
 // Own both the full quadrature key and its distinct Bessel kernels. The
 // equality grouping and kernel arithmetic are the same as the direct path.
 xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
-  int nrow, int nell, int ntheta,
-  const double* ell, const double* dell,
-  const double* theta, const double* theta_weight,
-  const int* sign
+  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
+  const double* ell, const double* dell, // [nell] nodes and widths
+  const double* theta, const double* theta_weight, // [nrow,ntheta]
+  const int* sign // [nrow], +1 for xi+ or -1 for xi-
 )
 {
   // Rows for different source pairs often share identical separation
@@ -2941,11 +2926,11 @@ xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(
 
 
 int xi_kernel_plan_matches_3pcf(
-  const xi_kernel_plan_3pcf* plan,
-  int nrow, int nell, int ntheta,
-  const double* ell, const double* dell,
-  const double* theta, const double* theta_weight,
-  const int* sign
+  const xi_kernel_plan_3pcf* plan, // stored quadrature
+  int nrow, int nell, int ntheta, // rows, ell nodes, angles per row
+  const double* ell, const double* dell, // [nell] nodes and widths
+  const double* theta, const double* theta_weight, // [nrow,ntheta]
+  const int* sign // [nrow], +1 for xi+ or -1 for xi-
 )
 {
   if (!(plan && ell && dell && theta && theta_weight && sign
@@ -2964,9 +2949,9 @@ int xi_kernel_plan_matches_3pcf(
 
 
 void xi_kernel_plan_evaluate_3pcf(
-  const xi_kernel_plan_3pcf* plan,
-  const double* spectra_e, const double* spectra_b,
-  double* out
+  const xi_kernel_plan_3pcf* plan, // prepared quadrature
+  const double* spectra_e, const double* spectra_b, // [nrow,nell]
+  double* out // [nrow], bin-averaged xi values
 )
 {
   if (!(plan && spectra_e && spectra_b && out)) {
@@ -3052,6 +3037,23 @@ void xi_kernel_plan_destroy_3pcf(xi_kernel_plan_3pcf* plan)
 }
 
 
+// ---------------------------------------------------------------------------
+// Bin-averaged two-point function of the shear,
+//
+//   xi[row] = integral ell dell/(2*pi) Jbar(ell) [C_E(ell) + sign*C_B(ell)],
+//
+// from E-mode and B-mode angular power spectra the caller already
+// evaluated on the quadrature nodes. Jbar is a cylindrical Bessel
+// function averaged over the row's separation nodes with the row's own
+// weights:
+//   - sign = +1, xi+: Jbar averages J_0, and the E and B spectra add;
+//   - sign = -1, xi-: Jbar averages J_4, and the B spectrum subtracts.
+//
+// The function performs no ell interpolation and no binary search, so
+// the caller controls the quadrature completely. The additive noise
+// bias of the estimator is not removed. Argument shapes and units: see
+// the declaration in threepcf.h.
+// ---------------------------------------------------------------------------
 // The C and notebook callers retain the original one-shot entry point.
 void covariance_xi_from_power_3pcf(
   int nrow, int nell, int ntheta,

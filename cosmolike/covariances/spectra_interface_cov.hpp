@@ -20,8 +20,9 @@ void bind_covariance(pybind11::module_& module);
 // - Inputs are borrowed: C reads the caller's memory in place, without a
 //   copy, and never writes to it.
 // - Each array argument must already be C-contiguous (row-major, each row
-//   one unbroken block) float64, or int32 for integer maps; noconvert()
-//   enforces this rule. The optional B spectrum has the same check unless
+//   one unbroken block) float64, or int32 for integer maps;
+//   original_array_cov<T> and storage_cov enforce dtype, layout and mask
+//   rules before borrowing. The optional B spectrum has the same check unless
 //   it is None.
 // - Outputs are NumPy arrays allocated by the binding, which own their
 //   memory. A later call or a cosmology change cannot modify an earlier

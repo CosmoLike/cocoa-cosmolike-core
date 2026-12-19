@@ -40,8 +40,6 @@ namespace cosmolike_interface
 // Parameters:
 //   include_halo_IA - 0 = the init_IA_fastpt model, 1 = halo-model IA
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_include_halo_IA(const int include_halo_IA)
 {
@@ -80,8 +78,6 @@ void init_include_halo_IA(const int include_halo_IA)
 //                      IA_REDSHIFT_EVOLUTION
 //   IA_code          - 0 = CFASTPT, 1 = python FAST-PT via set_IA_PS
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_IA_fastpt(
     const int IA_MODEL, const int IA_REDSHIFT_EVOL, const int IA_code)
@@ -136,7 +132,7 @@ void init_IA_fastpt(
 // (full layout of nuisance.ia at the top of IA.c).
 //
 // IA_REDSHIFT_BINNING: per-bin ia[0][i] = A1, ia[1][i] = A2,
-// ia[2][i] = b_TA, with a NaN scan. IA_REDSHIFT_EVOLUTION:
+// ia[2][i] = b_TA, with a finiteness scan. IA_REDSHIFT_EVOLUTION:
 // ia[0][0..1] = (A_ia, eta_ia), ia[1][0..1] = (A2_ia, eta_ia_tt),
 // ia[2][0] = b_TA, and the pivot nuisance.oneplusz0_ia = 1.62.
 //
@@ -162,8 +158,6 @@ void init_IA_fastpt(
 //   A2  - tidal-torque amplitudes: per bin, or (A2_ia, eta_ia_tt)
 //   BTA - b_TA amplitudes: per bin, or slot 0 only
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_nuisance_IA(const vector& A1, const vector& A2, const vector& BTA)
 {

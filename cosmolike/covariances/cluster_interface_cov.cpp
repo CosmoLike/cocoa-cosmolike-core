@@ -37,10 +37,10 @@ void bind_covariance_cluster(py::module_& module)
 // ---------------------------------------------------------------------------
 // Production bindings for the cluster parts of the joint covariance.
 //
-// Inputs are borrowed: every array argument is noconvert(), so pybind11
-// (the C++/Python binding library) accepts only C-contiguous float64
-// arrays (int32 for richness indices), whose rows are unbroken blocks of
-// adjacent elements.
+// original_array_cov<T> checks the caller's float64 arrays (int32
+// richness indices) for dtype and C order before borrowing them;
+// storage_cov rejects masked or unaligned arrays. noconvert() prevents
+// implicit conversion at the binding.
 //
 // C reads the caller's memory without copying or modifying it. Every
 // output is a NumPy array allocated here and owned by Python.
@@ -1139,7 +1139,7 @@ Model:
     included. No global state changes.
     Validate field positivity with catalog noise before Gaussian assembly.
 )doc",
-      // Every array is borrowed (noconvert); richness is int32.
+      // Arrays are checked before borrowing; richness is int32.
       py::arg("ell").noconvert(), py::arg("distance").noconvert(),
       py::arg("dchi").noconvert(), py::arg("base").noconvert(),
       py::arg("window").noconvert(), py::arg("bias").noconvert(),

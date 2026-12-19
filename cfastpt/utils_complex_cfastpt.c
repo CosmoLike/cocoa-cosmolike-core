@@ -35,6 +35,29 @@ static const double LANCZOS_P[] = {
 };
 
 // ---------------------------------------------------------------------------
+// log_sin_pi: evaluate log(sin(pi*z)); the large-imaginary-part
+// branch avoids overflow in csin while retaining its phase.
+// ---------------------------------------------------------------------------
+static inline double complex log_sin_pi(double complex z) {
+  const double y = cimag(z);
+  // Reduce the real part before multiplying by rounded M_PI: an
+  // integer pole must not acquire a spurious real sine component.
+  const double nearest = round(creal(z));
+  const double remainder = creal(z) - nearest;
+  const int odd = (1.0 == fmod(fabs(nearest), 2.0));
+  if (fabs(y) > 100.) {
+    // The omitted correction is below exp(-200*pi); csin would overflow.
+    const double phase = copysign(1., y) *
+      (M_PI/2. - M_PI*remainder) + (odd ? M_PI : 0.0);
+    return M_PI*fabs(y) - M_LN2 + I*phase;
+  }
+  // The odd-integer sign is a pi phase. The Gamma ratio exponentiates
+  // its logarithm, so equivalent phases differing by 2*pi are equal.
+  return clog(csin(M_PI*(remainder + I*y))) +
+    (odd ? I*M_PI : 0.0);
+}
+
+// ---------------------------------------------------------------------------
 // lngamma_lanczos: Compute ln(Gamma(z)) for complex z using the Lanczos
 // approximation with g=7 and 9 coefficients.
 //
@@ -60,25 +83,6 @@ static const double LANCZOS_P[] = {
 //   ln(Gamma(z)) as a double complex
 // ---------------------------------------------------------------------------
 
-static inline double complex log_sin_pi(double complex z) {
-  const double y = cimag(z);
-  // Reduce the real part before multiplying by rounded M_PI: an
-  // integer pole must not acquire a spurious real sine component.
-  const double nearest = round(creal(z));
-  const double remainder = creal(z) - nearest;
-  const int odd = (1.0 == fmod(fabs(nearest), 2.0));
-  if (fabs(y) > 100.) {
-    // The omitted correction is below exp(-200*pi); csin would overflow.
-    const double phase = copysign(1., y) *
-      (M_PI/2. - M_PI*remainder) + (odd ? M_PI : 0.0);
-    return M_PI*fabs(y) - M_LN2 + I*phase;
-  }
-  // The odd-integer sign is a pi phase. The Gamma ratio exponentiates
-  // its logarithm, so equivalent phases differing by 2*pi are equal.
-  return clog(csin(M_PI*(remainder + I*y))) +
-    (odd ? I*M_PI : 0.0);
-}
-
 static inline double complex lngamma_lanczos(double complex z) {
   if (creal(z) < 0.5) {
     return log(M_PI) - log_sin_pi(z) - lngamma_lanczos(1. - z);
@@ -95,24 +99,12 @@ static inline double complex lngamma_lanczos(double complex z) {
 // ---------------------------------------------------------------------------
 // lngamma_ratio: Compute ln(Gamma(a)) - ln(Gamma(b)) in a single pass.
 //
-// Instead of two independent lngamma_lanczos calls, this fused version
-// shares one Lanczos series loop: both xa and xb accumulate in the same
-// iteration (8 complex divisions each, 16 in all - the same arithmetic
-// as two separate calls, at half the loop overhead), and the constant
-// 0.5*ln(2*pi) terms cancel in the difference, so they are never formed.
+// Accumulate both Lanczos series in one loop. The common
+// 0.5*ln(2*pi) constant cancels in the ratio. The full Lanczos and
+// reflection formulas are documented above lngamma_lanczos.
 //
-// The Lanczos approximation (g=7) gives:
-//   ln(Gamma(z+1)) = 0.5*ln(2*pi) + (z+0.5)*ln(z+g+0.5) - (z+g+0.5) + ln(x(z))
-// where x(z) = P[0] + sum_{n=1}^{8} P[n]/(z+n).
-//
-// For the ratio ln(Gamma(a)) - ln(Gamma(b)), the 0.5*ln(2*pi) terms cancel,
-// leaving only the difference of the remaining terms.
-//
-// ASSUMPTION: Re(a) >= 0.5 and Re(b) >= 0.5, so the Lanczos reflection
-// formula (for Re(z) < 0.5) is not needed. For the FAST-PT callers
-// (g_m_vals and gamma_ratios), a and b are (mu + 1 +/- q_real)/2 plus
-// an imaginary part, so the assumption holds exactly when
-// |q_real| <= mu; mu >= 0.5 alone is not sufficient.
+// This direct path requires Re(a), Re(b) >= 0.5. For g_m_vals this
+// means |q_real| <= mu; a reflected argument takes the other path.
 //
 // Parameters:
 //   a, b:  complex arguments with Re(a) >= 0.5 and Re(b) >= 0.5
@@ -133,10 +125,12 @@ static inline double complex lngamma_ratio(double complex a, double complex b) {
   return (a+0.5)*clog(ta) - (b+0.5)*clog(tb) - ta + tb + clog(xa) - clog(xb);
 }
 
+// Gamma has a pole at a nonpositive integer on the real axis.
 static inline int gamma_pole(double real, double imag) {
   return 0. == imag && real <= 0. && real == floor(real);
 }
 
+// Validate the real parts and every frequency before Gamma work.
 static void check_gamma_inputs(const char *name, double a_real,
     double b_real, const double *imag, double complex *out, long N) {
   if (NULL == imag || NULL == out || N < 0 ||
@@ -154,6 +148,7 @@ static void check_gamma_inputs(const char *name, double a_real,
   }
 }
 
+// Reflection evaluates both log-Gamma terms before exponentiating.
 static inline double complex gamma_ratio_reflected(double complex a,
     double complex b) {
   return cexp(lngamma_lanczos(a) - lngamma_lanczos(b));

@@ -34,10 +34,9 @@ namespace cosmolike_interface {
 // Inputs are borrowed: C reads the caller's NumPy memory directly, without
 // a copy, and never writes to it.
 //
-// Every array argument is registered with noconvert(), which tells
-// pybind11 (the C++/Python binding library) to accept only C-contiguous
-// float64 (cov_array) or int32 (cov_int_array) arrays and never make a
-// converted copy.
+// original_array_cov<T> checks dtype and C order before the typed
+// borrow; storage_cov rejects masked or unaligned arrays. Binding
+// noconvert() prevents an implicit copy or dtype conversion.
 //
 // Each output is a cov_array allocated in its binding and owned by Python
 // once returned.
@@ -606,10 +605,8 @@ void bind_production_gaussian_cov(py::module_& module)
       py::arg("pair_area_sr2"));
 }
 
-// Every array argument below is registered with noconvert(): pybind11
-// accepts only C-contiguous float64 (cov_array) or int32
-// (cov_int_array) arrays, and the C assemblers read the caller's memory
-// directly.
+// The bindings below check original array objects before borrowing
+// their C-contiguous float64 or int32 storage; C reads it in place.
 //
 // Each returned matrix is a NumPy array allocated here and owned by Python.
 

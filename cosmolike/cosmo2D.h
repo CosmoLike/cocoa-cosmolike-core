@@ -30,8 +30,8 @@ typedef struct {
 
 // ---------------------------------------------------------------------------
 // Column indices into cosmo_nodes.data[param][p].
-// CN_NPARAMS is not a real parameter - it exploits enum auto-increment to
-// give the total number of columns, used to size the malloc2d allocation.
+// CN_NPARAMS is a count, not a column: enum auto-increment gives the
+// number of columns used by malloc2d.
 // ---------------------------------------------------------------------------
 enum {
   CN_A = 0,     // scale factor a (quadrature abscissa in [amin, amax])

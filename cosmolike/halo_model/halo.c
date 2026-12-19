@@ -1782,10 +1782,11 @@ double bgal(const int ni, const double a)
 //
 // Not warmed here: growfac, p_lin, p_nonlin, PkRatio_baryons
 // (the CAMB-fed cosmology tables); hb1nu_params_at and the *_core
-// kernels; HOD_nc, HOD_ns, HOD_fc; nfw_um. conc is called above
+// kernels; HOD_nc, HOD_ns, HOD_fc; nfw_um. halo_warmup calls conc
 // to validate its fit before threaded rows use it.
 //
 // Preconditions, checked by the callees: 0 < a < 1 (fnu_params_at);
+// conc also needs a valid positive mass for its sigma2 read;
 // hod = 1 needs the HOD of every lens bin set (HOD_nc aborts inside
 // hod_tables); gas = 1 aborts (the gas tables are not compiled).
 //
@@ -3133,8 +3134,6 @@ static double hod_bgal_direct(
 //   ni - lens bin, 0 <= ni <= 4 (the five redshift slices of the table);
 //        other values abort
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_HOD(const int ni)
 {

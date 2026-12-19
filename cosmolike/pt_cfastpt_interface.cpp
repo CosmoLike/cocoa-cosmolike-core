@@ -72,8 +72,6 @@ static void validate_fpt_grid(
 // Parameters:
 //   internal_boost - internal-grid fraction of the output grid (> 0)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_fpt_internal_boost(const double internal_boost)
 {
@@ -114,8 +112,6 @@ void init_fpt_internal_boost(const double internal_boost)
 // Parameters:
 //   refinement - integer multiplier of the output grid intervals
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void init_fastpt_refinement(const int refinement)
 {
@@ -184,8 +180,6 @@ int get_fastpt_nodes()
 //            reader uses it
 //   N      - number of k points per row
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_IA_PS(
     const vector& PS,
@@ -281,7 +275,7 @@ void set_IA_PS(
     FPTIA.tab_int = FPTIA.tab;
     FPTIA.N_int = FPTIA.N;
 
-    // copy with the unit conversion; a NaN entry stops
+    // Copy values already checked for finiteness, with unit conversion.
     for (int i=0; i<NIAPS; i++) {
       for (int j=0; j<FPTIA.N; j++) {
         if (std::isnan(PS[i*FPTIA.N+j])) [[unlikely]] {
@@ -337,8 +331,6 @@ void set_IA_PS(
 //   sigma4 - FAST-PT sigma^4 constant (stored / coverH0^3)
 //   N      - number of k points per row
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void set_bias_PS(
     const vector& PS,
@@ -439,7 +431,7 @@ void set_bias_PS(
     FPTbias.tab_int = FPTbias.tab;
     FPTbias.N_int = FPTbias.N;
 
-    // copy with the unit conversion; a NaN entry stops
+    // Copy values already checked for finiteness, with unit conversion.
     for (int i=0; i<NBIAS; i++)  {
       for (int j=0; j<FPTbias.N; j++) {
         if (std::isnan(PS[i*FPTbias.N + j])) [[unlikely]] {
@@ -490,8 +482,6 @@ void set_bias_PS(
 //   accuracy_boost - global accuracy multiplier (> 0, checked here and by
 //                    validate_accuracy_boost)
 //
-// Returns:
-//   void
 // ---------------------------------------------------------------------------
 void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
 {

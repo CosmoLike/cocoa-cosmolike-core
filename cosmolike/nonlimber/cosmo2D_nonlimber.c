@@ -34,9 +34,7 @@
 #include "log.c/src/log.h"
 
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Non-Limber (Angular Power Spectrum)
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
 // ----------------------------------------------------------------------------
@@ -105,7 +103,8 @@ static void validate_fftlog_shape(
 
 // ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 1 (ell-independent forward
-// transform). Shared by C_cl_tomo (gg) and C_gs_tomo (gs).
+// transform). Shared by FKEM gg/gs, low-rank gg, Fourier pairs
+// and cluster projections.
 //
 // The non-Limber angular power spectra use the FFTLog algorithm
 // to evaluate the Hankel-like integral that replaces the Limber approximation
@@ -335,6 +334,7 @@ void cfftlog_ells_p1(
 // Store those rows together. A real-space caller can store a longer run.
 // Keeping both ends of the interval preserves the two Lanczos seeds and
 // the order of every recurrence, even when intervals overlap.
+// ---------------------------------------------------------------------------
 typedef struct {
   int first;               // first multipole, inclusive
   int end;                 // last multipole, exclusive
@@ -675,7 +675,8 @@ static void prepare_gamma_rows(
 
 // ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 2 (ell-dependent inverse
-// transform). Shared by C_cl_tomo (gg) and C_gs_tomo (gs).
+// transform). Used by FKEM gg/gs and cluster projections;
+// low-rank gg and Fourier pairs use cfftlog_ells_p2_lowrank.
 //
 // Processes a block of multipoles l = ks..ke-1, computing the projected
 // radial functions Fy[i][j][k][q] and wavenumber grid y[i][k][q] for each
@@ -924,6 +925,7 @@ void cfftlog_ells_p2(
   //     Gamma((5+k-z)/2) = Gamma((3+k-z)/2 + 1) = (3+k-z)/2 * Gamma((3+k-z)/2)
   //   So:
   //     gl[k+2] / gl[k] = ((k+z)/2) / ((3+k-z)/2) = (k+z) / (k+3-z)
+  // ---------------------------------------------------------------------------
   prepare_gamma_rows(gl, cfg, eta_m, N, ks, ke, converged, active,
                      SIZE1, SIZE2, ln2, clogpi, ln2pio2);
   // Per-component table of x^nu on the reversed grid, precomputed so
@@ -1145,7 +1147,7 @@ void nl_kaiser_templates_block(
 //
 // Both entry points build the same y grid, apply fill_gamma_kernel
 // and normalize each inverse transform in the same order. They keep
-// separate FFTW plans and arrays because their row counts differ.
+// separate scheduling and private work arrays; the transform math agrees.
 //
 // Both paths reuse Gamma rows for an exact frequency grid and interval.
 // This path assigns transforms dynamically so that a worker finishing
