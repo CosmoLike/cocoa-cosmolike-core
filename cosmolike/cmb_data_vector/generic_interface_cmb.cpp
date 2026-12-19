@@ -162,7 +162,7 @@ double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
   if (!this->is_kk_binning_matrix_set_) [[unlikely]] {
-    spdlog::critical(errornset, fn, "is_kk_binning_matrix_set_");
+    spdlog::critical(IPCMB::errornset, fn, "is_kk_binning_matrix_set_");
     exit(1);
   }
   const int nbp  = this->get_nbins_kk_bandpower();
@@ -170,11 +170,11 @@ double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
   const int lmin = this->get_lmin_kk_bandpower();
   const int ncl  = lmax - lmin + 1;
   if (ci >= nbp || ci < 0) [[unlikely]] {
-    spdlog::critical(errornv, fn, ci, 0, nbp);
+    spdlog::critical(IPCMB::errornv, fn, ci, 0, nbp);
     exit(1);
   }
   if (cj >= ncl || cj < 0) [[unlikely]] {
-    spdlog::critical(errornv, fn, cj, 0, ncl);
+    spdlog::critical(IPCMB::errornv, fn, cj, 0, ncl);
     exit(1);
   }
   return this->params_->binning_matrix_kk[ci][cj];
@@ -186,12 +186,12 @@ double IPCMB::get_kk_theory_offset(const int ci) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_theory_offset"sv;
   if (!this->is_kk_offset_set_) [[unlikely]] {
-    spdlog::critical(errornset, fn, "is_kk_offset_set_");
+    spdlog::critical(IPCMB::errornset, fn, "is_kk_offset_set_");
     exit(1);
   }
   const int nbp = this->get_nbins_kk_bandpower();
   if (ci >= nbp || ci < 0) [[unlikely]] {
-    spdlog::critical(errornv, fn, ci, 0, nbp);
+    spdlog::critical(IPCMB::errornv, fn, ci, 0, nbp);
     exit(1);
   }
   return this->params_->theory_offset_kk[ci];
@@ -203,7 +203,7 @@ double IPCMB::get_alpha_Hartlap_cov_kkkk() const
 {
   static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
   if (!this->is_alpha_Hartlap_cov_kkkk_set_) [[unlikely]] {
-    spdlog::critical(errornset , fn,"is_alpha_Hartlap_cov_kkkk_set_");
+    spdlog::critical(IPCMB::errornset , fn,"is_alpha_Hartlap_cov_kkkk_set_");
     exit(1);
   }
   return this->params_->alpha_Hartlap_cov_kkkk;

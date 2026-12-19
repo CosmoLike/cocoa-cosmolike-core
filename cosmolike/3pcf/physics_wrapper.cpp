@@ -36,7 +36,7 @@ physics_owner_3pcf::physics_owner_3pcf(
 // Expose the borrowed C pointer; the owner must outlive every reader.
 const physics_model_3pcf* physics_owner_3pcf::get() const
 {
-  return model.get();
+  return this->model.get();
 }
 
 
@@ -73,14 +73,14 @@ physics_grid_owner_3pcf::physics_grid_owner_3pcf(
 // Borrow the completed grid while this owner remains alive.
 const physics_grid_3pcf* physics_grid_owner_3pcf::get() const
 {
-  return grid.get();
+  return this->grid.get();
 }
 
 
 // Return the largest Legendre degree stored by this grid.
 int physics_grid_owner_3pcf::lmax() const
 {
-  return maximum_order;
+  return this->maximum_order;
 }
 
 

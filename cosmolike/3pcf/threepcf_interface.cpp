@@ -1109,17 +1109,17 @@ public:
   // state as not ready, so every query refuses until set_data runs.
   void reset()
   {
-    ready_ = false;
-    data_.reset();
-    covariance_.reset();
-    cholesky_.reset();
-    compression_.reset();
-    selected_.reset();
-    mask_.reset();
-    full_size_ = 0;
-    mock_count_ = 0;
-    exponent_ = 0.0;
-    log_normalization_ = 0.0;
+    this->ready_ = false;
+    this->data_.reset();
+    this->covariance_.reset();
+    this->cholesky_.reset();
+    this->compression_.reset();
+    this->selected_.reset();
+    this->mask_.reset();
+    this->full_size_ = 0;
+    this->mock_count_ = 0;
+    this->exponent_ = 0.0;
+    this->log_normalization_ = 0.0;
   }
 
   // Validate and install one dataset: select rows, symmetrize, apply the
@@ -1137,7 +1137,7 @@ public:
     // The previous dataset is forgotten before any check: a refused
     // input then leaves no dataset at all, so a caller that catches the
     // error cannot go on scoring predictions against the old data.
-    reset();
+    this->reset();
     if (data.ndim() != 1 || covariance.ndim() != 2 || indices.ndim() != 1
         || covariance.shape(0) != data.size()
         || covariance.shape(1) != data.size() || indices.size() == 0) {
@@ -1248,17 +1248,17 @@ public:
     // Publish only a fully checked replacement. The reset at the top already
     // removed the previous data, so a failed setup leaves no dataset; changing
     // any mask or compression refactors C.
-    full_size_ = data.size();
-    selected_ = std::move(selected);
-    mask_ = std::move(mask);
-    data_ = std::move(observed);
-    covariance_ = std::move(reduced);
-    cholesky_ = std::move(lower);
-    compression_ = std::move(transform);
-    mock_count_ = mock_count;
-    exponent_ = exponent;
-    log_normalization_ = normalization;
-    ready_ = true;
+    this->full_size_ = data.size();
+    this->selected_ = std::move(selected);
+    this->mask_ = std::move(mask);
+    this->data_ = std::move(observed);
+    this->covariance_ = std::move(reduced);
+    this->cholesky_ = std::move(lower);
+    this->compression_ = std::move(transform);
+    this->mock_count_ = mock_count;
+    this->exponent_ = exponent;
+    this->log_normalization_ = normalization;
+    this->ready_ = true;
   }
 
   // Pick the selected rows of a full joint theory vector, in the stored
@@ -1267,19 +1267,19 @@ public:
     const array_3pcf& prediction // full joint theory vector
   ) const
   {
-    require_data();
-    if (prediction.ndim() != 1 || prediction.size() != full_size_) {
+    this->require_data();
+    if (prediction.ndim() != 1 || prediction.size() != this->full_size_) {
       throw py::value_error("Joint theory vector has the wrong full length.");
     }
     const auto values = prediction.unchecked<1>();
-    arma::vec selected(selected_.n_elem);
-    for (arma::uword i=0; i<selected_.n_elem; i++) {
-      selected(i) = values(selected_(i));
+    arma::vec selected(this->selected_.n_elem);
+    for (arma::uword i=0; i<this->selected_.n_elem; i++) {
+      selected(i) = values(this->selected_(i));
     }
     if (!selected.is_finite()) {
       throw py::value_error("Selected joint theory must be finite.");
     }
-    if (compression_.n_elem != 0) { selected = compression_*selected; }
+    if (this->compression_.n_elem != 0) { selected = this->compression_*selected; }
     return selected;
   }
 
@@ -1289,8 +1289,8 @@ public:
     const arma::vec& prediction // selected and optionally compressed mean
   ) const
   {
-    require_data();
-    if (prediction.n_elem != data_.n_elem || !prediction.is_finite()) {
+    this->require_data();
+    if (prediction.n_elem != this->data_.n_elem || !prediction.is_finite()) {
       throw py::value_error(
           "Selected mean must have the finite shape of data.");
     }
@@ -1299,8 +1299,8 @@ public:
     // (L is the lower Cholesky factor of C), so the chi-squared
     // r^T C^{-1} r becomes the plain dot product y^T y. One
     // triangular solve replaces every explicit use of C^{-1}.
-    const arma::vec residual = prediction-data_;
-    const arma::vec whitened = arma::solve(arma::trimatl(cholesky_), residual,
+    const arma::vec residual = prediction-this->data_;
+    const arma::vec whitened = arma::solve(arma::trimatl(this->cholesky_), residual,
       arma::solve_opts::fast);
     return arma::dot(whitened, whitened);
   }
@@ -1311,31 +1311,31 @@ public:
     const double chi2 // residual contraction, without parameter priors
   ) const
   {
-    require_data();
+    this->require_data();
     // Gaussian likelihood for an analytic covariance; the Percival
     // t-distribution otherwise, whose log1p tail falls more slowly
     // than the Gaussian's -chi2/2 and so widens the posterior.
-    if (mock_count_ == 0) { return log_normalization_ - 0.5*chi2; }
-    return log_normalization_ -
-           0.5 * exponent_ * std::log1p(chi2 / (mock_count_ - 1.0));
+    if (this->mock_count_ == 0) { return this->log_normalization_ - 0.5*chi2; }
+    return this->log_normalization_ -
+           0.5 * this->exponent_ * std::log1p(chi2 / (this->mock_count_ - 1.0));
   }
 
   // Refuse every query until set_data has installed a dataset.
   void require_data() const
   {
-    if (!ready_) {
+    if (!this->ready_) {
       throw py::value_error("Initialize joint data before chi2.");
     }
   }
 
   // Copy of the selected (and compressed) data vector.
-  arma::vec data() const { require_data(); return data_; }
+  arma::vec data() const { this->require_data(); return this->data_; }
   // Copy of the selected (and compressed) covariance matrix.
-  arma::mat covariance() const { require_data(); return covariance_; }
+  arma::mat covariance() const { this->require_data(); return this->covariance_; }
   // Percival exponent m; zero for an analytic covariance.
-  double exponent() const { require_data(); return exponent_; }
+  double exponent() const { this->require_data(); return this->exponent_; }
   // Log normalization constant of the likelihood.
-  double normalization() const { require_data(); return log_normalization_; }
+  double normalization() const { this->require_data(); return this->log_normalization_; }
 
 private:
   IP3PCF() = default;

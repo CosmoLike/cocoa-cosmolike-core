@@ -1315,7 +1315,7 @@ DataVectorLayout::DataVectorLayout(Space mode, std::string name)
 // contiguously.
 int DataVectorLayout::size() const
 {
-  return blocks.empty() ? 0 : blocks.back().offset + blocks.back().size;
+  return this->blocks.empty() ? 0 : this->blocks.back().offset + this->blocks.back().size;
 }
 
 // ---------------------------------------------------------------------------
@@ -1346,25 +1346,25 @@ void DataVectorLayout::append(
     double divisor
   )
 {
-  const int start = size();
+  const int start = this->size();
   if (count < 0 || count > INT_MAX - start ||
       !(divisor > 0.) || !std::isfinite(divisor)) {
-    critical("{}: invalid size or covariance divisor for {}", init_name, name);
+    critical("{}: invalid size or covariance divisor for {}", this->init_name, name);
     exit(1);
   }
-  for (const auto& previous : blocks) {
+  for (const auto& previous : this->blocks) {
     if (previous.name == name) {
-      critical("{}: repeated block {}", init_name, name);
+      critical("{}: repeated block {}", this->init_name, name);
       exit(1);
     }
   }
   for (int row : forced_zero_indices) {
     if (row < 0 || row >= count) {
-      critical("{}: invalid forced zero {} for {}", init_name, row, name);
+      critical("{}: invalid forced zero {} for {}", this->init_name, row, name);
       exit(1);
     }
   }
-  blocks.push_back({std::move(name), static_cast<int>(count), start, enabled,
+  this->blocks.push_back({std::move(name), static_cast<int>(count), start, enabled,
                     std::move(forced_zero_indices), divisor});
 }
 
@@ -1372,12 +1372,12 @@ void DataVectorLayout::append(
 // missing name gives critical() + exit(1).
 const DataVectorBlock& DataVectorLayout::block(std::string_view name) const
 {
-  for (const auto& entry : blocks) {
+  for (const auto& entry : this->blocks) {
     if (entry.name == name) {
       return entry;
     }
   }
-  critical("{}: missing block {}", init_name, name);
+  critical("{}: missing block {}", this->init_name, name);
   exit(1);
 }
 
@@ -1386,7 +1386,7 @@ const DataVectorBlock& DataVectorLayout::block(std::string_view name) const
 std::vector<int> DataVectorLayout::sizes() const
 {
   std::vector<int> result;
-  for (const auto& entry : blocks) {
+  for (const auto& entry : this->blocks) {
     result.push_back(entry.size);
   }
   return result;
@@ -1397,7 +1397,7 @@ std::vector<int> DataVectorLayout::sizes() const
 std::vector<int> DataVectorLayout::starts() const
 {
   std::vector<int> result;
-  for (const auto& entry : blocks) {
+  for (const auto& entry : this->blocks) {
     result.push_back(entry.offset);
   }
   return result;
@@ -1419,33 +1419,33 @@ IP& IP::get_instance()
 // fails.
 void IP::reset()
 {
-  layout_ = DataVectorLayout(Space::real, "");
-  ntheta_ = 0;
-  theta_range_ = {};
-  band_centers_.clear();
-  mask_.reset();
-  kept_.reset();
-  data_masked_.reset();
-  cov_masked_.reset();
-  inv_cov_masked_sqzd_.reset();
+  this->layout_ = DataVectorLayout(Space::real, "");
+  this->ntheta_ = 0;
+  this->theta_range_ = {};
+  this->band_centers_.clear();
+  this->mask_.reset();
+  this->kept_.reset();
+  this->data_masked_.reset();
+  this->cov_masked_.reset();
+  this->inv_cov_masked_sqzd_.reset();
 }
 
 // The layout loaded by set.
 const DataVectorLayout& IP::layout() const
 {
-  return layout_;
+  return this->layout_;
 }
 
 // Rows of the full layout, masked rows included.
 int IP::get_ndata() const
 {
-  return layout_.size();
+  return this->layout_.size();
 }
 
 // Retained rows (mask = 1); 0 before a load.
 int IP::get_ndata_sqzd() const
 {
-  return static_cast<int>(kept_.n_elem);
+  return static_cast<int>(this->kept_.n_elem);
 }
 
 // ---------------------------------------------------------------------------
@@ -1472,14 +1472,14 @@ int IP::get_ndata_sqzd() const
 void IP::check_layout(const DataVectorLayout& current) const
 {
   const bool same_angles = Space::real != current.space ||
-    (ntheta_ == Ntable.Ntheta && theta_range_[0] == Ntable.vt[RANGE_MIN] &&
-     theta_range_[1] == Ntable.vt[RANGE_MAX]);
+    (this->ntheta_ == Ntable.Ntheta && this->theta_range_[0] == Ntable.vt[RANGE_MIN] &&
+     this->theta_range_[1] == Ntable.vt[RANGE_MAX]);
   const bool same_bands = !current.uses_band_centers ||
     (like.Ncl > 0 && like.ell != nullptr &&
-     band_centers_.size() == static_cast<size_t>(like.Ncl) &&
-     std::equal(band_centers_.begin(), band_centers_.end(), like.ell));
-  if (!same_angles || !same_bands || layout_ != current ||
-      kept_.empty()) [[unlikely]] {
+     this->band_centers_.size() == static_cast<size_t>(like.Ncl) &&
+     std::equal(this->band_centers_.begin(), this->band_centers_.end(), like.ell));
+  if (!same_angles || !same_bands || this->layout_ != current ||
+      this->kept_.empty()) [[unlikely]] {
     critical("IP: the measurement binning changed, the layout changed or "
              "no mask is loaded: re-run init_data (call {} again)",
              current.init_name);
@@ -1491,7 +1491,7 @@ void IP::check_layout(const DataVectorLayout& current) const
 // fill functions then write only the retained rows.
 vector IP::prediction(const DataVectorLayout& current) const
 {
-  check_layout(current);
+  this->check_layout(current);
   return vector(current.size(), arma::fill::zeros);
 }
 
@@ -1527,32 +1527,32 @@ void IP::set(
     const std::string& cov_file
   )
 {
-  reset();
-  layout_ = layout;
-  if (get_ndata() <= 0) {
-    critical("{}: empty data vector", layout_.init_name);
+  this->reset();
+  this->layout_ = layout;
+  if (this->get_ndata() <= 0) {
+    critical("{}: empty data vector", this->layout_.init_name);
     exit(1);
   }
-  if (Space::real == layout_.space) {
-    ntheta_ = Ntable.Ntheta;
-    theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
+  if (Space::real == this->layout_.space) {
+    this->ntheta_ = Ntable.Ntheta;
+    this->theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
   }
-  if (layout_.uses_band_centers) {
+  if (this->layout_.uses_band_centers) {
     if (like.Ncl <= 0 || like.ell == nullptr) {
-      critical("{}: set the multipole bins first", layout_.init_name);
+      critical("{}: set the multipole bins first", this->layout_.init_name);
       exit(1);
     }
-    band_centers_.assign(like.ell, like.ell + like.Ncl);
+    this->band_centers_.assign(like.ell, like.ell + like.Ncl);
   }
   // A Python caller can catch a file parsing error. Never expose the
   // new mask without the corresponding measurements and inverse.
   try {
-    set_mask(mask_file);
-    set_data(data_file);
-    set_inv_cov(cov_file);
+    this->set_mask(mask_file);
+    this->set_data(data_file);
+    this->set_inv_cov(cov_file);
   }
   catch (...) {
-    reset();
+    this->reset();
     throw;
   }
 }
@@ -1573,32 +1573,32 @@ void IP::set(
 void IP::set_mask(const std::string& filename)
 {
   const matrix table = read_table(filename);
-  const int ndata = get_ndata();
+  const int ndata = this->get_ndata();
   if (table.n_rows != static_cast<arma::uword>(ndata) || table.n_cols < 2) {
-    critical("{}: inconsistent mask {}", layout_.init_name, filename);
+    critical("{}: inconsistent mask {}", this->layout_.init_name, filename);
     exit(1);
   }
-  mask_.set_size(ndata);
+  this->mask_.set_size(ndata);
   for (int i=0; i<ndata; i++) {
     const double flag = table(i,1);
     if (!std::isfinite(flag) || (flag != 0.0 && flag != 1.0)) {
       critical("{}: invalid mask at row {}: {}", filename, i, flag);
       exit(1);
     }
-    mask_(i) = static_cast<int>(flag);
+    this->mask_(i) = static_cast<int>(flag);
   }
-  for (const auto& block : layout_.blocks) {
+  for (const auto& block : this->layout_.blocks) {
     if (!block.enabled && block.size > 0) {
-      mask_.subvec(block.offset, block.offset + block.size - 1).zeros();
+      this->mask_.subvec(block.offset, block.offset + block.size - 1).zeros();
     }
     for (int row : block.forced_zero_indices) {
-      mask_(block.offset + row) = 0;
+      this->mask_(block.offset + row) = 0;
     }
   }
-  kept_ = arma::find(mask_ == 1);
-  if (kept_.empty()) {
+  this->kept_ = arma::find(this->mask_ == 1);
+  if (this->kept_.empty()) {
     critical("{}: mask file {} left no data points after masking",
-      layout_.init_name, filename);
+      this->layout_.init_name, filename);
     exit(1);
   }
 }
@@ -1610,17 +1610,17 @@ void IP::set_mask(const std::string& filename)
 void IP::set_data(const std::string& filename)
 {
   const matrix table = read_table(filename);
-  if (table.n_rows != mask_.n_elem || table.n_cols < 2) {
-    critical("{}: inconsistent data vector {}", layout_.init_name, filename);
+  if (table.n_rows != this->mask_.n_elem || table.n_cols < 2) {
+    critical("{}: inconsistent data vector {}", this->layout_.init_name, filename);
     exit(1);
   }
-  data_masked_.set_size(mask_.n_elem);
-  for (arma::uword i=0; i<mask_.n_elem; i++) {
+  this->data_masked_.set_size(this->mask_.n_elem);
+  for (arma::uword i=0; i<this->mask_.n_elem; i++) {
     if (!std::isfinite(table(i,1))) {
       critical("{}: non-finite data at row {}", filename, i);
       exit(1);
     }
-    data_masked_(i) = table(i,1)*mask_(i);
+    this->data_masked_(i) = table(i,1)*this->mask_(i);
   }
 }
 
@@ -1628,45 +1628,45 @@ void IP::set_data(const std::string& filename)
 // [0, get_ndata()) gives critical() + exit(1).
 int IP::get_mask(int index) const
 {
-  if (index < 0 || index >= get_ndata()) [[unlikely]] {
+  if (index < 0 || index >= this->get_ndata()) [[unlikely]] {
     critical("IP::get_mask: invalid index {}", index);
     exit(1);
   }
-  return mask_(index);
+  return this->mask_(index);
 }
 
 // The full mask, one 0 or 1 per layout row.
 arma::Col<int> IP::get_mask() const
 {
-  return mask_;
+  return this->mask_;
 }
 
 // The full-length data, 0 at the masked rows.
 vector IP::get_dv_masked() const
 {
-  return data_masked_;
+  return this->data_masked_;
 }
 
 // The full covariance: block divisors applied, off-diagonal entries with
 // a masked row or column set to 0, the diagonal kept.
 matrix IP::get_cov_masked() const
 {
-  return cov_masked_;
+  return this->cov_masked_;
 }
 
 // The covariance of the retained rows and columns, in file order.
 matrix IP::get_cov_masked_sqzd() const
 {
-  return cov_masked_.submat(kept_, kept_);
+  return this->cov_masked_.submat(this->kept_, this->kept_);
 }
 
 // The full-size inverse for the Python diagnostic getter: the retained
 // block holds the stored inverse, every other entry is 0.
 matrix IP::get_inv_cov_masked() const
 {
-  matrix full(get_ndata(), get_ndata(), arma::fill::zeros);
-  if (!kept_.empty()) {
-    full.submat(kept_, kept_) = inv_cov_masked_sqzd_;
+  matrix full(this->get_ndata(), this->get_ndata(), arma::fill::zeros);
+  if (!this->kept_.empty()) {
+    full.submat(this->kept_, this->kept_) = this->inv_cov_masked_sqzd_;
   }
   return full;
 }
@@ -1844,8 +1844,8 @@ static matrix read_npy_packed_upper_cov(
 void IP::set_inv_cov(const std::string& cov_filename)
 {
   static constexpr std::string_view fname = "IP::set_inv_cov"sv;
-  const int ndata = get_ndata();
-  const int retained = get_ndata_sqzd();
+  const int ndata = this->get_ndata();
+  const int retained = this->get_ndata_sqzd();
   matrix table = is_npy_file(cov_filename) ?
     read_npy_packed_upper_cov(cov_filename, ndata) :
     read_table(cov_filename);
@@ -1929,17 +1929,17 @@ void IP::set_inv_cov(const std::string& cov_filename)
   // covariance by cov_divisor, then every row must have a positive,
   // finite variance; only a forced zero may have exactly 0.
   table.reset();
-  for (const auto& block : layout_.blocks) {
+  for (const auto& block : this->layout_.blocks) {
     const int end = block.offset + block.size;
     if (block.cov_divisor != 1.0) {
       for (int j=block.offset; j<end; j++) {
         for (int i=block.offset; i<end; i++) {
-          cov_masked_(i,j) /= block.cov_divisor;
+          this->cov_masked_(i,j) /= block.cov_divisor;
         }
       }
     }
     for (int i=block.offset; i<end; i++) {
-      const double variance = cov_masked_(i,i);
+      const double variance = this->cov_masked_(i,i);
       if (variance > 0.0 && std::isfinite(variance)) {
         continue;
       }
@@ -1961,7 +1961,7 @@ void IP::set_inv_cov(const std::string& cov_filename)
   //   R_ab = C_ab / (sigma_a sigma_b),  sigma_a = sqrt(C_aa),
   // over the retained rows a, b. Check the Cholesky factorization and
   // solve residual with the BLAS team pinned to one.
-  const matrix kept_covariance = get_cov_masked_sqzd();
+  const matrix kept_covariance = this->get_cov_masked_sqzd();
   set_blas_single_threaded();
   {
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
@@ -2056,10 +2056,10 @@ double IP::get_chi2(
     const DataVectorLayout& current
   ) const
 {
-  check_layout(current);
-  const vector delta = sqzd_theory_data_vector(datavector) -
-                       data_masked_.elem(kept_);
-  const double chi2 = arma::dot(delta, inv_cov_masked_sqzd_*delta);
+  this->check_layout(current);
+  const vector delta = this->sqzd_theory_data_vector(datavector) -
+                       this->data_masked_.elem(this->kept_);
+  const double chi2 = arma::dot(delta, this->inv_cov_masked_sqzd_*delta);
   if (!(chi2 >= 0.0) || !std::isfinite(chi2)) {
     critical("IP::get_chi2: chi2 = {} (invalid)", chi2);
     exit(1);
@@ -2072,12 +2072,12 @@ double IP::get_chi2(
 // gives critical() + exit(1).
 vector IP::expand_theory_data_vector_from_sqzd(const vector& input) const
 {
-  if (kept_.n_elem != input.n_elem) {
+  if (this->kept_.n_elem != input.n_elem) {
     critical("IP: invalid retained vector length");
     exit(1);
   }
-  vector result(get_ndata(), arma::fill::zeros);
-  result.elem(kept_) = input;
+  vector result(this->get_ndata(), arma::fill::zeros);
+  result.elem(this->kept_) = input;
   return result;
 }
 
@@ -2085,11 +2085,11 @@ vector IP::expand_theory_data_vector_from_sqzd(const vector& input) const
 // rows, in file order. A wrong input length gives critical() + exit(1).
 vector IP::sqzd_theory_data_vector(const vector& input) const
 {
-  if (mask_.n_elem != input.n_elem) {
+  if (this->mask_.n_elem != input.n_elem) {
     critical("IP: invalid input data vector length");
     exit(1);
   }
-  return input.elem(kept_);
+  return input.elem(this->kept_);
 }
 
 // ---------------------------------------------------------------------------

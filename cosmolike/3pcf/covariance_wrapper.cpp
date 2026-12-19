@@ -259,7 +259,7 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
     const auto count = item.second.second;
     arma::Col<double> values(count);
     std::copy_n(item.second.first, count, values.memptr());
-    real.emplace(item.first, std::move(values));
+    this->real.emplace(item.first, std::move(values));
   }
 
   // Exact bin edges are optional in finite-band mode. Preserve absence as
@@ -267,8 +267,8 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   if (nullptr != input.theta_edges) {
     arma::Col<double> edges((size_t)input.nrow*2);
     std::copy_n(input.theta_edges, edges.n_elem, edges.memptr());
-    real.emplace("theta_edges", std::move(edges));
-    request.theta_edges = real.at("theta_edges").memptr();
+    this->real.emplace("theta_edges", std::move(edges));
+    this->request.theta_edges = this->real.at("theta_edges").memptr();
   }
 
   // The optional halo-variance snapshot holds the mass variance
@@ -277,15 +277,15 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   // input, so the caller may change or discard them at once.
   if (0 < input.nhalo_z) {
     const size_t count = (size_t)input.nhalo_z*input.nmass;
-    real.emplace("halo_z", arma::Col<double>(input.halo_z, input.nhalo_z));
-    real.emplace("halo_mass", arma::Col<double>(input.halo_mass, input.nmass));
-    real.emplace("halo_sigma2", arma::Col<double>(input.halo_sigma2, count));
-    real.emplace("halo_dlnsigma_dlnm",
+    this->real.emplace("halo_z", arma::Col<double>(input.halo_z, input.nhalo_z));
+    this->real.emplace("halo_mass", arma::Col<double>(input.halo_mass, input.nmass));
+    this->real.emplace("halo_sigma2", arma::Col<double>(input.halo_sigma2, count));
+    this->real.emplace("halo_dlnsigma_dlnm",
       arma::Col<double>(input.halo_dlnsigma_dlnm, count));
-    request.halo_z = real.at("halo_z").memptr();
-    request.halo_mass = real.at("halo_mass").memptr();
-    request.halo_sigma2 = real.at("halo_sigma2").memptr();
-    request.halo_dlnsigma_dlnm = real.at("halo_dlnsigma_dlnm").memptr();
+    this->request.halo_z = this->real.at("halo_z").memptr();
+    this->request.halo_mass = this->real.at("halo_mass").memptr();
+    this->request.halo_sigma2 = this->real.at("halo_sigma2").memptr();
+    this->request.halo_dlnsigma_dlnm = this->real.at("halo_dlnsigma_dlnm").memptr();
   }
 
   // The integer label arrays copy the same way as the real ones.
@@ -298,36 +298,36 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   for (const auto& item : indices) {
     arma::Col<int> values(item.second.second);
     std::copy_n(item.second.first, item.second.second, values.memptr());
-    integer.emplace(item.first, std::move(values));
+    this->integer.emplace(item.first, std::move(values));
   }
 
-  request.ell = real.at("ell").memptr();
-  request.dell = real.at("dell").memptr();
-  request.window_ell = real.at("window_ell").memptr();
-  request.window_dell = real.at("window_dell").memptr();
-  request.phi = real.at("phi").memptr();
-  request.dphi = real.at("dphi").memptr();
-  request.radius = real.at("radius").memptr();
-  request.dr = real.at("dr").memptr();
-  request.profile_radius = real.at("profile_radius").memptr();
-  request.k = real.at("k").memptr();
-  request.dk = real.at("dk").memptr();
-  request.mass = real.at("mass").memptr();
-  request.dmass = real.at("dmass").memptr();
-  request.field_radius = real.at("field_radius").memptr();
-  request.theta = real.at("theta").memptr();
-  request.theta_weight = real.at("theta_weight").memptr();
-  request.noise = real.at("noise").memptr();
-  request.field_source = integer.at("field_source").memptr();
-  request.row_kind = integer.at("row_kind").memptr();
-  request.row_fields = integer.at("row_fields").memptr();
+  this->request.ell = this->real.at("ell").memptr();
+  this->request.dell = this->real.at("dell").memptr();
+  this->request.window_ell = this->real.at("window_ell").memptr();
+  this->request.window_dell = this->real.at("window_dell").memptr();
+  this->request.phi = this->real.at("phi").memptr();
+  this->request.dphi = this->real.at("dphi").memptr();
+  this->request.radius = this->real.at("radius").memptr();
+  this->request.dr = this->real.at("dr").memptr();
+  this->request.profile_radius = this->real.at("profile_radius").memptr();
+  this->request.k = this->real.at("k").memptr();
+  this->request.dk = this->real.at("dk").memptr();
+  this->request.mass = this->real.at("mass").memptr();
+  this->request.dmass = this->real.at("dmass").memptr();
+  this->request.field_radius = this->real.at("field_radius").memptr();
+  this->request.theta = this->real.at("theta").memptr();
+  this->request.theta_weight = this->real.at("theta_weight").memptr();
+  this->request.noise = this->real.at("noise").memptr();
+  this->request.field_source = this->integer.at("field_source").memptr();
+  this->request.row_kind = this->integer.at("row_kind").memptr();
+  this->request.row_fields = this->integer.at("row_fields").memptr();
 }
 
 
 // Borrow the packed C request while this object owns its arrays.
 const covariance_input_3pcf& covariance_request_cpp_3pcf::get() const
 {
-  return request;
+  return this->request;
 }
 
 

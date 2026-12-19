@@ -55,7 +55,7 @@ struct ScopedSerialAlgebra
 #ifdef _OPENMP
   const int team = omp_get_max_threads();
   ScopedSerialAlgebra() { omp_set_num_threads(1); }
-  ~ScopedSerialAlgebra() { omp_set_num_threads(team); }
+  ~ScopedSerialAlgebra() { omp_set_num_threads(this->team); }
 #endif
   // without OpenMP the struct is empty and the guard is a no-op
 };
@@ -100,7 +100,7 @@ class RandomNumber
       return instance;
     }
     uint64_t get() {
-      return dist_(mt_);
+      return this->dist_(this->mt_);
     }
   protected:
     std::random_device rd_;

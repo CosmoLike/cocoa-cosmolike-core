@@ -61,7 +61,7 @@ public:
 
     // true after a failed band load, until a valid load or reset()
     bool kk_bandpower_failed() const {
-      return kk_bandpower_failed_;
+      return this->kk_bandpower_failed_;
     }
 
     bool is_kk_bandpower() const;
