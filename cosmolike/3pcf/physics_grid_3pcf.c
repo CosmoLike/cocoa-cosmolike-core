@@ -173,11 +173,10 @@ struct physics_grid_3pcf {
   double* baseline_ratio; // optional [nr,nu,nv], signed NLA/GGG
   double* residual; // [np,npu,npu], signed value or scaled signed ratio
   double* log_residual_scale; // optional [np], log GGG(p/3,p/3,p/3)
-  // The b_L table, in [component,chart,L,nell,npsi] order: component 0
-  // is the baseline and 1 the residual; chart 0 is PSI = small_angle
-  // and chart 1 its mirror. The pixel window at the closing side, W3,
-  // sits inside the mu integral; the query stage applies the two leg
-  // windows W1*W2 after interpolation.
+  // b_L[plane,L,scale,angle]. Both ordered-leg charts use the same
+  // baseline (plane 0). Only a grid with residual IA needs planes 1
+  // and 2, for PSI = small_angle and its mirror. The closing-side
+  // window W3 enters the mu integral. W1*W2 enter after interpolation.
   double* multipoles;
 };
 
@@ -1172,21 +1171,30 @@ static double* source_legendre_weights(
 }
 
 
-// Flatten the b_L storage index [component,chart,L,scale,angle]; the
-// struct declaration of physics_grid_3pcf documents each axis.
+// The two leg orders share the baseline. Residuals depend on the order.
+static inline int multipole_planes(const physics_grid_3pcf* grid)
+{
+  return grid->has_residual ? 3 : 1;
+}
+
+// Only the builder writes through this index. No residual storage
+// exists on pure-NLA grids.
 static size_t multipole_grid_index(
   const physics_grid_3pcf* grid, // supplies lmax, nell and npsi
-  const int component, // stored plane: 0 = NLA baseline, 1 = residual
-                       // IA (not the public total=0/baseline=1/
-                       // residual=2 codes; 2 would index out of bounds)
+  const int component, // 0 = baseline, 1 = residual
   const int chart, // ordered-leg chart, 0 or 1
   const int order, // Legendre degree L, in [0,lmax]
   const int scale, // ELL node, in [0,nell)
   const int angle // PSI node, in [0,npsi)
 )
 {
-  return ((((size_t)component*2 + chart)*(grid->settings.lmax + 1) + order)
-    *grid->nell + scale)*grid->npsi + angle;
+  if (0 != component && !grid->has_residual) {
+    log_fatal("physics_grid_3pcf: residual plane absent");
+    exit(1);
+  }
+  const size_t plane = 0 == component ? 0 : (size_t)(1 + chart);
+  return (((plane*(grid->settings.lmax + 1) + order)*grid->nell + scale)
+    *grid->npsi + angle);
 }
 
 
@@ -1203,9 +1211,8 @@ static size_t multipole_grid_index(
 // with the weights of source_legendre_weights, which integrate the
 // linear interpolant into the normalized Legendre coefficients b_L.
 //
-// The baseline is symmetric under exchanging the legs, so its chart-1
-// plane equals its chart-0 plane and the code copies it; only the
-// ordered TATT residual needs a genuine second-chart integration. The
+// The symmetric baseline needs just one integration and one stored
+// plane. The ordered TATT residual needs one plane per chart. The
 // pixel window at the closing side, W3, multiplies the samples inside
 // the mu integral; the query stage applies the leg windows W1 and W2
 // after interpolation.
@@ -1214,7 +1221,8 @@ static size_t multipole_grid_index(
 //   grid - carries the coarse axes and receives grid->multipoles
 //
 // Returns:
-//   Nothing; grid->multipoles holds [component,chart,L,nell,npsi].
+//   Fills grid->multipoles with one NLA plane or three TATT planes.
+//   Each plane holds [lmax+1,nell,npsi] values.
 // ---------------------------------------------------------------------------
 static void prepare_multipole_grid(
   physics_grid_3pcf* grid // coarse axes; receives grid->multipoles
@@ -1226,12 +1234,13 @@ static void prepare_multipole_grid(
   const int npsi = grid->npsi;
   const size_t per_chart = grid_product(lmax + 1, nell, npsi);
 
-  if (!(per_chart <= (size_t)INT_MAX/4)) {
+  const int nplanes = multipole_planes(grid);
+  if (!(per_chart <= (size_t)INT_MAX/nplanes)) {
     log_fatal("physics_grid_3pcf: multipole charts are too large");
     exit(1);
   }
 
-  grid->multipoles = calloc1d((int)(4*per_chart));
+  grid->multipoles = calloc1d((int)(nplanes*per_chart));
   double* weights = source_legendre_weights(grid);
 
   // Interleave the weights of adjacent Legendre degrees so one vector
@@ -1287,20 +1296,8 @@ static void prepare_multipole_grid(
         const double magnitude = exp(grid->log_ell[scale]);
         const double small = exp(grid->log_psi[angle]);
         for (int chart=0; chart<2; chart++) {
-          if (1 == chart) {
-            // The baseline reads the same sorted triangle in both
-            // charts, so this copies its completed Legendre sums from
-            // chart 0; only the ordered TATT residual still needs its
-            // own second-chart calculation below.
-            for (int order=0; order<=lmax; order++) {
-              grid->multipoles[multipole_grid_index(grid, 0,
-                1, order, scale, angle)]
-                = grid->multipoles[multipole_grid_index(grid, 0,
-                0, order, scale, angle)];
-            }
-            if (!grid->has_residual) {
-              continue;
-            }
+          if (1 == chart && !grid->has_residual) {
+            continue;
           }
           // Chart 1 holds the mirrored opening angle
           // PSI = pi/2 - small_angle.
@@ -1341,9 +1338,7 @@ static void prepare_multipole_grid(
             }
           }
 
-          // A pure-NLA grid has exactly zero residual, and its
-          // calloc-initialized planes keep +0 without this code ever
-          // sampling or integrating zero values.
+          // Chart 1 contributes only the ordered residual.
           const int ncomponent = grid->has_residual ? 2 : 1;
           for (int component=chart; component<ncomponent; component++) {
             const double* values = 0 == component ? baseline : residual;
@@ -1701,10 +1696,6 @@ static physics_grid_3pcf* allocate_grid(
     grid->baseline_ratio = calloc1d((int)nbaseline);
   }
   if (has_residual) {
-    // calloc1d zero-fills the residual table before the residual pass
-    // writes it. (A pure-NLA grid never enters this branch; its
-    // residual multipole planes stay exactly zero because
-    // grid->multipoles is itself calloc1d-zeroed at allocation.)
     grid->residual = calloc1d((int)nresidual);
     if (settings->residual_scaling) {
       grid->log_residual_scale = calloc1d(grid->np);
@@ -1798,7 +1789,8 @@ static void finish_grid(
   if (!settings->reference_mode && settings->prepare_multipoles) {
     const int boost = settings->multipole_boost;
     const int boosts[3] = {1, boost, boost};
-    int shape[3] = {4*(settings->lmax + 1), grid->nell, grid->npsi};
+    const int nplanes = multipole_planes(grid);
+    int shape[3] = {nplanes*(settings->lmax + 1), grid->nell, grid->npsi};
     grid->multipoles = upsample_uniform_grid(grid->multipoles, shape, boosts);
 
     double* log_ell = linear_axis(grid->log_ell[0],
@@ -2517,6 +2509,8 @@ void physics_grid_query_evaluate_3pcf(
   const int* charts = query->charts;
   const size_t* cells = query->cells;
   const double* fractions = query->fractions;
+  // Use +0.0 for an absent residual in both loops below. Skipping
+  // its addition can change the sign of a zero result.
   const size_t plane = (size_t)grid->nell*grid->npsi;
   const size_t offsets[4] = {0, 1, (size_t)grid->npsi,
     (size_t)grid->npsi + 1};
@@ -2557,10 +2551,12 @@ void physics_grid_query_evaluate_3pcf(
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
             continue;
           }
-          const size_t base0 = ((size_t)(part*2 + charts[point])*(lmax + 1)
-            + order)*plane + cells[point];
-          const size_t base1 = ((size_t)(part*2 + charts[point + 1])*(lmax + 1)
-            + order)*plane + cells[point + 1];
+          const size_t plane0 = 0 == part ? 0 : 1 + charts[point];
+          const size_t plane1 = 0 == part ? 0 : 1 + charts[point + 1];
+          const size_t base0 = (plane0*(lmax + 1) + order)*plane
+            + cells[point];
+          const size_t base1 = (plane1*(lmax + 1) + order)*plane
+            + cells[point + 1];
           for (int corner=0; corner<4; corner++) {
             // Gather the same corner for the two prepared cells.
             // simde_mm_set_pd(high, low) places its first argument in
@@ -2568,7 +2564,10 @@ void physics_grid_query_evaluate_3pcf(
             // cell's value tables[base1 + ...] and the low lane the
             // ell2[second] cell's value tables[base0 + ...].
             const v2d values = simde_mm_set_pd(
-              tables[base1 + offsets[corner]], tables[base0 + offsets[corner]]);
+              (1 == part && !grid->has_residual) ? 0.0
+                : tables[base1 + offsets[corner]],
+              (1 == part && !grid->has_residual) ? 0.0
+                : tables[base0 + offsets[corner]]);
             // The matching corner weights in the same lane order: the
             // high lane takes fractions[(point+1)*4 + corner] and the
             // low lane fractions[point*4 + corner].
@@ -2596,8 +2595,9 @@ void physics_grid_query_evaluate_3pcf(
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
             continue;
           }
-          const size_t base = ((size_t)(part*2 + charts[point])*(lmax + 1)
-            + order)*plane + cells[point];
+          const size_t stored_plane = 0 == part ? 0 : 1 + charts[point];
+          const size_t base = (stored_plane*(lmax + 1) + order)*plane
+            + cells[point];
           for (int corner=0; corner<4; corner++) {
             // Round the product before the addition, as the vector
             // lanes do (volatile; see the note at v2d); strict
@@ -2605,7 +2605,9 @@ void physics_grid_query_evaluate_3pcf(
             // Otherwise a query with one more ell value would change
             // earlier outputs when a scalar tail becomes a vector lane.
             volatile double term =
-              fractions[point*4 + corner]*tables[base + offsets[corner]];
+              fractions[point*4 + corner]
+                *((1 == part && !grid->has_residual) ? 0.0
+                  : tables[base + offsets[corner]]);
             sum += term;
           }
         }
