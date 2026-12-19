@@ -2410,6 +2410,22 @@ def test_whitening_rejects_bad_covariance_and_factor():
     np.testing.assert_allclose(whiten_covariance(np.eye(2), np.eye(2)), np.eye(2))
 
 
+def test_precision_expansion_identifies_the_mismatched_sample():
+    """A missing observable changes the sample size, even for a valid factor."""
+    from cosmolike_notebook_utils.covariance.precision import (
+        precision_expansion, split_precision_expansion,
+    )
+
+    model = np.eye(3)
+    short = np.eye(2)
+    with pytest.raises(ValueError, match="Sample covariance has shape"):
+        precision_expansion(model, short, independent_count=6)
+    with pytest.raises(ValueError, match="First sample covariance has shape"):
+        split_precision_expansion(model, short, model)
+    with pytest.raises(ValueError, match="Second sample covariance has shape"):
+        split_precision_expansion(model, model, short)
+
+
 def test_forecast_coordinates_and_ia_arrays():
     """Large Fourier bands and many source bins must survive conversion."""
     from cosmolike_notebook_utils.covariance.forecast import (

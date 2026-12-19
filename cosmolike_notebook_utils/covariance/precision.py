@@ -143,6 +143,11 @@ def precision_expansion(
         positive=True,
     )
     measured = symmetric_matrix(sample, name="Sample covariance")
+    if measured.shape != model.shape:
+        raise ValueError(
+            f"Sample covariance has shape {measured.shape}. "
+            f"The analytic covariance requires {model.shape}."
+        )
     if (isinstance(independent_count, bool)
             or int(independent_count) != independent_count or 2 >= independent_count):
         raise ValueError("Wishart correction requires an integer independent count >2.")
@@ -207,6 +212,12 @@ def split_precision_expansion(
     )
     first = symmetric_matrix(sample_first, name="First sample covariance")
     second = symmetric_matrix(sample_second, name="Second sample covariance")
+    for name, sample in (("First", first), ("Second", second)):
+        if sample.shape != model.shape:
+            raise ValueError(
+                f"{name} sample covariance has shape {sample.shape}. "
+                f"The analytic covariance requires {model.shape}."
+            )
     factor = np.linalg.cholesky(model)
     first = whiten_covariance(covariance=first, factor=factor)
     second = whiten_covariance(covariance=second, factor=factor)
