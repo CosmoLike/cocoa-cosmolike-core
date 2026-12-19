@@ -75,7 +75,7 @@ registers these functions with pybind11. Physics and setter lists:
 | `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids and probe quadrature | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax`, `apply_cosmo2D_accuracy_boost`, `reset_cosmo2D_accuracy_baseline` |
 | `cosmolike/pt_cfastpt_interface.cpp`, `.hpp` | FAST-PT grids and Python tables | `set_IA_PS`, `set_bias_PS`, `init_fastpt_refinement`, `get_fastpt_nodes`, `apply_pt_cfastpt_accuracy_boost`, `reset_pt_cfastpt_accuracy_baseline`, `init_fpt_internal_boost` |
 | `cosmolike/bias_interface.cpp`, `.hpp` | Bias model and nuisances | `init_bias`, `init_include_HOD_GX`, `set_nuisance_nonlinear_bias`, `set_nuisance_magnification_bias`, `set_nuisance_bias_alpha2`, `set_nuisance_bias_selection` |
-| `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA`, `init_ntable_halo_ia_lmax` |
+| `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA` |
 | `cosmolike/baryons_interface.cpp`, `.hpp` | Baryon scenarios and PCs | `BaryonScenario`, `init_baryons_contamination`, `set_pcs` |
 | `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists and lensing efficiency | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `reset_redshift_sample_selection_caches`, `set_nuisance_shear_photoz`, `set_nuisance_clustering_photoz`, `set_nuisance_clustering_photoz_stretch`, `apply_redshift_spline_accuracy_boost`, `reset_redshift_spline_accuracy_baseline`, `init_lensing_efficiency_refinement`, `get_lensing_efficiency_nodes` |
 
@@ -105,6 +105,7 @@ and halo physics").
 
 | File | Computes | Main names |
 |---|---|---|
+| `cosmolike/halo_model/halo_interface.cpp`, `.hpp` | Halo grids and satellite alignment multipoles | `init_ntable_nm_internal`, `init_ntable_halo_ia_lmax`, `apply_halo_accuracy_boost`, `reset_halo_accuracy_baseline` |
 | `cosmolike/halo_model/halo.c`, `.h` | Mass function, halo bias, concentration, HOD tables, galaxy spectra, warm-up; the option macros of the mass function, bias, concentration and halo field (header) | `fnu`, `hb1nu`, `hb1nu_core`, `bias_norm`, `tinker_alpha`, `conc`, `u_nfw_c`, `dlognudlogm`, `set_HOD`, `ngal`, `bgal`, `hod_tables`, `hod_bgal_direct`, `p_gm`, `p_gg`, `halo_warmup`, `ln_k_spline_upsample`, `nfw_table`, `HMF_TINKER_2010`, `HMF_TINKER_2008`, `HALO_BIAS_TINKER_2010`, `HALO_BIAS_SHETH_MO_TORMEN_2001`, `CONCENTRATION_BHATTACHARYA_2013`, `CONCENTRATION_DUFFY_2008`, `HALO_FIELD_MATTER`, `HALO_FIELD_CB` |
 | `cosmolike/halo_model/halo_ia.c`, `.h` | Halo-model IA (Fortuna et al.) | `ia_f_red_central`, `ia_window_2h`, `ia_p1h_II`, `ia_p1h_dI`, `ia_tables` |
 | `cosmolike/halo_model/halo_profile.c`, `.h` | Truncated-NFW f/G table and its SIMDe readers (the header holds them) | `nfw_profile_prepare`, `nfw_profile_reset`, `nfw_u`, `nfw_um`, `nfw_pos`, `nfw_fg_read`, `nfw_fmadd4`, `NFW_TMIN`, `NFW_TASY` |

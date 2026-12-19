@@ -5,8 +5,6 @@
 
 namespace cosmolike_interface
 {
-void init_ntable_nm_internal(const int nm_internal);
-
 void init_cosmo_runmode(const bool is_linear);
 
 // omega_nu_h2 = omega_nu h^2 of the massive neutrinos (CAMB's omnuh2);

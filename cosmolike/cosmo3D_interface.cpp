@@ -19,46 +19,6 @@ namespace cosmolike_interface
 {
 static constexpr double GRID_SEGMENT_TOLERANCE = 1e-9;
 // ---------------------------------------------------------------------------
-// Set Ntable.N_M[NODES_COARSE], the coarse mass-grid knob of the
-// sigma^2(M) halo-model table (0 = exact on every dense node).
-//
-// No code reads this value: sigma2_fields_build (cosmo3D.c) computes
-// sigma^2(M, a) by FFTLog and tabulates it at the ln M spacing set by
-// Ntable.N_M[NODES_DENSE], so the setting changes no table value (the
-// Ntable.random bump below still forces a rebuild). The setter only
-// validates and stores it.
-//
-// init_accuracy_boost (the catch-all) also scales this knob, from a
-// baseline captured at its first call after initial_setup; calling
-// this setter afterwards overwrites the boosted value.
-//
-// Cache invalidation:
-// bumps Ntable.random so every table rebuilds.
-//
-// Parameters:
-// nm_internal - coarse node count (4 <= n <= Ntable.N_M[NODES_DENSE]), or 0
-// for
-//                 exact
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_ntable_nm_internal(const int nm_internal) {
-  static constexpr std::string_view fname = "init_ntable_nm_internal"sv;
-  debug("{}: {}", fname, errbegins);
-  if (nm_internal != 0 &&
-      (nm_internal < 4 || nm_internal > Ntable.N_M[NODES_DENSE])) [[unlikely]] {
-    critical("{}: nm_internal = {} not 0 and outside [4, {}]",
-             fname, nm_internal, Ntable.N_M[NODES_DENSE]);
-    exit(1);
-  }
-  Ntable.N_M[NODES_COARSE] = nm_internal;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
-  debug("{}: {}", fname, errends);
-  return;
-}
-
-// ---------------------------------------------------------------------------
 // Select the matter power spectrum consumed downstream:
 // pdeltaparams.runmode = "linear" or "Halofit" (string parsed in cosmo3D.c).
 //

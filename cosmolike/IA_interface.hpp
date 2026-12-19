@@ -5,8 +5,6 @@
 
 namespace cosmolike_interface
 {
-void init_ntable_halo_ia_lmax(const int halo_ia_lmax);
-
 void init_include_halo_IA(
     const int include_halo_IA
   );

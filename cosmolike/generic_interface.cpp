@@ -204,15 +204,6 @@ void initial_setup()
   return;
 }
 
-static struct {
-  int mass_coarse;
-  int uks_lnc;
-  int uks_lnz;
-  int nfw;
-  int na_lens;
-  int ia_na;
-} halo_base = {};
-
 static void reset_boost_baselines(void)
 {
   reset_cosmo2D_accuracy_baseline();
@@ -220,7 +211,7 @@ static void reset_boost_baselines(void)
   reset_nonlimber_accuracy_baseline();
   reset_cosmo3D_accuracy_baseline();
   reset_pt_cfastpt_accuracy_baseline();
-  halo_base = {};
+  reset_halo_accuracy_baseline();
 }
 
 // The project calls this entry point once for all domains. Validate the
@@ -261,42 +252,7 @@ void init_accuracy_boost(
   apply_nonlimber_accuracy_boost(accuracy_boost);
   apply_cosmo3D_accuracy_boost(accuracy_boost);
   apply_pt_cfastpt_accuracy_boost(accuracy_boost);
-
-  if (0 == halo_base.mass_coarse) {
-    halo_base.mass_coarse = Ntable.N_M[NODES_COARSE];
-  }
-  Ntable.N_M[NODES_COARSE] =
-      static_cast<int>(std::ceil(halo_base.mass_coarse*accuracy_boost));
-
-  if (0 == halo_base.uks_lnc) {
-    halo_base.uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
-  }
-  Ntable.halo_uks_n[UKS_N_LNC] =
-      static_cast<int>(std::ceil(halo_base.uks_lnc*accuracy_boost));
-
-  if (0 == halo_base.uks_lnz) {
-    halo_base.uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
-  }
-  Ntable.halo_uks_n[UKS_N_LNZ] =
-      static_cast<int>(std::ceil(halo_base.uks_lnz*accuracy_boost));
-
-  if (0 == halo_base.nfw) {
-    halo_base.nfw = Ntable.halo_nfw_n;
-  }
-  Ntable.halo_nfw_n =
-      static_cast<int>(std::ceil(halo_base.nfw*accuracy_boost));
-
-  if (0 == halo_base.na_lens) {
-    halo_base.na_lens = Ntable.halo_na_lens;
-  }
-  Ntable.halo_na_lens =
-      static_cast<int>(std::ceil(halo_base.na_lens*accuracy_boost));
-
-  if (0 == halo_base.ia_na) {
-    halo_base.ia_na = Ntable.halo_ia_na;
-  }
-  Ntable.halo_ia_na =
-      static_cast<int>(std::ceil(halo_base.ia_na*accuracy_boost));
+  apply_halo_accuracy_boost(accuracy_boost);
 
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);

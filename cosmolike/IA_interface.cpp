@@ -16,32 +16,6 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// Highest multipole of the halo-model IA satellite-alignment profile
-// (halo_ia.c ia_tables; Fortuna et al. 2021 use l <= 6): 2, 4 or 6.
-//
-// Cache invalidation:
-// redraws Ntable.random, so every Ntable-keyed table rebuilds.
-//
-// Parameters:
-//   halo_ia_lmax - 2, 4 or 6 (anything else: critical() + exit(1))
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
-  static constexpr std::string_view fname = "init_ntable_halo_ia_lmax"sv;
-  debug("{}: {}", fname, errbegins);
-  if (halo_ia_lmax != 2 && halo_ia_lmax != 4 && halo_ia_lmax != 6) {
-    critical("{}: halo_ia_lmax = {} (allowed: 2, 4, 6)", fname, halo_ia_lmax);
-    exit(1);
-  }
-  Ntable.halo_ia_lmax = halo_ia_lmax;
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
-  debug("{}: {}", fname, errends);
-  return;
-}
-
-// ---------------------------------------------------------------------------
 // Switch cosmic shear and galaxy-galaxy lensing to the halo-model
 // intrinsic alignments (Fortuna et al. 2021), writing cosmo2D.c's
 // include_halo_IA through set_include_halo_IA: 0 = the IA model of

@@ -425,3 +425,4 @@ arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 #include "cosmolike/baryons_interface.hpp"
 #include "cosmolike/redshift_spline_interface.hpp"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_interface.hpp"
+#include "cosmolike/halo_model/halo_interface.hpp"
