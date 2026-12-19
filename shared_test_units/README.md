@@ -126,7 +126,7 @@ the compiled interface, survey likelihood, input files, fiducial parameters
 and numerical settings. The shared checks describe **what to compare**.
 A project can use the same comparison for two intrinsic-alignment models by
 supplying their own parameters and corresponding data. The two models of how
-galaxy shapes align with the large-scale tidal field are NLA (nonlinear linear
+galaxy shapes align with the large-scale tidal field are NLA (nonlinear
 alignment) and TATT (tidal alignment and tidal torquing).
 
 **Table 1.** Where a project binds the shared checks: each row names one LSST Y1 test file and what to look for in it.
@@ -1101,7 +1101,8 @@ behaves as a setting of its own:
 - the accuracy settings leave it unchanged;
 - a running process gives the same prediction as a new process after
   any sequence of endpoints;
-- invalid values stop the run.
+- invalid values stop the run: the endpoint must be finite, at least 4,
+  and inside the distance grid (`1/(1+zmax) >= limits.a_min`).
 
 The test does not measure how accurate the project's endpoint is. Its
 sequence checks run FKEM and the low-rank engine with NLA and, in most
@@ -4139,7 +4140,7 @@ modules that implement the checks and handle their saved outputs.
 | [common.py](common.py) | Shared thread and tolerance settings, model evaluation and numerical reports. |
 | [harness.py](harness.py) | The per-project configuration: frozen state, native workers and settings sequences. |
 | [suites.py](suites.py) | Factories for the example, race, accuracy, matter-power and cache checks. |
-| [small_suites.py](small_suites.py) | Factories for the cache-transition, likelihood-mask, grid-refinement and EMUL2 provider checks. |
+| [small_suites.py](small_suites.py) | Factories for cache-transition, likelihood-mask, grid-refinement, EMUL2 provider, packed `.npy` covariance and `skip_unused_cb_power` checks. |
 | [projection_suites.py](projection_suites.py) | Projection checks: photo-z, non-Limber spectra, scale cuts and per-observable quadrature. |
 | [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
 | [accuracy_and_grid.py](accuracy_and_grid.py) | Numerical-setting measurements at a fixed point against a common reference, the cost diagnostic (`test_accuracy.py diagnose`) included. |
@@ -4169,7 +4170,10 @@ modules that implement the checks and handle their saved outputs.
 | [figures.py](figures.py) | The shared figures of the data-vector checks: redshift reconstructions, photo-z and accuracy comparisons, test points and shear responses. |
 | [plot_accuracy_and_points.py](plot_accuracy_and_points.py) | Saved accuracy results drawn over the sampled parameter planes, and the CFASTPT versus FAST-PT distances. |
 | [plot_style.py](plot_style.py) | The matplotlib defaults of the test figures. |
-| [baseline_yamls.py](baseline_yamls.py) | Checks of the baseline yamls of a project's tests against its examples and likelihood defaults. |
+| [baseline_yamls.py](baseline_yamls.py) | Checks baseline yamls against examples and likelihood defaults, including optional CAMB nonlinear solver tolerances. |
+| [freeze.py](freeze.py) | Frozen survey inputs and their consistency checks. |
+| [readme_tables_dv.py](readme_tables_dv.py) | Non-Limber study tables built from saved records and study settings. |
+| [update_shared_readme.py](update_shared_readme.py) | Refresh the generated tables in this guide from committed records. |
 | [reference_store.py](reference_store.py) | Stored reference vectors and their reuse when the key matches ([FAQ: What are the stored references and receipts?](#reference_store)). |
 | [readme_results.py](readme_results.py) | Run-record readers and number formats, such as the $`\Delta\chi^2`$ notation of printed reports and tables. |
 | [readme_tables_w0wa_native.py](readme_tables_w0wa_native.py) | The w0wa and native integration tables, such as the one `cost_diagnostic_table.py` prints from the record of the postprocessing search. |

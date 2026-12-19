@@ -116,8 +116,9 @@ notebook conversions. Table 2 lists its four sources.
 | Production source | Inputs and outputs |
 | --- | --- |
 | [spectra_interface_cov.cpp](spectra_interface_cov.cpp), [header](spectra_interface_cov.hpp) | All-pairs spectra and radial geometry (`covariance_limber_spectra`, also named `covariance_spectra`). It also defines `bind_covariance`, the registration entry point. |
-| [gaussian_interface_cov.cpp](gaussian_interface_cov.cpp), [header](gaussian_interface_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise; calls to the shared Gaussian matrix assembler (`covariance_gaussian_real`, `covariance_gaussian_fourier`). It also holds the input checks that the other production sources share. |
+| [gaussian_interface_cov.cpp](gaussian_interface_cov.cpp), [header](gaussian_interface_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise; calls to the shared Gaussian matrix assembler (`covariance_gaussian_real`, `covariance_gaussian_fourier`). It checks its Python array inputs; shared numerical dimension checks live in `dimensions_cov.hpp`. |
 | [nongaussian_interface_cov.cpp](nongaussian_interface_cov.cpp), [header](nongaussian_interface_cov.hpp) | Matter power, halo moments, tree-level angle averages, halo trispectra and responses, the SSC mask variance and shell response; calls to the shared connected matrix assembler (`covariance_project_connected`). |
+| [dimensions_cov.hpp](dimensions_cov.hpp) | Shared shape, count and numerical input checks used by production and notebook bindings. |
 | [cluster_interface_cov.cpp](cluster_interface_cov.cpp), [header](cluster_interface_cov.hpp) | Cluster count shells, halo samples, selected moments, spectra and their non-Limber correction, and the catalog readers `phi_cluster`, `ncl_richness`, `bcl_richness` and `pcm_1h_richness`. It also defines `bind_covariance_cluster`, the cluster registration entry point. |
 
 All four share the borrowed-input/owned-output array contract written in
@@ -137,6 +138,7 @@ wrappers they call.
 | [gaussian_wrapper_cov.cpp](gaussian_wrapper_cov.cpp), [header](gaussian_wrapper_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise, and Armadillo inputs and outputs for the shared C Gaussian matrix assembler. |
 | [nongaussian_wrapper_cov.cpp](nongaussian_wrapper_cov.cpp), [header](nongaussian_wrapper_cov.hpp) | Matter power, halo moments, angle averages, trispectrum terms and responses, the SSC ingredients, and Armadillo inputs and outputs for the shared C connected matrix assembler. |
 | [cluster_wrapper_cov.cpp](cluster_wrapper_cov.cpp), [header](cluster_wrapper_cov.hpp) | Count shells, halo samples, cluster spectra and their non-Limber correction, and named selected halo moments. |
+| [dimensions_cov.hpp](dimensions_cov.hpp) | The numerical dimension checks shared with production bindings. |
 | [notebook_bindings_cov.hpp](notebook_bindings_cov.hpp) | The conversion helper `notebook_input_cov`, which copies each NumPy argument into an owning Armadillo container and keeps the caller's array unchanged, including sliced views. |
 
 The wrappers only validate and convert arrays around C calls. They do not
@@ -181,15 +183,17 @@ files; Table 4 lists them, with the functions that hold each layer.
 | Intrinsic alignment in G | [spectra_cov.c](spectra_cov.c): `tatt_spectra_cov` | The one-loop TATT E and B spectra; the NLA windows are part of the radial windows of the same file. |
 | Gaussian part | [gaussian_cov.c](gaussian_cov.c): `gaussian_wick_cov`, `gaussian_noise_pair_cov`, `mask_pair_area_cov` | Wick pairings with noise, pair-count pure noise and the footprint pair area. |
 | Halo model | [nongaussian_cov.c](nongaussian_cov.c): `halo_moments_cov` | The mass integrals I11, I02, I12, I13, I04 over abundance, bias and profiles. |
-| Mode coupling | [nongaussian_cov.c](nongaussian_cov.c): `tree_averages_cov` | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
+| Mode coupling | [nongaussian_cov.c](nongaussian_cov.c): `tree_averages_cov`, `tree_averages_logk_cov` | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
 | Connected non-Gaussian part | [nongaussian_cov.c](nongaussian_cov.c): `halo_trispectrum_cov`, `halo_response_cov` | The five halo-trispectrum terms and the power response dP/d(delta_b). |
 | Super-sample part | [nongaussian_cov.c](nongaussian_cov.c): `ssc_mask_variance_cov`, `ssc_shell_response_cov` | The mask-averaged background strength and the shell response Phi_AB. |
-| Projection to measured bins | [gaussian_cov.c](gaussian_cov.c): `realspace_operator_cov`, `bandpower_operator_cov`, `gaussian_project_cov`, `gaussian_matrix_cov`, `connected_matrix_cov` | Angular-bin and band operators, and the shared Gaussian/connected matrix assembly. |
+| Projection to measured bins | [gaussian_cov.c](gaussian_cov.c): `realspace_operator_cov`, `bandpower_operator_cov`, `gaussian_project_cov`, `gaussian_matrix_cov`, `connected_matrix_cov` | Angular-bin and band operators; Gaussian projection processes at most 2,048 multipoles per tile before the shared matrix assembly. |
 | Cluster blocks | [cluster_cov.c](cluster_cov.c): `counts_shell_cluster_cov`, `limber_cluster_cov`, `moments_cluster_cov`, `halo_samples_cluster_cov` | Count shells, cluster cross spectra and selected halo moments. |
 | Interfaces | the `*_interface_cov.cpp` and `*_wrapper_cov.cpp` files | Production NumPy bindings and Armadillo notebook wrappers over the same C. |
 
-Figure 1 draws how the layers feed each other, from inputs to the saved
-matrices.
+In the Python survey assembly, halo moments for SSC and cNG are
+processed eight radial shells at a time; tree-level angle averages use
+the fused `covariance_tree_averages_logk` binding. Figure 1 draws how
+the layers feed each other, from inputs to the saved matrices.
 
 ```mermaid
 flowchart TB
@@ -1354,10 +1358,11 @@ steradians squared, and catalog densities per steradian. Halo masses
 use $`M_\odot/h`$. Supplied arrays must follow the same conventions.
 
 > [!WARNING]
-> A failed input check in these C files and their C++ bindings prints the
-> reason and stops the process with `exit(1)`; none of them raises a
-> Python exception. Python cannot catch the stop with `try/except`, and a
-> Jupyter notebook loses its kernel. The model checks stop the same way:
+> Invalid Python array types or layouts at the pybind11 boundary raise
+> `TypeError`. Numerical checks in the C kernels and shared C++ dimension
+> helpers print the reason and stop the process with `exit(1)`. Python
+> cannot catch that stop with `try/except`, and a Jupyter notebook loses
+> its kernel. The model checks stop the same way:
 > a nonzero $`b_3`$ or $`b_K`$ with the one-loop galaxy bias, and a nonzero
 > $`\alpha_2`$ with RSD. Check array shapes, units and settings against
 > the function headers before a long run.

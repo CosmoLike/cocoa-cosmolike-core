@@ -98,11 +98,14 @@ term. It is off by default.
 A **singular value decomposition** (SVD) writes a matrix as a sum of
 products of one column vector and one row vector, ordered by importance.
 Keeping the first few terms gives the best low-rank fit in the least
-squares sense. Per lens bin, the code factors
+squares sense. The factorization uses LAPACK's thin `dgesdd` when
+available, with a GSL SVD fallback. Per lens bin, the code factors
 $`\sqrt{P_g(k,z)}\simeq\sum_r T_r(k)Z_r(z)`$, and each kept term costs
 one FFTLog row.
 
-The spectrum between two redshifts is then the geometric mean
+At each redshift, `Pdelta_at_a` reads the full fixed-z wavenumber row
+before the SVD factors are assembled. The spectrum between two redshifts
+is then the geometric mean
 $`\sqrt{P_g(k,z_1)P_g(k,z_2)}`$. This assumes that the galaxy fields at
 the two redshifts are fully correlated, which is the physical
 approximation of the route. Redshift-space distortions and magnification
@@ -115,6 +118,11 @@ velocity spectra in the redshift-space rows of every clustering route by
 their one-loop forms. The same thin-bin section describes it.
 
 ## How the calls flow <a name="calls"></a>
+
+The shared FFTLog code retains up to 128 Gamma recurrence runs in a
+32 MiB cache. The low-rank and FKEM paths reuse radial work rows and
+process multipoles in blocks of 16; each block shares its wavenumber
+rows (`y_rows`) across bins.
 
 The Limber code in [cosmo2D.c](../cosmo2D.c) chooses the route. The
 real-space correlations and the data vector call the entries below; the
@@ -144,7 +152,8 @@ returns the Fourier-space clustering spectra of the configured route.
 
 Table 2 lists the controls with their likelihood YAML keys. The two
 Limber switches live in [cosmo2D_interface.cpp](../cosmo2D_interface.cpp),
-next to the Limber code; the others live in
+next to the Limber code; `set_nonlinear_kaiser_GG` is a C setter
+in `cosmo2D_nonlimber.c`. The other controls live in
 `cosmo2D_nonlimber_interface.cpp`.
 
 **Table 2.** The non-Limber controls, their YAML keys and their defaults.
@@ -155,9 +164,9 @@ next to the Limber code; the others live in
 | `init_lmax_nonlimber` | `lmax_nonlimber` | 150 | The FKEM multipole cap, from 32 to `Ntable.LMAX`. |
 | `init_nonlimber_tolerance` | `nonlimber_tolerance_gg`, `nonlimber_tolerance_gs` | 0.002, 0.01 | The early-exit tolerances of $`w(\theta)`$ and $`\gamma_t(\theta)`$; 0 turns the exit off. |
 | `init_nonlimber_accuracy_boost` | `nonlimber_accuracyboost` | 1 | A refinement of the radial grid (512 points by default) on top of the global accuracy boost. |
-| `init_nonlimber_zmax` | `nonlimber_zmax` | 4 | The upper redshift of the radial grid, at least 4. |
+| `init_nonlimber_zmax` | `nonlimber_zmax` | 4 | The finite upper redshift of the radial grid, at least 4 and within the distance grid (`1/(1+zmax) >= limits.a_min`). |
 | `init_lowrank_nonlimber_gg` | `nonlimber_lowrank_gg`, `nonlimber_lowrank_rank`, `nonlimber_lowrank_lmax` | 0, 5, 150 | The low-rank clustering route, its number of kept terms (1 to 16) and its own multipole cap (32 to `Ntable.LMAX`). |
-| `init_nonlinear_kaiser_gg` | `nonlinear_kaiser` | 0 | The one-loop velocity spectra in the redshift-space rows of every clustering route. |
+| `set_nonlinear_kaiser_GG` | `nonlinear_kaiser` | 0 | The one-loop velocity spectra in the redshift-space rows of every clustering route. |
 
 The global `accuracyboost` also refines the radial grid, and above 1 it
 divides both tolerances by $`1+2(\mathrm{boost}-1)`$. Narrow lens bins
@@ -180,9 +189,8 @@ ${ROOTDIR}/external_modules/code/cosmolike/nonlimber/cosmo2D_nonlimber_fkem.c \
 and `nonlimber/cosmo2D_nonlimber_interface.cpp` with the C++ sources.
 
 [generic_interface.hpp](../generic_interface.hpp) includes the four
-headers, so `interface/interface.cpp` needs no include of its own. It
-registers the controls of Table 2 that the project uses, under the same
-names. The likelihood (`likelihood/_cosmolike_prototype_base.py`) reads
+headers, so `interface/interface.cpp` needs no include of its own. It registers the controls of Table 2 that the project uses. The
+nonlinear Kaiser option binds directly to `set_nonlinear_kaiser_GG`. The likelihood (`likelihood/_cosmolike_prototype_base.py`) reads
 the YAML keys and calls those controls after `initial_setup`.
 
 The [non-Limber checks](../../README.md#dv_nonlimber) and the

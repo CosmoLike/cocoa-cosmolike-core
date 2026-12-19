@@ -51,11 +51,14 @@ These projects compute covariances with this package: des_cluster,
 des_y3, des_y6, desy1xplanck, lsst_y1, lssty1xdesi, roman_fourier,
 roman_kl and roman_real. Each ships an `EXAMPLE_EVALUATE_COVARIANCE.ipynb`
 notebook and a command-line runner, `covariance/compute_covariance.py`.
-The des_3pcf project has its own covariance adapter and runner.
+DES Y6 has no root `EXAMPLE_EVALUATE_COVARIANCE.yaml`; its runner
+uses a covariance YAML under `covariance/`. The des_3pcf project has its own covariance adapter and runner.
 
 The command-line interface (CLI) and the notebooks share this Python
-assembly and the same numerical C code. CLI runs select
-`backend=interface.covariance`, the direct production bindings. Notebook
+assembly and the same numerical C code. `survey.py` batches halo moments
+for eight radial shells at a time and uses the fused
+`covariance_tree_averages_logk` binding for tree-level angle averages.
+CLI runs select `backend=interface.covariance`, the direct production bindings. Notebook
 calls default to the Armadillo wrappers, which expose intermediate steps
 for exploration.
 

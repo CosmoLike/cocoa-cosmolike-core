@@ -184,6 +184,7 @@ For `EXAMPLE_EVALUATE_COVARIANCE.ipynb`, enable covariance generation:
 | --- | --- |
 | `EXAMPLE_EVALUATE1.ipynb` | Calculate and inspect cosmic-shear predictions. |
 | `EXAMPLE_EVALUATE2.ipynb` | Calculate and inspect the joint 3x2pt prediction. |
+| `EXAMPLE_EVALUATE3.ipynb` | Compare baryonic-feedback models on the 3x2pt prediction. |
 | `EXAMPLE_EVALUATE_COVARIANCE.ipynb` | Construct, refine and plot real/Fourier G, SSC, cNG and total covariances. |
 
 **Step :five:**: select **Kernel → Restart Kernel and Run All Cells**.
@@ -214,6 +215,7 @@ each responsibility lives.
 | [cosmolike/cmb_data_vector/](cosmolike/cmb_data_vector/README.md) | The cross correlations of galaxies and shear with CMB lensing, and the CMB-lensing auto spectrum. |
 | [cosmolike/cluster_data_vector/](cosmolike/cluster_data_vector/README.md) | Cluster counts, cluster clustering and cluster lensing, and their joint data vector with the 3x2pt blocks. |
 | [cfastpt/](cfastpt/) | C implementation of FAST-PT mode-coupling integrals. |
+| [theory/](theory/) | Cobaya theory modules: [bacco_bispectrum/](theory/bacco_bispectrum/README.md) and [bihalofit/](theory/bihalofit/README.md). |
 | [cosmolike_notebook_utils/](cosmolike_notebook_utils/) | Shared cosmology preparation, plotting, Fisher and covariance tools. |
 | [cocoa_hybrid_sampling.py](cocoa_hybrid_sampling.py) | Shared CPU/MPI hybrid minimization, profiles and Nautilus entry points, reading each project's evaluate YAML. |
 | [shared_test_units/](shared_test_units/README.md) | Shared code of the project tests: loading the stored snapshot, worker processes and the measurement helpers. |
@@ -303,8 +305,6 @@ Jupyter notebook    -> Armadillo _wrapper    -> shared covariance C
 > overhead. Both routes call the same C kernels.
 >
 > Use project CLI entry points as the production performance baseline.
-> The measured wrapper/CLI runtime ratio and its conditions are in
-> Cocoa's main README, section "Overview".
 
 ### Production interface
 
@@ -316,10 +316,12 @@ guide lists them. `basics_interface.cpp` holds the helpers they share,
 such as the table reader and the cache-key generator.
 
 [generic_interface.cpp](cosmolike/generic_interface.cpp) sets up a whole
-model (`initial_setup`, the accuracy boost, the binning and the probes),
-assembles data vectors and evaluates the likelihood. Its header includes
-every physics interface. Loading a supplied likelihood covariance does not
-generate a new survey covariance.
+model (`initial_setup`, the validated global accuracy boost, the binning
+and the probes), assembles data vectors and evaluates the likelihood.
+Per-module `apply_*_accuracy_boost` calls complete the boost. Its header
+includes every physics interface. The interface reads supplied text or
+packed `.npy` likelihood covariances; it does not generate a new survey
+covariance.
 
 Covariance command-line scripts use the project's `ci.covariance`
 submodule. This path bypasses the Armadillo notebook wrappers. Inputs use
@@ -352,7 +354,7 @@ Their C++ signatures document the physical axes and units.
 | Notebook wrapper | Quantities to inspect |
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmolike/cosmo2D_wrapper.cpp) | Angular spectra and real-space correlations. |
-| [cosmo3D_wrapper.cpp](cosmolike/cosmo3D_wrapper.cpp) | Growth factor, linear and nonlinear matter power, and the smoothed mass variance. |
+| [cosmo3D_wrapper.cpp](cosmolike/cosmo3D_wrapper.cpp) | Growth factor and linear and nonlinear matter power. |
 | [bias_wrapper.cpp](cosmolike/bias_wrapper.cpp) | One-loop galaxy-bias templates of C-FAST-PT. |
 | [halo_model/halo_wrapper.cpp](cosmolike/halo_model/halo_wrapper.cpp) | Halo statistics and mass-dependent quantities. |
 | [halo_model/halo_ia_wrapper.cpp](cosmolike/halo_model/halo_ia_wrapper.cpp) | Halo-model intrinsic-alignment fractions, windows and spectra. |
@@ -667,9 +669,8 @@ refinement: subset positivity alone does not establish full-matrix
 positivity or parameter-error convergence, and no stored covariance or
 reference value is replaced by the check.
 
-With the default data-vector-only build the sector reports skips; a skip
-in a deliberately disabled build is expected and is not a successful
-covariance check.
+A deliberately disabled covariance build reports skips. A skip is not a
+successful covariance check; the default build includes covariance.
 
 Each project separates `tests/data_vector` from `tests/covariance`.
 [shared_test_units/](shared_test_units/README.md) supplies the data-vector test machinery;
@@ -1622,12 +1623,12 @@ therefore shift-invariant,
 \log_{10}(k) = \log_{10}(m) - \log_{10}(f_K),
 ```
 
-so [survey.py](cosmolike_notebook_utils/covariance/survey.py) takes
-the table of logarithms once per run and each shell supplies one
-scalar shift to the reader `linear_power_logk_rows_cov`
-([spectra_cov.c](cosmolike/covariances/spectra_cov.c)). This also
-removes the per-shell division of the whole grid by $`f_K`$, which
-existed only to feed the reader.
+so [survey.py](cosmolike_notebook_utils/covariance/survey.py) prepares
+the logarithms once per run and passes each shell's scalar shift to
+`covariance_tree_averages_logk`. That fused binding calls
+`tree_averages_logk_cov` in
+[nongaussian_cov.c](cosmolike/covariances/nongaussian_cov.c). It also
+avoids a per-shell division of the whole grid by $`f_K`$.
 
 This is a performance arrangement, not a model change: the shifted sum
 can differ from the logarithm of the quotient in the last floating-point

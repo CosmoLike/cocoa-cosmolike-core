@@ -22,6 +22,8 @@ BiHalofit is one producer for the supplied-bispectrum interface. Its fit
 and calibration belong to this theory component; they are not requirements
 on an alternative matter-bispectrum model.
 
+The [bihalofit.py](bihalofit.py) module adapts the fit to Cobaya;
+[variance.py](variance.py) supplies the optional shared variance engine.
 The Python theory producer evaluates the dark-matter-only BiHalofit fit and
 always supplies its positive, full matter bispectrum as a table. C performs
 the line-of-sight projection, intrinsic alignment, aperture integration and

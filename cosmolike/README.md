@@ -722,7 +722,7 @@ the default switching multipole of 150. Two provisions address this
   broad magnification kernel is where Limber is accurate.
 
 **Nonlinear Kaiser terms** (likelihood key `nonlinear_kaiser`, setter
-`init_nonlinear_kaiser_gg`; default 0). Thin bins resolve radial modes,
+`set_nonlinear_kaiser_GG`; default 0). Thin bins resolve radial modes,
 so their redshift-space terms stay large at every multipole, and the
 linear velocity spectra of the Kaiser rows become the leading
 perturbative approximation worth questioning.
@@ -809,13 +809,14 @@ so the C tables that depend on it rebuild ([cache ownership](#ownership)).
 
 | Source and header | Responsibility |
 | --- | --- |
-| [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | The model setup (`initial_setup`, the accuracy boost, the angular binning, the probe choice and the survey), the shear-calibration and photo-z nuisance setters, the point-mass term, and the measurement side: the data-vector layout, the 3x2pt blocks, the supplied mask, data and covariance (`IP`), $`\chi^2`$ and the baryon principal components. Its header includes every physics interface below. |
-| [basics_interface.cpp](basics_interface.cpp), [header](basics_interface.hpp) | Helpers shared by every interface source: the table reader `read_table`, the cache-key generator `RandomNumber`, the guard that runs linear algebra on one thread, floating-point comparison, wavenumber argument checks and the shared log messages. |
-| [cosmo3D_interface.cpp](cosmo3D_interface.cpp), [header](cosmo3D_interface.hpp) | Cosmological parameters, distances, growth, the linear, cold-matter (cb) and nonlinear power spectra, the linear run mode and the halo-mass grid size. |
+| [generic_interface.cpp](generic_interface.cpp), [header](generic_interface.hpp) | The model setup (`initial_setup`, `validate_accuracy_boost`, the angular binning, the probe choice and the survey), the shear-calibration setter, the point-mass term, and the measurement side: the data-vector layout, the 3x2pt blocks, the supplied mask, data and text or packed `.npy` covariance (`IP`), $`\chi^2`$ and the baryon principal components. Its header includes every physics interface below. |
+| [basics_interface.cpp](basics_interface.cpp), [header](basics_interface.hpp) | Helpers shared by every interface source: the table reader `read_table`, the cache-key generator `RandomNumber`, the guard that runs linear algebra on one thread, floating-point comparison and the shared log messages. |
+| [cosmo3D_interface.cpp](cosmo3D_interface.cpp), [header](cosmo3D_interface.hpp) | Cosmological parameters, distances, growth, the linear, cold-matter (cb) and nonlinear power spectra, and the linear run mode. |
 | [cosmo2D_interface.cpp](cosmo2D_interface.cpp), [header](cosmo2D_interface.hpp) | The Limber or non-Limber choice of clustering and galaxy–galaxy lensing (`init_adopt_limber_gg`, `init_adopt_limber_gs`) and the multipole and projection grids. |
 | [pt_cfastpt_interface.cpp](pt_cfastpt_interface.cpp), [header](pt_cfastpt_interface.hpp) | The C-FAST-PT grids and their refinement, and the Python FAST-PT tables (`set_IA_PS`, `set_bias_PS`). |
 | [bias_interface.cpp](bias_interface.cpp), [header](bias_interface.hpp) | The galaxy-bias model (`init_bias`), the halo-occupation switch (`init_include_HOD_GX`) and the bias nuisance setters, including magnification, the counterterm $`\alpha_2`$ and the selection $`A_\mathrm{sel}`$. |
-| [IA_interface.cpp](IA_interface.cpp), [header](IA_interface.hpp) | The intrinsic-alignment model and its FAST-PT route (`init_IA_fastpt`, Python name `init_IA`), the alignment amplitudes (`set_nuisance_IA`), and the halo-model alignment switch and multipole grid. |
+| [IA_interface.cpp](IA_interface.cpp), [header](IA_interface.hpp) | The intrinsic-alignment model and its FAST-PT route (`init_IA_fastpt`, Python name `init_IA`), the alignment amplitudes (`set_nuisance_IA`), and the halo-model alignment switch. |
+| [halo_model/halo_interface.cpp](halo_model/halo_interface.cpp), [header](halo_model/halo_interface.hpp) | The stored coarse halo mass-grid setting, the alignment-profile multipole cap and the halo accuracy boost. |
 | [baryons_interface.cpp](baryons_interface.cpp), [header](baryons_interface.hpp) | The baryonic-feedback scenarios (`BaryonScenario`, `init_baryons_contamination`) and their principal components. |
 | [redshift_spline_interface.cpp](redshift_spline_interface.cpp), [header](redshift_spline_interface.hpp) | The lens and source n(z) samples and files, the photo-z conventions, the histogram reconstruction and the tomographic pair lists (`init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`). |
 | [nonlimber/cosmo2D_nonlimber_interface.cpp](nonlimber/cosmo2D_nonlimber_interface.cpp), [header](nonlimber/cosmo2D_nonlimber_interface.hpp) | The non-Limber controls ([non-Limber guide](nonlimber/README.md#controls)). |
@@ -860,9 +861,9 @@ their modules.
 | Source and header | Quantities available to inspect |
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
-| [cosmo3D_wrapper.cpp](cosmo3D_wrapper.cpp), [header](cosmo3D_wrapper.hpp) | The linear growth factor, the linear and nonlinear matter power and the smoothed mass variance $`\sigma^2(R)`$. |
+| [cosmo3D_wrapper.cpp](cosmo3D_wrapper.cpp), [header](cosmo3D_wrapper.hpp) | The linear growth factor and the linear and nonlinear matter power. |
 | [bias_wrapper.cpp](bias_wrapper.cpp), [header](bias_wrapper.hpp) | The one-loop galaxy-bias templates of C-FAST-PT at one scale factor. |
-| [halo_model/halo_wrapper.cpp](halo_model/halo_wrapper.cpp), [header](halo_model/halo_wrapper.hpp) | Halo abundance, bias, concentration, profiles and halo-occupation statistics, with scalar and array queries. |
+| [halo_model/halo_wrapper.cpp](halo_model/halo_wrapper.cpp), [header](halo_model/halo_wrapper.hpp) | Galaxy-matter and galaxy-galaxy halo spectra (`p_gm_cpp`, `p_gg_cpp`) and HOD setters (`set_HOD_cpp`, `set_nuisance_hod_cpp`). |
 | [halo_model/halo_ia_wrapper.cpp](halo_model/halo_ia_wrapper.cpp), [header](halo_model/halo_ia_wrapper.hpp) | Halo-model intrinsic alignment: the red-central fraction, the two-halo window and the one-halo alignment spectra, with scalar and array queries. |
 | [cosmo2D_scuts_wrapper.cpp](cosmo2D_scuts_wrapper.cpp), [header](cosmo2D_scuts_wrapper.hpp) | [Scale-cut diagnostics](#physical-scale-cuts): wavenumber-response tables of the cosmic-shear observables, and the IR/UV split of the Fourier clustering, galaxy–galaxy-lensing and cosmic-shear spectra and of $`w(\theta)`$, with its UV fractions and kept-bin masks. |
 

@@ -122,8 +122,9 @@ carry no redshift-space distortions.
 
 The quadrature nodes of each integral follow the global
 `integration_accuracy` level times a per-probe factor,
-`integration_accuracy_gk`, `_ks` or `_kk`, which `init_accuracy_boost_cmb`
-stores in `cmb`. As in the core, multipoles below `limits.LMIN_tab` use
+`integration_accuracy_gk`, `_ks` or `_kk`. The project's combined
+accuracy setter passes them to `apply_cmb_accuracy_boost`, which stores
+them in `cmb`. As in the core, multipoles below `limits.LMIN_tab` use
 exact quadrature, and higher multipoles interpolate a tabulated spectrum.
 
 ## Real-space correlations and the map filter <a name="real_space"></a>
@@ -294,17 +295,20 @@ calls the module. The project composes the two in its
 
 - its `initial_setup` calls the core `initial_setup` and then
   `reset_cmb`;
-- its `init_accuracy_boost` calls the core setter and then
-  `init_accuracy_boost_cmb`;
+- its `init_accuracy_boost` validates the global controls, then calls
+  the core and CMB `apply_*_accuracy_boost` functions before refreshing
+  the shared cache key;
 - its `init_probes` is `init_probes_cmb`;
 - its layout appends the CMB blocks after the core's 3x2pt blocks, and
   its prediction fills and calibrates both.
 
 **Cached tables.** `init_cmb_cross_correlation` and
 `init_cmb_auto_bandpower` draw a fresh key `cmb.random`, and the real-space
-tables that depend on the CMB settings rebuild. `init_accuracy_boost_cmb`
-and `reset_cmb` draw a fresh `Ntable.random`. `g_cmb` recomputes the
-distance to the CMB when the cosmology changes.
+tables that depend on the CMB settings rebuild. The standalone
+`init_accuracy_boost_cmb` refreshes `Ntable.random` and `cmb.random`;
+the project's combined setter refreshes the shared key after applying
+all module settings. `reset_cmb` also refreshes the keys. `g_cmb`
+recomputes the distance to the CMB when the cosmology changes.
 
 ## Which projects compile the module? <a name="projects"></a>
 

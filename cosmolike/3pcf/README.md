@@ -1224,9 +1224,11 @@ disagree with its vector counterpart.
 `PhysicsModel.projection_grids` shares matter and intrinsic-shape work
 across a batch of ordered source triplets. The project limits the number
 of dense tables held simultaneously. Pure NLA omits the identically zero
-residual table. NLA angular-power arrays likewise prepare source kernels
-once and read neighboring multipoles with SIMD using the logarithmic
-wave-number shift.
+residual table. The symmetric RUV baseline needs one stored multipole
+plane; TATT residual IA adds one plane for each ordered-leg chart,
+for three planes in all. NLA angular-power arrays likewise prepare
+source kernels once and read neighboring multipoles with SIMD using
+the logarithmic wave-number shift.
 
 Covariance preparation shares Bessel/filter/window geometry across
 terms. Under its pure-lensing halo model, a filtered profile separates

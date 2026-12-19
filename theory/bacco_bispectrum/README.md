@@ -17,8 +17,9 @@ correction model. The joint calculation needs both predictions: the power
 spectrum determines the shear correlations $`\xi_+`$ and $`\xi_-`$, while
 the bispectrum determines the third-order aperture statistic Map3.
 
-The routines here serve both the explicit-table forecast scripts and the
-`bacco_bispectrum` Cobaya theory block. Both use the same response producer.
+The [bacco_bispectrum.py](bacco_bispectrum.py) module defines the Cobaya
+theory block. Its routines serve both that block and the explicit-table
+forecast scripts through one response producer.
 This component is separate from the power-only `bfmt` block.
 
 The emulators describe cold dark matter and baryons together. Lensing

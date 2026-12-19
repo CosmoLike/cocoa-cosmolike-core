@@ -589,7 +589,7 @@ and call the core for:
   (`nonlimber/cosmo2D_nonlimber.c`) and the numerical helpers
   (`basics.c`).
 
-The C++ files use the cache-key generator and the argument checks of
+The C++ files use the cache-key generator of
 `basics_interface.hpp`, and the data-vector layout and the measurement
 class `IP` of `generic_interface.cpp`.
 
@@ -598,9 +598,10 @@ the two in its `interface/interface.cpp`:
 
 - its `initial_setup` calls the core `initial_setup` and then
   `reset_cluster`;
-- its `init_accuracy_boost` calls the core setter and then
-  `init_accuracy_boost_cluster`, which stores the four accuracy factors
-  of the cluster integrals (Table 5) in the `cluster` struct;
+- its `init_accuracy_boost` validates the global controls, calls the
+  core module setters and `apply_cluster_accuracy_boost` to store the
+  four cluster integration factors (Table 5), then refreshes the
+  shared cache key;
 - its joint layout appends the cluster blocks (`append_cluster_blocks`)
   after the core's 3x2pt blocks, and its prediction fills and calibrates
   both.
