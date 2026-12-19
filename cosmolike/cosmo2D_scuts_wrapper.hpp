@@ -1,13 +1,12 @@
+#ifndef __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
+#define __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
+
 #include <carma.h>
 #include <armadillo>
-#include <map>
 
 // Python Binding
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
-
-#ifndef __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
-#define __COSMOLIKE_COSMO2D_SCUTS_WRAPPER_HPP
 
 namespace cosmolike_interface
 {

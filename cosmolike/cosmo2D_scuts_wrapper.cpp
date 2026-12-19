@@ -1,22 +1,13 @@
 #include <string>
 #include <vector>
-#include <numeric>
 #include <algorithm>
-#include <iostream>
-#include <fstream>
 #include <stdio.h>
 #include <cmath>
 #include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
-#include <cmath> 
 
 // SPDLOG
 #define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
 
 // ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
 #include <carma.h>
@@ -105,6 +96,11 @@ static void dlnxi_dlnk_cubes(
     arma::Cube<double>& XM    // output xi- (Ntheta, shear_nbin, shear_nbin)
   )
 {
+  if (!(k > 0.0)) {
+    spdlog::critical("{}: k = {} not positive",
+                     "dlnxi_dlnk_pm_tomo_limber_cpp", k);
+    exit(1);
+  }
   const int NSIZE = tomo.shear_Npowerspectra;
   double** tmp = dlnxi_dlnk_pm_tomo_nointerp(k);
   for (int nz=0; nz<NSIZE; nz++) {
@@ -281,6 +277,11 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
                      "dlnC_ss_dlnk_tomo_limber_cpp", k);
     exit(1);
   }
+  if (!(l > 0.0)) {
+    spdlog::critical("{}: l = {} not positive",
+                     "dlnC_ss_dlnk_tomo_limber_cpp", l);
+    exit(1);
+  }
   if (ni < 0 || ni > redshift.shear_nbin - 1 ||
       nj < 0 || nj > redshift.shear_nbin - 1) {
     spdlog::critical("{}: invalid bin input (ni, nj) = ({}, {})",
@@ -326,11 +327,13 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
-    spdlog::critical("{}: l array size = {}", "dlnC_ss_dlnk_tomo_limber_cpp", nl);
+    spdlog::critical("{}: l array size = {}",
+                     "dlnC_ss_dlnk_tomo_limber_cpp", nl);
     exit(1);
   }
   if (!(nk > 0)) {
-    spdlog::critical("{}: k array size = {}", "dlnC_ss_dlnk_tomo_limber_cpp", nk);
+    spdlog::critical("{}: k array size = {}",
+                     "dlnC_ss_dlnk_tomo_limber_cpp", nk);
     exit(1);
   } 
   const int NSIZE = tomo.shear_Npowerspectra;
@@ -345,6 +348,11 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   }
   double* lx = (double*) malloc1d(nl);
   for (int i=0; i<nl; i++) {
+    if (!(l(i) > 0.0)) {
+      spdlog::critical("{}: l({}) = {} not positive",
+                       "dlnC_ss_dlnk_tomo_limber_cpp", i, l(i));
+      exit(1);
+    }
     lx[i] = l(i);
   }
   double**** dlnC = dlnC_ss_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
@@ -621,6 +629,11 @@ py::tuple RF_C_ss_tomo_limber_cpp(
                      "RF_C_ss_tomo_limber_cpp", k);
     exit(1);
   }
+  if (!(l > 0.0)) {
+    spdlog::critical("{}: l = {} not positive",
+                     "RF_C_ss_tomo_limber_cpp", l);
+    exit(1);
+  }
   if (ni < 0 || ni > redshift.shear_nbin - 1 ||
       nj < 0 || nj > redshift.shear_nbin - 1) {
     spdlog::critical("{}: invalid bin input (ni, nj) = ({}, {})",
@@ -667,11 +680,13 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
-    spdlog::critical("{}: l array size = {}", "RF_C_ss_tomo_limber_cpp", nl);
+    spdlog::critical("{}: l array size = {}",
+                     "RF_C_ss_tomo_limber_cpp", nl);
     exit(1);
   }
   if (!(nk > 0)) {
-    spdlog::critical("{}: k array size = {}", "RF_C_ss_tomo_limber_cpp", nk);
+    spdlog::critical("{}: k array size = {}",
+                     "RF_C_ss_tomo_limber_cpp", nk);
     exit(1);
   } 
   const int NSIZE = tomo.shear_Npowerspectra;
@@ -686,6 +701,11 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   }
   double* lx = (double*) malloc1d(nl);
   for (int i=0; i<nl; i++) {
+    if (!(l(i) > 0.0)) {
+      spdlog::critical("{}: l({}) = {} not positive",
+                       "RF_C_ss_tomo_limber_cpp", i, l(i));
+      exit(1);
+    }
     lx[i] = l(i);
   }
   double**** RF = RF_C_ss_grid(lnkmaxx, nk, lx, nl, NSIZE);

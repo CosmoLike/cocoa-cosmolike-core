@@ -69,8 +69,12 @@ double C_ks_tomo_limber(const double l, const int ni);
 double C_kk_limber_nointerp(const double l, const int init);
 double C_kk_limber(const double l);
 double int_for_C_kk_limber(double a, void* params);
-void C_gk_tomo_limber_fill(const int nz, const int lmin, const int lmax, const double* RESTRICT ln_ell, double* RESTRICT out);
-void C_ks_tomo_limber_fill(const int nz, const int lmin, const int lmax, const double* RESTRICT ln_ell, double* RESTRICT out);
+void C_gk_tomo_limber_fill(const int nz, const int lmin, const int lmax,
+                           const double* RESTRICT ln_ell,
+                           double* RESTRICT out);
+void C_ks_tomo_limber_fill(const int nz, const int lmin, const int lmax,
+                           const double* RESTRICT ln_ell,
+                           double* RESTRICT out);
 #ifdef __cplusplus
 }
 #endif

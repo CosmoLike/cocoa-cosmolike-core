@@ -143,8 +143,9 @@ double beam_cmb(
     const int l  // multipole moment
   )
 {
-  const double s = cmb.fwhm/sqrt(16.0*log(2.0));
-  return ((l<cmb.lk_wxk[RANGE_MIN]) || (l>cmb.lk_wxk[RANGE_MAX])) ? 0.0 : exp(-l*(l+1.0)*s*s);
+  const double sigma_beam = cmb.fwhm/sqrt(16.0*log(2.0));
+  return ((l<cmb.lk_wxk[RANGE_MIN]) || (l>cmb.lk_wxk[RANGE_MAX])) ?
+    0.0 : exp(-l*(l+1.0)*sigma_beam*sigma_beam);
 }
 
 
@@ -168,9 +169,11 @@ double w_pixel(
   )
 {
   if (0 == cmb.healpixwin_ncls) {
-    log_fatal("cmb.healpixwin_ncls not initialized"); exit(1);
+    log_fatal("cmb.healpixwin_ncls not initialized");
+    exit(1);
   }
-  return (l < cmb.healpixwin_ncls) ? cmb.healpixwin[l] : 0.0;
+  return (l >= 0 && l < cmb.healpixwin_ncls) ?
+    cmb.healpixwin[l] : 0.0;
 }
 
 
@@ -241,13 +244,19 @@ double w_gk_tomo(
       fdiff2(cache[3], Ntable.random) ||
       cache[7] != (uint64_t) NSIZE)
   {
-    if (Pl != NULL) free(Pl);
+    if (Pl != NULL) {
+      free(Pl);
+    }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
 
-    if (w_vec != NULL) free(w_vec);
+    if (w_vec != NULL) {
+      free(w_vec);
+    }
     w_vec = calloc1d(NSIZE*Ntable.Ntheta);
 
-    if (cmbf != NULL) free(cmbf);
+    if (cmbf != NULL) {
+      free(cmbf);
+    }
     cmbf = (double*) malloc1d(Ntable.LMAX); // CMB filter
 
     if (lnell != NULL) {
@@ -338,7 +347,8 @@ double w_gk_tomo(
     for (int i=0; i<Ntable.Ntheta; i++) {
       for (int l=lmin; l<Ntable.LMAX; l++) {
         const double tmp = (1.0/(xmin[i] - xmax[i]))*(1.0 / (4.0 * M_PI));
-        Pl[i][l] = tmp*(Pmin[i][l + 1] - Pmax[i][l + 1] - Pmin[i][l - 1] + Pmax[i][l - 1]);
+        Pl[i][l] = tmp*(Pmin[i][l + 1] - Pmax[i][l + 1] -
+                        Pmin[i][l - 1] + Pmax[i][l - 1]);
       }
     }
     free(P);
@@ -361,13 +371,13 @@ double w_gk_tomo(
       fdiff2(cache[6], redshift.random_shear) ||
       cache[7] != (uint64_t) NSIZE)
   {
-    #pragma omp parallel for
+    #pragma omp parallel for schedule(static)
     for (int l=0; l<Ntable.LMAX; l++) {
-      double f = beam_cmb(l);
+      double filter_val = beam_cmb(l);
       if (cmb.healpixwin_ncls > 0) {
-        f *= w_pixel(l);
+        filter_val *= w_pixel(l);
       }
-      cmbf[l] = f;
+      cmbf[l] = filter_val;
     }
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -375,7 +385,8 @@ double w_gk_tomo(
         Cl[i][l] = 0.0;
       }
     }
-    (void) C_gk_tomo_limber((double) limits.LMIN_tab + 1, 0); // init static vars
+    // Initialize static tables before the parallel loop.
+    (void) C_gk_tomo_limber((double) limits.LMIN_tab + 1, 0);
     if (1 == limber) {
       C_gk_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
@@ -404,11 +415,13 @@ double w_gk_tomo(
     cache[7] = (uint64_t) NSIZE;
   }
   if (ni < 0 || ni > redshift.clustering_nbin-1) {
-    log_fatal("error in selecting bin number ni = %d (max %d)", ni, redshift.clustering_nbin);
+    log_fatal("error in selecting bin number ni = %d (max %d)",
+              ni, redshift.clustering_nbin);
     exit(1);
   }
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)", nt, Ntable.Ntheta);
+    log_fatal("error in selecting bin number nt = %d (max %d)",
+              nt, Ntable.Ntheta);
     exit(1);
   }
   const int q = ni * Ntable.Ntheta + nt;
@@ -468,7 +481,8 @@ double w_ks_tomo(
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
 
   const int NSIZE = redshift.shear_nbin;
@@ -484,13 +498,19 @@ double w_ks_tomo(
       fdiff2(cache[4], Ntable.random) ||
       cache[6] != (uint64_t) NSIZE)
   {
-    if (Pl != NULL) free(Pl);
+    if (Pl != NULL) {
+      free(Pl);
+    }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
 
-    if (w_vec != NULL) free(w_vec);
+    if (w_vec != NULL) {
+      free(w_vec);
+    }
     w_vec = calloc1d(NSIZE*Ntable.Ntheta);
 
-    if (cmbf != NULL) free(cmbf);
+    if (cmbf != NULL) {
+      free(cmbf);
+    }
     cmbf = (double*) malloc1d(Ntable.LMAX); // CMB filter
 
     if (lnell != NULL) {
@@ -602,13 +622,13 @@ double w_ks_tomo(
       fdiff2(cache[5], cmb.random) ||
       cache[6] != (uint64_t) NSIZE)
   {
-    #pragma omp parallel for
+    #pragma omp parallel for schedule(static)
     for (int l=0; l<Ntable.LMAX; l++) {
-      double f = beam_cmb(l);
+      double filter_val = beam_cmb(l);
       if (cmb.healpixwin_ncls > 0) {
-        f *= w_pixel(l);
+        filter_val *= w_pixel(l);
       }
-      cmbf[l] = f;
+      cmbf[l] = filter_val;
     }
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -616,7 +636,8 @@ double w_ks_tomo(
         Cl[i][l] = 0.0;
       }
     }
-    (void) C_ks_tomo_limber((double) limits.LMIN_tab + 1, 0); // init static vars
+    // Initialize static tables before the parallel loop.
+    (void) C_ks_tomo_limber((double) limits.LMIN_tab + 1, 0);
     if (1 == limber) {
       C_ks_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
@@ -644,11 +665,13 @@ double w_ks_tomo(
     cache[6] = (uint64_t) NSIZE;
   }
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d (max %d)", nt, Ntable.Ntheta);
+    log_fatal("error in selecting bin number nt = %d (max %d)",
+              nt, Ntable.Ntheta);
     exit(1);
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d (max %d)", ni, redshift.shear_nbin);
+    log_fatal("error in selecting bin number ni = %d (max %d)",
+              ni, redshift.shear_nbin);
     exit(1);
   }
   const int q = ni * Ntable.Ntheta + nt;
@@ -727,7 +750,8 @@ static void C_gk_tomo_limber_work(
   // the lens kernel has no selection term (has_selection_galaxies)
   selection_unsupported("the gk spectra (C_gk_tomo_limber_work)");
   if (1 == get_include_HOD_GX()) {
-    log_fatal("HOD not implemented in the batched gk path"); exit(1);
+    log_fatal("HOD not implemented in the batched gk path");
+    exit(1);
   }
   const int nbin = redshift.clustering_nbin;
   const int nonlinear_bias = has_b2_galaxies();
@@ -935,7 +959,8 @@ static void C_gk_tomo_limber_work(
           const double oneloop = WGAL[p]*
             (g4*(0.5*b2[p]*d1d2[p] + 0.5*bs2[p]*d1s2[p] + 0.5*b3[p]*d1p3[p]) +
              (bk[p]*k*k*PK[p]));
-          sum += mask[p]*WKC[p]*((W*PK[p] + oneloop)*dchida[p]/(fK[p]*fK[p]))*wt[p];
+          sum += mask[p]*WKC[p]*
+            ((W*PK[p] + oneloop)*dchida[p]/(fK[p]*fK[p]))*wt[p];
         }
       }
       else {
@@ -948,9 +973,15 @@ static void C_gk_tomo_limber_work(
       table[zl][i] = sum*ep;
     }
   }
-  free(WB); free(KG); free(KPN);
-  if (WO != NULL) free(WO);
-  if (KB != NULL) free(KB);
+  free(WB);
+  free(KG);
+  free(KPN);
+  if (WO != NULL) {
+    free(WO);
+  }
+  if (KB != NULL) {
+    free(KB);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1042,8 @@ void C_gk_tomo_limber_nointerp_ells(
     exit(1);
   }
   if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell); exit(1);
+    log_fatal("nell = %d <= 0", nell);
+    exit(1);
   }
 
   cosmo_nodes cn_all[redshift.clustering_nbin];
@@ -1019,7 +1051,8 @@ void C_gk_tomo_limber_nointerp_ells(
     const double amin = amin_lens(b);
     const double amax = amax_lens(b);
     if (!(amin>0) || !(amin<1) || !(amax>0) || !(amax<1)) {
-      log_fatal("0 < amin/amax < 1 not true"); exit(1);
+      log_fatal("0 < amin/amax < 1 not true");
+      exit(1);
     }
     cn_all[b] = create_cosmo_nodes_lens(b, w);
   }
@@ -1083,7 +1116,8 @@ void C_gk_tomo_limber_nointerp_batch(
     }
   }
 
-  free(tmp); free(lx);
+  free(tmp);
+  free(lx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,7 +1149,8 @@ double C_gk_tomo_limber_nointerp(
   ) // slow (whole-tomography batch per call) - use the batch version
 {
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni); exit(1);
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
   }
   const int NSIZE = redshift.clustering_nbin;
   double** tmp = (double**) malloc2d(NSIZE, 1);
@@ -1218,8 +1253,11 @@ double C_gk_tomo_limber(const double l, const int ni)
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
-    if (table != NULL) free(table);
-    table = (double**) malloc2d(redshift.clustering_nbin, Ntable.N_ell[NODES_DENSE]);
+    if (table != NULL) {
+      free(table);
+    }
+    table = (double**) malloc2d(redshift.clustering_nbin,
+                                Ntable.N_ell[NODES_DENSE]);
 
     gk_.tab    = table;
     gk_.lim[0] = lim[0];
@@ -1227,7 +1265,9 @@ double C_gk_tomo_limber(const double l, const int ni)
     gk_.lim[2] = lim[2];
     gk_.nell   = nell;
 
-    if (lx != NULL) free(lx);
+    if (lx != NULL) {
+      free(lx);
+    }
     lx = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
       lx[i] = exp(lim[0] + i*lim[2]);
@@ -1246,11 +1286,26 @@ double C_gk_tomo_limber(const double l, const int ni)
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
     //                computed once - no search of any kind at refill
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
@@ -1335,7 +1390,8 @@ double C_gk_tomo_limber(const double l, const int ni)
       // mild; C_gg - the auto-spectrum, where the wiggles are
       // strongest - keeps the exact grid (see its header).
       // ---------------------------------------------------------------
-      C_gk_tomo_limber_nointerp_ells(lxc, ncoarse, redshift.clustering_nbin, tabc);
+      C_gk_tomo_limber_nointerp_ells(lxc, ncoarse,
+                                     redshift.clustering_nbin, tabc);
 
       const double hc = dlnc;
       const double inv_hc = 1.0/dlnc;
@@ -1391,6 +1447,13 @@ double C_gk_tomo_limber(const double l, const int ni)
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
   }
+  if (l == 0.0) {
+    return C_gk_tomo_limber_nointerp(l, ni);
+  }
+  if (!isfinite(l) || l < 0.0) {
+    log_fatal("multipole l must be nonnegative and finite");
+    exit(1);
+  }
   const double lnl = log(l);
   if (lnl < lim[0]) {
     log_warn("l = %e < lmin = %e. Extrapolation adopted", l, exp(lim[0]));
@@ -1398,12 +1461,7 @@ double C_gk_tomo_limber(const double l, const int ni)
   if (lnl > lim[1]) {
     log_warn("l = %e > lmax = %e. Extrapolation adopted", l, exp(lim[1]));
   }
-  const int q =  ni;
-  if (q < 0 || q > redshift.clustering_nbin - 1) {
-    log_fatal("internal logic error in selecting bin number");
-    exit(1);
-  }
-  return interpol1d(table[q], nell, lim[0], lim[1], lim[2], lnl);
+  return interpol1d(table[ni], nell, lim[0], lim[1], lim[2], lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -1432,6 +1490,10 @@ void C_gk_tomo_limber_fill(
     const int nz, const int lmin, const int lmax,
     const double* restrict ln_ell, double* restrict out)
 {
+  if (NULL == gk_.tab) {
+    log_fatal("the gk table is not built: call C_gk_tomo_limber first");
+    exit(1);
+  }
   const double* tab[1] = { gk_.tab[nz] };
   double* dst[1] = { out };
   limber_fill_interp(1, tab, dst, lmin, lmax, ln_ell,
@@ -1514,7 +1576,8 @@ double C_ks_tomo_limber_nointerp(
   ) // slow (whole-tomography batch per call) - use the batch version
 {
   if (ns < 0 || ns > redshift.shear_nbin - 1) {
-    log_fatal("invalid bin input ns = %d", ns); exit(1);
+    log_fatal("invalid bin input ns = %d", ns);
+    exit(1);
   }
   const int NSIZE = redshift.shear_nbin;
   double** tmp = (double**) malloc2d(NSIZE, 1);
@@ -1728,7 +1791,8 @@ void C_ks_tomo_limber_nointerp_ells(
     exit(1);
   }
   if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell); exit(1);
+    log_fatal("nell = %d <= 0", nell);
+    exit(1);
   }
 
   cosmo_nodes cn_all[redshift.shear_nbin];
@@ -1736,13 +1800,15 @@ void C_ks_tomo_limber_nointerp_ells(
     const double amin = amin_source(b);
     const double amax = amax_source(b);
     if (!(amin>0) || !(amin<1) || !(amax>0) || !(amax<1)) {
-      log_fatal("0 < amin/amax < 1 not true"); exit(1);
+      log_fatal("0 < amin/amax < 1 not true");
+      exit(1);
     }
     cn_all[b] = create_cosmo_nodes(amin, amax, w);
   }
   for (int q = 1; q < redshift.shear_nbin; q++) {
     if (cn_all[q].npts != cn_all[0].npts) {
-      log_fatal("inconsistent quadrature size"); exit(1);
+      log_fatal("inconsistent quadrature size");
+      exit(1);
     }
   }
 
@@ -1799,7 +1865,8 @@ void C_ks_tomo_limber_nointerp_batch(
     }
   }
 
-  free(tmp); free(lx);
+  free(tmp);
+  free(lx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1879,7 +1946,8 @@ void dC_ks_dlnk_tomo_limber_work(
     aminb[b] = amin_source(b);
     amaxb[b] = amax_source(b);
     if (!(aminb[b]>0) || !(aminb[b]<1) || !(amaxb[b]>0) || !(amaxb[b]<1)) {
-      log_fatal("0 < amin/amax < 1 not true"); exit(1);
+      log_fatal("0 < amin/amax < 1 not true");
+      exit(1);
     }
     aminw = fmin(aminw, aminb[b]);
     amaxw = fmax(amaxw, amaxb[b]);
@@ -1949,7 +2017,8 @@ void dC_ks_dlnk_tomo_limber_work(
     }
     for (int q = 1; q < redshift.shear_nbin; q++) {
       if (cn_all[q].npts != cn_all[0].npts) {
-        log_fatal("inconsistent quadrature size"); exit(1);
+        log_fatal("inconsistent quadrature size");
+        exit(1);
       }
     }
     cnpts = cn_all[0].npts;
@@ -2235,7 +2304,9 @@ double C_ks_tomo_limber(
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double**) malloc2d(redshift.shear_nbin, Ntable.N_ell[NODES_DENSE]);
 
     ks_.tab    = table;
@@ -2244,7 +2315,9 @@ double C_ks_tomo_limber(
     ks_.lim[2] = lim[2];
     ks_.nell   = nell;
 
-    if (lx != NULL) free(lx);
+    if (lx != NULL) {
+      free(lx);
+    }
     lx = (double*) malloc1d(nell);
     for (int i = 0; i < nell; i++) {
       lx[i] = exp(lim[0] + i*lim[2]);
@@ -2263,11 +2336,26 @@ double C_ks_tomo_limber(
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
     //                computed once - no search of any kind at refill
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
@@ -2401,7 +2489,15 @@ double C_ks_tomo_limber(
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
+  }
+  if (l == 0.0) {
+    return C_ks_tomo_limber_nointerp(l, ni);
+  }
+  if (!isfinite(l) || l < 0.0) {
+    log_fatal("multipole l must be nonnegative and finite");
+    exit(1);
   }
   const double lnl = log(l);
   if (lnl < lim[0]) {
@@ -2410,12 +2506,7 @@ double C_ks_tomo_limber(
   if (lnl > lim[1]) {
     log_warn("l = %e > lmax = %e. Extrapolation adopted", l, exp(lim[1]));
   }
-  const int q =  ni;
-  if (q < 0 || q > redshift.shear_nbin - 1) {
-    log_fatal("internal logic error in selecting bin number");
-    exit(1);
-  }
-  return interpol1d(table[q], Ntable.N_ell[NODES_DENSE], lim[0], lim[1], lim[2], lnl);
+  return interpol1d(table[ni], nell, lim[0], lim[1], lim[2], lnl);
 }
 
 // ---------------------------------------------------------------------------
@@ -2491,7 +2582,8 @@ void C_ks_tomo_limber_fill(
 double int_for_C_kk_limber(double a, void* params)
 {
   if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
 
   double* ar = (double*) params;
@@ -2609,7 +2701,9 @@ double C_kk_limber(const double l)
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double*) malloc1d(Ntable.N_ell[NODES_DENSE]);
   }
   if (fdiff2(cache[0], cosmology.random) || fdiff2(cache[1], Ntable.random)) {
@@ -2623,6 +2717,13 @@ double C_kk_limber(const double l)
     cache[1] = Ntable.random;
   }
 
+  if (l == 0.0) {
+    return C_kk_limber_nointerp(l, 0);
+  }
+  if (!isfinite(l) || l < 0.0) {
+    log_fatal("multipole l must be nonnegative and finite");
+    exit(1);
+  }
   const double lnl = log(l);
   if (lnl < lim[0]) {
     log_warn("l = %e < lmin = %e. Extrapolation adopted", l, exp(lim[0]));
@@ -2630,5 +2731,6 @@ double C_kk_limber(const double l)
   if (lnl > lim[1]) {
     log_warn("l = %e > lmax = %e. Extrapolation adopted", l, exp(lim[1]));
   }
-  return interpol1d(table, Ntable.N_ell[NODES_DENSE], lim[0], lim[1], lim[2], lnl);
+  return interpol1d(table, Ntable.N_ell[NODES_DENSE],
+                    lim[0], lim[1], lim[2], lnl);
 }

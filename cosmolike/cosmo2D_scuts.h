@@ -9,9 +9,13 @@ extern "C" {
 #else
 #define SCUTS_RESTRICT restrict
 #endif
-void limber_krow_blend(const int ntab, const double** SCUTS_RESTRICT row0,
-                       const double** SCUTS_RESTRICT row1,
-                       double** SCUTS_RESTRICT out, const double t, const int nell);
+void limber_krow_blend(
+    const int ntab,
+    const double** SCUTS_RESTRICT row0,
+    const double** SCUTS_RESTRICT row1,
+    double** SCUTS_RESTRICT out,
+    const double t,
+    const int nell);
 double scuts_abs_lin_full(const double va, const double vb, const double dx);
 double scuts_abs_lin_part(const double va, const double vb, const double dx,
                           const double tt);

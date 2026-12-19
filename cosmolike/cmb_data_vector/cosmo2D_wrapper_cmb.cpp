@@ -6,7 +6,6 @@
 #include <iostream>
 #include <fstream>
 #include <stdio.h>
-#include <cmath>
 #include <stdexcept>
 #include <array>
 #include <random>
@@ -40,12 +39,6 @@ namespace py = pybind11;
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
-
-using vector = arma::Col<double>;
-using matrix = arma::Mat<double>;
-using cube = arma::Cube<double>;
-
-
 
 namespace cosmolike_interface
 {
@@ -285,7 +278,7 @@ arma::Col<double> C_kk_limber_cpp(
   }
   arma::Col<double> result(l.n_elem);
   (void) C_kk_limber_nointerp(l(0), 1);  // init static vars
-  #pragma omp parallel for
+  #pragma omp parallel for schedule(static)
   for (int i=0; i<static_cast<int>(l.n_elem); i++) {
     result(i) = C_kk_limber_nointerp(l(i), 0);
   }

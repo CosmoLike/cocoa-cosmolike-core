@@ -40,8 +40,10 @@ namespace cosmolike_interface
 class IPCMB
 {
 private:
-  static constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call";
-  static constexpr std::string_view errornv = "{}: idx i={} not supported (min={},max={})";
+  static constexpr std::string_view errornset =
+    "{}: {} not set (?ill-defined) prior to this function call";
+  static constexpr std::string_view errornv =
+    "{}: idx i={} not supported (min={},max={})";
 public:
     static IPCMB& get_instance();
     ~IPCMB() = default;
@@ -49,6 +51,12 @@ public:
     // forget every option set (initial_setup): the flags return to their
     // constructed values; the cmb struct has its own reset_cmb_struct
     void reset();
+
+    void invalidate_kk_bandpower();
+
+    bool kk_bandpower_failed() const {
+      return kk_bandpower_failed_;
+    }
 
     bool is_kk_bandpower() const;
 
@@ -86,6 +94,7 @@ public:
     bool is_wxk_lminmax_set_ = false;
     bool is_wxk_healpix_window_set_ = false;
     bool is_kk_bandpower_ = false;
+    bool kk_bandpower_failed_ = false;
     bool is_kk_binning_matrix_set_ = false;
     bool is_kk_offset_set_ = false;
     bool is_alpha_Hartlap_cov_kkkk_set_ = false;

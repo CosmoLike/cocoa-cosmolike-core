@@ -1,25 +1,14 @@
 #define _GNU_SOURCE
-#include <assert.h>
 #include <complex.h>
-#include <fftw3.h>
-#include <gsl/gsl_sum.h>
 #include <gsl/gsl_integration.h>
-#include <gsl/gsl_linalg.h>
-#include <gsl/gsl_spline.h>
 #include <gsl/gsl_math.h>
-#include <gsl/gsl_sf.h>
-#include <limits.h>
 #include <math.h>
 #include <omp.h>
-#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
-#include <time.h>
 
 #include "bias.h"
 #include "basics.h"
-#include "cfastpt/cfastpt.h"
 #include "cosmo3D.h"
 #include "cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_fkem.h"
@@ -102,8 +91,6 @@
 //                       the RSD row of the non-Limber C_cl_tomo (the
 //                       FKEM pair cancels at high l only when both
 //                       carry the term); 1 by default
-//   include_RSD_GY    = never read (no gy probe in this file)
-static int include_RSD_GY = 0; // 0 or 1
 
 // Low-rank non-Limber galaxy clustering (default off: the FKEM path,
 // bit for bit). FKEM hands everything nonlinear to
@@ -263,9 +250,11 @@ static void halo_IA_unsupported(const char* where)
 // ---------------------------------------------------------------------------
 int has_b2_galaxies(void) {
   int res = 0;
-  for (int i=0; i<redshift.clustering_nbin; i++) 
-    if (nuisance.gb[1][i])
+  for (int i=0; i<redshift.clustering_nbin; i++) {
+    if (nuisance.gb[1][i]) {
       res = 1;
+    }
+  }
   return res;
 }
 
@@ -477,12 +466,14 @@ void limber_fill_interp(
     v4d vlnell = simde_mm256_loadu_pd(ln_ell + l);
     // fractional grid position r = (ln_ell[l + j] - a)*inv_dx on lane j:
     // sub forms ln(l + j) - a, mul scales it by 1/dx (the scalar order)
-    v4d vr = simde_mm256_mul_pd(simde_mm256_sub_pd(vlnell, va), vinv_dx);
+    const v4d offset = simde_mm256_sub_pd(vlnell, va);
+    v4d vr = simde_mm256_mul_pd(offset, vinv_dx);
     // i = floor(r): the grid cell each of the 4 multipoles falls into
     v4d vi = simde_mm256_floor_pd(vr);
     // clamp i to [0, n - 2] (see above); the clamp stays in double
     // precision because the min/max instructions act on doubles here
-    v4d vicdb = simde_mm256_min_pd(simde_mm256_max_pd(vi, vzero), vmax_idx);
+    const v4d nonnegative = simde_mm256_max_pd(vi, vzero);
+    v4d vicdb = simde_mm256_min_pd(nonnegative, vmax_idx);
     // t = r - ic: fractional position inside the cell, in [0, 1) on the
     // interior; for a clamped index t leaves that range and the formula
     // below extrapolates the edge segment
@@ -506,15 +497,22 @@ void limber_fill_interp(
       // the compiler does not contract. On arm64 the compiler does fuse
       // the scalar tail's expression into one fma, so there the tail and
       // the lanes can differ in the last bit.
-      simde_mm256_storeu_pd(out[q] + l,
-        simde_mm256_fmadd_pd(vt, simde_mm256_sub_pd(v1, v0), v0));
+      const v4d difference = simde_mm256_sub_pd(v1, v0);
+      const v4d value = simde_mm256_fmadd_pd(vt, difference, v0);
+      simde_mm256_storeu_pd(out[q] + l, value);
     }
   }
   for (; l < lmax; l++) { // scalar tail: the last (lmax - lmin) % 4
                           // multipoles (the vector loop starts at lmin)
     const double r = (ln_ell[l] - a) * inv_dx;
     const int i = (int) floor(r);
-    const int ic = i < 0 ? 0 : (i >= n - 1 ? n - 2 : i);
+    int ic = i;
+    if (i < 0) {
+      ic = 0;
+    }
+    else if (i >= n - 1) {
+      ic = n - 2;
+    }
     const double t = r - ic;
     for (int q = 0; q < ntab; q++) {
       out[q][l] = tab[q][ic] + t * (tab[q][ic + 1] - tab[q][ic]);
@@ -544,38 +542,6 @@ static const int GS_IA_SRC[] = {
 static const int GS_BIAS_SRC[] = {
   FPTBIAS_D1D2, FPTBIAS_D1S2, FPTBIAS_D1P3
 };
-
-// -------------------------------------------------------------------------
-// Forward declarations of the per-probe batch table readers (defined next
-// to their probes below). The real-space functions above the definitions
-// (xi_pm_tomo, w_gammat_tomo, ...) call them to fill C_l at every integer
-// multipole from the cached interpolation tables.
-// -------------------------------------------------------------------------
-
-void C_ss_tomo_limber_fill(
-    const int nz,                       // tomographic pair index (0..shear_Npowerspectra-1)
-    const int lmin,                     // first multipole to fill (inclusive)
-    const int lmax,                     // last multipole to fill (exclusive)
-    const double* restrict ln_ell,      // precomputed log(l) array, indexed by l
-    double* restrict out_EE,            // output EE C_l array, indexed by l
-    double* restrict out_BB             // output BB C_l array, indexed by l
-  );
-
-void C_gs_tomo_limber_fill(
-    const int nz,
-    const int lmin,
-    const int lmax,
-    const double* RESTRICT ln_ell,
-    double* RESTRICT out
-  );
-
-void C_gg_tomo_limber_fill(
-    const int nz,
-    const int lmin,
-    const int lmax,
-    const double* RESTRICT ln_ell,
-    double* RESTRICT out
-  );
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
@@ -888,7 +854,8 @@ double xi_pm_tomo(
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
 
   const int NSIZE = tomo.shear_Npowerspectra;
@@ -1105,7 +1072,9 @@ double xi_pm_tomo(
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
       fdiff2(cache[4], Ntable.random) ||
-      cache[5] != (uint64_t) NSIZE)
+      cache[5] != (uint64_t) NSIZE ||
+      fdiff2(cache[6], (uint64_t) include_halo_IA) ||
+      fdiff2(cache[7], nuisance.random_ia_halo))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1129,7 +1098,8 @@ double xi_pm_tomo(
       }
     }
     else {
-      log_fatal("NonLimber not implemented"); exit(1);
+      log_fatal("NonLimber not implemented");
+      exit(1);
     }
     legendre_sums_xipm(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX,
                        Glpm[0], Glpm[1], Cl[0], Cl[1], xipm[0], xipm[1]);
@@ -1139,18 +1109,23 @@ double xi_pm_tomo(
     cache[3] = redshift.random_shear;
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) NSIZE;
+    cache[6] = (uint64_t) include_halo_IA;
+    cache[7] = nuisance.random_ia_halo;
   }
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d", nt); exit(1); 
+    log_fatal("error in selecting bin number nt = %d", nt);
+    exit(1);
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   const int ntomo = N_shear(ni, nj); // flat pair index of (ni, nj)
   const int q = ntomo*Ntable.Ntheta + nt;
   if (q < 0 || q > NSIZE*Ntable.Ntheta - 1) {
-    log_fatal("internal logic error in selecting bin number"); exit(1);
+    log_fatal("internal logic error in selecting bin number");
+    exit(1);
   }
   return (pm > 0) ? xipm[0][q] : xipm[1][q];
 }
@@ -1351,7 +1326,9 @@ double w_gammat_tomo(
     }
 
     free(P);
-    if (Cl != NULL) free(Cl);
+    if (Cl != NULL) {
+      free(Cl);
+    }
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
   }
 
@@ -1370,7 +1347,10 @@ double w_gammat_tomo(
       cache[8] != (uint64_t) NSIZE ||
       // the (lens, source) pair behind each spectrum index: a new
       // pair list of the same length moves every entry
-      fdiff2(cache[9], tomo.random_ggl))
+      fdiff2(cache[9], tomo.random_ggl) ||
+      fdiff2(cache[10], (uint64_t) include_HOD_GX) ||
+      fdiff2(cache[11], (uint64_t) include_halo_IA) ||
+      fdiff2(cache[12], nuisance.random_ia_halo))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1418,6 +1398,9 @@ double w_gammat_tomo(
     cache[7] = nuisance.random_galaxy_bias;
     cache[8] = (uint64_t) NSIZE;
     cache[9] = tomo.random_ggl;
+    cache[10] = (uint64_t) include_HOD_GX;
+    cache[11] = (uint64_t) include_halo_IA;
+    cache[12] = nuisance.random_ia_halo;
     cache_limber = limber;
     cache_tol = nonlimber_tolerance_gs();
   }
@@ -1676,7 +1659,8 @@ double w_gg_tomo(
       // the early-exit tolerance by value: setting it and setting it
       // back must rebuild w_vec both times (init_nonlimber_tolerance)
       cache_tol != nonlimber_tolerance_gg() ||
-      cache[6] != (uint64_t) NSIZE)
+      cache[6] != (uint64_t) NSIZE ||
+      fdiff2(cache[7], (uint64_t) include_HOD_GX))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1745,6 +1729,7 @@ double w_gg_tomo(
     cache[4] = nuisance.random_galaxy_bias;
     cache[5] = redshift.random_shear;
     cache[6] = (uint64_t) NSIZE;
+    cache[7] = (uint64_t) include_HOD_GX;
     cache_limber = limber;
     cache_ggdd = ggdd;
     cache_tol = nonlimber_tolerance_gg();
@@ -1759,10 +1744,12 @@ double w_gg_tomo(
       nj < 0 || 
       nj > redshift.clustering_nbin - 1)
   {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   if (ni != nj) {
-    log_fatal("ni != nj tomography not supported"); exit(1);
+    log_fatal("ni != nj tomography not supported");
+    exit(1);
   }
   const int q = ni * Ntable.Ntheta + nt;
   if (q  < 0 || q > NSIZE*Ntable.Ntheta - 1) {
@@ -2201,7 +2188,8 @@ double C_ss_tomo_limber_nointerp(
 {
   if (ni < 0 || ni > redshift.shear_nbin -1 ||
       nj < 0 || nj > redshift.shear_nbin -1) {
-    log_fatal("invalid bin input (ni, nj) = (%d, %d)", ni, nj); exit(1);
+    log_fatal("invalid bin input (ni, nj) = (%d, %d)", ni, nj);
+    exit(1);
   }
   const int NSIZE = tomo.shear_Npowerspectra;
   double** tmp_EE = (double**) malloc2d(NSIZE, 1);
@@ -2332,7 +2320,6 @@ static void C_ss_tomo_limber_work(
 
   double limTATT[3];
   if (nuisance.IA_MODEL == IA_MODEL_TATT) {
-    FPT_IA_tables();
     limTATT[0] = log(FPTIA.krange[RANGE_MIN]);
     limTATT[1] = log(FPTIA.krange[RANGE_MAX]);
     limTATT[2] = (limTATT[1] - limTATT[0])/FPTIA.N;
@@ -2612,7 +2599,9 @@ void C_ss_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
     cache[0] = Ntable.random;
@@ -2640,7 +2629,8 @@ void C_ss_tomo_limber_nointerp_ells(
     }
   }
 
-  free(tmp); free_cosmo_nodes(&cn);
+  free(tmp);
+  free_cosmo_nodes(&cn);
 }
 
 // ---------------------------------------------------------------------------
@@ -2801,7 +2791,6 @@ void dC_ss_dlnk_tomo_limber_work(
 
   double limTATT[3];
   if (nuisance.IA_MODEL == IA_MODEL_TATT) {
-    FPT_IA_tables();
     limTATT[0] = log(FPTIA.krange[RANGE_MIN]);
     limTATT[1] = log(FPTIA.krange[RANGE_MAX]);
     limTATT[2] = (limTATT[1] - limTATT[0])/FPTIA.N;
@@ -3202,7 +3191,9 @@ double C_ss_tomo_limber(
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.);
     
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double***) malloc3d(2, tomo.shear_Npowerspectra, nell);
     zero3d(table, 2, tomo.shear_Npowerspectra, nell);
 
@@ -3222,11 +3213,15 @@ double C_ss_tomo_limber(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
 
-    if (lx != NULL) free(lx);
+    if (lx != NULL) {
+      free(lx);
+    }
     lx = (double*) malloc1d(nell);
     for (int i = 0; i < nell; i++) {
       lx[i] = exp(lim[0] + i * lim[2]);
@@ -3245,11 +3240,26 @@ double C_ss_tomo_limber(
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
     //                computed once - no search of any kind at refill
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
@@ -3259,6 +3269,10 @@ double C_ss_tomo_limber(
         lxc[i] = exp(lim[0] + i*dlnc);
       }
       qidx = (int*) malloc(sizeof(int) * nell);
+      if (NULL == qidx) {
+        log_fatal("coarse multipole index allocation failed");
+        exit(1);
+      }
       qdel = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // Where does fine node i sit on the coarse grid? Both grids
@@ -3654,7 +3668,8 @@ double C_gs_tomo_limber_nointerp(
 {
   if (nl < 0 || nl > redshift.clustering_nbin - 1 ||
       ns < 0 || ns > redshift.shear_nbin - 1) {
-    log_fatal("invalid bin input (nl, ns) = (%d, %d)", nl, ns); exit(1);
+    log_fatal("invalid bin input (nl, ns) = (%d, %d)", nl, ns);
+    exit(1);
   }
   const int nz = N_ggl(nl, ns);
   if (nz < 0) {
@@ -3817,6 +3832,7 @@ static void C_gs_tomo_limber_work(
   if (1 == include_RSD_GS && 0 == hod) {
     rsd = 1;
   }
+  const double chi_a_min = (1 == rsd) ? chi(limits.a_min) : 0.0;
   {
     const cosmo_nodes* cn = &cn_all[0];
     const double a    = cn->data[CN_A][0];
@@ -3920,13 +3936,11 @@ static void C_gs_tomo_limber_work(
     exit(1);
   }
   if (tatt) {
-    FPT_IA_tables();
     limTATT[0] = log(FPTIA.krange[RANGE_MIN]);
     limTATT[1] = log(FPTIA.krange[RANGE_MAX]);
     limTATT[2] = (limTATT[1] - limTATT[0])/FPTIA.N;
   }
   if (1 == nonlinear_bias) {
-    FPT_bias_tables();
     limbias[0] = log(FPTbias.krange[RANGE_MIN]);
     limbias[1] = log(FPTbias.krange[RANGE_MAX]);
     limbias[2] = (limbias[1] - limbias[0])/FPTbias.N;
@@ -4024,6 +4038,11 @@ static void C_gs_tomo_limber_work(
           const double fK = cn->data[CN_FK][p];
           const double ell = lx[i] + 0.5;
           const double k = ell / fK;
+          // The second RSD radius can lie beyond the distance table.
+          // As for gg, leave every spectrum at this node zero in that case.
+          if (1 == rsd && (ell + 1.0)/k > chi_a_min) {
+            continue;
+          }
           const double lnk = log(k);
           // Linear term: the separable spectrum of the FFTLog term,
           // (D(a)/D(a_piv))^2 * P_lin(k, a_piv) anchored per lens bin,
@@ -4048,9 +4067,8 @@ static void C_gs_tomo_limber_work(
           // orders, so the extended-Limber W_RSD (radial_weights.c)
           // combines n(z)*H*f at the j_l peak chi_0 = (l+1/2)/k and at
           // the j_{l+1} peak chi_1 = (l+3/2)/k (here ell = l + 1/2,
-          // so chi_0 = ell/k and chi_1 = (ell+1)/k). The gg and gk
-          // copies of this recipe add a reach mask (see
-          // C_gg_tomo_limber_work).
+          // so chi_0 = ell/k and chi_1 = (ell+1)/k). The check above
+          // keeps both radii within the tabulated range.
           if (1 == rsd) {
             const double chi_0 = ell/k;
             const double chi_1 = (ell + 1.0)/k;
@@ -4280,7 +4298,11 @@ static void C_gs_tomo_limber_work(
       }
     }
   }
-  free(WB); free(WC); free(KIA); free(KPN); free(ZERO);
+  free(WB);
+  free(WC);
+  free(KIA);
+  free(KPN);
+  free(ZERO);
   if (KH != NULL) {
     free(KH);
   }
@@ -4359,7 +4381,9 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gs,
         2, "integration_accuracy_gs");
     cache[0] = Ntable.random;
@@ -4370,10 +4394,12 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
     cn_all[zl] = create_cosmo_nodes_lens(zl, w);
   }
   if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell); exit(1);
+    log_fatal("nell = %d <= 0", nell);
+    exit(1);
   }
   if (NULL == out && NULL == out_lin) {
-    log_fatal("no output requested"); exit(1);
+    log_fatal("no output requested");
+    exit(1);
   }
 
   double** tmp_table = NULL;
@@ -4415,7 +4441,8 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
   if (NULL != tmp_lin) {
     free(tmp_lin);
   }
-  free(ep1); free(ep2);
+  free(ep1);
+  free(ep2);
 
   for (int zl = 0; zl < redshift.clustering_nbin; zl++) {
     free_cosmo_nodes(&cn_all[zl]);
@@ -4525,7 +4552,8 @@ void C_gs_tomo_limber_nointerp_batch(
     }
   }
 
-  free(tmp); free(lx);
+  free(tmp);
+  free(lx);
 }
 
 // ---------------------------------------------------------------------------
@@ -4637,7 +4665,9 @@ double C_gs_tomo_limber(
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.0);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double**) malloc2d(tomo.ggl_Npowerspectra, nell);
     zero2d(table, tomo.ggl_Npowerspectra, nell);
 
@@ -4657,15 +4687,23 @@ double C_gs_tomo_limber(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gs,
         2, "integration_accuracy_gs");
 
-    if (lx != NULL) free(lx);
+    if (lx != NULL) {
+      free(lx);
+    }
     lx = (double*) malloc1d(nell);
-    if (ep != NULL) free(ep);
+    if (ep != NULL) {
+      free(ep);
+    }
     ep = (double*) malloc1d(nell);
-    if (ep2 != NULL) free(ep2);
+    if (ep2 != NULL) {
+      free(ep2);
+    }
     ep2 = (double*) malloc1d(nell);
 
     // Curved-sky (extended Limber) ell prefactors, tabulated per node
@@ -4709,13 +4747,34 @@ double C_gs_tomo_limber(
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
     //                computed once - no search of any kind at refill
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (epc  != NULL) { free(epc);  epc  = NULL; }
-    if (ep2c != NULL) { free(ep2c); ep2c = NULL; }
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (epc != NULL) {
+      free(epc);
+      epc = NULL;
+    }
+    if (ep2c != NULL) {
+      free(ep2c);
+      ep2c = NULL;
+    }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nc = Ntable.N_ell[NODES_COARSE];
     ncoarse = (nc > 3 && nc < nell) ? nc : 0;
     if (ncoarse > 0) {
@@ -4731,6 +4790,10 @@ double C_gs_tomo_limber(
         ep2c[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
       }
       qidx = (int*) malloc(sizeof(int) * nell);
+      if (NULL == qidx) {
+        log_fatal("coarse multipole index allocation failed");
+        exit(1);
+      }
       qdel = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // Where does fine node i sit on the coarse grid? Both grids
@@ -5743,9 +5806,15 @@ static void C_gg_tomo_limber_work(
       }
     }
   }
-  free(WB); free(KG); free(KPN);
-  if (WO != NULL) free(WO);
-  if (KB != NULL) free(KB);
+  free(WB);
+  free(KG);
+  free(KPN);
+  if (WO != NULL) {
+    free(WO);
+  }
+  if (KB != NULL) {
+    free(KB);
+  }
   if (KH != NULL) {
     free(KH);
   }
@@ -5828,7 +5897,9 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
                          (hdi <= 4) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(szint, Ntable.integration_accuracy_gg,
         2, "integration_accuracy_gg");
     cache[0] = Ntable.random;
@@ -5839,11 +5910,13 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
     exit(1);
   }
   if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell); exit(1);
+    log_fatal("nell = %d <= 0", nell);
+    exit(1);
   }
   if (NULL == out && NULL == out_lin &&
       NULL == out_dd && NULL == out_dd_lin) {
-    log_fatal("no output requested"); exit(1);
+    log_fatal("no output requested");
+    exit(1);
   }
 
   cosmo_nodes cn_all[redshift.clustering_nbin];
@@ -5851,10 +5924,12 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
     const double amin = amin_lens(zl);
     const double amax = amax_lens(zl);
     if (!(amin>0) || !(amin<1) || !(amax>0) || !(amax<1)) {
-      log_fatal("0 < amin/amax < 1 not true"); exit(1);
+      log_fatal("0 < amin/amax < 1 not true");
+      exit(1);
     }
     if (!(amin < amax)) {
-      log_fatal("amin < amax not true"); exit(1);
+      log_fatal("amin < amax not true");
+      exit(1);
     }
     cn_all[zl] = create_cosmo_nodes_lens(zl, w);
   }
@@ -5990,7 +6065,8 @@ void C_gg_tomo_limber_nointerp_batch(
       Cl[k][lmin+i] = tmp[k][i];
     }
   }
-  free(tmp); free(lx);
+  free(tmp);
+  free(lx);
 }
 
 // ---------------------------------------------------------------------------
@@ -6086,7 +6162,9 @@ double C_gg_tomo_limber(
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0]) / ((double) nell - 1.0);
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double**) malloc2d(NSIZE, nell);
 
     gg_.tab    = table;
@@ -6126,10 +6204,12 @@ double C_gg_tomo_limber(
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1 ||
       nj < 0 || nj > redshift.clustering_nbin - 1) {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   if (ni != nj) {
-    log_fatal("cross-tomography not supported"); exit(1);
+    log_fatal("cross-tomography not supported");
+    exit(1);
   }
   const double lnl = log(l);
   if (lnl < lim[0]) {
@@ -6378,7 +6458,9 @@ const gsl_integration_glfixed_table* gg_pair_glrule(void)
     // magnification foreground, create_cosmo_nodes_lens_pair), so the
     // scaled order times four must fit an int.
     const int nsize_integration = (hdi < 126) ? 128 + 64*hdi : 8192;
-    if (w != NULL) gsl_integration_glfixed_table_free(w);
+    if (w != NULL) {
+      gsl_integration_glfixed_table_free(w);
+    }
     w = malloc_gslint_glfixed_scaled(nsize_integration,
         Ntable.integration_accuracy_gg, 4, "integration_accuracy_gg");
     cache[0] = Ntable.random;
@@ -6668,6 +6750,10 @@ void C_gg_cross_tomo_limber_work(
   const int npairs = gg_cross_npairs;
   if (npairs <= 0) {
     log_fatal("C_gg_cross_tomo_limber_work called with no pair list");
+    exit(1);
+  }
+  if (nell <= 0) {
+    log_fatal("nell = %d must be positive", nell);
     exit(1);
   }
   if (1 == include_HOD_GX) {
@@ -7214,6 +7300,14 @@ void C_gg_cross_tomo_limber_nointerp_ells(
   )
 {
   const int npairs = gg_cross_npairs;
+  if (npairs <= 0) {
+    log_fatal("C_gg_cross_tomo_limber_nointerp_ells needs a pair list");
+    exit(1);
+  }
+  if (nell <= 0) {
+    log_fatal("nell = %d must be positive", nell);
+    exit(1);
+  }
   // the pair panels' Gauss-Legendre rule (gg_pair_glrule: cached,
   // owned there, never freed here)
   const gsl_integration_glfixed_table* w = gg_pair_glrule();

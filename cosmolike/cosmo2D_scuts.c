@@ -1,19 +1,10 @@
 #include <complex.h>
-#include <assert.h>
-#include <gsl/gsl_spline.h>
 #include <gsl/gsl_math.h>
-#include <gsl/gsl_sf.h>
 #include <math.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-
-#include <gsl/gsl_sum.h>
-#include <gsl/gsl_integration.h>
 
 #include "bias.h"
 #include "basics.h"
-#include "cfastpt/cfastpt.h"
 #include "cosmo3D.h"
 #include "cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_fkem.h"
@@ -22,7 +13,6 @@
 #include "cosmo2D_scuts.h"
 #include "cosmolike/halo_model/halo.h"
 #include "IA.h"
-#include "pt_cfastpt.h"
 #include "radial_weights.h"
 #include "redshift_spline.h"
 #include "structs.h"
@@ -123,8 +113,12 @@
 //                [3..5] = ln k (min, max, step)
 //   nlnk, nell - node counts along ln k and ln l
 // ---------------------------------------------------------------------------
-static struct { double**** tab; double lim[6]; int nlnk; int nell; }
-    dCss_ = {0};
+static struct {
+  double**** tab;
+  double lim[6];
+  int nlnk;
+  int nell;
+} dCss_ = {0};
 
 // basics.h supplies SIMDe in both optimized and debug builds. A v4d
 // holds four doubles side by side, its lanes 0, 1, 2, 3 (one AVX2
@@ -180,17 +174,17 @@ void limber_krow_blend(
     const double** restrict row0, // left k-row per plane [ntab][nell]
     const double** restrict row1, // right k-row per plane [ntab][nell]
     double** restrict out,        // output rows [ntab][nell]
-    const double t,               // fixed blend weight
+    const double weight,          // fixed blend weight
     const int nell                // row length
   )
 {
-  // the blend weight t in all four lanes (set1 copies one scalar into
+  // the blend weight in all four lanes (set1 copies one scalar into
   // every lane): every entry of every row uses the same k-bracket weight
-  const v4d vt = simde_mm256_set1_pd(t); // the weight in all 4 lanes
-  for (int q = 0; q < ntab; q++) {
-    const double* restrict a = row0[q];
-    const double* restrict b = row1[q];
-    double* restrict o = out[q];
+  const v4d vt = simde_mm256_set1_pd(weight); // weight in all 4 lanes
+  for (int plane = 0; plane < ntab; plane++) {
+    const double* restrict left_row = row0[plane];
+    const double* restrict right_row = row1[plane];
+    double* restrict out_row = out[plane];
 
     // scalar:
     //   for (int i = 0; i < nell; i++) {
@@ -206,21 +200,23 @@ void limber_krow_blend(
     for (; i <= nell - 4; i += 4) { // 4 entries per iteration
       // a[i..i+3]: the lower k-row at ell nodes i..i+3 (loadu reads
       // four consecutive doubles; no aligned address is required)
-      const v4d v0 = simde_mm256_loadu_pd(a + i);
+      const v4d v0 = simde_mm256_loadu_pd(left_row + i);
 
       // b[i..i+3]: the upper k-row at the same ell nodes
-      const v4d v1 = simde_mm256_loadu_pd(b + i);
+      const v4d v1 = simde_mm256_loadu_pd(right_row + i);
 
       // o[i..i+3] = a[i] + t*(b[i] - a[i]), the nested calls evaluated
       // inside out: sub_pd forms b[i] - a[i] on each lane; fmadd_pd
       // multiplies that by t and adds a[i] (one rounding with x86 FMA;
       // on arm64 the product is rounded, then the sum - see the
       // header); storeu_pd writes the four lanes to o[i..i+3]
-      simde_mm256_storeu_pd(o + i,
-        simde_mm256_fmadd_pd(vt, simde_mm256_sub_pd(v1, v0), v0));
+      const v4d delta = simde_mm256_sub_pd(v1, v0);
+      const v4d blended = simde_mm256_fmadd_pd(vt, delta, v0);
+      simde_mm256_storeu_pd(out_row + i, blended);
     }
     for (; i < nell; i++) { // scalar tail
-      o[i] = a[i] + t*(b[i] - a[i]);
+      out_row[i] = left_row[i] +
+                   weight*(right_row[i] - left_row[i]);
     }
   }
 }
@@ -327,7 +323,9 @@ double dC_ss_dlnk_tomo_limber(
     lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double****) malloc4d(2, tomo.shear_Npowerspectra, nlnk, nell);
 
     dCss_.tab = table;
@@ -337,12 +335,16 @@ double dC_ss_dlnk_tomo_limber(
     dCss_.nlnk = nlnk;
     dCss_.nell = nell;
   
-    if (lnkx != NULL) free(lnkx);
+    if (lnkx != NULL) {
+      free(lnkx);
+    }
     lnkx = (double*) malloc1d(nlnk);
     for (int f=0; f<nlnk; f++) {
       lnkx[f] = lim[3] + f*lim[5];
     }
-    if (lxv != NULL) free(lxv);
+    if (lxv != NULL) {
+      free(lxv);
+    }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
       lxv[i] = exp(lim[0] + i*lim[2]);
@@ -356,9 +358,18 @@ double dC_ss_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    if (lnkc != NULL) {
+      free(lnkc);
+      lnkc = NULL;
+    }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
@@ -442,17 +453,24 @@ double dC_ss_dlnk_tomo_limber(
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   const int q = N_shear(ni, nj);
   if (q < 0 || q > tomo.shear_Npowerspectra - 1) {
-    log_fatal("internal logic error in selecting bin number"); exit(1);
+    log_fatal("internal logic error in selecting bin number");
+    exit(1);
+  }
+  if (!(k > 0.0) || !(l > 0.0)) {
+    return 0.0;
   }
   const double lnl = log(l);
   const double lnk = log(k);
-  return (lnk < lim[3] || lnk > lim[4]) ? 0.0 :
-         (lnl < lim[0] || lnl > lim[1]) ? 0.0 :
-         interpol2d((1==EE) ? table[0][q] : table[1][q],
+  if (lnk < lim[3] || lnk > lim[4] ||
+      lnl < lim[0] || lnl > lim[1]) {
+    return 0.0;
+  }
+  return interpol2d((1 == EE) ? table[0][q] : table[1][q],
                     nlnk, lim[3], lim[4], lim[5], lnk,
                     nell, lim[0], lim[1], lim[2], lnl);
 }
@@ -548,15 +566,21 @@ double dlnC_ss_dlnk_tomo_limber(
     lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double****) malloc4d(2, tomo.shear_Npowerspectra, nlnk, nell);
   
-    if (lnkx != NULL) free(lnkx);
+    if (lnkx != NULL) {
+      free(lnkx);
+    }
     lnkx = (double*) malloc1d(nlnk);
     for (int f=0; f<nlnk; f++) {
       lnkx[f] = lim[3] + f*lim[5];
     }
-    if (lxv != NULL) free(lxv);
+    if (lxv != NULL) {
+      free(lxv);
+    }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
       lxv[i] = exp(lim[0] + i*lim[2]);
@@ -570,9 +594,18 @@ double dlnC_ss_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    if (lnkc != NULL) {
+      free(lnkc);
+      lnkc = NULL;
+    }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
@@ -636,17 +669,24 @@ double dlnC_ss_dlnk_tomo_limber(
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   const int q = N_shear(ni, nj);
   if (q < 0 || q > tomo.shear_Npowerspectra - 1) {
-    log_fatal("internal logic error in selecting bin number"); exit(1);
+    log_fatal("internal logic error in selecting bin number");
+    exit(1);
+  }
+  if (!(k > 0.0) || !(l > 0.0)) {
+    return 0.0;
   }
   const double lnl = log(l);
   const double lnk = log(k);
-  return (lnk < lim[3] || lnk > lim[4]) ? 0.0 :
-         (lnl < lim[0] || lnl > lim[1]) ? 0.0 :
-         interpol2d((1==EE) ? table[0][q] : table[1][q],
+  if (lnk < lim[3] || lnk > lim[4] ||
+      lnl < lim[0] || lnl > lim[1]) {
+    return 0.0;
+  }
+  return interpol2d((1 == EE) ? table[0][q] : table[1][q],
                     nlnk, lim[3], lim[4], lim[5], lnk,
                     nell, lim[0], lim[1], lim[2], lnl);
 }
@@ -792,8 +832,8 @@ void RF_C_ss_tomo_limber_work(
     double**** table       // output [2][NSIZE][nkmax][nl]: EE and BB
   )
 {
-  if (nkmax <= 0) {
-    log_fatal("nkmax = %d must be positive", nkmax);
+  if (nkmax <= 0 || nl <= 0) {
+    log_fatal("nkmax = %d and nl = %d must be positive", nkmax, nl);
     exit(1);
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
@@ -826,27 +866,28 @@ void RF_C_ss_tomo_limber_work(
           for (int f = 1; f < nlnk; f++) {
             cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
           }
-          const double dden = cum[nlnk-1];
+          const double total_abs_int = cum[nlnk-1];
           for (int m = 0; m < nkmax; m++) {
-            const double L = lnkmaxx[m];
+            const double lnk_max = lnkmaxx[m];
             double num;
-            if (L <= lnk0) {
+            if (lnk_max <= lnk0) {
               num = 0.0;
             }
-            else if (L >= lnk1) {
-              num = dden;
+            else if (lnk_max >= lnk1) {
+              num = total_abs_int;
             }
             else {
-              const double r = (L - lnk0)/dx;
-              int j = (int) r; // interval's left node (uniform grid)
+              const double grid_pos = (lnk_max - lnk0)/dx;
+              int j = (int) grid_pos; // interval's left node (uniform grid)
               if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
                 j = nlnk - 2;
               }
               num = cum[j] +
-                    scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
+                    scuts_abs_lin_part(prof[j], prof[j+1], dx,
+                                       (grid_pos - j)*dx);
             }
-            table[ee][nz][m][i] = (fabs(dden) > 1e-300) ?
-                                  num/dden : 0.0;
+            table[ee][nz][m][i] = (fabs(total_abs_int) > 1e-300) ?
+                                  num/total_abs_int : 0.0;
           }
         }
       }
@@ -928,17 +969,22 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
   // zeroed): the monopole is excluded, so the sums start at lmin = 1
   const int lmin = 1;
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NULL == Glpm || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
   {
-    if (Glpm != NULL) free(Glpm);
+    if (Glpm != NULL) {
+      free(Glpm);
+    }
     Glpm = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX);
     
     double*** P = (double***) malloc3d(4, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
-    double** dPmin = P[2]; double** dPmax = P[3];
+    double** Pmin  = P[0];
+    double** Pmax  = P[1];
+    double** dPmin = P[2];
+    double** dPmax = P[3];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -988,8 +1034,10 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
           -l*(l-1.)*(2.-l)/2 * (xmin[i]*Pmin[i][l]-xmax[i]*Pmax[i][l])
           +l*(l-1.)/(2.*l+1) * (Pmin[i][l+1]-Pmax[i][l+1])
           +(4-l)*(dPmin[i][l]-dPmax[i][l])
-          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1] - Pmin[i][l-1] + Pmax[i][l-1])
-          +2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l] - Pmin[i][l] + Pmax[i][l])
+          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1]
+                   - Pmin[i][l-1] + Pmax[i][l-1])
+          +2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l]
+                     - Pmin[i][l] + Pmax[i][l])
           -2*(l+2)*(dPmin[i][l-1]-dPmax[i][l-1])
         )/(xmin[i]-xmax[i]);
 
@@ -998,15 +1046,19 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
           -l*(l-1.)*(2.-l)/2 * (xmin[i]*Pmin[i][l]-xmax[i]*Pmax[i][l])
           +l*(l-1.)/(2.*l+1)* (Pmin[i][l+1]-Pmax[i][l+1])
           +(4-l)*(dPmin[i][l]-dPmax[i][l])
-          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1] - Pmin[i][l-1] + Pmax[i][l-1])
-          -2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l] - Pmin[i][l] + Pmax[i][l])
+          +(l+2)*(xmin[i]*dPmin[i][l-1] - xmax[i]*dPmax[i][l-1]
+                   - Pmin[i][l-1] + Pmax[i][l-1])
+          -2*(l-1)*(xmin[i]*dPmin[i][l] - xmax[i]*dPmax[i][l]
+                     - Pmin[i][l] + Pmax[i][l])
           +2*(l+2)*(dPmin[i][l-1]-dPmax[i][l-1])
           )/(xmin[i]-xmax[i]);
       }
     }
     free(P);
 
-    if (ln_ell != NULL) free(ln_ell);
+    if (ln_ell != NULL) {
+      free(ln_ell);
+    }
     ln_ell = (double*) malloc1d(Ntable.LMAX);
     ln_ell[0] = 0.0; // unused (the sums start at lmin = 1)
     for (int l=1; l<Ntable.LMAX; l++) {
@@ -1014,10 +1066,14 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     }
     // per-call work arrays whose sizes only change with Ntable or the
     // tomography: allocated once here, overwritten on every call
-    if (dCgrid != NULL) free(dCgrid);
+    if (dCgrid != NULL) {
+      free(dCgrid);
+    }
     dCgrid = (double***) malloc3d(2, NSIZE, Ntable.N_ell[NODES_DENSE]);
     zero3d(dCgrid, 2, NSIZE, Ntable.N_ell[NODES_DENSE]);
-    if (cx != NULL) free(cx);
+    if (cx != NULL) {
+      free(cx);
+    }
     cx = (double***) malloc3d(2, NSIZE, Ntable.LMAX);
     zero3d(cx, 2, NSIZE, Ntable.LMAX);
     NSIZE_alloc = NSIZE;
@@ -1034,39 +1090,41 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     }
   }
   const double lnk = log(k);
-  if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) && lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
+  if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) &&
+      lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
     // build (or reuse) the cached dC table single-threaded before the
     // parallel loops below read it
     (void) dC_ss_dlnk_tomo_limber(k, (double) limits.LMIN_tab,
                                   Z1(0), Z2(0), 1);
     // dC_ss/dlnk at this k on the dC table's own multipole log-grid.
-    // la/ldx must reproduce the dC table's ln l grid (lim[0], lim[2])
+    // lnl_min/dlnl must reproduce the dC table's ln l grid (lim[0], lim[2])
     // exactly: the exact-node read here, and limber_fill_interp's
     // inverse map below, rely on the two grids being the same
     const int nell = Ntable.N_ell[NODES_DENSE];
-    const double la = 0.0; // ln(l = 1): the dC table's multipole grid start
-    const double ldx = (log(Ntable.LMAX + 1.) - la)/((double) nell - 1.);
+    const double lnl_min = 0.0; // ln(l = 1), first grid node
+    const double dlnl = (log(Ntable.LMAX + 1.) - lnl_min)
+                        / ((double) nell - 1.);
     // At fixed k the bilinear table read at an exact ell node is one
     // fixed-weight blend of the two bracketing k-rows - the same
-    // weight tk for every (pair, ell) entry - so read the rows
+    // weight k_frac for every (pair, ell) entry - so read the rows
     // through the dCss_ struct instead of one scalar lookup per
     // entry (cache-key checks, bin mapping, bilinear read, nell x
     // pairs times per k)
-    const double rk = (log(k) - dCss_.lim[3])/dCss_.lim[5];
-    int fk = (int) rk;
-    if (fk > dCss_.nlnk - 2) { // 1-ulp division overshoot near kmax
-      fk = dCss_.nlnk - 2;
+    const double k_pos = (log(k) - dCss_.lim[3])/dCss_.lim[5];
+    int k_idx = (int) k_pos;
+    if (k_idx > dCss_.nlnk - 2) { // 1-ulp division overshoot near kmax
+      k_idx = dCss_.nlnk - 2;
     }
-    const double tk = rk - fk;
+    const double k_frac = k_pos - k_idx;
     // SIMDe-vectorized fixed-weight blend (limber_krow_blend, the
     // limber_fill_interp companion), both planes per pair at once
     #pragma omp parallel for schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
-      const double* r0[2] = {dCss_.tab[0][nz][fk], dCss_.tab[1][nz][fk]};
-      const double* r1[2] = {dCss_.tab[0][nz][fk+1],
-                             dCss_.tab[1][nz][fk+1]};
+      const double* r0[2] = {dCss_.tab[0][nz][k_idx], dCss_.tab[1][nz][k_idx]};
+      const double* r1[2] = {dCss_.tab[0][nz][k_idx+1],
+                             dCss_.tab[1][nz][k_idx+1]};
       double* out2[2] = {dCgrid[0][nz], dCgrid[1][nz]};
-      limber_krow_blend(2, r0, r1, out2, tk, nell);
+      limber_krow_blend(2, r0, r1, out2, k_frac, nell);
     }
     // gather onto every integer multipole (vectorized linear interpolation)
     #pragma omp parallel for schedule(static)
@@ -1074,7 +1132,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
       const double* tab2[2] = {dCgrid[0][nz], dCgrid[1][nz]};
       double* out2[2] = {cx[0][nz], cx[1][nz]};
       limber_fill_interp(2, tab2, out2, lmin, Ntable.LMAX, ln_ell,
-                         la, 1.0/ldx, nell);
+                         lnl_min, 1.0/dlnl, nell);
     }
     // the grouped xi+- sums of xi_pm_tomo (cosmo2D.c): same sums, 2 pairs
     // x 4 theta bins per pass over l instead of one (pair, theta) per pass
@@ -1099,6 +1157,9 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
           if (fabs(ans[p][q])>1.e-50) {
             const double xipm = xi_pm_tomo(1 - p, i, Z1(nz), Z2(nz), 1);
             ans[p][q] = (fabs(xipm) > 1.e-50) ? dxipmdlnk/xipm : 0.0;
+          }
+          else {
+            ans[p][q] = 0.0;
           }
         }
       }
@@ -1174,6 +1235,10 @@ double dlnxi_dlnk_pm_tomo(
   static double*** tabc = NULL; // coarse dlnxi values
   static double*** cspl = NULL; // natural-cubic-spline c coefficients
   const int NSIZE = tomo.shear_Npowerspectra;
+  if (Ntable.Ntheta <= 0) {
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
+  }
   // one row per shear pair: cache[5] holds the pair count of the tables
   if (NULL == table ||
       fdiff2(cache[4], Ntable.random) ||
@@ -1182,7 +1247,9 @@ double dlnxi_dlnk_pm_tomo(
     lim[0] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
     lim[1] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[2] = (lim[1] - lim[0]) / ((double) nlnk - 1.);
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double***) malloc3d(2, NSIZE*Ntable.Ntheta, nlnk);
 
     // Coarse-grid workspace: allocations live here, in the Ntable
@@ -1193,10 +1260,22 @@ double dlnxi_dlnk_pm_tomo(
     // scale-cut k knob gates both grids
     // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
     // > 3 because a natural cubic spline needs 4 nodes).
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
     dkc = (lim[1] - lim[0]) / ((double) nkc - 1.0);
@@ -1311,20 +1390,29 @@ double dlnxi_dlnk_pm_tomo(
     cache[5] = (uint64_t) NSIZE;
   }
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d", nt); exit(1);
+    log_fatal("error in selecting bin number nt = %d", nt);
+    exit(1);
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1 ||
       nj < 0 || nj > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj); exit(1);
+    log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
+    exit(1);
   }
   const int ntomo = N_shear(ni, nj);
   const int q = ntomo*Ntable.Ntheta + nt;
   if (q < 0 || q > NSIZE*Ntable.Ntheta - 1) {
-    log_fatal("internal logic error in selecting bin number"); exit(1);
+    log_fatal("internal logic error in selecting bin number");
+    exit(1);
+  }
+  if (!(k > 0.0)) {
+    return 0.0;
   }
   const double lnk = log(k);
-  return (lnk < lim[0] || lnk > lim[1]) ? 0.0 :
-         interpol1d((pm>0)?table[0][q]:table[1][q],nlnk,lim[0],lim[1],lim[2],lnk);
+  if (lnk < lim[0] || lnk > lim[1]) {
+    return 0.0;
+  }
+  return interpol1d((pm > 0) ? table[0][q] : table[1][q],
+                    nlnk, lim[0], lim[1], lim[2], lnk);
 }
 
 // ---------------------------------------------------------------------------
@@ -1403,7 +1491,8 @@ void RF_xi_tomo_limber_work(
     exit(1);
   }
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
   const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
@@ -1435,26 +1524,28 @@ void RF_xi_tomo_limber_work(
           for (int f = 1; f < nlnk; f++) {
             cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
           }
-          const double dden = cum[nlnk-1];
+          const double total_abs_int = cum[nlnk-1];
           for (int m = 0; m < nkmax; m++) {
-            const double L = lnkmaxx[m];
+            const double lnk_max = lnkmaxx[m];
             double num;
-            if (L <= lnk0) {
+            if (lnk_max <= lnk0) {
               num = 0.0;
             }
-            else if (L >= lnk1) {
-              num = dden;
+            else if (lnk_max >= lnk1) {
+              num = total_abs_int;
             }
             else {
-              const double r = (L - lnk0)/dx;
-              int j = (int) r; // interval's left node (uniform grid)
+              const double grid_pos = (lnk_max - lnk0)/dx;
+              int j = (int) grid_pos; // interval's left node (uniform grid)
               if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
                 j = nlnk - 2;
               }
               num = cum[j] +
-                    scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
+                    scuts_abs_lin_part(prof[j], prof[j+1], dx,
+                                       (grid_pos - j)*dx);
             }
-            table[sp][nz][m][nt] = num/dden;
+            table[sp][nz][m][nt] = (fabs(total_abs_int) > 1e-300) ?
+                                  num/total_abs_int : 0.0;
           }
         }
       }
@@ -1560,6 +1651,10 @@ void C_gg_kwindow_tomo_ells(
   )
 {
   const int NSIZE  = tomo.clustering_Npowerspectra;
+  if (NSIZE <= 0) {
+    log_fatal("C_gg_kwindow_tomo_ells: no clustering spectra");
+    exit(1);
+  }
   const int npairs = get_gg_cross_npairs();
   if (npairs > 0 && NULL == outx) {
     log_fatal("C_gg_kwindow_tomo_ells: %d cross pairs and no output", npairs);
@@ -1705,6 +1800,10 @@ void gg_scale_cuts_tomo_ells_work(
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("gg_scale_cuts_tomo_ells_work: alpha = %e not in (0, 1)",
               alpha);
+    exit(1);
+  }
+  if (nell < 1 || !(ells[0] > 0.0)) {
+    log_fatal("gg_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
   }
   for (int i=1; i<nell; i++) {
@@ -1957,6 +2056,10 @@ void ss_scale_cuts_tomo_ells_work(
               alpha);
     exit(1);
   }
+  if (nell < 1 || !(ells[0] > 0.0)) {
+    log_fatal("ss_scale_cuts_tomo_ells_work: invalid band centers");
+    exit(1);
+  }
   for (int i=1; i<nell; i++) {
     if (!(ells[i] > ells[i-1])) {
       log_fatal("ss_scale_cuts_tomo_ells_work: band centers must be "
@@ -2067,6 +2170,10 @@ void gs_scale_cuts_tomo_ells_work(
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("gs_scale_cuts_tomo_ells_work: alpha = %e not in (0, 1)",
               alpha);
+    exit(1);
+  }
+  if (nell < 1 || !(ells[0] > 0.0)) {
+    log_fatal("gs_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
   }
   for (int i=1; i<nell; i++) {

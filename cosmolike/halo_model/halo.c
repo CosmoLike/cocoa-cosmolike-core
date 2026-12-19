@@ -1326,6 +1326,12 @@ static void hod_tables(void)
     if (a_upper > a_table_max) {
       a_upper *= 1.0 + 1.e-12; // rounding margin (see above)
     }
+    // With a histogram edge at z = 0 the raw endpoint is a = 1.
+    // fnu_params_at requires a < 1, even after rounding the last node.
+    // The lens kernels stop at z >= 0.001, well inside this limit.
+    if (a_upper >= 1.0) {
+      a_upper = 0.9999999;
+    }
     hod_.lim[0] = a_lower;
     hod_.lim[1] = a_upper;
     hod_.lim[2] = (hod_.lim[1] - hod_.lim[0])/((double) Ntable.N_a - 1.0);
@@ -1605,8 +1611,6 @@ double bgal(const int ni, const double a)
 //                         like.halo_model[0..1], Ntable.random
 //   nfw_table             the NFW f, G table nfw_, read by the rows
 //                         through nfw_um; key Ntable.random
-//   bias_norm             the HMx term of the I11 2-halo spectra
-//                         (matter); keys cosmology, Ntable
 //   ngal                  the hod_ tables of ngal and bgal (galaxies);
 //                         keys cosmology, Ntable, the HOD tag, the
 //                         clustering n(z), lens photo-z and source n(z)
@@ -1627,8 +1631,7 @@ double bgal(const int ni, const double a)
 //   k   - a wavenumber of the builder's k grid, (c/H0)^-1
 //   gas - must be 0; the thermal-SZ gas profiles are unsupported
 //   hod - 1 warms the galaxy number density and Pdelta for p_gm and
-//         p_gg. In halo_ia.c, ia_tables selects 0 to warm bias_norm and run
-//         without a lens HOD.
+//         p_gg. The IA tables need neither of those galaxy quantities.
 //
 // Returns:
 //   nothing
@@ -1651,10 +1654,6 @@ void halo_warmup(
     // 2-halo term Pdelta bgal: the hod_ tables and the Pdelta latch
     (void) ngal(0, a);
     (void) Pdelta(k, a);
-  }
-  else {
-    // 2-halo term I11^2 P_lin, I11 with the HMx share 1 - bias_norm
-    (void) bias_norm(a);
   }
 
   if (1 == gas) {

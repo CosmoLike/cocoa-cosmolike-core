@@ -350,12 +350,28 @@ void C_gg_cross_tomo_limber_nointerp_ells(
     const int nell,      // number of multipole values
     double** out         // output [gg_cross_npairs][nell]
   );
+// Read the cached spectra at every integer multipole in [lmin, lmax).
+void C_ss_tomo_limber_fill(
+    const int nz,                       // tomographic pair index (0..shear_Npowerspectra-1)
+    const int lmin,                     // first multipole to fill (inclusive)
+    const int lmax,                     // last multipole to fill (exclusive)
+    const double* RESTRICT ln_ell,      // precomputed log(l) array, indexed by l
+    double* RESTRICT out_EE,            // output EE C_l array, indexed by l
+    double* RESTRICT out_BB             // output BB C_l array, indexed by l
+  );
 void C_gs_tomo_limber_fill(
     const int nz,                    // tomographic pair index (0..ggl_Npowerspectra-1)
     const int lmin,                  // first multipole to fill (inclusive)
     const int lmax,                  // last multipole to fill (exclusive)
-    const double* restrict ln_ell,   // precomputed log(l) array, indexed by l
-    double* restrict out             // output C_l array, indexed by l
+    const double* RESTRICT ln_ell,   // precomputed log(l) array, indexed by l
+    double* RESTRICT out            // output C_l array, indexed by l
+  );
+void C_gg_tomo_limber_fill(
+    const int nz,
+    const int lmin,
+    const int lmax,
+    const double* RESTRICT ln_ell,
+    double* RESTRICT out
   );
 #endif
 #ifdef __cplusplus

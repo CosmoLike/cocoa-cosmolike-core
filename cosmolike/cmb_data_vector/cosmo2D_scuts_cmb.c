@@ -93,10 +93,22 @@ static void legendre_sums_filtered(
       const double* restrict pl3 = Pl[i3];
 
       // sum<a><b>: the sum of spectrum nz + a and theta bin i + b
-      double sum00 = 0.0, sum01 = 0.0, sum02 = 0.0, sum03 = 0.0;
-      double sum10 = 0.0, sum11 = 0.0, sum12 = 0.0, sum13 = 0.0;
-      double sum20 = 0.0, sum21 = 0.0, sum22 = 0.0, sum23 = 0.0;
-      double sum30 = 0.0, sum31 = 0.0, sum32 = 0.0, sum33 = 0.0;
+      double sum00 = 0.0;
+      double sum01 = 0.0;
+      double sum02 = 0.0;
+      double sum03 = 0.0;
+      double sum10 = 0.0;
+      double sum11 = 0.0;
+      double sum12 = 0.0;
+      double sum13 = 0.0;
+      double sum20 = 0.0;
+      double sum21 = 0.0;
+      double sum22 = 0.0;
+      double sum23 = 0.0;
+      double sum30 = 0.0;
+      double sum31 = 0.0;
+      double sum32 = 0.0;
+      double sum33 = 0.0;
 
       #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
                                    sum10,sum11,sum12,sum13,\
@@ -147,8 +159,12 @@ static void legendre_sums_filtered(
   }
 }
 
-static struct { double*** tab; double lim[6]; int nlnk; int nell; }
-    dCks_ = {0};
+static struct {
+  double*** tab;
+  double lim[6];
+  int nlnk;
+  int nell;
+} dCks_ = {0};
 
 
 // ---------------------------------------------------------------------------
@@ -247,7 +263,9 @@ double dC_ks_dlnk_tomo_limber(
     lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
 
     dCks_.tab = table;
@@ -257,12 +275,16 @@ double dC_ks_dlnk_tomo_limber(
     dCks_.nlnk = nlnk;
     dCks_.nell = nell;
 
-    if (lnkx != NULL) free(lnkx);
+    if (lnkx != NULL) {
+      free(lnkx);
+    }
     lnkx = (double*) malloc1d(nlnk);
     for (int f=0; f<nlnk; f++) {
       lnkx[f] = lim[3] + f*lim[5];
     }
-    if (lxv != NULL) free(lxv);
+    if (lxv != NULL) {
+      free(lxv);
+    }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
       lxv[i] = exp(lim[0] + i*lim[2]);
@@ -276,9 +298,18 @@ double dC_ks_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    if (lnkc != NULL) {
+      free(lnkc);
+      lnkc = NULL;
+    }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
@@ -339,7 +370,11 @@ double dC_ks_dlnk_tomo_limber(
     cache[5] = (uint64_t) redshift.shear_nbin;
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
+  }
+  if (!(l > 0.0) || !(k > 0.0)) {
+    return 0.0;
   }
   const double lnl = log(l);
   const double lnk = log(k);
@@ -439,15 +474,21 @@ double dlnC_ks_dlnk_tomo_limber(
     lim[4] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[5] = (lim[4] - lim[3]) / ((double) nlnk - 1.);
 
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
 
-    if (lnkx != NULL) free(lnkx);
+    if (lnkx != NULL) {
+      free(lnkx);
+    }
     lnkx = (double*) malloc1d(nlnk);
     for (int f=0; f<nlnk; f++) {
       lnkx[f] = lim[3] + f*lim[5];
     }
-    if (lxv != NULL) free(lxv);
+    if (lxv != NULL) {
+      free(lxv);
+    }
     lxv = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
       lxv[i] = exp(lim[0] + i*lim[2]);
@@ -461,9 +502,18 @@ double dlnC_ks_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) { free(lnkc); lnkc = NULL; }
-    if (lxc  != NULL) { free(lxc);  lxc  = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
+    if (lnkc != NULL) {
+      free(lnkc);
+      lnkc = NULL;
+    }
+    if (lxc != NULL) {
+      free(lxc);
+      lxc = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
@@ -524,7 +574,11 @@ double dlnC_ks_dlnk_tomo_limber(
     cache[5] = (uint64_t) redshift.shear_nbin;
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
+  }
+  if (!(l > 0.0) || !(k > 0.0)) {
+    return 0.0;
   }
   const double lnl = log(l);
   const double lnk = log(k);
@@ -594,8 +648,8 @@ void RF_C_ks_tomo_limber_work(
     double*** table        // output [NSIZE][nkmax][nl]
   )
 {
-  if (nkmax <= 0) {
-    log_fatal("nkmax = %d must be positive", nkmax);
+  if (nkmax <= 0 || nl <= 0) {
+    log_fatal("nkmax = %d and nl = %d must be positive", nkmax, nl);
     exit(1);
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
@@ -625,18 +679,18 @@ void RF_C_ks_tomo_limber_work(
         for (int f = 1; f < nlnk; f++) {
           cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
         }
-        const double dden = cum[nlnk-1];
+        const double total_abs_int = cum[nlnk-1];
         for (int m = 0; m < nkmax; m++) {
-          const double L = lnkmaxx[m];
+          const double lnk_max = lnkmaxx[m];
           double num;
-          if (L <= lnk0) {
+          if (lnk_max <= lnk0) {
             num = 0.0;
           }
-          else if (L >= lnk1) {
-            num = dden;
+          else if (lnk_max >= lnk1) {
+            num = total_abs_int;
           }
           else {
-            const double r = (L - lnk0)/dx;
+            const double r = (lnk_max - lnk0)/dx;
             int j = (int) r; // interval's left node (uniform grid)
             if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
               j = nlnk - 2;
@@ -644,7 +698,8 @@ void RF_C_ks_tomo_limber_work(
             num = cum[j] +
                   scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
           }
-          table[nz][m][i] = (fabs(dden) > 1e-300) ? num/dden : 0.0;
+          table[nz][m][i] = (fabs(total_abs_int) > 1e-300) ?
+            num/total_abs_int : 0.0;
         }
       }
     }
@@ -726,7 +781,8 @@ double* dlnw_ks_dlnk_tomo_nointerp(
   // zeroed): the monopole is excluded, so the sums start at lmin = 1
   const int lmin = 1;
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
   const int NSIZE = redshift.shear_nbin;
   if (NSIZE <= 0) {
@@ -735,11 +791,14 @@ double* dlnw_ks_dlnk_tomo_nointerp(
   }
   if (NULL == Pl || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
   {
-    if (Pl != NULL) free(Pl);
+    if (Pl != NULL) {
+      free(Pl);
+    }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
 
     double*** P = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX + 1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
+    double** Pmin = P[0];
+    double** Pmax = P[1];
 
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
@@ -776,10 +835,9 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     }
     free(P);
 
-    if (cmbf != NULL) free(cmbf);
-    cmbf = (double*) malloc1d(Ntable.LMAX);
-
-    if (ln_ell != NULL) free(ln_ell);
+    if (ln_ell != NULL) {
+      free(ln_ell);
+    }
     ln_ell = (double*) malloc1d(Ntable.LMAX);
     ln_ell[0] = 0.0; // unused (the sums start at lmin = 1)
     for (int l=1; l<Ntable.LMAX; l++) {
@@ -787,45 +845,58 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     }
     // per-call work arrays whose sizes only change with Ntable or the
     // tomography: allocated once here, overwritten on every call
-    if (dCgrid != NULL) free(dCgrid);
+    if (dCgrid != NULL) {
+      free(dCgrid);
+    }
     dCgrid = (double**) malloc2d(NSIZE, Ntable.N_ell[NODES_DENSE]);
     zero2d(dCgrid, NSIZE, Ntable.N_ell[NODES_DENSE]);
-    if (cx != NULL) free(cx);
+    if (cx != NULL) {
+      free(cx);
+    }
     cx = (double**) malloc2d(NSIZE, Ntable.LMAX);
     zero2d(cx, NSIZE, Ntable.LMAX);
     NSIZE_alloc = NSIZE;
     cache[4] = Ntable.random;
   }
-  // CMB filter, exactly as w_ks_tomo builds it. cache[6] tracks Ntable
-  // separately from the geometry block above, so a reallocation caused
-  // by an Ntable change also refills the filter. A reallocation caused
-  // only by a change of redshift.shear_nbin (NSIZE != NSIZE_alloc) does
-  // not: cmbf is then left unfilled.
-  if (fdiff2(cache[5], cmb.random) || fdiff2(cache[6], Ntable.random)) {
+  // The filter size follows LMAX, not the number of source bins.
+  const int rebuilt_cmbf = NULL == cmbf ||
+    fdiff2(cache[6], Ntable.random);
+  if (rebuilt_cmbf) {
+    if (cmbf != NULL) {
+      free(cmbf);
+    }
+    cmbf = (double*) malloc1d(Ntable.LMAX);
+  }
+  if (rebuilt_cmbf || fdiff2(cache[5], cmb.random)) {
     #pragma omp parallel for schedule(static)
     for (int l=0; l<Ntable.LMAX; l++) {
-      double f = beam_cmb(l);
+      double filter_val = beam_cmb(l);
       if (cmb.healpixwin_ncls > 0) {
-        f *= w_pixel(l);
+        filter_val *= w_pixel(l);
       }
-      cmbf[l] = f;
+      cmbf[l] = filter_val;
     }
     cache[5] = cmb.random;
     cache[6] = Ntable.random;
   }
   double* ans = (double*) calloc1d(NSIZE*Ntable.Ntheta);
+  if (!(k > 0.0)) {
+    return ans;
+  }
   const double lnk = log(k);
-  if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) && lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
+  if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) &&
+      lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
     // build (or reuse) the cached dC table single-threaded before the
     // parallel loops below read it
     (void) dC_ks_dlnk_tomo_limber(k, (double) limits.LMIN_tab, 0);
     // dC_ks/dlnk at this k on the dC table's own multipole log-grid.
-    // la/ldx must reproduce the dC table's ln l grid (lim[0], lim[2])
+    // These values reproduce the dC table's ln l grid (lim[0], lim[2])
     // exactly: the exact-node read here, and limber_fill_interp's
     // inverse map below, rely on the two grids being the same
     const int nell = Ntable.N_ell[NODES_DENSE];
-    const double la = 0.0; // ln(l = 1): the dC table's multipole grid start
-    const double ldx = (log(Ntable.LMAX + 1.) - la)/((double) nell - 1.);
+    const double lnl_min = 0.0; // ln(l = 1): the grid start
+    const double dlnl = (log(Ntable.LMAX + 1.) - lnl_min)/
+      ((double) nell - 1.);
     // the same fixed-weight two-row blend as the ss fill above, on
     // the dCks_ struct (one weight tk for every (bin, ell) entry)
     const double rk = (log(k) - dCks_.lim[3])/dCks_.lim[5];
@@ -849,7 +920,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
       const double* tab1[1] = {dCgrid[nz]};
       double* out1[1] = {cx[nz]};
       limber_fill_interp(1, tab1, out1, lmin, Ntable.LMAX, ln_ell,
-                         la, 1.0/ldx, nell);
+                         lnl_min, 1.0/dlnl, nell);
     }
     legendre_sums_filtered(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX,
                            Pl, cmbf, cx, ans);
@@ -870,6 +941,9 @@ double* dlnw_ks_dlnk_tomo_nointerp(
         if (fabs(ans[q]) > 1.e-50) {
           const double wks = w_ks_tomo(i, nz, 1);
           ans[q] = (fabs(wks) > 1.e-50) ? dwksdlnk/wks : 0.0;
+        }
+        else {
+          ans[q] = 0.0;
         }
       }
     }
@@ -944,7 +1018,8 @@ double dlnw_ks_dlnk_tomo(
   static double** cspl = NULL;  // natural-cubic-spline c coefficients
   const int NSIZE = redshift.shear_nbin;
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
   // one row per source bin: cache[6] holds the bin count of the tables
   if (NULL == table ||
@@ -954,7 +1029,9 @@ double dlnw_ks_dlnk_tomo(
     lim[0] = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
     lim[1] = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     lim[2] = (lim[1] - lim[0]) / ((double) nlnk - 1.);
-    if (table != NULL) free(table);
+    if (table != NULL) {
+      free(table);
+    }
     table = (double**) malloc2d(NSIZE*Ntable.Ntheta, nlnk);
 
     // Coarse-grid workspace: allocations live here, in the Ntable
@@ -965,10 +1042,22 @@ double dlnw_ks_dlnk_tomo(
     // scale-cut k knob gates both grids
     // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
     // > 3 because a natural cubic spline needs 4 nodes).
-    if (qidx != NULL) { free(qidx); qidx = NULL; }
-    if (qdel != NULL) { free(qdel); qdel = NULL; }
-    if (tabc != NULL) { free(tabc); tabc = NULL; }
-    if (cspl != NULL) { free(cspl); cspl = NULL; }
+    if (qidx != NULL) {
+      free(qidx);
+      qidx = NULL;
+    }
+    if (qdel != NULL) {
+      free(qdel);
+      qdel = NULL;
+    }
+    if (tabc != NULL) {
+      free(tabc);
+      tabc = NULL;
+    }
+    if (cspl != NULL) {
+      free(cspl);
+      cspl = NULL;
+    }
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     nkc = (nk_int > 3 && nk_int < nlnk) ? nk_int : nlnk;
     dkc = (lim[1] - lim[0]) / ((double) nkc - 1.0);
@@ -1058,14 +1147,20 @@ double dlnw_ks_dlnk_tomo(
     cache[6] = (uint64_t) NSIZE;
   }
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
-    log_fatal("error in selecting bin number nt = %d", nt); exit(1);
+    log_fatal("error in selecting bin number nt = %d", nt);
+    exit(1);
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
   }
   const int q = ni*Ntable.Ntheta + nt;
   if (q < 0 || q > NSIZE*Ntable.Ntheta - 1) {
-    log_fatal("internal logic error in selecting bin number"); exit(1);
+    log_fatal("internal logic error in selecting bin number");
+    exit(1);
+  }
+  if (!(k > 0.0)) {
+    return 0.0;
   }
   const double lnk = log(k);
   return (lnk < lim[0] || lnk > lim[1]) ? 0.0 :
@@ -1132,7 +1227,8 @@ void RF_w_ks_tomo_limber_work(
     exit(1);
   }
   if (0 == Ntable.Ntheta) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(1);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(1);
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
   const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
@@ -1160,18 +1256,18 @@ void RF_w_ks_tomo_limber_work(
         for (int f = 1; f < nlnk; f++) {
           cum[f] = cum[f-1] + scuts_abs_lin_full(prof[f-1], prof[f], dx);
         }
-        const double dden = cum[nlnk-1];
+        const double total_abs_int = cum[nlnk-1];
         for (int m = 0; m < nkmax; m++) {
-          const double L = lnkmaxx[m];
+          const double lnk_max = lnkmaxx[m];
           double num;
-          if (L <= lnk0) {
+          if (lnk_max <= lnk0) {
             num = 0.0;
           }
-          else if (L >= lnk1) {
-            num = dden;
+          else if (lnk_max >= lnk1) {
+            num = total_abs_int;
           }
           else {
-            const double r = (L - lnk0)/dx;
+            const double r = (lnk_max - lnk0)/dx;
             int j = (int) r; // interval's left node (uniform grid)
             if (j > nlnk - 2) { // 1-ulp division overshoot near lnk1
               j = nlnk - 2;
@@ -1179,7 +1275,8 @@ void RF_w_ks_tomo_limber_work(
             num = cum[j] +
                   scuts_abs_lin_part(prof[j], prof[j+1], dx, (r - j)*dx);
           }
-          table[nz][m][nt] = num/dden;
+          table[nz][m][nt] = (fabs(total_abs_int) > 1e-300) ?
+            num/total_abs_int : 0.0;
         }
       }
     }

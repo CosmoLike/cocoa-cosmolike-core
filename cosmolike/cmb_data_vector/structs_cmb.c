@@ -4,6 +4,7 @@
 CMBparams cmb =
 {
   .random = 0,
+  .probe = {0, 0, 0},
   .integration_accuracy_gk = 1.0,
   .integration_accuracy_ks = 1.0,
   .integration_accuracy_kk = 1.0,
@@ -20,7 +21,7 @@ CMBparams cmb =
 
 void reset_cmb_struct(void)
 {
-  cmb.random = 0.0;
+  cmb.random = 0;
   cmb.probe[CMB_PROBE_GK] = 0;
   cmb.probe[CMB_PROBE_KS] = 0;
   cmb.probe[CMB_PROBE_KK] = 0;

@@ -553,6 +553,11 @@ void init_binning_fourier(
     critical(errorns2, fname, "Number of l modes (nells)", nells);
     exit(1);
   }
+  if (!(lmin > 0 && lmax > lmin)) [[unlikely]] {
+    critical("{}: require 0 < lmin < lmax (got {}, {})",
+             fname, lmin, lmax);
+    exit(1);
+  }
   debug(debugsel, fname, "nells", nells);
   debug(debugsel, fname, "l_min", lmin);
   debug(debugsel, fname, "l_max", lmax);
@@ -563,25 +568,15 @@ void init_binning_fourier(
   like.lrange[RANGE_MAX] = lmax;
   like.lmax_shear = lmax_shear;
 
-  const double logdl = (std::log(lmax) - std::log(lmin))/ (double) like.Ncl;
+  const double dln_ell = (std::log(lmax) - std::log(lmin))/ (double) like.Ncl;
   if (like.ell != NULL) {
     free(like.ell);
   }
   like.ell = (double*) malloc(sizeof(double)*like.Ncl);
 
   for (int i=0; i<like.Ncl; i++) {
-    like.ell[i] = std::exp(std::log(like.lrange[RANGE_MIN]) + (i + 0.5)*logdl);
-    /*debug(
-        "{}: Bin {:d}, {} = {:d}, {} = {:d} and {} = {:d}",
-        "init_binning_fourier",
-        i,
-        "lmin",
-        lmin,
-        "ell",
-        like.ell[i],
-        "lmax",
-        lmax
-      );*/
+    like.ell[i] = std::exp(
+        std::log(like.lrange[RANGE_MIN]) + (i + 0.5)*dln_ell);
   }
   debug("{}: {}", fname, errends);
   return;
@@ -625,8 +620,9 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
     exit(1);
   }
   for (int i=0; i<nells; i++) {
-    if (!(ells(i) > 0.0) || (i > 0 && !(ells(i) > ells(i - 1)))) [[unlikely]] {
-      critical("{}: band centers must be positive and strictly increasing",
+    if (!std::isfinite(ells(i)) || ells(i) <= 0 || ells(i) > INT_MAX ||
+        (i > 0 && !(ells(i) > ells(i - 1)))) [[unlikely]] {
+      critical("{}: invalid or unordered multipole centers",
                fname);
       exit(1);
     }
@@ -711,8 +707,16 @@ void init_binning_real_space(
   debug(debugsel, fname, "Ntheta", Ntheta);
   debug(debugsel, fname, "theta_min_arcmin", theta_min_arcmin);
   debug(debugsel, fname, "theta_max_arcmin", theta_max_arcmin);
-  const double vtmin = theta_min_arcmin * 2.90888208665721580e-4; // arcmin to rad conv
-  const double vtmax = theta_max_arcmin * 2.90888208665721580e-4; // arcmin to rad conv
+  if (!std::isfinite(theta_min_arcmin) ||
+      !std::isfinite(theta_max_arcmin) ||
+      !(theta_min_arcmin > 0.0) ||
+      !(theta_max_arcmin > theta_min_arcmin)) [[unlikely]] {
+    critical("{}: require finite 0 < theta_min < theta_max", fname);
+    exit(1);
+  }
+  constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
+  const double vtmin = theta_min_arcmin * ARCMIN_TO_RAD;
+  const double vtmax = theta_max_arcmin * ARCMIN_TO_RAD;
   // The bin-averaged Legendre kernels (set_bin_average in basics.c, the
   // kernels of cosmo2D.c, cosmo2D_scuts.c and cosmo2D_cluster.c) and the
   // real-space blocks summed with them are cached on Ntable.random, not
@@ -846,21 +850,24 @@ void init_survey(
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_shear_calib(vector M)
+void set_nuisance_shear_calib(vector shear_m)
 {
   static constexpr std::string_view fname = "set_nuisance_shear_calib"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0); exit(1);
+    critical(errorns2, fname, "shear_Nbin", 0);
+    exit(1);
   }
-  if (redshift.shear_nbin != static_cast<int>(M.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, M.n_elem, redshift.shear_nbin); exit(1);
+  if (redshift.shear_nbin != static_cast<int>(shear_m.n_elem)) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, shear_m.n_elem, redshift.shear_nbin);
+    exit(1);
   }
   for (int i=0; i<redshift.shear_nbin; i++) {
-    if (std::isnan(M(i))) [[unlikely]] { // -ffast-math breaks isnan (header)
-      critical(errnance2, fname, i, errnance); exit(1);
+    if (!std::isfinite(shear_m(i))) [[unlikely]] {
+      critical(errnance2, fname, i, errnance);
+      exit(1);
     }
-    nuisance.shear_calibration_m[i] = M(i);
+    nuisance.shear_calibration_m[i] = shear_m(i);
   }
   debug("{}: {}", fname, errends);
 }
@@ -883,24 +890,29 @@ void set_nuisance_shear_calib(vector M)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_shear_photoz(vector SP)
+void set_nuisance_shear_photoz(vector photoz_shift_s)
 {
   static constexpr std::string_view fname = "set_nuisance_shear_photoz"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0); exit(1);
+    critical(errorns2, fname, "shear_Nbin", 0);
+    exit(1);
   }
-  if (redshift.shear_nbin != static_cast<int>(SP.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, SP.n_elem, redshift.shear_nbin); exit(1);
+  if (redshift.shear_nbin !=
+      static_cast<int>(photoz_shift_s.n_elem)) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, photoz_shift_s.n_elem,
+             redshift.shear_nbin);
+    exit(1);
   }
   int cache_update = 0;
   for (int i=0; i<redshift.shear_nbin; i++) {
-    if (std::isnan(SP(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance); exit(1);
+    if (!std::isfinite(photoz_shift_s(i))) [[unlikely]] {
+      critical(errnance2, fname, i, errnance);
+      exit(1);
     }
-    if (fdiff(nuisance.photoz[0][0][i], SP(i))) {
+    if (fdiff(nuisance.photoz[0][0][i], photoz_shift_s(i))) {
       cache_update = 1;
-      nuisance.photoz[0][0][i] = SP(i);
+      nuisance.photoz[0][0][i] = photoz_shift_s(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -926,7 +938,7 @@ void set_nuisance_shear_photoz(vector SP)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_clustering_photoz(vector CP)
+void set_nuisance_clustering_photoz(vector photoz_shift_l)
 {
   static constexpr std::string_view fname = "set_nuisance_clustering_photoz"sv;
   debug("{}: {}", fname, errbegins);
@@ -934,20 +946,22 @@ void set_nuisance_clustering_photoz(vector CP)
     critical(errorns2, fname, "clustering_Nbin", 0);
     exit(1);
   }
-  if (redshift.clustering_nbin != static_cast<int>(CP.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, CP.n_elem, redshift.clustering_nbin);
+  if (redshift.clustering_nbin !=
+      static_cast<int>(photoz_shift_l.n_elem)) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, photoz_shift_l.n_elem,
+             redshift.clustering_nbin);
     exit(1);
   }
 
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(CP(i))) [[unlikely]] {
+    if (!std::isfinite(photoz_shift_l(i))) [[unlikely]] {
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[1][0][i], CP(i))) {
+    if (fdiff(nuisance.photoz[1][0][i], photoz_shift_l(i))) {
       cache_update = 1;
-      nuisance.photoz[1][0][i] = CP(i);
+      nuisance.photoz[1][0][i] = photoz_shift_l(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -974,29 +988,38 @@ void set_nuisance_clustering_photoz(vector CP)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_nuisance_clustering_photoz_stretch(vector CPS)
+void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
 {
-  static constexpr std::string_view fname = "set_nuisance_clustering_photoz_stretch"sv;
+  static constexpr std::string_view fname =
+      "set_nuisance_clustering_photoz_stretch"sv;
   debug("{}: {}", fname, errbegins);
 
   if (0 == redshift.clustering_nbin) [[unlikely]] {
     critical(errorns2, fname, "clustering_Nbin", 0);
     exit(1);
   }
-  if (redshift.clustering_nbin != static_cast<int>(CPS.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, CPS.n_elem, redshift.clustering_nbin);
+  if (redshift.clustering_nbin !=
+      static_cast<int>(photoz_stretch_l.n_elem)) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, photoz_stretch_l.n_elem,
+             redshift.clustering_nbin);
     exit(1);
+  }
+
+  // Validate all bins before writing any of them. Otherwise a rejected
+  // later bin could leave new widths under the previous cache key.
+  for (int i=0; i<redshift.clustering_nbin; i++) {
+    if (!(photoz_stretch_l(i) > 0.0) ||
+        !std::isfinite(photoz_stretch_l(i))) [[unlikely]] {
+      throw std::invalid_argument(fmt::format(
+          "{}: lens stretch in bin {} must be finite and positive", fname, i));
+    }
   }
 
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (std::isnan(CPS(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
-      exit(1);
-    }
-    if (fdiff(nuisance.photoz[1][1][i], CPS(i))) {
+    if (fdiff(nuisance.photoz[1][1][i], photoz_stretch_l(i))) {
       cache_update = 1;
-      nuisance.photoz[1][1][i] = CPS(i);
+      nuisance.photoz[1][1][i] = photoz_stretch_l(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -1076,19 +1099,28 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
   debug("{}: {}", fname, errbegins);
   BaryonScenario& bs = BaryonScenario::get_instance();
   if (!bs.is_pcs_set()) [[unlikely]] {
-    critical(errornset, fname, "baryon PCs"); exit(1);
+    critical(errornset, fname, "baryon PCs");
+    exit(1);
   }
-  if (bs.get_pcs().row(0).n_elem < Q.n_elem) [[unlikely]] {
-    critical("{}: invalid PC amplitude vector / eigenvectors", fname); exit(1);
+  const matrix pcs = bs.get_pcs();
+  const IP& survey = IP::get_instance();
+  if (dv.n_elem !=
+      static_cast<arma::uword>(survey.get_ndata())) [[unlikely]] {
+    critical("{}: incompatible data vector length", fname);
+    exit(1);
   }
-  if (bs.get_pcs().col(0).n_elem != dv.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, bs.get_pcs().col(0).n_elem, dv.n_elem); 
+  if (pcs.n_cols < Q.n_elem) [[unlikely]] {
+    critical("{}: invalid PC amplitude vector / eigenvectors", fname);
+    exit(1);
+  }
+  if (pcs.n_rows != dv.n_elem) [[unlikely]] {
+    critical(errorsz1d, fname, erriiwz, pcs.n_rows, dv.n_elem);
     exit(1);
   }
   for (int j=0; j<static_cast<int>(dv.n_elem); j++) {
-    for (int i=0; i<static_cast<int>(Q.n_elem); i++) {
-      if (IP::get_instance().get_mask(j)) {
-        dv(j) += Q(i) * bs.get_pcs(j, i);
+    if (survey.get_mask(j)) {
+      for (int i=0; i<static_cast<int>(Q.n_elem); i++) {
+        dv(j) += Q(i) * pcs(j, i);
       }
     }
   }
@@ -1751,6 +1783,12 @@ void fill_3x2pt_blocks(
   )
 {
   const IP& survey = IP::get_instance();
+  survey.check_layout(layout);
+  if (dv.n_elem != static_cast<arma::uword>(layout.size()) ||
+      space != layout.space) [[unlikely]] {
+    critical("fill_3x2pt_blocks: incompatible data vector or space");
+    exit(1);
+  }
   const bool real = Space::real == space;
   const int bins = real ? Ntable.Ntheta : like.Ncl;
   const auto& ss = layout.block("ss");
@@ -1916,71 +1954,87 @@ vector compute_3x2pt(Space space)
 
 matrix compute_baryon_pcas(vector (*predict)())
 {
-  using spdlog::debug; using spdlog::info;
-  using matrix = arma::Mat<double>; using vector = arma::Col<double>;
   static constexpr std::string_view fname = "compute_baryon_pcas"sv;
   IP& ip = IP::get_instance();
   const int ndata = ip.get_ndata();
   const int ndata_sqzd = ip.get_ndata_sqzd();
   BaryonScenario& bs = BaryonScenario::get_instance();
+  if (predict == nullptr || !bs.is_scenarios_set()) [[unlikely]] {
+    critical("{}: prediction function or baryon scenarios not set", fname);
+    exit(1);
+  }
   const int nscenarios = bs.nscenarios();
+  if (nscenarios <= 0 || ndata_sqzd <= 0 ||
+      nscenarios > ndata_sqzd) [[unlikely]] {
+    critical("{}: invalid PCA dimensions: {} scenarios, {} retained rows",
+             fname, nscenarios, ndata_sqzd);
+    exit(1);
+  }
 
-  // Compute Cholesky Decomposition of the Covariance Matrix --------------
+  // Compute Cholesky decomposition of the covariance matrix.
   // The factorization runs on one thread (ScopedSerialAlgebra: the
   // OpenMP OpenBLAS resizes its team on every call outside a parallel
   // region, and threaded factorizations have produced wrong results);
   // the scope closes before the scenario loop below, whose data-vector
   // evaluations keep the full CosmoLike team.
   debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
-  matrix L, inv_L;
+  matrix chol_lower, inv_chol_lower;
   {
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-    L = arma::chol(ip.get_cov_masked_sqzd(), "lower");
-    inv_L = arma::inv(L);
+    if (!arma::chol(chol_lower, ip.get_cov_masked_sqzd(), "lower") ||
+        !arma::inv(inv_chol_lower, chol_lower)) [[unlikely]] {
+      critical("{}: Cholesky or inverse factorization failed", fname);
+      exit(1);
+    }
   }
   debug("{}: Cholesky Decomposition of the cov Matrix ends", fname);
 
   // Compute Dark Matter data vector --------------------------------------
   debug("{}: Comp. DM only data vector begins", fname);
-  cosmology.random = RandomNumber::get_instance().get(); // clear cosmolike cache
+  cosmology.random = RandomNumber::get_instance().get();
   reset_bary_struct(); // make sure there is no baryon contamination
   vector dv_dm = ip.sqzd_theory_data_vector(predict());
   debug("{}: Comp. DM only data vector ends", fname);
   // Compute data vector for all Baryon scenarios -------------------------
-  matrix D = matrix(ndata_sqzd, nscenarios);
+  matrix scenario_deltas = matrix(ndata_sqzd, nscenarios);
   for (int i=0; i<nscenarios; i++) {
     debug("{}: comp. dv w/ scenario {} begins", fname, bs.get_scenario(i));
-    cosmology.random = RandomNumber::get_instance().get(); // clear cosmolike cache
-    if (bs.is_allsims_file_set()) {// new api
+    cosmology.random = RandomNumber::get_instance().get();
+    if (bs.is_allsims_file_set()) {
       init_baryons_contamination(bs.get_scenario(i), bs.get_allsims_file());
-    } else { // old api
+    }
+    else {
       init_baryons_contamination(bs.get_scenario(i));
     }
     vector dv = ip.sqzd_theory_data_vector(predict());
-    D.col(i) = dv - dv_dm;
+    scenario_deltas.col(i) = dv - dv_dm;
     debug("{}: comp. dv w/ scenario {} ends", fname, bs.get_scenario(i));
   }
   reset_bary_struct();
-  cosmology.random = RandomNumber::get_instance().get();  // clear cosmolike cache
+  cosmology.random = RandomNumber::get_instance().get();
 
-  // weight the diff matrix by inv_L; then SVD ----------------------------
+  // weight the diff matrix by the inverse Cholesky factor; then SVD
   // one thread again for the decomposition and the dense products
-  matrix U, V, PC;
-  vector s;
+  matrix left_vectors, right_vectors, pcs_sqzd;
+  vector singular_values;
   {
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-    arma::svd(U, s, V, inv_L * D);
+    if (!arma::svd(left_vectors, singular_values, right_vectors,
+                   inv_chol_lower * scenario_deltas)) [[unlikely]] {
+      critical("{}: scenario singular value decomposition failed", fname);
+      exit(1);
+    }
 
     // compute PCs --------------------------------------------------------
-    PC = L * U;
+    pcs_sqzd = chol_lower * left_vectors;
   }
 
   // Expand the number of dims --------------------------------------------
-  matrix R = matrix(ndata, nscenarios);
+  matrix pcs_full = matrix(ndata, nscenarios);
   for (int i=0; i<nscenarios; i++) {
-    R.col(i) = ip.expand_theory_data_vector_from_sqzd(PC.col(i));
+    pcs_full.col(i) = ip.expand_theory_data_vector_from_sqzd(pcs_sqzd.col(i));
   }
-  return R;
+  return pcs_full;
 }
 
 // ---------------------------------------------------------------------------
