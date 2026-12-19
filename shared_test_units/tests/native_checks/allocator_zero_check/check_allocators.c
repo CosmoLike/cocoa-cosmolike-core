@@ -225,6 +225,32 @@ int main(
   assert(1 == argc || 2 == argc);
   const int positive = 2 == argc;
   if (positive) assert(0 == strcmp(argv[1], "--positive"));
+  if (!positive) {
+    // A query just below a grid break must still use the finer cell.
+    double axis[57], xmin[2], inv_dx[2];
+    int start[2], len[2];
+    for (int i=0; i<56; i++) axis[i] = 3.0*i/55.0;
+    axis[56] = 4.0;
+    const int pieces = detect_uniform_segments(axis, 57, 1.e-8, 2, start,
+                                                len, xmin, inv_dx, "z");
+    assert(2 == pieces);
+    assert(54 == piecewise_index(nextafter(3., 0.), pieces, start, len,
+                                 xmin, inv_dx, 57));
+    assert(55 == piecewise_index(3., pieces, start, len, xmin, inv_dx, 57));
+
+    // 4.2/(4.2/7) rounds just above 7. A constant edge stays constant.
+    double edge[8] = {0};
+    edge[7] = 1.;
+    double* rows[] = {edge, edge};
+    assert(1. == interpol2d(rows, 2, 0., 1., 1., 1., 8, 0., 4.2,
+                            4.2/7., 4.2));
+
+    // For zero tilt the two Gamma arguments are conjugates.
+    double args[] = {0., 0.};
+    fftw_complex kernel;
+    hankel_kernel_FT(500., &kernel, args, 2);
+    assert(fabs(hypot(kernel[0], kernel[1]) - 1.) < 1.e-12);
+  }
   const int dimensions[3] = {0, 1, 9};
   const int first = positive ? 1 : 0;
   for (int a=first; a<3; a++) {

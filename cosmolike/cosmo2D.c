@@ -6762,8 +6762,7 @@ void set_gg_cross_pairs(
   }
   // the k window holds one threshold per pair (gg_kwin.Kpair): a new list
   // would leave its consumers reading the old one
-  if (1 == gg_kwin.active &&
-      npairs > 0) {
+  if (1 == gg_kwin.active) {
     log_fatal("the gg cross pairs cannot change while the k window is on "
               "(unset_gg_kwindow first)");
     exit(1);

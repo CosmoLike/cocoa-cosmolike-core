@@ -275,6 +275,10 @@ void set_chi_bucket_index(void)
 
   // validation: chi must increase strictly for the brackets to be unique
   const int nz = cosmology.chi_nz;
+  if (nz < 2 || nz > INT_MAX/2 || NULL == cosmology.chi) {
+    log_fatal("invalid distance table size %d", nz);
+    exit(1);
+  }
   const double* x = cosmology.chi[1];
   for (int j=0; j<nz-1; j++) {
     if (!(x[j] < x[j+1])) {
@@ -578,6 +582,17 @@ struct growths growfac_all(const double a)
 // ----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+// Only the bracket is clamped. Extrapolation still uses the requested
+// log10(k). An out-of-range floating-point index must never be cast to int.
+static inline int power_cell(double position, int nk)
+{
+  if (!(position > 0.0)) {
+    return 0;
+  }
+  return position >= nk - 2 ? nk - 2 : (int) position;
+}
+
+// ---------------------------------------------------------------------------
 // Linear matter power spectrum P_lin(k, a) by bilinear interpolation of
 // ln P on the CAMB-fed (log10 k, z) table cosmology.lnPL (loaded by
 // set_linear_power_spectrum in the C interface). Table layout:
@@ -629,9 +644,8 @@ double p_lin(const double k, const double a)
   // out-of-range queries keep the nearest edge bracket, from which ln P
   // is extrapolated linearly (dx or dy outside [0, 1]).
   // -----------------------------------------------------------------
-  int i = (int)((log10k - cosmology.lnPL_log10k_min) * cosmology.lnPL_log10k_inv_dx);
-  if (i < 0)                       i = 0;
-  if (i > cosmology.lnPL_nk - 2)   i = cosmology.lnPL_nk - 2;
+  const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
+                           cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
 
   int j = piecewise_index(z, cosmology.lnPL_z_nseg,
                           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
@@ -696,9 +710,8 @@ double p_lin_cb(const double k, const double a)
   const double z      = 1.0 / a - 1.0;
 
   // brackets by direct index on lnPL's axes (see p_lin)
-  int i = (int)((log10k - cosmology.lnPL_log10k_min) * cosmology.lnPL_log10k_inv_dx);
-  if (i < 0)                       i = 0;
-  if (i > cosmology.lnPL_nk - 2)   i = cosmology.lnPL_nk - 2;
+  const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
+                           cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
 
   int j = piecewise_index(z, cosmology.lnPL_z_nseg,
                           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
@@ -793,9 +806,8 @@ double p_nonlin(const double k, const double a)
   // out-of-range query snaps to the nearest interior bracket). The
   // lnP_* metadata fields are set in set_non_linear_power_spectrum.
   // -----------------------------------------------------------------
-  int i = (int)((log10k - cosmology.lnP_log10k_min) * cosmology.lnP_log10k_inv_dx);
-  if (i < 0)                     i = 0;
-  if (i > cosmology.lnP_nk - 2)  i = cosmology.lnP_nk - 2;
+  const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
+                           cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
 
   int j = piecewise_index(z, cosmology.lnP_z_nseg,
                           cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
@@ -861,9 +873,8 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
   // k half, per wavenumber, with p_lin's expressions verbatim
   for (int m=0; m<n; m++) {
     const double log10k = log10(k[m] / cosmology.coverH0);
-    int i = (int)((log10k - cosmology.lnPL_log10k_min) * cosmology.lnPL_log10k_inv_dx);
-    if (i < 0)                       i = 0;
-    if (i > cosmology.lnPL_nk - 2)   i = cosmology.lnPL_nk - 2;
+    const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
+                             cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
     const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
     const double xi1 = cosmology.lnPL[i+1][cosmology.lnPL_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
@@ -909,9 +920,8 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
   // k half, per wavenumber, with p_nonlin's expressions verbatim
   for (int m=0; m<n; m++) {
     const double log10k = log10(k[m] / coverH0);
-    int i = (int)((log10k - cosmology.lnP_log10k_min) * cosmology.lnP_log10k_inv_dx);
-    if (i < 0)                     i = 0;
-    if (i > cosmology.lnP_nk - 2)  i = cosmology.lnP_nk - 2;
+    const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
+                             cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
     const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];
     const double xi1 = cosmology.lnP[i+1][cosmology.lnP_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
@@ -1999,7 +2009,8 @@ static void sigma2_fields_build(void)
   // collapse(2) treats the (field,row) pairs as one list of independent
   // jobs. schedule(static) divides that list among the workers. A worker
   // finishes a row before reusing its scratch arrays for the next one.
-  #pragma omp parallel for collapse(2) schedule(static)
+  int bad_row = INT_MAX;
+  #pragma omp parallel for collapse(2) schedule(static) reduction(min:bad_row)
   for (int field=0; field<nfields; field++) {
     for (int row=0; row<na; row++) {
       const int thread = omp_get_thread_num();
@@ -2143,8 +2154,8 @@ static void sigma2_fields_build(void)
               bias, log(nfft), &tails);
         }
         if (!(radial[node] > 0.0)) {
-          log_fatal("sigma2_field: nonpositive FFTLog variance at field=%d a=%g", field, a);
-          exit(1);
+          if (row < bad_row) bad_row = row;
+          break;
         }
 
         derivative[node] /= 6.0*radial[node];
@@ -2155,6 +2166,8 @@ static void sigma2_fields_build(void)
         radial[node] = log(radial[node]/nfft)-bias*lnR-2.0*log(a);
       }
 
+
+      if (row >= bad_row) continue;
 
       // --- 3d. FROM FFT RADIUS NODES TO THE HALO MASS NODES ---
 
@@ -2186,6 +2199,12 @@ static void sigma2_fields_build(void)
         }
       }
     }
+  }
+
+  if (INT_MAX != bad_row) {
+    log_fatal("sigma2_fields: invalid FFTLog variance at a=%g",
+              limits.a_min+bad_row*sigma_fields_.da);
+    exit(1);
   }
 
   // Publish the cache tags only after every parallel row is complete.
@@ -2844,7 +2863,8 @@ static void sigma2_gauss_build(void)
   // inverse FFTs, the resample onto the output lnR grid, and the
   // row's inverse table. Workers share no writable data, so the
   // result cannot depend on the schedule or the thread count.
-  #pragma omp parallel for schedule(static)
+  int bad_row = INT_MAX;
+  #pragma omp parallel for schedule(static) reduction(min:bad_row)
   for (int row=0; row<na; row++) {
     const int thread = omp_get_thread_num();
 
@@ -2963,14 +2983,16 @@ static void sigma2_gauss_build(void)
             bias, log(nfft), &tails);
       }
       if (!(radial[node] > 0.0)) {
-        log_fatal("sigma2_gauss: nonpositive FFTLog variance at a=%g", a);
-        exit(1);
+        if (row < bad_row) bad_row = row;
+        break;
       }
 
       derivative[node] /= radial[node];
       radial[node] = log(radial[node]/nfft)-bias*lnR-2.0*log(a);
     }
 
+
+    if (row >= bad_row) continue;
 
     // --- 2d. FROM FFT RADIUS NODES TO THE OUTPUT RADIUS NODES ---
 
@@ -3012,12 +3034,12 @@ static void sigma2_gauss_build(void)
     const double two_lna = 2.0*log(a);
     for (int node=0; node<nr-1; node++) {
       if (!(variance[node]+two_lna > variance[node+1]+two_lna)) {
-        log_fatal("sigma2_gauss: sigma_G^2 is not strictly decreasing "
-                  "in R at a=%g", a);
-        exit(1);
+        if (row < bad_row) bad_row = row;
+        break;
       }
     }
 
+    if (row >= bad_row) continue;
     const double ymin = variance[nr-1]+two_lna; // at the largest radius
     const double ymax = variance[0]+two_lna;    // at the smallest radius
     const double dy = (ymax-ymin)/(ninv-1);
@@ -3041,6 +3063,12 @@ static void sigma2_gauss_build(void)
       inverse[node] = sigma_gauss_.lnr0
                       +(cell+fraction)*sigma_gauss_.dlnr;
     }
+  }
+
+  if (INT_MAX != bad_row) {
+    log_fatal("sigma2_gauss: invalid FFTLog variance at a=%g",
+              limits.a_min+bad_row*sigma_gauss_.da);
+    exit(1);
   }
 
   // Publish the cache tags only after every parallel row is complete.

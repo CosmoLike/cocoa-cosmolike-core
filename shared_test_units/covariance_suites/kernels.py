@@ -2277,6 +2277,20 @@ def build_primitives(ci):
                 ci.covariance_project_connected(**arguments)
             assert_aborts(attempt)
 
+        # The production binding must inspect the Python object before
+        # pybind11's typed-array conversion removes its mask subclass.
+        for name in valid:
+            arguments = dict(valid)
+            value = np.ma.array(
+                valid[name],
+                mask=np.zeros_like(valid[name], dtype=bool),
+            )
+            value.mask.flat[0] = True
+            arguments[name] = value
+            def attempt():
+                ci.covariance.covariance_project_connected(**arguments)
+            assert_aborts(attempt)
+
         # The high-level helper must not truncate fractional or overflowing
         # probe IDs while converting an integer array to the C int32 type.
         for dtype, value in ((float, 0.5), (np.int64, 2**32)):

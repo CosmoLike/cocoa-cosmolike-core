@@ -257,7 +257,7 @@ static py::dict covariance_limber_spectra(
     // The correction is tabulated at integer multipoles 2..lmax and C
     // reads the entry (int) ell - 2. A fractional ell in that range would
     // silently receive the correction of a neighboring integer.
-    for (int index=0; index<ell.size(); index++) {
+    for (py::ssize_t index=0; index<ell.size(); index++) {
       const double value = ell.data()[index];
       if (value <= nonlimber_lmax
           && value >= 2.0

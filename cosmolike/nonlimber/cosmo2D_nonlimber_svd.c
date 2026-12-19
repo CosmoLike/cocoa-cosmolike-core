@@ -2233,10 +2233,14 @@ void C_gg_kwindow_white_noise_ells(
               "(set_gg_kwindow(kmax, 1))");
     exit(1);
   }
+  const int nbins = redshift.clustering_nbin;
+  if (nbins <= 0 || nbins > MAX_SIZE_ARRAYS) {
+    log_fatal("C_gg_kwindow_white_noise_ells: invalid lens bin count %d", nbins);
+    exit(1);
+  }
   if (1 != use_lowrank_DD_GG || 0 == has_b2_galaxies()) {
     return;
   }
-  const int nbins  = redshift.clustering_nbin;
   const int npairs = gg_cross_npairs;
   if (npairs > 0 && NULL == outx) {
     log_fatal("C_gg_kwindow_white_noise_ells: %d cross pairs and no "
@@ -2447,14 +2451,15 @@ void C_gg_kwindow_white_noise_ells(
       double** J = (double**) malloc2d(JROWS, nq[b]);
       double* col = (double*) malloc(sizeof(double)*JROWS);
       if (NULL == col) {
-        log_fatal("array allocation failed");
-        exit(1);
+        free(J);
+        bessel_failed = 1;
+        break;
       }
       for (int q=0; q<nq[b]; q++) {
         const double x = K*(q0[b] + q)*h;
         if (!(x > 0.0) || !isfinite(x)) {
-          log_fatal("invalid white-noise Bessel argument %.17g", x);
-          exit(EXIT_FAILURE);
+          bessel_failed = 1;
+          break;
         }
         // Clip the order while it is still a double. A finite k cut
         // can put the argument above the representable integer range.
@@ -2483,6 +2488,7 @@ void C_gg_kwindow_white_noise_ells(
           const int st0 = gsl_sf_bessel_jl_e(leff, x, &r0);
           if (st0 != GSL_SUCCESS || st1 != GSL_SUCCESS) {
             bessel_failed = 1;
+            break;
           }
           double jp = r1.val;
           double jc = r0.val;
@@ -2500,6 +2506,14 @@ void C_gg_kwindow_white_noise_ells(
       }
       free(col);
       Jt[side] = J;
+      if (bessel_failed) {
+        break;
+      }
+    }
+    if (bessel_failed) {
+      free(Jt[0]);
+      free(Jt[1]);
+      continue;
     }
     double** Ji = Jt[0];
     double** Jj = same ? Jt[0] : Jt[1];
@@ -2574,8 +2588,8 @@ void C_gg_kwindow_white_noise_ells(
   }
   gsl_set_error_handler(gsl_handler_saved);
   if (bessel_failed) {
-    log_fatal("C_gg_kwindow_white_noise_ells: a spherical Bessel "
-              "evaluation failed");
+    log_fatal("C_gg_kwindow_white_noise_ells: spherical Bessel "
+              "workspace or evaluation failed");
     exit(1);
   }
 

@@ -1153,6 +1153,10 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
 
   const int nk = cosmology.lnP_nk;
   const int nz = cosmology.lnP_nz;
+  if (0 >= nz || 0 >= nk || nz > INT_MAX/nk) {
+    log_fatal("threepcf bridge: power table dimensions overflow the core allocator count");
+    exit(1);
+  }
 
   // The model's background grid is the nonlinear table's z axis, so
   // every background quantity must live on that same grid. Node
@@ -1450,18 +1454,20 @@ void threepcf_core_set_cosmological_parameters(
 {
   // The negated form !(x > 0) is NaN-proof: every comparison with
   // NaN is false, so a NaN input fails the guard as well.
-  if (!(hubble > 0.0)) {
+  if (!(isfinite(hubble) && hubble > 0.0)) {
     log_fatal("threepcf bridge: H0 = %e km/s/Mpc must be > 0", hubble);
     exit(1);
   }
-  if (!(omega_nu_h2 >= 0.0)) {
+  if (!(isfinite(omega_nu_h2) && omega_nu_h2 >= 0.0)) {
     log_fatal("threepcf bridge: omega_nu h^2 = %e must be >= 0",
               omega_nu_h2);
     exit(1);
   }
   const double h = hubble/100.0;
   const double omega_nu = omega_nu_h2/(h*h);
-  if (!(omega_nu < omega_matter)) {
+  if (!(isfinite(omega_matter) && isfinite(omega_baryon)
+        && omega_baryon >= 0.0 && omega_baryon <= omega_matter
+        && isfinite(omega_nu) && omega_nu < omega_matter)) {
     log_fatal("threepcf bridge: Omega_nu = %e must be < Omega_m = %e "
               "(Omega_m includes the massive neutrinos)", omega_nu,
               omega_matter);
@@ -1500,6 +1506,12 @@ void threepcf_core_set_distances(
               "arrays with at least five nodes");
     exit(1);
   }
+  for (int i=0; i<n; i++) {
+    if (!(isfinite(z[i]) && isfinite(chi[i]))) {
+      log_fatal("threepcf bridge: distance table must be finite");
+      exit(1);
+    }
+  }
   int cache_update = 0;
   if (cosmology.chi_nz != n || NULL == cosmology.chi) {
     cache_update = 1;
@@ -1523,11 +1535,6 @@ void threepcf_core_set_distances(
         cosmology.chi_z_seg_xmin, cosmology.chi_z_seg_inv_dx,
         "chi z");
     for (int i=0; i<n; i++) {
-      if (isnan(z[i])
-          || isnan(chi[i])) {
-        log_fatal("threepcf bridge: NaN in the distance table");
-        exit(1);
-      }
       cosmology.chi[0][i] = z[i];
       cosmology.chi[1][i] = chi[i];
     }
@@ -1548,6 +1555,12 @@ void threepcf_core_set_growth(
     log_fatal("threepcf bridge: set_growth needs matching z and G "
               "arrays with at least five nodes");
     exit(1);
+  }
+  for (int i=0; i<n; i++) {
+    if (!(isfinite(z[i]) && isfinite(G[i]))) {
+      log_fatal("threepcf bridge: growth table must be finite");
+      exit(1);
+    }
   }
   int cache_update = 0;
   if (cosmology.G_nz != n || NULL == cosmology.G) {
@@ -1572,11 +1585,6 @@ void threepcf_core_set_growth(
     free(cosmology.G);
     cosmology.G = (double**) malloc2d(3, n);
     for (int i=0; i<n; i++) {
-      if (isnan(z[i])
-          || isnan(G[i])) {
-        log_fatal("threepcf bridge: NaN in the growth table");
-        exit(1);
-      }
       cosmology.G[0][i] = z[i];
       cosmology.G[1][i] = G[i];
       // row 2 (the growth rate f from set_growth's five-point
@@ -2005,7 +2013,10 @@ void threepcf_core_set_nuisance_ia(
   // h^-2 Msun^-1 Mpc^3 and the critical density rho_crit =
   // 2.77536627e11 in h^2 Msun/Mpc^3. Every call writes it, exactly
   // as the full core's installer does.
-  nuisance.c1rhocrit_ia = 0.01389;
+  if (fdiff(nuisance.c1rhocrit_ia, 0.01389)) {
+    nuisance.c1rhocrit_ia = 0.01389;
+    cache_update = 1;
+  }
   if (IA_REDSHIFT_BINNING == nuisance.IA) {
     for (int i=0; i<redshift.shear_nbin; i++) {
       if (isnan(A1[i])
@@ -2041,7 +2052,10 @@ void threepcf_core_set_nuisance_ia(
     }
     // The pivot of the (1 + z) power laws: 1 + z_pivot with
     // z_pivot = 0.62, the fixed IA pivot redshift of the full core.
-    nuisance.oneplusz0_ia = 1.62;
+    if (fdiff(nuisance.oneplusz0_ia, 1.62)) {
+      nuisance.oneplusz0_ia = 1.62;
+      cache_update = 1;
+    }
     if (fdiff(nuisance.ia[0][0], A1[0]) ||
         fdiff(nuisance.ia[0][1], A1[1]) ||
         fdiff(nuisance.ia[1][0], A2[0]) ||
@@ -2217,12 +2231,15 @@ void threepcf_core_initial_setup(void)
 // Cache invalidation: no cache. The inputs describe one triangle and
 // one ordered radius triplet, so there is nothing to reuse.
 //
+// A nonrepresentable geometry returns zero; the caller reports it after
+// the OpenMP workers join.
+//
 // Thread safety: the helper writes only local arrays and the caller's
 // four output values. static keeps it private to this file; inline
 // lets the compiler expand calls while an unoptimized debug build
 // still keeps a callable definition.
 // ---------------------------------------------------------------------------
-static inline void aperture_kernel_3pcf(
+static inline int aperture_kernel_3pcf(
   const double side,              // d2/R1, positive
   const double complex other,     // (d3/R1)*exp(i*phi)
   const double ratio2,            // R2/R1, positive
@@ -2246,10 +2263,7 @@ static inline void aperture_kernel_3pcf(
       || ratio3 <= 0.0
       || ratio2 > largest_ratio
       || ratio3 > largest_ratio) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at "
-      "dimensionless lengths; check nearly collinear triangles and "
-      "length/radius ratios");
-    exit(1);
+    return 0;
   }
 
   const double radius2_sq = ratio2*ratio2;
@@ -2258,20 +2272,14 @@ static inline void aperture_kernel_3pcf(
       || radius2_sq <= 0.0
       || !isfinite(radius3_sq)
       || radius3_sq <= 0.0) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at "
-      "squared radius ratios; check nearly collinear triangles and "
-      "length/radius ratios");
-    exit(1);
+    return 0;
   }
 
   const double theta_argument = (radius2_sq + radius3_sq
                                 + radius2_sq*radius3_sq)/3.0;
   if (!isfinite(theta_argument)
       || theta_argument <= 0.0) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at "
-      "Gaussian radius normalization; check nearly collinear "
-      "triangles and length/radius ratios");
-    exit(1);
+    return 0;
   }
 
   const double theta2 = sqrt(theta_argument);
@@ -2281,10 +2289,7 @@ static inline void aperture_kernel_3pcf(
       || theta4 <= 0.0
       || !isfinite(theta6)
       || theta6 <= 0.0) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at "
-      "Gaussian radius powers; check nearly collinear triangles and "
-      "length/radius ratios");
-    exit(1);
+    return 0;
   }
 
   const double aperture_sq[3] = {
@@ -2322,10 +2327,7 @@ static inline void aperture_kernel_3pcf(
     distance_sq[vertex] = real_part*real_part + imag_part*imag_part;
     if (!isfinite(distance_sq[vertex])
         || distance_sq[vertex] <= 0.0) {
-      log_fatal("aperture_weights_3pcf: geometry is not representable at "
-        "centroid squared distance; check nearly collinear "
-        "triangles and length/radius ratios");
-      exit(1);
+      return 0;
     }
 
     const double complex direction =
@@ -2358,10 +2360,7 @@ static inline void aperture_kernel_3pcf(
   // still multiply to an overflowing or underflowing product.
   if (!isfinite(radial_product)
       || radial_product <= 0.0) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at "
-      "centroid distance product; check nearly collinear triangles "
-      "and length/radius ratios");
-    exit(1);
+    return 0;
   }
 
   const double prefactor = -aperture_sq[0]*aperture_sq[1]
@@ -2402,6 +2401,7 @@ static inline void aperture_kernel_3pcf(
 
     kernel[vertex + 1] = prefactor*(sixth - fourth + second);
   }
+  return 1;
 }
 
 
@@ -2472,6 +2472,15 @@ void aperture_weights_3pcf(
 {
   const double two_pi = 2.0*M_PI;
   const size_t ntriangle = (size_t)nd2*(size_t)nd3*(size_t)nphi;
+  int failed = 0;
+
+  for (int filter=0; filter<nfilter; filter++) {
+    if (!(isfinite(filters[3*(size_t)filter])
+          && filters[3*(size_t)filter] > 0.0)) {
+      log_fatal("aperture_weights_3pcf: first aperture radius must be positive and finite");
+      exit(1);
+    }
+  }
 
   // bin_factor carries the constant part of the bin measure and the
   // final factor 1/4 of the aperture estimator; the loop multiplies
@@ -2491,7 +2500,7 @@ void aperture_weights_3pcf(
   if (jobs > 0 && jobs < (size_t)workers) {
     workers = (int)jobs;
   }
-#pragma omp parallel for collapse(2) schedule(static) \
+#pragma omp parallel for collapse(2) schedule(static) reduction(|:failed) \
   num_threads(workers) if(!omp_in_parallel())
 #endif
   for (int filter=0; filter<nfilter; filter++) {
@@ -2516,10 +2525,8 @@ void aperture_weights_3pcf(
             || side <= 0.0
             || !isfinite(other_length)
             || other_length <= 0.0) {
-          log_fatal("aperture_weights_3pcf: geometry is not representable "
-            "at side-to-radius ratios; check nearly collinear "
-            "triangles and length/radius ratios");
-          exit(1);
+          failed = 1;
+          continue;
         }
 
         const double measure = bin_factor*side*side
@@ -2548,8 +2555,12 @@ void aperture_weights_3pcf(
             ((size_t)first*(size_t)nd3 + (size_t)second)*(size_t)nphi
             + (size_t)angle;
 
-          aperture_kernel_3pcf(side, other, ratio2, ratio3, direct);
-          aperture_kernel_3pcf(side, other, ratio3, ratio2, mirrored);
+          if (!(aperture_kernel_3pcf(side, other, ratio2, ratio3, direct)
+                && aperture_kernel_3pcf(side, other, ratio3, ratio2,
+                  mirrored))) {
+            failed = 1;
+            continue;
+          }
 
           // Store one row per natural component. Both orientations use
           // the same physical bin measure, and both enter the weight
@@ -2567,6 +2578,10 @@ void aperture_weights_3pcf(
         }
       }
     }
+  }
+  if (failed) {
+    log_fatal("aperture_weights_3pcf: geometry is not representable at side-to-radius ratios or centroid distances");
+    exit(1);
   }
 }
 

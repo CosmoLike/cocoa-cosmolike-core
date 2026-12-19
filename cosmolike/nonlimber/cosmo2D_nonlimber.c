@@ -155,10 +155,19 @@ void cfftlog_ells_p1(
     int const SIZE2                         // number of radial components (2 without magnification, 3 with)
   )
 {
-  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
-      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
+  if (omp_in_parallel() || NULL == N || NULL == cfg || Nx < 2 || SIZE1 < 1 ||
+      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS || SIZE1 > INT_MAX/SIZE2) {
     log_fatal("cfftlog_ells_p1: invalid FFTLog dimensions or parallel entry");
     exit(1);
+  }
+  // The biased samples must fit after the left guard, with space for
+  // the right guard up to the component FFT length.
+  for (int j=0; j<SIZE2; j++) {
+    if (N[j][0] < 0 || N[j][1] != Nx || N[j][2] < Nx ||
+        N[j][2] > Nmax || N[j][0] > N[j][2] - Nx) {
+      log_fatal("cfftlog_ells_p1: invalid padding or length in component %d", j);
+      exit(1);
+    }
   }
   static int cache[MAX_SIZE_ARRAYS];
   static int cached_N2[MAX_SIZE_ARRAYS];
@@ -187,9 +196,6 @@ void cfftlog_ells_p1(
       }
       for(int k=N[j][0]; k<N[j][0]+N[j][1]; k++) {
         const int q = k - N[j][0];
-        if (q < 0 || q > Nx-1) {
-          log_fatal("logical error on the array indexes"); exit(1);
-        }
         fb[i][j][k] = fx[i][j][q] / pow(x[q], cfg[j].nu) ;
       }
       for(int k=N[j][0]+N[j][1]; k<N[j][2]; k++) {
@@ -227,7 +233,7 @@ void cfftlog_ells_p1(
     if (W_kmax != NULL) {
       free(W_kmax);
     }
-    W_kmax  = (int*) malloc(sizeof(int) * SIZE2);
+    W_kmax  = (int*) malloc1d_int(SIZE2);
 
     // The taper table. With t = k/kmax in [0, 1],
     //
@@ -487,7 +493,7 @@ void cfftlog_ells_p2(
     }
 
     if (base_j != NULL) free((void*) base_j);
-    base_j = (double*) malloc(sizeof(double) * SIZE2);
+    base_j = (double*) malloc1d(SIZE2);
 
     cache[0] = NTHREADS;
     cache[1] = Nmax;
@@ -1059,7 +1065,7 @@ void cfftlog_ells_p2_lowrank(
     }
 
     if (base_j != NULL) free((void*) base_j);
-    base_j = (double*) malloc(sizeof(double) * SIZE2);
+    base_j = (double*) malloc1d(SIZE2);
 
     cache[0] = NTHREADS;
     cache[1] = Nmax;

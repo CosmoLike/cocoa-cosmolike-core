@@ -347,11 +347,12 @@ static cov_array covariance_realspace_operator(
       "covariance_realspace_operator");
     exit(1);
   }
-  const py::ssize_t nbin = edges_rad.size()-1;
-  cov_array output({4*nbin, (py::ssize_t) ell_max+1});
+  const int nbin = checked_count_cov(edges_rad.size()-1, "angular bins");
+  const int nrow = checked_count_cov(std::uint64_t(4)*nbin, "operator rows");
+  cov_array output({(py::ssize_t) nrow, (py::ssize_t) ell_max+1});
   std::vector<double*> rows = output_rows_cov(output);
   realspace_operator_cov(nbin, edges_rad.data(), ell_max, nquad, rows.data());
-  output.resize({(py::ssize_t) 4, nbin, (py::ssize_t) ell_max+1});
+  output.resize({(py::ssize_t) 4, (py::ssize_t) nbin, (py::ssize_t) ell_max+1});
   return output;
 }
 
@@ -370,12 +371,16 @@ static cov_array covariance_realspace_operator(
 // one band; no cosmology state is read.
 // ---------------------------------------------------------------------------
 static cov_array covariance_bandpower_operator(
-    const cov_int_array& first, // inclusive lower multipole of each band
-    const cov_int_array& last,  // inclusive upper multipole
+    const py::object& raw_first, // inclusive lower multipole of each band
+    const py::object& raw_last,  // inclusive upper multipole
     const int ell_min,          // first multipole of the shared output grid
     const int nell             // number of consecutive output multipoles
   )
 {
+  const auto first = original_array_cov<int>(raw_first);
+  const auto last = original_array_cov<int>(raw_last);
+  storage_cov(first, "first");
+  storage_cov(last, "last");
   if (first.ndim() != 1
       || last.ndim() != 1
       || first.size() < 1
@@ -400,9 +405,10 @@ static cov_array covariance_bandpower_operator(
     }
   }
 
-  cov_array output({first.size(), (py::ssize_t) nell});
+  const int nband = checked_count_cov(first.size(), "bands");
+  cov_array output({(py::ssize_t) nband, (py::ssize_t) nell});
   std::vector<double*> rows = output_rows_cov(output);
-  bandpower_operator_cov(first.size(), ell_min, nell, first.data(),
+  bandpower_operator_cov(nband, ell_min, nell, first.data(),
       last.data(), rows.data());
   return output;
 }
@@ -432,11 +438,14 @@ static cov_array covariance_bandpower_operator(
 static double covariance_noise_pair(
     const int probe_left,       // xi+, xi-, gamma_t, w: 0,1,2,3
     const int probe_right,      // right estimator in the same convention
-    const cov_int_array& fields,// [4], A,B,C,D global catalog indices
-    const cov_array& noise_ab,  // [2], powers of catalogs A and B
+    const py::object& raw_fields,// [4], A,B,C,D global catalog indices
+    const py::object& raw_noise_ab,  // [2], powers of catalogs A and B
     const double pair_area_sr2 // ordered-pair area within the angular bin
   )
 {
+  const auto fields = original_array_cov<int>(raw_fields);
+  const auto noise_ab = original_array_cov<double>(raw_noise_ab);
+  storage_cov(fields, "fields");
   vector_cov(noise_ab, "noise_ab");
   if (fields.ndim() != 1
       || fields.size() != 4

@@ -26,7 +26,7 @@ namespace cosmolike_interface
 //     least 3 (pt_cfastpt.c rounds it up to even, so inner + 1 bounds
 //     the grid it allocates);
 //   - the Kaiser output grid of get_FPT_kaiser, 4 x 680 (1 + boost).
-// FAST-PT zero-pads both ends of the internal grid (N_pad of
+// FAST-PT extrapolates and zero-pads both ends (N_extrap_low/high and N_pad of
 // pt_cfastpt.c), and its FFTs use twice the padded length. Each length,
 // and twice the padded length, must fit in a signed int; else critical()
 // + exit(1).
@@ -36,7 +36,8 @@ static void validate_fpt_grid(
   const double output = (1100.0 + 200.0*boost)*refinement;
   const double inner = std::ceil(output*fraction);
   const double padded = inner + 1.0 +
-      2.0*std::ceil(1500.0*(inner + 1.0)/output);
+      2.0*std::ceil(1500.0*(inner + 1.0)/output) +
+      2.0*std::ceil(500.0*(inner + 1.0)/output);
   if (output < 4 || output > INT_MAX || !std::isfinite(padded) ||
       inner < 3 || 3.0*(inner + 1.0) > INT_MAX ||
       2720.0*(1.0 + boost) > INT_MAX || padded > INT_MAX/2) {

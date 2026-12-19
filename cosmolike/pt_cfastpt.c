@@ -629,9 +629,9 @@ void get_FPT_bias(void)
  
     // single J_abl call with all 13 bias terms; the work array and the
     // FFTLog configuration depend only on the grids, so they persist
-    // across cosmologies and rebuild only when Ntable changes (the
-    // cache_ntable stamp below still holds the pre-rebuild value here)
-    if (NULL == Fy || fdiff2(cache_ntable, Ntable.random)) {
+    // across cosmologies. Rebuild with the output table even when a
+    // setup reset happens to reuse the previous grid stamp.
+    if (NULL == Fy || new_tables) {
       if (Fy != NULL) {
         free(Fy);
       }
@@ -1849,10 +1849,10 @@ void get_FPT_IA(void)
     // k-point j.
     // -----------------------------------------------------------------------
     // the work arrays and the FFTLog configuration depend only on the
-    // grids (Ntotal is fixed by the hardcoded term tables), so they
-    // persist across cosmologies and rebuild only when Ntable changes
-    // (the cache_ntable stamp below still holds the pre-rebuild value here)
-    if (NULL == Fy_flat || fdiff2(cache_ntable, Ntable.random)) {
+    // grids (Ntotal is fixed by the term tables), so they persist
+    // across cosmologies. Rebuild with the output table even when a
+    // setup reset happens to reuse the previous grid stamp.
+    if (NULL == Fy_flat || new_tables) {
       if (Fy_flat != NULL) {
         free(Fy_ptrs);
         free(Fy_flat);
@@ -1868,7 +1868,7 @@ void get_FPT_IA(void)
         exit(1);
       }
       for (int i = 0; i < Ntotal; i++) {
-        Fy_ptrs[i] = Fy_flat + i * Nk;
+        Fy_ptrs[i] = Fy_flat + (size_t) i * Nk;
       }
 
       // The same padding and extrapolation spans as in get_FPT_bias (see
@@ -1921,7 +1921,7 @@ void get_FPT_IA(void)
       memset(outputs[g], 0, sizeof(double) * Nk);
       for (int i = starts[g]; i < starts[g] + Njterms[g]; i++) {
         const double c = coeff_all[i];              // combined coefficient A*B
-        const double *row = Fy_flat + i * Nk;       // term i's result array
+        const double *row = Fy_flat + (size_t) i * Nk;       // term i's result array
         for (int j = 0; j < Nk; j++)
           outputs[g][j] += c * row[j];
       }

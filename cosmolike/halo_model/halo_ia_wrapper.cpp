@@ -388,6 +388,12 @@ void set_nuisance_ia_halo_cpp(
     spdlog::critical("{}: z_pivot must be > -1 and IA sigma_lgM > 0", fname);
     exit(1);
   }
+  if (!(ia_hod(0) >= 10.0 && ia_hod(0) <= 16.0) ||
+      !(ia_hod(5) >= 0.0)) {
+    spdlog::critical("{}: IA lg M_min must be in [10, 16] "
+                     "and f_c must be >= 0", fname);
+    exit(1);
+  }
 
   // --- 2. WRITE, NOTING ANY CHANGE ---
 
@@ -407,7 +413,7 @@ void set_nuisance_ia_halo_cpp(
 
   // the halo IA tables key on random_ia_halo; every IA consumer
   // downstream (C_ss, C_gs, xi_pm, gamma_t) keys on random_ia
-  if (1 == cache_update) {
+  if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_ia_halo = RandomNumber::get_instance().get();
     nuisance.random_ia = RandomNumber::get_instance().get();
   }

@@ -3083,6 +3083,35 @@ def setting_sequence_suite(
             test.__name__,
             test,
         )
+    # Only projects exercising the HDF5 reader need this negative case.
+    if any("S9_baryons_load_and_reset" == item["name"] for item in sequences):
+        def test_baryon_table_shape(self):
+            """Reject a transposed power ratio with the right element count."""
+            import h5py
+            import importlib
+            import tempfile
+
+            from .common import assert_aborts
+
+            # Three k rows and two snapshots need shape (3, 2). The old
+            # reader trusted the axis attributes and accepted (2, 3).
+            ci = importlib.import_module(u._H.interface_module)
+            with tempfile.TemporaryDirectory() as folder:
+                library = os.path.join(folder, "ratios.h5")
+                with h5py.File(library, "w") as archive:
+                    group = archive.create_group("sample")
+                    group["zBins"] = [1.0, 0.0]
+                    group["zBins"].attrs["Na_bins"] = 2
+                    group["logkBins"] = [-2.0, 0.0, 1.0]
+                    group["logkBins"].attrs["Nk_bins"] = 3
+                    group.create_dataset("logPkR/sim1", (2, 3), dtype="f4")
+
+                assert_aborts(lambda: ci.init_baryons_contamination(
+                    sim="sample-1", allsims=library,
+                ))
+
+        TestSettingSequences.test_baryon_table_shape = test_baryon_table_shape
+
     TestSettingSequences.__name__ = name
     TestSettingSequences.__qualname__ = name
     return TestSettingSequences

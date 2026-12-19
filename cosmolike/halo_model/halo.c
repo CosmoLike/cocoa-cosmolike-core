@@ -535,6 +535,12 @@ double tinker_alpha(
     // each end; 0.75 below is the width of the [0.25, 1] range.
     const int n_coarse  = Ntable.halo_hmf_n[NODES_COARSE][like.halo_model[0]];
     const int PAD = Ntable.halo_spline_pad; // exact nodes beyond each end
+    if (n_coarse < 2 || n_dense < 2 || PAD < 0 ||
+        !(0.25 - PAD*0.75/((double) n_coarse - 1.0) > 0.0)) {
+      log_fatal("invalid tinker_alpha grid: coarse=%d, dense=%d, pad=%d",
+                n_coarse, n_dense, PAD);
+      exit(1);
+    }
     const int n_ext  = n_coarse + 2*PAD;
     const double hc  = 0.75/((double) n_coarse - 1.0);
     const double aa0 = 0.25 - PAD*hc;
@@ -550,8 +556,8 @@ double tinker_alpha(
     const double DS   = 0.1;    // trapezoid step
     const int n_s = (int) lround((SMAX - SMIN)/DS) + 1;
 
-    double* nu_node     = (double*) malloc(sizeof(double)*n_s);
-    double* bias_weight = (double*) malloc(sizeof(double)*n_s);
+    double* nu_node     = (double*) malloc1d(n_s);
+    double* bias_weight = (double*) malloc1d(n_s);
     const hb1nu_params bias_par = hb1nu_params_at(1.0);
 
     for (int q=0; q<n_s; q++) {
@@ -567,8 +573,8 @@ double tinker_alpha(
 
     // --- 3. EXACT ALPHA AT EACH COARSE NODE ---
     // alpha_coarse[i] = 1/I(aa_i), I = sum_q bias_weight[q] ftilde(nu_q)
-    double* alpha_coarse = (double*) malloc(sizeof(double)*n_ext);
-    double* spline_curv  = (double*) malloc(sizeof(double)*n_ext);
+    double* alpha_coarse = (double*) malloc1d(n_ext);
+    double* spline_curv  = (double*) malloc1d(n_ext);
 
     const double* restrict nu_q = nu_node;
     const double* restrict bw_q = bias_weight;
@@ -596,7 +602,7 @@ double tinker_alpha(
     if (table != NULL) {
       free(table);
     }
-    table = (double*) malloc(sizeof(double)*n_dense);
+    table = (double*) malloc1d(n_dense);
     lim[0] = 0.25;
     lim[1] = 1.0;
     lim[2] = (lim[1] - lim[0])/((double) n_dense - 1.0);
@@ -786,9 +792,10 @@ double bias_norm(
   static int n_gauss = 0;          // number of Gauss-Legendre nodes
   static double* gl_node = NULL;   // [n_gauss] nodes x_q on [-1, 1]
   static double* gl_weight = NULL; // [n_gauss] weights w_q on [-1, 1]
+  const int rebuilt = (NULL == table || fdiff2(cache[1], Ntable.random));
 
   // --- 1. NTABLE REBUILD: THE a GRID AND THE GAUSS-LEGENDRE RULE ---
-  if (NULL == table || fdiff2(cache[1], Ntable.random)) {
+  if (rebuilt) {
     // a_i = a_min + i da, both ends included; the top stays below 1
     // because fnu_params_at needs 0 < a < 1
     if (table != NULL) {
@@ -797,8 +804,8 @@ double bias_norm(
     if (agrid != NULL) {
       free(agrid);
     }
-    table = (double*) malloc(sizeof(double)*Ntable.N_a);
-    agrid = (double*) malloc(sizeof(double)*Ntable.N_a);
+    table = (double*) malloc1d(Ntable.N_a);
+    agrid = (double*) malloc1d(Ntable.N_a);
     lim[0] = limits.a_min;
     lim[1] = 0.9999999;  // just below 1: fnu_params_at aborts at a = 1
     lim[2] = (lim[1] - lim[0]) / ((double) Ntable.N_a - 1.0);
@@ -820,8 +827,8 @@ double bias_norm(
     } else {
       n_gauss = 512;
     }
-    gl_node   = (double*) malloc(sizeof(double)*n_gauss);
-    gl_weight = (double*) malloc(sizeof(double)*n_gauss);
+    gl_node   = (double*) malloc1d(n_gauss);
+    gl_weight = (double*) malloc1d(n_gauss);
     gsl_integration_glfixed_table* gauss_table =
         malloc_gslint_glfixed(n_gauss);
     for (int q=0; q<n_gauss; q++) {
@@ -832,7 +839,8 @@ double bias_norm(
   }
 
   // --- 2. TABLE REFILL: THE QUADRATURE AT EVERY a NODE ---
-  if (fdiff2(cache[0], cosmology.random) || fdiff2(cache[1], Ntable.random)) {
+  if (rebuilt || fdiff2(cache[0], cosmology.random) ||
+      fdiff2(cache[1], Ntable.random)) {
     // Warm both lazy tables before the row loop. The nu bounds depend
     // on a because neutrino growth depends on halo mass.
     (void) fnu(1.0, agrid[0]);
@@ -1284,13 +1292,14 @@ static struct {
 // ---------------------------------------------------------------------------
 static void hod_tables(void)
 {
+  const int rebuilt = (NULL == hod_.tab ||
+                       fdiff2(hod_.cache[1], Ntable.random) ||
+                       fdiff2(hod_.cache[3], redshift.random_clustering));
   // --- 1. ALLOCATION ---
   // Rebuild: sizes, allocations and the GL nodes x_q, w_q (first call,
   // or Ntable or the clustering n(z) changed). The a grid is built in
   // the refill block below, as the header says.
-  if (NULL == hod_.tab ||
-      fdiff2(hod_.cache[1], Ntable.random) ||
-      fdiff2(hod_.cache[3], redshift.random_clustering))
+  if (rebuilt)
   {
     if (hod_.tab != NULL) {
       free(hod_.tab);
@@ -1326,6 +1335,10 @@ static void hod_tables(void)
                           malloc(sizeof(hb1nu_params)*Ntable.N_a);
     hod_.mult_pars      = (fnu_params*)
                           malloc(sizeof(fnu_params)*Ntable.N_a);
+    if (NULL == hod_.bias_pars || NULL == hod_.mult_pars) {
+      log_fatal("hod_tables parameter allocation failed");
+      exit(1);
+    }
 
     // x_q, w_q on [-1, 1]; the refill maps them onto each bin's ln M range.
     gsl_integration_glfixed_table* gauss_table =
@@ -1345,7 +1358,7 @@ static void hod_tables(void)
   // 0.001)), so a new source n(z) moves the range p_gm and p_gg read
   // ngal and bgal on. The source photo-z shifts do not enter (amin_lens
   // and amax_lens never read them).
-  if (fdiff2(hod_.cache[0], cosmology.random) ||
+  if (rebuilt || fdiff2(hod_.cache[0], cosmology.random) ||
       fdiff2(hod_.cache[1], Ntable.random) ||
       fdiff2(hod_.cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(hod_.cache[3], redshift.random_clustering) ||
@@ -1987,6 +2000,10 @@ double p_gm(
     log_fatal("p_gm: invalid k = %g or a = %g", k, a);
     exit(1);
   }
+  if (ni < 0 || ni >= redshift.clustering_nbin) {
+    log_fatal("p_gm: invalid lens bin ni = %d", ni);
+    exit(1);
+  }
   static uint64_t  cache[MAX_SIZE_ARRAYS];
   static double*** table   = NULL;
   static double**  lim     = NULL; // [nbin+1][3]: row l < nbin the a grid
@@ -2203,7 +2220,8 @@ double p_gm(
         }
       }
     }
-    #pragma omp parallel for collapse(2) schedule(static)
+    int bad_sum = 0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(|:bad_sum)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
         const double gc = nuisance.gc[l];
@@ -2427,12 +2445,13 @@ double p_gm(
 
           // a 1-halo sum is a sum of positive terms; its log is splined
           if (!(gm02 > 0)) {
-            log_fatal("non-positive 1-halo sum at ln k = %g", lnk);
-            exit(1);
+            bad_sum = 1;
+            break;
           }
           ln_coarse[ck] = log(gm02);
         }
 
+        if (bad_sum) continue;
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
                              Ntable.N_k_nlin, k_mult, curv, ln_dense);
 
@@ -2443,6 +2462,11 @@ double p_gm(
           table[l][i][j] = log(Pdelta(kj, ai)*b_gal + gm02/n_gal);
         }
       }
+    }
+
+    if (bad_sum) {
+      log_fatal("non-positive 1-halo sum in p_gm");
+      exit(1);
     }
 
     // record the tags this table was built from
@@ -2456,11 +2480,6 @@ double p_gm(
   }
 
   // --- 3. BILINEAR TABLE READ ---
-
-  if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni);
-    exit(1);
-  }
 
   // bin ni's ln P, read bilinearly and exponentiated; 0 outside its a range
   if (a < lim[ni][0] || a > lim[ni][1]) {
@@ -2549,6 +2568,10 @@ double p_gg(
   if (!isfinite(a) || !(a > 0.0 && a <= 1.0) ||
       !isfinite(k) || !(k > 0.0)) {
     log_fatal("p_gg: invalid k = %g or a = %g", k, a);
+    exit(1);
+  }
+  if (ni < 0 || ni >= redshift.clustering_nbin || ni != nj) {
+    log_fatal("p_gg: invalid lens bins (ni,nj) = (%d,%d)", ni, nj);
     exit(1);
   }
   static uint64_t  cache[MAX_SIZE_ARRAYS];
@@ -2766,7 +2789,8 @@ double p_gg(
         }
       }
     }
-    #pragma omp parallel for collapse(2) schedule(static)
+    int bad_sum = 0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(|:bad_sum)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
         const double gc = nuisance.gc[l];
@@ -2897,12 +2921,13 @@ double p_gg(
 
           // a 1-halo sum is a sum of positive terms; its log is splined
           if (!(g02 > 0)) {
-            log_fatal("non-positive 1-halo sum at ln k = %g", lnk);
-            exit(1);
+            bad_sum = 1;
+            break;
           }
           ln_coarse[ck] = log(g02);
         }
 
+        if (bad_sum) continue;
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
                              Ntable.N_k_nlin, k_mult, curv, ln_dense);
 
@@ -2916,6 +2941,11 @@ double p_gg(
       }
     }
 
+    if (bad_sum) {
+      log_fatal("non-positive 1-halo sum in p_gg");
+      exit(1);
+    }
+
     // record the tags this table was built from
     cache[0] = cosmology.random;
     cache[1] = Ntable.random;
@@ -2927,17 +2957,6 @@ double p_gg(
   }
 
   // --- 3. BILINEAR TABLE READ ---
-
-  if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("error in selecting bin number ni = %d", ni);
-    exit(1);
-  }
-
-  // auto-spectra only (header)
-  if (ni != nj) {
-    log_fatal("cross-tomography (ni,nj) = (%d,%d) bins not supported", ni, nj);
-    exit(1);
-  }
 
   // bin ni's ln P, read bilinearly and exponentiated; 0 outside its a range
   if (a < lim[ni][0] || a > lim[ni][1]) {

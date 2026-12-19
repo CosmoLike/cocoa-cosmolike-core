@@ -1416,7 +1416,7 @@ double dlnxi_dlnk_pm_tomo(
     nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
     dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
     if (nkc < nlnk) {
-      qidx = (int*) malloc(sizeof(int)*nlnk);
+      qidx = (int*) malloc1d_int(nlnk);
       qdel = (double*) malloc1d(nlnk);
       for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
         // fine node i_lnk -> its coarse interval and offset: both grids
@@ -1825,6 +1825,10 @@ void C_gg_kwindow_tomo_ells(
     double** outx         // output pairs [gg_cross_npairs][nell] (or NULL)
   )
 {
+  if (!isfinite(kmax)) {
+    log_fatal("C_gg_kwindow_tomo_ells: expected a finite kmax");
+    exit(1);
+  }
   const int NSIZE  = tomo.clustering_Npowerspectra;
   if (NSIZE <= 0) {
     log_fatal("C_gg_kwindow_tomo_ells: no clustering spectra");
@@ -2148,6 +2152,10 @@ void C_ss_kwindow_tomo_ells(
                           // [shear_Npowerspectra][nell]
   )
 {
+  if (!isfinite(kmax)) {
+    log_fatal("C_ss_kwindow_tomo_ells: expected a finite kmax");
+    exit(1);
+  }
   const int NSIZE = tomo.shear_Npowerspectra;
   if (NSIZE <= 0) {
     log_fatal("C_ss_kwindow_tomo_ells: shear_Npowerspectra = %d", NSIZE);
@@ -2195,6 +2203,10 @@ void C_gs_kwindow_tomo_ells(
                           // [ggl_Npowerspectra][nell]
   )
 {
+  if (!isfinite(kmax)) {
+    log_fatal("C_gs_kwindow_tomo_ells: expected a finite kmax");
+    exit(1);
+  }
   const int NSIZE = tomo.ggl_Npowerspectra;
   if (NSIZE <= 0) {
     log_fatal("C_gs_kwindow_tomo_ells: ggl_Npowerspectra = %d", NSIZE);
@@ -2574,6 +2586,10 @@ void w_gg_kwindow_tomo(
     double* w_vec         // output [clustering_nbin*Ntheta], nz*Ntheta + i
   )
 {
+  if (!isfinite(kmax)) {
+    log_fatal("w_gg_kwindow_tomo: expected a finite kmax");
+    exit(1);
+  }
   if (0 == Ntable.Ntheta) {
     log_fatal("w_gg_kwindow_tomo: Ntable.Ntheta not initialized");
     exit(1);

@@ -1120,7 +1120,9 @@ void covariance_halos_3pcf(
   // 5. Peak-background-split bias b_1(nu) of the same multiplicity.
   // 6. Duffy concentration c(M,z) and, if requested, the truncated-NFW
   //    transform u(k) at the profile wavenumbers.
-  #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
+  int invalid_variance = 0;
+  #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static) \
+    reduction(|:invalid_variance)
   for (int iz=0; iz<nz; iz++) {
     for (int im=0; im<nmass; im++) {
       const size_t index = (size_t)iz*nmass + im;
@@ -1151,9 +1153,8 @@ void covariance_halos_3pcf(
             && variance > 0.0
             && isfinite(slope)
             && slope < 0.0)) {
-        log_fatal("physical 3pcf covariance: halo variance/slope is "
-          "invalid; refine the k interval and rule");
-        exit(1);
+        invalid_variance = 1;
+        continue;
       }
 
       // collapse_model = 1 adds the weak Omega_m(z) dependence of the
@@ -1198,6 +1199,10 @@ void covariance_halos_3pcf(
     }
   }
 
+  if (invalid_variance) {
+    log_fatal("physical 3pcf covariance: halo variance/slope is invalid; refine the k interval and rule");
+    exit(1);
+  }
   free(power);
 }
 

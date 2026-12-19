@@ -156,7 +156,7 @@ typedef struct {
 // for arithmetic-index linear reads. make_reference_spline retains the upstream
 // interpolation only for explicit source comparisons. Power tables store
 // log P against log k, so their endpoint slopes are the power-law indices
-// that read_power extrapolates with.
+// that read_log_power extrapolates with.
 typedef struct {
   int n;                  // number of nodes
   double* x;              // node coordinates, strictly increasing [n]
@@ -498,13 +498,13 @@ static double read_spline(
 
 
 // ---------------------------------------------------------------------------
-// read_power: return P(k) from a log P(log k) table. Outside the
+// read_log_power: return log P(k) from a log P(log k) table. Outside the
 // tabulated Fourier support the reader keeps fastnc's convention and
 // extends each end as a power law with the stored endpoint slope.
 // That is an extrapolation of the physical model, not a statement of
 // accuracy: the forecast must test the tabulated support against its
 // aperture and scale cuts.
-static double read_power(
+static double read_log_power(
   const physics_spline* spline, // log P against log k table
   const double logk // natural log of the wave number
 )
@@ -515,10 +515,10 @@ static double read_power(
     const double slope = logk < spline->x[0]
       ? spline->slope_low : spline->slope_high;
     const int endpoint = index == 0 ? 0 : last;
-    return exp(spline->y[endpoint] + slope*(logk - spline->x[endpoint]));
+    return spline->y[endpoint] + slope*(logk - spline->x[endpoint]);
   }
 
-  return exp(read_spline(spline, logk, 0));
+  return read_spline(spline, logk, 0);
 }
 
 
@@ -1504,7 +1504,7 @@ static double read_power_row_log(
 )
 {
   if (row->upper == NULL) {
-    return read_power(row->lower, logk)*row->growth*row->growth;
+    return exp(read_log_power(row->lower, logk))*row->growth*row->growth;
   }
 
   const physics_spline* lower = row->lower;
@@ -1525,8 +1525,8 @@ static double read_power_row_log(
   // The source-comparison mode and the out-of-range endpoint power
   // laws keep this explicit scalar path; a production in-range query
   // never reaches it and never searches a grid.
-  const double first = log(read_power(lower, logk));
-  const double second = log(read_power(upper, logk));
+  const double first = read_log_power(lower, logk);
+  const double second = read_log_power(upper, logk);
   return exp(first + row->fraction*(second - first));
 }
 

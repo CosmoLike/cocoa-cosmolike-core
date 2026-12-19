@@ -1104,6 +1104,7 @@ class transform_owner_3pcf {
         throw py::value_error(
             "Calibration must contain one offset per source.");
       }
+      shape_transform(shear, 1);
       finite_transform(shear);
 
       // shear holds one offset m_i per source bin, indexed by the bin

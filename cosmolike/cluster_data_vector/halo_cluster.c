@@ -1443,7 +1443,8 @@ static void cluster_p1h_table(void)
     }
 
     // --- 2c. PASS B: (a NODE, k NODE) PAIRS COLLAPSED AND THREADED ---
-    #pragma omp parallel for collapse(2) schedule(static)
+    int invalid_sum = 0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(|:invalid_sum)
     for (int i=0; i<n_a; i++) {
       for (int c=0; c<n_k; c++) {
         const double lnk = p1h_.lnk_first + c*p1h_.dlnk;
@@ -1533,9 +1534,9 @@ static void cluster_p1h_table(void)
         }
 
         for (int nl=0; nl<nl_bins; nl++) {
-          if (isnan(sum[nl])) {
-            log_fatal("NaN in the 1-halo cluster sum at ln k = %g", lnk);
-            exit(1);
+          if (!isfinite(sum[nl])) {
+            invalid_sum = 1;
+            continue;
           }
 
           // u > 0 for the truncated NFW, so the sum is positive whenever
@@ -1548,6 +1549,10 @@ static void cluster_p1h_table(void)
           p1h_.ln_p[nl][i][c] = log(p1h);
         }
       }
+    }
+    if (invalid_sum) {
+      log_fatal("nonfinite 1-halo cluster sum");
+      exit(1);
     }
 
     // --- 2d. PASS C: NATURAL SPLINES IN ln k ---

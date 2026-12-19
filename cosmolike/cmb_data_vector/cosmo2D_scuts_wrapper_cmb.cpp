@@ -17,6 +17,25 @@ namespace py = pybind11;
 namespace cosmolike_interface
 {
 
+// Armadillo counts can be wider than the dimensions of the C grids.
+static int response_count(const arma::uword n)
+{
+  if (n > INT_MAX) {
+    spdlog::critical("CMB response array length {} exceeds INT_MAX", n);
+    exit(1);
+  }
+  return static_cast<int>(n);
+}
+
+static void check_response_shape()
+{
+  if (Ntable.Ntheta <= 0 || redshift.shear_nbin <= 0 ||
+      redshift.shear_nbin > INT_MAX/Ntable.Ntheta) {
+    spdlog::critical("Invalid angular grid or source count for CMB shear");
+    exit(1);
+  }
+}
+
 // FreeGuard: a std::unique_ptr whose deleter is std::free
 // (decltype(&std::free) is the type of a pointer to std::free). A guard
 // calls std::free on its buffer when it leaves scope: at the return, or
@@ -246,6 +265,7 @@ arma::Mat<double> dlnw_ks_dlnk_tomo_cpp(
     const double k    // wavenumber in (Mpc/h)^-1
   )
 {
+  check_response_shape();
   arma::Mat<double> dlnwks_dlnk(Ntable.Ntheta,
                                 redshift.shear_nbin,
                                 arma::fill::zeros);
@@ -274,12 +294,13 @@ py::array_t<double,py::array::f_style> dlnw_ks_dlnk_tomo_cpp(
     const arma::Col<double> k    // wavenumbers in (Mpc/h)^-1
   )
 {
-  const int nk = static_cast<int>(k.n_elem);
+  const int nk = response_count(k.n_elem);
   if (!(nk > 0)) {
     spdlog::critical("{}: k array size = {}",
                      "dlnw_ks_dlnk_tomo_cpp", nk);
     exit(1);
   }
+  check_response_shape();
   arma::field<arma::Mat<double>> dlnwks_dlnk(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> tdlnwks_dlnk(Ntable.Ntheta,
@@ -370,8 +391,8 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
   )
 {
   // Validation: both grids nonempty, then every l finite and >= 0.
-  const int nl = static_cast<int>(l.n_elem);
-  const int nk = static_cast<int>(k.n_elem);
+  const int nl = response_count(l.n_elem);
+  const int nk = response_count(k.n_elem);
   if (!(nl > 0)) {
     spdlog::critical("{}: l array size = {}",
                      "dlnC_ks_dlnk_tomo_limber_cpp", nl);
@@ -503,7 +524,7 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
   )
 {
   // Validation: a non-empty kmax grid.
-  const int nk = static_cast<int>(k.n_elem);
+  const int nk = response_count(k.n_elem);
   if (!(nk > 0)) {
     spdlog::critical("{}: k array size = {}", "RF_w_ks_tomo_cpp", nk);
     exit(1);
@@ -625,8 +646,8 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
   )
 {
   // Validation: both grids nonempty, then every l finite and >= 0.
-  const int nl = static_cast<int>(l.n_elem);
-  const int nk = static_cast<int>(k.n_elem);
+  const int nl = response_count(l.n_elem);
+  const int nk = response_count(k.n_elem);
   if (!(nl > 0)) {
     spdlog::critical("{}: l array size = {}", "RF_C_ks_tomo_limber_cpp", nl);
     exit(1);

@@ -128,20 +128,12 @@ static int any_cluster_probe()
 // richness) and writes cluster.cs/cg/cc_npowerspectra. So every reader of
 // those counts calls this first.
 //
-// Any reader runs the builder; the calls below respect each reader's
-// range checks.
+// Update directly so an empty map replaces stale pair counts without
+// asking for pair zero, which no longer exists after the change.
 // ---------------------------------------------------------------------------
 void warmup_cluster_pair_maps()
 {
-  if (cluster.zdist_nbin > 0 && redshift.shear_nbin > 0) {
-    (void) N_cs(0, 0);
-  }
-  if (cluster.richness_nbin > 0) {
-    (void) N_cc_richness(0, 0);
-  }
-  if (cluster.cg_npowerspectra > 0) {  // count written by the builder above
-    (void) ZC_cg(0);
-  }
+  cluster_pair_maps_update();
 }
 
 
@@ -724,11 +716,23 @@ void set_cluster_zdist(
   // Reject an empty kernel before changing pair maps or replacing the table.
   for (int k=0; k<nbin; k++) {
     bool has_positive_entry = false;
+    int last_positive = -1;
     for (int i=0; i<nz; i++) {
-      has_positive_entry |= input_table(i,k+1) > 0.0;
+      if (input_table(i,k+1) > 0.0) {
+        has_positive_entry = true;
+        last_positive = i;
+      }
     }
     if (!has_positive_entry) [[unlikely]] {
       critical("{}: <phi|z> of cluster bin {} has no positive entry", fname, k);
+      exit(1);
+    }
+    const int last_widened = (last_positive < nz - 1) ?
+                             last_positive + 1 : nz - 1;
+    if (!(z_in(last_widened) >
+          std::fmax(z_in(0), cluster_zdist_zmin_floor))) [[unlikely]] {
+      critical("{}: cluster bin {} support ends at z = {} below the "
+               "required lower edge", fname, k, z_in(last_widened));
       exit(1);
     }
   }

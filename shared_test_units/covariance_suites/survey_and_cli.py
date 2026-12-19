@@ -2574,6 +2574,25 @@ def build_wrappers(ci):
             np.ones((4, 1)), noise, 2, 0.5, True,
         ))
 
+        first = np.array([2, 3], dtype=np.int32)
+        last = np.array([2, 3], dtype=np.int32)
+        fields = np.array([0, 1, 0, 1], dtype=np.int32)
+        noise_ab = np.array([0.1, 0.2])
+        for masked_first, masked_last in (
+            (np.ma.array(first, mask=[True, False]), last),
+            (first, np.ma.array(last, mask=[False, True])),
+        ):
+            assert_aborts(lambda: ci.covariance.covariance_bandpower_operator(
+                masked_first, masked_last, 2, 2,
+            ))
+        for masked_fields, masked_noise in (
+            (np.ma.array(fields, mask=[True, False, False, False]), noise_ab),
+            (fields, np.ma.array(noise_ab, mask=[False, True])),
+        ):
+            assert_aborts(lambda: ci.covariance.covariance_noise_pair(
+                3, 3, masked_fields, masked_noise, 1.0,
+            ))
+
 
     @pytest.mark.parametrize('layout', [
         'c',

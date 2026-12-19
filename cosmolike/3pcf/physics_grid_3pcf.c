@@ -1994,6 +1994,7 @@ void physics_grid_create_many_3pcf(
   const size_t scratch_count = settings->signed_baseline
     ? 2*(size_t)ntriplet : (size_t)ntriplet;
   double* scratch = worker_storage(scratch_count, &worker_stride);
+  int failed = 0;
 
   #pragma omp parallel if(!omp_in_parallel())
   {
@@ -2037,15 +2038,15 @@ void physics_grid_create_many_3pcf(
           if (!(gravity[triplet] > 0.0
                 && isfinite(gravity[triplet])
                 && isfinite(values[triplet]))) {
-            log_fatal("physics_grid_3pcf: signed RUV baseline requires "
-              "finite NLA and positive GGG");
-            exit(1);
+            #pragma omp atomic write
+            failed = 1;
+            continue;
           }
           const double signed_ratio = values[triplet]/gravity[triplet];
           if (!(isfinite(signed_ratio))) {
-            log_fatal("physics_grid_3pcf: signed RUV baseline ratio is not "
-              "representable");
-            exit(1);
+            #pragma omp atomic write
+            failed = 1;
+            continue;
           }
           out[triplet]->log_baseline[index] = log(gravity[triplet]);
           out[triplet]->baseline_ratio[index] = signed_ratio;
@@ -2054,9 +2055,9 @@ void physics_grid_create_many_3pcf(
         for (int triplet=0; triplet<ntriplet; triplet++) {
           if (!(values[triplet] > 0.0
                 && isfinite(values[triplet]))) {
-            log_fatal("physics_grid_3pcf: RUV log-baseline requires "
-              "positive B; use signed_baseline=1");
-            exit(1);
+            #pragma omp atomic write
+            failed = 1;
+            continue;
           }
           out[triplet]->log_baseline[index] = log(values[triplet]);
         }
@@ -2077,9 +2078,10 @@ void physics_grid_create_many_3pcf(
       for (int triplet=0; triplet<ntriplet; triplet++) {
         if (!(values[triplet] > 0.0
               && isfinite(values[triplet]))) {
-          log_fatal("physics_grid_3pcf: residual scaling requires finite "
-            "positive equilateral GGG");
-          exit(1);
+          #pragma omp atomic write
+          failed = 1;
+          scales[(size_t)ip*ntriplet + triplet] = 1.0;
+          continue;
         }
         scales[(size_t)ip*ntriplet + triplet] = values[triplet];
         out[triplet]->log_residual_scale[ip] = log(values[triplet]);
@@ -2110,20 +2112,26 @@ void physics_grid_create_many_3pcf(
         side1, side2, side3, 2, 1, values);
       for (int triplet=0; triplet<ntriplet; triplet++) {
         if (!(isfinite(values[triplet]))) {
-          log_fatal("physics_grid_3pcf: nonfinite PUV residual");
-          exit(1);
+          #pragma omp atomic write
+          failed = 1;
+          continue;
         }
         const double residual = scaled_residual
           ? values[triplet]/scales[(size_t)ip*ntriplet + triplet]
           : values[triplet];
         if (!(isfinite(residual))) {
-          log_fatal("physics_grid_3pcf: scaled PUV residual is not "
-            "representable");
-          exit(1);
+          #pragma omp atomic write
+          failed = 1;
+          continue;
         }
         out[triplet]->residual[index] = residual;
       }
     }
+  }
+
+  if (failed) {
+    log_fatal("physics_grid_3pcf: projected baseline or residual is not representable");
+    exit(1);
   }
 
   free(scratch);

@@ -1,4 +1,6 @@
 #include <math.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #ifdef _OPENMP
 #include <omp.h>
@@ -343,8 +345,15 @@ void halo_moments_cov(
   // rules 64 and 96 pair with 32 tail nodes, larger ones with half.
   const int tail_nquad = nquad <= 96 ? 32 : nquad/2;
   const int tail_nodes = ntail*tail_nquad;
-  const int nmass = tail_nodes+(npanel-ntail)*nquad;
-  const int npair = moments == NULL ? 0 : nk*(nk+1)/2; // requested pairs
+  const int64_t mass_count = (int64_t) tail_nodes+(int64_t) (npanel-ntail)*nquad;
+  const int64_t pair_count = (int64_t) nk*(nk+1LL)/2;
+  const int64_t profile_count = (int64_t) na*nk;
+  if (mass_count >= INT_MAX || pair_count > INT_MAX || profile_count > INT_MAX) {
+    log_fatal("halo_moments_cov: mass, pair or profile count exceeds int range");
+    exit(1);
+  }
+  const int nmass = (int) mass_count;
+  const int npair = moments == NULL ? 0 : (int) pair_count; // requested pairs
   const double rho_cb = cosmology.rho_crit*omega_halo_field();
 
   if (!isfinite(rho_cb)
@@ -542,7 +551,7 @@ void halo_moments_cov(
   threads = omp_get_max_threads();
   #endif
 
-  const int nprofile = na*nk; // independent (scale factor, wavenumber) rows
+  const int nprofile = (int) profile_count; // independent rows
   const int nchunk = (threads+nprofile-1)/nprofile; // chunks per profile row
 
   // For example, two profile rows and eight workers give four chunks
@@ -557,8 +566,8 @@ void halo_moments_cov(
       // Chunks cover disjoint parts of the same profile row. A chunk stops
       // before end; its neighbor starts there, so each mass is written once.
       for (int chunk=0; chunk<nchunk; chunk++) {
-        const int begin = (nmass+1)*chunk/nchunk; // first owned mass slot
-        const int end = (nmass+1)*(chunk+1)/nchunk; // first unowned mass slot
+        const int begin = (int) (((int64_t) nmass+1)*chunk/nchunk); // first owned mass slot
+        const int end = (int) (((int64_t) nmass+1)*(chunk+1)/nchunk); // first unowned mass slot
 
         // Evaluate each mass in the owned interval. The final physical
         // slot belongs to the minimum-mass completion profile; it is

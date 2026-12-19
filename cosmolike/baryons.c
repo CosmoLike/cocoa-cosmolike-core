@@ -9918,6 +9918,38 @@ void init_baryons(const char* sim)
 // -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+// H5Aread writes every element. Check that the attribute fits one
+// integer before letting HDF5 fill a field of the global baryon table.
+static herr_t read_baryon_count(hid_t attribute, int* count)
+{
+  const hid_t space = H5Aget_space(attribute);
+  if (space < 0) {
+    return -1;
+  }
+  const hssize_t size = H5Sget_simple_extent_npoints(space);
+  H5Sclose(space);
+  return 1 == size ? H5Aread(attribute, H5T_NATIVE_INT, count) : -1;
+}
+
+// H5S_ALL reads the actual dataset, independently of its attributes.
+// The two axes have rank one. The ratio has k rows and a columns.
+static int baryon_shape_matches(hid_t dataset, int rows, int columns)
+{
+  const hid_t space = H5Dget_space(dataset);
+  if (space < 0) {
+    return 0;
+  }
+  const int rank = 0 == columns ? 1 : 2;
+  hsize_t dims[2];
+  const int valid = rank == H5Sget_simple_extent_ndims(space) &&
+                    rank == H5Sget_simple_extent_dims(space, dims, NULL) &&
+                    dims[0] == (hsize_t) rows &&
+                    (1 == rank || dims[1] == (hsize_t) columns);
+  H5Sclose(space);
+  return valid;
+}
+
+// ---------------------------------------------------------------------------
 // Load scenario tag of simulation group sim from an HDF5 library file into// the bary struct and switch the baryonic contamination on
 // (bary.is_Pk_bary = 1). The conventions are those of the compiled-in
 // tables (top of this file); the datasets are read as float and converted
@@ -9978,7 +10010,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       H5Fclose(fid);
       exit(1);
     }
-    status = H5Aread(att, H5T_NATIVE_INT32, &bary.Na_bins);
+    status = read_baryon_count(att, &bary.Na_bins);
     if (status < 0) {
       log_fatal("Failed to read metadata (file %s, dataset %s)", allsims, ch);
       H5Aclose(att);
@@ -9989,7 +10021,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     H5Aclose(att);
 
     // the Na_bins redshifts, read as float
-    if (bary.Na_bins < 2 || (size_t) bary.Na_bins > SIZE_MAX / sizeof(float)) {
+    if (bary.Na_bins < 2 || (size_t) bary.Na_bins > SIZE_MAX / sizeof(double) ||
+        !baryon_shape_matches(dtset, bary.Na_bins, 0)) {
       log_fatal("invalid Na_bins in dataset %s", ch);
       H5Dclose(dtset);
       H5Fclose(fid);
@@ -10046,7 +10079,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       H5Fclose(fid);
       exit(1);
     }
-    status = H5Aread(att, H5T_NATIVE_INT32,  &bary.Nk_bins);
+    status = read_baryon_count(att, &bary.Nk_bins);
     if (status < 0) {
       log_fatal("Failed to read metadata (file %s, dataset %s)", allsims, ch);
       H5Aclose(att);
@@ -10057,7 +10090,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     H5Aclose(att);
 
     // the Nk_bins values of log10(k / (h/Mpc)), read as float
-    if (bary.Nk_bins < 2 || (size_t) bary.Nk_bins > SIZE_MAX / sizeof(float)) {
+    if (bary.Nk_bins < 2 || (size_t) bary.Nk_bins > SIZE_MAX / sizeof(double) ||
+        !baryon_shape_matches(dtset, bary.Nk_bins, 0)) {
       log_fatal("invalid Nk_bins in dataset %s", ch);
       H5Dclose(dtset);
       H5Fclose(fid);
@@ -10111,7 +10145,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     // closes after it
     if (bary.Nk_bins < 2 || bary.Na_bins < 2 ||
         (size_t) bary.Nk_bins > SIZE_MAX / (size_t) bary.Na_bins ||
-        (size_t) bary.Nk_bins * (size_t) bary.Na_bins > SIZE_MAX / sizeof(double)) {
+        (size_t) bary.Nk_bins * (size_t) bary.Na_bins > SIZE_MAX / sizeof(double) ||
+        !baryon_shape_matches(dtset, bary.Nk_bins, bary.Na_bins)) {
       log_fatal("invalid grid size in dataset %s", ch);
       H5Dclose(dtset);
       H5Fclose(fid);
@@ -10161,7 +10196,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     for (int i=0; i<bary.Na_bins; i++) {
       for (int j=0; j<bary.Nk_bins; j++) {
         int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i,
-                                      (double) tmp[j*bary.Na_bins+i]);
+                                      (double) tmp[(size_t) j*bary.Na_bins+i]);
         if (status2) {
           log_fatal("gsl error %s", gsl_strerror(status2));
       free(tmp);

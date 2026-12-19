@@ -1,6 +1,7 @@
 #include "cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.hpp"
 
 #include <cmath>
+#include <climits>
 #include <cstdlib>
 #include <memory>
 
@@ -609,6 +610,10 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
 {
   warmup_cluster_state(fname);
 
+  if (l.n_elem > static_cast<arma::uword>(INT_MAX)) {
+    spdlog::critical("{}: multipole count exceeds INT_MAX", fname);
+    exit(1);
+  }
   const int nell = static_cast<int>(l.n_elem);
   const int npairs = cluster.cs_npowerspectra;
   const int nrichness = cluster.richness_nbin;
@@ -754,6 +759,10 @@ static arma::field<arma::Cube<double>> C_cc_tomo_limber_cubes(
 {
   warmup_cluster_state(fname);
 
+  if (l.n_elem > static_cast<arma::uword>(INT_MAX)) {
+    spdlog::critical("{}: multipole count exceeds INT_MAX", fname);
+    exit(1);
+  }
   const int nell = static_cast<int>(l.n_elem);
   const int nbins = cluster.cc_npowerspectra;
   const int nrichness = cluster.richness_nbin;
@@ -898,6 +907,10 @@ static arma::field<arma::Cube<double>> C_cg_tomo_limber_cubes(
 {
   warmup_cluster_state(fname);
 
+  if (l.n_elem > static_cast<arma::uword>(INT_MAX)) {
+    spdlog::critical("{}: multipole count exceeds INT_MAX", fname);
+    exit(1);
+  }
   const int nell = static_cast<int>(l.n_elem);
   const int npairs = cluster.cg_npowerspectra;
   const int nrichness = cluster.richness_nbin;

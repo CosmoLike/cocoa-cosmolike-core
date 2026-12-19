@@ -1395,7 +1395,7 @@ double C_gk_tomo_limber(const double l, const int ni)
       for (int i=0; i<ncoarse; i++) {
         lxc[i] = exp(lim[0] + i*dlnc);
       }
-      qidx = (int*) malloc(sizeof(int) * nell);
+      qidx = (int*) malloc1d_int(nell);
       qdel = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // Where does fine node i sit on the coarse grid? Both grids
@@ -2047,8 +2047,8 @@ void dC_ks_dlnk_tomo_limber_work(
     log_fatal("NSIZE = %d != shear_nbin = %d", NSIZE, redshift.shear_nbin);
     exit(1);
   }
-  if (nlnk <= 0 || nell <= 0) {
-    log_fatal("nlnk = %d and nell = %d must be positive", nlnk, nell);
+  if (nlnk <= 0 || nell <= 0 || nlnk > INT_MAX/nell) {
+    log_fatal("invalid k by ell grid size %d by %d", nlnk, nell);
     exit(1);
   }
 
@@ -2478,7 +2478,7 @@ double C_ks_tomo_limber(
       for (int i=0; i<ncoarse; i++) {
         lxc[i] = exp(lim[0] + i*dlnc);
       }
-      qidx = (int*) malloc(sizeof(int) * nell);
+      qidx = (int*) malloc1d_int(nell);
       qdel = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
         // fine node i -> coarse interval j and offset qdel, with j

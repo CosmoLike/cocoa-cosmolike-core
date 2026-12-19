@@ -1386,6 +1386,7 @@ public:
     if (prediction.ndim() != 1 || prediction.size() != this->full_size_) {
       throw py::value_error("Joint theory vector has the wrong full length.");
     }
+    aligned_3pcf(prediction, alignof(double), "joint theory");
 
     // Gather in the stored order, then compress like the data.
     const auto values = prediction.unchecked<1>();
@@ -1398,6 +1399,9 @@ public:
     }
     if (this->compression_.n_elem != 0) {
       selected = this->compression_*selected;
+      if (!selected.is_finite()) {
+        throw py::value_error("Compressed joint theory must be finite.");
+      }
     }
     return selected;
   }
@@ -2159,6 +2163,7 @@ py::tuple xi_bin_weights_3pcf(
       throw py::value_error(
           "Explicit pair weights must have shape [row,count].");
     }
+    aligned_3pcf(supplied, alignof(double), "pair weights");
 
     for (py::ssize_t i=0; i<supplied.size(); i++) {
       const double value = supplied.data()[i];
@@ -2427,6 +2432,7 @@ void bind_threepcf(
     if (mean.ndim() != 1) {
       throw py::value_error("Selected mean must be one-dimensional.");
     }
+    aligned_3pcf(mean, alignof(double), "selected mean");
     const arma::vec prediction(mean.data(), mean.size());
     const auto& ip = IP3PCF::get_instance();
     const double chi2 = ip.get_chi2(prediction);

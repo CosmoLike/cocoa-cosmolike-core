@@ -451,9 +451,8 @@ double amax_lens(int ni)
 // They are independent; neither implies the other.
 //
 // Cache invalidation:
-// chiref is built on the first call (sentinel
-// chiref[0] = -1) and never rebuilt, so later cosmology changes do not
-// move the cut. First call must happen outside OpenMP regions.
+// Keep the reference distance fixed as cosmology varies. A new setup
+// or a new lens sample needs a new reference. Warm up outside OpenMP.
 //
 // Parameters:
 //   l  - multipole
@@ -464,20 +463,29 @@ double amax_lens(int ni)
 // ---------------------------------------------------------------------------
 int test_kmax(double l, int ni)
 {
-  static double chiref[MAX_SIZE_ARRAYS] = {-1.};
-    
-  if (chiref[0] < 0) {
+  static double chiref[MAX_SIZE_ARRAYS];
+  static uint64_t epoch, sample;
+  static int bins;
+  if (ni < 0 || ni >= redshift.clustering_nbin ||
+      redshift.clustering_nbin > MAX_SIZE_ARRAYS) {
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
+  }
+  if (bins != redshift.clustering_nbin || epoch != ntable_reset_epoch ||
+      sample != redshift.random_clustering) {
     for (int i=0; i<redshift.clustering_nbin; i++) {
       chiref[i] = chi(1.0/(1. + 0.5 * (redshift.clustering_zdist_z[RANGE_MIN][i] + 
                                        redshift.clustering_zdist_z[RANGE_MAX][i])));
     }
+    epoch = ntable_reset_epoch;
+    sample = redshift.random_clustering;
+    bins = redshift.clustering_nbin;
   }
-
-  if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni);
+  if (!(chiref[ni] > 0.0)) {
+    log_fatal("invalid reference distance in lens bin %d", ni);
     exit(1);
   }
-  
+
   const double R_min = like.Rmin_bias; // set minimum scale to which
                                        // we trust our bias model, in Mpc/h
   const double kmax = 2.0*M_PI / R_min * cosmology.coverH0;
@@ -1601,12 +1609,6 @@ double nz_source_photoz(double zz, const int nj)
       cache[1] != (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor) {
-    if (NULL == table) {
-      for (int i = 0; i < MAX_SIZE_ARRAYS+1; i++) {
-        photoz_splines[i] = NULL;
-      }
-    }
-
     const int ntomo  = redshift.shear_nbin;
     const int nzbins = redshift.shear_nzbins;
     // Z_MID reads the stored rows directly (step 3) instead of calling
@@ -1689,11 +1691,13 @@ double nz_source_photoz(double zz, const int nj)
         NORM[i] += density * dz_histo;
       }
 
-      if (!(NORM[i] > 0.0)) {
-        log_fatal("zero/negative n(z) normalization for source bin %d", i);
+      norm += NORM[i];
+    }
+    for (int i=0; i<ntomo; i++) {
+      if (!(NORM[i] > 0.0) || !isfinite(NORM[i])) {
+        log_fatal("invalid n(z) normalization for source bin %d", i);
         exit(1);
       }
-      norm += NORM[i];
     }
     if (!(norm > 0.0)) {
       log_fatal("zero/negative total n(z) normalization");
@@ -1712,12 +1716,12 @@ double nz_source_photoz(double zz, const int nj)
       }
     }
 
-    for (int i = 0; i < ntomo+1; i++) {
+    // Release the old high bins too when a new survey has fewer bins.
+    for (int i=0; i<=MAX_SIZE_ARRAYS; i++) {
       if (NULL != photoz_splines[i]) {
         gsl_interp_free(photoz_splines[i]);
       }
-
-      photoz_splines[i] = malloc_gsl_interp(nzbins);
+      photoz_splines[i] = i <= ntomo ? malloc_gsl_interp(nzbins) : NULL;
     }
     // -----------------------------------------------------------------
     // --- 4. PREPARE A UNIFORM GRID FOR REPEATED INTEGRAND QUERIES ---
@@ -1753,7 +1757,8 @@ double nz_source_photoz(double zz, const int nj)
 
     // One row (the combined n(z) or a bin) per thread; each row owns its
     // GSL interpolant, so no thread touches another's workspace.
-    #pragma omp parallel for schedule(static)
+    int bad_bin = ntomo+1;
+    #pragma omp parallel for schedule(static) reduction(min:bad_bin)
     for (int i = 0; i < ntomo+1; i++) {
       // fit the stage-1 interpolant through the samples of row i
       int status = gsl_interp_init(photoz_splines[i],
@@ -1761,8 +1766,8 @@ double nz_source_photoz(double zz, const int nj)
                                    table[i],
                                    nzbins);
       if (status) {
-        log_fatal(gsl_strerror(status));
-        exit(1);
+        if (i < bad_bin) bad_bin = i;
+        continue;
       }
 
       // sample it on the uniform fine grid; the last node is zmax_fine
@@ -1774,20 +1779,24 @@ double nz_source_photoz(double zz, const int nj)
                                        table[ntomo+1], table[i],
                                        z, NULL, &fine[0][i][k]);
         if (status) {
-          log_fatal("gsl_interp_eval_e failed: bin=%d k=%d z=%.10e status=%s",
-                 i, k, z, gsl_strerror(status));
-          exit(1);
+          if (i < bad_bin) bad_bin = i;
+          break;
         }
       }
 
       // natural cubic coefficients of the fine samples, then the last
       // resolved interval of each bin (used by zmax_ss_limber)
+      if (i >= bad_bin) continue;
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
       if (i > 0) { // row 0 is the sum over bins
         const int last = last_source_interval(fine[0][i], fine[1][i],
                                               nzbins_fine, dz_fine);
         source_tail_end[i-1] = zmin_fine + last / inv_dz_fine;
       }
+    }
+    if (bad_bin <= ntomo) {
+      log_fatal("failed to interpolate the shear redshift distribution in row %d", bad_bin);
+      exit(1);
     }
     cache[0] = redshift.random_shear;
     // same packed encoding as the rebuild condition above
@@ -1884,7 +1893,7 @@ double int_for_zmean_source(double z, void* params)
 //
 //   zmean_source(ni) = int_{zmin[ni]}^{zmax[ni]} z * n_i(z) dz
 //
-// over the bin's tabulated range, with n_i = nz_source_photoz. All bins
+// over the bin's shifted range, with n_i = nz_source_photoz. All bins
 // are tabulated at once with fixed-order Gauss-Legendre quadrature,
 // refined by |Ntable.high_def_integration|.
 //
@@ -1898,8 +1907,8 @@ double int_for_zmean_source(double z, void* params)
 // nz_source_photoz is warmed single-threaded before the parallel loop
 // over bins.
 //
-// The source photo-z shifts enter through nz_source_photoz at the
-// rebuild; a later shift change does not rebuild the table.
+// Translate the limits with the same shift as the density. Negative
+// redshifts are excluded without renormalizing this first moment.
 //
 // Parameters:
 //   ni - source tomographic bin index (0 .. shear_nbin-1)
@@ -1942,8 +1951,10 @@ double zmean_source(int ni)
       gsl_function F;
       F.params = ar;
       F.function = int_for_zmean_source;
-      table[i] = gsl_integration_glfixed(&F, redshift.shear_zdist_z[RANGE_MIN][i], 
-                                             redshift.shear_zdist_z[RANGE_MAX][i], w);
+      const double dz = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i];
+      const double lower = fmax(0.0, redshift.shear_zdist_z[RANGE_MIN][i] + dz);
+      const double upper = redshift.shear_zdist_z[RANGE_MAX][i] + dz;
+      table[i] = upper > lower ? gsl_integration_glfixed(&F, lower, upper, w) : 0.0;
     }
     cache[0] = Ntable.random;
     cache[1] = redshift.random_shear;
@@ -2161,12 +2172,6 @@ double nz_lens_photoz(double zz, int nj)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor)
   {
-    if (NULL == table) {
-      for (int i = 0; i < MAX_SIZE_ARRAYS+1; i++) {
-        photoz_splines[i] = NULL;
-      }
-    }
-
     const int ntomo  = redshift.clustering_nbin;
     const int nzbins = redshift.clustering_nzbins;
     // Z_MID reads the stored rows directly (step 3), so the checks of
@@ -2239,13 +2244,14 @@ double nz_lens_photoz(double zz, int nj)
                                      : pf_histo_n(z, i);
         NORM[i] += density * dz_histo;
       }
-      if (!(NORM[i] > 0.0)) {
-        log_fatal("zero/negative n(z) normalization for lens bin %d", i);
-        exit(1);
-      }
       norm += NORM[i];
     }
-
+    for (int i=0; i<ntomo; i++) {
+      if (!(NORM[i] > 0.0) || !isfinite(NORM[i])) {
+        log_fatal("invalid n(z) normalization for lens bin %d", i);
+        exit(1);
+      }
+    }
     if (!(norm > 0.0)) {
       log_fatal("zero/negative total n(z) normalization");
       exit(1);
@@ -2263,26 +2269,31 @@ double nz_lens_photoz(double zz, int nj)
       }
     }
     
-    for (int i = 0; i < ntomo+1; i++) {
+    // Release the old high bins too when a new survey has fewer bins.
+    for (int i=0; i<=MAX_SIZE_ARRAYS; i++) {
       if (NULL != photoz_splines[i]) {
         gsl_interp_free(photoz_splines[i]);
       }
-
-      photoz_splines[i] = malloc_gsl_interp(nzbins);
+      photoz_splines[i] = i <= ntomo ? malloc_gsl_interp(nzbins) : NULL;
     }
 
-    #pragma omp parallel for schedule(static)
+    int bad_bin = ntomo+1;
+    #pragma omp parallel for schedule(static) reduction(min:bad_bin)
     for (int i = 0; i < ntomo+1; i++) {
       int status = gsl_interp_init(photoz_splines[i],
                                    table[ntomo+1],
                                    table[i],
                                    nzbins);
       if (status) {
-        log_fatal(gsl_strerror(status));
-        exit(1);
+        if (i < bad_bin) bad_bin = i;
+        continue;
       }
     }
     // -----------------------------------------------------------------
+    if (bad_bin <= ntomo) {
+      log_fatal("failed to initialize the lens spline in row %d", bad_bin);
+      exit(1);
+    }
     // --- 4. PREPARE A UNIFORM GRID FOR REPEATED INTEGRAND QUERIES ---
     // Fit the original density samples, sample that curve on a finer grid,
     // and fit a natural cubic to those fine samples. Unlike the Akima
@@ -2314,7 +2325,7 @@ double nz_lens_photoz(double zz, int nj)
 
     fine = (double***) malloc3d(2, ntomo + 1, nzbins_fine);
 
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) reduction(min:bad_bin)
     for (int i = 0; i < ntomo+1; i++) {
       for (int k = 0; k < nzbins_fine; k++) {
         // clamp the last point to the exact endpoint
@@ -2324,11 +2335,16 @@ double nz_lens_photoz(double zz, int nj)
                           table[ntomo+1], table[i],
                           z, NULL, &fine[0][i][k]);
         if (status) {
-          log_fatal(gsl_strerror(status));
-          exit(1);
+          if (i < bad_bin) bad_bin = i;
+          break;
         }
       }
+      if (i >= bad_bin) continue;
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
+    }
+    if (bad_bin <= ntomo) {
+      log_fatal("failed to interpolate the clustering redshift distribution in row %d", bad_bin);
+      exit(1);
     }
     cache[0] = redshift.random_clustering;
     // same packed encoding as the rebuild condition above
@@ -2496,7 +2512,8 @@ void zmean_all(double* out)
   gsl_integration_glfixed_table* w = malloc_gslint_glfixed(szint);
 
   (void) nz_lens_photoz(0., 0); // init static vars
-  #pragma omp parallel for schedule(static)
+  int bad_bin = redshift.clustering_nbin;
+  #pragma omp parallel for schedule(static) reduction(min:bad_bin)
   for (int i=0; i<redshift.clustering_nbin; i++) {
     double ar[1] = {(double) i};
     gsl_function F;
@@ -2511,10 +2528,14 @@ void zmean_all(double* out)
                                         redshift.clustering_zdist_z[RANGE_MIN][i],
                                         redshift.clustering_zdist_z[RANGE_MAX][i], w);
     if (!(den > 0.0)) {
-      log_fatal("zmean denominator is non-positive (lens bin %d)", i);
-      exit(1);
+      if (i < bad_bin) bad_bin = i;
+      continue;
     }
     out[i] = num/den;
+  }
+  if (bad_bin < redshift.clustering_nbin) {
+    log_fatal("zmean denominator is non-positive (lens bin %d)", bad_bin);
+    exit(1);
   }
   gsl_integration_glfixed_table_free(w);
 }
@@ -2675,18 +2696,24 @@ double g_tomo(double ainput, const int ni) {
     // Step 1: one (bin, fine node) sample per iteration; collapse(2)
     // spreads the bins x points samples evenly over the threads. The
     // n(z) splines were warmed serially above, so the workers only read.
-    #pragma omp parallel for collapse(2) schedule(static)
+    int bad_node = Na;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(min:bad_node)
     for (int j=0; j<redshift.shear_nbin; j++) {
       for (int i=0; i<Na; i++) {
         const double a = amin + i*da;
         Pint[j][i] = nz_source_photoz(1./a-1., j) / (a * a);
         const double c = chi(amin + i*da);
         if (!(c > 0.0)) {
-          log_fatal("division by zero (chi = 0)");
-          exit(1);
+          if (i < bad_node) bad_node = i;
+          continue;
         }
         Qint[j][i] = Pint[j][i] / c;
       }
+    }
+
+    if (bad_node < Na) {
+      log_fatal("nonpositive distance in shear efficiency at node %d", bad_node);
+      exit(1);
     }
 
     // Step 2: one bin per iteration; each running trapezoid sum is
@@ -3046,7 +3073,8 @@ double g_lens(double a, int ni)
     // Step 1: one (bin, fine node) sample per iteration, spread evenly
     // over the threads by collapse(2); the lens n(z) splines were warmed
     // serially just above.
-    #pragma omp parallel for collapse(2) schedule(static)
+    int bad_node = Na;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(min:bad_node)
     for (int j = 0; j < redshift.clustering_nbin; j++) {
       for (int i = 0; i < Na; i++) {
         const double ap = amin + i * da;
@@ -3054,11 +3082,16 @@ double g_lens(double a, int ni)
         Pint[j][i] = nz_lens_photoz(z, j) / (ap * ap);
         const double c = chi(amin + i * da);
         if (!(c > 0.0)) {
-          log_fatal("g_lens: chi = %g (must be > 0)", c);
-          exit(1);
+          if (i < bad_node) bad_node = i;
+          continue;
         }
         Qint[j][i] = Pint[j][i] / c;
       }
+    }
+
+    if (bad_node < Na) {
+      log_fatal("nonpositive distance in clustering efficiency at node %d", bad_node);
+      exit(1);
     }
 
     // Step 2: one bin per iteration; the running sums are sequential in a.

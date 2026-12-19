@@ -598,7 +598,8 @@ static double** lensing_efficiency_cov(
   // different OpenMP workers can own different catalogs independently.
   // SIMD lane 0 accumulates A and lane 1 accumulates B: both use the same
   // integration steps, but their integrands differ by the factor 1/chi'.
-  #pragma omp parallel for schedule(static)
+  int bad_field = nfield;
+  #pragma omp parallel for schedule(static) reduction(min:bad_field)
   for (int field=0; field<nfield; field++) {
     // row is this catalog's output. restrict promises the compiler that no
     // other pointer used in this loop writes the same memory.
@@ -675,9 +676,8 @@ static double** lensing_efficiency_cov(
       if (node < nwindow-1) {
         inverse_distance = 1.0/distance;
       } else if (density != 0.0) {
-        log_fatal("lensing_efficiency_cov needs n(z=0)=0; field %d "
-                  "has density %g", field, density);
-        exit(1);
+        if (field < bad_field) bad_field = field;
+        break;
       }
 
       // vcurrent = [current_A, current_B] = [n_z/a^2, n_z/(a^2 chi)], i.e.
@@ -715,6 +715,11 @@ static double** lensing_efficiency_cov(
       // The current integrands become the next trapezoid's old endpoints.
       vprevious = vcurrent;
     }
+  }
+
+  if (bad_field < nfield) {
+    log_fatal("lensing_efficiency_cov needs n(z=0)=0 in field %d", bad_field);
+    exit(1);
   }
 
   // geometry was scratch for this function; efficiency belongs to the caller.
@@ -852,7 +857,8 @@ static void fill_radial_cov(
   // Convert the sample's da weight with |dchi/da|: increasing a moves
   // toward the observer, but the physical integration measure must remain
   // a positive distance interval.
-  #pragma omp parallel for schedule(static)
+  int bad_node = radial->nnode;
+  #pragma omp parallel for schedule(static) reduction(min:bad_node)
   for (int node=0; node<radial->nnode; node++) {
     const double a = radial->geometry[0][node];
     const double z = 1.0/a-1.0;
@@ -865,9 +871,8 @@ static void fill_radial_cov(
     // comparison is false.
     if (!(fk > 0.0)
         || !(distance.dchida > 0.0)) {
-      log_fatal("radial_inputs_cov: nonpositive distance or measure at "
-                "a=%g; check the distance table and panel endpoints", a);
-      exit(1);
+      if (node < bad_node) bad_node = node;
+      continue;
     }
 
     // H/H0 = 1/(a^2 |dchi/da|) from the same table lookup, and the growth
@@ -932,6 +937,12 @@ static void fill_radial_cov(
     }
   }
 
+  if (bad_node < radial->nnode) {
+    log_fatal("radial_inputs_cov: nonpositive distance or measure at "
+              "a=%g; check the distance table and panel endpoints",
+              radial->geometry[0][bad_node]);
+    exit(1);
+  }
   free(efficiency);
 }
 
@@ -1396,7 +1407,8 @@ void limber_spectra_cov(
   // into complete fields at each ell. One iteration is one distance
   // (node): it writes only that node's power and window entries, and the
   // next loop reuses its results across every catalog pairing.
-  #pragma omp parallel for schedule(static)
+  double outside = 0.0;
+  #pragma omp parallel for schedule(static) reduction(max:outside)
   for (int node=0; node<nnode; node++) {
     const double a = radial->geometry[0][node];
     const double fk = radial->geometry[2][node];
@@ -1457,9 +1469,8 @@ void limber_spectra_cov(
         const double chi_shift = radial->geometry[1][node]
                                  *(ell_shift+1.0)/ell_shift;
         if (chi_shift > chi_max) {
-          log_fatal("limber_spectra_cov: RSD distance %g exceeds %g; "
-                    "extend the distance table", chi_shift, chi_max);
-          exit(1);
+          if (chi_shift > outside) outside = chi_shift;
+          continue;
         }
         a_shift = a_chi(chi_shift);
       }
@@ -1481,6 +1492,12 @@ void limber_spectra_cov(
         }
       }
     }
+  }
+
+  if (outside > chi_max) {
+    log_fatal("limber_spectra_cov: RSD distance %g exceeds %g; "
+              "extend the distance table", outside, chi_max);
+    exit(1);
   }
 
   // --- 3. INTEGRATE EACH FIELD PAIR ON THE SAME RADIAL RULE ---
@@ -3312,12 +3329,7 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   // independent, and each writes only its own coefficient row. A worker
   // fully clears its row before inserting the physical samples, including
   // the unused tail left by rounding the FFT size upward.
-  #pragma omp parallel for schedule(static)
   for (int field=0; field<nfield; field++) {
-    int id = 0;
-#ifdef _OPENMP
-    id = omp_get_thread_num();
-#endif
     if (inverse_power[field] != 0
         && inverse_power[field] != 2
         && inverse_power[field] != FFTLOG_RSD_COV) {
@@ -3325,6 +3337,19 @@ struct fftlog_workspace_cov* fftlog_create_cov(
           "fftlog_create_cov: kernel must be power 0, 2 or FFTLOG_RSD_COV");
       exit(1);
     }
+    for (int node=0; node<nchi; node++) {
+      if (!isfinite(radial[field][node])) {
+        log_fatal("fftlog_create_cov: radial input must be finite");
+        exit(1);
+      }
+    }
+  }
+  #pragma omp parallel for schedule(static)
+  for (int field=0; field<nfield; field++) {
+    int id = 0;
+#ifdef _OPENMP
+    id = omp_get_thread_num();
+#endif
     work->inverse_power[field] = inverse_power[field];
     for (int node=0; node<nfft; node++) {
       work->real[id][node] = 0.0;
@@ -3334,10 +3359,6 @@ struct fftlog_workspace_cov* fftlog_create_cov(
     // index padding+node. Dividing f by chi applies the FFTLog bias nu = 1
     // (the power-law tilt, not a galaxy bias).
     for (int node=0; node<nchi; node++) {
-      if (!isfinite(radial[field][node])) {
-        log_fatal("fftlog_create_cov: radial input must be finite");
-        exit(1);
-      }
       const double chi = chi_min*exp(node*dlnchi);
       work->real[id][padding+node] = radial[field][node]/chi;
     }

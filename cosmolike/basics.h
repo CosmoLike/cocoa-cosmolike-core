@@ -123,8 +123,11 @@ static inline int piecewise_index(
   // Clamp the cell before narrowing to int. A query far outside the
   // table still extrapolates from the nearest valid pair of nodes.
   const double offset = (q - xmin[s])*inv_dx[s];
-  if (offset >= n_total - 2 - start[s]) {
-    return n_total - 2;
+  // Just below a spacing change, rounding can give the index of the
+  // shared node. The cell starting there belongs to the next segment.
+  const int last = s + 1 < nseg ? start[s+1] - 1 : n_total - 2;
+  if (offset >= last - start[s]) {
+    return last;
   }
   if (!(offset > 0.0)) {
     return start[s] < n_total - 2 ? start[s] : n_total - 2;

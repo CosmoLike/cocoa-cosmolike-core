@@ -8,6 +8,7 @@
 #include "cosmolike/structs.h"
 
 #include <cmath>
+#include <climits>
 
 namespace py = pybind11;
 
@@ -630,7 +631,12 @@ arma::Cube<double> C_gg_tomo_cpp(
     }
   }
 
-  if (l.n_elem == 0) {
+  if (redshift.clustering_nbin <= 0 ||
+      tomo.clustering_Npowerspectra != redshift.clustering_nbin) {
+    spdlog::critical("C_gg_tomo_cpp needs one auto spectrum per lens bin");
+    exit(1);
+  }
+  if (0 == l.n_elem || l.n_elem > INT_MAX) {
     spdlog::critical("{}: l array size = {}",
                      "C_gg_tomo_cpp",
                      l.n_elem);

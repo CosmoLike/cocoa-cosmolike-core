@@ -1073,9 +1073,11 @@ static const int IA_HALO_SCRATCH = 4096; // halos held at once (header, item 3)
 static void ia_tables(void)
 {
   const int K_PAD = Ntable.halo_spline_pad; // pads per end, coarse ln k
+  const int rebuilt = (NULL == ia_.tab ||
+                       fdiff2(ia_.cache[1], Ntable.random));
 
   // --- 1. NTABLE REBUILD: SIZES, ALLOCATIONS, GL RULE, AXES ---
-  if (NULL == ia_.tab || fdiff2(ia_.cache[1], Ntable.random)) {
+  if (rebuilt) {
     if (ia_.tab != NULL) {
       free(ia_.tab);
       free(ia_.f_red_cen);
@@ -1145,6 +1147,10 @@ static void ia_tables(void)
     ia_.dn        = (double**) malloc2d(n_a, n_nodes);
     ia_.halo      = (ia_halo*)
                     malloc(sizeof(ia_halo)*ia_.block_rows*n_nodes);
+    if (NULL == ia_.fnu_pars || NULL == ia_.halo) {
+      log_fatal("ia_tables parameter allocation failed");
+      exit(1);
+    }
     ia_.ln_coarse = (double***) malloc3d(2, n_a, n_coarse);
     ia_.curv      = (double**) malloc2d(n_a, n_coarse);
     ia_.k_mult    = (double*) malloc1d(n_coarse);
@@ -1177,7 +1183,7 @@ static void ia_tables(void)
   }
 
   // --- 2. REFILL ---
-  if (fdiff2(ia_.cache[0], cosmology.random) ||
+  if (rebuilt || fdiff2(ia_.cache[0], cosmology.random) ||
       fdiff2(ia_.cache[1], Ntable.random) ||
       fdiff2(ia_.cache[2], nuisance.random_ia_halo) ||
       fdiff2(ia_.cache[3], redshift.random_shear) ||
@@ -1232,6 +1238,10 @@ static void ia_tables(void)
     for (int ns=1; ns<redshift.shear_nbin; ns++) {
       amin = fmin(amin, amin_source(ns));
       amax = fmax(amax, amax_source(ns));
+    }
+    if (!(amin > 0.0 && amin < amax && amax < 1.0)) {
+      log_fatal("Invalid halo IA scale factor interval [%g, %g]", amin, amax);
+      exit(1);
     }
     ia_.lim[0][0] = amin;
     ia_.lim[0][1] = amax;
@@ -1322,9 +1332,10 @@ static void ia_tables(void)
     // One a row per iteration: the row reads the shared mass_node table,
     // sums its mass nodes serially and writes only its own fnu_pars[i],
     // dn[i], row[*][i] and f_red_cen[i].
-    #pragma omp parallel for schedule(static)
+    int bad_row = n_a;
+    #pragma omp parallel for schedule(static) reduction(min:bad_row)
     for (int i=0; i<n_a; i++) {
-      const double ai = ia_.lim[0][0] + i*ia_.lim[0][2];
+      const double ai = fmin(amax, amin + i*ia_.lim[0][2]);
       ia_.fnu_pars[i] = fnu_params_at(ai);
 
       double* restrict dn_row = ia_.dn[i];
@@ -1342,13 +1353,18 @@ static void ia_tables(void)
       }
 
       if (!(n_gal > 0)) {
-        log_fatal("IA HOD: n_g = %g at a = %g", n_gal, ai);
-        exit(1);
+        if (i < bad_row) bad_row = i;
+        continue;
       }
 
       ia_.row[0][i]     = ia_a1h(ai);
       ia_.row[1][i]     = n_gal;
       ia_.f_red_cen[i]  = n_red_cen/n_gal;
+    }
+
+    if (bad_row < n_a) {
+      log_fatal("IA HOD: nonpositive density at scale factor row %d", bad_row);
+      exit(1);
     }
 
     // --- 2d. ROW BLOCKS: HALO CONSTANTS, THEN THE COARSE SUMS ---
@@ -1373,7 +1389,7 @@ static void ia_tables(void)
           ia_halo* halo = &ia_.halo[b*n_nodes + active_idx];
 
           const double m       = mass_node[0][q];
-          const double ai      = ia_.lim[0][0] + i*ia_.lim[0][2];
+          const double ai      = fmin(amax, amin + i*ia_.lim[0][2]);
           const double a1h_abs = fabs(ia_.row[0][i]);
           const double n_gal   = ia_.row[1][i];
           const double r_delta = mass_node[3][q];
@@ -1415,7 +1431,7 @@ static void ia_tables(void)
       // (row, coarse k): the two sums over the active nodes. Each pair
       // reads the block's ia_halo entries of its row, sums them serially
       // and writes ln_coarse[0..1][i][ck] only.
-      #pragma omp parallel for collapse(2) schedule(static)
+      #pragma omp parallel for collapse(2) schedule(static) reduction(min:bad_row)
       for (int b=0; b<n_rows; b++) {
         for (int ck=0; ck<n_coarse; ck++) {
           const int i = i0 + b;
@@ -1440,13 +1456,18 @@ static void ia_tables(void)
           }
 
           if (!(sum_dI > 0) || !(sum_II > 0)) {
-            log_fatal("non-positive IA 1-halo sum at ln k = %g", lnk);
-            exit(1);
+            if (i < bad_row) bad_row = i;
+            continue;
           }
           ia_.ln_coarse[0][i][ck] = log(sum_dI);
           ia_.ln_coarse[1][i][ck] = log(sum_II);
         }
       }
+    }
+
+    if (bad_row < n_a) {
+      log_fatal("non-positive IA 1-halo sum at scale factor row %d", bad_row);
+      exit(1);
     }
 
     // --- 2e. PER a ROW, THREADED: SPLINE TO THE DENSE ln k GRID ---
@@ -1492,6 +1513,10 @@ double ia_f_red_central(
     const double a  // scale factor
   )
 {
+  if (!isfinite(a) || !(a > 0.0)) {
+    log_fatal("ia_f_red_central: invalid scale factor a = %g", a);
+    exit(1);
+  }
   ia_tables();
 
   if (a < ia_.lim[0][0] || a > ia_.lim[0][1]) {
@@ -1526,6 +1551,10 @@ double ia_p1h_dI(
     const double a   // scale factor
   )
 {
+  if (!isfinite(a) || !(a > 0.0) || !isfinite(k) || !(k > 0.0)) {
+    log_fatal("ia_p1h_dI: invalid k = %g or a = %g", k, a);
+    exit(1);
+  }
   ia_tables();
 
   if (a < ia_.lim[0][0] || a > ia_.lim[0][1]) {
@@ -1571,6 +1600,10 @@ double ia_p1h_II(
     const double a   // scale factor
   )
 {
+  if (!isfinite(a) || !(a > 0.0) || !isfinite(k) || !(k > 0.0)) {
+    log_fatal("ia_p1h_II: invalid k = %g or a = %g", k, a);
+    exit(1);
+  }
   ia_tables();
 
   if (a < ia_.lim[0][0] || a > ia_.lim[0][1]) {

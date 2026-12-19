@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <gsl/gsl_errno.h>
+#include <gsl/gsl_sf_gamma.h>
 #include <gsl/gsl_sf_legendre.h>
 #include <gsl/gsl_interp.h>
 #include <gsl/gsl_spline.h>
@@ -51,8 +52,8 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
   int begin = 0; // index where the current segment started
   
   double dx = x[1] - x[0]; // reference spacing of the current segment
-  if (dx <= 0.0) {
-    log_fatal("%s: not strictly increasing at first interval", name);
+  if (!(dx > 0.0) || !isfinite(dx)) {
+    log_fatal("%s: invalid first grid interval", name);
     exit(EXIT_FAILURE);
   }
 
@@ -65,8 +66,8 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
     // the end-of-array condition, not from a phantom spacing comparison.
     const double d = (i < n - 1) ? x[i+1] - x[i] : dx;
 
-    if (d <= 0.0) {
-        log_fatal("%s: not strictly increasing at i=%d", name, i);
+    if (!(d > 0.0) || !isfinite(d)) {
+        log_fatal("%s: invalid grid interval at i=%d", name, i);
         exit(EXIT_FAILURE);
     }
 
@@ -1079,8 +1080,10 @@ bin_avg set_bin_average(
     log_fatal("set_bin_average: angular bin or multipole index out of range");
     exit(EXIT_FAILURE);
   }
-  if (Ntable.Ntheta == 0) {
-    log_fatal("Ntable.Ntheta not initialized");
+  if (!(Ntable.vt[RANGE_MIN] > 0.) ||
+      !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
+      !isfinite(Ntable.vt[RANGE_MAX])) {
+    log_fatal("set_bin_average: expected finite increasing positive angles");
     exit(EXIT_FAILURE);
   }
   if (NULL == P || (ntheta != Ntable.Ntheta) || (lmax != Ntable.LMAX) ||
@@ -1115,11 +1118,11 @@ bin_avg set_bin_average(
     int legendre_error = 0;
     #pragma omp parallel for reduction(|:legendre_error)
     for (int i=0; i<Ntable.Ntheta; i++) {
-      if (fabs(xminmax[0][i]) > 1) {
+      if (!(fabs(xminmax[0][i]) <= 1.0)) {
         legendre_error = 1;
         continue;
       }
-      if (fabs(xminmax[1][i]) > 1) {
+      if (!(fabs(xminmax[1][i]) <= 1.0)) {
         legendre_error = 1;
         continue;
       }
@@ -1916,8 +1919,10 @@ double interpol2d(
     exit(EXIT_FAILURE);
   }
   i = t >= nx - 1 ? nx - 1 : (int)floor(t);
-  dt = t - i;
-  
+  // At the last node the right neighbor does not exist. Even a tiny
+  // positive weight for that missing neighbor would attenuate the edge.
+  dt = nx - 1 == i ? 0.0 : t - i;
+
   if (y < ay) 
   {
     if (i + 1 == nx) {
@@ -1938,8 +1943,8 @@ double interpol2d(
     exit(EXIT_FAILURE);
   }
   j = s >= ny - 1 ? ny - 1 : (int)floor(s);
-  ds = s - j;
-  
+  ds = ny - 1 == j ? 0.0 : s - j;
+
   if ((i + 1 == nx) && (j + 1 == ny)) 
   {
     return (1. - dt) * (1. - ds) * f[i][j];
@@ -2049,6 +2054,24 @@ static inline void hankel_kernel_ft_order(double x, fftw_complex* res,
   a2[0] = 0.5 * (1.0 + mu - q);
   a1[1] = 0.5 * x;
   a2[1] = -a1[1];
+  // |Gamma(a + ix/2)|^2 falls roughly as exp(-pi*|x|/2). At
+  // |x| = 500 even the unit-modulus ratio for q = 0 used to give
+  // 0/0. Switch before the reciprocal overflows, preserving the
+  // original arithmetic at ordinary FFTLog frequencies.
+  if (fabs(x) > 400.0) {
+    gsl_sf_result ln1, ln2, phase1, phase2;
+    const int first = gsl_sf_lngamma_complex_e(a1[0], a1[1], &ln1, &phase1);
+    const int second = gsl_sf_lngamma_complex_e(a2[0], a2[1], &ln2, &phase2);
+    if (GSL_SUCCESS != first || GSL_SUCCESS != second) {
+      log_fatal("hankel_kernel_ft_order: invalid complex Gamma ratio");
+      exit(EXIT_FAILURE);
+    }
+    const double magnitude = exp((ln1.val - ln2.val) + q*M_LN2);
+    const double phase = x*M_LN2 + (phase1.val - phase2.val);
+    (*res)[0] = magnitude*cos(phase);
+    (*res)[1] = magnitude*sin(phase);
+    return;
+  }
   cdgamma(a1, &g1);
   cdgamma(a2, &g2);
 

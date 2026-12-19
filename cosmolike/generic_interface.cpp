@@ -477,7 +477,7 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
       }
     }
   }
-  if (1 == cache_update) {
+  if (1 == cache_update || 1 == force_cache_update_test) {
     Ntable.random = RandomNumber::get_instance().get();
   }
 

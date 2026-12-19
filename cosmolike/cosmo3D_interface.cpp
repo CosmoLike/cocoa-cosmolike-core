@@ -155,12 +155,12 @@ void set_cosmological_parameters(
 // (row 0 = z, row 1 = chi) and cosmology.chi_nz, and precomputes the
 // direct-index segment metadata (detect_uniform_segments).
 //
-// It NaN-scans during the parallel fill, rebuilds a_chi's bucket index
+// It rebuilds a_chi's bucket index
 // (set_chi_bucket_index), and bumps cosmology.random. Unchanged input
 // leaves the cache key alone.
 //
 // Validation: equal input sizes and at least 5 points, else critical() +
-// exit(1); NaN entries abort inside the fill.
+// exit(1). Reject nonfinite values before comparing with the cache.
 //
 // io_z and io_chi are std::span views (C++20) of the caller's arrays: a
 // pointer and a length, read during the call and never stored.
@@ -181,26 +181,19 @@ void set_distances(
   static constexpr std::string_view fname = "set_distances"sv;
   debug("{}: Begins", "set_distances");
 
-  // Validation: the z and chi columns pair up node by node, and the
-  // table needs at least five nodes.
-  bool debug_fail = false;
-  if (io_z.size() != io_chi.size()) [[unlikely]] {
-    debug_fail = true;
+  // The inverse-distance lookup stores two buckets per input row.
+  if (io_z.size() != io_chi.size() || io_z.size() < 5 ||
+      io_z.size() > static_cast<size_t>(INT_MAX/2)) [[unlikely]] {
+    critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
+             io_z.size(), io_chi.size());
+    exit(1);
   }
-  else {
-    if (io_z.size() == 0) [[unlikely]] {
-      debug_fail = true;
+
+  for (size_t i=0; i<io_z.size(); i++) {
+    if (!std::isfinite(io_z[i]) || !std::isfinite(io_chi[i])) [[unlikely]] {
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, i);
+      exit(1);
     }
-  }
-  if (debug_fail) [[unlikely]] {
-    critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
-             io_z.size(), io_chi.size());
-    exit(1);
-  }
-  if(io_z.size() < 5) [[unlikely]] {
-    critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
-             io_z.size(), io_chi.size());
-    exit(1);
   }
 
   // Change detection: compare the size, then every entry (fdiff). An
@@ -235,19 +228,10 @@ void set_distances(
         cosmology.chi_z_seg_xmin,  cosmology.chi_z_seg_inv_dx,
         "chi z");
 
-    // Copy: the min reduction keeps the first NaN row for the message.
-    int invalid_index = INT_MAX;
-    #pragma omp parallel for schedule(static) reduction(min:invalid_index)
+    #pragma omp parallel for schedule(static)
     for (int i=0; i<cosmology.chi_nz; i++) {
-      if (std::isnan(io_z[i]) || std::isnan(io_chi[i])) {
-        invalid_index = std::min(invalid_index, i);
-      }
       cosmology.chi[0][i] = io_z[i];
       cosmology.chi[1][i] = io_chi[i];
-    }
-    if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
-      exit(1);
     }
 
     set_chi_bucket_index(); // a_chi's bracket lookup (cosmo3D.c)
@@ -288,7 +272,7 @@ void set_growth(
   // the growth rate f (row 2 of cosmology.G, filled below)
   static constexpr int stencil_width = 5;
   debug("{}: {}", fname, errbegins);
-  if (io_z.size() != io_G.size()) [[unlikely]] {
+  if (io_z.size() != io_G.size() || io_z.size() > INT_MAX) [[unlikely]] {
     critical(size_mismatch, fname, incompatible_size, io_z.size(), io_G.size());
     exit(1);
   }

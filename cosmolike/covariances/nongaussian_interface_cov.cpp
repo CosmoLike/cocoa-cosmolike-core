@@ -836,13 +836,22 @@ void bind_production_nongaussian_cov(py::module_& module)
 // conversion calls no BLAS routine.
 // ---------------------------------------------------------------------------
 static cov_array connected_matrix_cpp(
-    const cov_int_array& probes,       // [observable], probe IDs 0..3
-    const cov_array& pair_window, // [observable,node], W_A W_B
-    const cov_array& projected,   // [4*bin,4*bin,node], transformed T
-    const cov_array& measure      // [node], dchi/(area*f_K^6)
+    const py::object& raw_probes,       // [observable], probe IDs 0..3
+    const py::object& raw_pair_window, // [observable,node], W_A W_B
+    const py::object& raw_projected,   // [4*bin,4*bin,node], transformed T
+    const py::object& raw_measure      // [node], dchi/(area*f_K^6)
   )
 {
+  const auto probes = original_array_cov<int>(raw_probes);
+  const auto pair_window = original_array_cov<double>(raw_pair_window);
+  const auto projected = original_array_cov<double>(raw_projected);
+  const auto measure = original_array_cov<double>(raw_measure);
   // --- 1. CHECK SHAPES AND VALUES BEFORE ALLOCATION OR PARALLEL WORK ---
+
+  storage_cov(probes, "probes");
+  storage_cov(pair_window, "pair_window");
+  storage_cov(projected, "projected");
+  storage_cov(measure, "measure");
 
   if (probes.ndim() != 1
       || probes.size() < 1

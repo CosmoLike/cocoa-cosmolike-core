@@ -3,6 +3,8 @@
 #include <omp.h>
 #endif
 #include <stddef.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "gaussian_cov.h"
 #include "log.c/src/log.h"
@@ -746,7 +748,11 @@ void gaussian_matrix_cov(
   // computed. The flat list holds (first, second) in tasks[2*task] and
   // tasks[2*task+1]. A flat triangle gives each worker similar numbers of
   // blocks; a loop over triangular rows would be unbalanced.
-  const int ntask = nobs*(nobs+1)/2; // distinct observable pairs
+  if ((size_t) nobs*((size_t) nobs+1)/2 > INT_MAX) {
+    log_fatal("Gaussian covariance: observable pair count exceeds int range");
+    exit(1);
+  }
+  const int ntask = (int) ((size_t) nobs*((size_t) nobs+1)/2);
   int* tasks = malloc(2*(size_t) ntask*sizeof(int)); // two row IDs per task
   if (tasks == NULL) {
     log_fatal("Gaussian covariance: cannot allocate observable pairs");
@@ -1016,6 +1022,10 @@ void connected_matrix_cov(
   // bin pairing; swapping both observables supplies the transpose later.
   // At most 10 probe pairs times nbin*nbin bin pairs, four ints each,
   // bound the allocation. Probes without catalogs produce no tasks.
+  if ((uint64_t) nbin*nbin > INT_MAX/40) {
+    log_fatal("Connected covariance: bin pair count exceeds int range");
+    exit(1);
+  }
   int* tasks = malloc(40*(size_t) nbin*nbin*sizeof(int)); // p,q,i,j per task
   if (tasks == NULL) {
     log_fatal("Connected covariance: cannot allocate bin pairs");
@@ -1344,12 +1354,16 @@ void realspace_operator_cov(
   // radians and gets 6 panels. More panels resolve more oscillations
   // without constructing a new GSL rule. Store each bin's node count and
   // size the shared scratch for the widest bin.
-  int* nnode = (int*) malloc1d_int(nbin); // total nodes in each angular bin
   int max_nodes = 0; // largest count, setting the padded workspace size
-
+  int* nnode = (int*) malloc1d_int(nbin); // total nodes in each angular bin
   for (int bin=0; bin<nbin; bin++) {
     const double phase = ell_max*(edges_rad[bin+1]-edges_rad[bin]);
-    const int npanel = (int) fmax(1.0, ceil(phase/128.0)); // resolved panels
+    const double panels = fmax(1.0, ceil(phase/128.0));
+    if (panels > INT_MAX/nquad) {
+      log_fatal("realspace_operator_cov: angular node count exceeds int range");
+      exit(1);
+    }
+    const int npanel = (int) panels;
     nnode[bin] = npanel*nquad;
     if (nnode[bin] > max_nodes) {
       max_nodes = nnode[bin];
@@ -2058,15 +2072,15 @@ void mask_pair_area_cov(
         // from integrating the second object's azimuth around the first.
         const double area = 8.0*M_PI*M_PI*width*sum[lane];
 
-        if (!isfinite(area)
-            || area <= 0.0) {
-          log_fatal("mask_pair_area_cov: bin %d has no positive pair area; "
-                    "check footprint, bins and mask resolution", row);
-          exit(1);
-        }
-
         pair_area[row] = area;
       }
+    }
+  }
+  for (int bin=0; bin<nbin; bin++) {
+    if (!isfinite(pair_area[bin]) || !(pair_area[bin] > 0.0)) {
+      log_fatal("mask_pair_area_cov: bin %d has no positive pair area; "
+                "check footprint, bins and mask resolution", bin);
+      exit(1);
     }
   }
 }

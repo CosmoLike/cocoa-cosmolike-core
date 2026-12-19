@@ -3809,6 +3809,7 @@ double w_cc_tomo(
   uint64_t keys[CLUSTER_NKEYS_MAX];
   int nkeys = cluster_keys_cc(keys);
   keys[nkeys++] = (uint64_t) limber; // the block holds one projection
+  keys[nkeys++] = (uint64_t) (0 == limber ? limits.LMAX_NOLIMBER : 0);
   // the non-Limber rows depend on the early-exit tolerance; a Limber
   // block does not, so it keys 0 and survives a tolerance change
   keys[nkeys++] = double_bits_key(0 == limber ? Ntable.NL_tol_gg : 0.0);
@@ -3903,6 +3904,7 @@ double w_cg_tomo(
   uint64_t keys[CLUSTER_NKEYS_MAX];
   int nkeys = cluster_keys_cg(keys);
   keys[nkeys++] = (uint64_t) limber; // the block holds one projection
+  keys[nkeys++] = (uint64_t) (0 == limber ? limits.LMAX_NOLIMBER : 0);
   // the early-exit tolerance, as in w_cc_tomo (0 for a Limber block)
   keys[nkeys++] = double_bits_key(0 == limber ? Ntable.NL_tol_gg : 0.0);
 

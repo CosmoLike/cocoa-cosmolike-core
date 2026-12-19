@@ -7,6 +7,17 @@ clusterparams cluster =
   .integration_accuracy_cc = 1.0,
   .integration_accuracy_cs = 1.0,
   .integration_accuracy_n = 1.0,
+  .mor_model = CLUSTER_MOR_LOGNORMAL,
+  .kernel_mode = CLUSTER_KERNEL_VOLUME,
+  .selection_model = CLUSTER_SELECTION_Y6,
+  .hmf_alpha_mode = CLUSTER_HMF_ALPHA_FIXED,
+  .ytransform = 1,
+  .include_ia = CLUSTER_IA_MATCH,
+  .magnification = -2.0,
+  .mor_pivot_mass = 5.0e14,
+  .mor_pivot_1pz = 1.45,
+  .m = {1.0e12, 1.0e16},
+  .cg_lens_bin = {[0 ... MAX_SIZE_ARRAYS-1] = -1},
   .zdist_table = NULL,
   .area_table = NULL
 };

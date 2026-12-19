@@ -365,6 +365,11 @@ void set_nuisance_hod_cpp(
     spdlog::critical("set_nuisance_hod_cpp: sigma_lgM and gc must be finite and > 0");
     exit(1);
   }
+  if (!(hod(0) >= 10.0 && hod(0) <= 16.0) || !(hod(5) >= 0.0)) {
+    spdlog::critical("set_nuisance_hod_cpp: lg M_min must be in [10, 16] "
+                     "and f_c must be >= 0");
+    exit(1);
+  }
 
   // write each changed HOD value (checked above) and note the change
   int cache_update = 0;
@@ -382,7 +387,7 @@ void set_nuisance_hod_cpp(
   }
 
   // a new key only on a change: unchanged input keeps every HOD-keyed table
-  if (1 == cache_update) {
+  if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
 }
