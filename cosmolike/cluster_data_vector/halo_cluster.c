@@ -609,6 +609,7 @@ static struct {
   uint64_t cache[MAX_SIZE_ARRAYS]; // [0] cosmology [1] Ntable [2] model
                                    // [3] zdist [4] mor [5] selection tags
                                    // [6..9] like.halo_model[0..3]
+                                   // [10] cluster.hmf_alpha_mode
   int nl_bins;         // richness bins of the allocation
   int n_mass;          // Gauss-Legendre nodes in ln M
   int n_a;             // a nodes on [a_lo, a_hi]
@@ -640,7 +641,7 @@ static struct {
 // concentration, profile) are compared as integers, so a choice changed
 // without a new random key still refills.
 static int cluster_keys_differ(
-    const uint64_t* cache  // [0..9] tags stamped by cluster_keys_stamp
+    const uint64_t* cache  // [0..10] tags stamped by cluster_keys_stamp
   )
 {
   int differ = fdiff2(cache[0], cosmology.random) ||
@@ -656,12 +657,13 @@ static int cluster_keys_differ(
     differ = differ || cache[6+i] != (uint64_t) like.halo_model[i];
   }
 
-  return differ;
+  // The abundance and the one-halo normalization both use alpha.
+  return differ || cache[10] != (uint64_t) cluster.hmf_alpha_mode;
 }
 
 
 static void cluster_keys_stamp(
-    uint64_t* cache  // out: the current tags [0..9]
+    uint64_t* cache  // out: the current tags [0..10]
   )
 {
   cache[0] = cosmology.random;
@@ -673,6 +675,7 @@ static void cluster_keys_stamp(
   for (int i = 0; i < 4; i++) {
     cache[6+i] = (uint64_t) like.halo_model[i];
   }
+  cache[10] = (uint64_t) cluster.hmf_alpha_mode;
 }
 
 

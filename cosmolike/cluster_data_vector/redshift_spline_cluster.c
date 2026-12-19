@@ -524,11 +524,12 @@ double phi_cluster(
 // (its header); zero at program start, so the first call builds.
 // ---------------------------------------------------------------------------
 static struct {
-  uint64_t cache[5];              // [0] Ntable.random, [1] cosmology.random,
+  uint64_t cache[8];              // [0] Ntable.random, [1] cosmology.random,
                                   //   [2] cluster.random_zdist,
                                   //   [3] cluster.random_model,
                                   //   [4] cluster.random_mor (abundance
                                   //       kernel only; 0 otherwise)
+                                  //   [5..7] abundance halo choices; 0 otherwise
   int nbin;                       // cluster redshift bins of the allocation
   int nrows;                      // kernel rows per bin: 1 (volume) or
                                   //   cluster.richness_nbin (abundance)
@@ -652,8 +653,9 @@ static int kernel_row(const int nl)
 // Cache invalidation:
 //   rebuild (sizes, allocations, a grids): Ntable.random,
 //     cluster.random_zdist or cluster.random_model
-//   refill: those three, cosmology.random, and cluster.random_mor for the
-//     abundance kernel
+//   refill: those three and cosmology.random. The abundance kernel also
+//     tracks the mass-observable relation, halo mass function, halo bias
+//     and its mass-function normalization (hmf_alpha_mode).
 // ---------------------------------------------------------------------------
 static void cluster_kernel_tables(void)
 {
@@ -668,12 +670,13 @@ static void cluster_kernel_tables(void)
   const int n_a = refinement*(Ntable.N_a - 1) + 1;
   const int n_max = phi_.capacity;
 
-  // n_A(z) depends on the MOR only through the abundance kernel: the
-  // volume kernel ignores MOR changes (key slot held at 0)
-  uint64_t mor_key = 0;
-  if (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode) {
-    mor_key = cluster.random_mor;
-  }
+  // Only an abundance-weighted kernel reads n_A(z). The volume
+  // kernel has no dependence on halo fits or on the richness relation.
+  const int abundance = (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode);
+  const uint64_t mor_key = abundance ? cluster.random_mor : 0;
+  const uint64_t hmf_key = abundance ? (uint64_t) like.halo_model[0] : 0;
+  const uint64_t bias_key = abundance ? (uint64_t) like.halo_model[1] : 0;
+  const uint64_t alpha_key = abundance ? (uint64_t) cluster.hmf_alpha_mode : 0;
 
   // --- 1. REBUILD: SIZES, ALLOCATIONS, a GRIDS ---
   // Kernel or accuracy changes can alter grid sizes and richness rows.
@@ -719,7 +722,10 @@ static void cluster_kernel_tables(void)
       fdiff2(kernel_.cache[1], cosmology.random) ||
       fdiff2(kernel_.cache[2], cluster.random_zdist) ||
       fdiff2(kernel_.cache[3], cluster.random_model) ||
-      fdiff2(kernel_.cache[4], mor_key))
+      fdiff2(kernel_.cache[4], mor_key) ||
+      kernel_.cache[5] != hmf_key ||
+      kernel_.cache[6] != bias_key ||
+      kernel_.cache[7] != alpha_key)
   {
     // Build the cluster source-lensing kernel from redshift weights.
     // 2. At each fine z node, compute chi_k and dV/dz_k = chi_k^2/(H/H0)_k
@@ -733,7 +739,6 @@ static void cluster_kernel_tables(void)
 
     const int nbin      = kernel_.nbin;
     const int nrows     = kernel_.nrows;
-    const int abundance = (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode);
 
     // per-refill work arrays (freed at the end of the refill)
     double* chi_node     = (double*) malloc1d(n_max);       // chi(z_k)
@@ -909,6 +914,9 @@ static void cluster_kernel_tables(void)
     kernel_.cache[2] = cluster.random_zdist;
     kernel_.cache[3] = cluster.random_model;
     kernel_.cache[4] = mor_key;
+    kernel_.cache[5] = hmf_key;
+    kernel_.cache[6] = bias_key;
+    kernel_.cache[7] = alpha_key;
   }
 }
 

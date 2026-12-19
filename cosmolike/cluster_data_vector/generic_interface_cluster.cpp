@@ -1367,8 +1367,9 @@ matrix compute_cluster_selection_factor()
   debug("{}: {}", fname, errbegins);
 
   const int ntheta = Ntable.Ntheta;
-  if (!(cluster.zdist_nbin > 0) || NULL == cosmology.chi) [[unlikely]] {
-    critical("{}: initialize cluster z bins and comoving distance", fname);
+  if (!(cluster.zdist_nbin > 0) || ntheta <= 0 ||
+      NULL == cosmology.chi) [[unlikely]] {
+    critical("{}: initialize cluster and angular bins and distances", fname);
     exit(1);
   }
   matrix B(cluster.zdist_nbin, ntheta, arma::fill::ones);
@@ -1568,6 +1569,38 @@ static void fill_cluster_shear(
   }
 }
 
+// The cluster pair maps must be current before checking the layout.
+// The raw prediction and its later calibration use the same row offsets.
+// Check both entry points in case the caller changed bins between them.
+static void check_cluster_layout(
+    const vector& dv,                // full theory vector
+    const DataVectorLayout& layout   // blocks and sizes at initialization
+  )
+{
+  if (dv.n_elem != static_cast<arma::uword>(layout.size())) {
+    critical("Cluster vector length does not match the data layout");
+    exit(1);
+  }
+  const auto& cg = layout.block("cg");
+  const auto& counts = layout.block("N");
+  const auto& cc = layout.block("cc");
+  const auto& cs = layout.block("cs");
+  const int64_t angles = Ntable.Ntheta;
+  const int64_t richness = cluster.richness_nbin;
+  if (angles <= 0 && (cg.enabled || cc.enabled || cs.enabled)) {
+    critical("Cluster correlations require angular bins");
+    exit(1);
+  }
+  const int64_t pairs = richness*(richness + 1)/2;
+  if ((cg.enabled && cg.size != angles*richness*cluster.cg_npowerspectra) ||
+      (counts.enabled && counts.size != richness*cluster.zdist_nbin) ||
+      (cc.enabled && cc.size != angles*pairs*cluster.cc_npowerspectra) ||
+      (cs.enabled && cs.size != angles*richness*cluster.cs_npowerspectra)) {
+    critical("Cluster block sizes do not match the current bins");
+    exit(1);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Stage 2 for the cluster blocks: fill the enabled ones with raw theory.
 // It runs after IP::prediction(layout) and before calibrate_cluster_blocks.
@@ -1592,15 +1625,10 @@ void fill_cluster_blocks(
     return;
   }
 
-  // Pair maps and cluster tables, built single-threaded.
+  // Check the shape before constructing the expensive cluster tables.
   check_cluster_state("fill_cluster_blocks");
+  check_cluster_layout(dv, layout);
   cluster_warmup();
-
-  if (Ntable.Ntheta <= 0 && (layout.block("cg").enabled ||
-      layout.block("cc").enabled || layout.block("cs").enabled)) {
-    critical("Cluster correlations require angular bins");
-    exit(1);
-  }
   const DataVectorBlock& cg = layout.block("cg");
   const DataVectorBlock& counts = layout.block("N");
   const DataVectorBlock& cc = layout.block("cc");
@@ -1653,11 +1681,11 @@ void calibrate_cluster_blocks(
     const DataVectorLayout& layout // probe blocks and offsets in the data vector
   )
 {
-  if (Ntable.Ntheta <= 0 && (layout.block("cg").enabled ||
-      layout.block("cc").enabled || layout.block("cs").enabled)) {
-    critical("Cluster correlations require angular bins");
-    exit(1);
+  if (!any_cluster_probe()) {
+    return;
   }
+  warmup_cluster_pair_maps();
+  check_cluster_layout(dv, layout);
   const DataVectorBlock& cg = layout.block("cg");
   const DataVectorBlock& cc = layout.block("cc");
   const DataVectorBlock& cs = layout.block("cs");
@@ -1674,7 +1702,8 @@ void calibrate_cluster_blocks(
     for (int pair=0; pair<cluster.cg_npowerspectra; pair++) {
       const int ni = ZC_cg(pair);
       for (int nl=0; nl<richness; nl++) {
-        const int start = cg.offset + angles*(richness*pair + nl);
+        const int64_t start = cg.offset +
+          int64_t{angles}*(int64_t{richness}*pair + nl);
         for (int i=0; i<angles; i++) {
           dv(start + i) *= selection(ni, i);
         }
@@ -1687,7 +1716,8 @@ void calibrate_cluster_blocks(
     const int pairs = cluster_richness_npairs();
     for (int ni=0; ni<cluster.cc_npowerspectra; ni++) {
       for (int pair=0; pair<pairs; pair++) {
-        const int start = cc.offset + angles*(pairs*ni + pair);
+        const int64_t start = cc.offset +
+          int64_t{angles}*(int64_t{pairs}*ni + pair);
         for (int i=0; i<angles; i++) {
           dv(start + i) *= selection(ni, i)*selection(ni, i);
         }
@@ -1710,11 +1740,16 @@ void calibrate_cluster_blocks(
   for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
     const int ni = ZC_cs(pair);
     const int ns = ZS_cs(pair);
+    if (ns < 0 || ns >= redshift.shear_nbin || ns >= MAX_SIZE_ARRAYS) {
+      critical("calibrate_cluster_blocks: invalid source bin {}", ns);
+      exit(1);
+    }
     const double shear = 1.0 + nuisance.shear_calibration_m[ns];
     for (int nl=0; nl<richness; nl++) {
       // gammat copies the row (a subvec assigned to a new vector), and
       // sigma is complete before the loop below writes the row back.
-      const int start = cs.offset + angles*(richness*pair + nl);
+      const int64_t start = cs.offset +
+        int64_t{angles}*(int64_t{richness}*pair + nl);
       const vector gammat = dv.subvec(start, start + angles - 1);
       if (cluster.ytransform) {
         sigma = transform*gammat;

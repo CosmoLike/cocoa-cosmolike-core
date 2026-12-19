@@ -74,7 +74,9 @@
 #include <complex.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,8 +116,8 @@
 static const double CLUSTER_FOREGROUND_ZMIN = 0.001;
 
 // Capacity of every cache-key array of this file (each statistic uses
-// fewer keys; see the CACHE KEYS section).
-#define CLUSTER_NKEYS_MAX 24
+// at most 25 keys for real-space cg including the projection controls).
+#define CLUSTER_NKEYS_MAX 26
 
 
 // ---------------------------------------------------------------------------
@@ -240,18 +242,46 @@ enum {
 //
 // Returns: the cached rule; the caller must not free it.
 //
-// Cache invalidation: rebuilt when Ntable.random changes (every
-// init_accuracy_boost call). The lazy rebuild is not synchronized: call
-// it serially, before the parallel sums that read the nodes.
+// Refresh the rule when the table stamp, integration level or local
+// factor changes. Call serially before any parallel sum reads the nodes.
 // ---------------------------------------------------------------------------
 static const gsl_integration_glfixed_table* limber_gl_table_cluster(
     const int stat)
 {
   static gsl_integration_glfixed_table* w[CLUSTER_NSTATS];
   static uint64_t cache_ntable[CLUSTER_NSTATS];
+  static int cache_hdi[CLUSTER_NSTATS];
+  static uint64_t cache_factor[CLUSTER_NSTATS];
 
-  if (NULL == w[stat] || fdiff2(cache_ntable[stat], Ntable.random)) {
-    const int hdi = abs(Ntable.high_def_integration);
+  if (stat < 0 || stat >= CLUSTER_NSTATS) {
+    log_fatal("invalid cluster statistic %d", stat);
+    exit(1);
+  }
+  const int hdi = abs(Ntable.high_def_integration);
+  int max_panels = 2;
+  double factor;
+  const char* accuracy_name;
+  if (CLUSTER_CC == stat) {
+    factor = cluster.integration_accuracy_cc;
+    accuracy_name = "integration_accuracy_cc";
+  }
+  else if (CLUSTER_CG == stat) {
+    factor = cluster.integration_accuracy_cg;
+    accuracy_name = "integration_accuracy_cg";
+  }
+  else if (CLUSTER_CS == stat) {
+    factor = cluster.integration_accuracy_cs;
+    accuracy_name = "integration_accuracy_cs";
+  }
+  else {
+    max_panels = 1;
+    factor = cluster.integration_accuracy_n;
+    accuracy_name = "integration_accuracy_n";
+  }
+
+  if (NULL == w[stat] || fdiff2(cache_ntable[stat], Ntable.random) ||
+      cache_hdi[stat] != hdi ||
+      cache_factor[stat] != double_bits_key(factor)) {
 
     // the base ladder of the angular statistics (header above)
     int nodes_per_panel;
@@ -277,32 +307,12 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
       nodes_per_panel = 8192;
     }
 
-    // the statistic's factor, its yaml name for error messages, and the
-    // largest number of panels that share this rule
-    int max_panels = 2;
-    double factor;
-    const char* accuracy_name;
-    if (CLUSTER_CC == stat) {
-      factor = cluster.integration_accuracy_cc;
-      accuracy_name = "integration_accuracy_cc";
-    }
-    else if (CLUSTER_CG == stat) {
-      factor = cluster.integration_accuracy_cg;
-      accuracy_name = "integration_accuracy_cg";
-    }
-    else if (CLUSTER_CS == stat) {
-      factor = cluster.integration_accuracy_cs;
-      accuracy_name = "integration_accuracy_cs";
-    }
-    else {
+    if (CLUSTER_COUNTS == stat) {
       // CLUSTER_COUNTS: one panel and a 1024-node minimum, the node count
       // at which the counts integral is converged.
       if (nodes_per_panel < 1024) {
         nodes_per_panel = 1024;
       }
-      max_panels = 1;
-      factor = cluster.integration_accuracy_n;
-      accuracy_name = "integration_accuracy_n";
     }
 
     if (NULL != w[stat]) {
@@ -311,6 +321,8 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
     w[stat] = malloc_gslint_glfixed_scaled(
         nodes_per_panel, factor, max_panels, accuracy_name);
     cache_ntable[stat] = Ntable.random;
+    cache_hdi[stat] = hdi;
+    cache_factor[stat] = double_bits_key(factor);
   }
   return w[stat];
 }
@@ -603,6 +615,7 @@ static int append_cluster_keys(
     keys[nkeys++] = 0;
   }
   keys[nkeys++] = (uint64_t) cluster.kernel_mode;
+  keys[nkeys++] = (uint64_t) cluster.hmf_alpha_mode;
   keys[nkeys++] = (uint64_t) cluster.include_ia;
   keys[nkeys++] = double_bits_key(cluster.magnification);
   for (int i = 0; i < 4; i++) {
@@ -618,6 +631,8 @@ static int cluster_keys_cs(uint64_t* keys)
 {
   int nkeys = 0;
   keys[nkeys++] = Ntable.random;
+  keys[nkeys++] = (uint64_t) abs(Ntable.high_def_integration);
+  keys[nkeys++] = double_bits_key(cluster.integration_accuracy_cs);
   keys[nkeys++] = cosmology.random;
   keys[nkeys++] = nuisance.random_photoz_shear;
   keys[nkeys++] = nuisance.random_ia;
@@ -631,6 +646,8 @@ static int cluster_keys_cc(uint64_t* keys)
 {
   int nkeys = 0;
   keys[nkeys++] = Ntable.random;
+  keys[nkeys++] = (uint64_t) abs(Ntable.high_def_integration);
+  keys[nkeys++] = double_bits_key(cluster.integration_accuracy_cc);
   keys[nkeys++] = cosmology.random;
   return append_cluster_keys(keys, nkeys);
 }
@@ -645,6 +662,8 @@ static int cluster_keys_cg(uint64_t* keys)
 {
   int nkeys = 0;
   keys[nkeys++] = Ntable.random;
+  keys[nkeys++] = (uint64_t) abs(Ntable.high_def_integration);
+  keys[nkeys++] = double_bits_key(cluster.integration_accuracy_cg);
   keys[nkeys++] = cosmology.random;
   keys[nkeys++] = nuisance.random_photoz_clustering;
   keys[nkeys++] = nuisance.random_galaxy_bias;
@@ -1147,11 +1166,19 @@ static void nonlinear_power_at_nodes(
   // once per node instead of once per multipole), so the threads split
   // the (bin, node) pairs and each walks the multipoles of its node;
   // kn and pn are the thread's scratch for the node's wavenumbers and P.
-  double** KPN = (double**) malloc2d(2*omp_get_max_threads(), nell);
+  int nthreads = 1;
+  #ifdef _OPENMP
+  nthreads = omp_get_max_threads();
+  #endif
+  double** KPN = (double**) malloc2d(2*nthreads, nell);
   #pragma omp parallel
   {
-    double* kn = KPN[2*omp_get_thread_num()];
-    double* pn = KPN[2*omp_get_thread_num() + 1];
+    int thread = 0;
+    #ifdef _OPENMP
+    thread = omp_get_thread_num();
+    #endif
+    double* kn = KPN[2*thread];
+    double* pn = KPN[2*thread + 1];
     #pragma omp for collapse(2) schedule(static)
     for (int ni = 0; ni < nbin_cluster; ni++) {
       for (int p = 0; p < npts_max; p++) {
@@ -1495,7 +1522,11 @@ static void C_cs_tomo_limber_work(
   // on the P1h table does not depend on the richness bin). Each value is
   // bitwise the scalar pcm_1h_richness call at that node, and no value
   // depends on how the threads share the rows.
-  double** K_NODE = (double**) malloc2d(omp_get_max_threads(), npts_max);
+  int nthreads = 1;
+  #ifdef _OPENMP
+  nthreads = omp_get_max_threads();
+  #endif
+  double** K_NODE = (double**) malloc2d(nthreads, npts_max);
   #pragma omp parallel for collapse(2) schedule(static)
   for (int ni = 0; ni < nbin_cluster; ni++) {
     for (int i = 0; i < nell; i++) {
@@ -1512,7 +1543,11 @@ static void C_cs_tomo_limber_work(
       const double* restrict fK_node = cn->data[CN_CLUSTER_FK];
 
       // Limber wavenumbers of the row, k = (l + 1/2)/f_K
-      double* k_node = K_NODE[omp_get_thread_num()];
+      int thread = 0;
+      #ifdef _OPENMP
+      thread = omp_get_thread_num();
+      #endif
+      double* k_node = K_NODE[thread];
       for (int p = 0; p < nsupport; p++) {
         k_node[p] = (lx[i] + 0.5)/fK_node[p];
       }
@@ -2829,6 +2864,11 @@ static void C_cluster_nonlimber_core(
   const double real_coverH0 = cosmology.coverH0/cosmology.h0;
   const double chi_min = chi(1./(1.0 + 0.002))*real_coverH0;
   const double chi_max = chi(1./(1.0 + Ntable.NL_zmax))*real_coverH0;
+  if (!(chi_max > chi_min)) {
+    log_fatal("invalid cluster non-Limber chi range: chi_min=%g, chi_max=%g",
+      chi_min, chi_max);
+    exit(1);
+  }
   const double dlnchi  = log(chi_max/chi_min)/((double) nchi - 1.0);
   const double dlnk    = dlnchi;
 
@@ -3259,6 +3299,12 @@ static void real_space_cluster_update(
   int refill = 0;
 
   // --- 1. GEOMETRY ---
+  if (nrows <= 0 || Ntable.Ntheta <= 0 ||
+      nrows > INT_MAX/Ntable.Ntheta) {
+    log_fatal("invalid cluster real-space size: nrows=%d, Ntheta=%d",
+      nrows, Ntable.Ntheta);
+    exit(1);
+  }
   if (NULL == R->Cl ||
       fdiff2(R->cache_ntable, Ntable.random) ||
       nrows != R->nrows ||
@@ -3389,7 +3435,7 @@ double w_gammat_cluster_tomo(
   validate_cs_state();
   // Validation: angular bins set and nt in range.
   {
-    if (0 == Ntable.Ntheta) {
+    if (Ntable.Ntheta <= 0) {
       log_fatal("Ntable.Ntheta not initialized");
       exit(1);
     }
@@ -3455,7 +3501,7 @@ double w_cc_tomo(
   validate_cc_state();
   // Validation: angular bins set and nt in range.
   {
-    if (0 == Ntable.Ntheta) {
+    if (Ntable.Ntheta <= 0) {
       log_fatal("Ntable.Ntheta not initialized");
       exit(1);
     }
@@ -3525,7 +3571,7 @@ double w_cg_tomo(
   validate_cg_state();
   // Validation: angular bins set and nt in range.
   {
-    if (0 == Ntable.Ntheta) {
+    if (Ntable.Ntheta <= 0) {
       log_fatal("Ntable.Ntheta not initialized");
       exit(1);
     }
@@ -3719,7 +3765,7 @@ static void cluster_counts_fill(
 //
 // Cache invalidation: Ntable.random, cosmology.random, cluster.random_model,
 // cluster.random_zdist, cluster.random_mor, the survey area and the area
-// table (cluster.random_area).
+// table (cluster.random_area), count quadrature, halo fits and HMF alpha.
 // ---------------------------------------------------------------------------
 double N_cluster_tomo(
     const int nl,  // richness bin
@@ -3739,6 +3785,10 @@ double N_cluster_tomo(
     log_fatal("error in selecting bin number (nl, ni) = (%d, %d)", nl, ni);
     exit(1);
   }
+  if (cluster.area_nz < 0) {
+    log_fatal("invalid cluster area table length %d", cluster.area_nz);
+    exit(1);
+  }
   if (0 == cluster.area_nz &&
       (!isfinite(survey.area) || !(survey.area > 0.0))) {
     log_fatal("survey.area = %e deg^2 not set", survey.area);
@@ -3748,12 +3798,17 @@ double N_cluster_tomo(
   uint64_t keys[CLUSTER_NKEYS_MAX];
   int nkeys = 0;
   keys[nkeys++] = Ntable.random;
+  keys[nkeys++] = (uint64_t) abs(Ntable.high_def_integration);
+  keys[nkeys++] = double_bits_key(cluster.integration_accuracy_n);
   keys[nkeys++] = cosmology.random;
   keys[nkeys++] = cluster.random_model;
   keys[nkeys++] = cluster.random_zdist;
   keys[nkeys++] = cluster.random_mor;
   keys[nkeys++] = double_bits_key(survey.area);
   keys[nkeys++] = cluster.random_area;
+  keys[nkeys++] = (uint64_t) like.halo_model[0];
+  keys[nkeys++] = (uint64_t) like.halo_model[1];
+  keys[nkeys++] = (uint64_t) cluster.hmf_alpha_mode;
 
   int refill = 0;
 
