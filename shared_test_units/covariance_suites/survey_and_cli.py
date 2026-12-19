@@ -2532,6 +2532,10 @@ def build_wrappers(ci):
             "area_sr": 0.8,
         }
         for key, value in (
+            ("pairs", np.array([[0, np.nan]])),
+            ("pairs", np.array([[0, 2**32]], dtype=np.int64)),
+            ("pairs", np.ma.array([[0, 2]], mask=[[True, False]])),
+            ("spectra", spectra.astype(complex) + 1j),
             ("pairs", np.array([[0, 4]], dtype=np.int32)),
             ("operators", np.ones((2, len(ell)-1))),
             ("noise", np.array([
@@ -2548,6 +2552,27 @@ def build_wrappers(ci):
             def attempt():
                 ci.covariance_gaussian_fourier(**invalid)
             assert_aborts(attempt)
+
+
+        # A length-one axis can have a different stride without
+        # changing any address. Keep the sign of the cross spectrum.
+        single = ci.covariance_gaussian_fourier(
+            spectra=np.array([[[1., -0.2], [-0.2, 1.]]]),
+            noise=np.zeros(2),
+            pairs=[[0, 1]],
+            operators=np.ones((1, 1)),
+            ell_min=2,
+            area_sr=1.,
+        )
+        np.testing.assert_allclose(single, [[4*np.pi*(1. + 0.2**2)/5]])
+
+        # Production arrays are borrowed. Reject an unaligned pointer
+        # before reading the four noise powers.
+        noise = np.frombuffer(bytearray(33), dtype=np.float64, count=4, offset=1)
+        assert not noise.flags.aligned
+        assert_aborts(lambda: ci.covariance.covariance_gaussian_wick(
+            np.ones((4, 1)), noise, 2, 0.5, True,
+        ))
 
 
     @pytest.mark.parametrize('layout', [

@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <complex.h>
 #include <stddef.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,6 +211,17 @@ int main(
   char** argv // command-line arguments
 )
 {
+  // At the last x node the y extrapolation must use only the last
+  // row. Reading another row would cross the allocation boundary.
+  double left[2] = {1., 2.};
+  double right[2] = {3., 4.};
+  double* grid[2] = {left, right};
+  assert(2.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., -0.5));
+  assert(4.5 == interpol2d(grid, 2, 0., 1., 1., 1., 2, 0., 1., 1., 1.5));
+  volatile double missing = NAN;
+  assert(2. == fmin(2., missing));
+  assert(2. == fmax(2., missing));
+
   assert(1 == argc || 2 == argc);
   const int positive = 2 == argc;
   if (positive) assert(0 == strcmp(argv[1], "--positive"));
