@@ -119,7 +119,6 @@ from .fisher import (
     _DARK_ENERGY_LCDM,
     _fom_targets,
     _fom_screen_stages,
-    _mcmc_as_run_skip_note,
     _fom_full_ratios,
     _top_accuracy_controls,
     _read_fom_target_shifts,
@@ -155,11 +154,6 @@ from .emulator import (
     draw_matter_emulator_focused_points,
 )
 from .harness import (
-    hashlib,
-    json,
-    os,
-    shutil,
-    tempfile,
     _WORKER_FLAG,
     _WORKER_DRIVER,
     _SEQUENCE_DRIVER,
@@ -185,7 +179,6 @@ from .harness import (
     _sequence_chi2,
     _sequence_spectra,
     SEQUENCE_EVALUATORS,
-    _name,
     _sequence_check_band_centers,
     SEQUENCE_CHECKS,
     CocoaTestHarness,

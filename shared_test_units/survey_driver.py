@@ -1116,10 +1116,9 @@ def distribute(
     trials,  # all configurations for these same points
     points,  # original row order
     mode,  # measurement type
-    offset=0,  # rotate the first paired position across probes
     evaluator=None,  # optional local evaluator for a focused check
 ):
-    """Return ordered vectors on rank zero, keeping timing pairs on one rank."""
+    """Return ordered vectors on rank zero for the assigned point-trial jobs."""
 
     # Each point-trial job has one owner so MPI work is deterministic.
     if evaluator is None:
@@ -1151,8 +1150,6 @@ def distribute(
     try:
         for job, (name, setting) in enumerate(trials.items()):
             parts = owners[job]
-            if mode == "timing":
-                parts = [(offset + i) % size for i in range(n)]
             indices = [i for i, owner in enumerate(parts) if rank == owner]
             if not indices:
                 continue

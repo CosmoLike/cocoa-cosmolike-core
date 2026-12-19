@@ -98,8 +98,6 @@ LIMBER_BROAD = "data_vector/figures/nonlimber_limber_scan.txt"
 JOINT_RECORD = "data_vector/figures/nonlimber_cap_reference.json"
 BOOST_FOCUSED = "data_vector/figures/nonlimber_boost_scan_focused.txt"
 BOOST_BROAD = "data_vector/figures/nonlimber_boost_scan.txt"
-# The pytest log of the run; it lies under the run folder, not under tests/.
-PYTEST_LOG = "logs/fiducial_pytest.log"
 
 # The cell of a comparison that does not exist (a setting against itself).
 NO_VALUE = "–"
@@ -122,10 +120,6 @@ JOINT_SETTING_KEYS = (
 # rule must stop the table instead of giving wrong counts.
 RADIAL_NODES_RULE = ("NL_Nchi = 511 m + 1 with m = accuracyboost x boost rounded "
                      "up to a power of two")
-
-# Escape sequences that color the pytest output ("\x1b[32m" and so on);
-# they are removed before a log line is read.
-COLOR_CODES = re.compile(r"\x1b\[[0-9;]*m")
 
 
 # ---- reading the records ----------------------------------------------------
@@ -1687,180 +1681,6 @@ def table_bias_engines(
             f"FKEM against<br>{lmax_text(study_cap)}, broad",
         ],
         align=["left", "right", "right", "right", "right"],
-        rows=rows,
-    )
-
-
-# ---- Table 10: the radial endpoint checks -------------------------------------
-
-
-# The pytest class of the endpoint checks (test_nonlimber_endpoint.py).
-ENDPOINT_CLASS = "test_nonlimber_endpoint.py::TestNonLimberEndpoint::"
-# The rows of Table 10: (check, engines, what it verifies, the pytest tests
-# of the row, the detail of a pass). The texts are the README's. The
-# details are definitions of the tests in shared_test_units/suites.py
-# (nonlimber_endpoint_suite), not results: each sequence test moves the
-# endpoint three times (4 to 5, to 4.5, back to 4) and fails on any move;
-# each invalid-value test sends seven values and fails on any of them.
-ENDPOINT_ROWS = (
-    (
-        "Endpoint sequence, NLA",
-        "FKEM; SVD rank 5",
-        "In one running process the endpoint moves from 4 to 5, then to 4.5, then "
-        "back to 4. After each move the prediction must equal, entry by entry, the "
-        "prediction of a new process started directly at that endpoint. So no table "
-        "computed for an earlier endpoint is reused by mistake.",
-        ("test_endpoint_nla_engine0", "test_endpoint_nla_engine1"),
-        "3 of 3 moves, each engine",
-    ),
-    (
-        "Endpoint sequence, TATT",
-        "FKEM; SVD rank 5",
-        "The same sequence and comparison, with TATT intrinsic alignments.",
-        ("test_endpoint_tatt_engine0", "test_endpoint_tatt_engine1"),
-        "3 of 3 moves, each engine",
-    ),
-    (
-        "The endpoint changes the prediction",
-        "FKEM",
-        "The predictions at endpoints 4 and 5 must both be finite and must differ, "
-        "so the setting reaches the calculation. Moving back to 4 must give the "
-        "first prediction again, entry by entry.",
-        ("test_endpoint_changes_projection",),
-        "",
-    ),
-    (
-        "Default and accuracy boosts",
-        NO_VALUE,
-        "After a reset of the native state the endpoint is the library default, "
-        "4.0. An endpoint set to 5.0 must stay 5.0 when `accuracyboost`, "
-        "`integration_accuracy` and `nonlimber_accuracyboost` are raised: those "
-        "settings refine the grid but never move its end.",
-        ("test_default_and_accuracy_independence",),
-        "",
-    ),
-    (
-        "Project yaml",
-        NO_VALUE,
-        "When the 3×2pt example does not set the endpoint itself, the value must "
-        "come from the likelihood yaml: 4.5, this project's choice.",
-        ("test_project_yaml_endpoint",),
-        "",
-    ),
-    (
-        "Invalid values, compiled code",
-        NO_VALUE,
-        "Each of 3.999, 3, 0, −1, NaN, +∞ and −∞ is sent to the compiled code in a "
-        "new process. Each process must stop with an error containing "
-        "`must be finite and >= 4.0`.",
-        ("test_invalid_endpoints",),
-        "7 of 7",
-    ),
-    (
-        "Invalid values, notebook wrapper",
-        NO_VALUE,
-        "The notebook wrapper must refuse the same seven values with an error "
-        "before they reach the compiled code, and keep the endpoint it had before "
-        "(5.0).",
-        ("test_notebook_endpoint_validation",),
-        "7 of 7",
-    ),
-)
-
-
-def pytest_outcomes(lines):
-    """Return the outcomes a pytest log gives the endpoint tests.
-
-    pytest names a test with its outcome only in the short summary at the
-    end of a session: "FAILED <path>::<class>::<test> - <reason>" for a
-    failure, and "PASSED <path>::<class>::<test>" for a pass when pytest
-    runs with -rA. A log of several sessions (one per MPI rank, or a rerun)
-    can name a test more than once.
-
-    Arguments:
-      lines = the log lines.
-
-    Returns:
-      {test name: set of outcomes such as {"PASSED"}} for the tests of
-      ENDPOINT_CLASS that the log names.
-    """
-    # A missing test outcome cannot be presented as a passing boundary check.
-    pattern = re.compile(r"^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) (\S+)")
-    outcomes = {}
-    for line in lines:
-        plain = COLOR_CODES.sub("", line)
-        match = pattern.match(plain)
-        if match is None:
-            continue
-        node = match.group(2)
-        position = node.find(ENDPOINT_CLASS)
-        if 0 > position:
-            continue
-        name = node[position + len(ENDPOINT_CLASS):]
-        if name not in outcomes:
-            outcomes[name] = set()
-        outcomes[name].add(match.group(1))
-    return outcomes
-
-
-def table_endpoint_checks(records):
-    """Return Table 10, the checks of the endpoint test and their results.
-
-    Record read: logs/fiducial_pytest.log, the pytest log of the run. The
-    Result cell of a row is "pass" (with the detail of ENDPOINT_ROWS) when
-    the log names every test of the row as PASSED, and "fail" when it names
-    one with another outcome. The other columns are the README's
-    definitions of the checks.
-
-    The log must name each test with its outcome, which pytest does only
-    with -rA ("PASSED <test>" lines). A log written without -rA names only
-    the failed tests; a test missing from it may have passed, been skipped
-    or never run, so this function refuses to guess.
-
-    Arguments:
-      records = function(relative) -> absolute path of an existing file;
-                relative is looked up under RUN/tests first, then under RUN.
-
-    Returns:
-      the markdown table text (header, separator, rows), no caption.
-
-    Raises:
-      LookupError listing the tests the log does not name, or naming a test
-      the log gives two outcomes (passed in one session, failed in another).
-    """
-    # Require one unambiguous pytest outcome per named endpoint check.
-    lines, path = read_text(
-        records=records,
-        relative=PYTEST_LOG,
-    )
-    outcomes = pytest_outcomes(lines=lines)
-    missing = []
-    rows = []
-    for check, engines, verifies, tests, detail in ENDPOINT_ROWS:
-        passed = True
-        for test in tests:
-            if test not in outcomes:
-                missing.append(test)
-                continue
-            if 1 != len(outcomes[test]):
-                raise LookupError(f"{path}: {ENDPOINT_CLASS}{test} has the outcomes "
-                                  f"{sorted(outcomes[test])}; one session must decide it")
-            if {"PASSED"} != outcomes[test]:
-                passed = False
-        result = "fail"
-        if passed:
-            result = "pass"
-            if "" != detail:
-                result = f"pass: {detail}"
-        rows.append([check, engines, verifies, result])
-    if 0 < len(missing):
-        raise LookupError(f"{path} names no outcome for {len(missing)} endpoint tests "
-                          f"({', '.join(missing)}). The log lists only the failed "
-                          "tests; run the pytest step with -rA so it prints one "
-                          "PASSED or FAILED line per test.")
-    return markdown_table(
-        header=["Check", "Engines", "What it verifies", "Result"],
-        align=["left", "left", "left", "left"],
         rows=rows,
     )
 

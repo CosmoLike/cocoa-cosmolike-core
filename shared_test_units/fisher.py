@@ -2320,34 +2320,6 @@ def _fom_screen_stages(
     return stages, labels
 
 
-def _mcmc_as_run_skip_note(likelihood):
-    """Say why MCMC (as run) would repeat Default for a likelihood, else None.
-
-    The non-Limber early exit acts only on the real-space projections
-    w(theta), gamma_t and the cluster blocks. A Fourier-space likelihood
-    (band centers band_ells or a spectrum count ncl, the test the
-    setting-sequence harness uses to tell the spaces apart) and a
-    likelihood of cosmic shear alone (probe "xi") never reach it, so
-    their MCMC (as run) Fisher matrix is the Default one.
-
-    Arguments:
-      likelihood = the built likelihood of the benchmark.
-    Returns:
-      the note fom_accuracy.tsv prints, or None when the stage must run.
-    """
-    if hasattr(likelihood, "band_ells") or hasattr(likelihood, "ncl"):
-        return ("Fourier-space C_l: the non-Limber early exit never acts, so MCMC "
-                "(as run) is the Default calculation, not recomputed.")
-    if "xi" == getattr(
-        likelihood,
-        "probe",
-        None,
-    ):
-        return ("Cosmic shear only: the non-Limber early exit never acts, so MCMC "
-                "(as run) is the Default calculation, not recomputed.")
-    return None
-
-
 def _fom_full_ratios(
     numerator,  # figure of merit in the ratio numerator
     denominator,  # figure of merit in the ratio denominator
