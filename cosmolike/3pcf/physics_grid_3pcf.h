@@ -172,6 +172,18 @@ void physics_grid_create_many_3pcf(
   physics_grid_3pcf** out // caller owns ntriplet returned objects
 );
 
+// Build grids for the serial-owner aperture total only. Projected
+// RUV/PUV tables are released after each grid's b_L preparation; do not
+// expose these grids to direct projected-bispectrum readers.
+void physics_grid_create_many_aperture_3pcf(
+  const physics_model_3pcf* model, // immutable physical model, borrowed
+  const physics_ia_3pcf* parameters, // IA shared by all triplets
+  int ntriplet, // number of ordered source triplets
+  const int* bins, // [ntriplet,3], ordered source legs
+  const physics_grid_settings_3pcf* settings, // must prepare multipoles
+  physics_grid_3pcf** out // caller owns ntriplet returned objects
+);
+
 // Release a grid and every array it owns; NULL is allowed.
 void physics_grid_destroy_3pcf(
   physics_grid_3pcf* grid // owned grid; NULL is allowed

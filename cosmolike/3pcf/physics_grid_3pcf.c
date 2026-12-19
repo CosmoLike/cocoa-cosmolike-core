@@ -1869,13 +1869,14 @@ static void finish_grid(
 // Returns:
 //   Nothing; the caller owns the ntriplet grids in out.
 // ---------------------------------------------------------------------------
-void physics_grid_create_many_3pcf(
+static void create_many_grids(
   const physics_model_3pcf* model, // immutable physical model, borrowed
   const physics_ia_3pcf* parameters, // IA coefficients shared by every triplet
   const int ntriplet, // number of ordered source triplets
   const int* bins, // [ntriplet,3], ordered source legs
   const physics_grid_settings_3pcf* settings, // shared by every grid
-  physics_grid_3pcf** out // [ntriplet], receives one owned grid each
+  physics_grid_3pcf** out, // [ntriplet], receives one owned grid each
+  const int aperture_only // release projected tables after each b_L fill
 )
 {
   if (!(model
@@ -2169,10 +2170,58 @@ void physics_grid_create_many_3pcf(
       physics_projector_destroy_3pcf(gravity_projections[triplet]);
     }
     finish_grid(out[triplet]);
+    if (aperture_only) {
+      // A prepared aperture query reads b_L, its axes and the pixel
+      // window only. These four projected tables are no longer read
+      // after this triplet's multipoles have been completed.
+      free(out[triplet]->log_baseline);
+      free(out[triplet]->baseline_ratio);
+      free(out[triplet]->residual);
+      free(out[triplet]->log_residual_scale);
+      out[triplet]->log_baseline = NULL;
+      out[triplet]->baseline_ratio = NULL;
+      out[triplet]->residual = NULL;
+      out[triplet]->log_residual_scale = NULL;
+    }
   }
 
   free(projections);
   free(gravity_projections);
+}
+
+
+// The general constructor retains projected tables for direct queries,
+// notebook owners and component diagnostics.
+void physics_grid_create_many_3pcf(
+  const physics_model_3pcf* model,
+  const physics_ia_3pcf* parameters,
+  const int ntriplet,
+  const int* bins,
+  const physics_grid_settings_3pcf* settings,
+  physics_grid_3pcf** out
+)
+{
+  create_many_grids(model, parameters, ntriplet, bins, settings, out, 0);
+}
+
+
+// The aperture transform consumes only finished b_L tables. The common
+// batched LOS fill remains unchanged; finish and release proceed serially
+// so at most one triplet's dense projected tables remain live at a time.
+void physics_grid_create_many_aperture_3pcf(
+  const physics_model_3pcf* model,
+  const physics_ia_3pcf* parameters,
+  const int ntriplet,
+  const int* bins,
+  const physics_grid_settings_3pcf* settings,
+  physics_grid_3pcf** out
+)
+{
+  if (!(NULL != settings && settings->prepare_multipoles)) {
+    log_fatal("physics_grid_3pcf: aperture-only grids require b_L");
+    exit(1);
+  }
+  create_many_grids(model, parameters, ntriplet, bins, settings, out, 1);
 }
 
 

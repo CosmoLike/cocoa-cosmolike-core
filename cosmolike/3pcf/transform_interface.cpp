@@ -1160,9 +1160,17 @@ class transform_owner_3pcf {
         owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
       }
       if (this->aperture_prepared_) {
-        physics_grid_create_many_3pcf(physical, &parameters, count,
-          this->aperture_triplets_.data()+3*start, &this->aperture_settings_,
-              grids.data());
+        // Only the total prepared aperture route consumes b_L directly.
+        // Components and notebook grids retain their projected tables.
+        if (0 == component && this->aperture_settings_.prepare_multipoles) {
+          physics_grid_create_many_aperture_3pcf(physical, &parameters,
+            count, this->aperture_triplets_.data()+3*start,
+            &this->aperture_settings_, grids.data());
+        } else {
+          physics_grid_create_many_3pcf(physical, &parameters, count,
+            this->aperture_triplets_.data()+3*start,
+            &this->aperture_settings_, grids.data());
+        }
         for (int index=0; index<count; index++) {
           owned[index].reset(grids[index]);
         }
