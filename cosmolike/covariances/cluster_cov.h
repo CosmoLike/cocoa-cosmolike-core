@@ -127,6 +127,23 @@ void limber_cluster_cov(
 // Remaining ncluster*(ncluster+1)/2 rows: cluster upper triangle,
 // (0,0),(0,1),...,(1,1),... . No catalog noise is included.
 
+// Fill only cluster rows of a caller-owned C-order joint spectrum
+// [nell][nfield][nfield], with fields galaxy, cluster, source. The
+// caller validates shapes, scalars, finite inputs, ownership, and
+// output non-aliasing. This routine warms the lazy model readers
+// serially, then prepares P_NL and P_cm^1h in bounded multipole tiles.
+// It reuses limber_cluster_cov, preserving its pair and radial sum order.
+// The caller owns result; base-base entries are left untouched.
+void cluster_all_pairs_cov(
+    int nell, const double* ell, // multipoles >= 2
+    int nnode, const double* a, // shared radial scale factors
+    const double* distance, const double* dchi, // radial geometry
+    int nbase, int nlens, const double* base, // [nbase][nnode]
+    int ncluster, const double* window, const double* bias,
+    int nrichness, const int* richness, // selected profile per cluster
+    double* result // [nell][nbase+ncluster][nbase+ncluster]
+  );
+
 // The non-Limber correction of the joint cluster forecast, for every pair
 // of the fields lenses, selected clusters (cluster redshift bin major,
 // richness bin minor) and sources, at l = 2..lmax:

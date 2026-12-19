@@ -1,7 +1,9 @@
 #include "dimensions_cov.hpp"
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <pybind11/numpy.h>
 #include <spdlog/spdlog.h>
@@ -45,10 +47,9 @@ void bind_covariance_cluster(py::module_& module)
 // C reads the caller's memory without copying or modifying it. Every
 // output is a NumPy array allocated here and owned by Python.
 //
-// Threads and lazy tables. The conversions open no OpenMP region and call
-// no BLAS routine. counts_shell_cluster_cov, limber_cluster_cov and
-// moments_cluster_cov read only their arguments and run their own OpenMP
-// loops.
+// Threads and lazy tables. The ordinary conversions call no BLAS
+// routine; their C kernels own their OpenMP loops. The all-pairs path
+// fills independent radial nodes in parallel after serial warm-up.
 //
 // halo_samples_cluster_cov warms the core readers it needs on the calling
 // thread before its OpenMP loops. The catalog readers at the end of this
@@ -851,6 +852,154 @@ static py::dict covariance_cluster_halo_samples(
 }
 
 
+// Fill the cluster blocks of an already allocated field-ordered spectrum.
+// One worker owns a radial node within each bounded multipole tile.
+// Retain zero-window nodes: their model outputs are still checked for
+// finiteness, as in the original Python preparation path.
+static void covariance_cluster_all_pairs(
+    const py::object& raw_ell,
+    const py::object& raw_a,
+    const py::object& raw_distance,
+    const py::object& raw_dchi,
+    const py::object& raw_base,
+    const py::object& raw_window,
+    const py::object& raw_bias,
+    const py::object& raw_richness,
+    const int nlens,
+    const py::object& raw_result)
+{
+  const auto ell = original_array_cov<double>(raw_ell);
+  const auto a = original_array_cov<double>(raw_a);
+  const auto distance = original_array_cov<double>(raw_distance);
+  const auto dchi = original_array_cov<double>(raw_dchi);
+  const auto base = original_array_cov<double>(raw_base);
+  const auto window = original_array_cov<double>(raw_window);
+  const auto bias = original_array_cov<double>(raw_bias);
+  const auto richness = original_array_cov<int>(raw_richness);
+  auto result = original_array_cov<double>(raw_result);
+  storage_cov(ell, "ell");
+  storage_cov(a, "a");
+  storage_cov(distance, "distance");
+  storage_cov(dchi, "dchi");
+  storage_cov(base, "base");
+  storage_cov(window, "window");
+  storage_cov(bias, "bias");
+  storage_cov(richness, "richness");
+  storage_cov(result, "result");
+
+  if (1 != ell.ndim() || 1 != a.ndim() || 1 != distance.ndim()
+      || 1 != dchi.ndim() || 2 != base.ndim()
+      || 2 != window.ndim() || 2 != bias.ndim()
+      || 1 != richness.ndim() || 3 != result.ndim()) {
+    critical("{}: invalid array ranks", "covariance_cluster_all_pairs");
+    exit(1);
+  }
+  const int nell = checked_count_cov(ell.size(), "multipoles");
+  const int nnode = checked_count_cov(a.size(), "radial nodes");
+  const int nbase = checked_count_cov(base.shape(0), "base fields");
+  const int ncluster = checked_count_cov(window.shape(0),
+      "cluster fields");
+  const int nrichness = checked_count_cov(cluster.richness_nbin,
+      "richness bins");
+  const int nfield = checked_count_cov(
+      std::uint64_t(nbase)+ncluster, "joint fields");
+  const int npair = checked_count_cov(std::uint64_t(ncluster)*nbase
+      +std::uint64_t(ncluster)*(std::uint64_t(ncluster)+1)/2,
+      "cluster pairs");
+  if (npair == INT_MAX || nell < 1 || nnode < 1 || nbase < 1 || ncluster < 1
+      || nrichness < 1 || nlens < 0 || nlens > nbase
+      || distance.size() != nnode || dchi.size() != nnode
+      || base.shape(1) != nnode || window.shape(1) != nnode
+      || bias.shape(0) != ncluster || bias.shape(1) != nnode
+      || richness.size() != ncluster
+      || result.shape(0) != nell || result.shape(1) != nfield
+      || result.shape(2) != nfield) {
+    critical("{}: array dimensions disagree", "covariance_cluster_all_pairs");
+    exit(1);
+  }
+  // The destination must be independent of the borrowed inputs. A
+  // later tile still reads those inputs after earlier tiles have been
+  // written. All arrays are contiguous, so overlap reduces to ranges.
+  const auto overlap = py::module_::import("numpy").attr("may_share_memory");
+  for (const auto* value : {&raw_ell, &raw_a, &raw_distance, &raw_dchi,
+                            &raw_base, &raw_window, &raw_bias, &raw_richness}) {
+    if (overlap(raw_result, *value).cast<bool>()) {
+      critical("covariance_cluster_all_pairs: output overlaps its inputs");
+      exit(1);
+    }
+  }
+  if (!result.writeable()) {
+    critical("covariance_cluster_all_pairs: output must be writable");
+    exit(1);
+  }
+  double* const output = result.mutable_data();
+  if (nullptr == cosmology.lnPL || nullptr == cosmology.lnP
+      || cluster.zdist_nbin < 1) {
+    critical("{}: initialize cosmology and cluster bins",
+      "covariance_cluster_all_pairs");
+    exit(1);
+  }
+  double min_shift = std::numeric_limits<double>::infinity();
+  double max_shift = 0.0;
+  for (int mode=0; mode<nell; mode++) {
+    if (!std::isfinite(ell.data()[mode]) || ell.data()[mode] < 2.0
+        || ell.data()[mode] >= 1.e77) {
+      critical("{}: ell must be finite and >= 2",
+        "covariance_cluster_all_pairs");
+      exit(1);
+    }
+    min_shift = std::min(min_shift, ell.data()[mode]+0.5);
+    max_shift = std::max(max_shift, ell.data()[mode]+0.5);
+  }
+  for (int node=0; node<nnode; node++) {
+    if (!std::isfinite(a.data()[node])
+        || a.data()[node] < limits.a_min || a.data()[node] >= 1.0
+        || !std::isfinite(distance.data()[node])
+        || distance.data()[node] <= 0.0
+        || !std::isfinite(dchi.data()[node])
+        || dchi.data()[node] <= 0.0) {
+      critical("{}: invalid radial geometry",
+        "covariance_cluster_all_pairs");
+      exit(1);
+    }
+    // Positive division is monotone: these two extremes bound every
+    // wave number before any threaded power or profile reader runs.
+    const double low_wave = min_shift/distance.data()[node];
+    const double high_wave = max_shift/distance.data()[node];
+    if (!(low_wave > 0.0 && std::isfinite(high_wave))) {
+      critical("{}: Limber wavenumbers must be positive and finite",
+        "covariance_cluster_all_pairs");
+      exit(1);
+    }
+  }
+  for (const auto* input : {&base, &window, &bias}) {
+    for (py::ssize_t entry=0; entry<input->size(); entry++) {
+      if (!std::isfinite(input->data()[entry])) {
+        critical("{}: windows and bias must be finite",
+          "covariance_cluster_all_pairs");
+        exit(1);
+      }
+    }
+  }
+  for (int field=0; field<ncluster; field++) {
+    if (richness.data()[field] < 0
+        || richness.data()[field] >= nrichness) {
+      critical("{}: richness index out of range",
+        "covariance_cluster_all_pairs");
+      exit(1);
+    }
+  }
+
+  // The shared C kernel owns tile scratch, parallel model reads,
+  // Limber pair assembly, and the cluster-block scatter. This layer
+  // keeps the checked borrowed arrays alive until that call returns.
+  cluster_all_pairs_cov(nell, ell.data(), nnode, a.data(),
+      distance.data(), dchi.data(), nbase, nlens, base.data(),
+      ncluster, window.data(), bias.data(), nrichness,
+      richness.data(), output);
+}
+
+
 // ---------------------------------------------------------------------------
 // Sample existing catalog tables directly into production-owned arrays.
 //
@@ -1043,6 +1192,15 @@ static void bind_production_catalog_cov(py::module_& module)
 void bind_production_cluster_cov(py::module_& parent)
 {
   py::module_ module = parent.attr("covariance").cast<py::module_>();
+
+  module.def("covariance_cluster_all_pairs",
+      &covariance_cluster_all_pairs,
+      "Fill cluster spectra in a caller-owned [ell,field,field] array.",
+      py::arg("ell").noconvert(), py::arg("a").noconvert(),
+      py::arg("distance").noconvert(), py::arg("dchi").noconvert(),
+      py::arg("base").noconvert(), py::arg("window").noconvert(),
+      py::arg("bias").noconvert(), py::arg("richness").noconvert(),
+      py::arg("nlens"), py::arg("result").noconvert());
 
   // Serial readers of the cluster catalog tables (defined above).
   bind_production_catalog_cov(module);

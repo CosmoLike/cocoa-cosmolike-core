@@ -3027,7 +3027,7 @@ def build_masked_array_rejection(ci):
 
     Returns:
       One parametrized pytest function covering all array arguments of the
-      28 production covariance functions.
+      29 production covariance functions and the catalog handoff in Python.
     """
     from ..worker_process import run_worker
     import json
@@ -3086,6 +3086,9 @@ def build_masked_array_rejection(ci):
             "A:ell A:distance A:dchi A:base A:window A:bias "
             "A:power A:profile J:richness i:nlens"),
         "covariance_cluster_moments": "A:weight A:bias A:profile",
+        "covariance_cluster_all_pairs": (
+            "A:ell A:a A:distance A:dchi A:base A:window A:bias "
+            "J:richness i:nlens A:result"),
         "covariance_cluster_halo_samples": "A:a A:k A:lnm A:dlnm",
         "covariance_cluster_nonlimber": (
             "A:a_edges i:nquad i:nwindow b:include_rsd "
@@ -3095,13 +3098,17 @@ def build_masked_array_rejection(ci):
         "bcl_richness": "A:a",
         "pcm_1h_richness": "A:k A:a",
     }
-    assert 28 == len(cases)
+    assert 29 == len(cases)
     parameters = []
     for binding, text in cases.items():
         tokens = [part.split(":") for part in text.split()]
         for kind, argument in tokens:
             if kind in ("A", "J"):
                 parameters.append((binding, argument, tokens))
+    # The Python forecast must also preserve both original catalog masks
+    # before they reach the new all-pairs binding.
+    for field in ("window", "bias"):
+        parameters.append(("all_pairs_spectra", field, []))
 
     program = """\
 import importlib.util
@@ -3113,6 +3120,16 @@ name, path, binding, target, encoded = sys.argv[1:]
 spec = importlib.util.spec_from_file_location(name, path)
 interface = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(interface)
+if binding == "all_pairs_spectra":
+    from cosmolike_notebook_utils.covariance.forecast_cluster import all_pairs_spectra
+
+    snapshot = dict(geometry=np.ones((4, 1)), nlens=1,
+                    windows=np.ones((3, 1, 1)), spectra=np.ones((1, 1, 1)))
+    catalogs = dict(window=np.ones((1, 1)), bias=np.ones((1, 1)),
+                    nrichness=1, ncluster_z=1)
+    catalogs[target] = np.ma.masked_array(catalogs[target], mask=False)
+    all_pairs_spectra(interface.covariance, np.array([2.]), snapshot, catalogs)
+    raise AssertionError("the forecast discarded a catalog mask")
 arguments = []
 for kind, argument in json.loads(encoded):
     if kind in ('A', 'J'):

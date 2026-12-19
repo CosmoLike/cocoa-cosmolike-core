@@ -928,6 +928,26 @@ def all_pairs_spectra(
     cluster_positions = np.arange(nlens, nlens+ncount)
     result[:, base_positions[:, None], base_positions] = snapshot['spectra']
 
+    # The production entry fills only cluster blocks in the already owned
+    # result. Keep the tiled Python route for interfaces built without it.
+    production = getattr(interface, "covariance_cluster_all_pairs", None)
+    if production is not None:
+        production(
+            ell=np.ascontiguousarray(ell, dtype=float),
+            a=np.ascontiguousarray(a, dtype=float),
+            distance=np.ascontiguousarray(distance, dtype=float),
+            dchi=np.ascontiguousarray(dchi, dtype=float),
+            base=base_window,
+            # Keep the original objects so the C++ binding can detect
+            # a masked array before NumPy has discarded its mask.
+            window=catalogs['window'],
+            bias=catalogs['bias'],
+            richness=richness,
+            nlens=nlens,
+            result=result,
+        )
+        return result
+
     # --- 3. CLUSTER SPECTRA, ONE BATCH OF MULTIPOLES AT A TIME ---
 
     # Only the projection needs the full k-by-distance table. Feed it

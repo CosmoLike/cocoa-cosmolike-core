@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <math.h>
 #include <stdlib.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include "cluster_cov.h"
 #include "log.c/src/log.h"
 #include "simde/x86/sse2.h"
@@ -1462,6 +1465,188 @@ void limber_cluster_cov(
 
   free(weighted);
   free(pairs);
+}
+
+
+// ---------------------------------------------------------------------------
+// Build all cluster pairs from one bounded multipole tile at a time.
+// Python owns the final joint spectrum. No tile output survives its
+// scatter; the base-base block was filled before this call and is not read.
+// ---------------------------------------------------------------------------
+void cluster_all_pairs_cov(
+    const int nell, const double* ell,
+    const int nnode, const double* a,
+    const double* distance, const double* dchi,
+    const int nbase, const int nlens, const double* base,
+    const int ncluster, const double* window, const double* bias,
+    const int nrichness, const int* richness, double* result
+  )
+{
+  if (nell < 1 || nnode < 1 || nbase < 1 || ncluster < 1
+      || nrichness < 1 || nrichness != cluster.richness_nbin
+      || nlens < 0 || nlens > nbase
+      || NULL == ell || NULL == a || NULL == distance
+      || NULL == dchi || NULL == base || NULL == window
+      || NULL == bias || NULL == richness || NULL == result) {
+    log_fatal("cluster_all_pairs_cov: invalid inputs");
+    exit(1);
+  }
+  const uint64_t fields = (uint64_t)nbase+ncluster;
+  const uint64_t pairs = (uint64_t)ncluster*nbase
+      +(uint64_t)ncluster*((uint64_t)ncluster+1)/2;
+  if (fields > INT_MAX || pairs >= INT_MAX) {
+    log_fatal("cluster_all_pairs_cov: field or pair count too large");
+    exit(1);
+  }
+  const int nfield = (int)fields;
+  const int npair = (int)pairs;
+  // Check the C reader's profile rows and the flat output offsets even
+  // for a caller that does not pass through the NumPy binding.
+  if (fields > SIZE_MAX/sizeof(double)/fields/(size_t)nell) {
+    log_fatal("cluster_all_pairs_cov: output dimensions overflow");
+    exit(1);
+  }
+  for (int bin=0; bin<ncluster; bin++) {
+    if (richness[bin] < 0 || richness[bin] >= nrichness) {
+      log_fatal("cluster_all_pairs_cov: invalid richness index");
+      exit(1);
+    }
+  }
+  const double** base_rows = (const double**) malloc1d_generic(
+      nbase, sizeof(*base_rows));
+  const double** window_rows = (const double**) malloc1d_generic(
+      ncluster, sizeof(*window_rows));
+  const double** bias_rows = (const double**) malloc1d_generic(
+      ncluster, sizeof(*bias_rows));
+  for (int field=0; field<nbase; field++) {
+    base_rows[field] = base+(size_t)field*nnode;
+  }
+  for (int field=0; field<ncluster; field++) {
+    window_rows[field] = window+(size_t)field*nnode;
+    bias_rows[field] = bias+(size_t)field*nnode;
+  }
+
+  // Both readers may fill lazy state. The first value also initializes
+  // Pdelta's run-mode latch before any OpenMP worker enters the table.
+  cluster_warmup();
+  const double first_wave = (ell[0]+0.5)/distance[0];
+  double first_power = 0.0;
+  Pdelta_at_a(a[0], &first_wave, 1, &first_power);
+  (void)pcm_1h_richness(first_wave, a[0], 0);
+
+  const int tile_width = 1024;
+  for (int start=0; start<nell; ) {
+    const int count = nell-start < tile_width ? nell-start : tile_width;
+    double** power = (double**) malloc2d(count, nnode);
+    double*** profile = (double***) malloc3d(nrichness, count, nnode);
+    double** triangular = (double**) malloc2d(npair, count);
+    int workers = 1;
+    int parallel = 1;
+#ifdef _OPENMP
+    workers = omp_get_max_threads();
+    parallel = !omp_in_parallel();
+#endif
+    if (workers < 1 || (size_t)nrichness > SIZE_MAX/(size_t)count-3) {
+      log_fatal("cluster_all_pairs_cov: invalid worker scratch size");
+      exit(1);
+    }
+    const size_t stride = ((size_t)nrichness+3)*count;
+    if (stride > (size_t)INT_MAX/(size_t)workers
+        || (size_t)nrichness > (size_t)INT_MAX/(size_t)workers) {
+      log_fatal("cluster_all_pairs_cov: worker scratch too large");
+      exit(1);
+    }
+    double* scratch = (double*) malloc1d_generic(
+        (size_t)workers*stride, sizeof(*scratch));
+    double** own_pointers = (double**) malloc1d_generic(
+        (size_t)workers*nrichness, sizeof(*own_pointers));
+    int invalid = 0;
+    #pragma omp parallel if(parallel) reduction(|:invalid)
+    {
+      int worker = 0;
+#ifdef _OPENMP
+      worker = omp_get_thread_num();
+#endif
+      double* const local = scratch+(size_t)worker*stride;
+      double* const wave = local;
+      double* const scale = wave+count;
+      double* const power_row = scale+count;
+      double* const own = power_row+count;
+      double** const own_rows = own_pointers+(size_t)worker*nrichness;
+      for (int bin=0; bin<nrichness; bin++) {
+        own_rows[bin] = own+(size_t)bin*count;
+      }
+      #pragma omp for schedule(static)
+      for (int node=0; node<nnode; node++) {
+        const double factor = distance[node];
+        const double scale_factor = a[node];
+        for (int mode=0; mode<count; mode++) {
+          wave[mode] = (ell[start+mode]+0.5)/factor;
+          scale[mode] = scale_factor;
+        }
+        Pdelta_at_a(scale_factor, wave, count, power_row);
+        pcm_1h_richness_fill(wave, scale, count, own_rows);
+        for (int mode=0; mode<count; mode++) {
+          const double value = power_row[mode];
+          invalid |= !isfinite(value);
+          power[mode][node] = value;
+          for (int bin=0; bin<nrichness; bin++) {
+            const double own_value = own_rows[bin][mode];
+            invalid |= !isfinite(own_value);
+            profile[bin][mode][node] = own_value;
+          }
+        }
+      }
+    }
+    free(own_pointers);
+    free(scratch);
+    if (0 != invalid) {
+      log_fatal("cluster_all_pairs_cov: power or profile not finite");
+      exit(1);
+    }
+
+    limber_cluster_cov(count, ell+start, nnode, distance, dchi,
+        nbase, nlens, base_rows, ncluster, window_rows, bias_rows,
+        (const double* const*)power,
+        (const double* const* const*)profile, richness, triangular);
+
+    // Keep the same pair-major order and mirror each C result into
+    // the field-major output cube after the radial sum completes.
+    int pair = 0;
+    for (int category=0; category<ncluster; category++) {
+      const int cluster_field = nlens+category;
+      for (int field=0; field<nbase; field++) {
+        const int base_field = field < nlens ? field : field+ncluster;
+        for (int mode=0; mode<count; mode++) {
+          const size_t offset = (size_t)(start+mode)*nfield*nfield;
+          const double value = triangular[pair][mode];
+          result[offset+(size_t)cluster_field*nfield+base_field] = value;
+          result[offset+(size_t)base_field*nfield+cluster_field] = value;
+        }
+        pair++;
+      }
+    }
+    for (int first=0; first<ncluster; first++) {
+      const int first_field = nlens+first;
+      for (int second=first; second<ncluster; second++) {
+        const int second_field = nlens+second;
+        for (int mode=0; mode<count; mode++) {
+          const size_t offset = (size_t)(start+mode)*nfield*nfield;
+          const double value = triangular[pair][mode];
+          result[offset+(size_t)first_field*nfield+second_field] = value;
+          result[offset+(size_t)second_field*nfield+first_field] = value;
+        }
+        pair++;
+      }
+    }
+    free(triangular);
+    free(profile);
+    free(power);
+    start += count;
+  }
+  free(bias_rows);
+  free(window_rows);
+  free(base_rows);
 }
 
 
