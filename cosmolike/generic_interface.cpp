@@ -84,7 +84,9 @@ std::span<const double> cosmology_column(
   if (0 != reinterpret_cast<uintptr_t>(array.data()) % alignof(double)) {
     throw pybind11::value_error(std::string(name) + " needs aligned float64 data");
   }
-  return {array.data(), static_cast<size_t>(array.size())};
+  const double* data = array.data();
+  const size_t count = static_cast<size_t>(array.size());
+  return std::span<const double>(data, count);
 }
 
 
@@ -443,8 +445,9 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
     exit(1);
   }
   for (int i=0; i<nells; i++) {
-    if (!std::isfinite(ells(i)) || ells(i) <= 0 || ells(i) > INT_MAX ||
-        (i > 0 && !(ells(i) > ells(i - 1)))) [[unlikely]] {
+    const double ell = ells(i);
+    if (!std::isfinite(ell) || ell <= 0 || ell > INT_MAX ||
+        (i > 0 && !(ell > ells(i - 1)))) [[unlikely]] {
       critical("{}: invalid or unordered multipole centers",
                fname);
       exit(1);
@@ -878,7 +881,8 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
 // Ntable.Ntheta) or Space::fourier (multipole bands, like.ell). name is
 // the loader that error messages ask to call again ("init_data_real").
 DataVectorLayout::DataVectorLayout(Space mode, std::string name)
-    : space(mode), uses_band_centers(Space::fourier == mode),
+    : space(mode),
+      uses_band_centers(Space::fourier == mode),
       init_name(std::move(name)) {}
 
 // Rows of the full data vector: 0 if empty, else offset + size of the
@@ -944,8 +948,14 @@ void DataVectorLayout::append(
   }
 
   // The checks passed: store the block at the end of the layout.
-  this->blocks.push_back({std::move(name), static_cast<int>(count), start,
-                          enabled, std::move(forced_zero_indices), divisor});
+  DataVectorBlock block{};
+  block.name = std::move(name);
+  block.size = static_cast<int>(count);
+  block.offset = start;
+  block.enabled = enabled;
+  block.forced_zero_indices = std::move(forced_zero_indices);
+  block.cov_divisor = divisor;
+  this->blocks.push_back(std::move(block));
 }
 
 // The block with this name, by a linear search over the few blocks; a
@@ -1182,7 +1192,10 @@ void IP::set_mask(const std::string& filename)
   // row would come before its first.
   for (const auto& block : this->layout_.blocks) {
     if (!block.enabled && block.size > 0) {
-      this->mask_.subvec(block.offset, block.offset + block.size - 1).zeros();
+      const arma::uword first = static_cast<arma::uword>(block.offset);
+      const arma::uword last =
+          static_cast<arma::uword>(block.offset + block.size - 1);
+      this->mask_.subvec(first, last).zeros();
     }
     for (int row : block.forced_zero_indices) {
       this->mask_(block.offset + row) = 0;
@@ -1699,11 +1712,13 @@ void IP::set_inv_cov(const std::string& cov_filename)
       if (variance > 0.0 && std::isfinite(variance)) {
         continue;
       }
-      const auto& zeros = block.forced_zero_indices;
-      if (variance == 0.0 &&
-          std::find(zeros.begin(), zeros.end(), i - block.offset) !=
-              zeros.end()) {
-        continue;
+      if (variance == 0.0) {
+        const auto& zeros = block.forced_zero_indices;
+        const int local_row = i - block.offset;
+        const auto found = std::find(zeros.begin(), zeros.end(), local_row);
+        if (found != zeros.end()) {
+          continue;
+        }
       }
       critical("{}: non-positive variance {} at entry {} of {}",
         fname, variance, i, cov_filename);
@@ -1908,7 +1923,8 @@ void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
   layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[PROBE_GS]);
   if (like.probe[PROBE_GS]) {
     for (int n=0; n<tomo.ggl_Npowerspectra; n++) {
-      layout.bin_pairs.push_back({ZL(n), ZS(n)});
+      const std::array<int, 2> pair = {ZL(n), ZS(n)};
+      layout.bin_pairs.push_back(pair);
     }
   }
   layout.append("gg", bins*tomo.clustering_Npowerspectra, like.probe[PROBE_GG]);

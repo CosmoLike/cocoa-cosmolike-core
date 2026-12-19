@@ -469,13 +469,15 @@ class covariance_arguments {
     this->equal_length("dk", this->input.nk);
     this->equal_length("dmass", this->input.nmass);
 
-    if (!(this->integer.at("field_source").size() == this->input.nfield)) {
+    const auto& field_source = this->integer.at("field_source");
+    if (field_source.size() != this->input.nfield) {
       spdlog::critical("3pcf covariance interface: field_source and "
         "field_radius lengths disagree");
       std::exit(1);
     }
-    if (!(this->integer.at("row_fields").shape(0) == this->input.nrow
-          && 3 == this->integer.at("row_fields").shape(1))) {
+    const auto& row_fields = this->integer.at("row_fields");
+    const py::ssize_t nrows = row_fields.shape(0);
+    if (nrows != this->input.nrow || 3 != row_fields.shape(1)) {
       spdlog::critical("3pcf covariance interface: row_fields must have "
         "shape [nrow,3]");
       std::exit(1);
@@ -1045,8 +1047,9 @@ static py::tuple physical_covariance_binding(
   input_count_3pcf({6, count, count});
 
   py::array_t<double> mean(count);
-  py::array_t<double> terms({static_cast<py::ssize_t>(6),
-    static_cast<py::ssize_t>(count), static_cast<py::ssize_t>(count)});
+  const py::ssize_t row_count = static_cast<py::ssize_t>(count);
+  constexpr py::ssize_t family_count = 6;
+  py::array_t<double> terms({family_count, row_count, row_count});
 
   if (notebook) {
     const covariance_request_cpp_3pcf request(arguments.input,
@@ -1494,7 +1497,8 @@ static py::dict covariance_inputs_3pcf(
       // offset found-fields.begin() is then the index push_back gives it.
       const std::pair<int,double> field(source, radius);
       const auto found = std::find(fields.begin(), fields.end(), field);
-      row_fields.mutable_data()[static_cast<size_t>(row)*3+leg] = found-fields.begin();
+      const auto field_index = found-fields.begin();
+      row_fields.mutable_data()[static_cast<size_t>(row)*3+leg] = field_index;
       if (found == fields.end()) {
         fields.push_back(field);
       }

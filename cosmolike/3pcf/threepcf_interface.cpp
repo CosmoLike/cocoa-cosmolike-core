@@ -1242,12 +1242,13 @@ public:
     arma::vec observed(indices.size());
     arma::mat reduced(indices.size(), indices.size());
     for (py::ssize_t i=0; i<indices.size(); i++) {
-      if (rows(i) < 0 || rows(i) >= data.size() || mask(rows(i)) != 0) {
+      const int row = rows(i);
+      if (row < 0 || row >= data.size() || mask(row) != 0) {
         throw py::value_error("Joint indices must be distinct valid rows.");
       }
-      mask(rows(i)) = 1;
-      selected(i) = rows(i);
-      observed(i) = values(rows(i));
+      mask(row) = 1;
+      selected(i) = row;
+      observed(i) = values(row);
     }
 
     // Gather the kept block; it must be finite and agree with its
@@ -2609,8 +2610,9 @@ void bind_threepcf(
 
     auto result = aperture_weights_cpp_3pcf(d2_input, d3_input, phi_input,
         dlnd, dphi, filters_input);
-    return py::make_tuple(carma::cube_to_arr(std::move(result.real)),
-        carma::cube_to_arr(std::move(result.imag)));
+    auto real_arr = carma::cube_to_arr(std::move(result.real));
+    auto imag_arr = carma::cube_to_arr(std::move(result.imag));
+    return py::make_tuple(std::move(real_arr), std::move(imag_arr));
   }, "Notebook twin of production.aperture_weights: copy the inputs "
       "through Armadillo, then return the same weights on the "
       "production axes.",

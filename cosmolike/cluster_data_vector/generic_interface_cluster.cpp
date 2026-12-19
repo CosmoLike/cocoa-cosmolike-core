@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string_view>
 #include <unordered_map>
+#include <array>
 #include <vector>
 using namespace std::literals; // enables "sv" literal
 
@@ -671,10 +672,12 @@ void set_cluster_zdist(
   // The nominal edges (read by the selection bias and the scale cuts) and
   // the meaning of the z column.
   for (int k=0; k<nbin; k++) {
-    if (!std::isfinite(zbin_min(k)) || !std::isfinite(zbin_max(k)) ||
-        zbin_min(k) < 0.0 || !(zbin_max(k) > zbin_min(k))) [[unlikely]] {
+    const double z_lo = zbin_min(k);
+    const double z_hi = zbin_max(k);
+    if (!std::isfinite(z_lo) || !std::isfinite(z_hi) ||
+        z_lo < 0.0 || !(z_hi > z_lo)) [[unlikely]] {
       critical("{}: cluster z bin {} = [{}, {}] not supported",
-        fname, k, zbin_min(k), zbin_max(k));
+        fname, k, z_lo, z_hi);
       exit(1);
     }
   }
@@ -740,10 +743,10 @@ void set_cluster_zdist(
       }
     }
     for (int k=0; k<nbin && !changed; k++) {
-      if (fdiff(cluster.zbin[RANGE_MIN][k], zbin_min(k)) ||
-          fdiff(cluster.zbin[RANGE_MAX][k], zbin_max(k))) {
-        changed = true;
-      }
+      const double z_lo = zbin_min(k);
+      const double z_hi = zbin_max(k);
+      changed = fdiff(cluster.zbin[RANGE_MIN][k], z_lo) ||
+                fdiff(cluster.zbin[RANGE_MAX][k], z_hi);
     }
   }
 
@@ -1154,7 +1157,8 @@ void append_cluster_blocks(DataVectorLayout& layout)
     cluster.probe[CLUSTER_PROBE_CG]);
   if (cluster.probe[CLUSTER_PROBE_CG]) {
     for (int n=0; n<cluster.cg_npowerspectra; n++) {
-      layout.bin_pairs.push_back({ZC_cg(n), ZG_cg(n)});
+      const std::array<int, 2> pair = {ZC_cg(n), ZG_cg(n)};
+      layout.bin_pairs.push_back(pair);
     }
   }
 

@@ -38,6 +38,9 @@ using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
 using cube = arma::Cube<double>;
 
+// Guard C allocations with std::free on scope exit or exception.
+using FreeGuard = std::unique_ptr<void, decltype(&std::free)>;
+
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the scale-cut ("scuts") diagnostics: two tool
 // families over each observable X in {xi_pm (real space); C_ss
@@ -115,7 +118,7 @@ static void dlnxi_dlnk_cubes(
     exit(1);
   }
   double** tmp = dlnxi_dlnk_pm_tomo_nointerp(k);
-  const std::unique_ptr<void, decltype(&std::free)> tmp_guard(tmp, &std::free);
+  const FreeGuard tmp_guard(tmp, &std::free);
   for (int nz=0; nz<NSIZE; nz++) {
     const int z1 = Z1(nz);
     const int z2 = Z2(nz);
@@ -317,7 +320,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
   const double lnkx = std::log(k);
   const double lx = l;
   double**** dlnC = dlnC_ss_dlnk_grid(&lnkx, 1, &lx, 1, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
+  const FreeGuard dlnC_guard(dlnC, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double CEE = dlnC[0][q][0][0];
   const double CBB = dlnC[1][q][0][0];
@@ -370,7 +373,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     exit(1);
   }
   double* lnkx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkx_guard(lnkx, &std::free);
+  const FreeGuard lnkx_guard(lnkx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -380,7 +383,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     lnkx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
-  const std::unique_ptr<void, decltype(&std::free)> lx_guard(lx, &std::free);
+  const FreeGuard lx_guard(lx, &std::free);
   for (int i=0; i<nl; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
       spdlog::critical("{}: l({}) = {} not positive",
@@ -392,7 +395,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 
   // computation: one batch over the whole (k, l) grid
   double**** dlnC = dlnC_ss_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> dlnC_guard(dlnC, &std::free);
+  const FreeGuard dlnC_guard(dlnC, &std::free);
 
   // conversion: one (nl, nbin, nbin) cube per k, stacked along a
   // leading wavenumber axis
@@ -526,7 +529,7 @@ py::tuple RF_xi_tomo_limber_cpp(
   }
   const double lnkmax = std::log(k);
   double**** RF = RF_xi_grid(&lnkmax, 1, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
+  const FreeGuard RF_guard(RF, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double RFXIP = RF[0][q][0][nt];
   const double RFXIM = RF[1][q][0][nt];
@@ -569,7 +572,7 @@ py::tuple RF_xi_tomo_limber_cpp(
     exit(1);
   }
   double* lnkmaxx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_guard(lnkmaxx, &std::free);
+  const FreeGuard lnkmaxx_guard(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -581,7 +584,7 @@ py::tuple RF_xi_tomo_limber_cpp(
 
   // computation: one batch over every kmax
   double**** RF = RF_xi_grid(lnkmaxx, nk, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
+  const FreeGuard RF_guard(RF, &std::free);
 
   // conversion: one (Ntheta, nbin, nbin) cube per kmax, both bin
   // orderings filled, stacked along a leading kmax axis
@@ -710,7 +713,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
   const double lnkmax = std::log(k);
   const double lx = l;
   double**** RF = RF_C_ss_grid(&lnkmax, 1, &lx, 1, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
+  const FreeGuard RF_guard(RF, &std::free);
   const int q = N_shear(ni, nj); // symmetric: any (ni, nj) ordering works
   const double RFEE = RF[0][q][0][0];
   const double RFBB = RF[1][q][0][0];
@@ -765,7 +768,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     exit(1);
   }
   double* lnkmaxx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_guard(lnkmaxx, &std::free);
+  const FreeGuard lnkmaxx_guard(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!std::isfinite(k(m)) || k(m) <= 0.0) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -775,7 +778,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
     lnkmaxx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
-  const std::unique_ptr<void, decltype(&std::free)> lx_guard(lx, &std::free);
+  const FreeGuard lx_guard(lx, &std::free);
   for (int i=0; i<nl; i++) {
     if (!std::isfinite(l(i)) || l(i) <= 0.0) {
       spdlog::critical("{}: l({}) = {} not positive",
@@ -787,7 +790,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 
   // computation: one batch over the whole (kmax, l) grid
   double**** RF = RF_C_ss_grid(lnkmaxx, nk, lx, nl, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_guard(RF, &std::free);
+  const FreeGuard RF_guard(RF, &std::free);
 
   // conversion: one (nl, nbin, nbin) cube per kmax, stacked along a
   // leading kmax axis
@@ -865,9 +868,9 @@ py::tuple C_gg_kwindow_tomo_cpp(
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
+  const FreeGuard ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
-  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
+  const FreeGuard cx_guard(cx, &std::free);
   C_gg_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, ca, cx);
 
   matrix auto_spectra(nautos, nell);
@@ -933,9 +936,9 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
+  const FreeGuard ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
-  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
+  const FreeGuard cx_guard(cx, &std::free);
   zero2d(ca, nautos, nell);
   if (cx != NULL) {
     zero2d(cx, npairs, nell);
@@ -1038,19 +1041,19 @@ py::dict gg_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the gg_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
+  const FreeGuard kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
+  const FreeGuard full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
+  const FreeGuard ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
+  const FreeGuard uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
-  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
+  const FreeGuard nkeep_guard(nkeep, &std::free);
 
   gg_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1146,7 +1149,7 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
 
   // a C copy of the multipoles, each checked finite and positive
   double* lv = (double*) malloc1d(nell);
-  const std::unique_ptr<void, decltype(&std::free)> lv_guard(lv, &std::free);
+  const FreeGuard lv_guard(lv, &std::free);
   for (int i=0; i<nell; i++) {
     if (!std::isfinite(ells(i)) || ells(i) <= 0.0) {
       spdlog::critical("ells[{}] = {} (must be finite and > 0)", i, ells(i));
@@ -1160,9 +1163,9 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
   const int nautos = tomo.clustering_Npowerspectra;
   const int npairs = get_gg_cross_npairs();
   double** ca = (double**) malloc2d(nautos, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ca_guard(ca, &std::free);
+  const FreeGuard ca_guard(ca, &std::free);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
-  const std::unique_ptr<void, decltype(&std::free)> cx_guard(cx, &std::free);
+  const FreeGuard cx_guard(cx, &std::free);
   C_gg_kwindow_tomo_ells(kmax, keep_ir, lv, nell, ca, cx);
 
   matrix auto_spectra(nautos, nell);
@@ -1229,7 +1232,7 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
   // computation at the data-vector band centers
   const int nspec = tomo.shear_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> cs_guard(cs, &std::free);
+  const FreeGuard cs_guard(cs, &std::free);
   C_ss_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
 
   // conversion: row s = spectrum s of the data-vector block
@@ -1289,7 +1292,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
   // computation at the data-vector band centers
   const int nspec = tomo.ggl_Npowerspectra;
   double** cs = (double**) malloc2d(nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> cs_guard(cs, &std::free);
+  const FreeGuard cs_guard(cs, &std::free);
   C_gs_kwindow_tomo_ells(kmax, keep_ir, like.ell, nell, cs);
 
   // conversion: row s = spectrum s of the data-vector block
@@ -1376,19 +1379,19 @@ py::dict ss_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the ss_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
+  const FreeGuard kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
+  const FreeGuard full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
+  const FreeGuard ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
+  const FreeGuard uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
-  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
+  const FreeGuard nkeep_guard(nkeep, &std::free);
 
   ss_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1508,19 +1511,19 @@ py::dict gs_scale_cuts_tomo_cpp(
   // allocation: a C copy of the cuts and the engine's output arrays
   // (layouts in the gs_scale_cuts_tomo_ells_work header)
   double* kv = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
+  const FreeGuard kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
+  const FreeGuard full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
+  const FreeGuard ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nspec, nell);
-  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
+  const FreeGuard uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nspec);
-  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
+  const FreeGuard nkeep_guard(nkeep, &std::free);
 
   gs_scale_cuts_tomo_ells_work(kv, nk, alpha, like.ell, nell,
                                full, ir, uvfrac, nkeep);
@@ -1628,7 +1631,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
   const int nbins  = tomo.clustering_Npowerspectra;
   const int ntheta = Ntable.Ntheta;
   double* wv = (double*) malloc1d(nbins*ntheta);
-  const std::unique_ptr<void, decltype(&std::free)> wv_guard(wv, &std::free);
+  const FreeGuard wv_guard(wv, &std::free);
   w_gg_kwindow_tomo(kmax, keep_ir, wv);
 
   // conversion: row = lens bin, column = angular bin
@@ -1716,19 +1719,19 @@ py::dict w_gg_scale_cuts_tomo_cpp(
   const int ntheta = Ntable.Ntheta;
 
   double* kv = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> kv_guard(kv, &std::free);
+  const FreeGuard kv_guard(kv, &std::free);
   for (int m=0; m<nk; m++) {
     kv[m] = kmax(m);
   }
 
   double** full    = (double**) malloc2d(nbins, ntheta);
-  const std::unique_ptr<void, decltype(&std::free)> full_guard(full, &std::free);
+  const FreeGuard full_guard(full, &std::free);
   double*** ir     = (double***) malloc3d(nk, nbins, ntheta);
-  const std::unique_ptr<void, decltype(&std::free)> ir_guard(ir, &std::free);
+  const FreeGuard ir_guard(ir, &std::free);
   double*** uvfrac = (double***) malloc3d(nk, nbins, ntheta);
-  const std::unique_ptr<void, decltype(&std::free)> uvfrac_guard(uvfrac, &std::free);
+  const FreeGuard uvfrac_guard(uvfrac, &std::free);
   int** nkeep      = (int**) malloc2d_int(nk, nbins);
-  const std::unique_ptr<void, decltype(&std::free)> nkeep_guard(nkeep, &std::free);
+  const FreeGuard nkeep_guard(nkeep, &std::free);
 
   w_gg_scale_cuts_tomo_work(kv, nk, alpha, full, ir, uvfrac, nkeep);
 

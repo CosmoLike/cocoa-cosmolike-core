@@ -58,8 +58,13 @@ namespace cosmolike_interface {
 //   C would read the hidden values under its mask.
 void storage_cov(const py::array& values, const char* name)
 {
-  if (!(values.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)
-      || py::isinstance(values, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+  if (!(values.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)) {
+    critical("{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
+    exit(1);
+  }
+  const py::object masked_array =
+      py::module_::import("numpy.ma").attr("MaskedArray");
+  if (py::isinstance(values, masked_array)) {
     critical("{}: {} must be an aligned, ordinary NumPy array", "storage_cov", name);
     exit(1);
   }
@@ -869,9 +874,12 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
         // None is the only way to omit B: gaussian_matrix_cpp reads an
         // empty array as absent, so a supplied empty array would drop the
         // B term without notice.
-        if (!b_spectra.is_none() && py::cast<cov_array>(b_spectra).size() == 0) {
-          critical("{}: b_spectra cannot be empty", "gaussian_matrix");
-          exit(1);
+        if (!b_spectra.is_none()) {
+          const cov_array b_array = py::cast<cov_array>(b_spectra);
+          if (0 == b_array.size()) {
+            critical("{}: b_spectra cannot be empty", "gaussian_matrix");
+            exit(1);
+          }
         }
         const cov_array bb = b_spectra.is_none()
             ? cov_array(0)

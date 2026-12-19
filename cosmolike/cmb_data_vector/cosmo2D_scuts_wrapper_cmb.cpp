@@ -17,6 +17,9 @@ namespace py = pybind11;
 namespace cosmolike_interface
 {
 
+// Guard C allocations with std::free on scope exit or exception.
+using FreeGuard = std::unique_ptr<void, decltype(&std::free)>;
+
 // ---------------------------------------------------------------------------
 // Stack a field of equally shaped matrices into a (n, rows, cols) numpy
 // array: the 3d analogue of cosmo2D_wrapper.hpp's to_np4d, used by the
@@ -96,7 +99,7 @@ static void dlnw_ks_dlnk_mat(
   }
   double* tmp = dlnw_ks_dlnk_tomo_nointerp(k);
   // tmp_owner frees the C array with std::free when the function returns
-  const std::unique_ptr<void, decltype(&std::free)> tmp_owner(tmp, &std::free);
+  const FreeGuard tmp_owner(tmp, &std::free);
   for (int nz=0; nz<NSIZE; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
       WK(i, nz) = tmp[nz * Ntable.Ntheta + i];
@@ -328,7 +331,7 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
   const double lx = l;
   double*** dlnC = dlnC_ks_dlnk_grid(&lnkx, 1, &lx, 1, NSIZE);
   // dlnC_owner frees the batch with std::free when the function returns
-  const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
+  const FreeGuard dlnC_owner(dlnC, &std::free);
   const double CKS = dlnC[ni][0][0];
   return CKS;
 }
@@ -379,7 +382,7 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
   // function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkx_owner(lnkx, &std::free);
+  const FreeGuard lnkx_owner(lnkx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -389,14 +392,14 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     lnkx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
-  const std::unique_ptr<void, decltype(&std::free)> lx_owner(lx, &std::free);
+  const FreeGuard lx_owner(lx, &std::free);
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
 
   // Computation: one batch for every source bin, k and l.
   double*** dlnC = dlnC_ks_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> dlnC_owner(dlnC, &std::free);
+  const FreeGuard dlnC_owner(dlnC, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per k, stacked by
   // to_np3d; the owners free the C arrays after it, at the return.
@@ -463,7 +466,7 @@ double RF_w_ks_tomo_cpp(
   const double lnkmax = std::log(k);
   double*** RF = RF_w_ks_grid(&lnkmax, 1, NSIZE);
   // RF_owner frees the batch with std::free when the function returns
-  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
+  const FreeGuard RF_owner(RF, &std::free);
   const double RFWKS = RF[ni][0][nt];
   return RFWKS;
 }
@@ -501,7 +504,7 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
   // function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
+  const FreeGuard lnkmaxx_owner(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -513,7 +516,7 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
 
   // Computation: one batch for every source bin, kmax and angular bin.
   double*** RF = RF_w_ks_grid(lnkmaxx, nk, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
+  const FreeGuard RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (Ntheta, shear_nbin) matrix per kmax,
   // stacked by to_np3d; the owners free the C arrays after it, at the
@@ -582,7 +585,7 @@ double RF_C_ks_tomo_limber_cpp(
   const double lx = l;
   double*** RF = RF_C_ks_grid(&lnkmax, 1, &lx, 1, NSIZE);
   // RF_owner frees the batch with std::free when the function returns
-  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
+  const FreeGuard RF_owner(RF, &std::free);
   const double RFKS = RF[ni][0][0];
   return RFKS;
 }
@@ -632,7 +635,7 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
   // the function returns.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
-  const std::unique_ptr<void, decltype(&std::free)> lnkmaxx_owner(lnkmaxx, &std::free);
+  const FreeGuard lnkmaxx_owner(lnkmaxx, &std::free);
   for (int m=0; m<nk; m++) {
     if (!(k(m) > 0) || !std::isfinite(k(m))) {
       spdlog::critical("{}: k({}) = {} not positive",
@@ -642,14 +645,14 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     lnkmaxx[m] = std::log(k(m));
   }
   double* lx = (double*) malloc1d(nl);
-  const std::unique_ptr<void, decltype(&std::free)> lx_owner(lx, &std::free);
+  const FreeGuard lx_owner(lx, &std::free);
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
 
   // Computation: one batch for every source bin, kmax and l.
   double*** RF = RF_C_ks_grid(lnkmaxx, nk, lx, nl, NSIZE);
-  const std::unique_ptr<void, decltype(&std::free)> RF_owner(RF, &std::free);
+  const FreeGuard RF_owner(RF, &std::free);
 
   // Conversion to numpy: one (nl, shear_nbin) matrix per kmax, stacked by
   // to_np3d; the owners free the C arrays after it, at the return.

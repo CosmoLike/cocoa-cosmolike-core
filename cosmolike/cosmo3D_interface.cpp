@@ -503,8 +503,14 @@ void set_linear_power_spectrum(
     exit(1);
   }
 
-  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
+  const auto is_finite = [](double value) {
+    return std::isfinite(value);
+  };
+  const bool valid_grid =
+      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
+      std::all_of(io_z.begin(), io_z.end(), is_finite);
+  if (!valid_grid ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -693,8 +699,14 @@ void set_linear_power_spectrum_cb(
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
-  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
+  const auto is_finite = [](double value) {
+    return std::isfinite(value);
+  };
+  const bool valid_grid =
+      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
+      std::all_of(io_z.begin(), io_z.end(), is_finite);
+  if (!valid_grid ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -814,8 +826,14 @@ void set_non_linear_power_spectrum(
     exit(1);
   }
 
-  if (!std::all_of(io_log10k.begin(), io_log10k.end(), [](double value) { return std::isfinite(value); }) || !std::all_of(io_z.begin(), io_z.end(), [](double value) { return std::isfinite(value); }) ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), [](double value) { return std::isfinite(value); })) [[unlikely]] {
+  const auto is_finite = [](double value) {
+    return std::isfinite(value);
+  };
+  const bool valid_grid =
+      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
+      std::all_of(io_z.begin(), io_z.end(), is_finite);
+  if (!valid_grid ||
+      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }

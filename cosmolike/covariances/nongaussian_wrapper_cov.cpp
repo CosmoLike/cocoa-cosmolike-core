@@ -964,7 +964,8 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
         const arma::Col<double> result = covariance_ssc_mask_variance_cpp(
             mask_cl_input,
             area_sr, distance_input, power_input);
-        return carma::col_to_arr(result).attr("reshape")(-1);
+        py::object arr = carma::col_to_arr(result);
+        return arr.attr("reshape")(-1);
       },
       "Long-mode Limber background strength [nnode], in c/H0 length units.",
       py::arg("mask_cl"), py::arg("area_sr"),
@@ -1041,7 +1042,8 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
               notebook_input_cov<arma::Col<double>>(k, 1);
           const arma::Col<double> result =
               covariance_power_vector_cpp(a, grid, linear);
-          return carma::col_to_arr(result).attr("reshape")(-1);
+          py::object arr = carma::col_to_arr(result);
+          return arr.attr("reshape")(-1);
         }
         const arma::Mat<double> grid =
             notebook_input_cov<arma::Mat<double>>(k, 2);

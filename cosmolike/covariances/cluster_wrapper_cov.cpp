@@ -510,7 +510,8 @@ py::dict covariance_cluster_nonlimber_cpp(
   py::dict result;
 
   // CARMA returns a column as [n,1]; reshape(-1) gives the 1D vector.
-  result["ell"] = carma::col_to_arr(ell).attr("reshape")(-1);
+  py::object ell_arr = carma::col_to_arr(ell);
+  result["ell"] = ell_arr.attr("reshape")(-1);
   result["correction"] = carma::cube_to_arr(correction);
   return result;
 }

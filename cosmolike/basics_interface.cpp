@@ -227,8 +227,10 @@ arma::Mat<double> read_table(const std::string& file_name)
     boost::trim_if(line, boost::is_any_of("\t \r"));
     return line.empty() || boost::starts_with(line, "#");
   };
-  lines.erase(std::remove_if(lines.begin(), lines.end(), is_comment_or_empty),
-              lines.end());
+  // remove_if compacts kept lines; erase truncates the remaining tail.
+  const auto new_end =
+      std::remove_if(lines.begin(), lines.end(), is_comment_or_empty);
+  lines.erase(new_end, lines.end());
   if (lines.empty()) {
     critical("read_table: no data rows in {}", file_name);
     exit(1);

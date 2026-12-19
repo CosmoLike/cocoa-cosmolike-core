@@ -583,8 +583,9 @@ class transform_owner_3pcf {
     // product, which could wrap around in size_t and pass the check.
     const size_t pair_count = static_cast<size_t>(indices.size())
       *static_cast<size_t>(indices.size());
-    if (!(static_cast<size_t>(INT_MAX)/static_cast<size_t>(phi.size())
-        >= pair_count)) {
+    const size_t max_rows = static_cast<size_t>(INT_MAX)
+      /static_cast<size_t>(phi.size());
+    if (max_rows < pair_count) {
       spdlog::critical("3pcf transform: ntheta = {} and nphi = {} give "
         "more than INT_MAX triangles", indices.size(), phi.size());
       std::exit(1);
@@ -876,7 +877,11 @@ class transform_owner_3pcf {
     std::vector<int> keep(this->ntheta_, 1);
     if (!side_keep.is_none()) {
       auto raw = py::array::ensure(side_keep);
-      if (!raw || !raw.dtype().is(py::dtype::of<bool>())) {
+      if (!raw) {
+        throw py::value_error("side_keep must be a Boolean array.");
+      }
+      const py::dtype expected = py::dtype::of<bool>();
+      if (!raw.dtype().is(expected)) {
         throw py::value_error("side_keep must be a Boolean array.");
       }
       auto supplied = py::array_t<bool, py::array::c_style>::ensure(raw);
@@ -955,13 +960,15 @@ class transform_owner_3pcf {
 
       // std::find returns end() when the triplet is not listed yet; the
       // offset t - begin() is then the index that push_back fills.
-      auto t = std::find(triplets.begin(), triplets.end(), triplet);
-      row_triplet.push_back(t-triplets.begin());
+      const auto t = std::find(triplets.begin(), triplets.end(), triplet);
+      const auto triplet_index = t-triplets.begin();
+      row_triplet.push_back(triplet_index);
       if (t == triplets.end()) {
         triplets.push_back(triplet);
       }
-      auto r = std::find(radii.begin(), radii.end(), radius);
-      row_filter.push_back(r-radii.begin());
+      const auto r = std::find(radii.begin(), radii.end(), radius);
+      const auto filter_index = r-radii.begin();
+      row_filter.push_back(filter_index);
       if (r == radii.end()) {
         radii.push_back(radius);
       }
@@ -1015,10 +1022,13 @@ class transform_owner_3pcf {
 
     // A nonfinite weight would reach every moment that reads it, so the
     // whole table is refused before anything is installed.
-    if (!std::all_of(aperture_real.begin(), aperture_real.end(),
-                     [](double value) { return std::isfinite(value); })
-        || !std::all_of(aperture_imag.begin(), aperture_imag.end(),
-                        [](double value) { return std::isfinite(value); })) {
+    const auto is_finite = [](const double value) {
+      return std::isfinite(value);
+    };
+    const bool real_finite = std::all_of(aperture_real.begin(),
+      aperture_real.end(), is_finite);
+    if (!real_finite ||
+        !std::all_of(aperture_imag.begin(), aperture_imag.end(), is_finite)) {
       throw py::value_error("Aperture row weights must be finite.");
     }
     // Every check passed: install the new tables. swap exchanges each

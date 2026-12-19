@@ -830,7 +830,8 @@ void bind_covariance_gaussian_notebook(py::module_& module)
         const arma::Col<double> result = covariance_mask_pair_area_cpp(
             edges_rad_input,
             mask_cl_input, area_sr, scalar_kernel_input);
-        return carma::col_to_arr(result).attr("reshape")(-1);
+        py::object arr = carma::col_to_arr(result);
+        return arr.attr("reshape")(-1);
       },
       "Ordered-pair area [nbin] in sr^2 from a raw mask and bin kernel.",
       py::arg("edges_rad"), py::arg("mask_cl"),
@@ -871,7 +872,8 @@ void bind_covariance_gaussian_notebook(py::module_& module)
         const arma::Col<double> result = covariance_gaussian_wick_cpp(
             cross_spectra_input,
             cross_noise_input, ell_min, fsky, include_noise_noise);
-        return carma::col_to_arr(result).attr("reshape")(-1);
+        py::object arr = carma::col_to_arr(result);
+        return arr.attr("reshape")(-1);
       },
       "Gaussian AB,CD covariance from AC,BD,AD,BC rows on consecutive ell.",
       py::arg("cross_spectra"), py::arg("cross_noise"),

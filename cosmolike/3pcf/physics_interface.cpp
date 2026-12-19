@@ -291,8 +291,8 @@ static py::array_t<int, py::array::forcecast> integer_notebook_physics(
 {
   shape_physics(values, rank);
 
-  if (!('i' == values.dtype().kind()
-        || 'u' == values.dtype().kind())) {
+  const char kind = values.dtype().kind();
+  if ('i' != kind && 'u' != kind) {
     spdlog::critical("3pcf physics interface: notebook source bins must "
       "have integer dtype");
     std::exit(1);
@@ -1510,10 +1510,12 @@ static physics_array points_physics(
   // that physics_ia_bispectra_3pcf lists in physics_3pcf.h; every other
   // operation returns one value per triangle.
   const int ncomponent = 1 == operation || 3 == operation ? 19 : 1;
-  physics_array output = 1 == operation || 3 == operation
-    ? physics_array({static_cast<py::ssize_t>(count),
-      static_cast<py::ssize_t>(ncomponent)})
-    : physics_array(count);
+  const py::ssize_t point_count = static_cast<py::ssize_t>(count);
+  const py::ssize_t component_count = static_cast<py::ssize_t>(ncomponent);
+  const bool by_component = 1 == operation || 3 == operation;
+  physics_array output = by_component
+      ? physics_array({point_count, component_count})
+      : physics_array(point_count);
 
   const double* triangles = sides.data();
   const double* redshift_values = redshifts.data();
@@ -1625,7 +1627,8 @@ static physics_array points_notebook_physics(
   arma::Mat<double> result = physics_points_cpp_3pcf(owner, triangles,
     redshift, bin, parameters, operation, component, remove_alignment);
 
-  physics_array output(carma::mat_to_arr(std::move(result)));
+  physics_array output(
+      carma::mat_to_arr(std::move(result)));
   // Only the IA decomposition carries a second axis of coefficients.
   if (operation != 1 && operation != 3) {
     output = output.reshape({output.size()});
@@ -1729,7 +1732,8 @@ static physics_array multipoles_notebook_physics(
   arma::Cube<double> result = physics_multipoles_cpp_3pcf(owner,
     multipole, bin, ia, lmax, nmu, component);
 
-  physics_array output(carma::cube_to_arr(std::move(result)));
+  physics_array output(
+      carma::cube_to_arr(std::move(result)));
   finite_physics(output);
 
   return output;
@@ -1844,7 +1848,8 @@ static physics_array aperture_full_notebook_physics(
     multipole, multipole_weights, angles, angle_weights, radii,
     source_bins, ia);
 
-  physics_array output(carma::col_to_arr(std::move(result)));
+  physics_array output(
+      carma::col_to_arr(std::move(result)));
   output = output.reshape({output.size()});
   finite_physics(output);
 
@@ -2119,7 +2124,8 @@ void bind_threepcf_physics(
     const arma::Mat<double> triangles = copy_matrix_physics(sides);
     arma::Col<double> values = physics_grid_projected_cpp_3pcf(owner,
       triangles, component);
-    physics_array output(carma::col_to_arr(std::move(values)));
+    physics_array output(
+        carma::col_to_arr(std::move(values)));
     output = output.reshape({output.size()});
     finite_physics(output);
     return output;
@@ -2136,7 +2142,8 @@ void bind_threepcf_physics(
     const arma::Col<double> nodes = copy_column_physics(ell);
     arma::Cube<double> values = physics_grid_multipoles_cpp_3pcf(owner,
       nodes, component);
-    physics_array output(carma::cube_to_arr(std::move(values)));
+    physics_array output(
+        carma::cube_to_arr(std::move(values)));
     finite_physics(output);
     return output;
   }, py::arg("ell"), py::arg("component") = 0,
@@ -2168,7 +2175,8 @@ void bind_threepcf_physics(
       copy_column_physics(ell), copy_column_physics(dell),
       copy_column_physics(phi), copy_column_physics(dphi),
       copy_matrix_physics(filters));
-    physics_array output(carma::col_to_arr(std::move(values)));
+    physics_array output(
+        carma::col_to_arr(std::move(values)));
     output = output.reshape({output.size()});
     finite_physics(output);
     return output;
@@ -2876,10 +2884,12 @@ void bind_threepcf_physics(
     // The C side lends its row-major [nbin,nlos] kernel tables for the
     // model's lifetime; the loop copies each one into an owned NumPy
     // array of the same layout, so Python cannot dangle into the model.
+    const py::ssize_t bin_count = static_cast<py::ssize_t>(nbin);
+    const py::ssize_t los_count = static_cast<py::ssize_t>(nlos);
     for (int index=0; 5 > index; index++) {
-      physics_array values = 3 > index ? physics_array(nlos)
-        : physics_array({static_cast<py::ssize_t>(nbin),
-          static_cast<py::ssize_t>(nlos)});
+      physics_array values = 3 > index
+          ? physics_array(los_count)
+          : physics_array({bin_count, los_count});
       std::memcpy(values.mutable_data(), arrays[index],
         static_cast<size_t>(values.size())*sizeof(double));
       finite_physics(values);

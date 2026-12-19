@@ -94,9 +94,10 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
 
   const arma::Col<double> packed_filters = pack_matrix_3pcf(filters);
   const arma::Col<double> packed_power = pack_cube_3pcf(power);
+  const size_t field_count = static_cast<size_t>(nfield);
+  const size_t radius_count = static_cast<size_t>(nr);
   arma::Col<double> output(checked_product_3pcf(
-    {static_cast<size_t>(nfield), static_cast<size_t>(nfield),
-     static_cast<size_t>(nr)}));
+    {field_count, field_count, radius_count}));
 
   filtered_pair_3pcf(nfield, nell, nr, ell.memptr(), ell_weights.memptr(),
       radius.memptr(), packed_filters.memptr(), packed_power.memptr(),
@@ -139,8 +140,9 @@ arma::Mat<double> connected_gram_cpp_3pcf(
   }
 
   const arma::Col<double> packed_responses = pack_matrix_3pcf(responses);
+  const size_t row_count = static_cast<size_t>(nrow);
   arma::Col<double> output(checked_product_3pcf(
-    {static_cast<size_t>(nrow), static_cast<size_t>(nrow)}));
+    {row_count, row_count}));
 
   connected_gram_3pcf(nrow, nnode, packed_responses.memptr(),
       weights.memptr(), output.memptr());
@@ -215,8 +217,9 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
   const arma::Col<int> packed_triplets = pack_matrix_3pcf(triplets);
   const arma::Col<double> packed_pair = pack_cube_3pcf(pair);
   const arma::Col<double> packed_zero = pack_matrix_3pcf(pair_zero);
+  const size_t row_count = static_cast<size_t>(nrow);
   arma::Col<double> output(checked_product_3pcf(
-    {static_cast<size_t>(nrow), static_cast<size_t>(nrow)}));
+    {row_count, row_count}));
 
   gaussian_aperture_covariance_3pcf(nfield, nr, nrow,
       packed_triplets.memptr(), packed_pair.memptr(), packed_zero.memptr(),
@@ -407,7 +410,10 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
     }
   }
 
-  return {std::move(mean), std::move(terms)};
+  return {
+      std::move(mean),
+      std::move(terms)
+  };
 }
 
 
@@ -433,8 +439,9 @@ covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
 )
 {
   const covariance_input_3pcf& request = input.get();
-  const size_t count = checked_product_3pcf(
-    {static_cast<size_t>(z.n_elem), static_cast<size_t>(request.nmass)});
+  const size_t mass_count = static_cast<size_t>(request.nmass);
+  const size_t redshift_count = static_cast<size_t>(z.n_elem);
+  const size_t count = checked_product_3pcf({redshift_count, mass_count});
 
   covariance_halo_tables_cpp_3pcf result(count, k_profile.n_elem);
 

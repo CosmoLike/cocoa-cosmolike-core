@@ -148,7 +148,8 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
     std::exit(1);
   }
   pybind11::array input = pybind11::reinterpret_borrow<pybind11::array>(object);
-  if (!(input.dtype().is(pybind11::dtype::of<Number>()))) {
+  const pybind11::dtype expected = pybind11::dtype::of<Number>();
+  if (!input.dtype().is(expected)) {
     // The notebook route copies its inputs anyway, so an integer array of
     // another width (NumPy's default int64, for example) is converted
     // after a range check, as the other notebook adapters do. Production
@@ -352,8 +353,8 @@ Array notebook_input_3pcf(
   // inputs also accept integer arrays and convert them.
   using Element = typename Array::elem_type;
   if constexpr (std::is_integral<Element>::value) {
-    if (!('i' == values.dtype().kind()
-          || 'u' == values.dtype().kind())) {
+    const char kind = values.dtype().kind();
+    if ('i' != kind && 'u' != kind) {
       spdlog::critical("3pcf interface: triplets must have integer dtype");
       std::exit(1);
     }
@@ -367,9 +368,8 @@ Array notebook_input_3pcf(
       std::exit(1);
     }
   } else {
-    if (!('f' == values.dtype().kind()
-          || 'i' == values.dtype().kind()
-          || 'u' == values.dtype().kind())) {
+    const char kind = values.dtype().kind();
+    if ('f' != kind && 'i' != kind && 'u' != kind) {
       spdlog::critical("3pcf interface: physical inputs must have a real "
         "numeric dtype");
       std::exit(1);

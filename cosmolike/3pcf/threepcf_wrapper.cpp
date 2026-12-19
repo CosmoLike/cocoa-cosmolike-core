@@ -95,8 +95,10 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
   const int ntriangle = nd2*nd3*nphi;
 
   const arma::Col<double> packed_filters = pack_matrix_3pcf(filters);
+  const size_t filter_count = static_cast<size_t>(nfilter);
+  const size_t triangle_count = static_cast<size_t>(ntriangle);
   const arma::uword nweight = checked_product_3pcf(
-    {static_cast<size_t>(nfilter), 4, static_cast<size_t>(ntriangle)});
+    {filter_count, 4, triangle_count});
   arma::Col<double> weights_real(nweight);
   arma::Col<double> weights_imag(nweight);
 
@@ -162,8 +164,10 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
   const arma::Col<double> packed_wi = pack_cube_3pcf(weights_imag);
   const arma::Col<double> packed_gr = pack_cube_3pcf(gamma_real);
   const arma::Col<double> packed_gi = pack_cube_3pcf(gamma_imag);
+  const size_t sample_count = static_cast<size_t>(nsample);
+  const size_t filter_count = static_cast<size_t>(nfilter);
   arma::Col<double> output(checked_product_3pcf(
-    {static_cast<size_t>(nsample), static_cast<size_t>(nfilter)}));
+    {sample_count, filter_count}));
 
   aperture_apply_3pcf(nfilter, ntriangle, nsample, packed_wr.memptr(),
       packed_wi.memptr(), packed_gr.memptr(), packed_gi.memptr(),

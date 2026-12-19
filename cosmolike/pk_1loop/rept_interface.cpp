@@ -563,7 +563,11 @@ rept_power_templates_interface(const arma::vec& redshifts,
         get_pk_mu_order() / 2, k_observed_h.n_elem, k_observed_h.memptr(),
         poles.slice_memptr(3 * iz), data.first_observed, data.n_observed);
   }
-  return {std::move(poles), std::move(data.sigma8), std::move(data.fsigma8)};
+  return {
+      std::move(poles),
+      std::move(data.sigma8),
+      std::move(data.fsigma8)
+  };
 }
 
 } // namespace cosmolike_interface

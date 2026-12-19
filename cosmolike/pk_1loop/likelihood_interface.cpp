@@ -54,8 +54,12 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
   const arma::mat corr = covariance % (next.inv_sigma_ * next.inv_sigma_.t());
   constexpr double symmetry_tolerance = 1.0e-12;
   constexpr double factor_tolerance = 1.0e-8;
-  if (!corr.is_finite()
-      || arma::abs(corr - corr.t()).max() > symmetry_tolerance) {
+  if (!corr.is_finite()) {
+    throw std::invalid_argument(
+      "IPk: covariance must give a finite, symmetric correlation matrix");
+  }
+  const double max_asym = arma::abs(corr - corr.t()).max();
+  if (max_asym > symmetry_tolerance) {
     throw std::invalid_argument(
       "IPk: covariance must give a finite, symmetric correlation matrix");
   }

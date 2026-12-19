@@ -397,9 +397,13 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
   if (!binned && cmb.probe[CMB_PROBE_KK]) {
     layout.uses_band_centers = true;
   }
-  layout.append("kk", binned ? bands.get_nbins_kk_bandpower() : like.Ncl,
-    cmb.probe[CMB_PROBE_KK], {},
-    binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.);
+  const int64_t kk_size =
+      binned ? bands.get_nbins_kk_bandpower() : like.Ncl;
+  const double kk_divisor =
+      binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.0;
+  std::vector<int> no_forced_zeros;
+  layout.append("kk", kk_size, cmb.probe[CMB_PROBE_KK],
+                std::move(no_forced_zeros), kk_divisor);
 }
 
 // ---------------------------------------------------------------------------
@@ -608,8 +612,13 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
   static constexpr std::string_view fname = "IPCMB::set_wxk_healpix_window"sv;
   debug("{}: {}", fname, errbegins);
   matrix table = read_table(healpixwin_filename);
-  if (table.n_cols < 2 || table.n_rows == 0 ||
-      table.n_rows > INT_MAX || !table.col(1).is_finite()) {
+  bool valid = table.n_cols >= 2 && table.n_rows != 0 &&
+               table.n_rows <= INT_MAX;
+  if (valid) {
+    const bool col_finite = table.col(1).is_finite();
+    valid = col_finite;
+  }
+  if (!valid) {
     critical(incompatible_input, fname, "Healpix window");
     exit(1);
   }
@@ -705,8 +714,13 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
   matrix table;
   if (!theory_offset_filename.empty()) {
     table = read_table(theory_offset_filename);
-    if (table.n_cols < 1 || table.n_rows < static_cast<arma::uword>(nbp) ||
-        !table.col(0).is_finite()) {
+    bool valid = table.n_cols >= 1 &&
+                 table.n_rows >= static_cast<arma::uword>(nbp);
+    if (valid) {
+      const bool col_finite = table.col(0).is_finite();
+      valid = col_finite;
+    }
+    if (!valid) {
       critical(incompatible_input, fname, "bandpower offsets");
       exit(1);
     }

@@ -96,7 +96,9 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
   namespace py = pybind11;
 
   // Step 1: refuse a masked array, then convert lists and arrays alike.
-  if (py::isinstance(value, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+  const py::object masked_array =
+      py::module_::import("numpy.ma").attr("MaskedArray");
+  if (py::isinstance(value, masked_array)) {
     spdlog::critical("notebook_input_cov: masked values are not supported");
     std::exit(1);
   }
@@ -114,7 +116,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
   // Each element of an integer array is compared with INT_MIN and
   // INT_MAX as a Python object, before astype narrows it to int32.
   if constexpr (std::is_integral_v<typename Array::elem_type>) {
-    const std::string kind = py::cast<std::string>(input.attr("dtype").attr("kind"));
+    const py::object dtype = input.attr("dtype");
+    const std::string kind = py::cast<std::string>(dtype.attr("kind"));
     if (kind != "i" && kind != "u") {
       spdlog::critical("notebook_input_cov: indices require an integer dtype");
       std::exit(1);
@@ -130,7 +133,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
     }
   }
   else {
-    const std::string kind = py::cast<std::string>(input.attr("dtype").attr("kind"));
+    const py::object dtype = input.attr("dtype");
+    const std::string kind = py::cast<std::string>(dtype.attr("kind"));
     if (kind != "f" && kind != "i" && kind != "u") {
       spdlog::critical("notebook_input_cov: values require real numeric dtype");
       std::exit(1);

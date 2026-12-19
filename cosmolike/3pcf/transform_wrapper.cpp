@@ -71,9 +71,10 @@ arma::Cube<double> coupling_cpp_3pcf(
     std::exit(1);
   }
 
+  const size_t mode_count = static_cast<size_t>(mmax)+1;
+  const size_t degree_count = static_cast<size_t>(lmax)+1;
   const arma::uword count = checked_product_3pcf(
-    {static_cast<size_t>(mmax)+1, static_cast<size_t>(lmax)+1,
-     static_cast<size_t>(psi.n_elem)});
+    {mode_count, degree_count, static_cast<size_t>(psi.n_elem)});
   arma::Col<double> packed(count);
   legendre_coupling_3pcf(lmax, mmax, static_cast<int>(psi.n_elem),
       psi.memptr(), npsi, packed.memptr());
@@ -283,10 +284,12 @@ natural_result_cpp_3pcf natural_cpp_3pcf(
     }
   }
 
+  const size_t theta_count = static_cast<size_t>(ntheta);
+  const size_t phi_count = static_cast<size_t>(nphi);
   const arma::uword pairs = checked_product_3pcf(
-    {static_cast<size_t>(ntheta), static_cast<size_t>(ntheta)});
+    {theta_count, theta_count});
   const arma::uword triangles = checked_product_3pcf(
-    {static_cast<size_t>(pairs), static_cast<size_t>(nphi)});
+    {static_cast<size_t>(pairs), phi_count});
   const arma::uword count = checked_product_3pcf({4, triangles});
   arma::Col<double> real(count);
   arma::Col<double> imag(count);
