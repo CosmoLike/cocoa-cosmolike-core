@@ -93,15 +93,19 @@ using cluster_cov_array = py::array_t<double, py::array::c_style>;
 // team.
 // ---------------------------------------------------------------------------
 static py::dict covariance_counts_shell(
-    const cluster_cov_array& distance, // [nnode], transverse distances
-    const cluster_cov_array& density,  // [ncount,nnode], selected n_i
-    const cluster_cov_array& derivative, // matching dn_i/d(delta_b)
+    const py::object& raw_distance, // [nnode], transverse distances
+    const py::object& raw_density,  // [ncount,nnode], selected n_i
+    const py::object& raw_derivative, // matching dn_i/d(delta_b)
     const double area_sr               // survey solid angle
   )
 {
+  const auto distance = original_array_cov<double>(raw_distance);
+  const auto density = original_array_cov<double>(raw_density);
+  const auto derivative = original_array_cov<double>(raw_derivative);
   storage_cov(distance, "distance");
   storage_cov(density, "density");
   storage_cov(derivative, "derivative");
+
 
   if (1 != distance.ndim()
       || distance.size() < 1
@@ -157,6 +161,8 @@ static py::dict covariance_counts_shell(
   // array and returns a non-const pointer, so C or * can store through it.
   const py::ssize_t ncount = density.shape(0);
   const py::ssize_t nnode = distance.size();
+  checked_count_cov(nnode, "radial nodes");
+  checked_count_cov(density.shape(0), "count bins");
   cluster_cov_array shell({ncount, nnode});
   cluster_cov_array response({ncount, nnode});
   std::vector<const double*> density_rows(ncount);
@@ -222,18 +228,27 @@ static py::dict covariance_counts_shell(
 // (ell, pair group) outputs over the OpenMP team.
 // ---------------------------------------------------------------------------
 static py::dict covariance_cluster_spectra(
-    const cluster_cov_array& ell,       // [nell] multipoles
-    const cluster_cov_array& distance,  // [nnode] transverse distances f_K
-    const cluster_cov_array& dchi,      // [nnode] radial integration weights
-    const cluster_cov_array& base,      // [nbase,nnode] galaxy, then lensing
-    const cluster_cov_array& window,    // [ncluster,nnode] normalized q_c
-    const cluster_cov_array& bias,      // [ncluster,nnode] selected b_c
-    const cluster_cov_array& power,     // [nell,nnode] nonlinear matter P
-    const cluster_cov_array& profile,   // [nrichness,nell,nnode] P_cm^1h
-    const py::array_t<int, py::array::c_style>& richness, // profile map
+    const py::object& raw_ell,       // [nell] multipoles
+    const py::object& raw_distance,  // [nnode] transverse distances f_K
+    const py::object& raw_dchi,      // [nnode] radial integration weights
+    const py::object& raw_base,      // [nbase,nnode] galaxy, then lensing
+    const py::object& raw_window,    // [ncluster,nnode] normalized q_c
+    const py::object& raw_bias,      // [ncluster,nnode] selected b_c
+    const py::object& raw_power,     // [nell,nnode] nonlinear matter P
+    const py::object& raw_profile,   // [nrichness,nell,nnode] P_cm^1h
+    const py::object& raw_richness, // profile map
     const int nlens                     // leading galaxy fields in base
   )
 {
+  const auto ell = original_array_cov<double>(raw_ell);
+  const auto distance = original_array_cov<double>(raw_distance);
+  const auto dchi = original_array_cov<double>(raw_dchi);
+  const auto base = original_array_cov<double>(raw_base);
+  const auto window = original_array_cov<double>(raw_window);
+  const auto bias = original_array_cov<double>(raw_bias);
+  const auto power = original_array_cov<double>(raw_power);
+  const auto profile = original_array_cov<double>(raw_profile);
+  const auto richness = original_array_cov<int>(raw_richness);
   storage_cov(ell, "ell");
   storage_cov(distance, "distance");
   storage_cov(dchi, "dchi");
@@ -243,6 +258,7 @@ static py::dict covariance_cluster_spectra(
   storage_cov(power, "power");
   storage_cov(profile, "profile");
   storage_cov(richness, "richness");
+
 
   if (1 != ell.ndim()
       || ell.size() < 1
@@ -268,6 +284,11 @@ static py::dict covariance_cluster_spectra(
   const py::ssize_t nbase = base.shape(0);
   const py::ssize_t ncluster = window.shape(0);
   const py::ssize_t nrichness = profile.shape(0);
+  checked_count_cov(nell, "multipoles");
+  checked_count_cov(nnode, "radial nodes");
+  checked_count_cov(nbase, "base fields");
+  checked_count_cov(ncluster, "cluster fields");
+  checked_count_cov(nrichness, "richness bins");
 
   if (nbase < 1
       || ncluster < 1
@@ -290,6 +311,13 @@ static py::dict covariance_cluster_spectra(
       "covariance_cluster_spectra");
     exit(1);
   }
+
+  const int ncross = checked_count_cov(
+      std::uint64_t(ncluster)*nbase, "cluster cross pairs");
+  const int npair = checked_count_cov(
+      std::uint64_t(ncross)
+          +std::uint64_t(ncluster)*(ncluster+1)/2,
+      "cluster pairs");
 
   // Reject nonfinite values before any output allocation or C operation.
   // Signed windows and profiles can be supplied; they are never clipped.
@@ -353,7 +381,9 @@ static py::dict covariance_cluster_spectra(
   std::vector<const double*> window_rows(ncluster);
   std::vector<const double*> bias_rows(ncluster);
   std::vector<const double*> power_rows(nell);
-  std::vector<const double*> profile_rows(nrichness*nell);
+  const int nprofile = checked_count_cov(
+      std::uint64_t(nrichness)*nell, "profile rows");
+  std::vector<const double*> profile_rows(nprofile);
   std::vector<const double* const*> profile_planes(nrichness);
 
   for (py::ssize_t field=0; field<nbase; field++) {
@@ -377,9 +407,7 @@ static py::dict covariance_cluster_spectra(
   // C writes one row per pair: first the ncluster*nbase cluster-major
   // (cluster,base) pairs, then the cluster upper triangle (0,0),(0,1),...
   // The temporary triangular array holds them until the copy below.
-  const py::ssize_t ncross = ncluster*nbase;
-  const py::ssize_t npair = ncross+ncluster*(ncluster+1)/2;
-  cluster_cov_array triangular({npair, nell});
+  cluster_cov_array triangular({py::ssize_t(npair), nell});
   std::vector<double*> output_rows(npair);
   for (py::ssize_t pair=0; pair<npair; pair++) {
     output_rows[pair] = triangular.mutable_data(pair, 0);
@@ -461,14 +489,18 @@ static py::dict covariance_cluster_spectra(
 // OpenMP team and keeps each mass sum in increasing node order.
 // ---------------------------------------------------------------------------
 static py::dict covariance_cluster_moments(
-    const cluster_cov_array& weight,  // [state,selection,mass], selected dn
-    const cluster_cov_array& bias,    // [state,mass], linear halo bias
-    const cluster_cov_array& profile  // [state,k,mass], (M/rho)*u(k|M)
+    const py::object& raw_weight,  // [state,selection,mass], selected dn
+    const py::object& raw_bias,    // [state,mass], linear halo bias
+    const py::object& raw_profile  // [state,k,mass], (M/rho)*u(k|M)
   )
 {
+  const auto weight = original_array_cov<double>(raw_weight);
+  const auto bias = original_array_cov<double>(raw_bias);
+  const auto profile = original_array_cov<double>(raw_profile);
   storage_cov(weight, "weight");
   storage_cov(bias, "bias");
   storage_cov(profile, "profile");
+
 
   if (3 != weight.ndim()
       || 2 != bias.ndim()
@@ -482,6 +514,10 @@ static py::dict covariance_cluster_moments(
   const py::ssize_t nselection = weight.shape(1); // observed categories
   const py::ssize_t nmass = weight.shape(2); // mass quadrature nodes
   const py::ssize_t nk = profile.shape(1); // profiles per radial state
+  checked_count_cov(na, "states");
+  checked_count_cov(nselection, "selections");
+  checked_count_cov(nmass, "mass nodes");
+  checked_count_cov(nk, "profile modes");
 
   if (na < 1
       || nselection < 1
@@ -535,16 +571,20 @@ static py::dict covariance_cluster_moments(
   //
   // The C routine indexes the k pairs with an int. nk = 65535 is the
   // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
-  const py::ssize_t nrow = na*nselection; // flattened populations
+  const auto nrow = checked_count_cov(
+      std::uint64_t(na)*nselection, "moment rows");
+  const int nprofile = checked_count_cov(
+      std::uint64_t(na)*nk, "profile rows");
   if (nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
     exit(1);
   }
-  const py::ssize_t npair = nk*(nk+1)/2; // triangular k-pair count
+  const int npair = checked_count_cov(
+      std::uint64_t(nk)*(nk+1)/2, "mode pairs");
   std::vector<const double*> weight_rows(nrow);
   std::vector<const double* const*> weight_planes(na);
   std::vector<const double*> bias_rows(na);
-  std::vector<const double*> profile_rows(na*nk);
+  std::vector<const double*> profile_rows(nprofile);
   std::vector<const double* const*> profile_planes(na);
   for (py::ssize_t state=0; state<na; state++) {
     weight_planes[state] = weight_rows.data()+state*nselection;
@@ -568,17 +608,17 @@ static py::dict covariance_cluster_moments(
   cluster_cov_array biased_density({na, nselection});
   cluster_cov_array j01({na, nselection, nk});
   cluster_cov_array j11({na, nselection, nk});
-  cluster_cov_array j02({na, nselection, npair});
-  cluster_cov_array j03_kkq({na, nselection, npair});
-  cluster_cov_array j03_kqq({na, nselection, npair});
+  cluster_cov_array j02({na, nselection, py::ssize_t(npair)});
+  cluster_cov_array j03_kkq({na, nselection, py::ssize_t(npair)});
+  cluster_cov_array j03_kqq({na, nselection, py::ssize_t(npair)});
   double* density_rows[2] = {
     density.mutable_data(), biased_density.mutable_data()
   };
   cluster_cov_array* singles[2] = {&j01, &j11};
   cluster_cov_array* pairs[3] = {&j02, &j03_kkq, &j03_kqq};
-  std::vector<double*> single_rows(2*nrow);
+  std::vector<double*> single_rows(std::uint64_t(2)*nrow);
   double** single_planes[2];
-  std::vector<double*> pair_rows(3*nrow);
+  std::vector<double*> pair_rows(std::uint64_t(3)*nrow);
   double** pair_planes[3];
 
   // Only addresses are copied. The NumPy values remain in their owned
@@ -586,14 +626,16 @@ static py::dict covariance_cluster_moments(
   // follow moments_cluster_cov: single 0,1 = J01, J11; pair 0,1,2 = J02,
   // J03_KKQ, J03_KQQ. Each role's plane holds nrow population rows.
   for (int role=0; role<3; role++) {
-    pair_planes[role] = pair_rows.data()+role*nrow;
+    pair_planes[role] = pair_rows.data()+std::uint64_t(role)*nrow;
     if (role < 2) {
-      single_planes[role] = single_rows.data()+role*nrow;
+      single_planes[role] = single_rows.data()+std::uint64_t(role)*nrow;
     }
     for (py::ssize_t row=0; row<nrow; row++) {
-      pair_rows[role*nrow+row] = pairs[role]->mutable_data()+row*npair;
+      pair_rows[std::uint64_t(role)*nrow+row] =
+          pairs[role]->mutable_data()+row*npair;
       if (role < 2) {
-        single_rows[role*nrow+row] = singles[role]->mutable_data()+row*nk;
+        single_rows[std::uint64_t(role)*nrow+row] =
+            singles[role]->mutable_data()+row*nk;
       }
     }
   }
@@ -653,16 +695,21 @@ static py::dict covariance_cluster_moments(
 // the OpenMP team.
 // ---------------------------------------------------------------------------
 static py::dict covariance_cluster_halo_samples(
-    const cluster_cov_array& a,       // scale factors [state]
-    const cluster_cov_array& k,       // core wavenumbers [state,k]
-    const cluster_cov_array& lnm,     // log masses [mass]
-    const cluster_cov_array& dlnm     // positive quadrature measures [mass]
+    const py::object& raw_a,       // scale factors [state]
+    const py::object& raw_k,       // core wavenumbers [state,k]
+    const py::object& raw_lnm,     // log masses [mass]
+    const py::object& raw_dlnm     // positive quadrature measures [mass]
   )
 {
+  const auto a = original_array_cov<double>(raw_a);
+  const auto k = original_array_cov<double>(raw_k);
+  const auto lnm = original_array_cov<double>(raw_lnm);
+  const auto dlnm = original_array_cov<double>(raw_dlnm);
   storage_cov(a, "a");
   storage_cov(k, "k");
   storage_cov(lnm, "lnm");
   storage_cov(dlnm, "dlnm");
+
 
   if (1 != a.ndim()
       || a.size() < 1
@@ -757,6 +804,11 @@ static py::dict covariance_cluster_halo_samples(
   const py::ssize_t nk = k.shape(1); // wavenumbers per state
   const py::ssize_t nmass = lnm.size(); // mass quadrature nodes
   const py::ssize_t nrichness = cluster.richness_nbin; // selection bins
+  checked_count_cov(na, "states");
+  checked_count_cov(nk, "profile modes");
+  checked_count_cov(nmass, "mass nodes");
+  checked_count_cov(nrichness, "richness bins");
+  checked_count_cov(std::uint64_t(na)+2, "work rows");
   cluster_cov_array weight({na, nrichness, nmass}); // dn S, (c/H0)^-3
   cluster_cov_array bias({na, nmass}); // dimensionless linear halo bias
   cluster_cov_array profile({na, nk, nmass}); // (M/rho_m)*u, (c/H0)^3
@@ -821,8 +873,10 @@ static void bind_production_catalog_cov(py::module_& module)
   // <phi_i|z>: probability that a cluster at true redshift z is assigned
   // to cluster redshift bin i. z[node] must be finite and >= 0; the
   // output [node,zbin] is dimensionless.
-  module.def("phi_cluster", [](const cluster_cov_array& z) {
-    storage_cov(z, "z");
+  module.def("phi_cluster", [](const py::object& raw_z) {
+  const auto z = original_array_cov<double>(raw_z);
+  storage_cov(z, "z");
+
 
     if (1 != z.ndim()
         || z.size() < 1
@@ -864,8 +918,10 @@ static void bind_production_catalog_cov(py::module_& module)
   // both [node,richness] for a[node] inside (0,1).
   for (const bool bias : {false, true}) {
     const char* name = bias ? "bcl_richness" : "ncl_richness";
-    module.def(name, [bias, name](const cluster_cov_array& a) {
-      storage_cov(a, "a");
+    module.def(name, [bias, name](const py::object& raw_a) {
+  const auto a = original_array_cov<double>(raw_a);
+  storage_cov(a, "a");
+
       if (1 != a.ndim()
           || a.size() < 1
           || cluster.richness_nbin < 1) {
@@ -911,9 +967,12 @@ static void bind_production_catalog_cov(py::module_& module)
   // (c/H0)^3. k[nk] > 0 in (c/H0)^-1 and a[na] inside (0,1); the output
   // is [k,a,richness].
   module.def("pcm_1h_richness", [](
-      const cluster_cov_array& k, const cluster_cov_array& a) {
-    storage_cov(k, "k");
-    storage_cov(a, "a");
+      const py::object& raw_k, const py::object& raw_a) {
+  const auto k = original_array_cov<double>(raw_k);
+  const auto a = original_array_cov<double>(raw_a);
+  storage_cov(k, "k");
+  storage_cov(a, "a");
+
 
     if (1 != k.ndim()
         || 1 != a.ndim()
@@ -1085,13 +1144,14 @@ Model:
   // The non-Limber correction uses the caller's scale-factor edges without
   // a notebook or Armadillo conversion. NumPy owns both output arrays.
   module.def("covariance_cluster_nonlimber", [](
-          const cluster_cov_array& a_edges,
+          const py::object& raw_a_edges,
           const int nquad,
           const int nwindow,
           const bool include_rsd,
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min) {
+        const auto a_edges = original_array_cov<double>(raw_a_edges);
         storage_cov(a_edges, "a_edges");
 
         // The panel count a_edges.size()-1 must fit the C int argument.
@@ -1158,7 +1218,9 @@ Model:
         // Fields: lenses, then the redshift x richness cluster categories,
         // then sources.
         std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
-            radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
+            radial_inputs_cov(
+                checked_count_cov(a_edges.size()-1, "radial panels"),
+                a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);
         // Counts formed in 64 bits must fit an int (checked_count_cov).
         const int ncount = checked_count_cov(

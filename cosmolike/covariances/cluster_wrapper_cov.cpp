@@ -133,6 +133,8 @@ py::dict covariance_counts_shell_cpp(
 
   const arma::uword ncount = density.n_rows;
   const arma::uword nnode = distance.n_elem;
+  checked_count_cov(ncount, "count bins");
+  checked_count_cov(nnode, "radial nodes");
   arma::Mat<double> shell(ncount, nnode);
   arma::Mat<double> response(ncount, nnode);
   double*** work = (double***) malloc3d(4, ncount, nnode);
@@ -235,6 +237,11 @@ py::dict covariance_cluster_spectra_cpp(
   const arma::uword nbase = base.n_rows;
   const arma::uword ncluster = window.n_rows;
   const arma::uword nrichness = profile.n_rows;
+  checked_count_cov(nell, "multipoles");
+  checked_count_cov(nnode, "radial nodes");
+  checked_count_cov(nbase, "base fields");
+  checked_count_cov(ncluster, "cluster fields");
+  checked_count_cov(nrichness, "richness bins");
 
   if (nbase < 1
       || ncluster < 1
@@ -305,8 +312,12 @@ py::dict covariance_cluster_spectra_cpp(
     }
   }
 
-  const arma::uword ncross = ncluster*nbase;
-  const arma::uword npair = ncross+ncluster*(ncluster+1)/2;
+  const int ncross = checked_count_cov(
+      std::uint64_t(ncluster)*nbase, "cluster cross pairs");
+  const int npair = checked_count_cov(
+      std::uint64_t(ncross)
+          +std::uint64_t(ncluster)*(ncluster+1)/2,
+      "cluster pairs");
   arma::Cube<double> cross(nell, ncluster, nbase);
   arma::Cube<double> auto_spectra(nell, ncluster, ncluster);
   double** base_c = (double**) malloc2d(nbase, nnode);
@@ -561,6 +572,10 @@ py::dict covariance_cluster_moments_cpp(
   const arma::uword nselection = weight.n_cols; // observed categories
   const arma::uword nmass = weight.n_slices; // mass quadrature nodes
   const arma::uword nk = profile.n_cols; // profiles per radial state
+  checked_count_cov(na, "states");
+  checked_count_cov(nselection, "selections");
+  checked_count_cov(nmass, "mass nodes");
+  checked_count_cov(nk, "profile modes");
 
   if (na < 1
       || nselection < 1
@@ -596,12 +611,14 @@ py::dict covariance_cluster_moments_cpp(
 
   // The C routine indexes the k pairs with an int. nk = 65535 is the
   // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
-  const arma::uword nrow = na*nselection;
+  const auto nrow = checked_count_cov(
+      std::uint64_t(na)*nselection, "moment rows");
   if (nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
     exit(1);
   }
-  const arma::uword npair = nk*(nk+1)/2;
+  const int npair = checked_count_cov(
+      std::uint64_t(nk)*(nk+1)/2, "mode pairs");
   arma::Mat<double> density(na, nselection);
   arma::Mat<double> biased_density(na, nselection);
   arma::Cube<double> j01(na, nselection, nk);
@@ -795,6 +812,11 @@ py::dict covariance_cluster_halo_samples_cpp(
   const arma::uword nk = k.n_cols; // wavenumbers per state
   const arma::uword nmass = lnm.n_elem; // mass quadrature nodes
   const arma::uword nrichness = cluster.richness_nbin; // selection bins
+  checked_count_cov(na, "states");
+  checked_count_cov(nk, "profile modes");
+  checked_count_cov(nmass, "mass nodes");
+  checked_count_cov(nrichness, "richness bins");
+  checked_count_cov(std::uint64_t(na)+2, "work rows");
   arma::Cube<double> weight(na, nrichness, nmass);
   arma::Mat<double> bias(na, nmass);
   arma::Cube<double> profile(na, nk, nmass);

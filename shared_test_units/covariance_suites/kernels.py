@@ -3009,3 +3009,240 @@ def build_ssc(
 
 
     return SuperSampleCovariance
+
+
+def build_masked_array_rejection(ci):
+    """Bind the mask rejection check to a cluster-enabled interface.
+
+    The native input validator terminates the process. Each array position
+    therefore runs in a child process, where the diagnostic must name the
+    rejected argument. Other inputs have the right dtype, so conversion
+    cannot hide a missing mask check behind a binding error.
+
+    Arguments:
+      ci = compiled survey interface with cluster covariance bindings.
+
+    Returns:
+      One parametrized pytest function covering all array arguments of the
+      28 production covariance functions.
+    """
+    from ..worker_process import run_worker
+    import json
+    import sys
+
+    # A and J mean float64 and int32 arrays. Lowercase letters mean scalar
+    # int, float and bool arguments. Each token keeps the Python argument
+    # name next to its type so the child can identify one masked position.
+    cases = {
+        "covariance_project": "A:left A:right A:weight",
+        "covariance_gaussian_wick": (
+            "A:cross_spectra A:cross_noise i:ell_min f:fsky "
+            "b:include_noise_noise"),
+        "covariance_realspace_operator": "A:edges_rad i:ell_max i:nquad",
+        "covariance_bandpower_operator": (
+            "J:first J:last i:ell_min i:nell"),
+        "covariance_noise_pair": (
+            "i:probe_left i:probe_right J:fields A:noise_ab "
+            "f:pair_area_sr2"),
+        "covariance_mask_pair_area": (
+            "A:edges_rad A:mask_cl f:area_sr A:scalar_kernel"),
+        "covariance_gaussian_real": (
+            "A:spectra A:noise J:rows A:operators i:ell_min "
+            "f:area_sr A:pair_area_sr2 A:b_spectra"),
+        "covariance_gaussian_fourier": (
+            "A:spectra A:noise J:pairs A:operators i:ell_min "
+            "f:area_sr"),
+        "covariance_ssc_mask_variance": (
+            "A:mask_cl f:area_sr A:distance A:power"),
+        "covariance_ssc_shell_response": (
+            "A:distance A:signal A:pair_window A:mean_window "
+            "A:power_response"),
+        "covariance_halo_moments": (
+            "A:a A:k A:lnm_edges i:nquad b:pair_moments"),
+        "covariance_power": "f:a A:k b:linear",
+        "covariance_power_logk": "f:a A:log10k f:shift",
+        "covariance_tree_averages": (
+            "A:k A:pk A:corner A:weight A:ps"),
+        "covariance_tree_averages_logk": (
+            "A:k A:pk A:corner A:weight f:a A:log10s f:shift"),
+        "covariance_halo_trispectrum": (
+            "A:pk A:i11 A:moments A:tree"),
+        "covariance_halo_response": (
+            "A:inputs f:growth_coefficient f:dilation_coefficient "
+            "b:fractional"),
+        "covariance_project_connected": (
+            "J:probes A:pair_window A:projected A:measure"),
+        "covariance_limber_spectra": (
+            "A:ell A:a_edges i:nquad i:nwindow b:include_ia "
+            "b:include_rsd b:linear i:nonlimber_lmax "
+            "i:nonlimber_nchi f:nonlimber_chi_min b:include_oneloop "
+            "i:nonlimber_lowrank_rank"),
+        "covariance_counts_shell": (
+            "A:distance A:density A:derivative f:area_sr"),
+        "covariance_cluster_spectra": (
+            "A:ell A:distance A:dchi A:base A:window A:bias "
+            "A:power A:profile J:richness i:nlens"),
+        "covariance_cluster_moments": "A:weight A:bias A:profile",
+        "covariance_cluster_halo_samples": "A:a A:k A:lnm A:dlnm",
+        "covariance_cluster_nonlimber": (
+            "A:a_edges i:nquad i:nwindow b:include_rsd "
+            "i:nonlimber_lmax i:nonlimber_nchi f:nonlimber_chi_min"),
+        "phi_cluster": "A:z",
+        "ncl_richness": "A:a",
+        "bcl_richness": "A:a",
+        "pcm_1h_richness": "A:k A:a",
+    }
+    assert 28 == len(cases)
+    parameters = []
+    for binding, text in cases.items():
+        tokens = [part.split(":") for part in text.split()]
+        for kind, argument in tokens:
+            if kind in ("A", "J"):
+                parameters.append((binding, argument, tokens))
+
+    program = """\
+import importlib.util
+import json
+import sys
+import numpy as np
+
+name, path, binding, target, encoded = sys.argv[1:]
+spec = importlib.util.spec_from_file_location(name, path)
+interface = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(interface)
+arguments = []
+for kind, argument in json.loads(encoded):
+    if kind in ('A', 'J'):
+        dtype = np.float64 if kind == 'A' else np.int32
+        value = np.ones(1, dtype=dtype)
+        if argument == target:
+            value = np.ma.masked_array(value, mask=[True])
+    elif kind == 'i':
+        value = 2
+    elif kind == 'f':
+        value = 0.5
+    else:
+        value = False
+    arguments.append(value)
+getattr(interface.covariance, binding)(*arguments)
+"""
+
+    @pytest.mark.parametrize(
+        "binding,argument,tokens", parameters,
+        ids=[f"{name}-{field}" for name, field, _ in parameters],
+    )
+    def test_masked_array_storage_cov(binding, argument, tokens):
+        """Each borrowed array retains its mask until storage_cov rejects it.
+
+        Arguments:
+          binding = production covariance function name.
+          argument = name of the masked input under test.
+          tokens = ordered argument names and dtype markers.
+
+        Returns:
+          Nothing; the child process must exit with a storage diagnostic.
+        """
+        result = run_worker(
+            args=[sys.executable, "-c", program, ci.__name__, ci.__file__,
+                  binding, argument, json.dumps(tokens)],
+            capture_output=True, text=True, timeout=30,
+        )
+        output = result.stdout + result.stderr
+        assert 0 != result.returncode, (binding, argument, output)
+        assert "storage_cov" in output, (binding, argument, output)
+        assert f"{argument} must be" in output, output
+
+    return test_masked_array_storage_cov
+
+
+def build_covariance_count_boundaries(ci):
+    """Bind tiny-input tests for C covariance dimension overflow guards.
+
+    C receives large integer counts with null data pointers. A production
+    binding receives a zero-byte NumPy array whose shape exceeds int range.
+    Each case must fail at its entry guard before reading or allocating;
+    a child process contains any native abort.
+
+    Arguments:
+      ci = compiled cluster-enabled survey interface.
+
+    Returns:
+      One parametrized pytest function for axis, pair and row limits.
+    """
+    import sys
+    from ..worker_process import run_worker
+
+    program = """\
+import ctypes
+import sys
+
+path, case = sys.argv[1:]
+library = ctypes.CDLL(path)
+integer = ctypes.c_int
+pointer = ctypes.c_void_p
+if case == 'limber_pairs':
+    function = library.limber_cluster_cov
+    function.argtypes = [integer, pointer, integer, pointer, pointer,
+                         integer, integer, pointer, integer, pointer,
+                         pointer, pointer, pointer, pointer, pointer]
+    function(1, None, 1, None, None, 1, 0, None, 65535,
+             None, None, None, None, None, None)
+else:
+    function = library.moments_cluster_cov
+    function.argtypes = [integer, integer, integer, integer,
+                         pointer, pointer, pointer, pointer,
+                         pointer, pointer]
+    if case == 'moment_rows':
+        function(46341, 46341, 1, 1, None, None, None,
+                 None, None, None)
+    else:
+        function(1, 1, 65536, 1, None, None, None,
+                 None, None, None)
+"""
+
+    binding_program = """\
+import importlib.util
+import sys
+import numpy as np
+
+name, path = sys.argv[1:]
+spec = importlib.util.spec_from_file_location(name, path)
+interface = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(interface)
+large = 2**31
+weight = np.empty((large, 0, 0), dtype=np.float64)
+bias = np.empty((large, 0), dtype=np.float64)
+profile = np.empty((large, 0, 0), dtype=np.float64)
+interface.covariance.covariance_cluster_moments(weight, bias, profile)
+"""
+
+    @pytest.mark.parametrize(
+        "case,diagnostic", [
+            ("limber_pairs", "limber_cluster_cov pair count"),
+            ("moment_rows", "moments_cluster_cov row or pair count"),
+            ("moment_pairs", "moments_cluster_cov row or pair count"),
+            ("binding_states", "states: dimension exceeds int range"),
+        ],
+    )
+    def test_covariance_count_boundaries(case, diagnostic):
+        """Overflowing counts stop before allocations or pointer reads.
+
+        Arguments:
+          case = integer count combination to test.
+          diagnostic = required C rejection message prefix.
+
+        Returns:
+          Nothing; each child must exit with the named diagnostic.
+        """
+        command = ([sys.executable, "-c", binding_program,
+                    ci.__name__, ci.__file__]
+                   if "binding_states" == case
+                   else [sys.executable, "-c", program, ci.__file__, case])
+        result = run_worker(
+            args=command, capture_output=True, text=True, timeout=30,
+        )
+        output = result.stdout + result.stderr
+        assert 0 != result.returncode, (case, output)
+        assert diagnostic in output, (case, output)
+
+    return test_covariance_count_boundaries

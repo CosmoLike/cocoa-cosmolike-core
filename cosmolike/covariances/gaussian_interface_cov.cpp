@@ -217,11 +217,18 @@ static cov_array covariance_integration_rule(
 // distributes output tiles over the OpenMP team. No core table is read.
 // ---------------------------------------------------------------------------
 static cov_array covariance_project(
-    const cov_array& left,   // [nleft,nnode], left response/operator rows
-    const cov_array& right,  // [nright,nnode], right rows
-    const cov_array& weight  // [nnode], common integration weights
+    const py::object& raw_left,   // [nleft,nnode], left response/operator rows
+    const py::object& raw_right,  // [nright,nnode], right rows
+    const py::object& raw_weight  // [nnode], common integration weights
   )
 {
+  const auto left = original_array_cov<double>(raw_left);
+  const auto right = original_array_cov<double>(raw_right);
+  const auto weight = original_array_cov<double>(raw_weight);
+  storage_cov(left, "left");
+  storage_cov(right, "right");
+  storage_cov(weight, "weight");
+
   matrix_cov(left, "left");
   matrix_cov(right, "right");
   vector_cov(weight, "weight");
@@ -232,6 +239,9 @@ static cov_array covariance_project(
     exit(1);
   }
 
+  const int nleft = checked_count_cov(left.shape(0), "left rows");
+  const int nright = checked_count_cov(right.shape(0), "right rows");
+  const int nnode = checked_count_cov(weight.size(), "weight");
   const auto width = std::min<py::ssize_t>(
       weight.size(), GAUSSIAN_PROJECT_ELL_TILE_COV);
   cov_array scratch({left.shape(0), width});
@@ -241,7 +251,7 @@ static cov_array covariance_project(
   std::vector<double*> scratch_rows = output_rows_cov(scratch);
   std::vector<double*> output_rows = output_rows_cov(output);
 
-  gaussian_project_cov(left.shape(0), right.shape(0), weight.size(),
+  gaussian_project_cov(nleft, nright, nnode,
       left_rows.data(), right_rows.data(), weight.data(),
       scratch_rows.data(), output_rows.data());
   return output;
@@ -274,13 +284,18 @@ static cov_array covariance_project(
 // the OpenMP team; it reads no global state.
 // ---------------------------------------------------------------------------
 static cov_array covariance_gaussian_wick(
-    const cov_array& cross_spectra, // [4,nell], signal only
-    const cov_array& cross_noise,   // [4], matching white-noise powers
+    const py::object& raw_cross_spectra, // [4,nell], signal only
+    const py::object& raw_cross_noise,   // [4], matching white-noise powers
     const int ell_min,              // first consecutive integer multipole
     const double fsky,              // survey area / (4*pi)
     const bool include_noise_noise  // retain the pure noise product
   )
 {
+  const auto cross_spectra = original_array_cov<double>(raw_cross_spectra);
+  const auto cross_noise = original_array_cov<double>(raw_cross_noise);
+  storage_cov(cross_spectra, "cross_spectra");
+  storage_cov(cross_noise, "cross_noise");
+
   // White-noise powers cannot be negative. The loop reads at most the
   // four pairings; the length test below refuses any other length.
   vector_cov(cross_noise, "cross_noise");
@@ -303,9 +318,10 @@ static cov_array covariance_gaussian_wick(
     exit(1);
   }
 
+  const int nell = checked_count_cov(cross_spectra.shape(1), "nell");
   std::vector<const double*> rows = input_rows_cov(cross_spectra);
   cov_array output(cross_spectra.shape(1));
-  gaussian_wick_cov(ell_min, output.size(), fsky, rows.data(),
+  gaussian_wick_cov(ell_min, nell, fsky, rows.data(),
       cross_noise.data(), include_noise_noise, output.mutable_data());
   return output;
 }
@@ -338,11 +354,14 @@ static cov_array covariance_gaussian_wick(
 // result can be kept across cosmologies.
 // ---------------------------------------------------------------------------
 static cov_array covariance_realspace_operator(
-    const cov_array& edges_rad, // angular-bin boundaries in radians
+    const py::object& raw_edges_rad, // angular-bin boundaries in radians
     const int ell_max,          // last integer multipole, inclusive
     const int nquad             // integration nodes per angular bin
   )
 {
+  const auto edges_rad = original_array_cov<double>(raw_edges_rad);
+  storage_cov(edges_rad, "edges_rad");
+
   angles_cov(edges_rad);
   quadrature_cov(nquad);
   if (ell_max < 2 || ell_max == INT_MAX) {
@@ -513,12 +532,19 @@ void raw_mask_cov(const cov_array& mask, const double area)
 // band limit). Each OpenMP worker owns two bins.
 // ---------------------------------------------------------------------------
 static cov_array covariance_mask_pair_area(
-    const cov_array& edges_rad,    // angular-bin edges in radians
-    const cov_array& mask_cl,      // raw footprint spectrum, L=0 onward
+    const py::object& raw_edges_rad,    // angular-bin edges in radians
+    const py::object& raw_mask_cl,      // raw footprint spectrum, L=0 onward
     const double area_sr,          // footprint area
-    const cov_array& scalar_kernel// [nbin,nmask], bin-averaged w operator
+    const py::object& raw_scalar_kernel// [nbin,nmask], bin-averaged w operator
   )
 {
+  const auto edges_rad = original_array_cov<double>(raw_edges_rad);
+  const auto mask_cl = original_array_cov<double>(raw_mask_cl);
+  const auto scalar_kernel = original_array_cov<double>(raw_scalar_kernel);
+  storage_cov(edges_rad, "edges_rad");
+  storage_cov(mask_cl, "mask_cl");
+  storage_cov(scalar_kernel, "scalar_kernel");
+
   angles_cov(edges_rad);
   raw_mask_cov(mask_cl, area_sr);
   matrix_cov(scalar_kernel, "scalar_kernel");
@@ -529,9 +555,11 @@ static cov_array covariance_mask_pair_area(
     exit(1);
   }
 
+  const int nbin = checked_count_cov(edges_rad.size()-1, "angular bins");
+  const int nmask = checked_count_cov(mask_cl.size(), "mask_cl");
   cov_array output(edges_rad.size()-1);
   std::vector<const double*> rows = input_rows_cov(scalar_kernel);
-  mask_pair_area_cov(output.size(), mask_cl.size(), area_sr,
+  mask_pair_area_cov(nbin, nmask, area_sr,
       edges_rad.data(), mask_cl.data(), rows.data(), output.mutable_data());
   return output;
 }
@@ -878,11 +906,22 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
   // Docstrings are raw string literals, R"doc( ... )doc": the text between
   // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_gaussian_real",
-      [](const cov_array& spectra, const cov_array& noise,
-         const cov_int_array& rows, const cov_array& operators,
+      [](const py::object& raw_spectra, const py::object& raw_noise,
+         const py::object& raw_rows, const py::object& raw_operators,
          const int ell_min, const double area_sr,
-         const cov_array& pair_area_sr2,
+         const py::object& raw_pair_area_sr2,
          const py::object& b_spectra) {
+  const auto spectra = original_array_cov<double>(raw_spectra);
+  const auto noise = original_array_cov<double>(raw_noise);
+  const auto rows = original_array_cov<int>(raw_rows);
+  const auto operators = original_array_cov<double>(raw_operators);
+  const auto pair_area_sr2 = original_array_cov<double>(raw_pair_area_sr2);
+  storage_cov(spectra, "spectra");
+  storage_cov(noise, "noise");
+  storage_cov(rows, "rows");
+  storage_cov(operators, "operators");
+  storage_cov(pair_area_sr2, "pair_area_sr2");
+
         // Borrow a supplied BB spectrum without copying or casting it.
         // cov_array::check_ is the noconvert() test: an existing float64
         // NumPy array in C order. pybind11 turns the thrown py::type_error
@@ -944,9 +983,18 @@ non-Gaussian covariance.
       py::arg("b_spectra") = py::none());
 
   module.def("covariance_gaussian_fourier",
-      [](const cov_array& spectra, const cov_array& noise,
-         const cov_int_array& pairs, const cov_array& operators,
+      [](const py::object& raw_spectra, const py::object& raw_noise,
+         const py::object& raw_pairs, const py::object& raw_operators,
          const int ell_min, const double area_sr) {
+  const auto spectra = original_array_cov<double>(raw_spectra);
+  const auto noise = original_array_cov<double>(raw_noise);
+  const auto pairs = original_array_cov<int>(raw_pairs);
+  const auto operators = original_array_cov<double>(raw_operators);
+  storage_cov(spectra, "spectra");
+  storage_cov(noise, "noise");
+  storage_cov(pairs, "pairs");
+  storage_cov(operators, "operators");
+
         const cov_array unused((py::ssize_t) 0);
         return gaussian_matrix_cpp(spectra, noise, pairs, operators, ell_min,
                                    area_sr, unused, false, unused);

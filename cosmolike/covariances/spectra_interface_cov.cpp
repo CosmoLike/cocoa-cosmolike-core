@@ -142,8 +142,8 @@ void bind_covariance(py::module_& module)
 // geometry and window tables so it can audit the integration inputs.
 // ---------------------------------------------------------------------------
 static py::dict covariance_limber_spectra(
-    const py::array_t<double, py::array::c_style>& ell, // [nell] multipoles
-    const py::array_t<double, py::array::c_style>& a_edges, // [npanel+1], a
+    const py::object& raw_ell, // [nell] multipoles
+    const py::object& raw_a_edges, // [npanel+1], a
     const int nquad,        // Gauss-Legendre nodes per scale-factor panel
     const int nwindow,      // uniform-a lensing-efficiency samples
     const bool include_ia,  // NLA window; with TATT also its E and B terms
@@ -156,9 +156,12 @@ static py::dict covariance_limber_spectra(
     const int nonlimber_lowrank_rank // 0: FKEM; 1..16: SVD nonlinear gg
   )
 {
-  // Both borrowed arrays must be aligned, ordinary NumPy arrays.
+  const auto ell = original_array_cov<double>(raw_ell);
+  const auto a_edges = original_array_cov<double>(raw_a_edges);
   storage_cov(ell, "ell");
   storage_cov(a_edges, "a_edges");
+
+  // Both borrowed arrays must be aligned, ordinary NumPy arrays.
 
   // Check the inputs and initialized state before any allocation or C
   // call. Both routes stop the process (critical + exit); checking here

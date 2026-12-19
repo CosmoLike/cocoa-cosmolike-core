@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <stdint.h>
 #include <math.h>
 #include <stdlib.h>
 #include "cluster_cov.h"
@@ -435,6 +437,10 @@ void halo_samples_cluster_cov(
   // The first two rows hold M and M/rho_m; row 2+state holds c(M,a) of
   // that state, filled in stage 2. One allocation owns their common mass
   // axis and call lifetime.
+  if (na > INT_MAX-2) {
+    log_fatal("halo_samples_cluster_cov work rows exceed int range");
+    exit(1);
+  }
   double** work = (double**) malloc2d(2+na, nmass);
   for (int node=0; node<nmass; node++) {
     work[0][node] = exp(lnm[node]);
@@ -742,6 +748,13 @@ void moments_cluster_cov(
     exit(1);
   }
 
+  const uint64_t nrow = (uint64_t) na*nselection;
+  const uint64_t npair = (uint64_t) nk*((uint64_t) nk+1)/2;
+  if (nrow > INT_MAX || npair > INT_MAX) {
+    log_fatal("moments_cluster_cov row or pair count exceeds int range");
+    exit(1);
+  }
+
   // --- 1. ABUNDANCE AND ITS FIXED-SELECTION RESPONSE ---
 
   // Integrate every selected population independently. One iteration
@@ -897,8 +910,8 @@ void moments_cluster_cov(
 
   // --- 3. TWO- AND THREE-PROFILE MOMENTS ---
 
-  const int npair = nk*(nk+1)/2; // number of unordered wavenumber pairs
-  int** modes = (int**) malloc2d_int(2, npair); // each pair's K and Q IDs
+  const int pair_count = (int) npair; // checked above
+  int** modes = (int**) malloc2d_int(2, pair_count); // each pair's K and Q IDs
   int index = 0; // next triangular output index
 
   // The upper triangle avoids evaluating symmetric pairs twice. The
@@ -918,13 +931,13 @@ void moments_cluster_cov(
   //
   // One iteration integrates the wavenumber pairs item (lane 0) and next
   // (lane 1) of one population over all masses in increasing order. item
-  // advances by two. When npair is odd, the last iteration repeats item
+  // advances by two. When pair_count is odd, the last iteration repeats item
   // in lane 1 (next = item), and that duplicate is discarded when storing.
   #pragma omp parallel for collapse(3) schedule(static)
   for (int state=0; state<na; state++) {
     for (int bin=0; bin<nselection; bin++) {
-      for (int item=0; item<npair; item+=2) {
-        const int next = item+1 < npair ? item+1 : item; // valid lane 1
+      for (int item=0; item<pair_count; item+=2) {
+        const int next = item+1 < pair_count ? item+1 : item; // valid lane 1
         const int row = state*nselection+bin; // flattened population
         const double* restrict measure = weight[state][bin]; // dn*S_i
 
@@ -1032,7 +1045,7 @@ void moments_cluster_cov(
         // Discard that lane rather than writing beyond the output row.
         for (int role=0; role<3; role++) {
           pair[role][row][item] = result[role][0];
-          if (item+1 < npair) {
+          if (item+1 < pair_count) {
             pair[role][row][next] = result[role][1];
           }
         }
@@ -1169,8 +1182,16 @@ void limber_cluster_cov(
 
   // --- 1. PAIR MAP AND BIASED CLUSTER WINDOWS ---
 
-  const int ncross = ncluster*nbase;
-  const int npair = ncross+ncluster*(ncluster+1)/2;
+  const uint64_t cross_count = (uint64_t) ncluster*nbase;
+  const uint64_t pair_count = cross_count
+      +(uint64_t) ncluster*((uint64_t) ncluster+1)/2;
+  // The pair loop advances by two in int, including its last increment.
+  if (pair_count >= INT_MAX) {
+    log_fatal("limber_cluster_cov pair count exceeds int range");
+    exit(1);
+  }
+  const int ncross = (int) cross_count;
+  const int npair = (int) pair_count;
   int** pairs = (int**) malloc2d_int(2, npair);
   double** weighted = (double**) malloc2d(ncluster+1, nnode);
 
@@ -1620,7 +1641,16 @@ void cluster_nonlimber_cov(
   cluster_warmup();
   (void) phi_cluster(1.0/radial->geometry[0][0]-1.0, 0);
 
-  const int ncount = cluster.zdist_nbin*cluster.richness_nbin;
+  const uint64_t categories =
+      (uint64_t) cluster.zdist_nbin*cluster.richness_nbin;
+  const uint64_t fields =
+      (uint64_t) radial->nlens+categories+radial->nsource;
+  if (categories > INT_MAX || fields > INT_MAX
+      || fields*(fields+1)/2 > INT_MAX) {
+    log_fatal("cluster_nonlimber_cov category or pair count exceeds int range");
+    exit(1);
+  }
+  const int ncount = (int) categories;
   double* number_per_sr = (double*) malloc1d(ncount);
   for (int category=0; category<ncount; category++) {
     double sum = 0.0;
@@ -1669,8 +1699,8 @@ void cluster_nonlimber_cov(
 
   // --- 4. EXACT AND MATCHED SPECTRA, AND THEIR DIFFERENCE ---
 
-  const int nfield = joint->nlens+joint->nsource;
-  const int npair = nfield*(nfield+1)/2;
+  const int nfield = (int) fields; // checked before snapshot allocation
+  const int npair = (int) (fields*(fields+1)/2);
   double*** terms = (double***) malloc3d(2, npair, lmax-1);
   // limber_rsd = 0: the cluster forecast's Limber spectra carry no RSD,
   // so the matched term stays without it (nonlimber_pairs_cov).

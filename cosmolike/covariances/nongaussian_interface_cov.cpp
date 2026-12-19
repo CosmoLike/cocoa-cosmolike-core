@@ -81,12 +81,19 @@ namespace cosmolike_interface {
 // nodes; it reads no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_ssc_mask_variance(
-    const cov_array& mask_cl, // raw footprint spectrum
+    const py::object& raw_mask_cl, // raw footprint spectrum
     const double area_sr,    // footprint area in steradians
-    const cov_array& distance,// positive transverse distances, c/H0
-    const cov_array& power   // [nnode,nmask], linear power, (c/H0)^3
+    const py::object& raw_distance,// positive transverse distances, c/H0
+    const py::object& raw_power   // [nnode,nmask], linear power, (c/H0)^3
   )
 {
+  const auto mask_cl = original_array_cov<double>(raw_mask_cl);
+  const auto distance = original_array_cov<double>(raw_distance);
+  const auto power = original_array_cov<double>(raw_power);
+  storage_cov(mask_cl, "mask_cl");
+  storage_cov(distance, "distance");
+  storage_cov(power, "power");
+
   raw_mask_cov(mask_cl, area_sr);
   vector_cov(distance, "distance");
   matrix_cov(power, "power");
@@ -104,9 +111,11 @@ static cov_array covariance_ssc_mask_variance(
     }
   }
 
+  const int nnode = checked_count_cov(distance.size(), "distance");
+  const int nmask = checked_count_cov(mask_cl.size(), "mask_cl");
   cov_array output(distance.size());
   std::vector<const double*> rows = input_rows_cov(power);
-  ssc_mask_variance_cov(distance.size(), mask_cl.size(), area_sr,
+  ssc_mask_variance_cov(nnode, nmask, area_sr,
       mask_cl.data(), distance.data(), rows.data(), output.mutable_data());
   return output;
 }
@@ -136,20 +145,31 @@ static cov_array covariance_ssc_mask_variance(
 // ssc_shell_response_cov gives each OpenMP worker one row; no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_ssc_shell_response(
-    const cov_array& distance,       // [nnode], transverse distances
-    const cov_array& signal,         // [nrow], complete projected spectra
-    const cov_array& pair_window,    // [nrow,nnode], W_A*W_B
-    const cov_array& mean_window,    // [nrow,nnode], U_A+U_B
-    const cov_array& power_response  // [nrow,nnode], dP/d(delta_b)
+    const py::object& raw_distance,       // [nnode], transverse distances
+    const py::object& raw_signal,         // [nrow], complete projected spectra
+    const py::object& raw_pair_window,    // [nrow,nnode], W_A*W_B
+    const py::object& raw_mean_window,    // [nrow,nnode], U_A+U_B
+    const py::object& raw_power_response  // [nrow,nnode], dP/d(delta_b)
   )
 {
+  const auto distance = original_array_cov<double>(raw_distance);
+  const auto signal = original_array_cov<double>(raw_signal);
+  const auto pair_window = original_array_cov<double>(raw_pair_window);
+  const auto mean_window = original_array_cov<double>(raw_mean_window);
+  const auto power_response = original_array_cov<double>(raw_power_response);
+  storage_cov(distance, "distance");
+  storage_cov(signal, "signal");
+  storage_cov(pair_window, "pair_window");
+  storage_cov(mean_window, "mean_window");
+  storage_cov(power_response, "power_response");
+
   vector_cov(distance, "distance");
   vector_cov(signal, "signal");
   matrix_cov(pair_window, "pair_window");
   matrix_cov(mean_window, "mean_window");
   matrix_cov(power_response, "power_response");
-  const py::ssize_t nrow = signal.size();
-  const py::ssize_t nnode = distance.size();
+  const int nrow = checked_count_cov(signal.size(), "signal");
+  const int nnode = checked_count_cov(distance.size(), "distance");
 
   if (pair_window.shape(0) != nrow
       || mean_window.shape(0) != nrow
@@ -225,13 +245,20 @@ static cov_array covariance_ssc_shell_response(
 // runs its OpenMP loops over (a,mass), (a,k) and (a,k-pair) work.
 // ---------------------------------------------------------------------------
 static py::tuple covariance_halo_moments(
-    const cov_array& a,         // scale factors
-    const cov_array& k,         // [na,nk], inverse c/H0
-    const cov_array& lnm_edges, // logarithmic halo-mass panel boundaries
+    const py::object& raw_a,         // scale factors
+    const py::object& raw_k,         // [na,nk], inverse c/H0
+    const py::object& raw_lnm_edges, // logarithmic halo-mass panel boundaries
     const int nquad,           // Gauss-Legendre mass nodes per panel
     const bool pair_moments    // also compute the five pair-moment roles
   )
 {
+  const auto a = original_array_cov<double>(raw_a);
+  const auto k = original_array_cov<double>(raw_k);
+  const auto lnm_edges = original_array_cov<double>(raw_lnm_edges);
+  storage_cov(a, "a");
+  storage_cov(k, "k");
+  storage_cov(lnm_edges, "lnm_edges");
+
   vector_cov(a, "a");
   matrix_cov(k, "k");
   vector_cov(lnm_edges, "lnm_edges");
@@ -283,15 +310,18 @@ static py::tuple covariance_halo_moments(
     }
   }
 
-  const py::ssize_t na = a.size();
-  const py::ssize_t nk = k.shape(1);
+  const int na = checked_count_cov(a.size(), "a");
+  const int nk = checked_count_cov(k.shape(1), "k");
+  const int npanel = checked_count_cov(lnm_edges.size()-1, "mass panels");
   // Packed pair moments index the k pairs with an int. nk = 65535 is the
   // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   if (pair_moments && nk > 65535) {
     critical("{}: packed mode count exceeds int range", "covariance");
     exit(1);
   }
-  const py::ssize_t npair = nk*(nk+1)/2;
+  const int npair = pair_moments
+      ? checked_count_cov(std::uint64_t(nk)*(std::uint64_t(nk)+1)/2,
+                          "k pairs") : 0;
   cov_array i11({na, nk});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<double*> i11_rows = output_rows_cov(i11);
@@ -299,12 +329,12 @@ static py::tuple covariance_halo_moments(
   // py::make_tuple returns a Python tuple that references i11 and
   // moments (or None) without copying the arrays.
   if (!pair_moments) {
-    halo_moments_cov(na, a.data(), nk, k_rows.data(), lnm_edges.size()-1,
+    halo_moments_cov(na, a.data(), nk, k_rows.data(), npanel,
         lnm_edges.data(), nquad, i11_rows.data(), nullptr);
     return py::make_tuple(i11, py::none());
   }
 
-  cov_array moments({(py::ssize_t) 5, na, npair});
+  cov_array moments({5, na, npair});
   std::vector<std::vector<double*>> moment_rows(5);
   std::vector<double**> roles(5);
 
@@ -319,7 +349,7 @@ static py::tuple covariance_halo_moments(
     roles[role] = moment_rows[role].data();
   }
 
-  halo_moments_cov(na, a.data(), nk, k_rows.data(), lnm_edges.size()-1,
+  halo_moments_cov(na, a.data(), nk, k_rows.data(), npanel,
       lnm_edges.data(), nquad, i11_rows.data(), roles.data());
   return py::make_tuple(i11, moments);
 }
@@ -343,10 +373,13 @@ static py::tuple covariance_halo_moments(
 // ---------------------------------------------------------------------------
 static cov_array covariance_power(
     const double a,      // scale factor inside the initialized range
-    const cov_array& k,  // physical wavenumbers in inverse c/H0
+    const py::object& raw_k,  // physical wavenumbers in inverse c/H0
     const bool linear   // linear total-matter P or the configured Pdelta
   )
 {
+  const auto k = original_array_cov<double>(raw_k);
+  storage_cov(k, "k");
+
   if (1 == k.ndim()) {
     vector_cov(k, "k");
   } else {
@@ -376,16 +409,21 @@ static cov_array covariance_power(
 
   // request() describes k's buffer; its shape vector gives output the
   // same dimensions in a new C-order array.
+  const int nvalue = checked_count_cov(k.size(), "k values");
+  const int nrow = 2 == k.ndim()
+      ? checked_count_cov(k.shape(0), "k rows") : 0;
+  const int ncol = 2 == k.ndim()
+      ? checked_count_cov(k.shape(1), "k columns") : 0;
   cov_array output(k.request().shape);
   if (2 == k.ndim()) {
     std::vector<const double*> k_rows = input_rows_cov(k);
     std::vector<double*> rows = output_rows_cov(output);
-    power_rows_cov(a, k.shape(0), k.shape(1), k_rows.data(), linear,
+    power_rows_cov(a, nrow, ncol, k_rows.data(), linear,
                     rows.data());
   } else if (linear) {
-    p_lin_at_a(a, k.data(), k.size(), output.mutable_data());
+    p_lin_at_a(a, k.data(), nvalue, output.mutable_data());
   } else {
-    Pdelta_at_a(a, k.data(), k.size(), output.mutable_data());
+    Pdelta_at_a(a, k.data(), nvalue, output.mutable_data());
   }
   return output;
 }
@@ -408,10 +446,13 @@ static cov_array covariance_power(
 // ---------------------------------------------------------------------------
 static cov_array covariance_power_logk(
     const double a,          // scale factor inside the initialized range
-    const cov_array& log10k, // [nrow,ncol] base-10 logs before the shift
+    const py::object& raw_log10k, // [nrow,ncol] base-10 logs before the shift
     const double shift       // common addend to every sample
   )
 {
+  const auto log10k = original_array_cov<double>(raw_log10k);
+  storage_cov(log10k, "log10k");
+
   matrix_cov(log10k, "log10k");
   if (!std::isfinite(a)
       || a < limits.a_min
@@ -425,10 +466,12 @@ static cov_array covariance_power_logk(
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10k + shift must itself be finite.
   require_finite_shift_cov(log10k.data(), log10k.size(), shift, "covariance_power_logk");
+  const int nrow = checked_count_cov(log10k.shape(0), "log10k rows");
+  const int ncol = checked_count_cov(log10k.shape(1), "log10k columns");
   cov_array output(log10k.request().shape);
   std::vector<const double*> logk_rows = input_rows_cov(log10k);
   std::vector<double*> rows = output_rows_cov(output);
-  linear_power_logk_rows_cov(a, log10k.shape(0), log10k.shape(1),
+  linear_power_logk_rows_cov(a, nrow, ncol,
       logk_rows.data(), shift, rows.data());
   return output;
 }
@@ -460,13 +503,24 @@ static cov_array covariance_power_logk(
 // core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_tree_averages(
-    const cov_array& k,      // [2,npair], positive K and Q
-    const cov_array& pk,     // [2,npair], matching linear power
-    const cov_array& corner, // [nangle], stable 1+cos(theta)
-    const cov_array& weight, // [nangle], normalized dtheta/pi weights
-    const cov_array& ps      // [npair,nangle], P(|K+Q|)
+    const py::object& raw_k,      // [2,npair], positive K and Q
+    const py::object& raw_pk,     // [2,npair], matching linear power
+    const py::object& raw_corner, // [nangle], stable 1+cos(theta)
+    const py::object& raw_weight, // [nangle], normalized dtheta/pi weights
+    const py::object& raw_ps      // [npair,nangle], P(|K+Q|)
   )
 {
+  const auto k = original_array_cov<double>(raw_k);
+  const auto pk = original_array_cov<double>(raw_pk);
+  const auto corner = original_array_cov<double>(raw_corner);
+  const auto weight = original_array_cov<double>(raw_weight);
+  const auto ps = original_array_cov<double>(raw_ps);
+  storage_cov(k, "k");
+  storage_cov(pk, "pk");
+  storage_cov(corner, "corner");
+  storage_cov(weight, "weight");
+  storage_cov(ps, "ps");
+
   matrix_cov(k, "k");
   matrix_cov(pk, "pk");
   matrix_cov(ps, "ps");
@@ -512,12 +566,14 @@ static cov_array covariance_tree_averages(
     exit(1);
   }
 
+  const int npair = checked_count_cov(k.shape(1), "k pairs");
+  const int nangle = checked_count_cov(corner.size(), "angles");
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
   std::vector<const double*> ps_rows = input_rows_cov(ps);
   std::vector<double*> rows = output_rows_cov(output);
-  tree_averages_cov(k.shape(1), corner.size(), k_rows.data(),
+  tree_averages_cov(npair, nangle, k_rows.data(),
       pk_rows.data(), corner.data(), weight.data(), ps_rows.data(),
       rows.data());
   return output;
@@ -541,15 +597,26 @@ static cov_array covariance_tree_averages(
 // as in the two separate entry points.
 // ---------------------------------------------------------------------------
 static cov_array covariance_tree_averages_logk(
-    const cov_array& k,      // [2,npair], positive K and Q
-    const cov_array& pk,     // [2,npair], matching linear power
-    const cov_array& corner, // [nangle], stable 1+cos(theta)
-    const cov_array& weight, // [nangle], normalized dtheta/pi weights
+    const py::object& raw_k,      // [2,npair], positive K and Q
+    const py::object& raw_pk,     // [2,npair], matching linear power
+    const py::object& raw_corner, // [nangle], stable 1+cos(theta)
+    const py::object& raw_weight, // [nangle], normalized dtheta/pi weights
     const double a,          // scale factor inside the initialized range
-    const cov_array& log10s, // [npair,nangle], base-10 logs before shift
+    const py::object& raw_log10s, // [npair,nangle], base-10 logs before shift
     const double shift       // common addend; |K+Q| = 10^(log10s+shift)
   )
 {
+  const auto k = original_array_cov<double>(raw_k);
+  const auto pk = original_array_cov<double>(raw_pk);
+  const auto corner = original_array_cov<double>(raw_corner);
+  const auto weight = original_array_cov<double>(raw_weight);
+  const auto log10s = original_array_cov<double>(raw_log10s);
+  storage_cov(k, "k");
+  storage_cov(pk, "pk");
+  storage_cov(corner, "corner");
+  storage_cov(weight, "weight");
+  storage_cov(log10s, "log10s");
+
   matrix_cov(k, "k");
   matrix_cov(pk, "pk");
   // Validate the original storage before reading through a typed pointer.
@@ -558,7 +625,6 @@ static cov_array covariance_tree_averages_logk(
     critical("matrix_cov: log10s must be a nonempty 2D array");
     exit(1);
   }
-  storage_cov(log10s, "log10s");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
   if (2 != k.shape(0)
@@ -634,12 +700,14 @@ static cov_array covariance_tree_averages_logk(
              "must be finite");
     exit(1);
   }
+  const int npair = checked_count_cov(k.shape(1), "k pairs");
+  const int nangle = checked_count_cov(corner.size(), "angles");
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
   std::vector<const double*> logs_rows = input_rows_cov(log10s);
   std::vector<double*> rows = output_rows_cov(output);
-  tree_averages_logk_cov(k.shape(1), corner.size(), k_rows.data(),
+  tree_averages_logk_cov(npair, nangle, k_rows.data(),
       pk_rows.data(), corner.data(), weight.data(), a, logs_rows.data(),
       shift, rows.data());
   return output;
@@ -670,12 +738,21 @@ static cov_array covariance_tree_averages_logk(
 // the OpenMP team; no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_halo_trispectrum(
-    const cov_array& pk,      // [2,npoint], linear power at K,Q
-    const cov_array& i11,     // [2,npoint], one-profile moments
-    const cov_array& moments, // [5,npoint], nongaussian_cov.h order
-    const cov_array& tree     // [3,npoint], angular P/B/T averages
+    const py::object& raw_pk,      // [2,npoint], linear power at K,Q
+    const py::object& raw_i11,     // [2,npoint], one-profile moments
+    const py::object& raw_moments, // [5,npoint], nongaussian_cov.h order
+    const py::object& raw_tree     // [3,npoint], angular P/B/T averages
   )
 {
+  const auto pk = original_array_cov<double>(raw_pk);
+  const auto i11 = original_array_cov<double>(raw_i11);
+  const auto moments = original_array_cov<double>(raw_moments);
+  const auto tree = original_array_cov<double>(raw_tree);
+  storage_cov(pk, "pk");
+  storage_cov(i11, "i11");
+  storage_cov(moments, "moments");
+  storage_cov(tree, "tree");
+
   matrix_cov(pk, "pk");
   matrix_cov(i11, "i11");
   matrix_cov(moments, "moments");
@@ -693,13 +770,14 @@ static cov_array covariance_halo_trispectrum(
     exit(1);
   }
 
+  const int count = checked_count_cov(npoint, "points");
   cov_array output({(py::ssize_t) 5, npoint});
   std::vector<const double*> pk_rows = input_rows_cov(pk);
   std::vector<const double*> i11_rows = input_rows_cov(i11);
   std::vector<const double*> moment_rows = input_rows_cov(moments);
   std::vector<const double*> tree_rows = input_rows_cov(tree);
   std::vector<double*> rows = output_rows_cov(output);
-  halo_trispectrum_cov(npoint, pk_rows.data(), i11_rows.data(),
+  halo_trispectrum_cov(count, pk_rows.data(), i11_rows.data(),
       moment_rows.data(), tree_rows.data(), rows.data());
   return output;
 }
@@ -724,12 +802,15 @@ static cov_array covariance_halo_trispectrum(
 // halo_response_cov splits points over the OpenMP team; no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_halo_response(
-    const cov_array& inputs,            // [6,npoint], documented halo inputs
+    const py::object& raw_inputs, // [6,npoint], halo inputs
     const double growth_coefficient,   // constant growth contribution
     const double dilation_coefficient, // coefficient of logarithmic slope
     const bool fractional              // transfer D_halo/P_halo to P_target
   )
 {
+  const auto inputs = original_array_cov<double>(raw_inputs);
+  storage_cov(inputs, "inputs");
+
   matrix_cov(inputs, "inputs");
   if (6 != inputs.shape(0)
       || !std::isfinite(growth_coefficient)
@@ -754,10 +835,11 @@ static cov_array covariance_halo_response(
     }
   }
 
+  const int npoint = checked_count_cov(inputs.shape(1), "points");
   cov_array output({(py::ssize_t) 2, inputs.shape(1)});
   std::vector<const double*> input_rows = input_rows_cov(inputs);
   std::vector<double*> rows = output_rows_cov(output);
-  halo_response_cov(inputs.shape(1), growth_coefficient,
+  halo_response_cov(npoint, growth_coefficient,
       dilation_coefficient, fractional, input_rows.data(), rows.data());
   return output;
 }
