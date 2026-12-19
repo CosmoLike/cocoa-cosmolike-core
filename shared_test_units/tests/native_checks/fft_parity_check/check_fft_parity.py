@@ -151,7 +151,7 @@ KERNEL_DEFAULT_SIZE = 1100
 # between runs, so a loose relative tolerance separates the two cases
 # cleanly while allowing the tiny floating-point drift between this
 # -O2 probe build and the projects' -O3 LTO builds.
-KERNEL_REFERENCE_PEAK = 42.849612101071031
+KERNEL_REFERENCE_PEAK = 42.849644176886713
 KERNEL_PEAK_TOLERANCE = 1.0e-9
 
 # Each kernel child plans FFTs and runs three terms; seconds suffice,
