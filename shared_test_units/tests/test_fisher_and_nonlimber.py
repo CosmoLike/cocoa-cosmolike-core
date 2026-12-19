@@ -2653,6 +2653,33 @@ def test_notebook_fisher_rejects_bad_inputs_before_derivatives():
         notebook_fisher.get_Fisher(None, CV=[1.0])
     with pytest.raises(ValueError, match="CV and invcov"):
         notebook_fisher.get_Fisher2(None, CV=[1.0])
+    with pytest.raises(ValueError, match="index"):
+        notebook_fisher.get_ddv(None, index=-1, CV=[1.0])
+    with pytest.raises(ValueError, match="finite"):
+        notebook_fisher.get_ddv(None, CV=[np.nan])
+    asymmetric = [[1.0, 0.4], [0.0, 1.0]]
+    for estimate in (notebook_fisher.get_Fisher, notebook_fisher.get_Fisher2):
+        with pytest.raises(ValueError, match="asymmetric"):
+            estimate(None, CV=[1.0], invcov=asymmetric)
+        with pytest.raises(ValueError, match="positive sigma"):
+            estimate(None, CV=[1.0], invcov=np.eye(2), priors={0: (0.0, 0.0)})
+    with pytest.raises(ValueError, match="asymmetric"):
+        notebook_fisher.get_stencil_noise(None, CV=[1.0], invcov=asymmetric)
+
+
+def test_notebook_fisher_projection_labels_and_panels():
+    """A single multi-character probe label selects one observable family."""
+    from cosmolike_notebook_utils import fisher
+
+    result = fisher.compare_information(
+        np.array([[1.0], [2.0]]), ["amplitude"], ["xip", "map3"],
+        covariance=np.eye(2), two_point_labels="xip", three_point_labels="map3",
+    )
+    np.testing.assert_array_equal(result["fisher_two_point_likelihood"], [[1.0]])
+    with pytest.raises(ValueError, match="select"):
+        fisher.plot_Fisher(np.eye(2), [0.0, 0.0], select=[0, 0])
+    with pytest.raises(ValueError, match="at least one"):
+        fisher.plot_Fisher([], [0.0])
 
 
 def test_notebook_fisher_scales_extreme_parameter_units():

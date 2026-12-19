@@ -279,13 +279,20 @@ def get_ddv(
             f"get_ddv step h is {h!r}; expected a finite positive scalar: "
             "choose a positive derivative step",
         )
+    fiducial = np.asarray(CV, dtype=np.float64)
+    if 1 != fiducial.ndim or not np.all(np.isfinite(fiducial)):
+        raise ValueError("get_ddv CV must be a finite 1D parameter vector.")
+    if (isinstance(index, (bool, np.bool_))
+            or not isinstance(index, (int, np.integer))
+            or not 0 <= index < len(fiducial)):
+        raise ValueError("get_ddv index must be an integer in 0..len(CV)-1.")
     # the five-point-stencil weights (-1, 8, -8, 1)/12 paired with
     # the steps (2h, h, -h, -2h) (FIVE_POINT_WEIGHTS, FIVE_POINT_OFFSETS);
     # zip walks the two arrays in step, handing one (step, weight) pair
     # per loop turn
     coeffs = np.array(FIVE_POINT_WEIGHTS, dtype=np.float64)
     steps  = np.array(FIVE_POINT_OFFSETS, dtype=np.float64)*h
-    p0 = float(CV[index])
+    p0 = float(fiducial[index])
     absolute_step = np.isclose(
         p0,
         0.0,
@@ -374,6 +381,37 @@ def get_ddv_dkit(
     )
 
 
+def _prior_precisions(priors, nparams):
+    """Check the Gaussian priors and return their rows and inverse variances.
+
+    Check before evaluating derivatives. The diagonal update uses the same
+    conversion when it adds each prior to the finished Fisher matrix.
+    """
+    if not hasattr(priors, "items"):
+        raise ValueError("Gaussian priors must map indices to (mean, sigma).")
+    idxs = []
+    precisions = []
+    for index, prior in priors.items():
+        if (isinstance(index, bool) or not isinstance(index, (int, np.integer))
+                or not 0 <= index < nparams):
+            raise ValueError(f"Prior index {index!r} must be an integer Fisher row.")
+        try:
+            prior_values = np.asarray(prior, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).") from None
+        if prior_values.shape != (2,) or not np.all(np.isfinite(prior_values)) or 0 >= prior_values[1]:
+            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).")
+        if any(isinstance(value, (bool, np.bool_)) for value in prior):
+            raise ValueError("Prior means and widths must be numbers, not flags.")
+        with np.errstate(over="ignore", under="ignore"):
+            precision = (1.0/prior_values[1])**2
+        if not np.isfinite(precision) or 0 == precision:
+            raise ValueError(f"Prior precision at index {index} is outside the float range.")
+        idxs.append(int(index))
+        precisions.append(precision)
+    return idxs, precisions
+
+
 def add_gaussian_priors(
     F,  # Fisher matrix (2D square array), not modified
     priors,  # {parameter index: (mean, sigma)}
@@ -393,26 +431,7 @@ def add_gaussian_priors(
       matrix is not modified.
     """
     Fp = symmetric_matrix(F, name="Fisher matrix")
-    idxs = []
-    precisions = []
-    for index, prior in priors.items():
-        if (isinstance(index, bool) or not isinstance(index, (int, np.integer))
-                or not 0 <= index < len(Fp)):
-            raise ValueError(f"Prior index {index!r} must be an integer Fisher row.")
-        try:
-            prior_values = np.asarray(prior, dtype=float)
-        except (TypeError, ValueError):
-            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).") from None
-        if prior_values.shape != (2,) or not np.all(np.isfinite(prior_values)) or 0 >= prior_values[1]:
-            raise ValueError(f"Prior at index {index} needs finite (mean, positive sigma).")
-        if any(isinstance(value, (bool, np.bool_)) for value in prior):
-            raise ValueError("Prior means and widths must be numbers, not flags.")
-        with np.errstate(over="ignore", under="ignore"):
-            precision = (1.0/prior_values[1])**2
-        if not np.isfinite(precision) or 0 == precision:
-            raise ValueError(f"Prior precision at index {index} is outside the float range.")
-        idxs.append(int(index))
-        precisions.append(precision)
+    idxs, precisions = _prior_precisions(priors, len(Fp))
     # Add the prior curvature to the selected diagonal entries only.
     with np.errstate(over="ignore"):
         np.add.at(Fp, (idxs, idxs), precisions)
@@ -445,6 +464,18 @@ def fisher_from_derivatives(
     # @ is numpy matrix multiplication: D^T (C^-1 D), with C^-1 D formed
     # first (n_data x n_params), so the large matrix multiplies a thin one.
     return D.T @ (invcov @ D)
+
+
+def _check_fisher_inputs(CV, invcov, priors, caller):
+    """Reject malformed Fisher inputs before evaluating any derivatives."""
+    if CV is None or invcov is None:
+        raise ValueError(f"{caller} needs CV and invcov before derivatives.")
+    fiducial = np.asarray(CV, dtype=np.float64)
+    if 1 != fiducial.ndim or 0 == len(fiducial) or not np.all(np.isfinite(fiducial)):
+        raise ValueError(f"{caller} CV must be a nonempty finite 1D vector.")
+    symmetric_matrix(invcov, name=f"{caller} invcov")
+    if priors is not None:
+        _prior_precisions(priors, len(fiducial))
 
 
 def get_Fisher(
@@ -482,11 +513,7 @@ def get_Fisher(
     Returns:
       the Fisher matrix (n_params x n_params array).
     """
-    if CV is None or invcov is None:
-        raise ValueError(
-            "get_Fisher needs CV and invcov before derivatives; supply a "
-            "fiducial parameter vector and its data precision matrix",
-        )
+    _check_fisher_inputs(CV, invcov, priors, "get_Fisher")
     # D[a, p] = d mu_a / d p, shape (n_data, n_params). The
     # comprehension evaluates ddv once per parameter (four
     # data-vector evaluations per call with get_ddv); np.column_stack
@@ -545,11 +572,7 @@ def get_Fisher2(
     Returns:
       the Fisher matrix (n_params x n_params array).
     """
-    if CV is None or invcov is None:
-        raise ValueError(
-            "get_Fisher2 needs CV and invcov before derivatives; supply a "
-            "fiducial parameter vector and its data precision matrix",
-        )
+    _check_fisher_inputs(CV, invcov, priors, "get_Fisher2")
     # one derivkit derivative per parameter, glued as the columns of
     # D as in get_Fisher
     D = np.column_stack(
@@ -870,6 +893,7 @@ def get_stencil_noise(
             "get_stencil_noise: invcov has a nonfinite entry; pass a finite "
             "inverse covariance",
         )
+    symmetric_matrix(inverse_covariance, name="get_stencil_noise invcov")
     n_data = inverse_covariance.shape[0]
 
     def evaluate(param):
@@ -1312,7 +1336,11 @@ def plot_Fisher(
     if labels is None:
         labels = list(names)
     if (len(names) != len(mu) or len(labels) != len(mu)
-            or not idx or any(k < 0 or k >= len(mu) for k in idx)):
+            or not idx or any(
+                isinstance(k, (bool, np.bool_))
+                or not isinstance(k, (int, np.integer))
+                or not 0 <= k < len(mu) for k in idx
+            ) or len(set(idx)) != len(idx)):
         raise ValueError(
             "plot_Fisher names, labels or select do not match mu; provide "
             "one name and label per fiducial parameter and valid indices",
@@ -1336,6 +1364,8 @@ def plot_Fisher(
     # accept one matrix or a list of them: a bare matrix is wrapped
     # into a one-element list so the loop below covers both cases
     F = F if isinstance(F, (list, tuple)) else [F]
+    if not F:
+        raise ValueError("plot_Fisher needs at least one Fisher matrix in F.")
     samples = []
     for Fi in F:
         Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix")
@@ -1360,9 +1390,9 @@ def plot_Fisher(
         # draw by draw: a draw survives only when every box contains
         # it; with no boxes, np.ones(..., dtype=bool) keeps every draw
         valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
-        if not np.any(valid):
+        if 2 > np.count_nonzero(valid):
             raise ValueError(
-                "plot_Fisher flat priors retained zero samples; widen the "
+                "plot_Fisher flat priors retained fewer than two samples; widen the "
                 "bounds or draw a covariance consistent with the priors",
             )
         # {name: [lo, hi]} tells getdist where hard prior edges sit,
@@ -1412,9 +1442,9 @@ def plot_Fisher(
                 for j, (lo, hi) in flat_priors.items()
             ]
             valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
-            if not np.any(valid):
+            if 2 > np.count_nonzero(valid):
                 raise ValueError(
-                    "plot_Fisher flat priors retained zero samples; widen the "
+                    "plot_Fisher flat priors retained fewer than two samples; widen the "
                     "bounds or draw a covariance consistent with the priors",
                 )
             ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
@@ -1806,7 +1836,7 @@ def plot_Fisher_amplitude_cut(
                     vmax=1.0,
                     shading="auto",
                 )
-                if np.any(excluded):
+                if np.any(excluded) and not np.all(excluded):
                     ax.contour(
                         x_mesh,
                         y_mesh,
@@ -2012,9 +2042,15 @@ def plot_Fisher_prior_walls(
             _check_bounds(name, boxes[name])
     for (
         coefficients,
-        _,
-        _,
+        low,
+        high,
     ) in walls:
+        if low is not None and not np.isfinite(low):
+            raise ValueError("Wall lower bound must be finite or None.")
+        if high is not None and not np.isfinite(high):
+            raise ValueError("Wall upper bound must be finite or None.")
+        if low is not None and high is not None and low > high:
+            raise ValueError("Wall lower bound must not exceed upper bound.")
         for name in coefficients:
             if name not in params:
                 raise ValueError(
@@ -2113,7 +2149,7 @@ def plot_Fisher_prior_walls(
                     vmax=1.0,
                     shading="auto",
                 )
-                if np.any(excluded):
+                if np.any(excluded) and not np.all(excluded):
                     ax.contour(
                         x_mesh,
                         y_mesh,
@@ -3068,8 +3104,10 @@ def compare_information(
     from scipy.linalg import solve_triangular
     jacobian = np.asarray(derivatives, dtype=np.float64)
     kinds = np.asarray(kind)
-    first_labels = tuple(two_point_labels)
-    added_labels = tuple(three_point_labels)
+    first_labels = ((two_point_labels,) if isinstance(two_point_labels, str)
+                    else tuple(two_point_labels))
+    added_labels = ((three_point_labels,) if isinstance(three_point_labels, str)
+                    else tuple(three_point_labels))
     if (not first_labels or not added_labels
             or len(set(first_labels + added_labels)) != len(first_labels + added_labels)):
         raise ValueError(
