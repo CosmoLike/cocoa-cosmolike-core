@@ -156,6 +156,84 @@ import numpy as np
 _MODEL = None
 
 
+def _mpi_world():
+    """Return rank and world size without initializing MPI for serial use."""
+    size_keys = (
+        "OMPI_COMM_WORLD_SIZE",
+        "PMI_SIZE",
+        "PMIX_SIZE",
+        "MV2_COMM_WORLD_SIZE",
+    )
+    rank_keys = (
+        "OMPI_COMM_WORLD_RANK",
+        "PMI_RANK",
+        "PMIX_RANK",
+        "MV2_COMM_WORLD_RANK",
+        "SLURM_PROCID",
+    )
+    advertised_size = 1
+    for key in size_keys:
+        value = os.environ.get(key)
+        if value is not None and int(value) > 1:
+            advertised_size = int(value)
+            break
+    if advertised_size == 1:
+        step_size = os.environ.get("SLURM_STEP_NUM_TASKS")
+        if step_size is not None:
+            advertised_size = int(step_size)
+    in_mpi = advertised_size > 1
+    if not in_mpi:
+        for key in rank_keys:
+            if key in os.environ:
+                in_mpi = True
+                break
+    if not in_mpi:
+        return 0, 1
+    from mpi4py import MPI
+    world = MPI.COMM_WORLD
+    size = world.Get_size()
+    if advertised_size > 1 and size != advertised_size:
+        raise RuntimeError(
+            f"MPI launcher advertises {advertised_size} ranks, but "
+            f"mpi4py sees {size}; use a matching MPI installation"
+        )
+    return world.Get_rank(), size
+
+
+def _assert_prefix_unused(
+    prefix,    # output path without extension
+    suffixes,  # files that belong to this output prefix
+):
+    for suffix in suffixes:
+        existing = Path(str(prefix)+suffix)
+        if existing.exists():
+            raise FileExistsError(
+                f"{existing} already exists; select a new --outroot"
+            )
+
+
+def _collection_labels(model, collection):
+    """Map Cobaya's component labels to their output column names."""
+    from cobaya.conventions import (
+        OutPar,
+        get_chi2_label,
+        get_chi2_name,
+        get_minuslogpior_name,
+        get_minuslogprior_label,
+    )
+
+    labels = collection._cached_labels.copy()
+    labels[OutPar.minuslogprior] = r"-\log\pi"
+    labels[OutPar.chi2] = r"\chi^2"
+    for prior_name in model.prior:
+        column = get_minuslogpior_name(prior_name)
+        labels[column] = get_minuslogprior_label(prior_name)
+    for likelihood_name in model.likelihood:
+        column = get_chi2_name(likelihood_name)
+        labels[column] = get_chi2_label(likelihood_name)
+    return labels
+
+
 def evaluate(model, values):
     """Return log prior and log likelihood for one ordered sampled point.
 
@@ -231,11 +309,12 @@ def nested_likelihood(values, cobaya_output=False):
         score = result.loglike + sum(result.logpriors[1:])
         return (score, *result.logpriors, *result.loglikes, *result.derived)
 
-    prior, likelihood = evaluate(model=_MODEL, values=values)
-    if prior == -np.inf:
+    result = _MODEL.logposterior(values, cached=False, return_derived=True)
+    if result.logpost == -np.inf:
         return -np.inf
-    independent = float(_MODEL.prior.logps_internal(np.asarray(values)))
-    return likelihood+prior-independent
+    if not np.isfinite(result.logprior) or not np.isfinite(result.loglike):
+        raise ValueError("the hybrid model returned an invalid score")
+    return result.loglike + sum(result.logpriors[1:])
 
 
 def minimize(start, covariance, steps, pool, rng, fixed=-1):
@@ -280,7 +359,8 @@ def minimize(start, covariance, steps, pool, rng, fixed=-1):
     # several; eight leave two per group. The usual 3*dimension remains for
     # large models.
     walkers = max(8, 3*dimension)
-    # At least one walker per MPI rank; pool.size counts only the worker ranks.
+    # Pool size counts only the workers. Keep the established ensemble
+    # size and random draw order for a given number of MPI ranks.
     if pool is not None:
         walkers = max(walkers, pool.size+1)
     best = center.copy()
@@ -292,16 +372,32 @@ def minimize(start, covariance, steps, pool, rng, fixed=-1):
         initial = rng.multivariate_normal(
             mean=best, cov=covariance*temperature/3.0, size=walkers)
         # Draw within the prior so an invalid starting ensemble fails clearly.
-        # A for loop's else branch runs only if the loop ends without break:
-        # here, after 1000 non-finite draws for one walker.
+        # Retry only rejected walkers; every accepted score is reused by emcee.
+        initial_scores = np.full(walkers, -np.inf)
+        probability = partial(
+            log_probability,
+            fixed=fixed,
+            fixed_value=fixed_value,
+            temperature=1.0,
+        )
+        if pool is None:
+            initial_scores[:] = list(map(probability, initial))
+        else:
+            initial_scores[:] = pool.map(probability, initial)
+        # Resample failed walkers in their original order so a second
+        # rejection cannot change which random draw the next walker gets.
         for row in range(walkers):
             for attempt in range(1000):
-                if np.isfinite(log_probability(initial[row], fixed, fixed_value, 1.0)):
+                if np.isfinite(initial_scores[row]):
                     break
+                if attempt == 999:
+                    raise ValueError(
+                        "cannot initialize walkers; reduce the proposal covariance"
+                    )
                 initial[row] = rng.multivariate_normal(
-                    mean=best, cov=covariance*temperature/3.0)
-            else:
-                raise ValueError("cannot initialize walkers; reduce the proposal covariance")
+                    mean=best, cov=covariance*temperature/3.0,
+                )
+                initial_scores[row] = probability(initial[row])
         sampler = emcee.EnsembleSampler(
             nwalkers=walkers, ndim=dimension, log_prob_fn=log_probability,
             args=(fixed, fixed_value, temperature), pool=pool,
@@ -312,12 +408,15 @@ def minimize(start, covariance, steps, pool, rng, fixed=-1):
         # moves re-spread the ensemble in practice. Skipping means no
         # independence check runs at all; the finite-score loop above only
         # guarantees finite starting scores, a different property.
-        sampler.run_mcmc(initial_state=initial, nsteps=steps,
+        state = emcee.State(initial, log_prob=initial_scores/temperature)
+        sampler.run_mcmc(initial_state=state, nsteps=steps,
                          skip_initial_state_check=True)
         # emcee stores (log prior + log likelihood)/temperature; multiplying by
         # the temperature restores the log posterior, so all stages share one scale.
         scores = sampler.get_log_prob(flat=True)*temperature
-        index = int(np.argmax(scores))
+        if not np.any(np.isfinite(scores)):
+            raise ValueError("all sampled posterior scores are non-finite")
+        index = int(np.nanargmax(scores))
         if scores[index] > best_score:
             best = sampler.get_chain(flat=True)[index].copy()
             best_score = float(scores[index])
@@ -394,7 +493,8 @@ def parser_for(
     return parser
 
 
-def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False, profile=None):
+def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False,
+               profile=None, resolve_start=True):
     """Load a Cobaya configuration on CPU without writing its outputs.
 
     Refuses (ValueError) a hybrid likelihood without use_emulator: 2,
@@ -433,11 +533,18 @@ def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False, profile=
             theory_class = (options or {}).get("class")
             if name in camb_names or theory_class in camb_names:
                 raise ValueError("EMUL2 needs emulator theory providers in place of CAMB")
-        matter_args = (theories.get("emulmps") or {}).get("extra_args") or {}
-        lin_source = str(matter_args.get("lin_source", "emul")).lower()
-        boost_source = str(matter_args.get("boost_source", "emul")).lower()
-        if lin_source == "camb" or boost_source == "camb":
-            raise ValueError("EMUL2 requires emulmps lin_source and boost_source to be 'emul'")
+            is_matter = name == "emulmps" or theory_class == "emulmps"
+            if theory_class is not None:
+                is_matter = is_matter or str(theory_class).endswith(".emulmps")
+            if is_matter:
+                matter_args = (options or {}).get("extra_args") or {}
+                lin_source = str(matter_args.get("lin_source", "emul")).lower()
+                boost_source = str(matter_args.get("boost_source", "emul")).lower()
+                if lin_source == "camb" or boost_source == "camb":
+                    raise ValueError(
+                        "EMUL2 requires emulmps lin_source and boost_source "
+                        "to be 'emul'"
+                    )
         likelihoods = list(info["likelihood"].values())
         if mcmc_config:
             likelihoods = [options for options in likelihoods
@@ -445,18 +552,29 @@ def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False, profile=
             if not likelihoods:
                 raise ValueError("the MCMC configuration needs a hybrid survey likelihood")
         for options in likelihoods:
-            if options.get("use_emulator") != 2:
+            if not isinstance(options, dict) or options.get("use_emulator") != 2:
                 raise ValueError("hybrid examples require use_emulator: 2 in every likelihood")
             options["print_datavector"] = False
-        mass = info["params"]["mnu"]
+        mass = (info.get("params") or {}).get("mnu")
         if isinstance(mass, dict):
             mass = mass.get("value")
-        if mass != 0.06:
+        if isinstance(mass, bool):
             raise ValueError("these hybrid networks require fixed mnu=0.06 eV")
-        if "emulbaosn" in info.get("theory", {}):
-            info["theory"]["emulbaosn"]["extra_args"]["device"] = "cpu"
+        try:
+            numeric_mass = float(mass)
+        except (TypeError, ValueError):
+            numeric_mass = np.nan
+        if not np.isfinite(numeric_mass) or abs(numeric_mass-0.06) > 1e-12:
+            raise ValueError("these hybrid networks require fixed mnu=0.06 eV")
+        if "emulbaosn" in theories:
+            baosn = theories["emulbaosn"] or {}
+            theories["emulbaosn"] = baosn
+            extra_args = baosn.get("extra_args") or {}
+            baosn["extra_args"] = extra_args
+            extra_args["device"] = "cpu"
     model = get_model(info)
     names = list(model.parameterization.sampled_params())
+    start = None
     try:
         # Cobaya can add parameters through component defaults. Check its final
         # sampled list before get_valid_point evaluates the model on each rank.
@@ -466,12 +584,14 @@ def load_model(filename, hybrid=True, fiducial=None, mcmc_config=False, profile=
                 f"--profile {profile!r} is not a sampled parameter name. "
                 f"Choose one of: {allowed_names}."
             )
-        if use_reference:
+        # Workers validate the name and construct the model, then wait for
+        # evaluations; only the coordinator needs a reference start.
+        if use_reference and resolve_start:
             # Cobaya divides max_tries by the sampled dimension when finding
             # a finite posterior. Allow 50 reference points to be evaluated.
             start, _ = model.get_valid_point(
                 max_tries=50*len(names), random_state=np.random.default_rng(42))
-        else:
+        elif not use_reference:
             missing = [name for name in names if name not in point]
             if missing:
                 raise ValueError(f"sampler.evaluate.override must specify {missing}")
@@ -538,10 +658,12 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
             # native samples, but do not present those weights as current.
             chain.unlink(missing_ok=True)
             parameter_names.unlink(missing_ok=True)
+            if cobaya_output:
+                Path(str(prefix)+".updated.yaml").unlink(missing_ok=True)
+                Path(str(prefix)+".updated.dill").unlink(missing_ok=True)
         return {"converged": False, "log_evidence": None,
                 "evaluations": int(sampler.n_like), "posterior_samples": 0,
                 "effective_samples": 0.0}
-    params = model.info()["params"]
     # Resuming reweights every retained sample. Replace the whole derived
     # chain after writing it, so old and new weights are never appended.
     temporary_chain = chain.with_suffix(".txt.tmp")
@@ -566,6 +688,7 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
                                    derived=scores[nscore:], weight=weight)
             collection.out_update()
             columns = collection.columns[2:]
+            labels = _collection_labels(model=model, collection=collection)
     else:
         points, log_weight, log_like = sampler.posterior()
         npoints = len(points)
@@ -573,12 +696,15 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
                    np.column_stack((np.exp(log_weight), -log_like, points)),
                    header="weight neg_log_likelihood "+" ".join(names))
         columns = names
-    temporary_chain.replace(chain)
-    with parameter_names.open("w") as output:
+        labels = model.parameterization.labels()
+    temporary_names = parameter_names.with_suffix(".paramnames.tmp")
+    with temporary_names.open("w") as output:
         for name in columns:
-            label = params.get(name, {}).get("latex", name)
+            label = labels.get(name, name)
             derived = "*" if name not in names else ""
             output.write(f"{name}{derived} {label}\n")
+    temporary_chain.replace(chain)
+    temporary_names.replace(parameter_names)
     return {"converged": bool(converged), "log_evidence": float(sampler.log_z),
             "evaluations": int(sampler.n_like), "posterior_samples": npoints,
             "effective_samples": effective_samples}
@@ -655,13 +781,9 @@ def _run_nautilus_record(model, pool, args, prefix, record, hybrid, mcmc_config)
                 ".1.txt",
                 ".paramnames",
                 ".updated.yaml",
+                ".updated.dill",
             )
-            for suffix in suffixes:
-                existing = Path(str(prefix)+suffix)
-                if existing.exists():
-                    raise FileExistsError(
-                        f"{existing} already exists; select a new --outroot"
-                    )
+            _assert_prefix_unused(prefix=prefix, suffixes=suffixes)
         # The proposal settings can change at a restart. The likelihood and
         # priors remain pinned by the checks above so the saved points keep
         # their meaning. Inherit old settings when a resume leaves them out.
@@ -694,7 +816,7 @@ def _run_nautilus_record(model, pool, args, prefix, record, hybrid, mcmc_config)
         record.update(settings)
         if args.resume:
             if settings != previous_settings:
-                history = saved.get("sampler_settings_history", [])
+                history = saved.get("sampler_settings_history") or []
                 record["sampler_settings_history"] = history + [previous_settings]
             saved.update(record)
             record = saved
@@ -777,6 +899,8 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
         value = getattr(args, key, 1)
         if not np.isfinite(value) or value <= 0:
             parser.error(f"--{key} must be positive")
+    if args.seed < 0 or args.seed >= 2**32:
+        parser.error(f"--seed received {args.seed}; supply an integer in [0, 2**32)")
     if mode == "profile" and not args.check and args.minfile is None:
         parser.error("--minfile is required: first run the matching minimization")
     if mode == "nautilus":
@@ -795,118 +919,142 @@ def run(mode, project, example=1, hybrid=True, mcmc_config=False, fiducial_examp
     rng = np.random.default_rng(seed=args.seed)
     fiducial = getattr(args, "fiducial", None)
     profile = getattr(args, "profile", None)
+    rank, ranks = _mpi_world()
     _MODEL, names, start, fingerprint = load_model(
         filename=args.input, hybrid=hybrid, fiducial=fiducial,
         mcmc_config=mcmc_config, profile=profile,
+        resolve_start=(rank == 0),
     )
-    if mode == "profile":
-        fixed = names.index(profile)
-    # Open MPI, the MPI of the Cocoa environment, exports OMPI_COMM_WORLD_SIZE to
-    # every rank. A plain python run lacks it and stays serial: nullcontext then
-    # yields pool = None.
-    ranks = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
-    context = nullcontext(None)
-    if ranks > 1:
-        from schwimmbad import MPIPool
-        context = MPIPool()
-    with context as pool:
-        # Worker ranks serve evaluations here until the master closes the pool.
-        if pool is not None and not pool.is_master():
-            pool.wait()
-            return
-        prior, likelihood = evaluate(model=_MODEL, values=start)
-        if not np.isfinite(prior+likelihood):
-            raise ValueError("the YAML fiducial has a non-finite prior or likelihood")
-        print("Sampled parameter order:", dict(enumerate(names)), flush=True)
-        print(f"Fiducial log prior={prior:.10g}, log likelihood={likelihood:.10g}", flush=True)
-        if args.check:
-            _MODEL.close()
-            return
-        prefix = args.root/"chains"/args.outroot
-        if mode != "nautilus":
-            suffixes = (".json", ".yaml", "_checkpoint.hdf5", ".1.txt", ".paramnames")
-            if mcmc_config:
-                suffixes += (".updated.yaml",)
-            # The result tables themselves: an interrupted run can leave one
-            # without its JSON record, and a restart must not overwrite it.
-            if mode == "minimize":
-                suffixes += (".txt",)
-            else:
-                suffixes += (f".{profile}.txt",)
-            for suffix in suffixes:
-                existing = Path(str(prefix)+suffix)
-                if existing.exists():
-                    _MODEL.close()
-                    raise FileExistsError(
-                        f"{existing} already exists; select a new --outroot"
-                    )
-        prefix.parent.mkdir(parents=True, exist_ok=True)
-        record = {"input": str(args.input.resolve()), "input_sha256": fingerprint,
-                  "parameters": names, "mode": mode, "seed": args.seed,
-                  "omp_threads": os.environ.get("OMP_NUM_THREADS"), "mpi_ranks": ranks}
-        if fiducial is not None:
-            record["fiducial"] = str(fiducial.resolve())
-            record["fiducial_sha256"] = hashlib.sha256(fiducial.read_bytes()).hexdigest()
-        if mode == "nautilus":
-            _run_nautilus_record(model=_MODEL, pool=pool, args=args, prefix=prefix,
-                                 record=record, hybrid=hybrid, mcmc_config=mcmc_config)
-        else:
-            covariance = _MODEL.prior.covmat(ignore_external=True)
-            if args.cov is not None:
-                header = args.cov.read_text().splitlines()[0].lstrip("# ").split()
-                if header != names:
-                    raise ValueError("--cov header must match the printed parameter order")
-                covariance = np.loadtxt(args.cov)
-            if covariance.shape != (len(names), len(names)):
-                raise ValueError("proposal covariance has the wrong shape")
-            if not np.all(np.isfinite(covariance)) or not np.allclose(covariance, covariance.T):
-                raise ValueError("proposal covariance must be finite and symmetric")
-            # Cholesky raises LinAlgError unless the covariance is positive
-            # definite; the factor itself is not used.
-            np.linalg.cholesky(covariance)
-            if mode == "minimize":
-                best, score = minimize(start=start, covariance=covariance,
-                                       steps=args.nstw, pool=pool, rng=rng)
-                record.update({"point": best.tolist(), "minus2_log_posterior": score,
-                               "nstw": args.nstw})
-                np.savetxt(str(prefix)+".txt", [np.append(best, score)],
-                           header=" ".join(names)+" minus2_log_posterior")
-            else:
-                minimum = json.loads(args.minfile.read_text())
-                if minimum["input_sha256"] != fingerprint or minimum["parameters"] != names:
-                    raise ValueError("minimum was produced with a different YAML or parameter order")
-                start = np.array(minimum["point"], dtype=float)
-                prior, likelihood = evaluate(model=_MODEL, values=start)
-                # Re-evaluating the saved minimum must reproduce its saved
-                # score: an operational compatibility check. 0.02 in
-                # -2 log posterior is far below the 0.2 regression tolerance
-                # of the chi2 tests; a trip means this model no longer
-                # reproduces the saved record. A changed YAML, emulator
-                # networks or sampled-parameter order are the usual causes,
-                # though any change to the evaluation can do it.
-                if abs(-2*(prior+likelihood)-minimum["minus2_log_posterior"]) > 0.02:
-                    raise ValueError("the saved minimum score no longer matches this model")
-                # 0.999999 confidence turns an unbounded or very wide prior into
-                # finite grid limits spanning essentially its full support.
-                bounds = _MODEL.prior.bounds(confidence=0.999999)
-                # The grid half-width is --factor proposal standard deviations
-                # of the fixed parameter, clipped to the finite prior bounds.
-                width = args.factor*np.sqrt(covariance[fixed, fixed])
-                lower = max(bounds[fixed, 0], start[fixed]-width)
-                upper = min(bounds[fixed, 1], start[fixed]+width)
-                # np.unique sorts the grid, merging in the minimum's own value once.
-                grid = np.unique(np.append(np.linspace(lower, upper, args.numpts), start[fixed]))
-                rows = []
-                for value in grid:
-                    initial = start.copy()
-                    initial[fixed] = value
-                    best, score = minimize(start=initial, covariance=covariance,
-                                           steps=args.nstw, pool=pool, rng=rng, fixed=fixed)
-                    rows.append(np.concatenate(([value, score], best)))
-                np.savetxt(str(prefix)+f".{names[fixed]}.txt", rows,
-                           header=names[fixed]+" minus2_log_posterior "+" ".join(names))
-                record.update({"profile": names[fixed], "grid": grid.tolist(),
-                               "minfile": str(args.minfile), "nstw": args.nstw})
-        if mode != "nautilus":
-            Path(str(prefix)+".json").write_text(json.dumps(record, indent=2)+"\n")
-    _MODEL.close()
+    try:
+        if mode == "profile":
+            fixed = names.index(profile)
+        context = nullcontext(None)
+        if ranks > 1:
+            from schwimmbad import MPIPool
+            context = MPIPool()
+        with context as pool:
+            # Worker ranks serve evaluations here until the master closes the pool.
+            if pool is not None and not pool.is_master():
+                pool.wait()
+                return
+            prior, likelihood = evaluate(model=_MODEL, values=start)
+            if not np.isfinite(prior+likelihood):
+                raise ValueError("the YAML fiducial has a non-finite prior or likelihood")
+            print("Sampled parameter order:", dict(enumerate(names)), flush=True)
+            print(f"Fiducial log prior={prior:.10g}, log likelihood={likelihood:.10g}", flush=True)
+            if args.check:
+                return
+            prefix = args.root/"chains"/args.outroot
+            prefix.parent.mkdir(parents=True, exist_ok=True)
+            output_lock = nullcontext()
+            if mode != "nautilus":
+                from cobaya.output import FileLock
+                output_lock = FileLock(filename=str(prefix)+".json")
+            with output_lock:
+                if mode != "nautilus":
+                    suffixes = (".json", ".yaml", "_checkpoint.hdf5", ".1.txt", ".paramnames")
+                    if mcmc_config:
+                        suffixes += (".updated.yaml", ".updated.dill")
+                    # The result tables themselves: an interrupted run can leave one
+                    # without its JSON record, and a restart must not overwrite it.
+                    if mode == "minimize":
+                        suffixes += (".txt",)
+                    else:
+                        suffixes += (f".{profile}.txt",)
+                    _assert_prefix_unused(prefix=prefix, suffixes=suffixes)
+                record = {"input": str(args.input.resolve()), "input_sha256": fingerprint,
+                          "parameters": names, "mode": mode, "seed": args.seed,
+                          "omp_threads": os.environ.get("OMP_NUM_THREADS"), "mpi_ranks": ranks}
+                if fiducial is not None:
+                    record["fiducial"] = str(fiducial.resolve())
+                    record["fiducial_sha256"] = hashlib.sha256(fiducial.read_bytes()).hexdigest()
+                if mode == "nautilus":
+                    _run_nautilus_record(model=_MODEL, pool=pool, args=args, prefix=prefix,
+                                         record=record, hybrid=hybrid, mcmc_config=mcmc_config)
+                else:
+                    covariance = _MODEL.prior.covmat(ignore_external=True)
+                    if args.cov is not None:
+                        lines = args.cov.read_text().splitlines()
+                        if not lines:
+                            raise ValueError("--cov file is empty; supply a named covariance")
+                        header = lines[0].lstrip("# ").split()
+                        if header != names:
+                            raise ValueError("--cov header must match the printed parameter order")
+                        covariance = np.loadtxt(args.cov, ndmin=2)
+                    if covariance.shape != (len(names), len(names)):
+                        raise ValueError("proposal covariance has the wrong shape")
+                    if not np.all(np.isfinite(covariance)) or not np.allclose(covariance, covariance.T):
+                        raise ValueError("proposal covariance must be finite and symmetric")
+                    covariance = 0.5*(covariance+covariance.T)
+                    # Cholesky raises LinAlgError unless the covariance is positive
+                    # definite; the factor itself is not used.
+                    np.linalg.cholesky(covariance)
+                    if mode == "minimize":
+                        best, score = minimize(start=start, covariance=covariance,
+                                               steps=args.nstw, pool=pool, rng=rng)
+                        record.update({"point": best.tolist(), "minus2_log_posterior": score,
+                                       "nstw": args.nstw})
+                        temporary_table = Path(str(prefix)+".txt.tmp")
+                        np.savetxt(temporary_table, [np.append(best, score)],
+                                   header=" ".join(names)+" minus2_log_posterior")
+                        temporary_table.replace(Path(str(prefix)+".txt"))
+                    else:
+                        minimum = json.loads(args.minfile.read_text())
+                        if (not isinstance(minimum, dict) or
+                                minimum.get("mode") != "minimize" or
+                                "point" not in minimum or
+                                "minus2_log_posterior" not in minimum):
+                            raise ValueError(
+                                "--minfile must be a minimize JSON record"
+                            )
+                        if minimum["input_sha256"] != fingerprint or minimum["parameters"] != names:
+                            raise ValueError("minimum was produced with a different YAML or parameter order")
+                        start = np.array(minimum["point"], dtype=float)
+                        prior, likelihood = evaluate(model=_MODEL, values=start)
+                        # Re-evaluating the saved minimum must reproduce its saved
+                        # score: an operational compatibility check. 0.02 in
+                        # -2 log posterior is far below the 0.2 regression tolerance
+                        # of the chi2 tests; a trip means this model no longer
+                        # reproduces the saved record. A changed YAML, emulator
+                        # networks or sampled-parameter order are the usual causes,
+                        # though any change to the evaluation can do it.
+                        if abs(-2*(prior+likelihood)-minimum["minus2_log_posterior"]) > 0.02:
+                            raise ValueError("the saved minimum score no longer matches this model")
+                        # 0.999999 confidence turns an unbounded or very wide prior into
+                        # finite grid limits spanning essentially its full support.
+                        bounds = _MODEL.prior.bounds(confidence=0.999999)
+                        # The grid half-width is --factor proposal standard deviations
+                        # of the fixed parameter, clipped to the finite prior bounds.
+                        width = args.factor*np.sqrt(covariance[fixed, fixed])
+                        lower = max(bounds[fixed, 0], start[fixed]-width)
+                        upper = min(bounds[fixed, 1], start[fixed]+width)
+                        if lower > upper:
+                            raise ValueError(
+                                "profile grid is outside the prior's finite "
+                                "confidence bounds; reduce --factor or use "
+                                "a minimum inside those bounds"
+                            )
+                        # np.unique sorts the grid, merging in the minimum's own value once.
+                        grid = np.unique(np.append(np.linspace(lower, upper, args.numpts), start[fixed]))
+                        rows = []
+                        for value in grid:
+                            initial = start.copy()
+                            initial[fixed] = value
+                            best, score = minimize(start=initial, covariance=covariance,
+                                                   steps=args.nstw, pool=pool, rng=rng, fixed=fixed)
+                            rows.append(np.concatenate(([value, score], best)))
+                        table = Path(str(prefix)+f".{names[fixed]}.txt")
+                        temporary_table = Path(str(table)+".tmp")
+                        np.savetxt(temporary_table, rows,
+                                   header=names[fixed]+" minus2_log_posterior "+" ".join(names))
+                        temporary_table.replace(table)
+                        record.update({"profile": names[fixed], "grid": grid.tolist(),
+                                       "minfile": str(args.minfile), "nstw": args.nstw})
+                if mode != "nautilus":
+                    record_path = Path(str(prefix)+".json")
+                    temporary_record = Path(str(record_path)+".tmp")
+                    temporary_record.write_text(json.dumps(record, indent=2)+"\n")
+                    temporary_record.replace(record_path)
+    finally:
+        _MODEL.close()
+        _MODEL = None

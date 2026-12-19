@@ -30,6 +30,7 @@ python -B "$S/worker_process.py" -m pytest -o addopts= -p no:cacheprovider \
 
 import copy
 import json
+import os
 from pathlib import Path
 import sys
 from textwrap import dedent
@@ -238,6 +239,11 @@ def test_resolved_emul2_providers_refuse_hidden_backends():
             : {"extra_args": {"boost_source": "CAMB"}}},
             "lin_source and boost_source",
         ),
+        (
+            {"matter": {"class": "emulmps",
+                        "extra_args": {"lin_source": "camb"}}},
+            "lin_source and boost_source",
+        ),
     ],
 )
 def test_emul2_rejects_camb_before_building_model(
@@ -291,6 +297,219 @@ def test_emul2_rejects_camb_before_building_model(
     assert 0 != completed.returncode
     assert "ValueError: EMUL2" in completed.stderr, completed.stderr
     assert reason in completed.stderr, completed.stderr
+
+
+def test_hybrid_rejects_null_likelihood_before_model_build(tmp_path):
+    """A null survey likelihood cannot carry the EMUL2 setting."""
+    source = tmp_path / "input.yaml"
+    source.write_text(
+        "likelihood: {survey: null}\n"
+        "params: {mnu: 0.06}\n"
+    )
+    core = Path(__file__).resolve().parents[2]
+    code = (
+        "from pathlib import Path\n"
+        "import sys\n"
+        "from cocoa_hybrid_sampling import load_model\n"
+        "load_model(filename=Path(sys.argv[1]))\n"
+    )
+    completed = run_worker(
+        args=[sys.executable, "-c", code, str(source)],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 != completed.returncode
+    assert "ValueError: hybrid examples require use_emulator: 2" in completed.stderr
+
+
+def test_hybrid_seed_rejected_before_model_load(tmp_path):
+    """The CLI rejects a seed outside NumPy's supported range."""
+    core = Path(__file__).resolve().parents[2]
+    code = (
+        "from cocoa_hybrid_sampling import run\n"
+        "run(mode='minimize', project='.', hybrid=True)\n"
+    )
+    completed = run_worker(
+        args=[sys.executable, "-c", code, "--seed", "-1",
+              "--input", str(tmp_path / "missing.yaml")],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 != completed.returncode
+    assert "--seed received -1" in completed.stderr
+    assert "missing.yaml" not in completed.stderr
+
+
+def test_hybrid_mpi_world_is_serial_without_launcher():
+    """A plain Python process does not initialize mpi4py."""
+    core = Path(__file__).resolve().parents[2]
+    code = (
+        "import sys\n"
+        "from cocoa_hybrid_sampling import _mpi_world\n"
+        "assert _mpi_world() == (0, 1)\n"
+        "assert 'mpi4py' not in sys.modules\n"
+    )
+    environment = os.environ.copy()
+    for key in (
+        "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
+        "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID",
+    ):
+        environment.pop(key, None)
+    completed = run_worker(
+        args=[sys.executable, "-c", code],
+        cwd=core,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 == completed.returncode, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("size_key", [
+    "OMPI_COMM_WORLD_SIZE",
+    "PMI_SIZE",
+    "PMIX_SIZE",
+    "MV2_COMM_WORLD_SIZE",
+    "SLURM_STEP_NUM_TASKS",
+])
+def test_hybrid_mpi_world_refuses_mismatched_launcher(size_key):
+    """A multi-rank environment cannot launch independent serial masters."""
+    core = Path(__file__).resolve().parents[2]
+    code = (
+        "from cocoa_hybrid_sampling import _mpi_world\n"
+        "_mpi_world()\n"
+    )
+    environment = os.environ.copy()
+    for key in (
+        "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
+        "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS",
+    ):
+        environment.pop(key, None)
+    environment[size_key] = "4"
+    completed = run_worker(
+        args=[sys.executable, "-c", code],
+        cwd=core,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 != completed.returncode
+    assert "MPI launcher advertises 4 ranks" in completed.stderr
+
+
+def test_hybrid_worker_skips_reference_start(tmp_path):
+    """An MPI worker constructs the model without probing a valid point."""
+    source = tmp_path / "input.yaml"
+    source.write_text(
+        "likelihood:\n"
+        "  analytic: {external: 'lambda x: -0.5*x*x'}\n"
+        "params:\n"
+        "  x: {prior: {min: -1, max: 1}}\n"
+        "sampler: {mcmc: {}}\n"
+    )
+    core = Path(__file__).resolve().parents[2]
+    code = (
+        "from pathlib import Path\n"
+        "import sys\n"
+        "from cocoa_hybrid_sampling import load_model\n"
+        "model, names, start, _ = load_model(\n"
+        "    filename=Path(sys.argv[1]), hybrid=False,\n"
+        "    mcmc_config=True, resolve_start=False,\n"
+        ")\n"
+        "assert names == ['x']\n"
+        "assert start is None\n"
+        "model.close()\n"
+    )
+    completed = run_worker(
+        args=[sys.executable, "-c", code, str(source)],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 == completed.returncode, completed.stdout + completed.stderr
+
+
+def test_hybrid_collection_labels_use_output_column_names(tmp_path):
+    """Prior and likelihood labels follow their Cobaya output columns."""
+    config = {
+        "likelihood": {
+            "toy_likelihood.Toy": {
+                "external": "lambda x, ns, mnu: -0.5*x*x",
+            },
+        },
+        "params": {
+            "x": [-1.0, 1.0],
+            "ns": {
+                "prior": {"min": 0.85, "max": 1.1},
+                "latex": "n_s",
+            },
+            "mnu": 0.06,
+            "sigma8": {
+                "derived": "lambda x, ns: 0.8 + x + ns",
+                "latex": r"\sigma_8",
+            },
+        },
+        "prior": {
+            "joint": "lambda x, ns: -0.5*(x + ns)**2",
+        },
+    }
+    source = tmp_path / "input.yaml"
+    source.write_text(yaml.safe_dump(config, sort_keys=False))
+    core = Path(__file__).resolve().parents[2]
+    code = dedent(
+        """
+        import json
+        from pathlib import Path
+        import sys
+
+        from cocoa_hybrid_sampling import _collection_labels
+        from cobaya.collection import SampleCollection
+        from cobaya.model import get_model
+        from cobaya.yaml import yaml_load_file
+
+        info = yaml_load_file(sys.argv[1])
+        with get_model(info) as model:
+            collection = SampleCollection(
+                model,
+                output=None,
+                name="1",
+                sample_type="nested",
+            )
+            labels = _collection_labels(
+                model=model,
+                collection=collection,
+            )
+        print(json.dumps(labels))
+        """
+    )
+    completed = run_worker(
+        args=[sys.executable, "-c", code, str(source)],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert 0 == completed.returncode, completed.stdout + completed.stderr
+    labels = json.loads(completed.stdout.splitlines()[-1])
+    assert labels["x"] == "x"
+    assert labels["ns"] == "n_s"
+    assert labels["sigma8"] == r"\sigma_8"
+    assert labels["minuslogprior"] == r"-\log\pi"
+    assert labels["minuslogprior__0"] == r"-\log\pi_\mathrm{0}"
+    assert labels["minuslogprior__joint"] == r"-\log\pi_\mathrm{joint}"
+    assert labels["chi2"] == r"\chi^2"
+    assert labels["chi2__toy_likelihood.Toy"] == (
+        r"\chi^2_\mathrm{toy\ likelihood.Toy}"
+    )
 
 
 def test_emul2_comparison_candidate_has_no_camb():
